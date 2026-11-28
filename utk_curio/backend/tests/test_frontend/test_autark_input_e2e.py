@@ -16,6 +16,10 @@ skip without an adapter unless ``CURIO_REQUIRE_HARDWARE_WEBGPU=1`` (CI's GPU job
 except the flat polygon, several-inputs, layer chip and two-city tests, which fail
 without one.
 
+The two refusal tests also run ``held``: the map is still drawing the loader's
+rows on its own when its Play is clicked, and the Play's run reaches the map
+late (``_MAP_DRAWS_FIRST_JS``), the order run 46179807052 had.
+
 Run::
 
     CURIO_TESTING=1 pytest utk_curio/backend/tests/test_frontend/test_autark_input_e2e.py -v
@@ -29,13 +33,14 @@ from io import BytesIO
 from typing import TYPE_CHECKING
 
 import allure
+import pytest
 
 from .utils import (
     _AUTK_MAP_PIXELS_JS,
     assert_autark_map_drawn,
     changed_pixels,
     node_locator,
-    play_node,
+    play_node_and_wait_for_its_run,
     read_node_error_text,
     require_owner_view,
     require_project_page,
@@ -43,6 +48,7 @@ from .utils import (
     require_webgpu,
     run_all_and_wait,
     run_node_and_wait,
+    run_node_and_wait_for_the_maps_it_feeds,
     stub_login_and_enter_workflow,
     wait_for_node_settled,
     webgpu_adapter,
@@ -232,6 +238,136 @@ def _open_output(page, node_id: str) -> None:
         tab.dispatch_event("click")
 
 
+#: How long the held case keeps the map's own drawing waiting for its input
+#: when no Play of the map comes first.
+OWN_DRAW_HOLD_MS = 8000
+
+#: How long after the Play's run starts the held case lets it reach the map.
+LATE_PLAY_RUN_MS = 10000
+
+#: The longest the held case keeps a Play clicked before the map's own drawing
+#: asks for its input.
+HELD_CLICK_MS = 30000
+
+# Before the app's own scripts, for the held case: the order run 46179807052
+# had, made to happen every time. Running the loader hands the map its rows,
+# and once that run ends the map draws them on its own (UniversalNode's draw of
+# an input that lands), outside any run. A Play of the map is a second run.
+#
+# 1. A Play of *map* clicked before that drawing asks for its input is held
+#    until it does: the map is drawing when its Play reaches the app.
+# 2. That drawing's read of its input, a read of an output while no run holds
+#    the run guard, is held until the page asks the server for the Play's run
+#    (or OWN_DRAW_HOLD_MS), then answered 503, as is every read of an output
+#    until the Play's run reaches the map. The drawing refuses its input as
+#    "0 rows arrived", which tells it apart from the Play's own refusal.
+# 3. The Play's run's stream is held until LATE_PLAY_RUN_MS after it started:
+#    the map shows its own drawing's refusal all that time.
+#
+# window.__curioTestMapDrawsFirst records what was held, for the guard below.
+_MAP_DRAWS_FIRST_JS = r"""(map, ownDrawHoldMs, latePlayRunMs, heldClickMs) => {
+    if (window.top !== window) return;
+    const state = window.__curioTestMapDrawsFirst = {
+        heldClicks: 0, heldReads: 0, refusedReads: 0, playRunHeld: false,
+    };
+    const realFetch = window.fetch.bind(window);
+    const runActive = () => !!document.querySelector('[data-run-active="true"]');
+    let phase = 'own-draw';
+    let readSeen = false;
+    let heldClick = null;
+    let dispatching = false;
+    let playClicked = false;
+    let playStartedAt = null;
+    const reads = [];
+    const refused = () => {
+        state.refusedReads += 1;
+        return new Response('held by the test', { status: 503 });
+    };
+    const refuseTheOwnDraw = () => {
+        if (phase !== 'own-draw') return;
+        phase = 'refused';
+        reads.splice(0).forEach((answer) => answer(refused()));
+    };
+    const releaseTheClick = () => {
+        const play = heldClick;
+        heldClick = null;
+        if (!play) return;
+        dispatching = true;
+        try {
+            play.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+        } finally {
+            dispatching = false;
+        }
+    };
+
+    window.addEventListener('click', (event) => {
+        const play = event.target && event.target.closest
+            && event.target.closest(`.react-flow__node[data-id="${map}"] svg.fa-circle-play`);
+        if (!play) return;
+        if (dispatching || readSeen || phase !== 'own-draw') {
+            playClicked = true;
+            return;
+        }
+        event.stopImmediatePropagation();
+        event.preventDefault();
+        if (heldClick) return;
+        heldClick = play;
+        state.heldClicks += 1;
+        setTimeout(releaseTheClick, heldClickMs);
+    }, true);
+
+    window.fetch = (input, init) => {
+        const url = typeof input === 'string' ? input : String((input && input.url) || input || '');
+        const method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
+        if (/\/outputs\/get\?/.test(url)) {
+            if (phase === 'own-draw' && !runActive()) {
+                state.heldReads += 1;
+                if (!readSeen) {
+                    readSeen = true;
+                    setTimeout(refuseTheOwnDraw, ownDrawHoldMs);
+                    setTimeout(releaseTheClick, 0);
+                }
+                return new Promise((answer) => reads.push(answer));
+            }
+            if (phase === 'refused') return Promise.resolve(refused());
+        }
+        if (playClicked && playStartedAt === null && method === 'POST'
+            && /\/api\/projects\/[^/?]+\/runs$/.test(url)) {
+            playStartedAt = Date.now();
+            refuseTheOwnDraw();
+        } else if (playStartedAt !== null && phase === 'refused'
+            && /\/api\/runs\/[^/?]+\/stream/.test(url)) {
+            state.playRunHeld = true;
+            return new Promise((resolve, reject) => {
+                setTimeout(() => {
+                    phase = 'play';
+                    realFetch(input, init).then(resolve, reject);
+                }, Math.max(0, playStartedAt + latePlayRunMs - Date.now()));
+            });
+        }
+        return realFetch(input, init);
+    };
+}"""
+
+
+def _map_draws_first_script(map_id: str) -> str:
+    """``_MAP_DRAWS_FIRST_JS`` as an init script for the map node *map_id*."""
+    return (
+        f"({_MAP_DRAWS_FIRST_JS})({json.dumps(map_id)}, {OWN_DRAW_HOLD_MS}, "
+        f"{LATE_PLAY_RUN_MS}, {HELD_CLICK_MS});"
+    )
+
+
+def _assert_the_map_drew_first(page) -> None:
+    """The held case held what it plays: the map's own drawing asked for its
+    input and was refused it, and the Play's run reached the map late. Without
+    these the case would pass without the order run 46179807052 had."""
+    held = page.evaluate("() => window.__curioTestMapDrawsFirst || null")
+    assert held and held["heldReads"] >= 1 and held["refusedReads"] >= 1 and held["playRunHeld"], (
+        f"the held case did not hold the steps it plays: {held!r}"
+    )
+
+
 def test_a_fresh_autark_node_fills_from_its_input(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
@@ -262,16 +398,23 @@ def test_a_fresh_autark_node_fills_from_its_input(
     }, starter
 
 
+@pytest.mark.parametrize("play_run", ["prompt", "held"])
 def test_a_dataframe_without_geometry_is_refused_with_the_reason(
-    app_frontend: "FrontendPage", current_server: str, page,
+    app_frontend: "FrontendPage", current_server: str, page, play_run,
 ):
+    """*play_run* ``held`` plays the order run 46179807052 had
+    (``_MAP_DRAWS_FIRST_JS``): the map is drawing the loader's rows on its own
+    when its Play is clicked, and the Play's run reaches the map late."""
+    if play_run == "held":
+        page.add_init_script(_map_draws_first_script(AUTK_ID))
     _open(page, app_frontend, current_server, username="autark_input_refused",
           spec=_spec(DF_WITHOUT_GEOMETRY, MAP_ON_INPUT))
     require_webgpu(page)
 
-    run_node_and_wait(page, LOADER_ID, node_type="DATA_LOADING", timeout_ms=120000)
-    play_node(page, AUTK_ID)
-    status = wait_for_node_settled(page, AUTK_ID, node_type="autk-grammar", timeout_ms=120000)
+    # The loader's run hands the map its rows, which the map draws on its own,
+    # and the Play is a second run of it: each wait is for the run it names.
+    run_node_and_wait_for_the_maps_it_feeds(page, LOADER_ID, [AUTK_ID], node_type="DATA_LOADING", timeout_ms=120000)
+    status = play_node_and_wait_for_its_run(page, AUTK_ID, node_type="autk-grammar", timeout_ms=120000)
     assert status == "error", "an input with no geometry must not end in Done"
 
     error = read_node_error_text(node_locator(page, AUTK_ID)) or ""
@@ -279,30 +422,39 @@ def test_a_dataframe_without_geometry_is_refused_with_the_reason(
     assert "not at fault" in error, error
     _open_output(page, AUTK_ID)
     assert _empty_reason(page, AUTK_ID) == "geometry-unresolved"
+    if play_run == "held":
+        _assert_the_map_drew_first(page)
 
 
+@pytest.mark.parametrize("play_run", ["prompt", "held"])
 def test_a_polygon_that_collapses_on_the_grid_is_refused_with_autk_dbs_reason_alone(
-    app_frontend: "FrontendPage", current_server: str, page,
+    app_frontend: "FrontendPage", current_server: str, page, play_run,
 ):
     """#899: autk-db refuses a layer when one of its polygons collapses on the
     workspace's 1 cm grid. The node's error is autk-db's message under the
     layer's name. It carries no CRS advice, since the coordinates are the
     degrees the frame declares; autk-grammar 4.4.0 added that advice to every
-    load error."""
+    load error.
+
+    *play_run* ``held`` plays the order run 46179807052 had, as the test above
+    does."""
+    if play_run == "held":
+        page.add_init_script(_map_draws_first_script(AUTK_ID))
     _open(page, app_frontend, current_server, username="autark_input_grid",
           spec=_spec(FLAT_POLYGON_LOADER, MAP_ON_INPUT))
     adapter = webgpu_adapter(page)
     assert adapter, f"running an Autark node needs a WebGPU adapter, which CI's GPU job has: {adapter}"
 
-    run_node_and_wait(page, LOADER_ID, node_type="DATA_LOADING", timeout_ms=120000)
-    play_node(page, AUTK_ID)
-    status = wait_for_node_settled(page, AUTK_ID, node_type="autk-grammar", timeout_ms=120000)
+    run_node_and_wait_for_the_maps_it_feeds(page, LOADER_ID, [AUTK_ID], node_type="DATA_LOADING", timeout_ms=120000)
+    status = play_node_and_wait_for_its_run(page, AUTK_ID, node_type="autk-grammar", timeout_ms=120000)
     assert status == "error", "a polygon that collapses on autk-db's grid must not end in Done"
 
     error = read_node_error_text(node_locator(page, AUTK_ID)) or ""
     assert 'Failed to load GeoJSON layer "input_0"' in error, error
     assert "collapses or invalidates a geometry in input_0" in error, error
     assert "coordinateFormat" not in error, error
+    if play_run == "held":
+        _assert_the_map_drew_first(page)
 
 
 def test_a_dataframe_with_a_geometry_column_is_drawn(

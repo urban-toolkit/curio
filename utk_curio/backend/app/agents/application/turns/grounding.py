@@ -587,22 +587,60 @@ def _dataset_widget_ids(node: dict) -> list[str]:
 
 
 def _named_by_title(goal: str, catalog_ids: dict):
-    """The first dataset of *catalog_ids*, by id, whose title *goal* names:
-    the title's words together and in order, each in the singular
-    (:func:`_title_words`). Only a dataset the user or Curio put in the Data
-    Catalog is named: the listing also holds every saved node output of the
-    account, of any dataflow, titled after its node, which says nothing of
-    this goal (``CatalogRef.computed``). A title of generic words alone, such
-    as "Data" or "Load", names nothing. None when it names none."""
+    """The first dataset of *catalog_ids*, by id, whose title *goal* names
+    (:func:`_title_named`). None when it names none."""
     said = _title_words(goal)
     for dataset_id in sorted(catalog_ids or {}):
         ref = catalog_ids[dataset_id]
-        if getattr(ref, "computed", False):
-            continue
-        words = _title_words(getattr(ref, "title", "") or "")
-        if words and not set(words) <= _GENERIC_TITLE_WORDS and _holds_in_order(said, words):
+        if _title_named(said, ref):
             return ref
     return None
+
+
+def _title_named(said: list[str], ref) -> bool:
+    """Whether *said*, the title words of a text (:func:`_title_words`),
+    name the title of *ref*, a dataset of the Data Catalog: the title's words
+    together and in order, each in the singular. Only a dataset the user or
+    Curio put in the Data Catalog is named: the listing also holds every
+    saved node output of the account, of any dataflow, titled after its node,
+    which says nothing of this text (``CatalogRef.computed``). A title of
+    generic words alone, such as "Data" or "Load", names nothing."""
+    if getattr(ref, "computed", False):
+        return False
+    words = _title_words(getattr(ref, "title", "") or "")
+    return bool(words) and not set(words) <= _GENERIC_TITLE_WORDS and _holds_in_order(said, words)
+
+
+def datasets_tied_to(node: dict | None, ctx, *, texts=()):
+    """For a data-loading node whose Dataset Finder, asked before its first
+    round, found nothing to pick, whether a dataset of the Data Catalog
+    listing (a ``CatalogRef``) is tied to it, so that its rounds may build it
+    from that dataset (``GroundingContext.tied``), by the ties its first
+    attempt reads (:func:`_first_attempt_literals`): a dataset of its
+    dataflow (Add to project); one its goal or *texts* (the dataflow's task)
+    name by its id or by its title (:func:`_title_named`); one the user
+    picked for it or asked for (*ctx*'s ``requested_dataset_ids``, which a
+    confirmed pick joins as the rounds start); or one its dataset widget or
+    the code it holds names. The listing holds every dataset Curio ships,
+    which says nothing about the node: on dev, the 100-year loader's Finder
+    found nothing (its card was voided) and its Node Builder, handed the
+    whole listing, built it from a shipped dataset nobody picked."""
+    node = node if isinstance(node, dict) else {}
+    named_in = " ".join([str(node.get("goal") or ""), *(str(text or "") for text in texts)])
+    said = _title_words(named_in)
+    held = set(_dataset_widget_ids(node)) | set(dataset_ids_in_code(str(node.get("content") or "")))
+
+    def tied(ref) -> bool:
+        dataset_id = str(getattr(ref, "dataset_id", "") or "")
+        return bool(
+            getattr(ref, "installed", False)
+            or dataset_id in held
+            or dataset_id in (getattr(ctx, "requested_dataset_ids", None) or set())
+            or (dataset_id and dataset_id in named_in)
+            or _title_named(said, ref)
+        )
+
+    return tied
 
 
 def _holds_in_order(said: list[str], words: list[str]) -> bool:
@@ -811,6 +849,9 @@ def _verify_candidate_parts(parts: list, loop_ctx: dict | None = None) -> None:
         if loop_ctx is not None
         else egress.CallBudget(agents_budgets.RUN_EGRESS_CALLS)
     )
+    # The checks of the rows' pages spend an allowance of their own, never
+    # the budget the rows' describes need after the probes.
+    pages = _run_page_budget(loop_ctx)
     roster = agents_roster._LazyRoster().asked_by(
         (loop_ctx or {}).get("asker"), lookups=(loop_ctx or {}).get("lookups"),
     )
@@ -830,7 +871,7 @@ def _verify_candidate_parts(parts: list, loop_ctx: dict | None = None) -> None:
                     "detail": "the egress budget was spent before this row, so it was not checked",
                 }
             else:
-                row["verification"] = verify.verify_external_source(url, budget=budget)
+                row["verification"] = verify.verify_external_source(url, budget=budget, page_budget=pages)
                 if loop_ctx is not None and row["verification"].get("status") == "verified":
                     loop_ctx.setdefault("_verified_urls", {})[url] = row["verification"]
             agents_mint._mint_row_access(row)
@@ -922,6 +963,20 @@ def _run_egress_budget(loop_ctx: dict) -> "egress.CallBudget":
         budget = egress.CallBudget(int(loop_ctx.get("_egress_limit") or agents_budgets.RUN_EGRESS_CALLS))
         loop_ctx["_egress_budget"] = budget
     return budget
+
+
+def _run_page_budget(loop_ctx: dict | None) -> "egress.CallBudget":
+    """The run's allowance for the checks of its rows' pages
+    (``budgets.RUN_PAGE_PROBE_CALLS``), beside its egress budget and never
+    from it, created lazily on the loop context as that budget is; one of
+    its own for a pass with no loop context."""
+    if loop_ctx is None:
+        return egress.CallBudget(agents_budgets.RUN_PAGE_PROBE_CALLS)
+    pages = loop_ctx.get("_page_budget")
+    if pages is None:
+        pages = egress.CallBudget(agents_budgets.RUN_PAGE_PROBE_CALLS)
+        loop_ctx["_page_budget"] = pages
+    return pages
 
 
 def _catalog_listing_items(project_id: str, user=None) -> list | None:
@@ -1124,6 +1179,7 @@ def _grounding_context(
         reachable = _reachable_modules(user_key, node_type, project_id, keys)
     texts.extend(t for t in extra_texts if isinstance(t, str) and t.strip())
     budget = _run_egress_budget(loop_ctx)
+    pages = _run_page_budget(loop_ctx)
     cache: dict = loop_ctx.setdefault("_probe_cache", {})
 
     def _probe(url: str, *, headers=None, params=None) -> dict:
@@ -1139,8 +1195,10 @@ def _grounding_context(
             # dev/116: a probe carrying a connection key is evidence for ONE
             # correction — never cached under the bare URL, never a verified
             # source (the caller redacts the outcome).
-            return verify.verify_external_source(url, budget=budget, headers=headers, params=params)
-        result = verify.verify_external_source(url, budget=budget)
+            return verify.verify_external_source(
+                url, budget=budget, page_budget=pages, headers=headers, params=params,
+            )
+        result = verify.verify_external_source(url, budget=budget, page_budget=pages)
         cache[url] = result
         if result.get("status") == "verified":
             loop_ctx.setdefault("_verified_urls", {})[url] = result
@@ -1404,7 +1462,9 @@ def _source_grounding_inputs(ctx: "source_grounding.GroundingContext") -> dict:
     """dev/114: the grounding a tool-less content delegate is HANDED (the
     DEC-063 pattern — evidence as inputs): the catalog datasets with their
     real paths, the paths the user typed, the URLs already verified, and the
-    rule. Bounded; plain data."""
+    rule. Bounded; plain data. A loader whose Dataset Finder found nothing to
+    pick is handed only the datasets tied to it (``ctx.tied``), the ones the
+    gate lets it load."""
     datasets = [
         {
             "datasetId": ref.dataset_id,
@@ -1413,7 +1473,7 @@ def _source_grounding_inputs(ctx: "source_grounding.GroundingContext") -> dict:
             "use": f'dataset_path = curio_data_path("{ref.dataset_id}")',
             **({"path": ref.path} if ref.path else {}),
         }
-        for ref in list(ctx.catalog_ids.values())[:24]
+        for ref in [ref for ref in ctx.catalog_ids.values() if not source_grounding._not_tied(ref, ctx)][:24]
     ]
     secrets = [
         {

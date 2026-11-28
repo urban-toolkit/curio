@@ -27,6 +27,7 @@ from utk_curio.backend.app.agents.application.solve import node_solve as agents_
 from utk_curio.backend.app.agents.application.solve import simulation as agents_simulation
 from utk_curio.backend.app.agents.application.turns import grounding as agents_grounding
 from utk_curio.backend.app.agents.application.turns import roster as agents_roster
+from utk_curio.backend.app.agents.domain import labels
 from utk_curio.backend.app.agents.infrastructure import agent_jobs as agents_agent_jobs
 from utk_curio.backend.app.collaboration import dataflow_docs
 from utk_curio.backend.app.projects import editor_requests as projects_editor_requests
@@ -114,15 +115,15 @@ def record_dataset_selection(
         if part is None:
             raise AgentServiceError(f"these candidates are no longer in the {name}'s chat", 409)
     rows = _resolved_picks(user_key, project_id, part, picks, editor=owner_reviews is not None)
-    _probe_the_external_picks_again(rows)
+    roster = _probe_the_external_picks_again(rows)
     if owner_reviews is not None and any(r["lane"] == "external" and r.get("acquirable") for r in rows):
         raise AgentServiceError(agents_editors.download_refusal(owner_reviews), 403)
     # A row Curio can download is downloaded now, by the Discovery Catalog, and
-    # recorded as the catalog pick it becomes.
-    acquisitions = agents_acquire._acquire_confirmed_picks(rows)
+    # recorded as the catalog pick it becomes, titled as its portal titles it.
+    acquisitions = agents_acquire._acquire_confirmed_picks(rows, roster=roster)
     node_id = str(target.get("targetId") or "")
     # Before the spec lock, which the add's own write takes.
-    added = _add_catalog_picks(project_id, rows, node_id=node_id, owner_reviews=owner_reviews)
+    added = _add_catalog_picks(user_key, project_id, spec, rows, node_id=node_id, owner_reviews=owner_reviews)
     with projects_storage.spec_write_lock(user_key, project_id):
         fresh = agents_spec_reads._live_spec_or_404(user_key, project_id)
         if discovery_id is not None:
@@ -162,10 +163,14 @@ def record_dataset_selection(
         user_key, project_id, node_id, rows, state, guest=guest, released=released,
     ) or agents_acquire._acquisition_outcome(
         acquisitions, once_it_lands=_once_it_lands(user_key, waiting_plan),
-    ) or _add_outcome(user_key, added, waiting_plan)
+    ) or _add_outcome(user_key, fresh, added, waiting_plan, node_id)
     if delegated is not None:
         payload["delegated"] = delegated
     after = _what_comes_next(user_key, rows, state, delegated, waiting_plan)
+    if (added or {}).get("status") == ADD_FAILED and delegated is not added:
+        # A dataset the pick downloaded or imported that the dataflow would
+        # not take, said beside what comes of the pick.
+        after = f"{_sentence(added['reason'])} {after}"
     _keep_what_comes_next(user_key, project_id, attachment_id, state, after)
     _say_the_source_is_recorded(user_key, project_id, fresh, attachment_id, rows, state, after, node_id=node_id)
     return payload
@@ -197,30 +202,42 @@ def _resolved_picks(user_key: str, project_id: str, part: dict | None, picks: ob
         raise AgentServiceError(str(exc), 422) from exc
 
 
-def _probe_the_external_picks_again(rows: list[dict]) -> None:
+def _probe_the_external_picks_again(rows: list[dict]) -> "agents_roster._LazyRoster":
     """Probe each external pick again, and say again what can be done with
     it: the card may be minutes or days old, and the record must carry what
     is true now (the row keeps its own mint-time verdict in the transcript
-    either way), as the delegation that follows depends on it (dev/132)."""
+    either way), as the delegation that follows depends on it (dev/132).
+    Returns the roster it was confirmed with, which holds what each portal
+    described of its rows, the title of each resource among it."""
     budget = egress.CallBudget(agents_budgets.RUN_EGRESS_CALLS)
+    pages = egress.CallBudget(agents_budgets.RUN_PAGE_PROBE_CALLS)
     roster = agents_roster._LazyRoster()
     for row in rows:
         if row["lane"] != "external":
             continue
         if row.get("url"):
-            row["verification"] = verify.verify_external_source(row["url"], budget=budget)
+            row["verification"] = verify.verify_external_source(row["url"], budget=budget, page_budget=pages)
             agents_mint._mint_row_access(row)
         agents_acquire._mint_row_acquirable(row, roster, budget)
+    return roster
 
 
 def settle_source_waits(user_key: str, project_id: str) -> None:
     """End each wait of a node's source that came to an end outside a Solve:
     a pick whose dataset the dataflow holds now, as the owner's Apply of an
-    editor's request adds it, or whose download landed; a plan that waited
-    for such a node goes on (``acquire._settle_discovery_acquisitions``).
-    Registered with the editor requests (``projects/editor_requests.py``,
-    ``when_applied``), whose Apply calls it with the dataflow's owner key."""
-    agents_acquire._settle_discovery_acquisitions(user_key, project_id)
+    editor's request adds it, or whose download landed
+    (``acquire._settle_discovery_acquisitions``). Registered with the editor
+    requests (``projects/editor_requests.py``, ``when_applied``), whose Apply
+    calls it with the dataflow's owner key.
+
+    Her Apply starts no run: it approves adding the dataset, not spending a
+    build, and the editor who picked may have no tab open, or two. What
+    waited for such a node goes on from a click, as the pick said
+    (:func:`_once_it_is_added`): a pause it waited in stands, saying its
+    source was added, and its Resume builds it; a row's Solve that left it
+    waiting is on its row; outside a plan, Solve this node, in its Node
+    Builder's chat, builds it."""
+    agents_acquire._settle_discovery_acquisitions(user_key, project_id, keeps_the_pause=True)
 
 
 # The owner's Apply of an editor's request ends the wait of a pick for what it
@@ -236,54 +253,71 @@ OWNER_REVIEW = "owner-review"
 ADD_FAILED = "add-failed"
 
 
-def _add_catalog_picks(project_id: str, rows: list[dict], *, node_id: str, owner_reviews: str | None) -> dict | None:
+def _add_catalog_picks(user_key: str, project_id: str, spec: dict, rows: list[dict], *, node_id: str,
+                       owner_reviews: str | None) -> dict | None:
     """The owner's "Pick adds it" (11-26): each picked Data Catalog dataset
-    the dataflow does not hold is added to it now, as Add to project adds it,
-    so the pick resolves the node and a plan that waits for it goes on.
+    the dataflow does not hold is added to it now, as Add to project adds it
+    (``acquire._add_to_the_dataflow``), so the pick resolves the node and a
+    plan that waits for it goes on. So is a dataset already in the account's
+    store: one the pick's download landed (``imported``), and one imported
+    from a card's download steps.
 
     An editor the owner invited (*owner_reviews*, her name) changes no
     account but his own: his pick asks her to add the dataset, as his Add to
     project does (``projects/editor_requests.py``, the request naming the
-    node), whether it is his, the shared catalog's or one of her own a card
-    offered (:func:`_ask_the_owner`), and waits for her review. Her Apply adds
-    it and ends the wait (:func:`settle_source_waits`).
+    node of *spec*, as its header does), whether it is his, the shared
+    catalog's or one of her own a card offered (:func:`_ask_the_owner`), and
+    waits for her review. Her Apply adds it and ends the wait
+    (:func:`settle_source_waits`).
 
     A pick whose download outlasted the confirmation's wait (``acquiring``)
-    names no dataset yet: its landing, not an add, ends its wait.
+    names no dataset yet: its landing adds it (``_settle_discovery_acquisitions``).
 
     Returns a summary while a pick still waits: ``owner-review`` with the
     names and the owner, or ``add-failed`` with why the Data Catalog refused
     the add. None when the dataflow holds every pick."""
     needed = [
         row for row in rows
-        if row.get("datasetId") and not row.get("acquiring") and agents_dataset_resolution._needs_install(row)
+        if row.get("lane") == "catalog" and row.get("datasetId") and not row.get("acquiring")
+        and not row.get("installed")
     ]
     if not needed:
         return None
     user = agents_spec_reads._acting_user()
     if owner_reviews is not None:
-        return _ask_the_owner(user, project_id, needed, node_id=node_id, owner=owner_reviews)
-    from utk_curio.backend.app.datasets.application.catalog_service import DatasetCatalogService
-
-    for row in needed:
-        try:
-            DatasetCatalogService(user).install_dataset(project_id, str(row["datasetId"]))
-        except Exception as exc:  # noqa: BLE001 - the pick waits for its install, and says why
-            log.warning("Could not add the picked dataset %s to dataflow %s", row.get("datasetId"), project_id,
-                        exc_info=True)
-            name = row.get("name") or row.get("datasetId")
-            return {"status": ADD_FAILED, "reason": f"{name} could not be added to the dataflow: {str(exc)[:200]}"}
-        row["installed"] = True
-    return None
+        return _ask_the_owner(user, project_id, needed, node_id=node_id, owner=owner_reviews,
+                              node_name=_node_name(user_key, project_id, spec, node_id))
+    refused = agents_acquire._add_to_the_dataflow(user, project_id, needed)
+    if not refused:
+        return None
+    # Each refusal is said, in Curio's words first: a name keeps its own case.
+    return {"status": ADD_FAILED, "reason": "; ".join(
+        f"the picked dataset {row.get('name') or row.get('datasetId')} could not be added to the dataflow: "
+        f"{str(exc)[:200].rstrip('.')}"
+        for row, exc in refused
+    )}
 
 
-def _ask_the_owner(user, project_id: str, rows: list[dict], *, node_id: str, owner: str) -> dict | None:
+def _node_name(user_key: str, project_id: str, spec: dict | None, node_id: str) -> str:
+    """The node *node_id* of *spec*, named as its header on the canvas names
+    it (``dataset_resolution.node_label``)."""
+    node = next(
+        (n for n in ((spec or {}).get("dataflow") or {}).get("nodes") or []
+         if isinstance(n, dict) and n.get("id") == node_id),
+        {"id": node_id},
+    )
+    return agents_dataset_resolution.node_label(user_key, project_id, node)
+
+
+def _ask_the_owner(user, project_id: str, rows: list[dict], *, node_id: str, owner: str,
+                   node_name: str | None = None) -> dict | None:
     """An editor's request that the dataflow's *owner* add each of *rows*,
-    naming the node *node_id*: a dataset of his, which her Apply copies into
-    her store, one of the shared catalog, or one of her own, which a card of
-    a run of hers offered (``owners_own``: the listing he picked from vouched
-    for each row, :func:`_resolved_picks`). A dataset the dataflow holds
-    already needs no request.
+    naming the node *node_id* and its name (*node_name*), which her card
+    shows: a dataset of his, which her Apply copies into her store, one of
+    the shared catalog, or one of her own, which a card of a run of hers
+    offered (``owners_own``: the listing he picked from vouched for each row,
+    :func:`_resolved_picks`). A dataset the dataflow holds already needs no
+    request.
 
     Every row is checked before any is asked for, so a row the requests
     refuse, one no Data Catalog holds any more, refuses the pick (422) and
@@ -292,14 +326,18 @@ def _ask_the_owner(user, project_id: str, rows: list[dict], *, node_id: str, own
         _asked_of_the_owner(user, project_id, row, node_id=node_id, check=True)
     waiting = []
     for row in rows:
-        if _asked_of_the_owner(user, project_id, row, node_id=node_id).get("requested"):
+        if _asked_of_the_owner(user, project_id, row, node_id=node_id, node_name=node_name).get("requested"):
             waiting.append(str(row.get("name") or row["datasetId"]))
+            # The pick waits for her review, a dataset he imported into his
+            # own store among them: the dataflow holds it once she adds it.
+            row["awaitsOwner"] = True
         else:
             row["installed"] = True
     return {"status": OWNER_REVIEW, "names": waiting, "owner": owner} if waiting else None
 
 
-def _asked_of_the_owner(user, project_id: str, row: dict, *, node_id: str, check: bool = False) -> dict:
+def _asked_of_the_owner(user, project_id: str, row: dict, *, node_id: str, node_name: str | None = None,
+                        check: bool = False) -> dict:
     """The editor's request for the dataset of *row* (:func:`_ask_the_owner`),
     or with *check* the request's checks alone, which ask for nothing. A
     refusal is the pick's: the request's own status, or a 422 for a dataset
@@ -311,8 +349,8 @@ def _asked_of_the_owner(user, project_id: str, row: dict, *, node_id: str, check
         if check:
             projects_editor_requests.check(user, project_id, "datasets", dataset_id, add=True, owners_own=True)
             return {}
-        return projects_editor_requests.ask(user, project_id, "datasets", dataset_id, node_id=node_id, add=True,
-                                            owners_own=True)
+        return projects_editor_requests.ask(user, project_id, "datasets", dataset_id, node_id=node_id,
+                                            node_name=node_name, add=True, owners_own=True)
     except projects_editor_requests.RequestError as exc:
         raise AgentServiceError(str(exc), exc.status) from exc
     except DatasetCatalogError as exc:
@@ -321,19 +359,49 @@ def _asked_of_the_owner(user, project_id: str, row: dict, *, node_id: str, check
         ) from exc
 
 
-def _add_outcome(user_key: str, added: dict | None, waiting_plan: dict | None) -> dict | None:
+def _add_outcome(user_key: str, spec: dict, added: dict | None, waiting_plan: dict | None,
+                 node_id: str) -> dict | None:
     """What a pick's answer says of a picked Data Catalog dataset that still
     waits (*added*, :func:`_add_catalog_picks`): for the owner's review, then
-    what builds the loader once she added it, or why the add failed."""
+    what builds the loader once she added it (:func:`_once_it_is_added`), or
+    why the add failed. The sentence opens with Curio's words, so a name it
+    holds keeps its own case (:func:`_sentence`)."""
     if not added or added.get("status") != OWNER_REVIEW:
         return added
     names = ", ".join(added["names"])
-    then = _once_it_lands(user_key, waiting_plan).replace("once it lands", "once it is added")
+    then = _once_it_is_added(user_key, spec, node_id, waiting_plan)
     return {
         "status": OWNER_REVIEW,
-        "reason": f"{names} waits for {added['owner']}, who owns this dataflow, to add it from the requests "
-                  f"in the Data Catalog's drawer; {then}",
+        "reason": f"the pick waits for {added['owner']}, who owns this dataflow, to add {names} from the "
+                  f"requests in the Data Catalog's drawer; {then}",
     }
+
+
+def _once_it_is_added(user_key: str, spec: dict, node_id: str, waiting_plan: dict | None) -> str:
+    """What builds the loader once the dataflow's owner adds the dataset an
+    editor's pick asked her for. Her Apply starts no run
+    (:func:`settle_source_waits`), so this names the control that does, which
+    is on screen once she has added it: the plan's Resume, whose pause stands,
+    or Build & validate plan on a line that holds no Resume while another
+    loader still needs a pick (:func:`_resume_or_start`); the plan row's
+    Solve that left the loader waiting, as for a download
+    (:func:`_once_it_lands`); outside a plan, Solve this node, in the chat of
+    the loader's builder (*spec*'s agent on the node that writes its code),
+    or, with none on the loader, the builder to attach first."""
+    if waiting_plan and waiting_plan.get("pausedOn") and not waiting_plan.get("running"):
+        # Her Apply keeps the pause, whose Resume a line may not show while
+        # another loader of the plan still needs a pick.
+        return _resume_or_start(_plan_agent_name(user_key, waiting_plan["coord"]), "once it is added")
+    if waiting_plan:
+        return _once_it_lands(user_key, waiting_plan).replace("once it lands", "once it is added")
+    builder = agents_spec_reads._node_attachment_declaring(spec, "node.content.generate", node_id, user_key=user_key)
+    if builder is None:
+        writer = agents_spec_reads._shipped_name_declaring("node.content.generate")
+        agent = f"a {writer}" if writer else "an agent that writes node content"
+        return (f"once it is added, attach {agent} to the loader and press Solve this node in its chat to build "
+                "the loader")
+    name = _plan_agent_name(user_key, str(builder.get("coord") or ""))
+    return f"once it is added, press Solve this node in the loader's {name} chat to build the loader"
 
 
 def _still_offered(record: dict, discovery_id: str, name: str) -> None:
@@ -359,17 +427,37 @@ def _once_it_lands(user_key: str, waiting_plan: dict | None) -> str:
     downloads or waits for its install (*waiting_plan*, the plan that still
     waits for the node, from ``simulation.plan_waiting_on``): Solve the node
     when no plan waits for it; else nothing settles the source's arrival by
-    itself, so the plan's Resume does when its build paused on the node or
-    runs on the plan, and the node's row's Solve otherwise."""
+    itself, so the plan's Resume does when its build paused on the node, or,
+    on a line that holds no Resume while another loader still needs a pick,
+    Build & validate plan (:func:`_resume_or_start`), and the node's row's
+    Solve otherwise. A build that runs on the plan now may pause on the node,
+    or be stopped, which keeps no pause: Resume then, or the start a line
+    that holds no Resume goes on with."""
     if not waiting_plan:
         return "Solve the node once it lands"
     name = _plan_agent_name(user_key, waiting_plan["coord"])
-    action = "Resume" if waiting_plan.get("pausedOn") or waiting_plan.get("running") else "its row's Solve"
-    return f"once it lands, press {action} in the {name}'s chat to build the loader"
+    if waiting_plan.get("running"):
+        return _resume_or_start(name, "once it lands", step=waiting_plan.get("running") == "step")
+    if waiting_plan.get("pausedOn"):
+        return _resume_or_start(name, "once it lands")
+    return f"once it lands, press its row's Solve in the {name}'s chat to build the loader"
+
+
+def _resume_or_start(name: str, when: str, *, step: bool = False) -> str:
+    """What builds the loader *when* its source is here, on the line of the
+    plan agent *name*, whose pause may stand or not: Resume, or, on a line
+    that holds no Resume, the start that goes on: one Step after a Step's run
+    (*step*), as a pick goes on (:func:`_plan_waiting`), else Build &
+    validate plan."""
+    start = "Step" if step else "Build & validate plan"
+    return (f"{when}, press Resume in the {name}'s chat, or {start} when the plan's line holds no Resume, to build "
+            "the loader")
 
 
 def _sentence(reason: str) -> str:
-    """*reason* as a sentence: capitalized, ending with a period."""
+    """*reason* as a sentence: capitalized, ending with a period. Every
+    reason a pick's answer gives opens with Curio's own words, never with a
+    name, whose case a sentence never changes ("x8fc-8rcq.geojson")."""
     reason = reason.strip().rstrip(".")
     return f"{reason[:1].upper()}{reason[1:]}." if reason else ""
 
@@ -379,11 +467,11 @@ def _what_comes_next(user_key: str, rows: list[dict], state: dict, delegated: di
     """What comes of the pick, in one sentence, as the server decided it: the
     plan going on, the node's builder writing the loader, a portal file to
     import, a download or an install to wait for and what builds the loader
-    then, or what the user must do. Both chats' Source recorded turns end
-    with it, and the Finder's record keeps it (``next``), which a card the
-    pick left open shows in every tab. A Recorded card names only the pick
-    and where it comes from, so each chat says this once, in its turn. It
-    never promises a build nobody starts."""
+    then, or what the user must do. Both chats' Source recorded turns, kept
+    for the agents, end with it, and the Finder's record keeps it (``next``),
+    which the card says in every tab: after the pick on its Recorded line, and
+    under its Use this source while the pick leaves it open. It never
+    promises a build nobody starts."""
     status = (delegated or {}).get("status")
     reason = str((delegated or {}).get("reason") or "")
     if status in (PLAN_WAITING, "no-builder", "acquire-failed", OWNER_REVIEW, ADD_FAILED):
@@ -432,13 +520,15 @@ def _keep_what_comes_next(user_key: str, project_id: str, attachment_id: str, st
 
 def _say_the_source_is_recorded(user_key: str, project_id: str, spec: dict, attachment_id: str,
                                 rows: list[dict], state: dict, after: str, *, node_id: str) -> None:
-    """The Finder's chat says what was recorded and what comes next (*after*,
-    :func:`_what_comes_next`), once the selection's delegation is decided,
-    and so does every chat that asked for the candidates and holds their card
-    (the record's askers), each in the same words, naming the node as its
-    header does. *spec* is the dataflow the selection wrote. Read outside the
-    spec lock: a node with no title is named by its template's label, from
-    the package store."""
+    """The Finder's chat keeps, for the agents, what was recorded and what
+    comes next (*after*, :func:`_what_comes_next`), once the selection's
+    delegation is decided, and so does every chat that asked for the
+    candidates and holds their card (the record's askers), each in the same
+    words, naming the node as its header does. No chat draws the turn
+    (``forAgents``): the card's Recorded line says the pick and what comes
+    next (the record's ``next``), in every chat that holds it. *spec* is the
+    dataflow the selection wrote. Read outside the spec lock: a node with no
+    title is named by its template's label, from the package store."""
     try:
         names = ", ".join(str(r.get("name") or r.get("datasetId") or r.get("url")) for r in rows)
         lines = [
@@ -467,14 +557,14 @@ def _say_the_source_is_recorded(user_key: str, project_id: str, spec: dict, atta
         if isinstance(finder_session, str):
             sessions.append_turns(
                 user_key, project_id, finder_session, attachment_id,
-                [sessions.make_turn("agent", said, content=[card])],
+                [sessions.make_turn("agent", said, content=[card], for_agents=True)],
             )
         for asker in [a for a in agents_dataset_resolution.askers_of(state) if a != attachment_id]:
             asker_session = (attachments.get_attachment(spec, asker) or {}).get("sessionId")
             if isinstance(asker_session, str):
                 sessions.append_turns(
                     user_key, project_id, asker_session, asker,
-                    [sessions.make_turn("agent", said, content=[card])],
+                    [sessions.make_turn("agent", said, content=[card], for_agents=True)],
                 )
     except Exception:  # noqa: BLE001
         log.warning("Could not log the dataset selection for %s", attachment_id,
@@ -572,7 +662,7 @@ def _delegate_confirmed_fetch(
     # A plan that stopped at this node to wait for its source goes on with it
     # itself: started here too, the loader would be built twice.
     if released is not None:
-        return _plan_waiting(user_key, node_id, released)
+        return _plan_waiting(user_key, project_id, node_id, released)
     if not fetchable:
         return None
     try:
@@ -644,11 +734,35 @@ def _a_session_runs(user_key: str, project_id: str) -> bool:
 _GOES_ON_WITH = {"auto": "build", "step": "step", "node": "node"}
 
 
-def _plan_waiting(user_key: str, node_id: str, released: dict) -> dict:
+def _node_named(user_key: str, project_id: str, node_id: str) -> str:
+    """The node *node_id* by the name its header shows, whole words only, as
+    the card of its candidates names it, as the dataflow is now; "the loader"
+    when the dataflow no longer holds it, or cannot be read."""
+    try:
+        spec = dataflow_docs.read(user_key, project_id) or {}
+        node = next(
+            (n for n in (spec.get("dataflow") or {}).get("nodes") or []
+             if isinstance(n, dict) and n.get("id") == node_id),
+            None,
+        )
+        if node is None:
+            return "the loader"
+        return labels.on_a_word(agents_dataset_resolution.node_label(user_key, project_id, node), 120)
+    except Exception:  # noqa: BLE001 - the answer names the loader instead
+        log.warning("Could not name the node %s of a pick", node_id, exc_info=True)
+        return "the loader"
+
+
+def _plan_waiting(user_key: str, project_id: str, node_id: str, released: dict) -> dict:
     """What the pick's answer says when it ended a plan's wait for the node
     (*released*, an entry of ``simulation.follow_the_sources``), and how the
-    plan goes on. A Build & validate running now builds the loader, and a
-    running Step's next Step does: nothing more is to start
+    plan goes on, naming the node as its header does ("The Dataflow Builder
+    builds CPL branches from it."): the words the card's Recorded line ends
+    with (the record's ``next``), which every tab shows after the build
+    ends, so they name no run that ends with it. A Build & validate running
+    now builds the loader ("The Dataflow Builder builds X from it."), and a
+    running Step's next Step does, which the person presses ("The Dataflow
+    Builder's next Step builds X from it."): nothing more is to start
     (``continueWith`` None, ``running`` names the run). Otherwise the plan's
     agent goes on by itself, from the tab that picked, as the user was going
     (``waitedBy``): with Build & validate (``build``) after a Build &
@@ -657,19 +771,18 @@ def _plan_waiting(user_key: str, node_id: str, released: dict) -> dict:
     record says the cause of goes on with Build & validate when it paused on
     the loader, else with the row's Solve."""
     name = _plan_agent_name(user_key, released["coord"])
+    node = _node_named(user_key, project_id, node_id)
     running = released.get("running")
     continue_with = None if running else (
         _GOES_ON_WITH.get(str(released.get("waitedBy") or ""))
         or ("build" if released.get("pausedOn") else "node")
     )
-    if running == "auto":
-        reason = f"the {name}'s Build & validate, running now, builds the loader from this source"
-    elif running == "step":
-        reason = f"the {name}'s next Step builds the loader from this source"
+    if running == "step":
+        reason = f"the {name}'s next Step builds {node} from it"
     elif continue_with == "step":
         reason = f"the {name} goes on with its plan by one Step, as you were stepping"
     else:
-        reason = f"the {name} goes on with its plan and builds the loader from this source"
+        reason = f"the {name} builds {node} from it"
     return {
         "status": PLAN_WAITING,
         "attachmentId": released["attachmentId"],

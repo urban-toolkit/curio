@@ -410,6 +410,69 @@ def _bounded_str(value: object, max_chars: int) -> str | None:
     return text
 
 
+def _fitted_text(value: object, max_chars: int) -> str | None:
+    """A non-empty free-text string as a row shows it: whole when it fits
+    *max_chars*, else cut after its last whole word that fits, with an
+    ellipsis (``labels.on_a_word``), and "" when not even its first word
+    fits, so no word is ever cut in the middle. None when it is no string or
+    empty. A candidate row's words about its data (who publishes it, its
+    format, coverage and requirement, why it fits) are shown, never acted
+    on: one too long for its bound is shortened, where an over-long name, id
+    or link still voids its row. On dev the 100-year loader's Finder gave the
+    right dataset a 179-character reason, and the whole card went. A cut
+    ends on a word of its own (:func:`_closed_cut`)."""
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not text:
+        return None
+    if len(text) <= max_chars:
+        return text
+    cut = _closed_cut(labels.on_a_word(text, max_chars - 1))
+    return cut if len(cut) <= max_chars else ""
+
+
+#: The brackets a cut may leave open, and what closes them.
+_OPENS, _CLOSES = "([{", ")]}"
+#: What a cut never ends with before its ellipsis: a sentence's stop, or a
+#: mark that joins words.
+_NO_END = ".!?,;:-"
+
+
+def _closed_cut(cut: str) -> str:
+    """*cut*, a text cut on a word with its ellipsis (``labels.on_a_word``),
+    with no bracket the cut leaves open and no stop or joining mark before
+    the ellipsis ("storms.…" reads "storms…"). A bracket opened near its end
+    goes with the words after it, as long as half the text stays ("the city
+    (Chicago…" reads "the city…"); else only the opening marks the cut left
+    open go, and every word stays ("Libraries (all 81 branches…" reads
+    "Libraries all 81 branches…"). "" when no word is left."""
+    if not cut.endswith(labels.ELLIPSIS):
+        return cut
+    body = cut[: -len(labels.ELLIPSIS)]
+    open_at = _left_open(body)
+    if open_at and len(body[: open_at[0]].rstrip()) >= len(body) // 2:
+        body = body[: open_at[0]]
+    elif open_at:
+        body = "".join(char for index, char in enumerate(body) if index not in set(open_at))
+        body = " ".join(body.split())
+    body = body.rstrip()
+    while body and body[-1] in _NO_END:
+        body = body[:-1].rstrip()
+    return f"{body}{labels.ELLIPSIS}" if body else ""
+
+
+def _left_open(text: str) -> list[int]:
+    """Where *text* opens a bracket it never closes, in order."""
+    opened: list[int] = []
+    for index, char in enumerate(text):
+        if char in _OPENS:
+            opened.append(index)
+        elif char in _CLOSES and opened:
+            opened.pop()
+    return opened
+
+
 def _parse_candidate_row(raw: object, lane: str) -> dict | None:
     if not isinstance(raw, dict):
         return None
@@ -432,15 +495,16 @@ def _parse_candidate_row(raw: object, lane: str) -> dict | None:
         row["url"] = url_text
     for key in ("provider", "format", "coverage", "requirement"):
         if raw.get(key) is not None:
-            text = _bounded_str(raw.get(key), _CANDIDATE_TEXT_MAX_CHARS)
+            text = _fitted_text(raw.get(key), _CANDIDATE_TEXT_MAX_CHARS)
             if text is None:
                 return None
-            row[key] = text
+            if text:
+                row[key] = text
     fit = raw.get("fit")
     if fit is not None:
         if not isinstance(fit, dict):
             return None
-        rationale = _bounded_str(fit.get("rationale"), _CANDIDATE_TEXT_MAX_CHARS)
+        rationale = _fitted_text(fit.get("rationale"), _CANDIDATE_TEXT_MAX_CHARS)
         score = fit.get("score")
         if rationale is None or not isinstance(score, (int, float)) or not (0 <= score <= 100):
             return None
@@ -475,7 +539,9 @@ def _parse_candidate_row(raw: object, lane: str) -> dict | None:
 def _parse_dataset_candidates(raw: object) -> dict | None:
     """The dev/50 two-lane suggestions part (docs/06). Informational rows —
     selection, multi-select, and confirmation live client-side; a malformed
-    row invalidates the whole block (fail-open to text, the T2 rule)."""
+    row invalidates the whole block (fail-open to text, the T2 rule). A
+    free-text field over its bound is no malformed row: it is cut on a word
+    (:func:`_fitted_text`)."""
     if not isinstance(raw, dict):
         return None
     lanes_raw = raw.get("lanes")
@@ -561,7 +627,9 @@ def rank_candidates(part: dict) -> None:
     """Order the rows of the candidates *part* by what can be done with them
     (:data:`_ROW_RANKS`), then by their fit, and name its lanes best first,
     the lane that holds the best row first (``laneOrder``), each lane keeping
-    its own rows. Runs once a card's rows are probed, so their access and
+    its own rows; and the card's one list across its lanes, by the same rule
+    (``rowOrder``, ``[lane, index]`` of each row, best first), which the card
+    draws its rows in. Runs once a card's rows are probed, so their access and
     whether Curio downloads them are known."""
     lanes = part.get("lanes") or {}
     best: dict[str, int] = {}
@@ -573,6 +641,14 @@ def rank_candidates(part: dict) -> None:
     part["laneOrder"] = sorted(
         _CANDIDATE_LANES, key=lambda lane: (best.get(lane, _UNKNOWN_RANK + 1), _CANDIDATE_LANES.index(lane)),
     )
+    every = [
+        (_row_order(lane, row), _CANDIDATE_LANES.index(lane), index, lane)
+        for lane in _CANDIDATE_LANES
+        if isinstance(lanes.get(lane), list)
+        for index, row in enumerate(lanes[lane])
+        if isinstance(row, dict)
+    ]
+    part["rowOrder"] = [[lane, index] for _order, _lane_at, index, lane in sorted(every)]
 
 
 def _field_error(where: str, value: object, max_chars: int) -> str | None:
@@ -1225,6 +1301,106 @@ def parse_parts(body: str) -> list[dict] | None:
 _REQUEST_TYPES = ("toolRequest", "delegateRequest")
 _ANY_BLOCK_RE = re.compile(r"```curio\.v1[ \t]*\n(.*?)\n?```", re.DOTALL)
 
+
+def _call_identity(kind: str, name: object, args: object) -> tuple | None:
+    """A call's kind, its tool or capability, and its arguments as JSON."""
+    try:
+        return kind, name, json.dumps(args, sort_keys=True)
+    except (TypeError, ValueError):
+        return None
+
+
+def request_identity(request: object) -> tuple | None:
+    """The identity of a request part the turn ran (``toolRequest`` or
+    ``delegateRequest``): its kind, its tool or capability, and its params or
+    inputs."""
+    if not isinstance(request, dict):
+        return None
+    if request.get("type") == "toolRequest":
+        return _call_identity("toolRequest", request.get("tool"), request.get("params") or {})
+    if request.get("type") == "delegateRequest":
+        return _call_identity("delegateRequest", request.get("capability"), request.get("inputs") or {})
+    return None
+
+
+def _block_identity(payload: object) -> tuple | None:
+    """The identity of the call a block's JSON holds, as
+    :func:`request_identity` gives a request part's, or None."""
+    if not isinstance(payload, dict):
+        return None
+    request, delegation = payload.get("toolRequest"), payload.get("delegateRequest")
+    if isinstance(request, dict):
+        return _call_identity("toolRequest", request.get("tool"), request.get("params") or {})
+    if isinstance(delegation, dict):
+        return _call_identity("delegateRequest", delegation.get("capability"), delegation.get("inputs") or {})
+    if isinstance(payload.get("tool"), str) and isinstance(payload.get("params"), dict):
+        return _call_identity("toolRequest", payload["tool"], payload["params"])
+    return None
+
+
+def without_copies_of(text: str, ran: list) -> str:
+    """*text* without its blocks in Curio's own fence that are copies of a
+    call the turn ran (*ran*, the request parts it ran): a model that writes
+    its call twice, mid-reply and as the block that runs, keeps no word of a
+    call that ran, so :func:`calls_in_curio_blocks` counts only calls that
+    did not."""
+    ran_ids = {identity for identity in (request_identity(request) for request in ran or ()) if identity}
+    if not ran_ids or not text:
+        return text
+    pieces: list[str] = []
+    at = 0
+    for match in _ANY_BLOCK_RE.finditer(text):
+        try:
+            payload = json.loads(match.group(1))
+        except (ValueError, TypeError):
+            continue
+        if _block_identity(payload) in ran_ids:
+            pieces.append(text[at:match.start()].strip())
+            at = match.end()
+    if at == 0:
+        return text
+    pieces.append(text[at:].strip())
+    return "\n\n".join(piece for piece in pieces if piece)
+
+
+def calls_in_curio_blocks(text: str) -> list[str | None]:
+    """The tool calls and delegations *text* holds in Curio's own fence
+    (``curio.v1``), the fence the protocol writes a request in, each by its
+    tool or capability, None for one too broken to name. In the words a turn
+    keeps, these are calls the runtime did not run: a request it runs,
+    corrects or drops leaves the words. A call in any other fence, or bare,
+    is none of these, but the model's own words, such as an example of how
+    a tool is called. A block the words end inside, never closed (a
+    delegated reply kept to its first 2,000 characters), counts when it
+    names a request."""
+    text = text or ""
+    found: list[str | None] = []
+    opened = text.rfind(TAIL_FENCE)
+    if opened != -1 and "```" not in text[opened + len(TAIL_FENCE):]:
+        if any(f'"{key}"' in text[opened:] for key in REQUEST_KEYS):
+            found.append(None)
+        text = text[:opened]
+    for match in _ANY_BLOCK_RE.finditer(text):
+        body = match.group(1)
+        try:
+            payload = json.loads(body)
+        except (ValueError, TypeError):
+            if any(f'"{key}"' in body for key in REQUEST_KEYS):
+                found.append(None)
+            continue
+        if not isinstance(payload, dict):
+            continue
+        request, delegation = payload.get("toolRequest"), payload.get("delegateRequest")
+        if isinstance(request, dict):
+            found.append(request["tool"] if isinstance(request.get("tool"), str) else None)
+        elif isinstance(delegation, dict):
+            found.append(delegation["capability"] if isinstance(delegation.get("capability"), str) else None)
+        elif "toolRequest" in payload or "delegateRequest" in payload:
+            found.append(None)
+        elif isinstance(payload.get("tool"), str) and isinstance(payload.get("params"), dict):
+            found.append(payload["tool"])
+    return found
+
 # #269, #356: a datasetCandidates block that did not become a card. The model
 # wrote XML, or a fence whose JSON breaks the contract (a bad row, too many
 # rows, broken JSON) or is not the reply's last block, and the raw markup
@@ -1706,7 +1882,7 @@ def make_solve_attempts_part(
                 row["codeTruncated"] = True
             if attempt.get("codeIsProse"):
                 row["codeIsProse"] = True
-        for key in ("durationMs", "outputDataType", "contentSha256", "source"):
+        for key in ("durationMs", "outputDataType", "contentSha256", "source", "documentValidated"):
             if attempt.get(key) is not None:
                 row[key] = attempt[key] if key == "durationMs" else str(attempt[key])[:80]
         rows.append(row)

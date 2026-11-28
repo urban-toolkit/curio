@@ -367,9 +367,11 @@ class _FakeDiscovery:
             raise DiscoveryError(f"{resource_id} is not on {source_id}")
         return {"resourceId": resource_id, "name": resource_id, "formats": ["csv", "geojson"]}
 
-    def start_acquire(self, source_id, resource_id, fmt=None):
+    def start_acquire(self, source_id, resource_id, fmt=None, title=None):
         from utk_curio.backend.app.discovery.domain.errors import DiscoveryError
 
+        # The title a pick's download is named by (step 5.6) is checked by
+        # test_finder_follow_ups.py; each call is recorded as before.
         self.calls.append((source_id, resource_id, fmt))
         if self.error:
             raise DiscoveryError(self.error)
@@ -680,11 +682,13 @@ class TestAPlanWaitsAsItsSourceDoes:
         its plan builds it, not a Solve of the node. Nothing settles the
         download's landing by itself: the pick's answer and the Source
         recorded turn, in the Finder's chat and in the Dataflow Builder's, say
-        to press Resume in the Dataflow Builder's chat once it lands, and
-        never ask for a Solve of the node. On main they said "Solve the node
-        once it lands", and that Solve built the loader outside its plan; on
-        04d7e8c03f they said the Dataflow Builder's Build & validate builds the
-        loader once it lands, which no build did by itself."""
+        to press Resume in the Dataflow Builder's chat once it lands, or Build
+        & validate plan on a line that holds no Resume while another loader's
+        pick waits (step 7.1's line), and never ask for a Solve of the node.
+        On main they said "Solve the node once it lands", and that Solve built
+        the loader outside its plan; on 04d7e8c03f they said the Dataflow
+        Builder's Build & validate builds the loader once it lands, which no
+        build did by itself."""
         user, token = user_and_token
         h, _dataset_id = self._downloading(client, user, token, monkeypatch)
         picked = h.select(URL)
@@ -694,7 +698,8 @@ class TestAPlanWaitsAsItsSourceDoes:
             (h.session_turns(chat)[-1].get("text") or "") for chat in (h.finder_attachment_id(), h.att)
         ]):
             assert "Solve the node" not in said, said
-            assert "once it lands, press Resume in the Dataflow Builder's chat to build the loader" in said, said
+            assert ("once it lands, press Resume in the Dataflow Builder's chat, or Build & validate plan when the "
+                    "plan's line holds no Resume, to build the loader") in said, said
 
     def test_a_loader_solve_this_node_built_after_its_download_is_not_built_again(
         self, client, user_and_token, tmp_curio, monkeypatch
@@ -731,6 +736,35 @@ class TestAPlanWaitsAsItsSourceDoes:
         assert row == "validated", row
         assert done.get("status") == "completed", done
         assert done["builderSession"]["nodeStates"]["load"] == "approved", done["builderSession"]
+
+    def test_a_loader_solve_this_node_built_keeps_the_check_it_made_on_the_plans_row(
+        self, client, user_and_token, tmp_curio, monkeypatch
+    ):
+        """Solve this node ran the loader's code in the sandbox and it passed:
+        the plan that holds the loader keeps that check on its row, which the
+        row's tick says, though the code landing as the agent's change built
+        the row first. Before, the row was built with no check, and the card
+        claimed one it guessed from the node's kind."""
+        user, token = user_and_token
+        h, dataset_id = self._downloading(client, user, token, monkeypatch)
+        h.select(URL)
+        from utk_curio.backend.app.datasets.repositories import user_store
+
+        monkeypatch.setattr(
+            user_store.UserDatasetRepository, "discovery_resource_index",
+            lambda self: {(CHICAGO, "cauq-8yn6"): dataset_id},
+        )
+        r = client.post(
+            f"/api/agents/projects/{h.pid}/attachments/{h.node_builder_attachment_id()}/solve-node",
+            json={"nodeId": h.load}, headers=_auth(token),
+        )
+        assert r.status_code == 200, r.get_data(as_text=True)
+        done = _sse_events(r)[-1][1]
+        assert done.get("verdict") == "pass", done
+        kept = _plan_session(h)
+        assert kept.get("nodeChecks") == {"load": "ran"}, kept
+        listed = h.cards()[h.att]["builderSession"]
+        assert listed.get("nodeChecks") == {"load": "ran"}, listed
 
     @staticmethod
     def _catalog_row(dataset_id: str) -> str:
@@ -779,7 +813,11 @@ class TestAPlanWaitsAsItsSourceDoes:
         assert dr.source_record(h.spec(), h.load)["status"] == dr.STATE_RESOLVED
         session = _plan_session(h)
         assert session["nodeStates"]["load"] == "created", session
-        assert "pauseReason" not in session, session
+        # Her Apply starts no run: the pause stands, saying the source was
+        # added, for the Resume the pick named (step 5.6 of the agent chat plan).
+        reason = session.get("pauseReason") or {}
+        assert [(n.get("ref"), n.get("added")) for n in reason.get("nodes") or []] == [("load", True)], session
+        assert "was added" in reason["message"] and "press Resume" in reason["message"], session
 
     def test_the_finders_applied_install_puts_a_waiting_row_back(
         self, client, user_and_token, tmp_curio, monkeypatch
@@ -819,7 +857,11 @@ class TestAPlanWaitsAsItsSourceDoes:
         assert dr.source_record(h.spec(), h.load)["status"] == dr.STATE_RESOLVED
         session = _plan_session(h)
         assert session["nodeStates"]["load"] == "created", session
-        assert "pauseReason" not in session, session
+        # The applied install starts no run: the pause stands, saying the
+        # source was added, for its Resume (step 5.6 of the agent chat plan).
+        reason = session.get("pauseReason") or {}
+        assert [(n.get("ref"), n.get("added")) for n in reason.get("nodes") or []] == [("load", True)], session
+        assert "was added" in reason["message"] and "press Resume" in reason["message"], session
 
     def test_a_portal_pick_keeps_the_plan_waiting_for_its_import(
         self, client, user_and_token, tmp_curio, monkeypatch
@@ -933,15 +975,18 @@ class TestTheRecordSaysWhatComesNext:
         """Build & validate paused on the loader, and the user picks a row
         Curio downloads. Nothing settles the download's landing by itself, so
         the pick's answer and the record say to press Resume in the Dataflow
-        Builder's chat once it lands. On 04d7e8c03f they said the Dataflow
-        Builder's Build & validate builds the loader once it lands, which no
-        build did: the paused plan waited for a Resume."""
+        Builder's chat once it lands, or Build & validate plan on a line that
+        holds no Resume while another loader's pick waits (step 7.1's line).
+        On 04d7e8c03f they said the Dataflow Builder's Build & validate builds
+        the loader once it lands, which no build did: the paused plan waited
+        for a Resume."""
         user, token = user_and_token
         h, _dataset_id = TestAPlanWaitsAsItsSourceDoes()._downloading(client, user, token, monkeypatch)
         picked = h.select(URL)
         delegated = picked.get("delegated") or {}
         assert delegated.get("status") == "acquiring", picked
-        press = "once it lands, press Resume in the Dataflow Builder's chat to build the loader"
+        press = ("once it lands, press Resume in the Dataflow Builder's chat, or Build & validate plan when the "
+                 "plan's line holds no Resume, to build the loader")
         assert press in (delegated.get("reason") or ""), delegated
         record = dr.source_record(h.spec(), h.load) or {}
         assert press in (record.get("next") or ""), record

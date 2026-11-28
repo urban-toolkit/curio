@@ -36,9 +36,13 @@ DL = "curio.builtin/data-loading"
 #: The loaders' intents. A node's own intent keys its scripted reply
 #: (``InProcessDriver.delegate_inputs``): its request names its siblings too.
 #: A planned node's goal is its title and its intent (``plans.py``), so the
-#: reply is the one whose intent the goal holds.
-HEAT = "load the tract heat table"
-RAIN = "load the tract rain table"
+#: reply is the one whose intent the goal holds. Each names the dataset its
+#: loader reads, "Heat Tracts" and "Rain Tracts", by its title, as
+#: ``TestVerifiedSolve._plan_tail``'s does, so the loader has a source and
+#: gets its rounds: with none, its Dataset Finder is asked first, and once it
+#: finds nothing, the loader's rounds may read only a dataset tied to it.
+HEAT = "load the heat tracts table"
+RAIN = "load the rain tracts table"
 #: The reply to a request no loader's intent names: code that loads nothing.
 NO_REPLY = "# the test has no code for this node\nreturn None"
 
@@ -127,27 +131,30 @@ class _Lookups:
         )
 
 
-def _two_loaders_plan(with_stats=True):
-    """A plan of two data-loading nodes that share no edge, so one wave holds both."""
+def _two_loaders_plan(with_stats=True, reads=""):
+    """A plan of two data-loading nodes that share no edge, so one wave holds
+    both; each intent names *reads* too, a Data Catalog id, when given."""
+    tail = f" from {reads}" if reads else ""
     nodes = [
-        {"ref": "heat", "nodeType": DL, "title": "Heat", "intent": HEAT},
-        {"ref": "rain", "nodeType": DL, "title": "Rain", "intent": RAIN},
+        {"ref": "heat", "nodeType": DL, "title": "Heat", "intent": HEAT + tail},
+        {"ref": "rain", "nodeType": DL, "title": "Rain", "intent": RAIN + tail},
     ]
     plan = {"goal": "heat and rain by tract", "nodes": nodes, "edges": []}
     return "Plan.\n```curio.v1\n" + json.dumps({"dataflowPlan": plan}) + "\n```"
 
 
-def _two_loaders(client, user, token, monkeypatch, loaders):
+def _two_loaders(client, user, token, monkeypatch, loaders, reads=""):
     """The plan of two loaders, landed as ``TestVerifiedSolve._setup`` lands
     its plan, with its fake sandbox; then each loader's Solve answered with
     the code *loaders* gives for its intent, ``{DATASET}`` in it being the
-    dataset ``_setup`` seeds. ``(solve, ctx)``."""
+    dataset ``_setup`` seeds. Each intent names *reads* too, the dataset both
+    loaders read when it is not the one their titles name. ``(solve, ctx)``."""
     from utk_curio.backend.app.agents.application.turns import titles
     from utk_curio.backend.tests.test_agents import test_verified_rounds as verified_rounds
     from utk_curio.backend.tests.test_agents._reconstruction_driver import InProcessDriver
 
     solve = verified_rounds.TestVerifiedSolve()
-    solve._plan_tail = _two_loaders_plan
+    solve._plan_tail = lambda with_stats=True: _two_loaders_plan(with_stats, reads)
     ctx = solve._setup(client, user, token, monkeypatch, dl_replies=[solve.LOADER], with_stats=False)
     replies = {intent: code.replace("{DATASET}", ctx["dataset_id"]) for intent, code in loaders.items()}
 
@@ -155,7 +162,7 @@ def _two_loaders(client, user, token, monkeypatch, loaders):
         if messages and messages[0].get("content") == titles.title_prompt():
             return "Title"
         if "[delegated task" not in (messages[-1].get("content") or ""):
-            return _two_loaders_plan()
+            return _two_loaders_plan(reads=reads)
         asked = str(InProcessDriver.delegate_inputs(messages).get("intent") or "")
         return next((code for intent, code in replies.items() if intent in asked), NO_REPLY)
 
@@ -209,7 +216,10 @@ def test_a_dataset_two_nodes_read_at_once_whose_download_fails_is_asked_for_once
 
     user, token = user_and_token
     github = downloads._as_a_pip_install(tmp_path, monkeypatch, FakeGitHub(fail=OSError("Network is unreachable")))
-    solve, ctx = _two_loaders(client, user, token, monkeypatch, {HEAT: downloads._loading(), RAIN: downloads._loading()})
+    solve, ctx = _two_loaders(
+        client, user, token, monkeypatch, {HEAT: downloads._loading(), RAIN: downloads._loading()},
+        reads=downloads.MRT_ID,
+    )
     lookups = _Lookups(rounds=2)
     lookups.watch(monkeypatch)
 

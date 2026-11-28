@@ -12,7 +12,9 @@ Data.gov, …) is one registry entry, never a new gate.
 
 Outcomes are honest data:
 - ``verified``: the endpoint answered 2xx; evidence carries what was seen, and
-  ``webPage`` says the answer was a web page, which answered but is no data;
+  ``webPage`` says the answer was a web page, which answered but is no data,
+  or that the link is a page of a portal whose metadata confirmed its dataset
+  though the page itself answered no probe (``linkUnchecked``);
 - ``http-error``: it answered with an error status, which ``httpStatus`` names;
 - ``unreachable``: no answer came, the transport failed;
 - ``refused``: the egress policy refused the URL (SSRF shapes, schemes);
@@ -25,6 +27,7 @@ portal's usage policy asks of a client and as Curio's own Overpass client does.
 from __future__ import annotations
 
 import json
+import posixpath
 import re
 import time
 from urllib.parse import urlparse
@@ -154,9 +157,28 @@ def _refine_with(provider_module):
     fetched - so it is written once here rather than once per provider. What
     varies (the URL shape, the metadata endpoint, what counts as evidence)
     lives in the provider module, which is the only place that knows it.
+
+    The verdict is what the LINK answered (DISCOVERY-CATALOG.md part 6:
+    Verified for data, Web page for a page about the data). The metadata
+    endpoint's answer stands for it when the link is the family's own data
+    or metadata endpoint (its ``DATA_LINK_RE``), which serves the dataset the
+    metadata describes. Any other link of the family, such as the dataset's
+    page on the portal (a Hub ``/about``, a Socrata ``/d/<id>``), is probed
+    itself once its dataset is confirmed, and its answer is the verdict, with
+    the metadata's evidence on top: a page reads Web page, never Verified,
+    and is no link code can fetch. That probe spends *page_budget*, the run's
+    allowance for its rows' pages (``budgets.RUN_PAGE_PROBE_CALLS``), never
+    *budget*, whose later rows' describes come after the rows' probes; a
+    caller with a budget and no allowance gives each probe its own
+    (:data:`_PAGE_PROBE_CALLS`). A page that answers no 2xx (it refuses
+    robots, times out, or the allowance is spent) leaves the verdict the
+    metadata gave, with ``linkUnchecked`` saying why, a link no code fetches
+    (:func:`classify_access`), and reads Web page all the same (``webPage``):
+    its link is a page by its URL, unless it names a data file
+    (:func:`_names_a_data_file`), which keeps the metadata's verdict.
     """
 
-    def _refine(url: str, *, request_fn=None, resolver=None, budget=None,
+    def _refine(url: str, *, request_fn=None, resolver=None, budget=None, page_budget=None,
                 headers=None, params=None) -> dict:
         resource_id = provider_module.recognize(url)
         meta_url = provider_module.metadata_url(url, resource_id) if resource_id else None
@@ -173,18 +195,63 @@ def _refine_with(provider_module):
         outcome["datasetId"] = resource_id
         if outcome["status"] != "verified":
             return outcome
+        evidence: dict = {}
         try:
             # Reuse the probe's body. This used to re-fetch the identical URL
             # and throw the first response away, doubling the request count for
             # every Socrata row and its whole redirect chain with it.
             body = outcome.get("_body") or ""
             payload = body if provider_module.EVIDENCE_TAKES_TEXT else json.loads(body)
-            outcome.update(provider_module.metadata_evidence(payload))
+            evidence = provider_module.metadata_evidence(payload)
         except Exception:
             pass  # the generic verdict stands; the refinement is best-effort
+        if meta_url != url and not _answers_for_its_link(provider_module, url):
+            if page_budget is None and budget is not None:
+                page_budget = egress.CallBudget(_PAGE_PROBE_CALLS)
+            page = verify_endpoint(
+                url, request_fn=request_fn, resolver=resolver, budget=page_budget,
+                headers=headers, params=params
+            )
+            if page["status"] == "verified":
+                outcome = {**page, "provider": provider_module.PROVIDER_TYPE, "datasetId": resource_id}
+            else:
+                # A page by its URL all the same, unless it names a data file:
+                # it reads Web page, never Verified, which says the link
+                # answered with data.
+                outcome["linkUnchecked"] = str(page.get("detail") or page["status"])[:_DETAIL_MAX]
+                if not _names_a_data_file(url):
+                    outcome["webPage"] = True
+        if outcome["status"] == "verified":
+            outcome.update(evidence)
         return outcome
 
     return _refine
+
+
+#: The calls the probe of a row's page may make, its redirects among them,
+#: for a caller with a budget that gives no allowance for pages
+#: (:func:`_refine_with`).
+_PAGE_PROBE_CALLS = egress.MAX_REDIRECTS + 1
+
+
+def _names_a_data_file(url: str) -> bool:
+    """Whether *url*'s path names a data file by its suffix: a format the
+    Discovery Catalog reads (``formats.link_format``, such as ``.geojson`` or
+    ``.csv``) or an archive (``.zip``). Such a link is the data, never a page
+    about it, though its probe answered no 2xx."""
+    from utk_curio.backend.app.discovery.domain import formats
+
+    name = posixpath.basename(urlparse(url or "").path or "")
+    return formats.link_format(url) is not None or formats.archive_kind_of_name(name) is not None
+
+
+def _answers_for_its_link(provider_module, url: str) -> bool:
+    """Whether *url* is its provider family's own data or metadata endpoint
+    (the module's ``DATA_LINK_RE``), whose dataset the metadata endpoint
+    describes, so that the metadata's answer is what the link answers. A
+    family that declares none is read through its metadata, as before."""
+    shape = getattr(provider_module, "DATA_LINK_RE", None)
+    return shape is None or bool(shape.search(url))
 
 
 def _validators() -> list[tuple]:
@@ -223,10 +290,12 @@ _VALIDATORS: list = _LazyValidators()
 
 
 def verify_external_source(url: str | None, *, request_fn=None, resolver=None, budget=None,
-                           headers=None, params=None) -> dict:
+                           page_budget=None, headers=None, params=None) -> dict:
     """The one entry the Dataset Finder gate and the researcher enrichment
     call: dispatch to the matching refinement, else the generic probe; no
-    URL at all is an honest ``unverified``."""
+    URL at all is an honest ``unverified``. *page_budget* is the run's
+    allowance for its rows' pages, which a refinement's probe of a page link
+    spends instead of *budget* (:func:`_refine_with`)."""
     if not isinstance(url, str) or not url.strip():
         return {
             "status": "unverified",
@@ -241,7 +310,7 @@ def verify_external_source(url: str | None, *, request_fn=None, resolver=None, b
             # is the predicate.
             if recognize(url):
                 outcome = validator(
-                    url, request_fn=request_fn, resolver=resolver, budget=budget,
+                    url, request_fn=request_fn, resolver=resolver, budget=budget, page_budget=page_budget,
                     headers=headers, params=params,
                 )
                 break
@@ -349,6 +418,11 @@ def classify_access(observation: dict | None, url: str | None = None) -> dict:
     http_status = obs.get("httpStatus")
     kind = _content_type_kind(str(obs.get("contentType") or ""), obs.get("finalUrl") or url)
     title = str(obs.get("pageTitle") or "").strip()
+    if status == "verified" and obs.get("linkUnchecked"):
+        # Its portal's metadata confirmed the dataset; the link itself, a
+        # page of the portal, answered no probe, so what it serves is not known.
+        why = f"the portal's metadata confirms the dataset, but its link answered no probe: {obs['linkUnchecked']}"
+        return {"access": ACCESS_UNKNOWN, "why": why[:_ACCESS_WHY_MAX]}
     if status == "verified":
         if kind == "archive":
             why = (

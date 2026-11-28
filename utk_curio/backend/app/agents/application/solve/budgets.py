@@ -20,10 +20,22 @@ SOLVE_MAX_WORKERS = 3
 
 # A hard-crashed solve leaves the transient "solving" phase behind; a marker
 # older than this is treated as stale so the user is never wedged.
-#: dev/118: measured from ``solvingSince``, which every wave boundary
-#: refreshes — so "stale" means "no wave completed for 15 minutes", not "the
+#: dev/118: measured from the batch's heartbeat (:data:`SOLVE_HEARTBEAT`),
+#: which every wave boundary refreshes, else from ``solvingSince``, when the
+#: batch began: so "stale" means "no wave completed for 15 minutes", not "the
 #: batch started 15 minutes ago".
 SOLVE_STALE_SECONDS = 15 * 60
+
+#: The plan's ledger's field of when a batch's last wave landed, in epoch
+#: seconds: its heartbeat. ``solvingSince`` keeps when the batch began, which
+#: the plan line's clock counts from.
+SOLVE_HEARTBEAT = "solveHeartbeat"
+
+
+def solve_last_seen(session: dict) -> float:
+    """When the batch running on the plan's ledger *session* was last heard
+    of: its last wave's heartbeat, else its start."""
+    return max(float(session.get(SOLVE_HEARTBEAT) or 0), float(session.get("solvingSince") or 0))
 
 
 # dev/67-9 (DEC-054): the Simulation Mode driver — one transition function,
@@ -136,6 +148,14 @@ UPSTREAM_ROWS_MAX = 12
 #: as "refused — budget spent"). ``egress.MAX_CALLS_PER_RUN`` stays the bound
 #: on the MODEL's own web.fetch/web.search calls, a different budget.
 RUN_EGRESS_CALLS = content._CANDIDATES_MAX_ROWS_PER_LANE * 2
+
+#: The calls a run's checks of its rows' pages may make, apart from
+#: :data:`RUN_EGRESS_CALLS` and never from it (``verify._refine_with``): a row
+#: whose link is the dataset's page on its portal is checked itself once the
+#: portal's metadata confirmed the dataset, and the rows' describes come after
+#: the rows' checks. One call a row of a full lane; a row past it keeps the
+#: verdict its metadata gave. The run's total stays bounded, at the two summed.
+RUN_PAGE_PROBE_CALLS = content._CANDIDATES_MAX_ROWS_PER_LANE
 
 
 #: dev/118 (DEC-075): a Solve batch's wall-clock budget. Every node may cost

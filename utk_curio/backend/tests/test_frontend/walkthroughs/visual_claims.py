@@ -303,7 +303,12 @@ def data_export_is_one_button(ctx: Ctx) -> None:
 CHAT_GOAL = "[data-curio-chat-goal]"
 #: What the line offers while the dataflow has no goal.
 GOAL_EMPTY = "Add what this dataflow is for"
-LONG_GOAL = "Find heat islands in Chicago and rank them by population exposure"
+#: Longer than the Goal line in Curio's font in any window a chat opens in, so
+#: the scene shows it cut short (the check measures that it is).
+LONG_GOAL = (
+    "Find heat islands in Chicago, rank every tract by how many people live in its heat, "
+    "and map the hottest blocks beside the city's cooling centers"
+)
 #: A window narrow enough that the chat panel is 92% of it, below its 560px.
 NARROW_WINDOW = 520
 
@@ -362,10 +367,17 @@ def _goal_line_reads_whole(line, width: int) -> None:
 
     # 3. A long goal is cut short with an ellipsis rather than mid-word, is
     #    still wide enough to read, and leaves its Edit button on the line.
+    #    The goal is longer than the line in the font it is drawn in, measured
+    #    (its text wider than its box), so the claim shows in every window this
+    #    runs in, whatever the font.
     _write_goal(line, LONG_GOAL)
     shown = line.get_by_text(LONG_GOAL, exact=True).evaluate(
         "el => ({ client: el.clientWidth, scroll: el.scrollWidth,"
         " overflow: getComputedStyle(el).textOverflow })"
+    )
+    assert shown["scroll"] > shown["client"] + 1, (
+        f"the long goal fits the line {where} ({shown['scroll']}px of text in "
+        f"{shown['client']}px), so nothing shows it cut short"
     )
     assert shown["overflow"] == "ellipsis", (
         f"a goal longer than the line is cut mid-word {where} "

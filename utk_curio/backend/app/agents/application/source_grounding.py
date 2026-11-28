@@ -280,6 +280,14 @@ class GroundingContext:
     #: The content the node holds now, which is the user's own; None for a
     #: node the content would create.
     current_content: str | None = None
+    #: For a data-loading node whose Dataset Finder, asked before its first
+    #: round, found nothing to pick: whether a dataset of the Data Catalog
+    #: listing is tied to the node, so that its rounds may load it
+    #: (``grounding.datasets_tied_to``). The listing holds every dataset
+    #: Curio ships, which says nothing about the node, so a dataset of it no
+    #: tie holds is refused, unless the user asked for datasets by id, whose
+    #: own check (#411) names them. None ties every dataset of the listing.
+    tied: Callable[[CatalogRef], bool] | None = None
 
 
 @dataclass(frozen=True)
@@ -1609,6 +1617,22 @@ def _http_status(evidence: dict | None) -> int | None:
     return status if isinstance(status, int) else None
 
 
+def _not_tied(catalog: CatalogRef, ctx: GroundingContext) -> bool:
+    """Whether *catalog*, a dataset of the Data Catalog listing, is one the
+    node may not load because nothing ties it to the node
+    (``GroundingContext.tied``). Datasets the user asked for by id are held
+    by their own check, which names them (:func:`_unrequested_catalog_reads`)."""
+    return ctx.tied is not None and not ctx.requested_dataset_ids and not ctx.tied(catalog)
+
+
+def _not_tied_message(read_at: str, catalog: CatalogRef) -> str:
+    """Why the loader may not load *catalog*, read at *read_at* (:func:`_not_tied`)."""
+    return agent_text.message(
+        "grounding.not-tied-to-the-loader", read_at=read_at, dataset=repr(catalog.dataset_id),
+        title=labels.fit(catalog.title, _TITLE_MAX_CHARS),
+    )
+
+
 def _unrequested_catalog_reads(catalog_reads: list[tuple[str, str]], ctx: GroundingContext) -> list[str]:
     """#411: the user asked for particular catalog datasets. Code that reads
     catalog data but none of those put another dataset in their place, so each
@@ -1645,6 +1669,8 @@ def _judge_refs(
                         "grounding.not-in-catalog", call=ref.call, literal=repr(ref.literal), line=ref.line, kind=kind,
                     )
                 )
+            elif _not_tied(catalog, ctx):
+                violations.append(_not_tied_message(f"{ref.call}({ref.literal!r}) (line {ref.line})", catalog))
             else:
                 catalog_reads.append((f"{ref.call}({ref.literal!r}) (line {ref.line})", catalog.dataset_id))
                 source_refs.append({
@@ -1662,7 +1688,9 @@ def _judge_refs(
                 )
                 continue
             catalog = _catalog_match(ref.literal, ctx)
-            if catalog is not None:
+            if catalog is not None and _not_tied(catalog, ctx) and not _user_match(ref.literal, ctx):
+                violations.append(_not_tied_message(where, catalog))
+            elif catalog is not None:
                 if not _user_match(ref.literal, ctx):  # a path the user typed is theirs to load
                     catalog_reads.append((where, catalog.dataset_id))
                 source_refs.append({

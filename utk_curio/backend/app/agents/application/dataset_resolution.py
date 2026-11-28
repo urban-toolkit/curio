@@ -544,13 +544,27 @@ def row_key(lane: str, row: dict) -> str:
 
 def _needs_install(pick: dict) -> bool:
     """A catalog pick whose file is not readable yet: neither installed into the
-    dataflow nor held in the account store (a download still running counts)."""
-    return pick.get("lane") == "catalog" and not pick.get("installed") and not pick.get("imported")
+    dataflow nor held in the account store (a download still running counts);
+    or one an invited editor's pick asked the dataflow's owner to add
+    (``awaitsOwner``), which waits for her review though his own store holds
+    it, as every pick of his of a dataset the dataflow does not hold does."""
+    return pick.get("lane") == "catalog" and not pick.get("installed") and (
+        not pick.get("imported") or bool(pick.get("awaitsOwner"))
+    )
 
 
-def acquired_pick(row: dict, dataset_id: str) -> dict:
+def _from(origin: str | None) -> dict:
+    """A downloaded pick's ``provider``: where its data comes from (*origin*,
+    ``acquire._picked_from``), which the card's Recorded line names in place of
+    the Data Catalog it lands in."""
+    origin = str(origin or "").strip()[:120]
+    return {"provider": origin} if origin else {}
+
+
+def acquired_pick(row: dict, dataset_id: str, *, origin: str | None = None) -> dict:
     """The catalog pick a downloaded external row becomes. The file is in the
-    account store, so ``curio_data_path("<id>")`` resolves it like an import."""
+    account store, so ``curio_data_path("<id>")`` resolves it like an import.
+    *origin* is where its data comes from (:func:`_from`)."""
     return {
         "lane": "catalog",
         "name": str(row.get("name") or dataset_id)[:120],
@@ -559,12 +573,14 @@ def acquired_pick(row: dict, dataset_id: str) -> dict:
         "installed": False,
         "imported": True,
         "discoverySource": {"sourceId": row.get("sourceId"), "resourceId": row.get("resourceId")},
+        **_from(origin),
     }
 
 
-def acquiring_pick(row: dict, job_id: object) -> dict:
+def acquiring_pick(row: dict, job_id: object, *, origin: str | None = None) -> dict:
     """The catalog pick for a download still running. It waits like an
-    uninstalled dataset until ``settle_acquisitions`` sees the file held."""
+    uninstalled dataset until ``settle_acquisitions`` sees the file held.
+    *origin* is where its data comes from (:func:`_from`)."""
     return {
         "lane": "catalog",
         "name": str(row.get("name") or row.get("resourceId") or "")[:120],
@@ -572,6 +588,7 @@ def acquiring_pick(row: dict, job_id: object) -> dict:
         "installed": False,
         "discoverySource": {"sourceId": row.get("sourceId"), "resourceId": row.get("resourceId")},
         "acquiring": {"jobId": str(job_id or "")},
+        **_from(origin),
     }
 
 
@@ -607,7 +624,9 @@ def settle_acquisitions(spec: dict, held: dict) -> list[str]:
             discovered = pick.get("discoverySource") or {}
             dataset_id = held.get((discovered.get("sourceId"), discovered.get("resourceId")))
             if dataset_id:
-                picks[index] = acquired_pick({**discovered, "name": pick.get("name")}, dataset_id)
+                picks[index] = acquired_pick(
+                    {**discovered, "name": pick.get("name")}, dataset_id, origin=pick.get("provider"),
+                )
                 settled = True
         if not settled:
             continue
@@ -729,6 +748,46 @@ def held_datasets(spec: dict | None) -> set[str]:
         str(ref.get("datasetId") or ref.get("id"))
         for ref in refs if isinstance(ref, dict) and (ref.get("datasetId") or ref.get("id"))
     }
+
+
+#: The parts that hold a candidates card: the Finder's own, and its copy in a
+#: chat that asked for it.
+_CARD_PARTS = ("datasetCandidates", "sourcePick")
+
+
+def cards_as_held(turns: list, spec: dict | None) -> list:
+    """*turns* of a chat with each candidates card in them saying, of each
+    Data Catalog row, whether the dataflow of *spec* holds its dataset now
+    (``installed``, :func:`held_datasets`), not as the listing said when the
+    card was offered. Once a pick for one loader adds a dataset, the card of
+    another loader that offers it says so, as does a copy a chat that asked
+    holds. The pick reads the listing again either way
+    (:func:`resolve_picks`); the rows keep the order they were offered in.
+    The turns are copied where a card changes; the stored ones stay."""
+    held = held_datasets(spec)
+    out = []
+    for turn in turns or []:
+        content = turn.get("content") if isinstance(turn, dict) else None
+        if isinstance(content, list) and any(isinstance(p, dict) and p.get("type") in _CARD_PARTS for p in content):
+            turn = {**turn, "content": [
+                card_as_held(part, held) if isinstance(part, dict) and part.get("type") in _CARD_PARTS else part
+                for part in content
+            ]}
+        out.append(turn)
+    return out
+
+
+def card_as_held(part: dict, held: set[str]) -> dict:
+    """The candidates card *part* with each Data Catalog row ``installed`` as
+    the dataflow holds its dataset (*held*, :func:`held_datasets`); a copy."""
+    lanes = part.get("lanes") if isinstance(part.get("lanes"), dict) else {}
+    rows = lanes.get("catalog")
+    if not isinstance(rows, list):
+        return part
+    return {**part, "lanes": {**lanes, "catalog": [
+        {**row, "installed": str(row["datasetId"]) in held} if isinstance(row, dict) and row.get("datasetId") else row
+        for row in rows
+    ]}}
 
 
 def installs_awaited(spec: dict | None) -> set[str]:
@@ -892,6 +951,10 @@ def initiate(
         loop_ctx, text, catalog_rows, name=finder_name,
     )
     if part is None:
+        # No card shows its candidates: its chat says what it found and why
+        # none is offered, below its reply.
+        delegates.say_no_card(user_key, project_id, _home or attachment_id, loop_ctx.get(delegates.NO_CARD),
+                              label=node_label(user_key, project_id, node))
         return {"status": "no-candidates", "attachmentId": attachment_id,
                 "detail": model_text[:300]}
     total = _offer_the_card(user_key, project_id, node, part, attachment_id, parent_attachment_id,
@@ -1010,9 +1073,11 @@ def _mirror_candidates_turn(
 ) -> None:
     """The same candidates in the chat that asked for them (*asker_id*, the
     agent whose Solve or Build & validate reached the node): one line that
-    names the node and its Dataset Finder, which the asking agent's next runs
-    read in their context, and the card, a ``sourcePick`` part. The card is
-    no text, so no run reads it (``sessions.context_messages``), and its pick
+    asks for the node's source and counts what its Dataset Finder found
+    ("Pick a source for **CPL branches**. Its Dataset Finder found 4."),
+    which the asking agent's next runs read in their context, and the card, a
+    ``sourcePick`` part, its rows in the Finder's card's order. The card is no
+    text, so no run reads it (``sessions.context_messages``), and its pick
     posts on the route of the Finder (*finder_id*), which records it. Read
     outside the spec lock: a node with no title is named by its template's
     label, from the package store."""
@@ -1029,7 +1094,7 @@ def _mirror_candidates_turn(
             user_key, project_id, session_id, asker_id,
             [sessions.make_turn(
                 "agent",
-                f"**{label}** needs a source. Its {finder_name} found {_counted(total)}: pick one with Use this source.",
+                f"Pick a source for **{label}**. Its {finder_name} found {total}.",
                 content=[{
                     "type": "sourcePick",
                     "finderAttachmentId": finder_id,
@@ -1037,8 +1102,10 @@ def _mirror_candidates_turn(
                     "nodeLabel": label,
                     **({"discoveryId": part["discoveryId"]} if part.get("discoveryId") else {}),
                     "lanes": part.get("lanes") or {},
-                    # Its lanes as the Finder's card draws them, best first.
+                    # Its lanes and its rows as the Finder's card draws them,
+                    # best first.
                     **({"laneOrder": part["laneOrder"]} if part.get("laneOrder") else {}),
+                    **({"rowOrder": part["rowOrder"]} if part.get("rowOrder") else {}),
                 }],
             )],
         )
@@ -1102,6 +1169,8 @@ def ask_again(user_key: str, project_id: str, node: dict, asker_id: str) -> bool
         part = _offered_part(user_key, project_id, finder)
         if part is None:
             return False
+        # Its rows say what the dataflow holds now, not when it was offered.
+        part = card_as_held(part, held_datasets(spec))
         # The card first, then the record: a tab that sees the record name this
         # chat among the askers finds the card in it.
         _mirror_candidates_turn(

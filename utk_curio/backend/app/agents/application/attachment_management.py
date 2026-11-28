@@ -25,6 +25,7 @@ from utk_curio.backend.app.agents.application.proposals import store as agents_s
 from utk_curio.backend.app.agents.application.solve import node_work as agents_node_work
 from utk_curio.backend.app.agents.application.solve import session as agents_session
 from utk_curio.backend.app.agents.application.solve import simulation as agents_simulation
+from utk_curio.backend.app.agents.application.solve import validate as agents_validate
 from utk_curio.backend.app.agents.application.turns import prompts as agents_prompts
 from utk_curio.backend.app.agents.application.turns import turn_jobs
 from utk_curio.backend.app.agents.domain import content
@@ -121,8 +122,10 @@ def _attachment_card(spec: dict, record: dict, user_key: str, *,
         # The plan the agent landed, whose nodes Build & validate and Solve fill.
         "planProposal": agents_store._proposal_summary(record.get("planProposal")),
         # The Dataflow Builder orchestration session (dev/52 DR-2) — drives
-        # the phase-aware builder panel; absent for every other agent.
-        "builderSession": record.get("builderSession"),
+        # the phase-aware builder panel; absent for every other agent. Its
+        # checks are those that still hold: a node whose code changed after
+        # its check, by anyone, claims none.
+        "builderSession": agents_validate.session_as_it_holds(spec, record.get("builderSession")),
         # The server's word on what runs on that plan now (``node_work``): the
         # mode of its Build & validate, and its plan row's Solve, ``{ref,
         # nodeId}``. A tab trusts these and never its own clock: a build an
@@ -308,7 +311,9 @@ def get_attachment_session(user_key: str, project_id: str, attachment_id: str) -
     leaves the asks (by its execution id), so a tab never shows it twice or
     misses it. With them, how many times the chat was cleared (``clears``):
     a tab that finds it moved on since its last read knows the chat was
-    cleared, from whichever tab, and drops the turns only it kept."""
+    cleared, from whichever tab, and drops the turns only it kept. Each
+    candidates card in it says which of its datasets the dataflow holds now
+    (``dataset_resolution.cards_as_held``)."""
     spec = agents_spec_reads._read_spec_or_404(user_key, project_id)
     record = agents_spec_reads._record_or_404(spec, attachment_id)
     asks = turn_jobs.asks_of(user_key, project_id, attachment_id)
@@ -318,9 +323,47 @@ def get_attachment_session(user_key: str, project_id: str, attachment_id: str) -
         if isinstance(session_id, str)
         else ([], 0)
     )
+    turns = agents_dataset_resolution.cards_as_held(turns, spec)
     settled = {(turn.get("execution") or {}).get("executionId") for turn in turns if isinstance(turn, dict)}
     asks = [each for each in asks if not _settled_in(each, settled)]
+    _say_which_cards_are_gone(user_key, project_id, spec, turns)
     return {"attachmentId": attachment_id, "sessionId": session_id, "turns": turns, "asks": asks, "clears": clears}
+
+
+def _say_which_cards_are_gone(user_key: str, project_id: str, spec: dict, turns: list) -> None:
+    """Mark ``gone`` each line of a Dataset Finder's chat that says another
+    chat holds the card of its candidates (a ``candidatesElsewhere`` part)
+    once that chat no longer does: its agent left the dataflow, or the chat
+    was cleared and holds no card of that id. The chat then draws the
+    Finder's reply whole and says nothing of the other chat. Read each time
+    the chat is read; the transcript keeps the line as it was written."""
+    held: dict = {}
+
+    def cards_of(attachment_id: object) -> set | None:
+        if attachment_id not in held:
+            record = attachments.get_attachment(spec, attachment_id) if isinstance(attachment_id, str) else None
+            session_id = (record or {}).get("sessionId")
+            ids: set | None = None
+            if record is not None:
+                their_turns = (
+                    sessions.read_session(user_key, project_id, session_id)[0] if isinstance(session_id, str) else []
+                )
+                ids = {
+                    part.get("discoveryId")
+                    for turn in their_turns if isinstance(turn, dict)
+                    for part in turn.get("content") or []
+                    if isinstance(part, dict) and part.get("type") == "datasetCandidates"
+                }
+            held[attachment_id] = ids
+        return held[attachment_id]
+
+    for turn in turns:
+        for part in (turn.get("content") or []) if isinstance(turn, dict) else []:
+            if not (isinstance(part, dict) and part.get("type") == "candidatesElsewhere"):
+                continue
+            ids = cards_of(part.get("attachmentId"))
+            if ids is None or (part.get("discoveryId") or None) not in ids:
+                part["gone"] = True
 
 
 def _settled_in(asked: dict, settled: set) -> bool:

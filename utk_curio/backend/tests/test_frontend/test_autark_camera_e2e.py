@@ -35,14 +35,13 @@ from .utils import (
     frame_nodes,
     node_locator,
     park_pointer,
-    play_node,
+    play_node_and_wait_for_its_run,
     read_node_error_text,
     require_owner_view,
     require_project_page,
     require_user_auth,
-    run_node_and_wait,
+    run_node_and_wait_for_the_maps_it_feeds,
     stub_login_and_enter_workflow,
-    wait_for_node_settled,
     webgpu_adapter,
 )
 from .utils.node_drawings import _AUTK_MAP_PIXELS_IN_FRAME_JS, true_up
@@ -159,10 +158,13 @@ def _open_with_both_maps_drawn(page, app_frontend, current_server, *, username: 
     adapter = webgpu_adapter(page)
     assert adapter, f"drawing an Autark map needs a WebGPU adapter, which CI's GPU job has: {adapter}"
 
-    run_node_and_wait(page, LOADER, node_type="DATA_LOADING", timeout_ms=120000)
+    # The loader's run hands both maps its rows, which they draw on their own,
+    # and each Play is a second run of its map: each wait is for the run it names.
+    run_node_and_wait_for_the_maps_it_feeds(
+        page, LOADER, [FRAMED, TILTED], node_type="DATA_LOADING", timeout_ms=120000,
+    )
     for map_id in (FRAMED, TILTED):
-        play_node(page, map_id)
-        status = wait_for_node_settled(page, map_id, node_type="autk-grammar", timeout_ms=120000)
+        status = play_node_and_wait_for_its_run(page, map_id, node_type="autk-grammar", timeout_ms=120000)
         detail = read_node_error_text(node_locator(page, map_id)) if status == "error" else ""
         assert status == "done", f"the map {map_id} did not draw: {detail}"
         assert_autark_map_drawn(page, map_id)
@@ -345,9 +347,8 @@ def test_a_map_whose_camera_pitch_is_90_fails_with_the_grammars_sentence_and_dra
     adapter = webgpu_adapter(page)
     assert adapter, f"drawing an Autark map needs a WebGPU adapter, which CI's GPU job has: {adapter}"
 
-    run_node_and_wait(page, LOADER, node_type="DATA_LOADING", timeout_ms=120000)
-    play_node(page, EDGE_ON)
-    status = wait_for_node_settled(page, EDGE_ON, node_type="autk-grammar", timeout_ms=120000)
+    run_node_and_wait_for_the_maps_it_feeds(page, LOADER, [EDGE_ON], node_type="DATA_LOADING", timeout_ms=120000)
+    status = play_node_and_wait_for_its_run(page, EDGE_ON, node_type="autk-grammar", timeout_ms=120000)
     detail = read_node_error_text(node_locator(page, EDGE_ON)) or ""
     assert status == "error", f"the map with a camera pitch of 90 ran: {status} {detail}"
     assert EDGE_ON_REFUSAL in detail, f"the map with a camera pitch of 90 failed with {detail!r}, not the grammar's sentence"
