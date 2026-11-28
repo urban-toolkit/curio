@@ -825,7 +825,11 @@ class TestAPlanWaitsAsItsSourceDoes:
         assert dr.source_record(h.spec(), h.load)["status"] == dr.STATE_RESOLVED
         session = _plan_session(h)
         assert session["nodeStates"]["load"] == "created", session
-        assert "pauseReason" not in session, session
+        # The applied install starts no run: the pause stands, saying the
+        # source was added, for its Resume (step 5.6 of the agent chat plan).
+        reason = session.get("pauseReason") or {}
+        assert [(n.get("ref"), n.get("added")) for n in reason.get("nodes") or []] == [("load", True)], session
+        assert "was added" in reason["message"] and "press Resume" in reason["message"], session
 
     def test_a_portal_pick_keeps_the_plan_waiting_for_its_import(
         self, client, user_and_token, tmp_curio, monkeypatch
