@@ -197,6 +197,46 @@ def _his_build_of_the_plan_ends_before_the_loader(h, client, ended: str) -> None
     _rewrite(h, _paused)
 
 
+def _his_picks_on_two_loaders(client, db, user_and_token, monkeypatch, *, stepping: bool = False):
+    """Dev's B cut to two storms, with an editor: Bob's Build & validate, or
+    his two Steps (*stepping*), left both loaders waiting for their source;
+    he picks one dataset of his own on both cards, one request, which Alice
+    applies. Returns ``(harness, alice's token, dataset id)``."""
+    from utk_curio.backend.app.projects import access
+
+    alice, alice_token = user_and_token
+    bob = _account(db, "bob", "Bob", BOB_TOKEN)
+    dataset_id = _a_dataset(bob, "Peak depths")
+    h = _Harness(client, alice, alice_token, monkeypatch, plan=TWO_STORMS,
+                 discover_replies=[_catalog_reply((dataset_id, "Peak depths", 97, "the storms' peaks"))],
+                 dl_replies=[_reads(dataset_id)])
+    access.add_editor(alice, h.pid, "bob")
+    h.token = BOB_TOKEN
+    for _ in range(2 if stepping else 1):
+        h.simulate("step" if stepping else "auto")
+    for loader in h.loaders:
+        picked = _select(h, h.finder_attachment_id(loader), [{"lane": "catalog", "key": dataset_id}])
+        assert picked.status_code == 200, picked.get_data(as_text=True)
+    _the_owner_applies(client, h, alice_token)
+    return h, alice_token, dataset_id
+
+
+def _taken(h, finder: str) -> float:
+    """When a tab took the go-on of the Dataset Finder *finder*."""
+    return _listed(h, BOB_TOKEN)[finder]["sourceRecord"]["goesOn"]["claimedAt"]
+
+
+def _its_start_failed(h, client, finder: str, why: str, taken) -> dict:
+    """Bob's tab says its start of the run the go-on of *finder* names was
+    refused, naming the go-on it answers (*taken*)."""
+    r = client.post(
+        f"/api/agents/projects/{h.pid}/attachments/{finder}/dataset-selection/goes-on",
+        json={"failed": why, "taken": taken}, headers=_auth(BOB_TOKEN),
+    )
+    assert r.status_code == 200, r.get_data(as_text=True)
+    return r.get_json()
+
+
 def _refuse_installs(monkeypatch, why: str = "the store is full") -> None:
     """The Data Catalog refuses to add any dataset to a dataflow."""
     from utk_curio.backend.app.datasets.application.catalog_service import DatasetCatalogService
@@ -509,11 +549,9 @@ class TestTheOwnersApplyLetsThePlanGoOn:
         h, alice_token, _bob, _dataset_id, _body = _an_editors_pick_waits(client, db, user_and_token, monkeypatch)
         _the_owner_applies(client, h, alice_token)
         assert _goes_on(h, BOB_TOKEN).get("continueWith") == "build"
-        r = client.post(
-            f"/api/agents/projects/{h.pid}/attachments/{h.finder_attachment_id()}/dataset-selection/goes-on",
-            json={"failed": "the model's key was refused"}, headers=_auth(BOB_TOKEN),
-        )
-        assert (r.status_code, r.get_json()) == (200, {"delegated": None}), r.get_data(as_text=True)
+        answer = _its_start_failed(h, client, h.finder_attachment_id(), "the model's key was refused",
+                                   _taken(h, h.finder_attachment_id()))
+        assert answer == {"delegated": None}, answer
         record = _listed(h, BOB_TOKEN)[h.finder_attachment_id()]["sourceRecord"]
         assert "goesOn" not in record, record
         said = record.get("next") or ""
@@ -645,6 +683,120 @@ class TestTheOwnersApplyLetsThePlanGoOn:
         assert delegated.get("status") == "skipped", delegated
         said = dr.source_record(h.spec(), h.load).get("next") or ""
         assert "could not start" in said and "being solved" in said and "Solve this node" in said, said
+
+    def test_her_step_carries_out_only_the_go_on_of_the_node_it_acts_on(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        """Bob's tab took the 50-year loader's go-on, and Alice pressed Step
+        before his tab started its run. Her Step acts on the 10-year loader,
+        and it carried out every go-on of the plan, his among them: his
+        loader stayed created with nothing to go on. It carries out the
+        10-year loader's alone, and his run builds his."""
+        h, alice_token, dataset_id = _his_picks_on_two_loaders(client, db, user_and_token, monkeypatch)
+        first, second = (h.finder_attachment_id(loader) for loader in h.loaders)
+        assert _goes_on(h, BOB_TOKEN, second).get("continueWith") == "build"
+        h.token = alice_token
+        h.simulate("step")
+        records = _listed(h, BOB_TOKEN)
+        assert "goesOn" not in (records[first]["sourceRecord"] or {}), records[first]
+        assert (records[second]["sourceRecord"].get("goesOn") or {}).get("continueWith") == "build", records[second]
+        h.token = BOB_TOKEN
+        assert h.simulate("auto")[-1][1].get("status") == "completed"
+        assert f'curio_load_data("{dataset_id}")' in h.node_content(h.loaders[1])
+
+    def test_two_loaders_he_was_stepping_each_get_their_step_in_plan_order(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        """Steps go in plan order, and a validated node is approved before
+        the next is touched. The Step his tab took for the 50-year loader
+        approved the 10-year one, and its go-on went with it: the 50-year
+        loader stayed created. Its go-on stays until a Step acts on it."""
+        h, _alice_token, _dataset_id = _his_picks_on_two_loaders(
+            client, db, user_and_token, monkeypatch, stepping=True,
+        )
+        first, second = (h.finder_attachment_id(loader) for loader in h.loaders)
+        assert _goes_on(h, BOB_TOKEN, first).get("continueWith") == "step"
+        h.simulate("step")
+        assert _goes_on(h, BOB_TOKEN, second).get("continueWith") == "step"
+        h.simulate("step")
+        assert _plan_session(h)["nodeStates"]["load_50"] == "created"
+        assert (_listed(h, BOB_TOKEN)[second]["sourceRecord"].get("goesOn") or {}).get("continueWith") == "step"
+        _rewrite(h, _every_go_on_taken_long_ago)
+        assert _goes_on(h, BOB_TOKEN, second).get("continueWith") == "step"
+        h.simulate("step")
+        assert _plan_session(h)["nodeStates"]["load_50"] != "created"
+        assert "goesOn" not in (_listed(h, BOB_TOKEN)[second]["sourceRecord"] or {})
+
+    def test_a_build_that_failed_to_start_takes_the_plans_other_build_go_ons_with_it(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        """One Apply released two loaders his Build & validate paused on. His
+        tab's Build & validate was refused for good; the other go-on would
+        start the same run, and its start failed again, a toast each time.
+        Both go, and each record says why."""
+        h, _alice_token, _dataset_id = _his_picks_on_two_loaders(client, db, user_and_token, monkeypatch)
+        first, second = (h.finder_attachment_id(loader) for loader in h.loaders)
+        assert _goes_on(h, BOB_TOKEN, first).get("continueWith") == "build"
+        answer = _its_start_failed(h, client, first, "the model's key was refused", _taken(h, first))
+        assert answer == {"delegated": None}, answer
+        records = _listed(h, BOB_TOKEN)
+        for finder in (first, second):
+            record = records[finder]["sourceRecord"]
+            assert "goesOn" not in record, record
+            assert "the model's key was refused" in (record.get("next") or ""), record
+        _rewrite(h, _every_go_on_taken_long_ago)
+        assert _claimed(h, BOB_TOKEN, second) == {"delegated": None}
+
+    def test_a_failed_report_names_the_go_on_it_answers_and_says_plain_words(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        """A report of a refused start that names an older take changes
+        nothing; one that names the go-on says its reason in plain words,
+        bounded."""
+        h, alice_token, _bob, _dataset_id, _body = _an_editors_pick_waits(client, db, user_and_token, monkeypatch)
+        _the_owner_applies(client, h, alice_token)
+        finder = h.finder_attachment_id()
+        assert _goes_on(h, BOB_TOKEN).get("continueWith") == "build"
+        taken = _taken(h, finder)
+        _its_start_failed(h, client, finder, "an older tab's refusal", taken - 60)
+        assert (_listed(h, BOB_TOKEN)[finder]["sourceRecord"].get("goesOn") or {}).get("claimedAt") == taken
+        _its_start_failed(h, client, finder, "the key was refused\n<b>loudly</b>\t" * 40, taken)
+        record = _listed(h, BOB_TOKEN)[finder]["sourceRecord"]
+        said = record.get("next") or ""
+        assert "goesOn" not in record and "the key was refused" in said, record
+        assert not any(mark in said for mark in ("\n", "\t", "<b>", "</b>")), said
+        assert len(said) <= 320, len(said)
+
+    def test_outside_a_plan_a_loader_with_no_builder_is_told_to_attach_one(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        """Outside a plan, the loader's Node Builder was taken off before
+        his tab took the go-on. The record said to Solve the node in its Node
+        Builder's chat, which no longer was there; it says what its own
+        reason says to do."""
+        from utk_curio.backend.app.projects import access
+        from utk_curio.backend.tests.test_agents.test_dataset_discovery_routes import _solve_this_node
+
+        alice, alice_token = user_and_token
+        bob = _account(db, "bob", "Bob", BOB_TOKEN)
+        dataset_id = _a_dataset(bob, "Library branches")
+        h = _Harness(client, alice, alice_token, monkeypatch,
+                     discover_replies=[_catalog_reply((dataset_id, "Library branches", 90, "the branches"))],
+                     dl_replies=[_reads(dataset_id)])
+        access.add_editor(alice, h.pid, "bob")
+        h.token = BOB_TOKEN
+        builder = h.node_builder_attachment_id()
+        assert _solve_this_node(h, builder).get("verdict") == "awaiting-source"
+        picked = _select(h, h.finder_attachment_id(), [{"lane": "catalog", "key": dataset_id}])
+        assert picked.status_code == 200, picked.get_data(as_text=True)
+        _the_owner_applies(client, h, alice_token)
+        gone = client.delete(f"/api/agents/projects/{h.pid}/attachments/{builder}", headers=_auth(alice_token))
+        assert gone.status_code in (200, 204), gone.get_data(as_text=True)
+        delegated = _goes_on(h, BOB_TOKEN)
+        assert delegated.get("status") == "no-builder", delegated
+        said = dr.source_record(h.spec(), h.load).get("next") or ""
+        assert "could not start" in said and "attach" in said, said
+        assert "in its Node Builder's chat" not in said, said
 
     def test_the_pick_says_the_plan_goes_on_once_it_is_added_and_names_no_control(
         self, client, db, user_and_token, tmp_curio, monkeypatch
@@ -968,6 +1120,31 @@ class TestAPicksDownloadIsNamedAndJoinsTheDataflow:
         assert landed not in _held_by_the_dataflow(h)
         said = dr.source_record(h.spec(), h.load).get("next") or ""
         assert "could not be added to the dataflow" in said and "the store is full" in said, said
+
+    def test_a_download_that_lands_later_and_cannot_join_says_so_in_the_chats_of_its_pick(
+        self, client, user_and_token, tmp_curio, monkeypatch
+    ):
+        """DISCOVERY-CATALOG.md says the chat says so: a pick's chats say
+        what comes of it in a turn, and the record's ``next`` alone, which
+        main's Recorded card does not draw, reached no chat."""
+        from utk_curio.backend.app.datasets.repositories import user_store
+
+        user, token = user_and_token
+        _the_portals(monkeypatch)
+        _downloads(monkeypatch)
+        h = _a_libraries_card(client, user, token, monkeypatch)
+        picked = _select(h, h.finder_attachment_id(), [{"lane": "external", "key": f"{CHICAGO}/{LIBRARIES}"}])
+        assert picked.status_code == 200, picked.get_data(as_text=True)
+        landed = _a_dataset(user, LIBRARIES_NAME)
+        monkeypatch.setattr(user_store.UserDatasetRepository, "discovery_resource_index",
+                            lambda self: {(CHICAGO, LIBRARIES): landed})
+        _refuse_installs(monkeypatch)
+        with monkeypatch.context() as patched:
+            patched.setattr(spec_reads, "_acting_user", lambda: user)
+            acquire._settle_discovery_acquisitions(h.ukey, h.pid)
+        for chat in (h.finder_attachment_id(), h.att):
+            said = h.session_turns(chat)[-1].get("text") or ""
+            assert "could not be added to the dataflow" in said and "the store is full" in said, (chat, said)
 
 
 # ── 6. A sentence never changes the case of a name it starts with ────────────
