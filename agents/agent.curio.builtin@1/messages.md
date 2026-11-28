@@ -1308,6 +1308,10 @@ the agent asked for datasets
 
 {who} returned no recognizable datasetCandidates block; report that honestly, and do not invent candidates or a source
 
+## dataset.candidates-block-unparsed
+
+your previous reply's datasetCandidates block does not parse ({error}). Reply again with the whole block, as valid JSON with every object and list closed, and a one-line summary; nothing else
+
 ## dataset.candidates-none-usable-dropped
 
 (dropped {dropped} catalog row{s} that the Data Catalog does not hold)

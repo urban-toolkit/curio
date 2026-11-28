@@ -54,13 +54,16 @@ SOURCE_WAITS = (AWAITING_SOURCE, AWAITING_DOWNLOAD, AWAITING_INSTALL)
 def plan_wait_state(spec: dict, node_id: str | None, user_key: str) -> str:
     """The state a plan node whose source waited is in now, as its Dataset
     Finder's record in *spec* says (``dataset_resolution.source_wait``): it
-    waits for the user, for a download or for an install, or, when its
-    source waits for nothing more, it is placed again (``created``): the pick
-    resolved it, the download landed, the install was applied, or the record
-    went and the next validation asks the Finder again."""
+    waits for the user (a pick, or with no card the user's ask for another
+    search, whose card it then waits on), for a download or for an install,
+    or, when its source waits for nothing more, it is placed again
+    (``created``): the pick resolved it, the download landed, the install was
+    applied, or the record went and the next validation asks the Finder
+    again."""
     record = agents_dataset_resolution.source_record(spec, node_id, user_key=user_key) if node_id else None
     return {
         agents_dataset_resolution.WAITS_FOR_PICK: AWAITING_SOURCE,
+        agents_dataset_resolution.WAITS_FOR_SEARCH: AWAITING_SOURCE,
         agents_dataset_resolution.WAITS_FOR_DOWNLOAD: AWAITING_DOWNLOAD,
         agents_dataset_resolution.WAITS_FOR_INSTALL: AWAITING_INSTALL,
     }.get(agents_dataset_resolution.source_wait(record), "created")

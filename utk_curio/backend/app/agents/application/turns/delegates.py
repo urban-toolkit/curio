@@ -1189,6 +1189,75 @@ def _draft_corrector(
     return _redelegate
 
 
+#: How many characters before a candidates block's parse error its reason
+#: quotes, so the Finder asked again sees where the block broke.
+_BLOCK_ERROR_CONTEXT = 60
+
+#: The fenced blocks of a reply, as :func:`_extract_candidates_reply` reads them.
+_FENCED_BLOCK_RE = _re2.compile(r"```[A-Za-z0-9_.-]*[ \t]*\n(.*?)\n?```", _re2.DOTALL)
+
+
+def _candidates_block_error(child_text: str) -> str | None:
+    """Why the ``datasetCandidates`` block of a delegated Dataset Finder's
+    reply does not parse, or None: its block parses
+    (:func:`_extract_candidates_reply`), or the reply holds no such block, as
+    prose holds none. Its block is the reply's JSON, the whole reply or one
+    fenced block of any language tag, that names ``datasetCandidates``, or a
+    fenced block that names it and is cut off before its fence closes. The
+    reason names the JSON error, where it is and the words just before it,
+    as a draft's parse error names its own
+    (:func:`_extract_draft_params_verbose`), so the Finder asked again can
+    mend the block (:func:`_asked_again_for_the_block`)."""
+    if not isinstance(child_text, str) or "datasetCandidates" not in child_text:
+        return None
+    if _extract_candidates_reply(child_text) is not None:
+        return None
+    stripped = child_text.strip()
+    blocks = [m.group(1).strip() for m in _FENCED_BLOCK_RE.finditer(child_text)]
+    if stripped.startswith("{"):
+        blocks.insert(0, stripped)
+    for block in (b for b in blocks if "datasetCandidates" in b):
+        try:
+            _json.loads(block)
+        except ValueError as exc:
+            at = getattr(exc, "pos", None)
+            near = f", near {block[max(0, at - _BLOCK_ERROR_CONTEXT):at + 1]!r}" if isinstance(at, int) else ""
+            return f"{exc}{near}"
+        return "it parses, but its datasetCandidates holds no lanes object"
+    parts = child_text.split("```")
+    if len(parts) % 2 == 0 and "datasetCandidates" in parts[-1]:
+        # An odd count of fences: the last block never closed, as a reply cut
+        # off before its block ended reads.
+        return "the block was cut off before its closing fence"
+    return None
+
+
+def _asked_again_for_the_block(child_text: str, ask_again) -> str:
+    """The reply of a delegated Dataset Finder to mint its candidates from:
+    *child_text*, or, when its candidates block does not parse
+    (:func:`_candidates_block_error`), the reply of the same Finder asked
+    once more for the block. *ask_again* ``(extra inputs) -> (status,
+    text)`` runs it with the inputs of its first run and these: the reply,
+    and the parse error named (``previousAttempt``, ``validationError``), the
+    inputs of every delegate's correction (:func:`_draft_corrector`). It is
+    asked once: a block that still does not parse counts as found nothing,
+    as a reply with no block does. A run that fails, or raises, leaves the
+    first reply. A Solve's ask (``dataset_resolution.initiate``) and a chat's
+    delegation (``turn_loop``) both read their Finder's reply through it."""
+    why = _candidates_block_error(child_text)
+    if why is None or ask_again is None:
+        return child_text
+    try:
+        status, again = ask_again({
+            "previousAttempt": child_text[:6000],
+            "validationError": agent_text.message("dataset.candidates-block-unparsed", error=why)[:2000],
+        })
+    except Exception:  # noqa: BLE001 - the first reply counts as it is
+        log.warning("The Dataset Finder could not be asked again for its candidates block", exc_info=True)
+        return child_text
+    return again if status == "ok" and isinstance(again, str) and again.strip() else child_text
+
+
 def _draft_refusal_is_correctable(refusal: str) -> bool:
     """Whether re-authoring could plausibly fix a build-service refusal.
 

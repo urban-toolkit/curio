@@ -1120,12 +1120,15 @@ class VerifiedRounds:
                          stopped_by: str | None) -> dict:
         """The node waits for its source: for what the resolver's *state*
         says it waits on (``wait``: the user's pick, a download into the Data
-        Catalog, or an install), which the evidence keeps (``sourceWait``)."""
+        Catalog, an install, or, when its Dataset Finder found no usable
+        source and nothing is tied to it, the user's ask for another search,
+        before any round), which the evidence keeps (``sourceWait``)."""
         detail = str(state.get("detail") or "a source must be selected")
         wait = str(state.get("wait") or "pick")
         traced = {
             "download": f"awaiting its download: {detail[:160]}",
             "install": f"awaiting its install: {detail[:160]}",
+            "search": f"awaiting another search: {detail[:160]}",
         }.get(wait, f"awaiting dataset selection: {detail[:160]}")
         return {
             "verdict": "awaiting-source",

@@ -104,14 +104,22 @@ def _names(labels: list[str]) -> str:
     return labels[0] if len(labels) == 1 else ", ".join(labels[:-1]) + " and " + labels[-1]
 
 
-def _waits_said(wait: str, labels: list[str]) -> str:
+def _waits_said(wait: str, labels: list[str], *, finder: str | None = None) -> str:
     """How a pause says that the loaders *labels* wait for their source, for
     *wait* (a state of ``validate.SOURCE_WAITS``): the user's pick on each
     one's candidates card, which the chat of the plan's agent holds (the chat
     that asks for a loader's candidates gets their card), a download into the
-    Data Catalog, or the install of the dataset picked."""
+    Data Catalog, or the install of the dataset picked. A loader whose Dataset
+    Finder (named *finder*) found no usable source waits for the user's ask
+    for another search (``dataset_resolution.WAITS_FOR_SEARCH``), and the
+    pause says so, and what to do (``dataset_resolution.found_nothing_said``)."""
     one = len(labels) == 1
     names = labels[0] if one else _names(labels)
+    if wait == agents_dataset_resolution.WAITS_FOR_SEARCH:
+        if one:
+            return f"{names} needs a source: {agents_dataset_resolution.found_nothing_said(finder)}"
+        return (f"{names} need a source: the {finder or 'Dataset Finder'} of each found no usable source, so ask "
+                "it in its chat for another search, then pick a source on its card")
     if wait == agents_validate.AWAITING_DOWNLOAD:
         return (f"{names} waits for its source to download into the Data Catalog" if one
                 else f"{names} wait for their sources to download into the Data Catalog")
@@ -155,11 +163,15 @@ def awaiting_source_reason(user_key: str, spec: dict, session: dict, plan: dict,
     (:data:`ADDED`), and the message first says what builds it
     (:func:`_added_said`). While another node waits for a pick, which goes on
     with the plan by itself as a direct pick does, it says the plan goes on
-    with them all once that pick is made."""
+    with them all once that pick is made. A node whose Finder found no usable
+    source waits for a pick in the ledger, and its Finder's record says it
+    waits for the user's ask for another search first: the message names it
+    with its own words (:func:`_waits_said`), after the picks."""
     node_ids = session.get("nodeIds") or {}
     states = session.get("nodeStates") or {}
     nodes = []
     waiting: dict[str, list[str]] = {}
+    searched_by: str | None = None
     for ref in refs:
         node_id = node_ids.get(ref)
         finder = agents_dataset_resolution.finder_attachment(spec, node_id, user_key=user_key) if node_id else None
@@ -170,6 +182,11 @@ def awaiting_source_reason(user_key: str, spec: dict, session: dict, plan: dict,
             wait = ADDED
         else:
             wait = state if state in agents_validate.SOURCE_WAITS else agents_validate.AWAITING_SOURCE
+            record = (finder or {}).get(agents_dataset_resolution.RECORD_KEY)
+            if (wait == agents_validate.AWAITING_SOURCE
+                    and agents_dataset_resolution.source_wait(record) == agents_dataset_resolution.WAITS_FOR_SEARCH):
+                wait = agents_dataset_resolution.WAITS_FOR_SEARCH
+                searched_by = searched_by or agents_dataset_resolution._finder_name(user_key, finder)
         nodes.append(entry)
         waiting.setdefault(wait, []).append(agents_plans._plan_endpoint_label(ref, plan, {}))
     picks = waiting.get(agents_validate.AWAITING_SOURCE, [])
@@ -178,12 +195,16 @@ def awaiting_source_reason(user_key: str, spec: dict, session: dict, plan: dict,
     # reads it.
     picks_wait = bool(picks) or agents_validate.AWAITING_SOURCE in states.values()
     said = [_added_said(waiting[ADDED], picks_wait=picks_wait)] if ADDED in waiting else []
-    for wait in agents_validate.SOURCE_WAITS:
+    # The suffix goes on the picks, else on the searches whose card's pick goes on.
+    goes_on = agents_validate.AWAITING_SOURCE if picks else agents_dataset_resolution.WAITS_FOR_SEARCH
+    for wait in (agents_validate.AWAITING_SOURCE, agents_dataset_resolution.WAITS_FOR_SEARCH,
+                 agents_validate.AWAITING_DOWNLOAD, agents_validate.AWAITING_INSTALL):
         if wait not in waiting:
             continue
-        part = _waits_said(wait, waiting[wait])
-        if wait == agents_validate.AWAITING_SOURCE and ADDED in waiting:
-            part += f", and the plan goes on with {'both' if len(picks) + len(waiting[ADDED]) == 2 else 'them all'}"
+        part = _waits_said(wait, waiting[wait], finder=searched_by)
+        if wait == goes_on and ADDED in waiting:
+            count = len(waiting[wait]) + len(waiting[ADDED])
+            part += f", and the plan goes on with {'both' if count == 2 else 'them all'}"
         said.append(part)
     return {"kind": agents_validate.AWAITING_SOURCE, "nodes": nodes, "message": "; ".join(said)}
 
@@ -634,16 +655,18 @@ class SimulationDriver:
     def _free_recheck(self, spec: dict, session: dict, ref: str) -> bool:
         """Whether validating *ref* again is a free check: it waits for its
         source, and its Dataset Finder's record still holds what it waits on
-        (candidates awaiting a pick, or a pick awaiting its download or
-        install), so the check asks no one and changes nothing. A node whose
-        record went asks a Finder anew, and one whose record resolved is
-        built: either is an action."""
+        (candidates awaiting a pick, a pick awaiting its download or install,
+        or a Finder that found nothing awaiting another search), so the check
+        asks no one and changes nothing. A node whose record went asks a
+        Finder anew, and one whose record resolved is built: either is an
+        action."""
         if (session.get("nodeStates") or {}).get(ref) not in agents_validate.SOURCE_WAITS:
             return False
         node_id = (session.get("nodeIds") or {}).get(ref)
         record = agents_dataset_resolution.source_record(spec, node_id, user_key=self.user_key) if node_id else None
         return (record or {}).get("status") in (
             agents_dataset_resolution.STATE_CANDIDATES_PENDING, agents_dataset_resolution.STATE_AWAITING_INSTALL,
+            agents_dataset_resolution.STATE_FOUND_NOTHING,
         )
 
     # ── the loop ─────────────────────────────────────────────────────────────

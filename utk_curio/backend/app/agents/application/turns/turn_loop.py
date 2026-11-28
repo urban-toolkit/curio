@@ -969,6 +969,21 @@ class AttachmentTurn:
             # is how the parent learned nothing.
             status = draft_outcome
         elif status == "ok" and req["capability"] == "dataset.discover":
+            # A reply whose candidates block does not parse: the same Finder,
+            # with the same inputs, is asked once more for the block, the parse
+            # error named, as a Solve's ask is (``dataset_resolution.initiate``).
+            def _asked_again(extra: dict) -> tuple[str, str]:
+                again_status, again_text, again_child, _again_home = agents_delegates._run_delegate_traced(
+                    self.user_key, self.project_id, resolution.coord, req["capability"], {**enriched, **extra},
+                    self.config, parent_execution_id=self.execution_id, parent_coord=loop_ctx["coord"],
+                    attachment_id=loop_ctx.get("attachment_id"),
+                    parent_name=getattr(loop_ctx.get("manifest"), "name", None), node_id=gen_node_id,
+                    asker=loop_ctx.get("asker"), stay=stay, who=loop_ctx["room_asker"],
+                )
+                self.delegations.append(again_child)
+                return again_status, again_text
+
+            text = agents_delegates._asked_again_for_the_block(text, _asked_again)
             # dev/114: discovery success ⇒ the two-lane candidates part EXISTS
             # on this turn — runtime-minted (catalog rows tool-grounded,
             # external rows probed), never the model's claim.

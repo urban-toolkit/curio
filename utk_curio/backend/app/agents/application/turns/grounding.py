@@ -643,6 +643,20 @@ def datasets_tied_to(node: dict | None, ctx, *, texts=()):
     return tied
 
 
+def _nothing_tied_to(node: dict | None, ctx, *, texts=()) -> bool:
+    """Whether no dataset of the Data Catalog listing in *ctx* is tied to
+    *node* (:func:`datasets_tied_to`, as ``VerifiedRounds._tie_to_the_node``
+    ties them, the dataflow's task among *texts*). A loader whose Dataset
+    Finder, asked before its first round, found nothing usable may load only
+    a tied dataset, so with none no round of it could pass, and it spends
+    none (``dataset_resolution.wait_for_another_search``). False with no
+    grounding context, which ties nothing: its rounds run."""
+    if ctx is None:
+        return False
+    tied = datasets_tied_to(node, ctx, texts=texts)
+    return not any(tied(ref) for ref in (getattr(ctx, "catalog_ids", None) or {}).values())
+
+
 def _holds_in_order(said: list[str], words: list[str]) -> bool:
     """Whether *said* holds *words* together and in order."""
     return any(said[start:start + len(words)] == words for start in range(len(said) - len(words) + 1))
@@ -710,8 +724,11 @@ def _source_resolver(
     Solve, Simulation Mode's validate): a node whose source is already
     grounded proceeds and the skip is recorded; an unresolved one gets ONE
     ``dataset.discover`` delegation whose candidates await the user in that
-    node's own Dataset Finder chat; a node already awaiting the user spends
-    nothing at all.
+    node's own Dataset Finder chat; one whose Finder, asked before the first
+    round, found nothing usable, with no dataset tied to it
+    (:func:`_nothing_tied_to`), waits for another search in that chat, as no
+    round of it could pass; a node already awaiting the user spends nothing
+    at all.
 
     *asker* is whoever the Solve runs for (its ``acting_user``): its job's
     thread holds no request, so the Dataset Finder's run is handed it, and an
@@ -799,6 +816,16 @@ def _source_resolver(
             return {"state": "awaiting", "detail": started["detail"],
                     "attachmentId": started.get("attachmentId"),
                     "wait": agents_dataset_resolution.WAITS_FOR_PICK}
+        if (stage == "pre" and started["status"] == "no-candidates"
+                and _nothing_tied_to(node, grounding_ctx, texts=extra_texts)):
+            # Nothing usable before the first round, and no dataset is tied to
+            # the node, which its rounds may only load: none could pass, so it
+            # spends none, and waits for another search in its Finder's chat.
+            waiting = agents_dataset_resolution.wait_for_another_search(
+                user_key, project_id, node, asked_by=attachment_id,
+            )
+            if waiting is not None:
+                return waiting
         # Discovery ran and found nothing usable, or the specialist could not
         # run at all. "Awaiting your selection" would be a lie (there is
         # nothing to select), so the node keeps its own honest outcome and the

@@ -8,7 +8,10 @@ import styles from "../../connectionKeys/AddKeyAction.module.css";
  * carries this: its own agent that finds its datasets holds the candidates,
  * and this button opens that chat, named as that agent's manifest names it.
  * Renders nothing without an attachment to open or a way to open it, so a
- * payload from an older backend degrades to the reason line.
+ * payload from an older backend degrades to the reason line. When the Finder
+ * found no usable source (*searchFirst*), its chat holds no candidates yet:
+ * the tooltip says to ask it there for another search, then to pick a source
+ * on the card it offers.
  */
 export const OpenDatasetFinderAction: React.FC<{
   remedy?: AgentRemedy | null;
@@ -18,8 +21,10 @@ export const OpenDatasetFinderAction: React.FC<{
   agentName?: string | null;
   /** The node's title or goal, so the button's name says WHICH node. */
   nodeLabel?: string;
+  /** The Finder found no usable source: its chat waits for another search. */
+  searchFirst?: boolean;
   className?: string;
-}> = ({ remedy, onOpenChat, agentName, nodeLabel, className }) => {
+}> = ({ remedy, onOpenChat, agentName, nodeLabel, searchFirst = false, className }) => {
   if (!remedy || remedy.kind !== "dataset-selection") return null;
   const attachmentId = remedy.attachmentId;
   if (!attachmentId || !onOpenChat) return null;
@@ -32,9 +37,12 @@ export const OpenDatasetFinderAction: React.FC<{
       className={`${styles.button}${className ? ` ${className}` : ""}`}
       aria-label={`Open ${opens} for ${label || "this node"}`}
       data-tooltip={
-        name
-          ? `Opens this node's ${name} chat, where its candidates wait for you: pick one with Use this source.`
-          : "Opens the chat where this node's candidates wait for you: pick one with Use this source."
+        searchFirst
+          ? `Opens this node's ${name || "Dataset Finder"} chat: ask it there for another search, then pick a ` +
+            "source on its card with Use this source."
+          : name
+            ? `Opens this node's ${name} chat, where its candidates wait for you: pick one with Use this source.`
+            : "Opens the chat where this node's candidates wait for you: pick one with Use this source."
       }
       onClick={() => onOpenChat(attachmentId)}
     >

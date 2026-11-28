@@ -607,9 +607,12 @@ def _awaiting_source_text(user_key, project_id, attachment_id, node_id, label, o
                           done: dict) -> str:
     """What the per-node Solve says while the node's source is not here yet: the
     wait its Dataset Finder's record names, a download into the Data Catalog,
-    the install of the dataset picked, or the user's pick, on the card above
-    when this chat asked for the candidates. Writes the wait (``sourceWait``)
-    and, when the outcome carries one, the remedy into *done*."""
+    the install of the dataset picked, the user's pick, on the card above
+    when this chat asked for the candidates, or, when the Finder found no
+    usable source, why and what to do (the evidence's detail,
+    ``dataset_resolution.found_nothing_said``). Writes the wait
+    (``sourceWait``) and, when the outcome carries one, the remedy into
+    *done*."""
     evidence = outcome.get("evidence") or {}
     remedy_payload = evidence.get("remedy")
     if isinstance(remedy_payload, dict):
@@ -634,6 +637,9 @@ def _awaiting_source_text(user_key, project_id, attachment_id, node_id, label, o
             f"Awaiting the source of {label!r}: {picked}, picked for it, is not installed yet. "
             "Install it from the Data Catalog, then Solve this node again. Nothing was generated or written."
         )
+    elif wait == agents_dataset_resolution.WAITS_FOR_SEARCH:
+        said = evidence.get("detail") or agents_dataset_resolution.found_nothing_said(None)
+        text = f"Awaiting a source for {label!r}: {said}. Nothing was generated or written."
     else:
         finder = (
             agents_spec_reads._attachment_agent_name(

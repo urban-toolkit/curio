@@ -14,8 +14,13 @@ export const SOLVE_NODE_HINT =
 export const SOLVE_NODE_RUNNING_HINT = "Solve keeps running if you close this panel.";
 
 /** What a node's source waits on, once a Solve ended waiting for it: the
- * user's pick, a download into the Data Catalog, or an install. */
-type SourceWait = "pick" | "download" | "install";
+ * user's pick, a download into the Data Catalog, an install, or, when its
+ * Dataset Finder found no usable source, the user's ask in that Finder's chat
+ * for another search. */
+type SourceWait = "pick" | "download" | "install" | "search";
+
+/** The waits a Solve's done payload names (`sourceWait`) other than a pick. */
+const OTHER_WAITS: ReadonlySet<string> = new Set(["download", "install", "search"]);
 
 /**
  * dev/115 (DEC-073, Amendment A2): Solve this node, one line under the Goal
@@ -30,7 +35,9 @@ type SourceWait = "pick" | "download" | "install";
  * waiting for the node's source says what the source waits on (the done
  * payload's `sourceWait`): the user's pick, on the card this chat holds
  * because its Solve asked for it (*onShowCard*) or in its Finder's chat, a
- * download into the Data Catalog, or an install. Only a pick is asked for.
+ * download into the Data Catalog, an install, or, when the Finder found no
+ * usable source, the user's ask in its chat for another search, whose card
+ * then holds the pick. Only a pick, and that search, is asked for.
  */
 export const NodeSolveRow: React.FC<{
   onSolveNode: () => Promise<unknown>;
@@ -98,7 +105,8 @@ export const NodeSolveRow: React.FC<{
       else if (done?.verdict === "infrastructure") setNotice("Not verified: the sandbox was unreachable; nothing was changed.");
       else if (done?.verdict === "awaiting-source") {
         // A server from before the wait was named asked for a pick.
-        setAwaitingSource(done.sourceWait === "download" || done.sourceWait === "install" ? done.sourceWait : "pick");
+        const wait = done.sourceWait && OTHER_WAITS.has(done.sourceWait) ? (done.sourceWait as SourceWait) : "pick";
+        setAwaitingSource(wait);
       }
       else if (done?.verdict === "fail")
         setNotice(
@@ -130,6 +138,10 @@ export const NodeSolveRow: React.FC<{
       : awaitingSource === "install"
         ? "Awaiting its source: the dataset picked for it is not installed yet. Install it from the Data Catalog, " +
           "then Solve this node again."
+        : awaitingSource === "search"
+          ? `Awaiting a source: ${finder ? `this node's ${finder}` : "this node's Dataset Finder"} found no usable ` +
+            "source. Ask it in its chat for another search, then pick a source on its card. Nothing was generated " +
+            "or written."
         : awaitingSource === "pick"
           ? showCard
             ? "Awaiting a source: pick one on its card below with Use this source. Nothing was generated or written."
@@ -162,11 +174,16 @@ export const NodeSolveRow: React.FC<{
         <button type="button" className={actionStyles.button} onClick={showCard}>
           Show its sources
         </button>
-      ) : remedy && (awaitingSource === null || awaitingSource === "pick") ? (
+      ) : remedy && (awaitingSource === null || awaitingSource === "pick" || awaitingSource === "search") ? (
         <>
           <AddKeyAction remedy={remedy} />
           {/* dev/126: a data-loading node whose source is with the user. */}
-          <OpenDatasetFinderAction remedy={remedy} onOpenChat={onOpenChat} agentName={finder} />
+          <OpenDatasetFinderAction
+            remedy={remedy}
+            onOpenChat={onOpenChat}
+            agentName={finder}
+            searchFirst={awaitingSource === "search"}
+          />
         </>
       ) : null}
     </div>
