@@ -307,6 +307,9 @@ class AttachmentTurn:
         # The changes that landed, which a blocking ask's answer carries.
         self.landed: list = []
         self.folded: list[str] = []
+        # The requests the turn ran (or refused, saying so), whose copies its
+        # words drop (content.without_copies_of).
+        self.ran_calls: list = []
         self.final_parts: list = []
         self.conversation = _RunConversation(messages, self.loop_ctx)
         # The tools the turn's latest call offered (_RunConversation.offer).
@@ -419,6 +422,7 @@ class AttachmentTurn:
                     # The plan's last try, judged as a plan block is at the
                     # cap (dev/54): it lands, or its card says why it could
                     # not. No round follows it.
+                    self.ran_calls.append(req)
                     yield from self._tool_round(req, result, native_calls, last_try=True)
                     yield from self._emit_landed()
                     break
@@ -427,6 +431,9 @@ class AttachmentTurn:
                     continue  # a reply that held only the call: its call once more, with no tools
                 self._dropped_at_the_cap(tool)
                 break  # dangling read request at the cap: dropped, text kept
+            # The turn runs it: a copy of it the words keep is no call that
+            # did not run (:meth:`settle_ok`).
+            self.ran_calls.append(req)
             if req["type"] == "delegateRequest":
                 yield from self._delegate_round(req, result, native_calls)
                 yield from self._emit_landed()
@@ -981,7 +988,12 @@ class AttachmentTurn:
                 self.minted.append(cand_part)
                 delegate_summary = "dataset candidates shown for review: select and confirm"
                 # The card is this turn's: the Finder's own chat, which holds
-                # none, says where its candidates are (board F4).
+                # none, says where its candidates are (board F4), naming the
+                # card by its id, and the card names the Finder's chat, which
+                # is told when this chat is cleared or leaves (sessions).
+                cand_part.setdefault("discoveryId", uuid.uuid4().hex)
+                if isinstance(home_att, str) and home_att != loop_ctx.get("attachment_id"):
+                    cand_part["finderAttachmentId"] = home_att
                 agents_delegates.say_candidates_elsewhere(
                     self.user_key, self.project_id, home_att, cand_part,
                     asker_name=getattr(loop_ctx.get("manifest"), "name", None),
@@ -1098,7 +1110,9 @@ class AttachmentTurn:
         the model for no title. A turn the output cap cut (:meth:`_cut`)
         says so in its record, its payload and its ``done``
         (``cutAtOutputLimit``)."""
-        reply_text = "\n\n".join(self.folded)
+        # A copy of a call the turn ran, which a model may write mid-reply
+        # beside the block that runs, leaves the words.
+        reply_text = content.without_copies_of("\n\n".join(self.folded), self.ran_calls)
         run_parts = self.minted + self.final_parts  # proposals ride the turn (dev/41)
         # A call the model wrote as text in Curio's own fence that the turn
         # did not run stays in its words, for the agents; the mark tells the

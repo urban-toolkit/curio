@@ -1236,6 +1236,67 @@ _REQUEST_TYPES = ("toolRequest", "delegateRequest")
 _ANY_BLOCK_RE = re.compile(r"```curio\.v1[ \t]*\n(.*?)\n?```", re.DOTALL)
 
 
+def _call_identity(kind: str, name: object, args: object) -> tuple | None:
+    """A call's kind, its tool or capability, and its arguments as JSON."""
+    try:
+        return kind, name, json.dumps(args, sort_keys=True)
+    except (TypeError, ValueError):
+        return None
+
+
+def request_identity(request: object) -> tuple | None:
+    """The identity of a request part the turn ran (``toolRequest`` or
+    ``delegateRequest``): its kind, its tool or capability, and its params or
+    inputs."""
+    if not isinstance(request, dict):
+        return None
+    if request.get("type") == "toolRequest":
+        return _call_identity("toolRequest", request.get("tool"), request.get("params") or {})
+    if request.get("type") == "delegateRequest":
+        return _call_identity("delegateRequest", request.get("capability"), request.get("inputs") or {})
+    return None
+
+
+def _block_identity(payload: object) -> tuple | None:
+    """The identity of the call a block's JSON holds, as
+    :func:`request_identity` gives a request part's, or None."""
+    if not isinstance(payload, dict):
+        return None
+    request, delegation = payload.get("toolRequest"), payload.get("delegateRequest")
+    if isinstance(request, dict):
+        return _call_identity("toolRequest", request.get("tool"), request.get("params") or {})
+    if isinstance(delegation, dict):
+        return _call_identity("delegateRequest", delegation.get("capability"), delegation.get("inputs") or {})
+    if isinstance(payload.get("tool"), str) and isinstance(payload.get("params"), dict):
+        return _call_identity("toolRequest", payload["tool"], payload["params"])
+    return None
+
+
+def without_copies_of(text: str, ran: list) -> str:
+    """*text* without its blocks in Curio's own fence that are copies of a
+    call the turn ran (*ran*, the request parts it ran): a model that writes
+    its call twice, mid-reply and as the block that runs, keeps no word of a
+    call that ran, so :func:`calls_in_curio_blocks` counts only calls that
+    did not."""
+    ran_ids = {identity for identity in (request_identity(request) for request in ran or ()) if identity}
+    if not ran_ids or not text:
+        return text
+    pieces: list[str] = []
+    at = 0
+    for match in _ANY_BLOCK_RE.finditer(text):
+        try:
+            payload = json.loads(match.group(1))
+        except (ValueError, TypeError):
+            continue
+        if _block_identity(payload) in ran_ids:
+            pieces.append(text[at:match.start()].strip())
+            at = match.end()
+    if at == 0:
+        return text
+    pieces.append(text[at:].strip())
+    return "\n\n".join(piece for piece in pieces if piece)
+
+
 def calls_in_curio_blocks(text: str) -> list[str | None]:
     """The tool calls and delegations *text* holds in Curio's own fence
     (``curio.v1``), the fence the protocol writes a request in, each by its

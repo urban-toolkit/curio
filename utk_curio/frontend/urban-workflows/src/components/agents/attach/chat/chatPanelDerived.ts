@@ -135,34 +135,70 @@ export function shownReplyText(text: string, shown: ReplyShown = {}): string {
   return removed ? kept.trim() : text;
 }
 
-/** What the chat says in place of a reply whose words were only calls the
- * server marked as written as text and not run. */
-export const CALLS_ONLY_WORDS = "Its reply was a tool call written as text, which did not run.";
+/** "a tool call", or "2 tool calls": as many as the server marked. */
+function toolCalls(count: number): string {
+  return count === 1 ? "a tool call" : `${count} tool calls`;
+}
 
-/** What the chat says under a reply whose words held such a call beside
- * words of their own. */
-export const CALLS_HELD_WORDS = "Its reply held a tool call written as text, which did not run.";
+/** What the chat says in place of a reply whose words were only *count*
+ * calls the server marked as written as text and not run. */
+export function callsOnlyWords(count: number): string {
+  return `Its reply was ${toolCalls(count)} written as text, which did not run.`;
+}
 
-/** Whether the server marked *turn* as holding, in its words, calls its
- * model wrote as text that the turn did not run (a `callNotRun` part): its
- * runtime runs, corrects or drops every call it reads, leaving none of them
- * in the words, and keeps a call quoted as an example unmarked. */
-export function callsNotRunIn(turn: AgentSessionTurn): boolean {
-  return (turn.content ?? []).some((part) => part.type === "callNotRun");
+/** What the chat says under a reply whose words held *count* such calls
+ * beside words of their own. */
+export function callsHeldWords(count: number): string {
+  return `Its reply held ${toolCalls(count)} written as text, which did not run.`;
+}
+
+/** How many calls the server marked *turn* as holding, in its words, that
+ * its model wrote as text and the turn did not run (its `callNotRun`
+ * parts' tools; at least one where a part names none): its runtime runs,
+ * corrects or drops every call it reads, leaving none of them in the
+ * words, and keeps a call quoted as an example unmarked. 0 for none. */
+export function callsNotRunIn(turn: AgentSessionTurn): number {
+  const marks = (turn.content ?? []).filter((part) => part.type === "callNotRun") as Array<{ tools?: unknown[] }>;
+  if (marks.length === 0) return 0;
+  return Math.max(1, marks.reduce((sum, mark) => sum + (Array.isArray(mark.tools) ? mark.tools.length : 0), 0));
+}
+
+/** The `candidatesElsewhere` part of an agent turn that says another chat
+ * holds the card of the Finder's candidates, or undefined. */
+function elsewhereOf(turn: AgentSessionTurn | undefined): { attachmentId?: string | null; gone?: boolean } | undefined {
+  if (turn?.role !== "agent") return undefined;
+  return (turn.content ?? []).find((part) => part.type === "candidatesElsewhere") as
+    | { attachmentId?: string | null; gone?: boolean }
+    | undefined;
+}
+
+/** Whether *turn* is a Finder's line about a card another chat no longer
+ * holds: the server said it is gone (its chat was cleared), or the chat's
+ * agent is no longer attached (*attached*). Such a line says nothing. */
+export function saysOfACardGone(turn: AgentSessionTurn, attached: (attachmentId: string) => boolean = () => true): boolean {
+  const part = elsewhereOf(turn);
+  if (!part) return false;
+  return part.gone === true || (typeof part.attachmentId === "string" && !attached(part.attachmentId));
 }
 
 /** Whether a card in the chat shows the candidates the agent turn at
  * *index* of *turns* printed: the turn carries their card itself; or the
  * turn after it does, as the runtime offers the card of a delegated
  * Finder's reply right below it; or the turn after it says, as the server
- * wrote it, that another chat's card shows them (`candidatesElsewhere`). */
-export function candidatesShownFor(turns: AgentSessionTurn[], index: number): boolean {
+ * wrote it, that another chat's card shows them (`candidatesElsewhere`),
+ * while that chat holds it (`saysOfACardGone`). */
+export function candidatesShownFor(
+  turns: AgentSessionTurn[],
+  index: number,
+  attached: (attachmentId: string) => boolean = () => true,
+): boolean {
   const carries = (turn: AgentSessionTurn | undefined, type: string) =>
     turn?.role === "agent" && (turn.content ?? []).some((part) => part.type === type);
+  const next = turns[index + 1];
   return (
     carries(turns[index], "datasetCandidates") ||
-    carries(turns[index + 1], "datasetCandidates") ||
-    carries(turns[index + 1], "candidatesElsewhere")
+    carries(next, "datasetCandidates") ||
+    (Boolean(elsewhereOf(next)) && !saysOfACardGone(next as AgentSessionTurn, attached))
   );
 }
 

@@ -33,6 +33,7 @@ from utk_curio.backend.app.agents.application.solve import session as solve_sess
 from utk_curio.backend.app.agents.application.solve import simulation
 from utk_curio.backend.app.agents.application.solve import validate
 from utk_curio.backend.app.agents.application.turns import titles
+from utk_curio.backend.app.agents.repositories import sessions
 from utk_curio.backend.app.collaboration import dataflow_docs
 from utk_curio.backend.app.projects import storage as projects_storage
 from utk_curio.backend.app.projects.services import _user_dir_key
@@ -474,6 +475,33 @@ class TestACallWrittenAsText:
         assert example in turn["text"], turn["text"]
         assert not [p for p in turn.get("content") or [] if p.get("type") == "callNotRun"], turn.get("content")
 
+    def test_a_copy_of_a_call_that_ran_is_dropped_and_only_a_call_that_did_not_run_is_marked(
+        self, client, user_and_token, tmp_curio, alice_project, monkeypatch,
+    ):
+        """The reply writes its dataflow.read twice, once mid-reply and once as
+        its last block, which runs, beside a web.search the Node Builder does
+        not hold. The copy of the call that ran leaves the words and is not
+        marked; the web.search alone is. Before, the copy was marked as a call
+        that did not run, beside the one that ran."""
+        _, token = user_and_token
+        read = '```curio.v1\n{"toolRequest": {"tool": "dataflow.read", "params": {}}}\n```'
+        search = '```curio.v1\n{"toolRequest": {"tool": "web.search", "params": {"query": "heat"}}}\n```'
+        att, _calls = routes_proposals.TestReviewProposals()._setup(
+            client, token, alice_project, monkeypatch,
+            replies=[f"First a search.\n\n{search}\n\nThen the dataflow.\n\n{read}\n\nReading it now.\n\n{read}",
+                     "It holds one node."],
+        )
+        source_grounding._run(client, token, alice_project, att, "what does the dataflow hold?")
+        turns = client.get(
+            f"/api/agents/projects/{alice_project}/attachments/{att}/session", headers=_auth(token),
+        ).get_json()["turns"]
+        turn = [t for t in turns if t.get("role") == "agent"][-1]
+        assert [p for p in turn.get("content") or [] if p.get("type") == "callNotRun"] == [
+            {"type": "callNotRun", "tools": ["web.search"]}
+        ], turn.get("content")
+        assert search in turn["text"] and "dataflow.read" not in turn["text"], turn["text"]
+        assert "Then the dataflow." in turn["text"] and "It holds one node." in turn["text"], turn["text"]
+
     def test_what_counts_as_a_call_kept_in_curios_fence(self):
         """Each call in a ``curio.v1`` block, by its tool or capability, None
         for one too broken to name, a block the words end inside among them;
@@ -493,14 +521,79 @@ class TestACallWrittenAsText:
 
 
 class TestTheFindersChatWhenItsCardIsElsewhere:
+    def _delegated(self, client, token, project_id, monkeypatch):
+        """A Node Builder's chat turn that asks the Dataset Finder for two
+        sources it rates well: returns the Node Builder's attachment, the
+        Finder's, and the card the Node Builder's turn holds."""
+        nb, df = source_grounding.NB, source_grounding.DF
+        source_grounding._install(client, token, project_id, nb, df)
+        asker = source_grounding._attach(client, token, project_id, nb)
+        urls = [f"https://data.example.org/heat-{i}.geojson" for i in range(2)]
+        source_grounding._fake_probe(
+            monkeypatch, {url: {"status": "verified", "httpStatus": 200, "checkedAt": "now"} for url in urls},
+        )
+        rows = [{
+            "name": f"Chicago heat {i}", "sourceType": "portal", "url": url,
+            "fit": {"score": 85, "rationale": "tract-level heat"},
+        } for i, url in enumerate(urls)]
+        source_grounding._script(monkeypatch, [
+            source_grounding._delegate_tail("dataset.discover", {"intent": "tract-level heat data"}),
+            json.dumps({"datasetCandidates": {"lanes": {"external": rows, "catalog": []}}}),
+            "Pick one of the sources, and I will build the loader.",
+        ])
+        body = source_grounding._run(client, token, project_id, asker, "build a node that loads tract-level heat data")
+        [card] = [p for p in body["content"] if p["type"] == "datasetCandidates"]
+        cards = client.get(f"/api/agents/projects/{project_id}/attachments", headers=_auth(token)).get_json()
+        finder = next(c["attachmentId"] for c in cards["attachments"] if c["coord"] == df)
+        return asker, finder, card
+
+    def _elsewhere(self, client, token, project_id, finder) -> dict:
+        turns = client.get(
+            f"/api/agents/projects/{project_id}/attachments/{finder}/session", headers=_auth(token),
+        ).get_json()["turns"]
+        return next(p for t in turns for p in t.get("content") or [] if p.get("type") == "candidatesElsewhere")
+
+    def test_a_cleared_chat_leaves_the_finders_line_saying_nothing_of_it(
+        self, client, user_and_token, tmp_curio, alice_project, monkeypatch,
+    ):
+        """The Node Builder's chat that held the card is cleared: the Finder's
+        line names a card no chat holds, so its read says the card is gone,
+        and the clear tells the Finder's chat it changed. Before, the line
+        kept saying where the candidates were."""
+        _, token = user_and_token
+        asker, finder, _card = self._delegated(client, token, alice_project, monkeypatch)
+        assert not self._elsewhere(client, token, alice_project, finder).get("gone")
+        told: list = []
+        monkeypatch.setattr(sessions, "_change_hooks", [lambda user_key, project_id, att: told.append(att)])
+        r = client.delete(f"/api/agents/projects/{alice_project}/attachments/{asker}/session", headers=_auth(token))
+        assert r.status_code == 200, r.get_data(as_text=True)
+        assert finder in told, told
+        assert self._elsewhere(client, token, alice_project, finder).get("gone") is True
+
+    def test_a_detached_asker_leaves_the_finders_line_saying_nothing_of_it(
+        self, client, user_and_token, tmp_curio, alice_project, monkeypatch,
+    ):
+        """The Node Builder that asked is detached: its chat goes with it, so
+        the Finder's line says its card is gone, and the Finder's chat is told
+        it changed."""
+        _, token = user_and_token
+        asker, finder, _card = self._delegated(client, token, alice_project, monkeypatch)
+        told: list = []
+        monkeypatch.setattr(sessions, "_change_hooks", [lambda user_key, project_id, att: told.append(att)])
+        r = client.delete(f"/api/agents/projects/{alice_project}/attachments/{asker}", headers=_auth(token))
+        assert r.status_code == 200, r.get_data(as_text=True)
+        assert finder in told, told
+        assert self._elsewhere(client, token, alice_project, finder).get("gone") is True
+
     def test_it_says_in_one_line_which_chat_holds_its_candidates(
         self, client, user_and_token, tmp_curio, alice_project, monkeypatch,
     ):
         """A Node Builder's chat turn asks the Dataset Finder for sources, and
         the card of what it found is made on the Node Builder's turn. The
         Finder's chat, which holds no card, says where its candidates are, in
-        a line whose part names that chat, so the chat leaves the reply's
-        candidates out (board F4). Before, it drew the reply's JSON."""
+        a line whose part names that chat and the card, so the chat leaves
+        the reply's candidates out (board F4). Before, it drew the reply's
+        JSON."""
         _, token = user_and_token
         nb, df = source_grounding.NB, source_grounding.DF
         source_grounding._install(client, token, alice_project, nb, df)
@@ -519,7 +612,7 @@ class TestTheFindersChatWhenItsCardIsElsewhere:
             "Pick one of the sources, and I will build the loader.",
         ])
         body = source_grounding._run(client, token, alice_project, asker, "build a node that loads tract-level heat data")
-        assert [p for p in body["content"] if p["type"] == "datasetCandidates"], body["content"]
+        [card] = [p for p in body["content"] if p["type"] == "datasetCandidates"]
         cards = client.get(f"/api/agents/projects/{alice_project}/attachments", headers=_auth(token)).get_json()
         finder = next(c["attachmentId"] for c in cards["attachments"] if c["coord"] == df)
         turns = client.get(
@@ -527,7 +620,9 @@ class TestTheFindersChatWhenItsCardIsElsewhere:
         ).get_json()["turns"]
         line = [t for t in turns if t.get("role") == "agent"][-1]
         assert line["text"] == "I found 2 candidates; they are in the Node Builder's chat to pick from.", turns
-        assert line.get("content") == [{"type": "candidatesElsewhere", "attachmentId": asker}], line
+        assert line.get("content") == [
+            {"type": "candidatesElsewhere", "attachmentId": asker, "discoveryId": card["discoveryId"]},
+        ], line
 
 
 class TestNoDashInTheOraclesIntents:

@@ -36,13 +36,14 @@ import styles from "../AgentChatPanel.module.css";
 import type { NodeChat } from "../../content/reviewCard/PlanNodesList";
 import type { RowSources } from "../../content/reviewCard/PlanNodeRow";
 import {
-  CALLS_HELD_WORDS,
-  CALLS_ONLY_WORDS,
+  callsHeldWords,
   callsNotRunIn,
+  callsOnlyWords,
   drawsNothing,
   failedCallWords,
   lastingToolFailures,
   planNodeStateFor,
+  saysOfACardGone,
   shownReplyText,
   toolsCalledBy,
   type PlanLive,
@@ -163,16 +164,19 @@ export const AgentTurn: React.FC<{
   // The reply's words, but for the candidates it printed where a card shows
   // them and the calls it wrote as text that the server marked as not run
   // (board F4).
-  const callsNotRun = !t.error && callsNotRunIn(t);
+  const notRun = t.error ? 0 : callsNotRunIn(t);
+  const callsNotRun = notRun > 0;
   const shownText = t.error ? t.text : shownReplyText(t.text, { candidatesShown, callsNotRun });
   // A reply that was only such calls says so in place of its words; one
   // that held one beside its own words says so under them.
   const callsOnly = callsNotRun && t.text.trim() !== "" && !shownText;
   // A reply that was only candidates its card shows, with nothing else to
-  // draw, takes no place in the chat (board S08).
+  // draw, takes no place in the chat (board S08); nor does a Finder's line
+  // about a card its chat no longer holds, whose reply is drawn whole.
   if (
-    !callsOnly &&
-    drawsNothing(t, shownText, runDetails, { failedCalls: failedCalls.length, meta: Boolean(shownMeta), canvasUnchanged })
+    saysOfACardGone(t, (id) => actions.delegateExists?.(id) ?? true) ||
+    (!callsOnly &&
+      drawsNothing(t, shownText, runDetails, { failedCalls: failedCalls.length, meta: Boolean(shownMeta), canvasUnchanged }))
   ) {
     return null;
   }
@@ -188,7 +192,7 @@ export const AgentTurn: React.FC<{
           ) : shownText ? (
             <SafeAgentContent text={shownText} onInternalLink={actions.onInternalLink} />
           ) : callsOnly ? (
-            <span className={styles.turnCallsOnly}>{CALLS_ONLY_WORDS}</span>
+            <span className={styles.turnCallsOnly}>{callsOnlyWords(notRun)}</span>
           ) : null}
           {t.error ? <LlmConfigAction remedy={t.remedy} /> : null}
           {(t.content ?? [])
@@ -363,7 +367,7 @@ export const AgentTurn: React.FC<{
           </div>
         ))}
         {canvasUnchanged ? <div className={styles.turnNote}>No changes were made to the canvas</div> : null}
-        {callsNotRun && shownText ? <div className={styles.turnNote}>{CALLS_HELD_WORDS}</div> : null}
+        {callsNotRun && shownText ? <div className={styles.turnNote}>{callsHeldWords(notRun)}</div> : null}
         {/* Per-reply execution status (dev/80 amendment): running while THIS
             reply streams, stopped or failed; a reply that finished says its
             time and tokens on its run's line below. */}
