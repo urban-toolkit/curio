@@ -175,9 +175,10 @@ describe("once the owner added the dataset an editor picked, the plan goes on fr
   it("asks again when another tab of his took it moments ago, and goes on once it is his", async () => {
     // A tab reloaded after it took the go-on, before it started the build:
     // the server keeps the go-on and tells the next tab when to ask again.
-    api.claimGoesOn
-      .mockResolvedValueOnce({ delegated: null, retryAfterS: 0.05 })
-      .mockResolvedValueOnce({ delegated: goesOn("build") });
+    let asks = 0;
+    api.claimGoesOn.mockImplementation(async () =>
+      ++asks === 1 ? { delegated: null, retryAfterS: 0.05 } : { delegated: goesOn("build") },
+    );
     renderAs(BOB);
     await waitFor(() => expect(api.claimGoesOn).toHaveBeenCalledTimes(2), { timeout: 3000 });
     await waitFor(() => expect(api.simulate).toHaveBeenCalledWith("p1", "dfb", "auto", expect.any(Function)));
