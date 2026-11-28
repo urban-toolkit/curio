@@ -685,8 +685,10 @@ class TestAPlanWaitsAsItsSourceDoes:
         download's landing by itself: the pick's answer and the Source
         recorded turn, in the Finder's chat and in the Dataflow Builder's, say
         to press Resume in the Dataflow Builder's chat once it lands, or Build
-        & validate plan on a line that holds no Resume while another loader's
-        pick waits (step 7.1's line), and never ask for a Solve of the node.
+        & validate plan on a line that holds no Resume, and never ask for a
+        Solve of the node. While another loader's pick waits they name the
+        row's Solve, as step 7.1's line does
+        (``TestTheRecordSaysWhatComesNext``).
         On main they said "Solve the node once it lands", and that Solve built
         the loader outside its plan; on 04d7e8c03f they said the Dataflow
         Builder's Build & validate builds the loader once it lands, which no
@@ -978,7 +980,7 @@ class TestTheRecordSaysWhatComesNext:
         Curio downloads. Nothing settles the download's landing by itself, so
         the pick's answer and the record say to press Resume in the Dataflow
         Builder's chat once it lands, or Build & validate plan on a line that
-        holds no Resume while another loader's pick waits (step 7.1's line).
+        holds no Resume; no other loader waits for a pick here.
         On 04d7e8c03f they said the Dataflow Builder's Build & validate builds
         the loader once it lands, which no build did: the paused plan waited
         for a Resume."""

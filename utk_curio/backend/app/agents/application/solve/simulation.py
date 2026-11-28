@@ -358,9 +358,10 @@ def plan_waiting_on(spec: dict, node_id: str) -> dict | None:
     """The landed plan whose node *node_id* waits for its source
     (``validate.SOURCE_WAITS``), as *spec* holds its ledger: its agent's
     ``attachmentId`` and ``coord``, the node's ``ref`` and ``state``, whether
-    the plan's pause names it (``pausedOn``) and the mode of a Build &
-    validate running on it (``running``, else None); None when no plan waits
-    for it."""
+    the plan's pause names it (``pausedOn``), the mode of a Build & validate
+    running on it (``running``, else None) and whether another of its nodes
+    waits for the user's pick (``picksWait``), which holds Resume off the
+    plan's line; None when no plan waits for it."""
     for record in attachments.list_attachments(spec):
         session = record.get("builderSession")
         states = session.get("nodeStates") if isinstance(session, dict) else None
@@ -370,7 +371,9 @@ def plan_waiting_on(spec: dict, node_id: str) -> dict | None:
             if waited == node_id and states.get(ref) in agents_validate.SOURCE_WAITS:
                 return {"attachmentId": record.get("attachmentId"), "coord": str(record.get("coord") or ""),
                         "ref": ref, "state": states[ref], "pausedOn": ref in _paused_on(session),
-                        "running": _in_flight(session)}
+                        "running": _in_flight(session),
+                        "picksWait": any(other != ref and state == agents_validate.AWAITING_SOURCE
+                                         for other, state in states.items())}
     return None
 
 
