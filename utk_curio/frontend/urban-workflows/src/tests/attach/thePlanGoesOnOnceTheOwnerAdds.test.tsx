@@ -172,6 +172,18 @@ describe("once the owner added the dataset an editor picked, the plan goes on fr
     expect(api.validateNode).not.toHaveBeenCalled();
   });
 
+  it("asks again when another tab of his took it moments ago, and goes on once it is his", async () => {
+    // A tab reloaded after it took the go-on, before it started the build:
+    // the server keeps the go-on and tells the next tab when to ask again.
+    api.claimGoesOn
+      .mockResolvedValueOnce({ delegated: null, retryAfterS: 0.05 })
+      .mockResolvedValueOnce({ delegated: goesOn("build") });
+    renderAs(BOB);
+    await waitFor(() => expect(api.claimGoesOn).toHaveBeenCalledTimes(2), { timeout: 3000 });
+    await waitFor(() => expect(api.simulate).toHaveBeenCalledWith("p1", "dfb", "auto", expect.any(Function)));
+    expect(api.simulate).toHaveBeenCalledTimes(1);
+  });
+
   it("runs nothing when the server says the plan went on without it", async () => {
     api.claimGoesOn.mockResolvedValue({ delegated: null });
     renderAs(BOB);
