@@ -307,8 +307,10 @@ def _apply_dataset_install(
         # for.
         resolved_nodes = agents_dataset_resolution.mark_dataset_installed(spec, dataset_id)
         if resolved_nodes:
-            # A plan that waited for that install goes on with the node.
-            agents_simulation.follow_the_sources(user_key, spec)
+            # A plan that waited for that install goes on with the node from a
+            # click: the apply starts no run, so a pause that waited for it
+            # stands, saying its source was added, and its Resume builds it.
+            agents_simulation.follow_the_sources(user_key, spec, keeps_the_pause=True)
         dataflow_docs.write(user_key, project_id, spec, _applied_by(user_key, spec, attachment_id))
     name = str(item.get("title") or dataset_id)
     agents_store._log_applied_turn(

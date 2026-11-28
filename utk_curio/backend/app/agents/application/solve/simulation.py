@@ -123,8 +123,9 @@ def _waits_said(wait: str, labels: list[str]) -> str:
 
 
 #: What a pause's entry says of a loader whose source came while nothing ran,
-#: as the owner's Apply of an editor's request adds it (:func:`follow_the_sources`'
-#: *keeps_the_pause*): the pause stands for it, and its Resume builds it.
+#: as the owner's Apply of an editor's request or an applied install adds it
+#: (:func:`follow_the_sources`' *keeps_the_pause*): the pause stands for it,
+#: and its Resume builds it.
 ADDED = "added"
 
 
@@ -177,10 +178,10 @@ def _in_flight(session: dict) -> str | None:
 def _pause_follows(user_key: str, spec: dict, record: dict, session: dict, added=()) -> None:
     """A pause for loaders' sources names those of its loaders that still wait,
     each as it waits now, and ends when none does. A loader whose source came
-    while no run went on (*added*: the refs the owner's Apply placed again,
-    :func:`follow_the_sources`) keeps it standing, named as added, until it
-    is built: nothing started a run, so the pause's Resume builds it, as the
-    pick said, and a run's start ends the pause (:func:`_start_the_run`)."""
+    while no run went on (*added*: the refs a change that starts no run placed
+    again, :func:`follow_the_sources`) keeps it standing, named as added,
+    until it is built: nothing started a run, so the pause's Resume builds
+    it, as the pick said, and a run's start ends the pause (:func:`_start_the_run`)."""
     reason = session.get("pauseReason")
     if not (isinstance(reason, dict) and reason.get("kind") == agents_validate.AWAITING_SOURCE):
         return
@@ -214,9 +215,11 @@ def follow_the_sources(user_key: str, spec: dict, *, keeps_the_pause: bool = Fal
     again. A pause for sources names those still waiting, each as it waits,
     and ends when none does: the run a pick or a Solve starts goes on.
     *keeps_the_pause*: this change starts no run, as the owner's Apply of an
-    editor's request (``dataset_selection.settle_source_waits``). A pause
-    that named a node placed again then stands, saying its source was added,
-    so that its Resume builds it (:func:`_pause_follows`).
+    editor's request (``dataset_selection.settle_source_waits``) and the
+    Finder's install card applied in its chat
+    (``proposals/apply._apply_dataset_install``). A pause that named a node
+    placed again then stands, saying its source was added, so that its
+    Resume builds it (:func:`_pause_follows`).
 
     Returns one entry per plan node that moved: its plan's agent
     (``attachmentId``, ``coord``), its ``ref``, ``nodeId`` and new
