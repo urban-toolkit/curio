@@ -30,6 +30,7 @@ from utk_curio.backend.app.agents.application.solve import node_solve as agents_
 from utk_curio.backend.app.agents.application.solve import node_work as agents_node_work
 from utk_curio.backend.app.agents.application.solve import rounds as agents_rounds
 from utk_curio.backend.app.agents.application.solve import session as agents_session
+from utk_curio.backend.app.agents.application.solve import simulation as agents_simulation
 from utk_curio.backend.app.agents.application.turns import delegates as agents_delegates
 from utk_curio.backend.app.agents.application.turns import grounding as agents_grounding
 from utk_curio.backend.app.agents.application.turns import roster as agents_roster
@@ -510,13 +511,16 @@ def _settle_node_state(user_key, project_id, attachment_id, ref, verdict: str, *
     holds it now, under its spec lock, so a pick that landed meanwhile keeps
     its move. A node left waiting for its source keeps who left it so
     (``sourceWaitBy``: *by*, the build's mode or ``node`` for a row's Solve),
-    which says how the plan goes on after the pick. Returns the builder
-    session."""
+    which says how the plan goes on after the pick. A pause for loaders'
+    sources follows the row's move (``simulation._pause_follows``): a row's
+    Solve that built a loader the pause named as added, or still waiting,
+    leaves it named no more. Returns the builder session."""
     with projects_storage.spec_write_lock(user_key, project_id):
         fresh = agents_spec_reads._live_spec_or_404(user_key, project_id)
         fresh_record = agents_spec_reads._record_or_404(fresh, attachment_id)
         fresh_session = fresh_record.get("builderSession") or {}
         if ref and isinstance(fresh_session.get("nodeStates"), dict):
+            was = fresh_session["nodeStates"].get(ref)
             if verdict in ("pass", "not-executable"):
                 # dev/118: a browser-rendered kind proceeds like a pass in the
                 # plan's ledger (Simulation Mode auto-approves it); the
@@ -536,6 +540,8 @@ def _settle_node_state(user_key, project_id, attachment_id, ref, verdict: str, *
                 fresh_session.setdefault("sourceWaitBy", {})[ref] = by
             elif verdict != "infrastructure":
                 (fresh_session.get("sourceWaitBy") or {}).pop(ref, None)
+            if fresh_session["nodeStates"].get(ref) != was:
+                agents_simulation._pause_follows(user_key, fresh, fresh_record, fresh_session)
         for key in _VALIDATING:
             fresh_session.pop(key, None)
         fresh_record["builderSession"] = fresh_session

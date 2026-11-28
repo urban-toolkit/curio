@@ -1171,6 +1171,7 @@ class VerifiedRounds:
                 # run ("unavailable") is asked again after the rounds.
                 self.found_no_source = str(source_state.get("detail") or "")
                 self.finder_offer = source_state.get("offer")
+                self._tie_to_the_node()
             self.rounds_trace.append(
                 f"discovery found no source: {str(source_state.get('detail'))[:160]}"
             )
@@ -1186,6 +1187,18 @@ class VerifiedRounds:
         if source_state.get("detail"):
             self.rounds_trace.append(f"source: {str(source_state['detail'])[:160]}")
         return None
+
+    def _tie_to_the_node(self) -> None:
+        """The node's Dataset Finder, asked before the first round, found
+        nothing to pick: its rounds build it only from a dataset tied to it
+        (``grounding.datasets_tied_to``: the dataflow's, one its goal or the
+        dataflow's task names, one picked for it, its widget's or its code's),
+        and its builder is handed only those. The Data Catalog listing holds
+        every dataset Curio ships, which says nothing about this node."""
+        if self.grounding_ctx is None:
+            return
+        task = str(((self.spec or {}).get("dataflow") or {}).get("task") or "")
+        self.grounding_ctx.tied = agents_grounding.datasets_tied_to(self.node, self.grounding_ctx, texts=(task,))
 
     def _offered_since(self) -> bool:
         """Whether the node's Dataset Finder, which found nothing to pick

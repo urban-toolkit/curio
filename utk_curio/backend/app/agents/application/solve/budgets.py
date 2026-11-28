@@ -137,6 +137,14 @@ UPSTREAM_ROWS_MAX = 12
 #: on the MODEL's own web.fetch/web.search calls, a different budget.
 RUN_EGRESS_CALLS = content._CANDIDATES_MAX_ROWS_PER_LANE * 2
 
+#: The calls a run's checks of its rows' pages may make, apart from
+#: :data:`RUN_EGRESS_CALLS` and never from it (``verify._refine_with``): a row
+#: whose link is the dataset's page on its portal is checked itself once the
+#: portal's metadata confirmed the dataset, and the rows' describes come after
+#: the rows' checks. One call a row of a full lane; a row past it keeps the
+#: verdict its metadata gave. The run's total stays bounded, at the two summed.
+RUN_PAGE_PROBE_CALLS = content._CANDIDATES_MAX_ROWS_PER_LANE
+
 
 #: dev/118 (DEC-075): a Solve batch's wall-clock budget. Every node may cost
 #: up to three rounds of a sandbox run each; the budget is what stops a wide
