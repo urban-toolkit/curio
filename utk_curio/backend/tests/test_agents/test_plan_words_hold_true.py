@@ -35,6 +35,7 @@ from utk_curio.backend.tests._support.agent_routes import _auth
 # by name would be collected, and run, here again.
 from utk_curio.backend.tests.test_agents import test_routes_proposals as routes_proposals
 from utk_curio.backend.tests.test_agents import test_routes_solve as routes_solve
+from utk_curio.backend.tests.test_agents import test_source_grounding_routes as source_grounding
 from utk_curio.backend.tests.test_agents.test_dataset_discovery_routes import _Harness
 from utk_curio.backend.tests.test_agents.test_routes_solve import _landed_plan, _node_agent, _saved_nodes
 
@@ -257,6 +258,43 @@ class TestTheFindersChatWithNoCard:
             if t.get("role") == "agent" and not t.get("forAgents")
         ]
         assert "I found 2 candidates for Load boundaries, and none can be offered: 2 were rated under a fit of 50." in said, said
+
+    def test_a_chats_delegation_says_it_in_the_finders_chat_alone(
+        self, client, user_and_token, tmp_curio, alice_project, monkeypatch,
+    ):
+        """A Node Builder's chat turn asks the Dataset Finder for sources
+        (turn_loop's delegation), and every row the Finder names is rated
+        under the fit floor: no card. The Finder's chat says what it found
+        and why none is offered; the chat that asked does not, its turn
+        saying the delegation's outcome. Before, the Finder's chat said
+        nothing of it."""
+        _, token = user_and_token
+        nb, df = source_grounding.NB, source_grounding.DF
+        source_grounding._install(client, token, alice_project, nb, df)
+        asker = source_grounding._attach(client, token, alice_project, nb)
+        rows = [{
+            "name": f"Chicago context {i}", "sourceType": "portal",
+            "url": f"https://data.example.org/context-{i}.geojson",
+            "fit": {"score": score, "rationale": "context of the heat"},
+        } for i, score in enumerate((20, 30))]
+        source_grounding._script(monkeypatch, [
+            source_grounding._delegate_tail("dataset.discover", {"intent": "tract-level heat data"}),
+            json.dumps({"datasetCandidates": {"lanes": {"external": rows, "catalog": []}}}),
+            "None of the sources fit.",
+        ])
+        source_grounding._run(client, token, alice_project, asker, "build a node that loads tract-level heat data")
+        cards = client.get(f"/api/agents/projects/{alice_project}/attachments", headers=_auth(token)).get_json()
+        finder = next(c["attachmentId"] for c in cards["attachments"] if c["coord"] == df)
+
+        def said(attachment_id: str) -> list:
+            turns = client.get(
+                f"/api/agents/projects/{alice_project}/attachments/{attachment_id}/session", headers=_auth(token),
+            ).get_json()["turns"]
+            return [t.get("text") for t in turns if t.get("role") == "agent"]
+
+        line = "I found 2 candidates, and none can be offered: 2 were rated under a fit of 50."
+        assert line in said(finder), said(finder)
+        assert line not in said(asker), said(asker)
 
 
 class TestTheBoardsWords:
