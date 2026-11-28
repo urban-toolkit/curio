@@ -240,6 +240,8 @@ def reconcile_builder_session(session: dict, now: float | None = None) -> bool:
     if isinstance(execution_id, str) and execution_id:
         session["interruptedExecutionId"] = execution_id
     session.pop("solvingSince", None)
+    # The batch's heartbeat (``budgets.SOLVE_HEARTBEAT``) goes with it.
+    session.pop("solveHeartbeat", None)
     session.pop("solveExecutionId", None)
     session.pop("cancelRequested", None)
     return True
