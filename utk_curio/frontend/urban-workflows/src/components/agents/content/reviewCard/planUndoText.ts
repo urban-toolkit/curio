@@ -87,8 +87,3 @@ export function planUndoKeptLine(typed: readonly AgentPlanTypedNode[], viewerAcc
   const names = nodes(typed).map((part) => part.text).join("");
   return `What ${who(typed, viewerAccount)} typed into ${names} is kept in Provenance, in the version before this Undo.`;
 }
-
-/** The text of a sentence's parts. */
-export function sentenceText(parts: readonly SentencePart[]): string {
-  return parts.map((part) => part.text).join("");
-}
