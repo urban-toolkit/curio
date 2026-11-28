@@ -30,6 +30,7 @@ jest.mock("../../services/agents/agentsApi", () => ({
 
 import { agentsApi, type AgentAttachment } from "../../services/agents";
 import { AgentAttachmentsProvider, useAgentAttachmentsContext } from "../../providers/agents";
+import { ToastProvider } from "../../providers/ToastProvider";
 import { UserContext, type UserProviderProps } from "../../providers/userContext";
 
 const api = agentsApi as unknown as jest.Mocked<typeof agentsApi> & { claimGoesOn: jest.Mock };
@@ -110,14 +111,16 @@ const Harness: React.FC = () => {
   return <button onClick={() => void ctx.reload()}>reload</button>;
 };
 
-function renderAs(id: number) {
-  return render(
+/** The tab of the account *id*, with the toasts it shows when *toasts*. */
+function renderAs(id: number, toasts = false) {
+  const tab = (
     <UserContext.Provider value={signedInAs(id)}>
       <AgentAttachmentsProvider>
         <Harness />
       </AgentAttachmentsProvider>
-    </UserContext.Provider>,
+    </UserContext.Provider>
   );
+  return render(toasts ? <ToastProvider>{tab}</ToastProvider> : tab);
 }
 
 /** Lets the provider's chains of promises run out. */
@@ -213,6 +216,39 @@ describe("once the owner added the dataset an editor picked, the plan goes on fr
     await waitFor(() => expect(api.validateNode).toHaveBeenCalledTimes(2), { timeout: 3000 });
     expect(api.validateNode.mock.calls.map((call) => call[2])).toEqual([{ ref: "load" }, { ref: "load2" }]);
     expect(api.simulate).not.toHaveBeenCalled();
+  });
+
+  it("says a start the server refused, gives the go-on back, and offers the run's own button", async () => {
+    // The go-on goes with this answer: no later tab of his starts the run
+    // with no click. The toast's button starts it again, as the plan line's.
+    const refused = "a simulation is already running for this attachment";
+    api.simulate.mockRejectedValue(new Error(refused));
+    renderAs(BOB, true);
+    const again = await screen.findByRole("button", { name: "Build & validate plan" }, { timeout: 3000 });
+    await waitFor(() => expect(api.claimGoesOn).toHaveBeenCalledWith("p1", "att-df", refused));
+    expect(api.simulate).toHaveBeenCalledTimes(1);
+    fireEvent.click(again);
+    await waitFor(() => expect(api.simulate).toHaveBeenCalledTimes(2));
+  });
+
+  it("says outside a plan that the loader's builder could not start, and what builds it", async () => {
+    const outside = {
+      ...finder(),
+      sourceRecord: {
+        status: "resolved",
+        recordedAt: "2026-11-28T04:11:43+00:00",
+        pickedBy: String(BOB),
+        goesOn: { status: "builds-the-node", nodeId: "n1", reason: "the node's builder writes the loader" },
+      },
+    } as unknown as AgentAttachment;
+    api.listAttachments.mockResolvedValue({ attachments: [BUILDER, outside] });
+    api.claimGoesOn.mockResolvedValue({
+      delegated: { status: "skipped", reason: "this node is being solved: wait for its Solve to end" },
+    });
+    renderAs(BOB, true);
+    expect(
+      await screen.findByText(/could not start: this node is being solved.*Solve this node/, {}, { timeout: 3000 }),
+    ).toBeTruthy();
   });
 
   it("runs nothing when the server says the plan went on without it", async () => {
