@@ -46,8 +46,8 @@ import {
 
 loader.config({ monaco });
 (window as unknown as { monaco: typeof monaco }).monaco = monaco;
-// An editor started before the code font loaded measures it once it lands.
-remeasureWhenTheCodeFontLoads(() => monaco.editor.remeasureFonts());
+// The before-run of the remeasure: the code font loads as the page starts, and Monaco is not told.
+remeasureWhenTheCodeFontLoads(() => undefined);
 
 import "./registry";
 import { refreshPackageRegistry } from "./registry/packageRegistryBootstrap";
