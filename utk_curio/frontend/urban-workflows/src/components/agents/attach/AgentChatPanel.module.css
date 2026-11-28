@@ -27,6 +27,10 @@
   border-left: 1px solid var(--curio-border, var(--curio-border));
   box-shadow: -8px 0 24px rgba(0, 0, 0, 0.18);
   overflow: hidden;
+  /* Curio's font, as the boards draw the chat and the top bar above it is
+     drawn: the page's own is the browser's system font, in which the rail's
+     names outgrow their entries (board A1). */
+  font-family: var(--curio-font-family);
   /* Slides in from the right, on the same curve and duration as the three
      catalog drawers (#295). The panel already claimed "catalog-drawer sizing
      parity" above and was the one right-hand surface in the product that

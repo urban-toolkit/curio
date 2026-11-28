@@ -7,8 +7,6 @@
   display: flex;
 }
 
-/* Its side padding and an entry's are the least that keeps an entry's frame
-   clear of the rail's edge: the room left is the name's (.name). */
 .rail {
   composes: thinScrollbar from "../../../../styles/scrollbars.module.css";
   width: 78px;
@@ -16,7 +14,7 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 8px 4px;
+  padding: 8px 6px;
   overflow-y: auto;
   background: var(--curio-page-bg);
   border-right: 1px solid var(--curio-border);
@@ -29,7 +27,7 @@
   flex-direction: column;
   align-items: center;
   gap: 3px;
-  padding: 8px 1px 7px;
+  padding: 8px 2px 7px;
   border: 1px solid transparent;
   border-radius: 8px;
   background: transparent;
@@ -82,7 +80,8 @@
 /* The agent's name, wrapped onto at most two lines within the rail's width,
    and cut only past them. It wraps between words only, never inside one, in
    a size at which the shipped agents' longest word, Researcher, shows whole
-   in its entry, as board A1 draws it (the chat gallery's e2e measures it). */
+   in its entry in the chat panel's font, Curio's, as board A1 draws it (the
+   chat gallery's e2e measures it). */
 .name {
   max-width: 100%;
   display: -webkit-box;
