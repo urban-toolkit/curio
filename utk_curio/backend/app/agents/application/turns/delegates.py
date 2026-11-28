@@ -67,6 +67,83 @@ def _extract_candidates_reply(child_text: str) -> dict | None:
     return None
 
 
+#: Where :func:`_mint_candidates_from_delegate` leaves, on its loop context,
+#: why it made no card: how many rows the reply named, how many named a
+#: dataset the Data Catalog does not hold (``dropped``), how many were rated
+#: under the fit floor (``under``), and whether no row could be read
+#: (``unread``). :func:`say_no_card` says it in the Finder's chat.
+NO_CARD = "_no_card"
+
+
+def no_card_words(why: dict, label: str | None) -> str:
+    """What a Dataset Finder's chat says when the runtime made no card of its
+    reply (*why*, :data:`NO_CARD`), for the node named *label* when there is
+    one: what it found, and why none is offered."""
+    named = int(why.get("named") or 0)
+    dropped, under = int(why.get("dropped") or 0), int(why.get("under") or 0)
+    for_node = f" for {label}" if label else ""
+    if why.get("unread") or not named:
+        return f"I offered no candidates{for_node}: Curio could not read a list of candidates in my reply."
+    reasons = []
+    if dropped:
+        reasons.append(f"{dropped} {'is' if dropped == 1 else 'are'} not in the Data Catalog")
+    if under:
+        reasons.append(f"{under} {'was' if under == 1 else 'were'} rated under a fit of {content.CANDIDATE_MIN_FIT}")
+    found = f"I found {named} candidate{_plural_s(named)}{for_node}, and none can be offered"
+    return f"{found}: {' and '.join(reasons)}." if reasons else f"{found}."
+
+
+def say_no_card(user_key: str, project_id: str, attachment_id: str | None, why: dict | None,
+                *, label: str | None = None) -> None:
+    """Say in the chat of the Dataset Finder *attachment_id* what it found
+    and why none of it is offered, when the runtime made no card of its
+    reply (*why*, :data:`NO_CARD`): its reply, which stays drawn, holds the
+    rows, and no card shows them."""
+    if not why or not attachment_id:
+        return
+    try:
+        spec = dataflow_docs.read(user_key, project_id) or {}
+        session_id = (attachments.get_attachment(spec, attachment_id) or {}).get("sessionId")
+        if isinstance(session_id, str):
+            sessions.append_turns(user_key, project_id, session_id, attachment_id,
+                                  [sessions.make_turn("agent", no_card_words(why, label))])
+    except Exception:  # noqa: BLE001 - the reply itself stays in the chat either way
+        log.warning("Could not say why %s's candidates made no card", attachment_id, exc_info=True)
+
+
+def candidates_elsewhere_words(count: int, asker: str | None) -> str:
+    """What a Dataset Finder's chat says when the card of the *count*
+    candidates it found is in the chat of the agent that asked, *asker*."""
+    where = f"the {asker}'s chat" if asker else "the chat that asked,"
+    return f"I found {count} candidate{_plural_s(count)}; {'it is' if count == 1 else 'they are'} in {where} to pick from."
+
+
+def say_candidates_elsewhere(user_key: str, project_id: str, attachment_id: str | None, card: dict, *,
+                             asker_name: str | None, asker_attachment_id: str | None) -> None:
+    """Say in the chat of the Dataset Finder *attachment_id* where the card
+    of its candidates, *card*, is: in the chat of the agent that asked
+    (*asker_attachment_id*, named *asker_name*), whose turn holds it. Its
+    part (``candidatesElsewhere``, naming that chat and the card's
+    ``discoveryId``) tells the chat that its reply's candidates are shown
+    there, so the reply is drawn without them (board F4), while that chat
+    holds the card (``attachment_management.get_attachment_session``)."""
+    if not attachment_id or attachment_id == asker_attachment_id:
+        return
+    lanes = card.get("lanes") if isinstance(card, dict) else None
+    count = sum(len(rows) for rows in (lanes or {}).values() if isinstance(rows, list))
+    try:
+        spec = dataflow_docs.read(user_key, project_id) or {}
+        session_id = (attachments.get_attachment(spec, attachment_id) or {}).get("sessionId")
+        if isinstance(session_id, str):
+            sessions.append_turns(user_key, project_id, session_id, attachment_id, [sessions.make_turn(
+                "agent", candidates_elsewhere_words(count, asker_name),
+                content=[{"type": "candidatesElsewhere", "attachmentId": asker_attachment_id,
+                          "discoveryId": card.get("discoveryId")}],
+            )])
+    except Exception:  # noqa: BLE001 - the card is in the chat that asked either way
+        log.warning("Could not say where %s's candidates are", attachment_id, exc_info=True)
+
+
 def _mint_candidates_from_delegate(
     loop_ctx: dict, child_text: str, catalog_rows: list, *, name: str | None = None
 ) -> tuple[dict | None, str, str]:
@@ -78,23 +155,29 @@ def _mint_candidates_from_delegate(
     first). *name* is the delegate's, as its manifest gives it. Returns
     ``(part | None, text_for_model, outcome)``."""
     who = name or agent_text.message("dataset.candidates-finder-fallback")
+    loop_ctx.pop(NO_CARD, None)
     block = _extract_candidates_reply(child_text)
     if block is None:
+        loop_ctx[NO_CARD] = {"named": 0, "unread": True}
         return None, agent_text.message("dataset.candidates-unrecognized", who=who), "no-candidates"
     lanes = block.get("lanes") or {}
     catalog_raw = lanes.get("catalog") if isinstance(lanes.get("catalog"), list) else []
+    external_raw = lanes.get("external") if isinstance(lanes.get("external"), list) else []
     kept, dropped = agents_grounding._grounded_catalog_rows(catalog_raw, catalog_rows)
     parsed = content._parse_dataset_candidates({"lanes": {
-        "external": lanes.get("external") if isinstance(lanes.get("external"), list) else [],
+        "external": external_raw,
         "catalog": kept,
     }})
+    named = len(catalog_raw) + len(external_raw)
     if parsed is None:
+        loop_ctx[NO_CARD] = {"named": named, "dropped": dropped, "unread": not dropped or bool(external_raw or kept)}
         note = (" " + agent_text.message("dataset.candidates-none-usable-dropped", dropped=dropped, s=_plural_s(dropped))
                 if dropped else "")
         return None, agent_text.message("dataset.candidates-none-usable", who=who, note=note), "no-candidates"
     # The rows the Finder itself rated as not the data go before any probe.
     under = content.drop_under_the_fit_floor(parsed)
     if not any(parsed["lanes"].values()):
+        loop_ctx[NO_CARD] = {"named": named, "dropped": dropped, "under": under}
         notes = [agent_text.message("dataset.candidates-none-usable-dropped", dropped=dropped, s=_plural_s(dropped))
                  ] if dropped else []
         notes.append(agent_text.message(
@@ -392,6 +475,7 @@ def _run_delegate_traced(
     # Without a name, the id's last segment: my-helper for agent.acme.my-helper.
     parent_label = parent_name or parent_coord.split("@", 1)[0].rsplit(".", 1)[-1]
     if isinstance(home_session_id, str):
+        asked = _asked_task(user_key, project_id, capability, inputs, node_id)
         with contextlib.suppress(Exception):
             sessions.append_turns(
                 user_key, project_id, home_session_id, home_attachment_id,
@@ -399,6 +483,7 @@ def _run_delegate_traced(
                     "user",
                     f"{sessions.DELEGATED_TURN_PREFIX}{parent_label}] "
                     f"{_delegation_task_text(capability, inputs)}",
+                    asked={"by": parent_label, "task": asked} if asked else None,
                 )],
             )
     started = time.monotonic()
@@ -423,22 +508,61 @@ def _run_delegate_traced(
                     + (f" ({detail})" if detail else "")
                 )
             lines.append(f"{int((time.monotonic() - started) * 1000)} ms")
+            kept = (text or "")[:2000]
+            # A call the delegate wrote as text and its run did not run stays
+            # in its words; the chat leaves it out and says so (board F4).
+            left = content.calls_in_curio_blocks(kept)
             sessions.append_turns(
                 user_key, project_id, home_session_id, home_attachment_id,
                 [sessions.make_turn(
                     "agent",
-                    (text or "")[:2000],
+                    kept,
                     error=status != "ok",
                     execution=child,
+                    # The delegated run's trace: a run detail, which the
+                    # viewer's Show run details draws (board S08, G4).
                     content=[{
                         "type": "card",
                         "kind": "result" if status == "ok" else "error",
                         "title": f"Delegated task · {status}",
                         "lines": [l[:300] for l in lines[:10]],
-                    }],
+                        "runDetails": True,
+                    }, *([{"type": "callNotRun", "tools": left}] if left else [])],
                 )],
             )
     return status, text, child, home_attachment_id
+
+
+def _asked_task(user_key: str, project_id: str, capability: str, inputs: dict, node_id: str | None) -> str | None:
+    """The task another agent asks of a Dataset Finder, in the words its chat
+    draws on one quiet line ("Asked by the Dataflow Builder: find a source
+    for CPL branches."), naming the node as its header does, as the dataflow
+    is now; None for any other task, whose framing turn the chat draws as it
+    is, and None when the node cannot be read, so the framing turn, which the
+    Finder reads, is written either way."""
+    if capability != "dataset.discover":
+        return None
+    target = node_id or (inputs or {}).get("nodeId")
+    if not isinstance(target, str) or not target:
+        return "find a source"
+    try:
+        spec = dataflow_docs.read(user_key, project_id) or {}
+        node = next(
+            (n for n in (spec.get("dataflow") or {}).get("nodes") or []
+             if isinstance(n, dict) and n.get("id") == target),
+            None,
+        )
+        if node is None:
+            return "find a source"
+        # Its title, else its template's label, read only when it has none.
+        title = node_names.saved_node_title(node)
+        name = labels.on_a_word(
+            title or labels.node_label(node, templates=node_names.template_labels(user_key, project_id)), 120,
+        )
+    except Exception:  # noqa: BLE001 - the framing turn is written without the line's node
+        log.warning("Could not name the node of a delegated search on %s", project_id, exc_info=True)
+        return None
+    return f"find a source for {name}"
 
 
 def _delegation_part_for(resolution, capability: str, status: str, text: str,

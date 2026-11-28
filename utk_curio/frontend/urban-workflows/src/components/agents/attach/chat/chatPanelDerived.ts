@@ -1,9 +1,10 @@
 /**
  * Pure derivations the chat panel renders from (memo dev/142, F4 — split out
- * of `AgentChatPanel.tsx`): the per-turn status meta, the failed tool calls
- * a reply keeps lines for, whether a canvas agent's reply changed nothing,
- * the plan-row state a landed plan's card gets from the attachment, the
- * header's target label, and the newest turn's suggested prompts.
+ * of `AgentChatPanel.tsx`): the turns a chat draws, the per-turn status meta,
+ * the failed tool calls a reply keeps lines for and how they read, whether a
+ * canvas agent's reply changed nothing, the plan-row state a landed plan's
+ * card gets from the attachment, the header's target label, and the newest
+ * turn's suggested prompts.
  */
 import {
   declaresCapability,
@@ -19,10 +20,239 @@ import {
   type AgentRunStatus,
   type RunStatusDisplay,
 } from "../../../../services/agents";
+import { isBuiltNode } from "../../../../services/agents/planBuild";
 import type { PlanNodeReviewState } from "../../content/AgentReviewCard";
 
-/** Heuristic: prompts longer than this get the clamp + expand toggle. */
-export const INTENT_CLAMP_CHARS = 280;
+/** Whether the chat draws *turn*: a turn the runtime keeps for the agents
+ * alone (`forAgents`), such as a pick's Source recorded turn, whose words the
+ * card says, is read by the agents and never drawn. */
+export function shownInChat(turn: AgentSessionTurn): boolean {
+  return turn.forAgents !== true;
+}
+
+/** The JSON a block of a reply holds, or undefined when it holds none. */
+function parsed(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Whether *payload* is a candidates block, as the runtime recognizes one
+ * (`delegates._extract_candidates_reply`): a JSON object whose
+ * `datasetCandidates.lanes` is an object. */
+function isCandidates(payload: unknown): boolean {
+  const lanes =
+    payload && typeof payload === "object" ? (payload as { datasetCandidates?: { lanes?: unknown } }).datasetCandidates?.lanes : undefined;
+  return Boolean(lanes && typeof lanes === "object" && !Array.isArray(lanes));
+}
+
+/** Whether *payload* is a tool call a model wrote as text, in a shape the
+ * runtime reads one (`content.calls_in_curio_blocks`): a `toolRequest` or a
+ * `delegateRequest`, or the bare `{tool, params}`. */
+function isToolCall(payload: unknown): boolean {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return false;
+  const call = payload as { toolRequest?: unknown; delegateRequest?: unknown; tool?: unknown; params?: unknown };
+  const isObject = (value: unknown) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+  return (
+    "toolRequest" in call ||
+    "delegateRequest" in call ||
+    (typeof call.tool === "string" && isObject(call.params))
+  );
+}
+
+/** A fenced block of any language tag, as the runtime reads one: its tag,
+ * then its body. */
+const FENCED = /```([A-Za-z0-9_.-]*)[ \t]*\n([\s\S]*?)\n?```/g;
+
+/** Curio's own fence, which the protocol writes a request in. */
+const CURIO_FENCE = "curio.v1";
+
+/** The start of a candidates object a reply's cut may end in. */
+const OPENS_CANDIDATES = /^\{\s*"datasetCandidates"\s*:/;
+
+/** Whether *text* is the start of a candidates object the reply's cut ended
+ * in: it does not parse. The chat keeps a delegated reply's first 2,000
+ * characters (`delegates._run_delegate_traced`). */
+function isCutCandidates(text: string): boolean {
+  return OPENS_CANDIDATES.test(text) && parsed(text) === undefined;
+}
+
+/** Whether the body of a block in Curio's own fence is a call: one that
+ * parses as a call, or broken JSON naming a request, as the server counts
+ * one (`content.calls_in_curio_blocks`). */
+function isCallBlock(body: string): boolean {
+  const payload = parsed(body);
+  return payload === undefined ? /"(?:toolRequest|delegateRequest)"/.test(body) : isToolCall(payload);
+}
+
+/** How a reply's words are drawn: whether a card shows the candidates it
+ * printed (`candidatesShownFor`), and whether the server marked calls in it
+ * that did not run (`callsNotRunIn`). */
+export interface ReplyShown {
+  candidatesShown?: boolean;
+  callsNotRun?: boolean;
+}
+
+/**
+ * A reply's words as the chat draws them (board F4). The candidates a
+ * Dataset Finder printed, bare or fenced, whole or cut, are left out only
+ * where a card shows them (*candidatesShown*, board S08); with no card, they
+ * are the reply's whole answer, and are drawn. A call the model wrote as
+ * text in Curio's own fence is left out only where the server marked the
+ * reply as holding calls that did not run (*callsNotRun*): a call quoted in
+ * any other fence is the reply's own words, such as an example of a call,
+ * and is drawn as written. The agents read the reply whole. Any other text
+ * is drawn as it is.
+ */
+export function shownReplyText(text: string, shown: ReplyShown = {}): string {
+  const { candidatesShown = false, callsNotRun = false } = shown;
+  const whole = text.trim();
+  if (candidatesShown && (isCandidates(parsed(whole)) || isCutCandidates(whole))) return "";
+  let removed = false;
+  let kept = text.replace(FENCED, (block: string, tag: string, body: string) => {
+    const inner = body.trim();
+    const candidates = candidatesShown && isCandidates(parsed(inner));
+    const call = callsNotRun && tag === CURIO_FENCE && isCallBlock(inner);
+    if (!candidates && !call) return block;
+    removed = true;
+    return "";
+  });
+  // A fence the cut left open, around the candidates or a marked call: the
+  // reply's last fence, when it holds an odd number of them.
+  const at = kept.lastIndexOf("```");
+  if (at >= 0 && (kept.match(/```/g) ?? []).length % 2 === 1) {
+    const head = /^```([A-Za-z0-9_.-]*)[ \t]*\n/.exec(kept.slice(at));
+    const rest = head ? kept.slice(at + head[0].length).trim() : "";
+    const openCandidates = candidatesShown && isCutCandidates(rest);
+    const openCall = callsNotRun && head?.[1] === CURIO_FENCE && /"(?:toolRequest|delegateRequest)"/.test(rest);
+    if (head && (openCandidates || openCall)) {
+      kept = kept.slice(0, at);
+      removed = true;
+    }
+  }
+  return removed ? kept.trim() : text;
+}
+
+/** "a tool call", or "2 tool calls": as many as the server marked. */
+function toolCalls(count: number): string {
+  return count === 1 ? "a tool call" : `${count} tool calls`;
+}
+
+/** What the chat says in place of a reply whose words were only *count*
+ * calls the server marked as written as text and not run. */
+export function callsOnlyWords(count: number): string {
+  return `Its reply was ${toolCalls(count)} written as text, which did not run.`;
+}
+
+/** What the chat says under a reply whose words held *count* such calls
+ * beside words of their own. */
+export function callsHeldWords(count: number): string {
+  return `Its reply held ${toolCalls(count)} written as text, which did not run.`;
+}
+
+/** How many calls the server marked *turn* as holding, in its words, that
+ * its model wrote as text and the turn did not run (its `callNotRun`
+ * parts' tools; at least one where a part names none): its runtime runs,
+ * corrects or drops every call it reads, leaving none of them in the
+ * words, and keeps a call quoted as an example unmarked. 0 for none. */
+export function callsNotRunIn(turn: AgentSessionTurn): number {
+  const marks = (turn.content ?? []).filter((part) => part.type === "callNotRun") as Array<{ tools?: unknown[] }>;
+  if (marks.length === 0) return 0;
+  return Math.max(1, marks.reduce((sum, mark) => sum + (Array.isArray(mark.tools) ? mark.tools.length : 0), 0));
+}
+
+/** The `candidatesElsewhere` part of an agent turn that says another chat
+ * holds the card of the Finder's candidates, or undefined. */
+function elsewhereOf(turn: AgentSessionTurn | undefined): { attachmentId?: string | null; gone?: boolean } | undefined {
+  if (turn?.role !== "agent") return undefined;
+  return (turn.content ?? []).find((part) => part.type === "candidatesElsewhere") as
+    | { attachmentId?: string | null; gone?: boolean }
+    | undefined;
+}
+
+/** Whether *turn* is a Finder's line about a card another chat no longer
+ * holds: the server said it is gone (its chat was cleared), or the chat's
+ * agent is no longer attached (*attached*). Such a line says nothing. */
+export function saysOfACardGone(turn: AgentSessionTurn, attached: (attachmentId: string) => boolean = () => true): boolean {
+  const part = elsewhereOf(turn);
+  if (!part) return false;
+  return part.gone === true || (typeof part.attachmentId === "string" && !attached(part.attachmentId));
+}
+
+/** Whether a card in the chat shows the candidates the agent turn at
+ * *index* of *turns* printed: the turn carries their card itself; or the
+ * turn after it does, as the runtime offers the card of a delegated
+ * Finder's reply right below it; or the turn after it says, as the server
+ * wrote it, that another chat's card shows them (`candidatesElsewhere`),
+ * while that chat holds it (`saysOfACardGone`). */
+export function candidatesShownFor(
+  turns: AgentSessionTurn[],
+  index: number,
+  attached: (attachmentId: string) => boolean = () => true,
+): boolean {
+  const carries = (turn: AgentSessionTurn | undefined, type: string) =>
+    turn?.role === "agent" && (turn.content ?? []).some((part) => part.type === type);
+  const next = turns[index + 1];
+  return (
+    carries(turns[index], "datasetCandidates") ||
+    carries(next, "datasetCandidates") ||
+    (Boolean(elsewhereOf(next)) && !saysOfACardGone(next as AgentSessionTurn, attached))
+  );
+}
+
+/** Whether an agent turn draws nothing in the chat: its words were only
+ * what the chat leaves out of them (`shownReplyText`), it carries no part
+ * the chat draws (a card of its run's trace is drawn only with
+ * *runDetails*), and nothing stays under it. Such a turn takes no place in
+ * the chat. */
+export function drawsNothing(
+  turn: AgentSessionTurn,
+  shownText: string,
+  runDetails: boolean,
+  under: { failedCalls: number; meta: boolean; canvasUnchanged: boolean },
+): boolean {
+  if (turn.error || !turn.text.trim() || shownText) return false;
+  if (under.failedCalls > 0 || under.meta || under.canvasUnchanged || runDetails) return false;
+  return (turn.content ?? []).every((part) => part.type === "card" && (part as { runDetails?: boolean }).runDetails === true);
+}
+
+/** The one quiet line a task another agent asked of this one reads as:
+ * "Asked by the Dataflow Builder: find a source for CPL branches." Null for
+ * any other turn. */
+export function askedLine(turn: AgentSessionTurn): string | null {
+  const asked = turn.role === "user" ? turn.asked : undefined;
+  if (!asked?.by || !asked.task) return null;
+  const task = asked.task.trim().replace(/\.$/, "");
+  return `Asked by the ${asked.by}: ${task}.`;
+}
+
+/** How a failed tool call reads under its reply, without its tool's id, which
+ * Show run details adds: what the call did, in plain words, then its reason. */
+export function failedCallWords(call: AgentToolCall): string {
+  const what = CALL_WORDS[call.tool] ?? "A step";
+  const reason = (call.reason ?? "").trim();
+  return /^refused\b/i.test(reason) ? `${what} was ${reason}` : `${what} failed: ${reason}`;
+}
+
+/** The tools whose failed calls a reply names in plain words; any other is "A
+ * step". */
+const CALL_WORDS: Record<string, string> = {
+  "web.fetch": "A page read",
+  "web.search": "A web search",
+  "node.create": "Adding a node",
+  "node.content.write": "Writing a node's code",
+  "node.settings.write": "Changing a node's settings",
+  "dataflow.plan.write": "Landing the plan",
+};
+
+/** The tools a reply's run called, each once, in the order it first called
+ * them: Show run details lists them. */
+export function toolsCalledBy(turn: AgentSessionTurn): string[] {
+  const tools = (turn.execution?.toolCalls ?? []).map((call) => call.tool).filter(Boolean);
+  return tools.filter((tool, i) => tools.indexOf(tool) === i);
+}
 
 /** The meta line under one agent turn: the streaming reply shows the live
  * running indicator; finalized replies show their persisted execution
@@ -37,15 +267,13 @@ export function turnMetaFor(
     turns: AgentSessionTurn[];
     runStatus: AgentRunStatus | null | undefined;
     runInFlight: boolean;
-    lastAgentIdx: number;
-    pendingReview: boolean;
   },
 ): RunStatusDisplay | null {
-  const { turns, runStatus, runInFlight, lastAgentIdx, pendingReview } = ctx;
+  const { turns, runStatus, runInFlight } = ctx;
   const isLast = i === turns.length - 1;
   if (runInFlight && isLast && t.role === "agent" && !t.error && runStatus)
     return { kind: "running", startedAt: runStatus.startedAt };
-  const derived = turnStatusDisplay(t, { pendingReview: i === lastAgentIdx && pendingReview });
+  const derived = turnStatusDisplay(t);
   if (derived) {
     // The just-failed reply's elapsed-at-failure lives on the run record
     // (client error turns carry no execution).
@@ -58,7 +286,6 @@ export function turnMetaFor(
       kind: "done",
       durationMs: runStatus.durationMs,
       usage: runStatus.usage ?? null,
-      pendingReview: i === lastAgentIdx && pendingReview,
     };
   return null;
 }
@@ -115,27 +342,84 @@ export function canvasUnchangedFor(attachment: AgentAttachment, turns: AgentSess
   );
 }
 
+/** What runs on a plan now, as the chat streams it: the live batch's runs,
+ * its reasons and notices, the nodes it waits on the person for, and the
+ * running build's narration. */
+export interface PlanLive {
+  solveProgress?: Record<string, string>;
+  solveErrors?: Record<string, string>;
+  solveNotices?: Record<string, string>;
+  solveWaiting?: Array<{ nodeId: string; kind: string }>;
+  simulationActivity?: string;
+}
+
 /** A landed plan's card gets the plan's per-node state: the attachment's
  * plan (`planProposal`) and builder session, while they are this plan's,
- * whether a build runs on it (*buildRunning*), which holds every row's Solve,
- * and the row whose Solve runs on the server (the listing's `validating`),
- * which reads Solving and holds the others. */
+ * with what runs on it now (*live*): whether a build runs on it
+ * (*buildRunning*), on which node and doing what, or a batch Solve; the row
+ * whose Solve runs on the server (the listing's `validating`), which reads
+ * Building and holds the others; each node's run, the reason it failed (a
+ * build's pause on it among them), the notice of one left pending or
+ * skipped, and the nodes that wait for the person's pick of their source.
+ * Reasons and notices are the live batch's words, over those the plan's
+ * ledger keeps of the last Solve (`nodeReasons`), which a reload and every
+ * tab read, said only of a node still not built, and not while a batch runs,
+ * whose stream says its own. */
 export function planNodeStateFor(
   attachment: AgentAttachment,
   part: AgentChangePart,
   buildRunning = false,
+  live: PlanLive = {},
 ): PlanNodeReviewState | undefined {
   const plan = part.planId && attachment.planProposal?.proposalId === part.planId ? attachment.planProposal : null;
-  return plan
-    ? {
-        appliedRefs: plan.appliedRefs ?? [],
-        nodeStates: attachment.builderSession?.nodeStates ?? {}, // dev/71: the lifecycle ledger
-        nodeChanges: attachment.builderSession?.nodeChanges ?? {}, // dev/72: where each node's change lives
-        scenarioStates: plan.scenarioStates ?? {}, // #662: which scenarios are saved
-        buildRunning,
-        solvingRef: attachment.validating?.ref ?? null,
-      }
-    : undefined;
+  if (!plan) return undefined;
+  const session = attachment.builderSession;
+  const nodeIds = { ...(session?.nodeIds ?? {}), ...(plan.nodeIds ?? {}) };
+  const runs = { ...(session?.nodeRuns ?? {}), ...(live.solveProgress ?? {}) };
+  const batchRunning =
+    session?.phase === "solving" ||
+    (attachment.liveJob?.status === "running" && attachment.liveJob.kind === "solve-batch");
+  // What the last Solve said of each node it left unbuilt, as its run says.
+  const keptFailures: Record<string, string> = {};
+  const keptNotices: Record<string, string> = {};
+  if (!batchRunning) {
+    const stateOf: Record<string, string | undefined> = {};
+    for (const [ref, id] of Object.entries(nodeIds)) stateOf[id] = session?.nodeStates?.[ref];
+    for (const [id, reason] of Object.entries(session?.nodeReasons ?? {})) {
+      const run = runs[id];
+      if (isBuiltNode(stateOf[id], run)) continue;
+      if (run === "failed") keptFailures[id] = reason;
+      else if (run === "pending" || run === "skipped") keptNotices[id] = `${run}: ${reason}`;
+    }
+  }
+  const failures = { ...keptFailures, ...(live.solveErrors ?? {}) };
+  // A build that paused on a node whose check failed says why on its row.
+  const pause = session?.pauseReason;
+  if (!buildRunning && pause?.kind === "validation-failed" && pause.ref && nodeIds[pause.ref]) {
+    const message = pause.message.trim();
+    const failedId = nodeIds[pause.ref];
+    if (!failures[failedId]) failures[failedId] = `${message.charAt(0).toUpperCase()}${message.slice(1)}`;
+  }
+  return {
+    appliedRefs: plan.appliedRefs ?? [],
+    nodeStates: session?.nodeStates ?? {}, // dev/71: the lifecycle ledger
+    nodeChanges: session?.nodeChanges ?? {}, // dev/72: where each node's change lives
+    nodeChecks: session?.nodeChecks ?? {},
+    nodeIds,
+    scenarioStates: plan.scenarioStates ?? {}, // #662: which scenarios are saved
+    buildRunning,
+    buildRef: buildRunning ? session?.currentRef ?? null : null,
+    buildActivity: buildRunning ? live.simulationActivity ?? null : null,
+    batchRunning,
+    solvingRef: attachment.validating?.ref ?? null,
+    runs,
+    failures,
+    notices: { ...keptNotices, ...(live.solveNotices ?? {}) },
+    waitsForPick: [
+      ...(attachment.waitsForYou ?? []),
+      ...(live.solveWaiting ?? []).filter((w) => w.kind === "dataset-selection").map((w) => w.nodeId),
+    ],
+  };
 }
 
 /** What an agent is attached to, in the chat's words. */
@@ -183,10 +467,12 @@ export function targetTooltipFor(attachment: AgentAttachment): string {
 }
 
 /** SUGGESTED PROMPTS (memo dev/39, docs/08): only the newest turn's part
- * counts — once the user replies, earlier follow-ups are stale noise. */
+ * counts, drawn or kept for the agents: once the user replies, or the runtime
+ * writes a turn after the reply, earlier follow-ups are stale noise. A turn
+ * the chat does not draw offers none of its own. */
 export function suggestedPromptsOf(turns: AgentSessionTurn[]): AgentSuggestedPromptsPart | null {
   const last = turns[turns.length - 1];
-  if (!last || last.role !== "agent" || last.error) return null;
+  if (!last || last.role !== "agent" || last.error || !shownInChat(last)) return null;
   const part = (last.content ?? []).find((p) => p.type === "suggestedPrompts");
   return (part as AgentSuggestedPromptsPart | undefined) ?? null;
 }

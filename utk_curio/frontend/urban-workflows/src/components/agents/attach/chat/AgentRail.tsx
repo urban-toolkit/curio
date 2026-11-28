@@ -187,7 +187,7 @@ export const AgentRail: React.FC<{
                 <span className={clsx(styles.glyph, agentChipClass(first.category))}>
                   <AgentGlyph category={first.category} working={working} waiting={waiting > 0} />
                 </span>
-                <span className={styles.name}>{label}</span>
+                <span className={styles.name} data-curio-rail-name="">{label}</span>
                 {phrase.short ? <span className={styles.sub}>{phrase.short}</span> : null}
               </button>
             );
@@ -223,7 +223,7 @@ export const AgentRail: React.FC<{
                 <AgentGlyph category={first.category} working={working} waiting={waiting > 0} />
                 <span className={styles.count} aria-hidden="true">{entry.members.length}</span>
               </span>
-              <span className={styles.name}>{first.name}</span>
+              <span className={styles.name} data-curio-rail-name="">{first.name}</span>
               <span className={styles.sub}>{openName?.row ?? places}</span>
             </button>
           );
