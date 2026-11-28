@@ -1,10 +1,12 @@
 """The mint guard must tell a loaded webfont from a fallback (#333).
 
-The app's first font is Rubik, fetched from Google Fonts at runtime
-(``src/index.html``); everything after it in the stack is a system fallback. So
-whether that fetch lands decides the TYPEFACE, not just the antialiasing, and a
-baseline minted while it was down disagrees with every later run forever, for a
-reason no diff percentage explains.
+The app's fonts are Rubik for words and Source Code Pro for code, which it
+ships (``src/styles/fonts.css``); everything after them in their stacks is a
+system fallback. So whether they load decides the TYPEFACE, not just the
+antialiasing, and a baseline minted before they did disagrees with every later
+run forever, for a reason no diff percentage explains. Rubik was fetched from
+Google Fonts at runtime when this guard was written, and the pages below still
+fetch both from there.
 
 This test exists because the obvious check is wrong. ``document.fonts.check(
 '12px Rubik')`` answers "would this render?", and when the stylesheet never
@@ -27,10 +29,10 @@ from utk_curio.backend.tests.test_frontend.utils import (
 )
 
 _WITH_FONT = """<!doctype html><html><head>
-<link href="https://fonts.googleapis.com/css2?family=Rubik:wght@300;400;600&display=swap"
+<link href="https://fonts.googleapis.com/css2?family=Rubik:wght@300;400;600&family=Source+Code+Pro:wght@400;600&display=swap"
       rel="stylesheet">
-<style>body{font-family:Rubik,Arial,sans-serif}</style></head>
-<body><span>boundaries neighborhoods chicago</span></body></html>"""
+<style>body{font-family:Rubik,Arial,sans-serif} code{font-family:'Source Code Pro',monospace}</style></head>
+<body><span>boundaries neighborhoods chicago</span> <code>return input_0</code></body></html>"""
 
 # The failure mode reproduced without touching DNS: no stylesheet, so no
 # @font-face, so nothing for the family to resolve to but a system fallback.

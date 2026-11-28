@@ -72,8 +72,14 @@
   --curio-warning-bg: var(--curio-accent-amber-bg);
 
   /* ── Typography ────────────────────────────────────────────────────── */
+  /* Curio's two fonts, both shipped in fonts.css: Rubik for words and Source
+     Code Pro for code. Every font a stylesheet or a style in code names is one
+     of these two, or `inherit` (src/tests/styles/oneFont.test.ts), and the
+     page's own font is the first (base.css). The families after each first
+     one draw only what it cannot: text shown before it loads, or a character
+     it lacks. */
   --curio-font-family: Rubik, -apple-system, BlinkMacSystemFont, "Helvetica Neue", Helvetica, Arial, sans-serif;
-  --curio-font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Courier New", monospace;
+  --curio-font-mono: "Source Code Pro", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Courier New", monospace;
   --curio-font-size-xs: 11px;
   --curio-font-size-sm: 12px;
   --curio-font-size-md: 13px;

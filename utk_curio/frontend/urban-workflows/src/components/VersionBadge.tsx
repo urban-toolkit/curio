@@ -109,7 +109,7 @@ const VersionBadge: React.FC = () => {
         // page background. The full-page shells reserve
         // --curio-version-badge-reserve so nothing reaches under it (#236).
         zIndex: "var(--curio-z-version-badge)" as unknown as number,
-        fontFamily: "monospace",
+        fontFamily: "var(--curio-font-mono)",
       }}
     >
       {version}

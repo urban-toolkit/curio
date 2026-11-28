@@ -105,7 +105,7 @@
 
 /* The capability ids under a mode, for developers: the prompts' type. */
 .modeIds {
-    font-family: var(--curio-font-mono, ui-monospace, monospace);
+    font-family: var(--curio-font-mono);
     font-size: 11px;
     line-height: 1.5;
     color: var(--curio-text-secondary);
@@ -154,7 +154,7 @@
   padding: 8px 12px;
   font-size: 12px;
   font-weight: 600;
-  font-family: var(--curio-font-mono, ui-monospace, monospace);
+  font-family: var(--curio-font-mono);
   color: var(--curio-text-primary);
   cursor: pointer;
 }
@@ -171,7 +171,7 @@
   padding: 0 12px 12px;
   max-height: 320px;
   overflow: auto;
-  font-family: var(--curio-font-mono, ui-monospace, monospace);
+  font-family: var(--curio-font-mono);
   font-size: 11px;
   line-height: 1.5;
   white-space: pre-wrap;
@@ -205,7 +205,7 @@
 
 /* A skill's name, in the type the docs give it. */
 .skillName {
-  font-family: var(--curio-font-mono, ui-monospace, monospace);
+  font-family: var(--curio-font-mono);
   font-size: 12px;
   font-weight: 600;
   color: var(--curio-text-primary);

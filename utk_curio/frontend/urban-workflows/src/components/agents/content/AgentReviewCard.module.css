@@ -56,7 +56,7 @@
   word-break: break-word;
   max-height: 220px;
   overflow-y: auto;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--curio-font-mono);
 }
 
 .actions {
@@ -369,7 +369,7 @@
 }
 
 .planEdgeNames {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--curio-font-mono);
   font-size: 0.75rem;
   min-width: 0;
   white-space: normal;

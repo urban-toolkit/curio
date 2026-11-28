@@ -185,7 +185,7 @@
   background: #ffebee;
   border-radius: 8px;
   padding: 16px;
-  font-family: monospace;
+  font-family: var(--curio-font-mono);
   color: #b71c1c;
 }
 .my-error-node .error-traceback-scroll {
@@ -194,7 +194,7 @@
   background: #ffebee;
   border-radius: 8px;
   padding: 16px;
-  font-family: monospace;
+  font-family: var(--curio-font-mono);
   color: #b71c1c;
 }
 

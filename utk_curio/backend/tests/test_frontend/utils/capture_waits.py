@@ -389,18 +389,20 @@ def dismiss_toasts(
         page.mouse.move(0, 400)
     return dismissed
 
-#: The app's first font is Rubik, fetched from Google Fonts at runtime
-#: (src/index.html). Everything after it in the stack is a system fallback, so
-#: whether that fetch lands decides the TYPEFACE, not just the antialiasing: a
-#: baseline minted during a CDN hiccup is rendered in Liberation Sans or
-#: Helvetica and then disagrees with every later run forever, for a reason no
-#: diff percentage explains.
+#: The fonts Curio ships (src/styles/fonts.css), which every page starts
+#: loading as it opens: Rubik for words and Source Code Pro for code.
+#: Everything after them in their stacks is a system fallback, so whether they
+#: load decides the TYPEFACE, not just the antialiasing: a baseline minted
+#: before one loaded is rendered in a fallback and then disagrees with every
+#: later run forever, for a reason no diff percentage explains.
 WEBFONT_FAMILY = "Rubik"
+CODE_WEBFONT_FAMILY = "Source Code Pro"
+WEBFONT_FAMILIES = (WEBFONT_FAMILY, CODE_WEBFONT_FAMILY)
 WEBFONT_TIMEOUT_MS = 15000
 
 
 def _wait_for_webfont(page) -> bool:
-    """Wait for the app's webfont to finish loading. Returns whether it did.
+    """Wait for the app's webfonts to finish loading. Returns whether both did.
 
     Never raises. On a comparison run a missing font will show up as a diff,
     which is the honest outcome; it is the MINT path that must refuse (see
@@ -415,20 +417,21 @@ def _wait_for_webfont(page) -> bool:
     except Exception:  # noqa: BLE001 - a font wait must never fail a test
         pass
     # NOT document.fonts.check(): it answers "would this render?", and with the
-    # stylesheet missing there is no @font-face for Rubik at all, so the family
+    # stylesheet missing there is no @font-face for the family at all, so it
     # resolves straight to a system fallback and check() reports true. Verified
-    # by blackholing fonts.googleapis.com: check() said true while the capture
-    # came out in a different typeface, 9% off the real baseline.
+    # by blackholing fonts.googleapis.com, where Rubik came from then: check()
+    # said true while the capture came out in a different typeface, 9% off the
+    # real baseline.
     #
-    # The honest signal is whether a FontFace for the family is actually loaded,
-    # which is empty when the stylesheet never arrived.
+    # The honest signal is whether a FontFace for each family is actually
+    # loaded, which is empty when the stylesheet never arrived.
     try:
         return bool(page.evaluate(
-            "(family) => !!document.fonts && "
+            "(families) => !!document.fonts && families.every((family) => "
             "[...document.fonts].some(f => "
             "  (f.family || '').replace(/[\"\']/g, '').includes(family) "
-            "  && f.status === 'loaded')",
-            WEBFONT_FAMILY,
+            "  && f.status === 'loaded'))",
+            list(WEBFONT_FAMILIES),
         ))
     except Exception:  # noqa: BLE001
         return False
