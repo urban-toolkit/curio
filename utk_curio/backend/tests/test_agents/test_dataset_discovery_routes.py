@@ -545,7 +545,7 @@ class TestDiscoveryIsInitiated:
         assert record["status"] == dr.STATE_NOT_NEEDED
         assert record["skippedBecause"] == "/data/community_areas.csv"
 
-    @pytest.mark.parametrize("tie", ["nothing", "a dataset the task names"])
+    @pytest.mark.parametrize("tie", ["nothing", "the-task-names-one"])
     def test_discovery_that_finds_nothing_keeps_the_nodes_own_failure(
         self, client, user_and_token, tmp_curio, monkeypatch, tie
     ):

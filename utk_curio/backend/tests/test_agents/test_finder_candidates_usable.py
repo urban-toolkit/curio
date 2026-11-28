@@ -1075,7 +1075,7 @@ class TestOnlyTheDataIsOffered:
             "external": ["CPL branches"], "catalog": [],
         }, card["lanes"]
 
-    @pytest.mark.parametrize("tie", ["nothing", "a dataset the task names"])
+    @pytest.mark.parametrize("tie", ["nothing", "the-task-names-one"])
     def test_a_card_the_floor_empties_leaves_the_loader_rounds_only_on_a_tie_and_its_finder_asked_once_a_pass(
         self, client, user_and_token, tmp_curio, monkeypatch, tie
     ):

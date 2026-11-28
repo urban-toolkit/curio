@@ -697,7 +697,7 @@ class TestALoaderIsBuiltOnlyFromADatasetTiedToIt:
     is: the dataflow's, one its goal names, one picked for it, its widget's or
     its code's."""
 
-    @pytest.mark.parametrize("tie", ["nothing", "another dataset the task names"])
+    @pytest.mark.parametrize("tie", ["nothing", "the-task-names-another"])
     @pytest.mark.parametrize("entry", ["row-solve", "solve"])
     @pytest.mark.parametrize("finder_said", ["nothing", "under-the-floor"])
     def test_a_loader_whose_finder_left_no_card_is_not_built_from_a_dataset_nobody_picked(

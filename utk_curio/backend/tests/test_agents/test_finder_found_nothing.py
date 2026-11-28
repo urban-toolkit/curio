@@ -195,8 +195,8 @@ class TestWhatTheSecondAskNames:
 #: candidates (asked once), and a block that still does not parse when asked
 #: again (asked twice).
 NOTHING_USABLE = {
-    "an empty list": ([EMPTY], 1),
-    "a block that does not parse, twice": (["broken", "broken"], 2),
+    "empty-list": ([EMPTY], 1),
+    "unparsed-twice": (["broken", "broken"], 2),
 }
 
 
