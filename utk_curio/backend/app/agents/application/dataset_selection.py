@@ -427,17 +427,20 @@ def _once_it_lands(user_key: str, waiting_plan: dict | None) -> str:
     downloads or waits for its install (*waiting_plan*, the plan that still
     waits for the node, from ``simulation.plan_waiting_on``): Solve the node
     when no plan waits for it; else nothing settles the source's arrival by
-    itself, so the plan's Resume does when its build paused on the node, and
-    the node's row's Solve otherwise. A build that runs on the plan now may
-    pause on the node, or be stopped, which keeps no pause: Resume then, or
-    the start a line that holds no Resume goes on with (:func:`_resume_or_start`)."""
+    itself, so the plan's Resume does when its build paused on the node, or,
+    on a line that holds no Resume while another loader still needs a pick,
+    Build & validate plan (:func:`_resume_or_start`), and the node's row's
+    Solve otherwise. A build that runs on the plan now may pause on the node,
+    or be stopped, which keeps no pause: Resume then, or the start a line
+    that holds no Resume goes on with."""
     if not waiting_plan:
         return "Solve the node once it lands"
     name = _plan_agent_name(user_key, waiting_plan["coord"])
     if waiting_plan.get("running"):
         return _resume_or_start(name, "once it lands", step=waiting_plan.get("running") == "step")
-    action = "Resume" if waiting_plan.get("pausedOn") else "its row's Solve"
-    return f"once it lands, press {action} in the {name}'s chat to build the loader"
+    if waiting_plan.get("pausedOn"):
+        return _resume_or_start(name, "once it lands")
+    return f"once it lands, press its row's Solve in the {name}'s chat to build the loader"
 
 
 def _resume_or_start(name: str, when: str, *, step: bool = False) -> str:
