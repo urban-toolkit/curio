@@ -29,6 +29,7 @@ Run::
 
 from __future__ import annotations
 
+import base64
 import glob
 import hashlib
 import json
@@ -427,9 +428,6 @@ def test_a_canvas_its_nodes_widgets_code_a_dialog_and_the_agent_chat_draw_in_cur
 # A code editor started before its font loaded
 # ---------------------------------------------------------------------------
 
-#: Where the stand-in for the system's code font is served from, by the test.
-STAND_IN_URL = "/__curio-test/code-font-stand-in.woff2"
-
 #: How much wider than Source Code Pro the stand-in draws: wide enough that a
 #: width measured on it is far from one measured on the font itself.
 STAND_IN_SIZE = "150%"
@@ -467,7 +465,7 @@ _EDITOR_LINE_JS = r"""(nodeId) => {
     if (!editor) return { ready: false, why: 'no code editor in the node' };
     const dom = editor.getDomNode();
     const text = editor.getModel().getLineContent(1).replace(/\s+$/, '');
-    const flat = (s) => s.replace(/ /g, ' ').replace(/\s+$/, '');
+    const flat = (s) => s.split(String.fromCharCode(160)).join(' ').replace(/\s+$/, '');
     const line = [...dom.querySelectorAll('.view-lines .view-line')].find((el) => flat(el.textContent) === text);
     const span = line && line.firstElementChild;
     if (!span || !text) return { ready: false, why: 'line 1 is not drawn yet' };
@@ -520,20 +518,18 @@ def test_a_code_editor_started_before_its_font_loaded_measures_the_font_once_it_
 
     # The stand-in for the system's code font: Source Code Pro's own latin
     # file, drawn half again as wide, under every family the token falls back
-    # to. A real system monospace font is about as wide as Source Code Pro, so
-    # a width measured on it would look right by chance.
+    # to, from its bytes, so it is there before the page draws. A real system
+    # monospace font is about as wide as Source Code Pro, so a width measured
+    # on it would look right by chance.
     stand_in = Path(FONT_FILES, "source-code-pro-latin.woff2")
-    stand_in_bytes = stand_in.read_bytes() if stand_in.is_file() else b""
+    stand_in_b64 = base64.b64encode(stand_in.read_bytes()).decode("ascii") if stand_in.is_file() else ""
     page.route("**/*.woff2", hold_the_code_font)
-    # Registered after the hold, so it answers its own address first.
-    page.route(
-        f"**{STAND_IN_URL}",
-        lambda route: route.fulfill(body=stand_in_bytes, content_type="font/woff2"),
-    )
     page.add_init_script(
-        "(() => { for (const name of %s) { const face = new FontFace(name, 'url(%s)', { sizeAdjust: '%s' });"
-        " document.fonts.add(face); face.load().catch(() => {}); } })()"
-        % (json.dumps(_code_font_fallbacks()), STAND_IN_URL, STAND_IN_SIZE)
+        "(() => {"
+        f" const bytes = Uint8Array.from(atob('{stand_in_b64}'), (c) => c.charCodeAt(0));"
+        f" for (const name of {json.dumps(_code_font_fallbacks())}) {{"
+        f" document.fonts.add(new FontFace(name, bytes, {{ sizeAdjust: '{STAND_IN_SIZE}' }})); }}"
+        " })()"
     )
 
     first_line = "# " + "abcdefghij" * 3
