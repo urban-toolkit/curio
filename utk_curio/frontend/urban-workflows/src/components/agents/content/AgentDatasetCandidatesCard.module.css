@@ -6,7 +6,7 @@
   border: 1px solid var(--curio-border);
   border-radius: 10px;
   background: var(--curio-surface-muted);
-  padding: 10px 12px;
+  padding: 10px;
 }
 
 .header {
@@ -140,13 +140,14 @@
 
 /* dev/126: the pick of a node's source, Use this source: the card's main
    action, in the look of the plan line's own (`.solve`), beside the way to
-   the node's Dataset Finder's chat. */
+   the node's Dataset Finder's chat, on the card's last line (board S04). A
+   note on the pick goes under them. */
 .confirmRow {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  padding: 6px 10px 10px;
+  gap: 10px;
+  padding: 8px 0 0;
 }
 
 .confirm {
@@ -165,9 +166,15 @@
   opacity: 0.55;
 }
 
-/* The way to the Finder's chat, at the row's end. */
+/* The way to the Finder's chat, at the row's end, its words on one line. */
 .finderLink {
   margin-left: auto;
+  white-space: nowrap;
+}
+
+/* A note on the pick, on a line of its own under the row. */
+.confirmNote {
+  flex-basis: 100%;
 }
 
 /* The source the node's Dataset Finder recorded, in place of the rows. */

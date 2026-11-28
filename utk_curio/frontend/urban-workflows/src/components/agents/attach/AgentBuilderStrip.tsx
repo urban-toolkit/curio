@@ -513,8 +513,9 @@ export const AgentBuilderStrip: React.FC<{
             <span className={styles.linePhase}>{words.phase}</span>
             {words.muted ? <span className={styles.lineMuted}>{` · ${words.muted}`}</span> : null}
             {words.subject || words.predicate ? <span className={styles.lineMuted}>{" · "}</span> : null}
-            {/* A name too long for the line is cut: its tooltip says it whole. */}
-            {words.subject ? <span data-tooltip={words.subject}>{words.subject}</span> : null}
+            {/* A name too long for the line wraps between its words: the line
+                shows it whole, so no tooltip says it again. */}
+            {words.subject ? <span>{words.subject}</span> : null}
             {words.predicate ? (
               <span className={words.tone === "fail" ? styles.lineFail : words.tone === "warn" ? styles.lineWarn : undefined}>
                 {words.subject ? ` ${words.predicate}` : words.predicate}

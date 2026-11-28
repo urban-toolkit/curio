@@ -42,12 +42,19 @@ describe("builder strip button rows", () => {
 });
 
 describe("the plan line", () => {
-  test("its words give way, cut short on one line, before its action and its menu", () => {
+  test("its words give way before its action and its menu, wrapping between words, and cut none (step 5.1)", () => {
     const words = ruleBody(".lineWords");
     expect(words).toMatch(/\n\s*flex:\s*1;/);
-    for (const declaration of ["min-width: 0;", "overflow: hidden;", "text-overflow: ellipsis;", "white-space: nowrap;"]) {
-      expect(words).toContain(declaration);
+    expect(words).toContain("min-width: 0;");
+    // "Paused · Load pedestrians needs a sou…" cut a word: the words wrap
+    // onto another line instead, and only a word wider than the line breaks.
+    for (const cut of [/overflow:\s*hidden/, /text-overflow:\s*ellipsis/, /white-space:\s*nowrap/]) {
+      expect(words).not.toMatch(cut);
     }
+    expect(words).toContain("overflow-wrap: break-word;");
+    // The line grows to hold them.
+    expect(ruleBody(".line")).toMatch(/\n\s*min-height:\s*44px;/);
+    expect(ruleBody(".line")).not.toMatch(/\n\s*height:/);
     expect(ruleBody(".moreToggle")).toMatch(/\n\s*flex:\s*none;/);
     expect(ruleBody(".menuWrap")).toMatch(/\n\s*flex:\s*none;/);
   });

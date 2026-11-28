@@ -168,8 +168,9 @@
   gap: 2px;
 }
 
-/* A row's head: its name gives way, cut short on one line; its state, its
-   Solve and its Run keep their words whole. */
+/* A row's head: its name gives way, wrapping between its words, never
+   narrower than its longest word, and shows whole (board S02); its state,
+   its Solve and its Run keep their words whole on one line. */
 .planNodeHead {
   display: flex;
   align-items: center;
@@ -180,12 +181,8 @@
 .planNodeTitle,
 .planNodeName {
   flex: 0 1 auto;
-  min-width: 0;
   font-weight: 600;
   font-size: 13px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   color: var(--curio-text-primary);
 }
 

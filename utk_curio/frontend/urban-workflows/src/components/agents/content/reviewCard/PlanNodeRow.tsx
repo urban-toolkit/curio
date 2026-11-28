@@ -99,10 +99,9 @@ export const PlanNodeRow: React.FC<{
             {node.title}
           </button>
         ) : (
-          // A name too long for the row is cut: its tooltip says it whole.
-          <span className={styles.planNodeTitle} data-tooltip={node.title}>
-            {node.title}
-          </span>
+          // A name too long for the row wraps between its words: the row
+          // shows it whole, so no tooltip says it again.
+          <span className={styles.planNodeTitle}>{node.title}</span>
         )}
         {ticked && !building ? (
           <span className={styles.planNodeTick} role="img" aria-label={ticked.name} data-tooltip={ticked.says}>

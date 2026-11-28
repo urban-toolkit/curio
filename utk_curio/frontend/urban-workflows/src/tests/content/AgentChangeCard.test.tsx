@@ -1088,8 +1088,9 @@ describe("AgentChangeCard: dev/72 a row's name opens the chat of its node's own 
       />,
     );
     expect(screen.queryByRole("button", { name: "Load" })).toBeNull();
-    // A name too long for the row is cut; its tooltip says it whole.
-    expect(screen.getByText("Load")).toHaveAttribute("data-tooltip", "Load");
+    // A name too long for the row wraps between its words: the row shows it
+    // whole, and no tooltip says it again.
+    expect(screen.getByText("Load")).not.toHaveAttribute("data-tooltip");
   });
 });
 

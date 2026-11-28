@@ -686,12 +686,12 @@ export const AgentDatasetCandidatesCard: React.FC<{
             </button>
           ) : null}
           {recorded || serverNote ? (
-            <span className={styles.recorded} role="status">
+            <span className={`${styles.recorded} ${styles.confirmNote}`} role="status">
               {recorded ? recordedNote(recorded) : serverNote}
             </span>
           ) : null}
           {recordError ? (
-            <span className={styles.recordError} role="alert">{recordError}</span>
+            <span className={`${styles.recordError} ${styles.confirmNote}`} role="alert">{recordError}</span>
           ) : null}
         </div>
       ) : null}

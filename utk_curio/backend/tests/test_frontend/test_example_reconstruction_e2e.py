@@ -332,6 +332,27 @@ class TestThePlansCard:
             timeout=15000,
         )
         expect(card.get_by_role("button", name="Undo")).to_be_visible()
+        # Board S02: a row's name wraps between its words, so each shows whole
+        # and two rows of names that begin alike read apart: none is cut
+        # short, and no word of one breaks across lines (each word's range
+        # lies on one line).
+        cut = card.evaluate(
+            """(card) => Array.from(card.querySelectorAll('[data-curio-plan-row] > div > :first-child')).flatMap((name) => {
+                if (name.scrollWidth > name.clientWidth + 1) return [name.textContent];
+                const text = name.firstChild;
+                if (!text || text.nodeType !== Node.TEXT_NODE) return [];
+                const broken = [];
+                for (const word of text.data.matchAll(/\\S+/g)) {
+                    const range = document.createRange();
+                    range.setStart(text, word.index);
+                    range.setEnd(text, word.index + word[0].length);
+                    const lines = new Set(Array.from(range.getClientRects()).map((rect) => Math.round(rect.top)));
+                    if (lines.size > 1) broken.push(`${name.textContent} (${word[0]} breaks)`);
+                }
+                return broken;
+            })"""
+        )
+        assert cut == [], f"the plan card cuts these names short: {cut}"
         save_workflow_test_screenshot(
             page, SCREENSHOT_STEM, test_name="plan_card",
             fit_reactflow=False,

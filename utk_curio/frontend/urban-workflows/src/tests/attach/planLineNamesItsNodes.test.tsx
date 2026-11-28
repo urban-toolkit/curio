@@ -83,8 +83,9 @@ test("the line names a failed node by its title", () => {
   );
   expect(words()).toHaveTextContent(/^Failed · Load roads$/);
   expect(words()).not.toHaveTextContent(LOAD.slice(0, 8));
-  // A name too long for the line is cut; its tooltip says it whole.
-  expect(within(words()!).getByText("Load roads")).toHaveAttribute("data-tooltip", "Load roads");
+  // A name too long for the line wraps between its words: the line shows it
+  // whole, and no tooltip says it again.
+  expect(within(words()!).getByText("Load roads")).not.toHaveAttribute("data-tooltip");
 });
 
 test("a node without a title is named by its template's label, as its header is", () => {

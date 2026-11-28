@@ -10,7 +10,9 @@
 }
 
 /* Where the plan stands, its one action and the menu of its other actions,
-   on one row. The words give way, cut short with an ellipsis. */
+   on one row. The words give way, wrapping between words onto another line
+   when the row is too narrow for them: none is cut (step 5.1's whole
+   words). */
 .line {
   display: flex;
   align-items: center;
@@ -25,9 +27,7 @@
 .lineWords {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: break-word;
 }
 
 .linePhase {

@@ -310,6 +310,29 @@ class TestAgentChatGallery:
         expect(panel.get_by_text(VISIBLE_PROSE, exact=False)).to_be_visible(
             timeout=30000
         )
+        # Board A1: every agent's name on the rail shows whole, in the font the
+        # browser draws it in. Its text, where the browser lays it out (a
+        # range's box, which no clip cuts), lies within the name's box, which
+        # cuts whatever lies past it.
+        rail = panel.get_by_role("navigation", name="Agents on this dataflow")
+        expect(rail.locator("[data-curio-rail-name]")).not_to_have_count(0)
+        cut = rail.evaluate(
+            """(rail) => Array.from(rail.querySelectorAll('[data-curio-rail-name]')).flatMap((name) => {
+                const range = document.createRange();
+                range.selectNodeContents(name);
+                const text = range.getBoundingClientRect();
+                const box = name.getBoundingClientRect();
+                const past = Math.max(box.left - text.left, text.right - box.right, text.bottom - box.bottom);
+                const font = getComputedStyle(name);
+                return past > 1
+                    ? [`${name.textContent} (${text.width.toFixed(1)}x${text.height.toFixed(1)}px of text`
+                       + ` in ${box.width.toFixed(1)}x${box.height.toFixed(1)}px,`
+                       + ` ${font.fontWeight} ${font.fontSize} ${font.fontFamily},`
+                       + ` Rubik loaded: ${document.fonts.check(`${font.fontWeight} ${font.fontSize} Rubik`)})`]
+                    : [];
+            })"""
+        )
+        assert cut == [], f"the rail cuts these names short: {cut}"
 
         if leg != "mint":
             # A report-only agent must NOT touch the canvas - that is its
