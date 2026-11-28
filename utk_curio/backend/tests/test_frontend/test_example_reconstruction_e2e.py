@@ -354,8 +354,9 @@ class TestThePlansCard:
         )
         assert cut == [], f"the plan card cuts these names short: {cut}"
         # Board S02 draws a row's Solve 22px tall. It stays as easy to hit as
-        # main's (6px above and below its type, about 27px): it answers a
-        # pointer 2px past its drawn top and bottom.
+        # main's (6px above and below a 1.45 line of 0.8rem type, about
+        # 30.6px): it answers a pointer 5.9px above its drawn top and 2.9px
+        # below its bottom, over 30.8px in all.
         solve = card.get_by_role("button", name=re.compile(r"^Solve node ")).first
         expect(solve).to_be_visible(timeout=15000)
         reach = solve.evaluate(
@@ -363,7 +364,7 @@ class TestThePlansCard:
                 const box = button.getBoundingClientRect();
                 const x = box.left + box.width / 2;
                 const hit = (y) => button.contains(document.elementFromPoint(x, y));
-                return {height: box.height, above: hit(box.top - 2), below: hit(box.bottom + 2)};
+                return {height: box.height, above: hit(box.top - 5.9), below: hit(box.bottom + 2.9)};
             }"""
         )
         assert abs(reach["height"] - 22) <= 1 and reach["above"] and reach["below"], (

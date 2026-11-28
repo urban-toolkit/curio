@@ -45,10 +45,10 @@ describe("the plan card", () => {
     expect(declaredValue(CARD, ".planRowSolve", "line-height")).toBe("14px");
   });
 
-  it("lets a row's Solve answer a pointer 3px past its drawn top and bottom, as main's taller button did", () => {
+  it("lets a row's Solve answer a pointer 6px above and 3px below its drawn edges: 31px, no less than main's button", () => {
     expect(declaredValue(CARD, ".planRowSolve", "position")).toBe("relative");
     expect(declaredValue(CARD, ".planRowSolve::after", "content")).toBe('""');
     expect(declaredValue(CARD, ".planRowSolve::after", "position")).toBe("absolute");
-    expect(declaredValue(CARD, ".planRowSolve::after", "inset")).toBe("-3px 0");
+    expect(declaredValue(CARD, ".planRowSolve::after", "inset")).toBe("-6px 0 -3px");
   });
 });
