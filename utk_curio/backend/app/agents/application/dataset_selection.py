@@ -387,9 +387,9 @@ def claim_goes_on(user_key: str, project_id: str, attachment_id: str) -> dict:
         outside = goes_on.get("status") == BUILDS_THE_NODE
         still = (_node_waits_for_its_builder(fresh, goes_on, state.get("held")) if outside
                  else _still_waits_to_go_on(fresh, goes_on))
-        taken = now - float(goes_on.get("claimedAt") or 0)
-        if still and not outside and taken < GOES_ON_LEASE_S:
-            return {"delegated": None, "retryAfterS": max(1, math.ceil(GOES_ON_LEASE_S - taken))}
+        wait = _its_turn_in(fresh, attachment_id, goes_on, now) if still and not outside else None
+        if wait is not None:
+            return {"delegated": None, "retryAfterS": wait}
         if outside or not still:
             state.pop("goesOn")
         else:
@@ -427,16 +427,47 @@ def _node_waits_for_its_builder(spec: dict, goes_on: dict, held: object) -> bool
 def _still_waits_to_go_on(spec: dict, goes_on: dict) -> bool:
     """Whether the plan of *goes_on* (its agent, ``ref`` and ``nodeId``) still
     waits to go on with that node: placed again and not built since, with no
-    Build & validate or row's Solve running on it."""
-    plan = attachments.get_attachment(spec, str(goes_on.get("attachmentId") or "")) or {}
-    session = plan.get("builderSession") if isinstance(plan.get("builderSession"), dict) else {}
+    Build & validate running on the plan, which builds it, and no row's Solve
+    running on the node. A row's Solve of another of its nodes holds the plan
+    only for its time (:func:`_its_turn_in`)."""
+    session = _plan_session(spec, goes_on)
     ref = goes_on.get("ref")
     return (
         (session.get("nodeIds") or {}).get(ref) == goes_on.get("nodeId")
         and (session.get("nodeStates") or {}).get(ref) == "created"
         and agents_node_work.build_running(session) is None
-        and agents_node_work.row_solve_running(session) is None
+        and (agents_node_work.row_solve_running(session) or {}).get("nodeId") != goes_on.get("nodeId")
     )
+
+
+def _plan_session(spec: dict, goes_on: dict) -> dict:
+    """The ledger (``builderSession``) of the plan *goes_on* goes on with."""
+    plan = attachments.get_attachment(spec, str(goes_on.get("attachmentId") or "")) or {}
+    return plan.get("builderSession") if isinstance(plan.get("builderSession"), dict) else {}
+
+
+def _its_turn_in(spec: dict, finder_id: str, goes_on: dict, now: float) -> int | None:
+    """In how many seconds the tab asking for *goes_on*, the go-on of the
+    Dataset Finder *finder_id*, asks again, or None when it is its turn. A
+    plan runs one thing at a time (``validate`` refuses a second validation
+    of it, and a build beside a row's Solve), so its go-ons are taken one at
+    a time: while a row's Solve runs on another of its nodes, and while a go-on
+    of the plan a tab took within :data:`GOES_ON_LEASE_S` is that tab's to
+    start, this one, or another that still waits to go on. One Apply that
+    ends picks on several loaders, each paused in its own row's Solve, so
+    builds them one after another."""
+    if agents_node_work.row_solve_running(_plan_session(spec, goes_on)):
+        return GOES_ON_LEASE_S
+    plan_id = goes_on.get("attachmentId")
+    for record in attachments.list_attachments(spec):
+        state = record.get(agents_dataset_resolution.RECORD_KEY)
+        other = state.get("goesOn") if isinstance(state, dict) else None
+        if not isinstance(other, dict) or other.get("attachmentId") != plan_id:
+            continue
+        taken = now - float(other.get("claimedAt") or 0)
+        if taken < GOES_ON_LEASE_S and (record.get("attachmentId") == finder_id or _still_waits_to_go_on(spec, other)):
+            return max(1, math.ceil(GOES_ON_LEASE_S - taken))
+    return None
 
 
 # The owner's Apply of an editor's request ends the wait of a pick for what it
