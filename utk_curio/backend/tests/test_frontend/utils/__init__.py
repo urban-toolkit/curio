@@ -239,6 +239,8 @@ from .canvas_authoring import (  # noqa: F401
     wait_for_node_run_to_end,
     wait_for_node_done,
     run_node_and_wait,
+    run_node_and_wait_for_the_maps_it_feeds,
+    play_node_and_wait_for_its_run,
     set_canvas_zoom,
 )
 from .run_all import (  # noqa: F401

@@ -1456,6 +1456,45 @@ def run_node_and_wait(page, node_id: str, *, node_type: str = "",
     return read_node_output_text(page, node_id)
 
 
+def run_node_and_wait_for_the_maps_it_feeds(page, node_id: str, map_ids, *, node_type: str = "",
+                                            timeout_ms: int | None = None) -> dict[str, str]:
+    """``run_node_and_wait`` for a node that feeds Autark maps, then wait for
+    each of *map_ids* to draw what it handed them. Returns how each drawing
+    ended, ``"done"`` or ``"error"``.
+
+    A map draws an input that lands on its own once no run is going
+    (UniversalNode), so the node's run ends by setting off a run of each map
+    outside it. A Play of the map then is a second run, and ``play_node`` with
+    ``wait_for_node_settled`` can read either: the first one's result, or the
+    second one running (run 46179807052). Each map is watched before the node
+    runs (``watch_node_run``); play it next with
+    :func:`play_node_and_wait_for_its_run`.
+    """
+    for map_id in map_ids:
+        watch_node_run(page, map_id)
+    run_node_and_wait(page, node_id, node_type=node_type, timeout_ms=timeout_ms)
+    return {
+        map_id: wait_for_node_run_to_end(page, map_id, node_type="AUTK_GRAMMAR", timeout_ms=timeout_ms)
+        for map_id in map_ids
+    }
+
+
+def play_node_and_wait_for_its_run(page, node_id: str, *, node_type: str = "",
+                                   timeout_ms: int | None = None) -> str:
+    """Play a node that shows a result already, and return how the run the
+    click started ended, ``"done"`` or ``"error"``.
+
+    ``play_node`` takes the click as acknowledged on any status but idle, the
+    result from before the click too, and ``wait_for_node_settled`` returns
+    on that result. This waits for the node to go running after the click
+    and settle (``watch_node_run``), and returns the status the check that saw
+    it settle read.
+    """
+    watch_node_run(page, node_id)
+    play_node(page, node_id)
+    return wait_for_node_run_to_end(page, node_id, node_type=node_type, timeout_ms=timeout_ms)
+
+
 #: How often ``set_canvas_zoom`` reads the viewport back, in ms: on a timer,
 #: never per animation frame.
 _ZOOM_READ_MS = 100
