@@ -210,15 +210,18 @@ export const agentsApi = {
 
   /** Undo a change the attachment's agent made, as the caller's own change,
    * by its kind; a 409 says who changed it after (nothing was undone). The
-   * answer carries the canvas mutations a canvas no doc binds takes. */
+   * answer carries the canvas mutations a canvas no doc binds takes. A plan
+   * whose nodes people typed into after it landed answers who typed where,
+   * still applied, until asked again with *anyway*. */
   undoChange(
     projectId: string,
     attachmentId: string,
-    changeId: string
+    changeId: string,
+    anyway = false
   ): Promise<AgentUndoResult> {
     return apiFetch(
       `/api/agents/projects/${encodeURIComponent(projectId)}/attachments/${encodeURIComponent(attachmentId)}/changes/${encodeURIComponent(changeId)}/undo`,
-      { method: "POST" }
+      anyway ? { method: "POST", body: JSON.stringify({ anyway: true }) } : { method: "POST" }
     );
   },
 

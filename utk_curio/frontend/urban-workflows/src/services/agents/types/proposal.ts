@@ -340,10 +340,24 @@ export interface AgentChangePart
   checks?: string[];
   /** What a plan left undone, when a node it joins went while it landed. */
   leftUndone?: string;
+  /** A plan undone anyway: the plan's nodes people had typed into after it
+   *  landed, and who, which its Undone line says are kept in Provenance. */
+  typed?: AgentPlanTypedNode[];
   /** A new node's kind, and the roster's answer to whether the sandbox can
    * run it (dev/119, DEC-076): display only. */
   nodeType?: string;
   executable?: boolean;
+}
+
+/** One of a plan's nodes people typed into after the plan landed, and still
+ * hold what they typed (`plans._undo_plan`'s `typed`): what the plan's Undo
+ * asks about first, and what its Undone line says is kept. */
+export interface AgentPlanTypedNode {
+  nodeId: string;
+  /** The node's name as its header shows it, whole. */
+  name: string;
+  /** Who typed into it, each once, in the order they first typed there. */
+  by: Array<{ account: string; name?: string | null }>;
 }
 
 /** A change that landed, as a run's `change` event and a blocking run's
@@ -356,12 +370,16 @@ export interface AgentLandedChange {
 }
 
 /** The Undo endpoint's answer: the change's new status and the canvas
- * mutations a canvas no doc binds takes. */
+ * mutations a canvas no doc binds takes. A plan whose nodes people typed
+ * into after it landed is not undone until asked again to undo it anyway:
+ * the answer is then still `applied`, with no mutation, and names who typed
+ * where (`typed`), which an Undo anyway names too. */
 export interface AgentUndoResult {
   attachmentId: string;
   changeId: string;
   status: AgentChangeStatus;
   canvas: AgentCanvasMutation[];
+  typed?: AgentPlanTypedNode[];
 }
 
 /** dev/52 DR-1: the model-emitted typed plan part (informational until the

@@ -1,15 +1,17 @@
-import React, { useId, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faChevronDown, faChevronUp } from "@fortawesome/free-solid-svg-icons";
-import type { AgentChangePart } from "../../../services/agents";
+import type { AgentChangePart, AgentPlanTypedNode } from "../../../services/agents";
 import styles from "./AgentReviewCard.module.css";
 import { PlanDetails } from "./reviewCard/PlanDetails";
 import { PlanNodesList, type NodeChat } from "./reviewCard/PlanNodesList";
 import type { RowSources } from "./reviewCard/PlanNodeRow";
 import { PlanSummary } from "./reviewCard/PlanSummary";
+import { PlanUndoQuestion } from "./reviewCard/PlanUndoQuestion";
 import { CodePreview } from "./reviewCard/CodePreview";
 import { SourceLine } from "./reviewCard/SourceLine";
 import { ValidationBlock } from "./reviewCard/ValidationBlock";
+import { planUndoKeptLine } from "./reviewCard/planUndoText";
 import { changeTitle, type PlanNodeReviewState } from "./reviewCard/reviewCardText";
 
 /** What a plan's Undo takes back, on its tooltip. */
@@ -19,6 +21,13 @@ export const PLAN_UNDO_HINT = "Takes the plan back";
  * (`plans.py`'s `left_undone`). */
 const LEFT_UNDONE = "Left undone: ";
 export const PLAN_UNDO_GOAL_HINT = "Takes the plan back, and the goal it set";
+
+/** What an Undo's answer asks about first: the plan's nodes people typed
+ * into, when nothing was undone (`plans._undo_plan`); else null. */
+function askedAbout(answer: unknown): AgentPlanTypedNode[] | null {
+  const said = answer as { status?: string; typed?: AgentPlanTypedNode[] } | null | undefined;
+  return said?.status === "applied" && Array.isArray(said.typed) && said.typed.length > 0 ? said.typed : null;
+}
 
 /**
  * The card of a change an agent made to the dataflow (`proposals/changes.py`):
@@ -48,13 +57,24 @@ export const PLAN_UNDO_GOAL_HINT = "Takes the plan back, and the goal it set";
  * undone or did not save. Its Details hold the goal it set, its checks, each
  * node's kind and what it reads and writes, its connections and its
  * scenarios.
+ *
+ * When people typed into a plan's nodes after it landed, its Undo asks
+ * first: the server undoes nothing and names who typed where, and the card
+ * asks in its Undo's place, naming them (`PlanUndoQuestion`). Undo anyway
+ * asks the server again to undo it all the same; Keep, the default, closes
+ * the question. Undone so, the card says what was typed is kept in
+ * Provenance, in the version before the Undo.
  */
 export const AgentChangeCard: React.FC<{
   part: AgentChangePart;
   /** Tint class carrying the agent's category color for the accent dot. */
   tintClassName?: string;
-  /** Undo the change; omitted, the card offers none. */
-  onUndo?: (changeId: string) => Promise<unknown>;
+  /** Undo the change; omitted, the card offers none. With *anyway*, a plan
+   * people typed into is undone all the same. Its answer says when the Undo
+   * asks first (`AgentUndoResult`'s `typed`). */
+  onUndo?: (changeId: string, anyway?: boolean) => Promise<unknown>;
+  /** The viewer's account: among who typed into a plan's nodes, "you". */
+  viewerAccount?: string | null;
   /** Why the server refused the card's last Undo, as the chat keeps it
    * until the user acts on the card again: said in place of the card's own
    * record of it, which a card drawn anew no longer holds. */
@@ -80,6 +100,7 @@ export const AgentChangeCard: React.FC<{
   part,
   tintClassName,
   onUndo,
+  viewerAccount = null,
   refusal = null,
   planNodeState,
   onSolvePlanNode,
@@ -100,16 +121,29 @@ export const AgentChangeCard: React.FC<{
   const said = busy ? null : refusal ?? own;
   const [detailsOpen, setDetailsOpen] = useState(false);
   const detailsId = useId();
+  // Who typed where, while the card asks before its Undo goes ahead.
+  const [asking, setAsking] = useState<AgentPlanTypedNode[] | null>(null);
+  // Keep gives the focus back to the Undo it stood in place of.
+  const undoButton = useRef<HTMLButtonElement>(null);
+  const [kept, setKept] = useState(false);
+  useEffect(() => {
+    if (!kept) return;
+    setKept(false);
+    undoButton.current?.focus();
+  }, [kept]);
 
-  const undo = async () => {
+  const undo = async (anyway = false) => {
     if (!onUndo || busy) return;
     const on = part.status;
     setBusy(true);
     setError(null);
     try {
-      await onUndo(part.changeId);
+      const answer = anyway ? await onUndo(part.changeId, true) : await onUndo(part.changeId);
+      // Asked first: nothing was undone, and the card asks in its Undo's place.
+      setAsking(anyway ? null : askedAbout(answer));
     } catch (e) {
       // Refused: the server says who changed it after; nothing was undone.
+      setAsking(null);
       setError({ why: e instanceof Error ? e.message : "Undo failed; nothing was undone.", on });
     } finally {
       setBusy(false);
@@ -120,8 +154,9 @@ export const AgentChangeCard: React.FC<{
   const undone = part.status === "undone";
   const undoControl = undone ? (
     <div className={styles.outcome}>Undone</div>
-  ) : onUndo ? (
+  ) : onUndo && !asking ? (
     <button
+      ref={undoButton}
       type="button"
       className={styles.dismiss}
       disabled={busy}
@@ -189,6 +224,21 @@ export const AgentChangeCard: React.FC<{
             <span className={styles.planNodeSpacer} />
             {undoControl}
           </div>
+          {asking && !undone ? (
+            <PlanUndoQuestion
+              typed={asking}
+              viewerAccount={viewerAccount}
+              busy={busy}
+              onUndoAnyway={() => void undo(true)}
+              onKeep={() => {
+                setAsking(null);
+                setKept(true);
+              }}
+            />
+          ) : null}
+          {undone && part.typed?.length ? (
+            <div className={styles.planUndoKept}>{planUndoKeptLine(part.typed, viewerAccount)}</div>
+          ) : null}
           {detailsOpen ? <PlanDetails id={detailsId} part={part} planNodeState={planNodeState} /> : null}
         </>
       ) : (
