@@ -482,3 +482,261 @@ describe("a scroll the browser made for a change of size, read after a later one
     expect(getByTestId("unread").textContent).toBe("0");
   });
 });
+
+/** A chat whose first turn holds a card that follows what the agents'
+ * listing says (`earlier`, a plan's states), and whose newest turn holds one
+ * too (`newest`, a node's candidates): neither is in the turns the hook
+ * follows. */
+const Chat: React.FC<{ turns: string[]; earlier: string; newest: string }> = ({ turns, earlier, newest }) => {
+  const { containerRef, atBottom, unreadCount } = useTranscriptAutoScroll({
+    content: turns,
+    itemCount: turns.length,
+  });
+  return (
+    <div>
+      <div data-testid="scroller" ref={containerRef}>
+        {turns.map((text, i) => (
+          <div key={i} data-testid={`turn-${i}`}>
+            <p>{text}</p>
+            {i === 0 ? <p>{earlier}</p> : null}
+            {i === turns.length - 1 ? <p>{newest}</p> : null}
+          </div>
+        ))}
+      </div>
+      <output data-testid="atBottom">{String(atBottom)}</output>
+      <output data-testid="unread">{String(unreadCount)}</output>
+    </div>
+  );
+};
+
+/**
+ * Chrome's scroll anchoring, as the handoff e2e's flow showed it in the
+ * diagnostic run 46155685935, where a read of the layout followed every
+ * change to the chat:
+ * - When the transcript's box grows past its content's end, the layout
+ *   clamps the place to the new bottom. The browser's anchor then sits lower
+ *   in the box than it was, and the next layout with room moves the place
+ *   back by as much (forced-1: 463 back to 489 as the box shrank again;
+ *   forced-2: 463 back to 489 as the newest card grew, the box unchanged).
+ * - A scroll a script makes leaves no such move pending (forced-3, plain-1:
+ *   none came after this hook followed a turn down). A write that moves
+ *   nothing, and the clamp's own scroll, do not end it (forced-1: it came
+ *   after both).
+ * - A card above the anchor that changes size moves the place by as much,
+ *   so the anchor keeps its place in the box.
+ * - None of it happens to a transcript out of anchoring
+ *   (`overflow-anchor: none`).
+ * A layout happens at a read of the layout between two frames (a check of
+ * what is on screen) or at a frame. A frame's scroll steps tell the place a
+ * layout or a script moved since, as one scroll event, before the frame's
+ * resize observations report the elements whose size changed.
+ */
+describe("the browser's scroll anchoring, laid out between frames", () => {
+  /** The resize observers the hook made, with what each observes. */
+  let observers: { callback: (entries: unknown[], observer: unknown) => void; targets: Set<Element> }[] = [];
+  const browserObserver = (globalThis as { ResizeObserver?: unknown }).ResizeObserver;
+  beforeEach(() => {
+    observers = [];
+    (globalThis as { ResizeObserver?: unknown }).ResizeObserver = class {
+      private readonly me: (typeof observers)[number];
+      constructor(callback: (entries: unknown[], observer: unknown) => void) {
+        this.me = { callback, targets: new Set() };
+        observers.push(this.me);
+      }
+      observe(target: Element) {
+        this.me.targets.add(target);
+      }
+      unobserve(target: Element) {
+        this.me.targets.delete(target);
+      }
+      disconnect() {
+        this.me.targets.clear();
+      }
+    };
+  });
+  afterEach(() => {
+    (globalThis as { ResizeObserver?: unknown }).ResizeObserver = browserObserver;
+  });
+
+  /** The transcript *el* laid out by those rules: its box *box* px tall, on
+   * *content* px of turns, its place at the top. */
+  function chromeLike(el: HTMLElement, box: number, content: number) {
+    const s = { box, content, top: 0, above: 0, back: 0, toTell: false };
+    const anchoring = () => el.style.overflowAnchor !== "none";
+    const layout = () => {
+      if (!anchoring()) {
+        s.above = 0;
+        s.back = 0;
+      }
+      if (s.above) {
+        s.top += s.above;
+        s.above = 0;
+        s.toTell = true;
+      }
+      const max = Math.max(0, s.content - s.box);
+      const back = Math.min(s.back, max - s.top);
+      if (back > 0) {
+        s.top += back;
+        s.back -= back;
+        s.toTell = true;
+      }
+      if (s.top > max) {
+        if (anchoring()) s.back += s.top - max;
+        s.top = max;
+        s.toTell = true;
+      }
+    };
+    Object.defineProperty(el, "scrollHeight", { configurable: true, get: () => (layout(), s.content) });
+    Object.defineProperty(el, "clientHeight", { configurable: true, get: () => (layout(), s.box) });
+    Object.defineProperty(el, "clientWidth", { configurable: true, get: () => 500 });
+    Object.defineProperty(el, "scrollTop", {
+      configurable: true,
+      get: () => (layout(), s.top),
+      set: (v: number) => {
+        layout();
+        const next = Math.min(Math.max(0, v), Math.max(0, s.content - s.box));
+        if (next === s.top) return;
+        s.top = next;
+        s.back = 0;
+        s.toTell = true;
+      },
+    });
+    (el as HTMLElement & { scrollTo: (opts: ScrollToOptions) => void }).scrollTo = (opts: ScrollToOptions) => {
+      el.scrollTop = opts.top ?? 0;
+    };
+    return {
+      /** The box is *px* tall now: a line above the transcript came or went. */
+      box(px: number) {
+        s.box = px;
+      },
+      /** The content grows by *px* below the anchor: the newest card. */
+      below(px: number) {
+        s.content += px;
+      },
+      /** A card above the anchor grows by *px*. */
+      above(px: number) {
+        s.content += px;
+        s.above += px;
+      },
+      /** A check of what is on screen between two frames: a layout. */
+      read() {
+        layout();
+      },
+      /** A frame: its layout, its scroll steps, then its resize observations
+       * of *changed*, the elements whose size changed since the last frame. */
+      frame(...changed: Element[]) {
+        layout();
+        if (s.toTell) {
+          s.toTell = false;
+          fireEvent.scroll(el);
+        }
+        for (const observer of observers) {
+          const entries = changed.filter((target) => observer.targets.has(target)).map((target) => ({ target }));
+          if (entries.length) act(() => observer.callback(entries, observer));
+        }
+      },
+    };
+  }
+
+  /** The chat at its newest turn, told, in a box of *box* px over *content*
+   * px of turns. */
+  function followingTheNewestTurn(box: number, content: number) {
+    const turns = ["One loader for the counts.", "Load pedestrians needs a source."];
+    const utils = render(<Chat turns={turns.slice(0, 1)} earlier="Change: Plan" newest="Sources: closed" />);
+    const el = utils.getByTestId("scroller");
+    const page = chromeLike(el, box, content);
+    utils.rerender(<Chat turns={turns} earlier="Change: Plan" newest="Sources: closed" />);
+    page.frame();
+    expect(el.scrollTop).toBe(content - box);
+    expect(utils.getByTestId("atBottom").textContent).toBe("true");
+    return { ...utils, el, page, turns };
+  }
+
+  it("keeps following when the browser moves a clamped place back as the newest card grows between frames", () => {
+    // Forced-2's sizes: the candidates turn followed down in a 289 px box.
+    const { el, page, rerender, getByTestId, turns } = followingTheNewestTurn(289, 778);
+    // The build ends: its narration above the transcript goes, the box grows
+    // by 26 px, and the frame's layout clamps the place to the new bottom.
+    page.box(315);
+    page.frame(el);
+    expect(el.scrollTop).toBe(463);
+    expect(getByTestId("atBottom").textContent).toBe("true");
+    // The listing that says the build paused lands: the newest card goes
+    // live, 148 px taller, outside the turns, and a check of what is on
+    // screen lays it out before the next frame.
+    page.below(148);
+    rerender(<Chat turns={turns} earlier="Change: Plan" newest="Sources: live" />);
+    page.read();
+    // The frame: its scroll steps tell what moved, then the observer reports
+    // the newest turn's growth. The chat stays at its newest turn.
+    page.frame(getByTestId("turn-1"));
+    expect(getByTestId("atBottom").textContent).toBe("true");
+    expect(el.scrollTop).toBe(926 - 315);
+    expect(getByTestId("unread").textContent).toBe("0");
+  });
+
+  it("keeps following when the clamped place comes back as a line above the transcript comes and goes between frames", () => {
+    // Forced-1's sizes.
+    const { el, page, rerender, getByTestId, turns } = followingTheNewestTurn(289, 778);
+    page.box(315);
+    page.frame(el);
+    expect(el.scrollTop).toBe(463);
+    // The pause's notice comes above the transcript, 26 px, laid out by a
+    // check of what is on screen.
+    page.box(289);
+    page.read();
+    // Before the next frame, the listing: the paused plan line, as tall as
+    // the box was, and the newest card live.
+    page.box(315);
+    page.below(148);
+    rerender(<Chat turns={turns} earlier="Change: Plan" newest="Sources: live" />);
+    page.read();
+    page.frame(getByTestId("turn-1"));
+    expect(getByTestId("atBottom").textContent).toBe("true");
+    expect(el.scrollTop).toBe(926 - 315);
+    expect(getByTestId("unread").textContent).toBe("0");
+  });
+
+  it("follows a card above the newest turn that grows while the chat follows", () => {
+    const { el, page, rerender, getByTestId, turns } = followingTheNewestTurn(300, 1000);
+    // The plan's card in the first turn gets 40 px taller as the build
+    // pauses, laid out between frames.
+    page.above(40);
+    rerender(<Chat turns={turns} earlier="Change: Plan, paused" newest="Sources: closed" />);
+    page.read();
+    page.frame(getByTestId("turn-0"));
+    page.frame();
+    expect(el.scrollTop).toBe(1040 - 300);
+    expect(getByTestId("atBottom").textContent).toBe("true");
+  });
+
+  it("keeps the place of a reader who left the bottom when a card above changes size", () => {
+    const { el, page, rerender, getByTestId, turns } = followingTheNewestTurn(300, 1000);
+    // The reader scrolls up.
+    fireEvent.wheel(el, { deltaY: -120 });
+    el.scrollTop = 200;
+    page.frame();
+    expect(getByTestId("atBottom").textContent).toBe("false");
+    // A card above what they read gets 40 px taller: the browser keeps
+    // what they read where it was.
+    page.above(40);
+    rerender(<Chat turns={turns} earlier="Change: Plan, paused" newest="Sources: closed" />);
+    page.read();
+    page.frame(getByTestId("turn-0"));
+    expect(el.scrollTop).toBe(240);
+    expect(getByTestId("atBottom").textContent).toBe("false");
+  });
+
+  it("leaves a scroll to an earlier card where it went, though the newest card grows on the same frame", () => {
+    const { el, page, rerender, getByTestId, turns } = followingTheNewestTurn(300, 1000);
+    // Show its sources scrolls the transcript up to a card, and the newest
+    // card grows before the frame.
+    el.scrollTop = 200;
+    page.below(148);
+    rerender(<Chat turns={turns} earlier="Change: Plan" newest="Sources: live" />);
+    page.read();
+    page.frame(getByTestId("turn-1"));
+    expect(el.scrollTop).toBe(200);
+    expect(getByTestId("atBottom").textContent).toBe("false");
+  });
+});
