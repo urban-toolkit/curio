@@ -76,8 +76,12 @@ class TestReachability:
         self, client, user_and_token, tmp_curio, monkeypatch, fixture
     ):
         driver = _driver(client, user_and_token, monkeypatch)
+        # A plan names the datasets its loaders read: a loader reading one
+        # the attempt does not install (data-pool-vega-2's shipped ones) asks
+        # its Dataset Finder first otherwise, which the oracle answers with
+        # no card, and is then built only from a dataset tied to it.
         result = oracle_attempt(
-            fixture, driver, templates=TEMPLATES, example=_example(fixture)
+            fixture, driver, templates=TEMPLATES, example=_example(fixture), name_uninstalled_reads=True,
         )
         if result.unrepresentable:
             assert result.unrepresentable in fixture.needs, (
@@ -866,9 +870,13 @@ class TestResolutionModeDataset:
         self, client, user_and_token, tmp_curio, monkeypatch
     ):
         driver = _driver(client, user_and_token, monkeypatch)
+        # The plan names the dataset its loader reads, by its id: with no
+        # dataset in its words, the loader asks its Dataset Finder first,
+        # which the oracle answers with no card, and is then built only from
+        # a dataset tied to it.
         result = oracle_attempt(
             ONE, driver, templates=TEMPLATES, example=_example(ONE),
-            provision_datasets=False,
+            provision_datasets=False, name_uninstalled_reads=True,
         )
         # The loader still landed: the catalog resolves the id, so the source is
         # grounded (dev/114) even though the project never installed it.

@@ -592,6 +592,33 @@ class Attempt:
         return self.scored.score if self.scored else None
 
 
+def _uninstalled_catalog_reads(expected: Mapping, *, example: Mapping, origins: Iterable,
+                                installed: Iterable) -> dict:
+    """``{ref: [dataset id, ...]}`` for the Data Catalog ids each example
+    node's code reads that the attempt does not install (*installed*), found
+    with the production scanner, as ``oracle.source_hints_for`` finds paths."""
+    from utk_curio.backend.app.agents.application import source_grounding
+
+    inner = example.get("dataflow")
+    raw_nodes = list((inner if isinstance(inner, Mapping) else example).get("nodes") or [])
+    order = list(origins)
+    held = {str(dataset_id) for dataset_id in installed}
+    reads: dict = {}
+    for index, node in enumerate(expected.get("nodes") or []):
+        if index >= len(order) or order[index] >= len(raw_nodes):
+            continue
+        content = raw_nodes[order[index]].get("content")
+        if not isinstance(content, str) or not content.strip():
+            continue
+        found = sorted({
+            ref.literal for ref in source_grounding.scan_sources(content, "python")
+            if ref.kind == "catalog-id" and ref.literal not in held
+        })
+        if found:
+            reads[str(node.get("ref"))] = found
+    return reads
+
+
 def oracle_attempt(
     fixture,
     driver: InProcessDriver,
@@ -604,6 +631,7 @@ def oracle_attempt(
     responder: Callable | None = None,
     solve: bool = True,
     import_errors: Mapping | None = None,
+    name_uninstalled_reads: bool = False,
 ) -> Attempt:
     """Drive one fixture through the production path with oracle replies.
 
@@ -612,6 +640,13 @@ def oracle_attempt(
     weights a model package's ``fetch`` names (a stand-in, planted for the
     turn and its Solve), so a score below 1.0 for an expressible fixture is a
     defect in the harness or in the runtime, never noise.
+
+    *name_uninstalled_reads*: the plan's intent of each node names the Data
+    Catalog ids its code reads that the attempt does not install, as a plan
+    names the dataset a loader reads. A loader with none of them in its
+    words asks its Dataset Finder first, which the oracle answers with no
+    card, and a loader whose Finder found nothing is built only from a
+    dataset tied to it (``grounding.datasets_tied_to``).
     """
     from utk_curio.backend.app.agents.evaluation import attempt as attempt_mod
     from utk_curio.backend.app.agents.evaluation import oracle
@@ -639,6 +674,13 @@ def oracle_attempt(
         origins=expected_graph.origins,
         paths=fixture.required.get("paths") or (),
     )
+    if name_uninstalled_reads:
+        reads = _uninstalled_catalog_reads(
+            fixture.expected, example=example, origins=expected_graph.origins,
+            installed=fixture.required["datasets"] if provision_datasets else (),
+        )
+        for ref, dataset_ids in reads.items():
+            hints[ref] = sorted({*hints.get(ref, ()), *dataset_ids})
     try:
         plan = oracle.plan_for(
             fixture.expected,
