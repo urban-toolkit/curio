@@ -2553,7 +2553,8 @@ the agent starts from, clears the conversation, and says how many tokens it
 used. **Show run details**, in the same menu, is your own setting for every
 chat in this browser: under each reply, one line with the skills its run used,
 its time and tokens and the tools it called, and the cards of its run's trace.
-A tool call an agent writes into its reply as text never shows in it. A reply that
+A tool call an agent writes into its reply as a request that did not run does not
+show in it, and the reply says so; a call it quotes as an example shows. A reply that
 suggests what to ask next offers **Suggestions**: a pick puts one in the
 message box for you to edit or send. A change an agent makes to
 your dataflow (a node's code or settings, a new node, a plan) lands at once, for
