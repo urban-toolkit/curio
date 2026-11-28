@@ -87,24 +87,98 @@ def _listed(h, token: str) -> dict:
     return {card["attachmentId"]: card for card in r.get_json()["attachments"]}
 
 
-def _goes_on(h, token: str) -> dict:
-    """What the tab of the account of *token* is told to go on with, once the
-    owner added the dataset a pick waited for: the answer a direct pick gives
-    (``plan-waiting``), or nothing."""
+def _claimed(h, token: str, finder: str | None = None) -> dict:
+    """The answer to the tab of the account of *token* that asks how the plan
+    goes on, once the owner added the dataset a pick on the Dataset Finder
+    *finder* (the loader's by default) waited for."""
+    finder = finder or h.finder_attachment_id()
     r = h.client.post(
-        f"/api/agents/projects/{h.pid}/attachments/{h.finder_attachment_id()}/dataset-selection/goes-on",
+        f"/api/agents/projects/{h.pid}/attachments/{finder}/dataset-selection/goes-on",
         headers=_auth(token),
     )
     assert r.status_code == 200, (r.status_code, r.get_data(as_text=True))
-    return r.get_json().get("delegated") or {}
+    return r.get_json()
+
+
+def _goes_on(h, token: str, finder: str | None = None) -> dict:
+    """What the tab of the account of *token* is told to go on with, once the
+    owner added the dataset a pick waited for: the answer a direct pick gives
+    (``plan-waiting``), or nothing."""
+    return _claimed(h, token, finder).get("delegated") or {}
+
+
+#: The code of a Data Loading node dropped from the palette.
+STARTER = "data = curio_load_data([!! data !!])\nreturn data\n"
+
+#: Dev's dataflow B, cut to two storms: two loaders of one plan, which a pick
+#: of one dataset on each loader's card can feed.
+TWO_STORMS = {
+    "goal": "chart the peak depths of two storms",
+    "nodes": [
+        {"ref": "load_10", "nodeType": "curio.builtin/data-loading", "title": "10-year storm",
+         "intent": "load the 10-year storm's peaks"},
+        {"ref": "load_50", "nodeType": "curio.builtin/data-loading", "title": "50-year storm",
+         "intent": "load the 50-year storm's peaks"},
+        {"ref": "both", "nodeType": "curio.builtin/python-computation", "title": "Both storms",
+         "intent": "stack the two storms' peaks"},
+    ],
+    "edges": [{"from": "load_10", "to": "both"}, {"from": "load_50", "to": "both"}],
+}
+
+
+def _rewrite(h, change) -> None:
+    """Change the dataflow as a person's edit does: *change* takes the
+    dataflow as the server holds it now."""
+    from utk_curio.backend.app.collaboration import dataflow_docs
+
+    spec = dataflow_docs.live(h.ukey, h.pid)
+    change(spec)
+    dataflow_docs.write(h.ukey, h.pid, spec, dataflow_docs.person(h.ukey, "edit"))
+
+
+def _give_the_node(h, node_id: str, code: str) -> None:
+    """The node *node_id* holds *code*, as a person typed it."""
+
+    def _code(spec):
+        node = next(n for n in spec["dataflow"]["nodes"] if n.get("id") == node_id)
+        node["content"] = code
+
+    _rewrite(h, _code)
+
+
+def _a_build_runs(h) -> None:
+    """The plan's Build & validate runs now, as a tab of this start began it."""
+    import time
+
+    from utk_curio.backend.app.agents.application import attachments
+    from utk_curio.backend.app.agents.application.solve import node_work
+
+    def _running(spec):
+        session = attachments.get_attachment(spec, h.att)["builderSession"]
+        session.update({"simulatingSince": time.time(), "simulateBootId": node_work.this_start(),
+                        "simulateMode": "auto"})
+
+    _rewrite(h, _running)
+
+
+def _refuse_installs(monkeypatch, why: str = "the store is full") -> None:
+    """The Data Catalog refuses to add any dataset to a dataflow."""
+    from utk_curio.backend.app.datasets.application.catalog_service import DatasetCatalogService
+    from utk_curio.backend.app.datasets.domain.errors import DatasetCatalogError
+
+    def _refused(self, *args, **kwargs):
+        raise DatasetCatalogError(why)
+
+    monkeypatch.setattr(DatasetCatalogService, "install_dataset", _refused)
 
 
 def _an_editors_pick_waits(client, db, user_and_token, monkeypatch, *, whose: str = "his",
-                           name: str = "Library branches"):
+                           name: str = "Library branches", before_the_pick=None):
     """A plan whose loader paused for its source, and Bob's pick of the
     dataset *name*, of his own Data Catalog (*whose* ``his``) or of Alice's,
     the owner (``hers``), which waits for her review. Alice's run made the
-    card of her dataset, as on dev; Bob's run made the card of his. Returns
+    card of her dataset, as on dev; Bob's run made the card of his.
+    *before_the_pick* takes the harness just before Bob picks. Returns
     ``(harness, alice's token, bob, dataset id, the pick's answer)``."""
     from utk_curio.backend.app.projects import access
 
@@ -120,6 +194,8 @@ def _an_editors_pick_waits(client, db, user_and_token, monkeypatch, *, whose: st
     done = h.simulate("auto")[-1][1]
     assert (done.get("status"), (done.get("reason") or {}).get("kind")) == ("paused", "awaiting-source"), done
     h.token = BOB_TOKEN
+    if before_the_pick is not None:
+        before_the_pick(h)
     picked = _select(h, h.finder_attachment_id(), [{"lane": "catalog", "key": dataset_id}])
     assert picked.status_code == 200, picked.get_data(as_text=True)
     body = picked.get_json()
@@ -177,9 +253,9 @@ class TestTheOwnersApplyLetsThePlanGoOn:
         reason = delegated.get("reason") or ""
         assert reason.startswith("the Dataflow Builder ") and "Resume" not in reason, delegated
         assert record.get("next") == reason[:1].upper() + reason[1:] + ".", record
-        # Once: another tab of his, or a reload, is told nothing more.
+        # Once: another tab of his, asking at once, is told nothing more
+        # (``test_a_go_on_his_tab_took_but_never_started_is_his_again_later``).
         assert _goes_on(h, BOB_TOKEN) == {}
-        assert "goesOn" not in (_listed(h, BOB_TOKEN)[h.finder_attachment_id()]["sourceRecord"] or {})
 
     def test_his_tabs_build_then_builds_the_loader(self, client, db, user_and_token, tmp_curio, monkeypatch):
         h, alice_token, _bob, dataset_id, _body = _an_editors_pick_waits(client, db, user_and_token, monkeypatch)
@@ -242,6 +318,135 @@ class TestTheOwnersApplyLetsThePlanGoOn:
         assert f'curio_load_data("{dataset_id}")' in h.node_content(h.load)
         assert _goes_on(h, BOB_TOKEN) == {}
 
+    def test_outside_a_plan_a_loader_holding_its_starter_is_built_too(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        """A Data Loading node dropped from the palette holds its starter's
+        code. A direct pick outside a plan starts its builder all the same;
+        once the owner adds the dataset Bob picked, so does his tab's take.
+        Only code the node was given after the pick stops it."""
+        from utk_curio.backend.app.projects import access
+        from utk_curio.backend.tests.test_agents.test_dataset_discovery_routes import _solve_this_node
+        from utk_curio.backend.tests.test_agents.test_fetch_delegation import _drain
+
+        alice, alice_token = user_and_token
+        bob = _account(db, "bob", "Bob", BOB_TOKEN)
+        dataset_id = _a_dataset(bob, "Library branches")
+        h = _Harness(client, alice, alice_token, monkeypatch,
+                     discover_replies=[_catalog_reply((dataset_id, "Library branches", 90, "the branches"))],
+                     dl_replies=[_reads(dataset_id)])
+        _give_the_node(h, h.load, STARTER)
+        access.add_editor(alice, h.pid, "bob")
+        h.token = BOB_TOKEN
+        assert _solve_this_node(h, h.node_builder_attachment_id()).get("verdict") == "awaiting-source"
+        picked = _select(h, h.finder_attachment_id(), [{"lane": "catalog", "key": dataset_id}])
+        assert picked.status_code == 200, picked.get_data(as_text=True)
+        _the_owner_applies(client, h, alice_token)
+        delegated = _goes_on(h, BOB_TOKEN)
+        assert (delegated.get("status"), delegated.get("nodeId")) == ("delegating", h.load), delegated
+        events = _drain(h, delegated["attachmentId"])
+        assert next(p for k, p in events if k == "done")["verdict"] == "pass"
+        assert f'curio_load_data("{dataset_id}")' in h.node_content(h.load)
+
+    def test_one_apply_of_his_picks_on_two_loaders_goes_on_with_their_plan_once(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        """Dev's B with an editor: Bob picks one dataset on two loaders'
+        cards, and one request of his holds both. Alice's one Apply ends both
+        waits; the plan goes on once, its one Build & validate building both
+        loaders. Kept on both records, his tab started two Build & validates
+        of one plan, and the second was refused."""
+        from utk_curio.backend.app.projects import access
+
+        alice, alice_token = user_and_token
+        bob = _account(db, "bob", "Bob", BOB_TOKEN)
+        dataset_id = _a_dataset(bob, "Peak depths")
+        h = _Harness(client, alice, alice_token, monkeypatch, plan=TWO_STORMS,
+                     discover_replies=[_catalog_reply((dataset_id, "Peak depths", 97, "the storms' peaks"))],
+                     dl_replies=[_reads(dataset_id)])
+        access.add_editor(alice, h.pid, "bob")
+        h.token = BOB_TOKEN
+        done = h.simulate("auto")[-1][1]
+        assert (done.get("status"), (done.get("reason") or {}).get("kind")) == ("paused", "awaiting-source"), done
+        for loader in h.loaders:
+            picked = _select(h, h.finder_attachment_id(loader), [{"lane": "catalog", "key": dataset_id}])
+            assert picked.status_code == 200, picked.get_data(as_text=True)
+        assert len(_requests_of(client, h, alice_token)) == 1
+        _the_owner_applies(client, h, alice_token)
+        answers = [_goes_on(h, BOB_TOKEN, h.finder_attachment_id(loader)) for loader in h.loaders]
+        assert [answer.get("continueWith") for answer in answers].count("build") == 1, answers
+        done = h.simulate("auto")[-1][1]
+        assert done.get("status") == "completed", done
+        assert all(f'curio_load_data("{dataset_id}")' in h.node_content(loader) for loader in h.loaders)
+
+    def test_one_apply_of_his_picks_on_two_loaders_row_solves_goes_on_one_row_at_a_time(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        """Bob solved each of two loaders by its plan row's Solve, and each
+        paused for its source; he picks one dataset on both cards, and
+        Alice's one Apply ends both waits. A row's Solve builds its own node,
+        so each go-on is kept, but a plan runs one validation at a time: his
+        tab took both at once and started two row Solves, and the second was
+        refused (409). The plan's go-ons are taken one at a time: the second
+        waits its turn, and both loaders are built."""
+        from utk_curio.backend.app.projects import access
+
+        alice, alice_token = user_and_token
+        bob = _account(db, "bob", "Bob", BOB_TOKEN)
+        dataset_id = _a_dataset(bob, "Peak depths")
+        h = _Harness(client, alice, alice_token, monkeypatch, plan=TWO_STORMS,
+                     discover_replies=[_catalog_reply((dataset_id, "Peak depths", 97, "the storms' peaks"))],
+                     dl_replies=[_reads(dataset_id)])
+        access.add_editor(alice, h.pid, "bob")
+        h.token = BOB_TOKEN
+        for ref in ("load_10", "load_50"):
+            assert h.validate(ref)[-1][1].get("verdict") == "awaiting-source"
+        first, second = h.loaders
+        for loader in h.loaders:
+            picked = _select(h, h.finder_attachment_id(loader), [{"lane": "catalog", "key": dataset_id}])
+            assert picked.status_code == 200, picked.get_data(as_text=True)
+        _the_owner_applies(client, h, alice_token)
+        goes_on = _goes_on(h, BOB_TOKEN, h.finder_attachment_id(first))
+        assert (goes_on.get("continueWith"), goes_on.get("ref")) == ("node", "load_10"), goes_on
+        # His tab asks for the other at once: it waits its turn.
+        wait = _claimed(h, BOB_TOKEN, h.finder_attachment_id(second))
+        assert wait.get("delegated") is None and wait.get("retryAfterS", 0) > 0, wait
+        assert h.validate("load_10")[-1][1].get("verdict") == "pass"
+        goes_on = _goes_on(h, BOB_TOKEN, h.finder_attachment_id(second))
+        assert (goes_on.get("continueWith"), goes_on.get("ref")) == ("node", "load_50"), goes_on
+        assert h.validate("load_50")[-1][1].get("verdict") == "pass"
+        assert all(f'curio_load_data("{dataset_id}")' in h.node_content(loader) for loader in h.loaders)
+
+    def test_a_go_on_his_tab_took_but_never_started_is_his_again_later(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        """His tab took the go-on and was reloaded before it started the
+        build. The go-on stays on the record until the plan goes on: another
+        tab asking at once is told to ask again later, as the first may still
+        start it, and a tab asking once that wait is over takes it. Once the
+        plan went on, it goes."""
+        from utk_curio.backend.app.agents.application import attachments
+
+        h, alice_token, _bob, dataset_id, _body = _an_editors_pick_waits(client, db, user_and_token, monkeypatch)
+        _the_owner_applies(client, h, alice_token)
+        assert _goes_on(h, BOB_TOKEN).get("continueWith") == "build"
+        record = _listed(h, BOB_TOKEN)[h.finder_attachment_id()]["sourceRecord"]
+        assert (record.get("goesOn") or {}).get("continueWith") == "build", record
+        again = _claimed(h, BOB_TOKEN)
+        assert again.get("delegated") is None and again.get("retryAfterS", 0) > 0, again
+
+        def _taken_long_ago(spec):
+            finder = attachments.get_attachment(spec, h.finder_attachment_id())
+            finder[dr.RECORD_KEY]["goesOn"]["claimedAt"] = 0
+
+        _rewrite(h, _taken_long_ago)
+        assert _goes_on(h, BOB_TOKEN).get("continueWith") == "build"
+        done = h.simulate("auto")[-1][1]
+        assert done.get("status") == "completed", done
+        assert f'curio_load_data("{dataset_id}")' in h.node_content(h.load)
+        assert _claimed(h, BOB_TOKEN) == {"delegated": None}
+        assert "goesOn" not in (_listed(h, BOB_TOKEN)[h.finder_attachment_id()]["sourceRecord"] or {})
+
     def test_the_pick_says_the_plan_goes_on_once_it_is_added_and_names_no_control(
         self, client, db, user_and_token, tmp_curio, monkeypatch
     ):
@@ -263,6 +468,50 @@ class TestTheOwnersApplyLetsThePlanGoOn:
             assert ONCE_ADDED in text, text
             assert "Alice" in text and LOWER_NAME in text, text
             assert LOWER_NAME[0].upper() + LOWER_NAME[1:] not in text, text
+
+    def test_a_pick_made_while_a_build_runs_says_what_comes_once_it_is_added(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        """Bob picked while a Build & validate ran on the plan, and his pick
+        said that build, "running now", builds the loader: by the time Alice
+        adds the dataset, it has long ended. The pick says what comes once
+        she adds it, which stays true."""
+        _h, _alice_token, _bob, _dataset_id, body = _an_editors_pick_waits(
+            client, db, user_and_token, monkeypatch, before_the_pick=_a_build_runs,
+        )
+        reason = (body.get("delegated") or {}).get("reason") or ""
+        assert ONCE_ADDED in reason and "running now" not in reason, reason
+
+
+class TestAnEditorsPickOfADatasetHeImportedWaitsForTheOwner:
+    """An invited editor's pick changes no account but his own, so a pick of
+    a dataset the dataflow does not hold waits for the owner's review. A
+    dataset he imported after the card was offered was the one exception:
+    his pick asked the owner to add it, and the pick said it was resolved."""
+
+    def test_his_pick_of_a_dataset_he_imported_asks_her_and_waits(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        from utk_curio.backend.app.projects import access
+
+        alice, alice_token = user_and_token
+        bob = _account(db, "bob", "Bob", BOB_TOKEN)
+        offered = _a_dataset(alice, "Library branches")
+        h = _Harness(client, alice, alice_token, monkeypatch,
+                     discover_replies=[_catalog_reply((offered, "Library branches", 90, "the branches"))],
+                     dl_replies=[_reads(offered)])
+        access.add_editor(alice, h.pid, "bob")
+        done = h.simulate("auto")[-1][1]
+        assert (done.get("status"), (done.get("reason") or {}).get("kind")) == ("paused", "awaiting-source"), done
+        imported = _a_dataset(bob, "Library branches as he imported them")
+        h.token = BOB_TOKEN
+        picked = _select(h, h.finder_attachment_id(), [{"lane": "catalog", "key": imported}])
+        assert picked.status_code == 200, picked.get_data(as_text=True)
+        body = picked.get_json()
+        assert [pick.get("imported") for pick in body["picks"]] == [True], body
+        assert [request["datasetId"] for request in _requests_of(client, h, alice_token)] == [imported]
+        assert body["status"] == dr.STATE_AWAITING_INSTALL, body
+        assert (body.get("delegated") or {}).get("status") == "owner-review", body
 
 
 # ── 2. A free-text field over its limit is cut on a word, not the card ────────
@@ -306,6 +555,14 @@ class TestAFieldOverItsLimitIsCutNotTheCard:
         [kept] = parsed["lanes"]["catalog"]
         assert kept["fit"] == {"score": 97, "rationale": ""}, kept
         assert "coverage" not in kept, kept
+
+    def test_a_cut_never_ends_on_a_bracket_it_opened_or_on_a_stop(self):
+        """A cut on a word could end "(Chicago…", with its bracket open, or
+        "storms.…", a stop before the ellipsis."""
+        bracket = content._fitted_text("Branch locations of the city (Chicago Public Library) and their hours", 40)
+        assert bracket == "Branch locations of the city…", bracket
+        stop = content._fitted_text("Peak depths of the simulated storms. One row per storm and period", 40)
+        assert stop == "Peak depths of the simulated storms…", stop
 
     def test_a_chats_own_block_with_a_reason_over_its_limit_is_a_card(self):
         reply = ("I found it.\n\n```curio.v1\n"
@@ -457,6 +714,49 @@ class TestAPicksDownloadIsNamedAndJoinsTheDataflow:
         assert dr.source_record(h.spec(), h.load)["status"] == dr.STATE_RESOLVED
         assert landed in _held_by_the_dataflow(h), _held_by_the_dataflow(h)
 
+    def test_a_download_that_landed_but_could_not_join_the_dataflow_says_so(
+        self, client, user_and_token, tmp_curio, monkeypatch
+    ):
+        user, token = user_and_token
+        _the_portals(monkeypatch)
+        landed = _a_dataset(user, LIBRARIES_NAME)
+        monkeypatch.setattr(DiscoveryService, "start_acquire",
+                            lambda self, dir_name, resource_id, **kwargs: {"jobId": "job-1", "status": "queued"})
+        monkeypatch.setattr(DiscoveryService, "get_job",
+                            lambda self, job_id: {"status": "completed", "datasetId": landed})
+        h = _a_libraries_card(client, user, token, monkeypatch)
+        _refuse_installs(monkeypatch)
+        picked = _select(h, h.finder_attachment_id(), [{"lane": "external", "key": f"{CHICAGO}/{LIBRARIES}"}])
+        assert picked.status_code == 200, picked.get_data(as_text=True)
+        assert landed not in _held_by_the_dataflow(h)
+        said = [dr.source_record(h.spec(), h.load).get("next") or "",
+                *[h.session_turns(chat)[-1].get("text") or "" for chat in (h.finder_attachment_id(), h.att)]]
+        for text in said:
+            assert "could not be added to the dataflow" in text and "the store is full" in text, text
+
+    def test_a_download_that_lands_later_but_cannot_join_the_dataflow_says_so(
+        self, client, user_and_token, tmp_curio, monkeypatch
+    ):
+        from utk_curio.backend.app.datasets.repositories import user_store
+
+        user, token = user_and_token
+        _the_portals(monkeypatch)
+        _downloads(monkeypatch)
+        h = _a_libraries_card(client, user, token, monkeypatch)
+        picked = _select(h, h.finder_attachment_id(), [{"lane": "external", "key": f"{CHICAGO}/{LIBRARIES}"}])
+        assert picked.status_code == 200, picked.get_data(as_text=True)
+        assert (picked.get_json().get("delegated") or {}).get("status") == "acquiring", picked.get_json()
+        landed = _a_dataset(user, LIBRARIES_NAME)
+        monkeypatch.setattr(user_store.UserDatasetRepository, "discovery_resource_index",
+                            lambda self: {(CHICAGO, LIBRARIES): landed})
+        _refuse_installs(monkeypatch)
+        with monkeypatch.context() as patched:
+            patched.setattr(spec_reads, "_acting_user", lambda: user)
+            acquire._settle_discovery_acquisitions(h.ukey, h.pid)
+        assert landed not in _held_by_the_dataflow(h)
+        said = dr.source_record(h.spec(), h.load).get("next") or ""
+        assert "could not be added to the dataflow" in said and "the store is full" in said, said
+
 
 # ── 6. A sentence never changes the case of a name it starts with ────────────
 
@@ -520,19 +820,7 @@ class TestACardSaysWhatTheDataflowHoldsNow:
     ):
         user, token = user_and_token
         dataset_id = _a_dataset(user, "Peak depths")
-        plan = {
-            "goal": "chart the peak depths of two storms",
-            "nodes": [
-                {"ref": "load_10", "nodeType": "curio.builtin/data-loading", "title": "10-year storm",
-                 "intent": "load the 10-year storm's peaks"},
-                {"ref": "load_50", "nodeType": "curio.builtin/data-loading", "title": "50-year storm",
-                 "intent": "load the 50-year storm's peaks"},
-                {"ref": "both", "nodeType": "curio.builtin/python-computation", "title": "Both storms",
-                 "intent": "stack the two storms' peaks"},
-            ],
-            "edges": [{"from": "load_10", "to": "both"}, {"from": "load_50", "to": "both"}],
-        }
-        h = _Harness(client, user, token, monkeypatch, plan=plan,
+        h = _Harness(client, user, token, monkeypatch, plan=TWO_STORMS,
                      discover_replies=[_catalog_reply((dataset_id, "Peak depths", 97, "the storms' peaks"))],
                      dl_replies=[_reads(dataset_id)])
         done = h.simulate("auto")[-1][1]
@@ -612,6 +900,42 @@ class TestAPageLinkReadsWebPage:
         assert (outcome.get("status"), outcome.get("webPage")) == ("verified", True), outcome
         assert (outcome.get("provider"), outcome.get("datasetId")) == ("socrata", LIBRARIES), outcome
         assert outcome.get("datasetName") == LIBRARIES_NAME, outcome
+
+    def test_a_page_that_answers_no_probe_keeps_the_verdict_its_metadata_gave(self):
+        """The page refused the probe, as a portal refuses robots: what the
+        link serves is not known, and the dataset its metadata confirmed
+        stays Verified, never Refused, and no link code can fetch."""
+        url = f"https://hub.arcgis.com/datasets/{HUB_ITEM}/about"
+        metadata = {"data": {"attributes": {"name": "Library Location", "fields": []}}}
+
+        def _fn(method, url, headers=None):
+            if "/api/v3/datasets/" in url:
+                return 200, {"Content-Type": "application/json"}, json.dumps(metadata).encode(), None
+            return 403, {"Content-Type": "text/html"}, b"<html><title>Forbidden</title></html>", None
+
+        outcome = verify.verify_external_source(url, request_fn=_fn, resolver=_resolver("hub.arcgis.com"))
+        assert outcome.get("status") == "verified", outcome
+        assert (outcome.get("provider"), outcome.get("datasetId")) == ("arcgis", HUB_ITEM), outcome
+        assert verify.classify_access(outcome, url)["access"] != verify.ACCESS_FETCHABLE, outcome
+
+    def test_a_page_probe_spends_none_of_the_runs_web_budget(self):
+        """A run's web budget is fixed, and its rows' describes come after
+        the rows' probes: a page probe that spent it left later rows with no
+        describe. The run here has one call left, the metadata's."""
+        from utk_curio.backend.app.common.egress_policy import CallBudget
+
+        url = f"https://hub.arcgis.com/datasets/{HUB_ITEM}/about"
+        request_fn, asked = _a_portal_that_answers(
+            "/api/v3/datasets/", {"data": {"attributes": {"name": "Library Location", "fields": []}}},
+            "Library Location",
+        )
+        budget = CallBudget(1)
+        outcome = verify.verify_external_source(
+            url, request_fn=request_fn, resolver=_resolver("hub.arcgis.com"), budget=budget,
+        )
+        assert url in asked, asked
+        assert (outcome.get("status"), outcome.get("webPage")) == ("verified", True), outcome
+        assert budget.used == 1, budget.used
 
     def test_a_page_link_of_a_dataset_its_portal_does_not_have_still_answers_its_error(self):
         """A guard: the page of a made-up id may answer 200, as a Hub page

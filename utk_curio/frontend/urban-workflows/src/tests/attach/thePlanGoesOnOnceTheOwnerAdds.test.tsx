@@ -172,6 +172,49 @@ describe("once the owner added the dataset an editor picked, the plan goes on fr
     expect(api.validateNode).not.toHaveBeenCalled();
   });
 
+  it("asks again when another tab of his took it moments ago, and goes on once it is his", async () => {
+    // A tab reloaded after it took the go-on, before it started the build:
+    // the server keeps the go-on and tells the next tab when to ask again.
+    let asks = 0;
+    api.claimGoesOn.mockImplementation(async () =>
+      ++asks === 1 ? { delegated: null, retryAfterS: 0.05 } : { delegated: goesOn("build") },
+    );
+    renderAs(BOB);
+    await waitFor(() => expect(api.claimGoesOn).toHaveBeenCalledTimes(2), { timeout: 3000 });
+    await waitFor(() => expect(api.simulate).toHaveBeenCalledWith("p1", "dfb", "auto", expect.any(Function)));
+    expect(api.simulate).toHaveBeenCalledTimes(1);
+  });
+
+  it("goes on with two loaders' row Solves one after the other", async () => {
+    // One Apply ended picks on two loaders that each paused in their own
+    // row's Solve. A plan runs one validation at a time, so the server tells
+    // the tab to ask for the second again, once the first had its turn.
+    const other = {
+      ...finder("node"),
+      attachmentId: "att-df2",
+      target: { kind: "node", targetId: "n2" },
+      sourceRecord: {
+        status: "resolved",
+        recordedAt: "2026-11-28T04:11:42+00:00",
+        pickedBy: String(BOB),
+        goesOn: { ...goesOn("node"), nodeId: "n2", ref: "load2" },
+      },
+    } as AgentAttachment;
+    api.listAttachments.mockResolvedValue({ attachments: [BUILDER, finder("node"), other] });
+    let asks = 0;
+    api.claimGoesOn.mockImplementation(async (_projectId: string, attachmentId: string) =>
+      attachmentId === "att-df"
+        ? { delegated: goesOn("node") }
+        : ++asks === 1
+          ? { delegated: null, retryAfterS: 0.05 }
+          : { delegated: { ...goesOn("node"), nodeId: "n2", ref: "load2" } },
+    );
+    renderAs(BOB);
+    await waitFor(() => expect(api.validateNode).toHaveBeenCalledTimes(2), { timeout: 3000 });
+    expect(api.validateNode.mock.calls.map((call) => call[2])).toEqual([{ ref: "load" }, { ref: "load2" }]);
+    expect(api.simulate).not.toHaveBeenCalled();
+  });
+
   it("runs nothing when the server says the plan went on without it", async () => {
     api.claimGoesOn.mockResolvedValue({ delegated: null });
     renderAs(BOB);
