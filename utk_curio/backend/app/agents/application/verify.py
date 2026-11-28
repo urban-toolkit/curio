@@ -27,6 +27,7 @@ portal's usage policy asks of a client and as Curio's own Overpass client does.
 from __future__ import annotations
 
 import json
+import posixpath
 import re
 import time
 from urllib.parse import urlparse
@@ -173,7 +174,8 @@ def _refine_with(provider_module):
     robots, times out, or the allowance is spent) leaves the verdict the
     metadata gave, with ``linkUnchecked`` saying why, a link no code fetches
     (:func:`classify_access`), and reads Web page all the same (``webPage``):
-    its link is a page by its URL.
+    its link is a page by its URL, unless it names a data file
+    (:func:`_names_a_data_file`), which keeps the metadata's verdict.
     """
 
     def _refine(url: str, *, request_fn=None, resolver=None, budget=None, page_budget=None,
@@ -213,10 +215,12 @@ def _refine_with(provider_module):
             if page["status"] == "verified":
                 outcome = {**page, "provider": provider_module.PROVIDER_TYPE, "datasetId": resource_id}
             else:
-                # A page by its URL all the same: it reads Web page, never
-                # Verified, which says the link answered with data.
+                # A page by its URL all the same, unless it names a data file:
+                # it reads Web page, never Verified, which says the link
+                # answered with data.
                 outcome["linkUnchecked"] = str(page.get("detail") or page["status"])[:_DETAIL_MAX]
-                outcome["webPage"] = True
+                if not _names_a_data_file(url):
+                    outcome["webPage"] = True
         if outcome["status"] == "verified":
             outcome.update(evidence)
         return outcome
@@ -228,6 +232,17 @@ def _refine_with(provider_module):
 #: for a caller with a budget that gives no allowance for pages
 #: (:func:`_refine_with`).
 _PAGE_PROBE_CALLS = egress.MAX_REDIRECTS + 1
+
+
+def _names_a_data_file(url: str) -> bool:
+    """Whether *url*'s path names a data file by its suffix: a format the
+    Discovery Catalog reads (``formats.link_format``, such as ``.geojson`` or
+    ``.csv``) or an archive (``.zip``). Such a link is the data, never a page
+    about it, though its probe answered no 2xx."""
+    from utk_curio.backend.app.discovery.domain import formats
+
+    name = posixpath.basename(urlparse(url or "").path or "")
+    return formats.link_format(url) is not None or formats.archive_kind_of_name(name) is not None
 
 
 def _answers_for_its_link(provider_module, url: str) -> bool:

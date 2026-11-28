@@ -381,10 +381,16 @@ def _once_it_is_added(user_key: str, spec: dict, node_id: str, waiting_plan: dic
     editor's pick asked her for. Her Apply starts no run
     (:func:`settle_source_waits`), so this names the control that does, which
     is on screen once she has added it: the plan's Resume, whose pause stands,
-    or the plan row's Solve that left the loader waiting, as for a download
+    or Build & validate plan on a line that holds no Resume while another
+    loader still needs a pick (:func:`_resume_or_start`); the plan row's
+    Solve that left the loader waiting, as for a download
     (:func:`_once_it_lands`); outside a plan, Solve this node, in the chat of
     the loader's builder (*spec*'s agent on the node that writes its code),
     or, with none on the loader, the builder to attach first."""
+    if waiting_plan and waiting_plan.get("pausedOn") and not waiting_plan.get("running"):
+        # Her Apply keeps the pause, whose Resume a line may not show while
+        # another loader of the plan still needs a pick.
+        return _resume_or_start(_plan_agent_name(user_key, waiting_plan["coord"]), "once it is added")
     if waiting_plan:
         return _once_it_lands(user_key, waiting_plan).replace("once it lands", "once it is added")
     builder = agents_spec_reads._node_attachment_declaring(spec, "node.content.generate", node_id, user_key=user_key)
@@ -423,15 +429,25 @@ def _once_it_lands(user_key: str, waiting_plan: dict | None) -> str:
     itself, so the plan's Resume does when its build paused on the node, and
     the node's row's Solve otherwise. A build that runs on the plan now may
     pause on the node, or be stopped, which keeps no pause: Resume then, or
-    Build & validate plan on a line that holds no Resume."""
+    the start a line that holds no Resume goes on with (:func:`_resume_or_start`)."""
     if not waiting_plan:
         return "Solve the node once it lands"
     name = _plan_agent_name(user_key, waiting_plan["coord"])
     if waiting_plan.get("running"):
-        return (f"once it lands, press Resume in the {name}'s chat, or Build & validate plan when the plan's line "
-                "holds no Resume, to build the loader")
+        return _resume_or_start(name, "once it lands", step=waiting_plan.get("running") == "step")
     action = "Resume" if waiting_plan.get("pausedOn") else "its row's Solve"
     return f"once it lands, press {action} in the {name}'s chat to build the loader"
+
+
+def _resume_or_start(name: str, when: str, *, step: bool = False) -> str:
+    """What builds the loader *when* its source is here, on the line of the
+    plan agent *name*, whose pause may stand or not: Resume, or, on a line
+    that holds no Resume, the start that goes on: one Step after a Step's run
+    (*step*), as a pick goes on (:func:`_plan_waiting`), else Build &
+    validate plan."""
+    start = "Step" if step else "Build & validate plan"
+    return (f"{when}, press Resume in the {name}'s chat, or {start} when the plan's line holds no Resume, to build "
+            "the loader")
 
 
 def _sentence(reason: str) -> str:

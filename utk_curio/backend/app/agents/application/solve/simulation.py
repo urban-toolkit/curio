@@ -132,9 +132,9 @@ ADDED = "added"
 def _added_said(labels: list[str], *, picks_wait: bool) -> str:
     """How a pause says that the loaders *labels* have their source now, which
     came while no run went on, and what builds them: its Resume, or, while
-    another of its loaders waits for a pick (*picks_wait*), each one's row's
-    Solve. The line of the leaner chat holds no Resume while a pick waits, so
-    then the pause names what both lines hold."""
+    another loader of the plan waits for a pick (*picks_wait*), each one's
+    row's Solve. A line may hold no Resume while a pick waits, so then the
+    pause names what every line holds; this line holds Resume all the same."""
     one = len(labels) == 1
     came = f"the source of {labels[0]} was added" if one else f"the sources of {_names(labels)} were added"
     if not picks_wait:
@@ -173,7 +173,11 @@ def awaiting_source_reason(user_key: str, spec: dict, session: dict, plan: dict,
         nodes.append(entry)
         waiting.setdefault(wait, []).append(agents_plans._plan_endpoint_label(ref, plan, {}))
     picks = waiting.get(agents_validate.AWAITING_SOURCE, [])
-    said = [_added_said(waiting[ADDED], picks_wait=bool(picks))] if ADDED in waiting else []
+    # Any loader of the plan whose pick waits, as its ledger says, whether the
+    # pause names it or not, as a line that hides Resume while a pick waits
+    # reads it.
+    picks_wait = bool(picks) or agents_validate.AWAITING_SOURCE in states.values()
+    said = [_added_said(waiting[ADDED], picks_wait=picks_wait)] if ADDED in waiting else []
     for wait in agents_validate.SOURCE_WAITS:
         if wait not in waiting:
             continue
