@@ -187,10 +187,11 @@ describe("after the owner's Apply, the plan line holds the Resume the pick named
     render(<AgentBuilderStrip attachment={afterHerApply()} onSolve={jest.fn()} onSimulate={onSimulate} />);
     expect(screen.getByText("Paused")).toBeInTheDocument();
     // The line says the pause's added source in its own words (step 7.1's
-    // line), and holds the Resume the server's words name.
-    expect(document.querySelector("[data-curio-plan-words]")).toHaveTextContent(
-      /^Paused · the source of Load boundaries was added$/,
-    );
+    // line), and holds the Resume the server's words name, which its tooltip
+    // keeps whole.
+    const line = document.querySelector("[data-curio-plan-words]");
+    expect(line).toHaveTextContent(/^Paused · the source of Load boundaries was added$/);
+    expect(line).toHaveAttribute("data-tooltip", ADDED);
     fireEvent.click(screen.getByRole("button", { name: "Resume" }));
     await waitFor(() => expect(onSimulate).toHaveBeenCalledWith("auto"));
     expect(onSimulate).toHaveBeenCalledTimes(1);
