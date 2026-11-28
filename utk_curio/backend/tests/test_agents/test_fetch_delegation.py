@@ -658,10 +658,12 @@ class TestAPlanWaitsAsItsSourceDoes:
         assert len(h.dl_calls) == tried + 1
         assert f'curio_data_path("{dataset_id}")' in h.node_content(h.load)
 
-    def _downloading(self, client, user, token, monkeypatch):
+    def _downloading(self, client, user, token, monkeypatch, plan=None):
         """A plan whose loader Build & validate left waiting for its source,
         whose candidates are a row Curio downloads, and the dataset that
-        download lands as. Returns ``(harness, dataset_id)``."""
+        download lands as; *plan* in place of the harness's one loader, each
+        of whose loaders' candidates are that row. Returns ``(harness,
+        dataset_id)``."""
         dataset_id = routes_turns.TestDatasetFinderTools()._seed_dataset(user, filename="wards.csv")
         fake = _FakeDiscovery(started={"jobId": "job-1", "status": "queued"}, job={"status": "running"})
         roster = packages_roster._LazyRoster
@@ -670,7 +672,7 @@ class TestAPlanWaitsAsItsSourceDoes:
         monkeypatch.setattr(acquire, "_DISCOVERY_APPLY_WAIT_S", 0)
         loader = f'import pandas as pd\nreturn pd.read_csv(curio_data_path("{dataset_id}"))'
         h = _Harness(client, user, token, monkeypatch, discover_replies=[DISCOVERY_CANDIDATES],
-                     dl_replies=[loader])
+                     dl_replies=[loader], plan=plan)
         h.simulate("auto")
         assert h.dl_calls == [], "the loader's builder was asked before its Finder"
         return h, dataset_id
@@ -990,6 +992,36 @@ class TestTheRecordSaysWhatComesNext:
         assert press in (delegated.get("reason") or ""), delegated
         record = dr.source_record(h.spec(), h.load) or {}
         assert press in (record.get("next") or ""), record
+
+    def test_a_download_picked_while_another_loader_waits_for_a_pick_names_its_rows_solve(
+        self, client, user_and_token, tmp_curio, monkeypatch
+    ):
+        """Build & validate paused on two loaders, each waiting for a pick,
+        and the user picks a row Curio downloads for one of them. While the
+        other waits for its pick, the plan's line holds no Resume and names
+        the row's Solve of a loader whose source came (step 7.1's line): so
+        the pick names that row's Solve, in its answer, on the record and in
+        both chats' Source recorded turns. On 06f885c859 it named Resume, or
+        Build & validate plan for a line that holds no Resume."""
+        from utk_curio.backend.tests.test_agents.test_dataset_discovery_routes import TWO_LOADERS
+
+        user, token = user_and_token
+        h, _dataset_id = TestAPlanWaitsAsItsSourceDoes()._downloading(
+            client, user, token, monkeypatch, plan=TWO_LOADERS,
+        )
+        parks = h.ref_ids()["parks"]
+        picked = h.select(URL, node_id=parks)
+        delegated = picked.get("delegated") or {}
+        assert delegated.get("status") == "acquiring", picked
+        states = _plan_session(h)["nodeStates"]
+        assert (states["parks"], states["schools"]) == ("awaiting-download", "awaiting-source"), states
+        press = "once it lands, press its row's Solve in the Dataflow Builder's chat to build the loader"
+        record = dr.source_record(h.spec(), parks) or {}
+        for said in (delegated.get("reason") or "", record.get("next") or "", *[
+            (h.session_turns(chat)[-1].get("text") or "") for chat in (h.finder_attachment_id(parks), h.att)
+        ]):
+            assert press in said, said
+            assert "Resume" not in said, said
 
 
 class TestTheAskingChatHearsWhatHappens:
