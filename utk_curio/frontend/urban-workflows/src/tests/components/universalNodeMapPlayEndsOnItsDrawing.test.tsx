@@ -20,9 +20,11 @@
  * A drawing that ends before the Play's browser part reaches the map keeps
  * its outcome, as #1658's held e2e case reads it.
  *
- * The node is UniversalNode with the Autark node's behavior and its own state
- * (hook/useNodeState), drawing with the stand-in grammar of
- * _support/autkNodeMocks, which holds the map's own drawing under way. The
+ * The node is UniversalNode with the Autark node's behavior as the canvas
+ * registers it (registry/builtinBehaviors: autkViewBehavior, around
+ * autkGrammarBehavior) and its own state (hook/useNodeState), drawing with the
+ * stand-in grammar of _support/autkNodeMocks, which holds the map's own
+ * drawing under way. The
  * rows the Play hands the map are read from the server, which takes a while:
  * the read is held until the test lets it answer. The editor stands in for
  * NodeEditor's part in a play: the document a send hands it reaches the
@@ -56,6 +58,8 @@ const mockApplies: Array<Promise<void>> = [];
 /** The read of the rows the Play's run hands the map, held until a test lets it answer. */
 const mockPlayedRead: { until: Promise<void> | null } = { until: null };
 const mockMarkNodeErrored = jest.fn();
+/** What the canvas does with the selection tags on a node a run drew (autkViewBehavior). */
+const mockClearSelectionTagsOf = jest.fn();
 /** The flow's edges and run states, the same objects on every read, as the canvas keeps them. */
 const mockEdges = [{ id: "loader-map", source: "loader", target: "map" }];
 const mockExecStatus = { loader: "executed" };
@@ -116,7 +120,8 @@ jest.mock("../../components/UnresolvedNode", () => ({ UnresolvedNode: () => null
 jest.mock("../../components/agents/attach/NodeAgentBadges", () => ({ NodeAgentBadges: () => null }));
 jest.mock("../../components/nodes/NodeOutcomeStrip", () => ({ NodeOutcomeStrip: () => null }));
 jest.mock("../../registry/nodeRegistry", () => {
-  // The Autark node as the canvas registers it, drawing with its own behavior.
+  // The Autark node with the behavior the canvas registers for it
+  // (registry/builtinBehaviors).
   const autark = {
     id: "curio.builtin/autk-grammar",
     hasCode: false,
@@ -127,7 +132,7 @@ jest.mock("../../registry/nodeRegistry", () => {
       editor: {},
       container: {},
       useNodeBehavior: (data: any, nodeState: any) =>
-        require("../../adapters/node/autkGrammarBehavior").useAutkGrammarBehavior(data, nodeState),
+        require("../../adapters/node/autkViewBehavior").useAutkViewBehavior(data, nodeState),
     },
   };
   const byType: Record<string, any> = { [autark.id]: autark };
@@ -152,6 +157,7 @@ jest.mock("../../providers/FlowProvider", () => ({
     nodes: [],
     nodeExecStatus: mockExecStatus,
     markNodeErrored: mockMarkNodeErrored,
+    clearSelectionTagsOf: mockClearSelectionTagsOf,
     workflowNameRef: mockWorkflowName,
     scenarios: [],
   }),
