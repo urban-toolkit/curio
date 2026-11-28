@@ -20,10 +20,22 @@ SOLVE_MAX_WORKERS = 3
 
 # A hard-crashed solve leaves the transient "solving" phase behind; a marker
 # older than this is treated as stale so the user is never wedged.
-#: dev/118: measured from ``solvingSince``, which every wave boundary
-#: refreshes — so "stale" means "no wave completed for 15 minutes", not "the
+#: dev/118: measured from the batch's heartbeat (:data:`SOLVE_HEARTBEAT`),
+#: which every wave boundary refreshes, else from ``solvingSince``, when the
+#: batch began: so "stale" means "no wave completed for 15 minutes", not "the
 #: batch started 15 minutes ago".
 SOLVE_STALE_SECONDS = 15 * 60
+
+#: The plan's ledger's field of when a batch's last wave landed, in epoch
+#: seconds: its heartbeat. ``solvingSince`` keeps when the batch began, which
+#: the plan line's clock counts from.
+SOLVE_HEARTBEAT = "solveHeartbeat"
+
+
+def solve_last_seen(session: dict) -> float:
+    """When the batch running on the plan's ledger *session* was last heard
+    of: its last wave's heartbeat, else its start."""
+    return max(float(session.get(SOLVE_HEARTBEAT) or 0), float(session.get("solvingSince") or 0))
 
 
 # dev/67-9 (DEC-054): the Simulation Mode driver — one transition function,

@@ -980,6 +980,11 @@ class AttachmentTurn:
             if cand_part is not None:
                 self.minted.append(cand_part)
                 delegate_summary = "dataset candidates shown for review: select and confirm"
+            else:
+                # No card shows its candidates: the Finder's own chat says
+                # what it found and why none is offered, below its reply.
+                agents_delegates.say_no_card(self.user_key, self.project_id, home_att,
+                                             loop_ctx.get(agents_delegates.NO_CARD))
             status = cand_outcome
         elif status == "ok" and req["capability"] == "research.notes.compose":
             # dev/95 (Follow-up D): notes success ⇒ the notes EXIST, each the

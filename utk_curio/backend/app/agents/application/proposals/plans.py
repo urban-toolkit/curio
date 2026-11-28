@@ -1441,12 +1441,14 @@ def _attached_agent_lines(*results: dict) -> list[str]:
 
 def _plan_checks(spec: dict, attached_results: list, titles: dict, *, templates: dict | None = None) -> list[str]:
     """What a landed plan's card says it checked, in people's words, for its
-    Details: the cycle check, then the agents its new nodes got and those
-    they did not, each with its nodes, by title when one, else counted:
-    ``Checks: no cycles. Node Builder on 3 nodes, Dataset Finder on CPL
-    branches; no Dataset Finder on Branch points, where it does not
-    attach.`` The card's lines say the same to the model
-    (``_plan_landed_lines``)."""
+    Details: the cycle check, then the agents its new nodes got, each with
+    its nodes, by title when one, else counted, and those they did not: a
+    node of a kind an agent does not attach to by its kind, "none" when the
+    agent was named before (board S02-details: ``Checks: no cycles. Node
+    Builder on 3 nodes, Dataset Finder on CPL branches; none on the Python
+    Computation node, where it does not attach.``), one it was not given for
+    another reason by title, with the reason. The card's lines say the same
+    to the model (``_plan_landed_lines``)."""
     cycle = _cycle_through(spec, templates=templates)
     on: dict[str, list] = {}
     off: dict[tuple, list] = {}
@@ -1462,8 +1464,23 @@ def _plan_checks(spec: dict, attached_results: list, titles: dict, *, templates:
             return titles.get(node_ids[0]) or str(node_ids[0])
         return count_label(len(node_ids), "node")
 
+    nodes = {n.get("id"): n for n in (spec.get("dataflow") or {}).get("nodes") or [] if isinstance(n, dict)}
+
+    def kinds(node_ids: list) -> str:
+        """The nodes *node_ids* by their kind, as the palette names it."""
+        named = {node_label({"type": (nodes.get(i) or {}).get("type")}, templates=templates or {}) for i in node_ids}
+        if len(named) != 1 or "" in named:
+            return count_label(len(node_ids), "node")
+        kind = next(iter(named))
+        return f"the {kind} node" if len(node_ids) == 1 else f"the {len(node_ids)} {kind} nodes"
+
+    def missed_words(name: str, why: str, node_ids: list) -> str:
+        if why != ", where it does not attach":
+            return f"no {name} on {where(node_ids)}{why}"
+        return f"{'none' if name in on else f'no {name}'} on {kinds(node_ids)}{why}"
+
     got = ", ".join(f"{name} on {where(ids)}" for name, ids in on.items())
-    missed = "; ".join(f"no {name} on {where(ids)}{why}" for (name, why), ids in off.items())
+    missed = "; ".join(missed_words(name, why, ids) for (name, why), ids in off.items())
     agents = "; ".join(words for words in (got, missed) if words)
     verdict = f"a cycle through {cycle}" if cycle else "no cycles"
     return [f"Checks: {verdict}." + (f" {agents[0].upper()}{agents[1:]}." if agents else "")]

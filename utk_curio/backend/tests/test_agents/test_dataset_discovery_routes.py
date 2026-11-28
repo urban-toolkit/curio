@@ -1159,8 +1159,9 @@ class TestBuildAndValidateWaitsForTheSource:
         assert picked.get("status") == 200, picked
         delegated = (picked.get("body") or {}).get("delegated") or {}
         assert delegated.get("status") == "plan-waiting", picked
-        # It names the loader, as the card's Recorded line does (board S05).
-        assert "Build & validate, running now, builds Load parks from it" in delegated.get("reason", ""), delegated
+        # It names the loader, as the card's Recorded line does (board S05),
+        # and no run that ends with the build: the line stays after it.
+        assert delegated.get("reason") == "the Dataflow Builder builds Load parks from it", delegated
         # The running pass builds it: nothing more is to start after the pick.
         assert (delegated.get("running"), delegated.get("continueWith")) == ("auto", None), delegated
         assert [(p["action"], p["ref"]) for kind, p in events if kind == "action_result"] == [

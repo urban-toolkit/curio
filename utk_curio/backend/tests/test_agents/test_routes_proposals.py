@@ -1203,11 +1203,12 @@ class TestDataflowPlanApply:
         line = next(l for l in card["lines"] if l.startswith("agents attached:"))
         assert "Node Builder ×2" in line and "Dataset Finder" in line
         # To people too, in its Details: each agent with its nodes, by title
-        # where one, and the one a node's kind does not take, after the cycle
-        # check. The lines above, which the model reads, stay as they are.
+        # where one, and the one a node's kind does not take, by its kind, in
+        # board S02-details' words, after the cycle check. The lines above,
+        # which the model reads, stay as they are.
         assert card["checks"] == [
             "Checks: no cycles. Node Builder on 2 nodes, Dataset Finder on Load boundaries; "
-            "no Dataset Finder on Analyze, where it does not attach."
+            "none on the Python Computation node, where it does not attach."
         ], card["checks"]
         assert "leftUndone" not in card
 

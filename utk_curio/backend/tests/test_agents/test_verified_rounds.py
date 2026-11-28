@@ -1356,7 +1356,9 @@ class TestVerifiedSolve:
         session = record["builderSession"]
         assert session["phase"] == "solving" and session["nodeRuns"][ctx["load"]] == "solved"
         assert session["nodeRuns"][ctx["stats"]] == "pending"
-        assert session["solvingSince"] > 0  # the wave boundary is the heartbeat
+        # The wave boundary is the heartbeat; ``solvingSince`` keeps when the
+        # batch began, which the plan line's clock counts from.
+        assert session["solveHeartbeat"] >= session["solvingSince"] > 0
         gate.set()
         rest = b"".join(it)
         assert b"event: done" in rest

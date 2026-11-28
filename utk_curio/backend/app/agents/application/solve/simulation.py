@@ -27,6 +27,7 @@ from utk_curio.backend.app.agents.application.solve import node_work as agents_n
 from utk_curio.backend.app.agents.application.solve import run_node as agents_run_node
 from utk_curio.backend.app.agents.application.solve import session as agents_session
 from utk_curio.backend.app.agents.application.solve import validate as agents_validate
+from utk_curio.backend.app.agents.domain import document_validation
 from utk_curio.backend.app.agents.domain.counts import count_label
 from utk_curio.backend.app.agents.repositories import sessions
 from utk_curio.backend.app.collaboration import dataflow_docs
@@ -54,35 +55,54 @@ def _listed(names: list[str]) -> str:
     return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
 
 
-def built_sentence(nodes: list[tuple[str, str | None]], agent: str | None) -> str:
+#: What a valid document of a grammar draws, as the closing sentence names
+#: it (board S06: "the chart of Library branch map is valid"). A document of
+#: another grammar, an Autark one, which may draw a map or a plot, is said to
+#: be valid against its grammar.
+_DOCUMENT_NOUNS = {"vega-lite": "chart"}
+
+
+def document_noun(node_type: object) -> str | None:
+    """What a valid document of a node of *node_type* draws, by its grammar
+    (:data:`_DOCUMENT_NOUNS`), or None."""
+    return _DOCUMENT_NOUNS.get(document_validation.grammar_of(node_type) or "")
+
+
+def built_sentence(nodes: list[tuple], agent: str | None) -> str:
     """What the plan's chat says when a build leaves every node of the plan
     built, for people and the agents alike: how each node's code was checked,
-    from *nodes*, each its title and its check (``validate.check_of``, None
-    when the ledger holds none), and where each node's code and checks are,
-    the chat of *agent* when every node's code landed with one agent, such as
-    "Built all 3 nodes. CPL branches and Branch points ran in the sandbox,
-    and Library branch map is valid against its grammar. Each node's code and
-    checks are in its Node Builder."."""
+    from *nodes*, each its title, its check (``validate.check_of``, None
+    when the ledger holds none) and, for a document, what it draws
+    (:func:`document_noun`, None else), and where each node's code and checks
+    are, the chat of *agent* when every node's code landed with one agent,
+    such as "Built all 3 nodes. CPL branches and Branch points ran in the
+    sandbox, and the chart of Library branch map is valid. Each node's code
+    and checks are in its Node Builder." (board S06)."""
     one = len(nodes) == 1
-    by_check: dict[str, list[str]] = {}
-    for title, check in nodes:
+    by_check: dict[tuple, list[str]] = {}
+    for title, check, *noun in nodes:
         if check:
-            by_check.setdefault(check, []).append(title)
+            drawn = (noun[0] if noun else None) if check == agents_validate.CHECK_VALID else None
+            by_check.setdefault((check, drawn), []).append(title)
     said = []
-    for check, words in (
-        (agents_validate.CHECK_RAN, "{names} ran in the sandbox"),
-        (agents_validate.CHECK_VALID, "{names} {is} valid against {its} grammar"),
-        (agents_validate.CHECK_WRITTEN, "{names} {was} written, with no code to run"),
+    charts = [key for key in by_check if key[0] == agents_validate.CHECK_VALID and key[1]]
+    for key, words in (
+        ((agents_validate.CHECK_RAN, None), "{names} ran in the sandbox"),
+        *[(key, "the {noun} of {names} {is} valid") for key in charts],
+        ((agents_validate.CHECK_VALID, None), "{names} {is} valid against {its} grammar"),
+        ((agents_validate.CHECK_WRITTEN, None), "{names} {was} written, with no code to run"),
     ):
-        titles = by_check.get(check)
+        titles = by_check.get(key)
         if titles:
             alone = len(titles) == 1
-            said.append(words.format(names=_listed(titles), **{
+            noun = key[1] or ""
+            said.append(words.format(names=_listed(titles), noun=noun if alone else f"{noun}s", **{
                 "is": "is" if alone else "are", "its": "its" if alone else "their", "was": "was" if alone else "were",
             }))
     text = "Built its node." if one else f"Built all {count_label(len(nodes), 'node')}."
     if said:
-        text += " " + (said[0] if len(said) == 1 else ", ".join(said[:-1]) + ", and " + said[-1]) + "."
+        checks = said[0] if len(said) == 1 else ", ".join(said[:-1]) + ", and " + said[-1]
+        text += f" {checks[:1].upper()}{checks[1:]}."
     where = f"its {agent}" if agent else "its own agent's chat"
     text += f" Its code and checks are in {where}." if one else f" Each node's code and checks are in {where}."
     return text
@@ -310,7 +330,7 @@ def _not_built(state: str) -> bool:
 
 
 def built_outside_the_plan(user_key: str, project_id: str, node_id: str, *, change: dict | None = None,
-                           check: str | None = None, actor=None) -> list[dict]:
+                           check: str | None = None, checked_code: str | None = None, actor=None) -> list[dict]:
     """A node whose code Solve this node left in it and checked (written into
     it, kept as it was, or landed as the agent's change) counts as built in
     each landed plan that holds it and has not built it yet: its row is
@@ -321,7 +341,9 @@ def built_outside_the_plan(user_key: str, project_id: str, node_id: str, *, chan
     more, and ends when it named no other; a pause on its failure ends. Each
     plan that holds it, built already or not (its code may have landed as
     the agent's change, which built its row), keeps the check this Solve
-    made, *check* (``validate.check_of``), on the code the node holds now.
+    made, *check* (``validate.check_of``), on the code it ran,
+    *checked_code*, never code typed into the node since; and an earlier
+    batch's run of the node (``nodeRuns``) goes, this check being newer.
     Written under the spec lock, on the dataflow as it is now, by *actor*.
     Returns ``{attachmentId, ref}`` for each plan row that moved."""
     moved: list[dict] = []
@@ -345,8 +367,13 @@ def built_outside_the_plan(user_key: str, project_id: str, node_id: str, *, chan
                 if change and change.get("changeId"):
                     session.setdefault("nodeChanges", {})[ref] = dict(change)
             for ref in holding:
-                agents_validate.keep_check(session, ref, check, agents_validate.node_code(spec, node_id))
+                agents_validate.keep_check(
+                    session, ref, check,
+                    checked_code if checked_code is not None else agents_validate.node_code(spec, node_id),
+                )
                 agents_validate.end_pause_on(session, ref)
+            if isinstance(session.get("nodeRuns"), dict):
+                session["nodeRuns"].pop(node_id, None)
             _pause_follows(user_key, spec, record, session)
             record["builderSession"] = session
             changed = True
@@ -676,7 +703,9 @@ class SimulationDriver:
         }
         agents.discard(None)
         agent = next(iter(agents)) if len(agents) == 1 and None not in homes else None
-        text = built_sentence([(n.get("title") or n["ref"], checks.get(n["ref"])) for n in nodes], agent)
+        text = built_sentence(
+            [(n.get("title") or n["ref"], checks.get(n["ref"]), document_noun(n.get("nodeType"))) for n in nodes], agent,
+        )
         session_id = record.get("sessionId")
         if isinstance(session_id, str):
             with contextlib.suppress(Exception):

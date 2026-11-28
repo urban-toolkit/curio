@@ -272,18 +272,22 @@ def _validate_events(
                 "nodeId": node_id,
                 "attempts": outcome["attempts"],
             }
+            # The code the check ran on: the node's as the rounds read it,
+            # unless the code that passed is written into it.
+            checked_code = str(node.get("content") or "")
             if agents_rounds._ended_on_an_answer(outcome):
                 # The builder's one-line answer is no content: nothing is written
                 # into the node.
                 _say_the_answer(user_key, project_id, attachment_id, session_id,
                                 home_attachment_id, home_session_id, spec, node, label, outcome)
             elif candidate and _writes(done):
-                yield from _land_validated(user_key, project_id, attachment_id, session_id,
-                                           home_attachment_id, home_session_id,
-                                           node_id, label, candidate, done, rounds_used, rounds_trace,
-                                           resolution=resolution, asker=acting_user, room_asker=room_asker,
-                                           intent_texts=(str(node.get("goal") or ""),
-                                                         str((spec.get("dataflow") or {}).get("task") or "")))
+                landed = yield from _land_validated(user_key, project_id, attachment_id, session_id,
+                                                    home_attachment_id, home_session_id,
+                                                    node_id, label, candidate, done, rounds_used, rounds_trace,
+                                                    resolution=resolution, asker=acting_user, room_asker=room_asker,
+                                                    intent_texts=(str(node.get("goal") or ""),
+                                                                  str((spec.get("dataflow") or {}).get("task") or "")))
+                checked_code = landed if isinstance(landed, str) else candidate
             elif candidate and done["verdict"] in ("fail", "not-executable"):
                 # Code that failed its check is not written: its attempts, each
                 # with the code it ran, stay in the node's agent chat.
@@ -292,6 +296,7 @@ def _validate_events(
                                spec, node, label, outcome, rounds_trace)
             done["builderSession"] = _settle_node_state(
                 user_key, project_id, attachment_id, ref, done["verdict"], by=by, check=check_of(done),
+                checked_code=checked_code,
                 change=({"changeId": done["changeId"], "attachmentId": done.get("changeAttachmentId") or attachment_id}
                         if done.get("changeId") else None),
             )
@@ -409,7 +414,8 @@ def _land_validated(user_key, project_id, attachment_id, session_id, home_attach
     *asker*: the person the job took when it started, whom the change names
     and whose own focus in the node never holds it back; *room_asker*, the
     same as the room names them, whom the node's agent at work for the write
-    says asked it."""
+    says asked it. Returns the code the change wrote into the node, as the
+    canvas is told it (:func:`written_code`), or None when nothing landed."""
     change_attachment = home_attachment_id or attachment_id
     change_session = home_session_id or session_id
     ctx = {"attachment_id": change_attachment, "session_id": change_session,
@@ -424,12 +430,14 @@ def _land_validated(user_key, project_id, attachment_id, session_id, home_attach
         user_key, project_id, ctx,
         {"tool": "node.content.write", "params": {"nodeId": node_id, "content": candidate}},
     )
+    wrote = None
     for landed in agents_changes.take_landed(ctx):
+        wrote = written_code(landed, node_id) if wrote is None else wrote
         yield "change", landed
     if part is None:
         done["verdict"] = "fail"
         done["evidence"] = {**done["evidence"], "mintError": (text or "")[:300]}
-        return
+        return None
     part["validation"] = {
         "verdict": done["verdict"],
         "rounds": rounds_used,
@@ -484,6 +492,19 @@ def _land_validated(user_key, project_id, attachment_id, session_id, home_attach
                 )],
             )],
         )
+    return wrote
+
+
+def written_code(landed: dict, node_id: object) -> str | None:
+    """The code a landed change wrote into the node *node_id*, as its canvas
+    mutation tells the canvas (``node-content-applied``), or None: the code a
+    check of it ran on, whatever the node holds by the time the check is
+    kept."""
+    canvas = landed.get("canvas") if isinstance(landed, dict) else None
+    if isinstance(canvas, dict) and canvas.get("kind") == "node-content-applied" and canvas.get("nodeId") == node_id:
+        code = canvas.get("content")
+        return code if isinstance(code, str) else None
+    return None
 
 
 def _say_it_failed(user_key, project_id, attachment_id, session_id, home_attachment_id, home_session_id,
@@ -604,7 +625,7 @@ def end_pause_on(session: dict, ref: str | None) -> None:
 
 def _settle_node_state(user_key, project_id, attachment_id, ref, verdict: str, *,
                        by: str = agents_node_work.BY_ROW, check: str | None = None,
-                       change: dict | None = None) -> dict:
+                       checked_code: str | None = None, change: dict | None = None) -> dict:
     """The per-node ledger: validated / failed / waiting for its source;
     infrastructure untouched. Written on the plan's record as the dataflow
     holds it now, under its spec lock, so a pick that landed meanwhile keeps
@@ -612,22 +633,28 @@ def _settle_node_state(user_key, project_id, attachment_id, ref, verdict: str, *
     (``sourceWaitBy``: *by*, the build's mode or ``node`` for a row's Solve),
     which says how the plan goes on after the pick. A node validated keeps
     how its code was checked (``nodeChecks``: *check*, :func:`check_of`),
-    with the code it was checked on, which its row's tick says, and where its
-    code's change lives (``nodeChanges``: *change*, a row's Solve's as a
-    build's), and a build's pause on its failure ends; one that did not lose
-    its check. Returns the builder session."""
+    with the code it was checked on (*checked_code*, never code typed into
+    the node since), which its row's tick says while the node holds it, and
+    where its code's change lives (``nodeChanges``: *change*, a row's Solve's
+    as a build's), and a build's pause on its failure ends; one that did not
+    lose its check. Either way, this check is the node's newest word: an
+    earlier batch's run of it (``nodeRuns``) goes. Returns the builder
+    session."""
     with projects_storage.spec_write_lock(user_key, project_id):
         fresh = agents_spec_reads._live_spec_or_404(user_key, project_id)
         fresh_record = agents_spec_reads._record_or_404(fresh, attachment_id)
         fresh_session = fresh_record.get("builderSession") or {}
         if ref and isinstance(fresh_session.get("nodeStates"), dict):
+            node_id = (fresh_session.get("nodeIds") or {}).get(ref)
+            if verdict != "infrastructure" and isinstance(fresh_session.get("nodeRuns"), dict):
+                fresh_session["nodeRuns"].pop(node_id, None)
             if verdict in ("pass", "not-executable"):
                 # dev/118: a browser-rendered kind proceeds like a pass in the
                 # plan's ledger (Simulation Mode auto-approves it); the
                 # change's validation block carries the honest label.
                 fresh_session["nodeStates"][ref] = "validated"
                 keep_check(fresh_session, ref, check,
-                           node_code(fresh, (fresh_session.get("nodeIds") or {}).get(ref)))
+                           checked_code if checked_code is not None else node_code(fresh, node_id))
                 if change:
                     fresh_session.setdefault("nodeChanges", {})[ref] = dict(change)
                 end_pause_on(fresh_session, ref)

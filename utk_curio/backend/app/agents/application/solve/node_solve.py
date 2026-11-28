@@ -259,6 +259,7 @@ def _solved_node(
             change=({"changeId": done["changeId"], "attachmentId": done.get("changeAttachmentId") or attachment_id}
                     if done.get("changeId") else None),
             check=agents_validate.check_of(done),
+            checked_code=_checked_code(node, outcome, done),
             actor=agents_spec_reads._agent_actor(user_key, spec, attachment_id, "solve", acting_user),
         )
     card = {
@@ -287,6 +288,20 @@ def _solved_node(
         _append_solve_turn(user_key, project_id, attachment_id, session_id, coord, config, execution_id,
                            started, text, card_kind, card, parts, outcome, verdict)
     return done
+
+
+def _checked_code(node: dict, outcome: dict, done: dict) -> str:
+    """The code this Solve's check ran on, which the plan's ledger keeps the
+    digest of: the code its change wrote into the node, as the canvas was
+    told it, the code it wrote into an empty node, else the code the node
+    held when the Solve began, which its first round ran."""
+    for landed in done.get("landed") or []:
+        wrote = agents_validate.written_code(landed, node.get("id"))
+        if wrote is not None:
+            return wrote
+    if done.get("written"):
+        return str(outcome.get("candidate") or "")
+    return str(node.get("content") or "")
 
 
 def _built(done: dict) -> bool:

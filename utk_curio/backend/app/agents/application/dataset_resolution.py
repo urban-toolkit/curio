@@ -906,6 +906,10 @@ def initiate(
         loop_ctx, text, catalog_rows, name=finder_name,
     )
     if part is None:
+        # No card shows its candidates: its chat says what it found and why
+        # none is offered, below its reply.
+        delegates.say_no_card(user_key, project_id, _home or attachment_id, loop_ctx.get(delegates.NO_CARD),
+                              label=node_label(user_key, project_id, node))
         return {"status": "no-candidates", "attachmentId": attachment_id,
                 "detail": model_text[:300]}
     total = _offer_the_card(user_key, project_id, node, part, attachment_id, parent_attachment_id,

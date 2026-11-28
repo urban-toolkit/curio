@@ -67,6 +67,50 @@ def _extract_candidates_reply(child_text: str) -> dict | None:
     return None
 
 
+#: Where :func:`_mint_candidates_from_delegate` leaves, on its loop context,
+#: why it made no card: how many rows the reply named, how many named a
+#: dataset the Data Catalog does not hold (``dropped``), how many were rated
+#: under the fit floor (``under``), and whether no row could be read
+#: (``unread``). :func:`say_no_card` says it in the Finder's chat.
+NO_CARD = "_no_card"
+
+
+def no_card_words(why: dict, label: str | None) -> str:
+    """What a Dataset Finder's chat says when the runtime made no card of its
+    reply (*why*, :data:`NO_CARD`), for the node named *label* when there is
+    one: what it found, and why none is offered."""
+    named = int(why.get("named") or 0)
+    dropped, under = int(why.get("dropped") or 0), int(why.get("under") or 0)
+    for_node = f" for {label}" if label else ""
+    if why.get("unread") or not named:
+        return f"I offered no candidates{for_node}: Curio could not read a list of candidates in my reply."
+    reasons = []
+    if dropped:
+        reasons.append(f"{dropped} {'is' if dropped == 1 else 'are'} not in the Data Catalog")
+    if under:
+        reasons.append(f"{under} {'was' if under == 1 else 'were'} rated under a fit of {content.CANDIDATE_MIN_FIT}")
+    found = f"I found {named} candidate{_plural_s(named)}{for_node}, and none can be offered"
+    return f"{found}: {' and '.join(reasons)}." if reasons else f"{found}."
+
+
+def say_no_card(user_key: str, project_id: str, attachment_id: str | None, why: dict | None,
+                *, label: str | None = None) -> None:
+    """Say in the chat of the Dataset Finder *attachment_id* what it found
+    and why none of it is offered, when the runtime made no card of its
+    reply (*why*, :data:`NO_CARD`): its reply, which stays drawn, holds the
+    rows, and no card shows them."""
+    if not why or not attachment_id:
+        return
+    try:
+        spec = dataflow_docs.read(user_key, project_id) or {}
+        session_id = (attachments.get_attachment(spec, attachment_id) or {}).get("sessionId")
+        if isinstance(session_id, str):
+            sessions.append_turns(user_key, project_id, session_id, attachment_id,
+                                  [sessions.make_turn("agent", no_card_words(why, label))])
+    except Exception:  # noqa: BLE001 - the reply itself stays in the chat either way
+        log.warning("Could not say why %s's candidates made no card", attachment_id, exc_info=True)
+
+
 def _mint_candidates_from_delegate(
     loop_ctx: dict, child_text: str, catalog_rows: list, *, name: str | None = None
 ) -> tuple[dict | None, str, str]:
@@ -78,23 +122,29 @@ def _mint_candidates_from_delegate(
     first). *name* is the delegate's, as its manifest gives it. Returns
     ``(part | None, text_for_model, outcome)``."""
     who = name or agent_text.message("dataset.candidates-finder-fallback")
+    loop_ctx.pop(NO_CARD, None)
     block = _extract_candidates_reply(child_text)
     if block is None:
+        loop_ctx[NO_CARD] = {"named": 0, "unread": True}
         return None, agent_text.message("dataset.candidates-unrecognized", who=who), "no-candidates"
     lanes = block.get("lanes") or {}
     catalog_raw = lanes.get("catalog") if isinstance(lanes.get("catalog"), list) else []
+    external_raw = lanes.get("external") if isinstance(lanes.get("external"), list) else []
     kept, dropped = agents_grounding._grounded_catalog_rows(catalog_raw, catalog_rows)
     parsed = content._parse_dataset_candidates({"lanes": {
-        "external": lanes.get("external") if isinstance(lanes.get("external"), list) else [],
+        "external": external_raw,
         "catalog": kept,
     }})
+    named = len(catalog_raw) + len(external_raw)
     if parsed is None:
+        loop_ctx[NO_CARD] = {"named": named, "dropped": dropped, "unread": not dropped or bool(external_raw or kept)}
         note = (" " + agent_text.message("dataset.candidates-none-usable-dropped", dropped=dropped, s=_plural_s(dropped))
                 if dropped else "")
         return None, agent_text.message("dataset.candidates-none-usable", who=who, note=note), "no-candidates"
     # The rows the Finder itself rated as not the data go before any probe.
     under = content.drop_under_the_fit_floor(parsed)
     if not any(parsed["lanes"].values()):
+        loop_ctx[NO_CARD] = {"named": named, "dropped": dropped, "under": under}
         notes = [agent_text.message("dataset.candidates-none-usable-dropped", dropped=dropped, s=_plural_s(dropped))
                  ] if dropped else []
         notes.append(agent_text.message(

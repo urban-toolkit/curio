@@ -804,8 +804,9 @@ class SolveBatch:
         """dev/118 (DEC-075): the wave boundary IS the persist — and the
         heartbeat. Under the spec lock: the wave's solved contents land (the
         same guards as the final write), its nodeRuns say what happened, and
-        ``solvingSince`` is refreshed so the stale marker means "no wave
-        completed for 15 minutes". A process that dies between waves leaves
+        the heartbeat (``budgets.SOLVE_HEARTBEAT``) is refreshed so the stale
+        marker means "no wave completed for 15 minutes"; ``solvingSince``
+        keeps the batch's start. A process that dies between waves leaves
         every persisted wave in place (DEC-021: nothing replayed; Retry
         continues). The re-read spec is what the next wave runs against. The
         nodes it writes are held by the batch's agent from before the spec
@@ -821,9 +822,11 @@ class SolveBatch:
                 if outcome and nid in node_runs and outcome.get("status") in ("solved", "failed", "skipped"):
                     node_runs[nid] = outcome["status"]
             session["nodeRuns"] = node_runs
-            self._keep_checks(spec_doc, session, [nid for nid in wave_ids if nid in node_runs])
+            self._keep_checks(session, [nid for nid in wave_ids if nid in node_runs])
             if session.get("phase") == "solving":
-                session["solvingSince"] = time.time()
+                # The heartbeat: when a wave last landed. ``solvingSince``
+                # keeps when the batch began, which the plan line counts from.
+                session[agents_budgets.SOLVE_HEARTBEAT] = time.time()
             record["builderSession"] = session
             dataflow_docs.write(
                 self.user_key, self.project_id, spec_doc, self._actor(),
@@ -831,21 +834,26 @@ class SolveBatch:
             )
         self.current["spec"] = spec_doc
 
-    def _keep_checks(self, spec_doc: dict, session: dict, node_ids: list[str]) -> None:
+    def _keep_checks(self, session: dict, node_ids: list[str]) -> None:
         """The plan's ledger keeps how each node of *node_ids* this Solve
-        solved was checked (:func:`check_of_result`), on the code it holds in
-        *spec_doc* now, which its row's tick says; code written that nothing
-        ran keeps no check. A build's pause on the failure of a node it solved
-        ends. A node of an earlier plan, with no ref in the ledger, has no row
-        to say it."""
+        solved was checked (:func:`check_of_result`), on the code its check
+        ran, which its row's tick says while the node holds it: the code this
+        Solve wrote into it, else, for a node it had nothing to write into,
+        the code the node held as this pass read it. Code written that nothing
+        ran keeps no check. Code a person typed into a node after its wave is
+        never what a check was made on. A build's pause on the failure of a
+        node it solved ends. A node of an earlier plan, with no ref in the
+        ledger, has no row to say it."""
         refs = {node_id: ref for ref, node_id in (session.get("nodeIds") or {}).items()}
+        wrote = {item["nodeId"]: item["content"] for item in self.applied_contents}
         for node_id in node_ids:
             outcome = self.results.get(node_id) or {}
             ref = refs.get(node_id)
             if ref is None or outcome.get("status") != "solved":
                 continue
-            agents_validate.keep_check(session, ref, check_of_result(outcome),
-                                       agents_validate.node_code(spec_doc, node_id))
+            read = self.nodes_by_id.get(node_id)
+            checked = wrote.get(node_id, None if read is None else str(read.get("content") or ""))
+            agents_validate.keep_check(session, ref, check_of_result(outcome), checked)
             agents_validate.end_pause_on(session, ref)
 
     def _keep_reasons(self, session: dict, node_ids: list[str]) -> None:
@@ -981,9 +989,10 @@ class SolveBatch:
                     node_runs[node_id] = outcome["status"] if outcome["status"] != "skipped" else "skipped"
             session["nodeRuns"] = node_runs
             settled = [node_id for node_id in self.results if node_id in node_runs]
-            self._keep_checks(spec, session, settled)
+            self._keep_checks(session, settled)
             self._keep_reasons(session, settled)
             session.pop("solvingSince", None)
+            session.pop(agents_budgets.SOLVE_HEARTBEAT, None)
             session.pop("solveExecutionId", None)
             session.pop("cancelRequested", None)
             session["phase"] = (
