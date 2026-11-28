@@ -623,6 +623,20 @@ def end_pause_on(session: dict, ref: str | None) -> None:
         session.pop("pauseReason", None)
 
 
+def run_of_verdict(verdict: str) -> str | None:
+    """The run a plan's ledger keeps for a node (``nodeRuns``) once a check
+    of it ended with *verdict*: solved when it passed, failed when it failed,
+    pending while it waits for its source; None for a verdict that says
+    nothing of the node, such as the sandbox's outage."""
+    if verdict in ("pass", "not-executable"):
+        return "solved"
+    if verdict == "fail":
+        return "failed"
+    if verdict == AWAITING_SOURCE:
+        return "pending"
+    return None
+
+
 def _settle_node_state(user_key, project_id, attachment_id, ref, verdict: str, *,
                        by: str = agents_node_work.BY_ROW, check: str | None = None,
                        checked_code: str | None = None, change: dict | None = None) -> dict:
@@ -637,17 +651,18 @@ def _settle_node_state(user_key, project_id, attachment_id, ref, verdict: str, *
     the node since), which its row's tick says while the node holds it, and
     where its code's change lives (``nodeChanges``: *change*, a row's Solve's
     as a build's), and a build's pause on its failure ends; one that did not
-    lose its check. Either way, this check is the node's newest word: an
-    earlier batch's run of it (``nodeRuns``) goes. Returns the builder
-    session."""
+    lose its check. Either way, this check is the node's newest word: the
+    node's run (``nodeRuns``) says what it found (:func:`run_of_verdict`),
+    never an earlier batch's. Returns the builder session."""
     with projects_storage.spec_write_lock(user_key, project_id):
         fresh = agents_spec_reads._live_spec_or_404(user_key, project_id)
         fresh_record = agents_spec_reads._record_or_404(fresh, attachment_id)
         fresh_session = fresh_record.get("builderSession") or {}
         if ref and isinstance(fresh_session.get("nodeStates"), dict):
             node_id = (fresh_session.get("nodeIds") or {}).get(ref)
-            if verdict != "infrastructure" and isinstance(fresh_session.get("nodeRuns"), dict):
-                fresh_session["nodeRuns"].pop(node_id, None)
+            runs = fresh_session.get("nodeRuns")
+            if isinstance(runs, dict) and node_id in runs and run_of_verdict(verdict) is not None:
+                runs[node_id] = run_of_verdict(verdict)
             if verdict in ("pass", "not-executable"):
                 # dev/118: a browser-rendered kind proceeds like a pass in the
                 # plan's ledger (Simulation Mode auto-approves it); the

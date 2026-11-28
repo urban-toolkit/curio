@@ -2363,9 +2363,13 @@ describe("AgentChatPanel per-reply run status (memo dev/80)", () => {
     expect(within(card).getByText(`Review: ${review.summary}`)).toBeInTheDocument();
     expect(within(card).getByRole("button", { name: "Apply" })).toBeInTheDocument();
     expect(screen.queryByText("Awaiting your review")).toBeNull();
-    // Nor with Show run details, whose lines under each reply are its run's.
+    // Nor with Show run details, whose line under each reply is its run's.
     showRunDetails();
-    expect(screen.getAllByRole("status")).toHaveLength(2);
+    const lines = document.querySelectorAll('[data-curio-run-details="true"]');
+    expect(Array.from(lines, (line) => line.textContent)).toEqual([
+      "5s · 20 tokens (10 in, 10 out)",
+      "5s · 20 tokens (10 in, 10 out)",
+    ]);
     expect(screen.queryByText("Awaiting your review")).toBeNull();
   });
 

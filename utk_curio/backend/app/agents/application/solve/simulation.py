@@ -342,9 +342,10 @@ def built_outside_the_plan(user_key: str, project_id: str, node_id: str, *, chan
     plan that holds it, built already or not (its code may have landed as
     the agent's change, which built its row), keeps the check this Solve
     made, *check* (``validate.check_of``), on the code it ran,
-    *checked_code*, never code typed into the node since; and an earlier
-    batch's run of the node (``nodeRuns``) goes, this check being newer.
-    Written under the spec lock, on the dataflow as it is now, by *actor*.
+    *checked_code*, never code typed into the node since; and the node's run
+    (``nodeRuns``) says it solved, over an earlier batch's word, this check
+    being newer. Written under the spec lock, on the dataflow as it is now,
+    by *actor*.
     Returns ``{attachmentId, ref}`` for each plan row that moved."""
     moved: list[dict] = []
     with projects_storage.spec_write_lock(user_key, project_id):
@@ -372,8 +373,9 @@ def built_outside_the_plan(user_key: str, project_id: str, node_id: str, *, chan
                     checked_code if checked_code is not None else agents_validate.node_code(spec, node_id),
                 )
                 agents_validate.end_pause_on(session, ref)
-            if isinstance(session.get("nodeRuns"), dict):
-                session["nodeRuns"].pop(node_id, None)
+            runs = session.get("nodeRuns")
+            if isinstance(runs, dict) and node_id in runs:
+                runs[node_id] = agents_validate.run_of_verdict("pass")
             _pause_follows(user_key, spec, record, session)
             record["builderSession"] = session
             changed = True
