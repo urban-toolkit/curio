@@ -12,7 +12,9 @@ Data.gov, …) is one registry entry, never a new gate.
 
 Outcomes are honest data:
 - ``verified``: the endpoint answered 2xx; evidence carries what was seen, and
-  ``webPage`` says the answer was a web page, which answered but is no data;
+  ``webPage`` says the answer was a web page, which answered but is no data,
+  or that the link is a page of a portal whose metadata confirmed its dataset
+  though the page itself answered no probe (``linkUnchecked``);
 - ``http-error``: it answered with an error status, which ``httpStatus`` names;
 - ``unreachable``: no answer came, the transport failed;
 - ``refused``: the egress policy refused the URL (SSRF shapes, schemes);
@@ -170,7 +172,8 @@ def _refine_with(provider_module):
     (:data:`_PAGE_PROBE_CALLS`). A page that answers no 2xx (it refuses
     robots, times out, or the allowance is spent) leaves the verdict the
     metadata gave, with ``linkUnchecked`` saying why, a link no code fetches
-    (:func:`classify_access`).
+    (:func:`classify_access`), and reads Web page all the same (``webPage``):
+    its link is a page by its URL.
     """
 
     def _refine(url: str, *, request_fn=None, resolver=None, budget=None, page_budget=None,
@@ -210,7 +213,10 @@ def _refine_with(provider_module):
             if page["status"] == "verified":
                 outcome = {**page, "provider": provider_module.PROVIDER_TYPE, "datasetId": resource_id}
             else:
+                # A page by its URL all the same: it reads Web page, never
+                # Verified, which says the link answered with data.
                 outcome["linkUnchecked"] = str(page.get("detail") or page["status"])[:_DETAIL_MAX]
+                outcome["webPage"] = True
         if outcome["status"] == "verified":
             outcome.update(evidence)
         return outcome

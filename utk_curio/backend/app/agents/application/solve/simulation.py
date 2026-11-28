@@ -125,16 +125,23 @@ def _waits_said(wait: str, labels: list[str]) -> str:
 #: What a pause's entry says of a loader whose source came while nothing ran,
 #: as the owner's Apply of an editor's request or an applied install adds it
 #: (:func:`follow_the_sources`' *keeps_the_pause*): the pause stands for it,
-#: and its Resume builds it.
+#: and its Resume, or its row's Solve, builds it (:func:`_added_said`).
 ADDED = "added"
 
 
-def _added_said(labels: list[str]) -> str:
+def _added_said(labels: list[str], *, picks_wait: bool) -> str:
     """How a pause says that the loaders *labels* have their source now, which
-    came while no run went on, and that its Resume builds them."""
-    if len(labels) == 1:
-        return f"the source of {labels[0]} was added: press Resume to build it"
-    return f"the sources of {_names(labels)} were added: press Resume to build them"
+    came while no run went on, and what builds them: its Resume, or, while
+    another of its loaders waits for a pick (*picks_wait*), each one's row's
+    Solve. The line of the leaner chat holds no Resume while a pick waits, so
+    then the pause names what both lines hold."""
+    one = len(labels) == 1
+    came = f"the source of {labels[0]} was added" if one else f"the sources of {_names(labels)} were added"
+    if not picks_wait:
+        return f"{came}: press Resume to build {'it' if one else 'them'}"
+    if one:
+        return f"{came}: its row's Solve builds it now"
+    return f"{came}: their rows' Solves build them now"
 
 
 def awaiting_source_reason(user_key: str, spec: dict, session: dict, plan: dict, refs, added=()) -> dict:
@@ -145,7 +152,10 @@ def awaiting_source_reason(user_key: str, spec: dict, session: dict, plan: dict,
     its node and its Finder's attachment, and the message names them by what
     they wait for; the strip ends it with how to go on. A node of *added* has
     its source now, which came while no run went on: its entry says so
-    (:data:`ADDED`), and the message first says that Resume builds it."""
+    (:data:`ADDED`), and the message first says what builds it
+    (:func:`_added_said`). While another node waits for a pick, which goes on
+    with the plan by itself as a direct pick does, it says the plan goes on
+    with them all once that pick is made."""
     node_ids = session.get("nodeIds") or {}
     states = session.get("nodeStates") or {}
     nodes = []
@@ -162,8 +172,15 @@ def awaiting_source_reason(user_key: str, spec: dict, session: dict, plan: dict,
             wait = state if state in agents_validate.SOURCE_WAITS else agents_validate.AWAITING_SOURCE
         nodes.append(entry)
         waiting.setdefault(wait, []).append(agents_plans._plan_endpoint_label(ref, plan, {}))
-    said = [_added_said(waiting[ADDED])] if ADDED in waiting else []
-    said += [_waits_said(wait, waiting[wait]) for wait in agents_validate.SOURCE_WAITS if wait in waiting]
+    picks = waiting.get(agents_validate.AWAITING_SOURCE, [])
+    said = [_added_said(waiting[ADDED], picks_wait=bool(picks))] if ADDED in waiting else []
+    for wait in agents_validate.SOURCE_WAITS:
+        if wait not in waiting:
+            continue
+        part = _waits_said(wait, waiting[wait])
+        if wait == agents_validate.AWAITING_SOURCE and ADDED in waiting:
+            part += f", and the plan goes on with {'both' if len(picks) + len(waiting[ADDED]) == 2 else 'them all'}"
+        said.append(part)
     return {"kind": agents_validate.AWAITING_SOURCE, "nodes": nodes, "message": "; ".join(said)}
 
 

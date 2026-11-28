@@ -1118,7 +1118,7 @@ edges[{i}].{field} {view}: no map or plot of {endpoint} has an id; name the view
 
 ## grounding.not-tied-to-the-loader
 
-{read_at}: loads {dataset} ({title}), a dataset of the Data Catalog that this dataflow does not hold and nobody picked for this loader, whose Dataset Finder found nothing to pick; load a dataset of the dataflow or one its goal names, or say in one line which source this loader needs
+{read_at}: loads {dataset} ({title}), a dataset of the Data Catalog that this dataflow does not hold, that neither this loader's goal nor the dataflow's task names, and that nobody picked for this loader, whose Dataset Finder found nothing to pick; load a dataset of the dataflow, one the goal or the task names, or one picked for this loader, or say in one line which source this loader needs
 
 ## grounding.path-from-prefix
 

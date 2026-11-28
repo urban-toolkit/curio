@@ -137,25 +137,27 @@ def _portal_title(row: dict, roster: "_LazyRoster | None" = None) -> str | None:
     return str(named or "").strip() or None
 
 
-def _add_to_the_dataflow(user, project_id: str, rows: list[dict]) -> tuple[dict, Exception] | None:
+def _add_to_the_dataflow(user, project_id: str, rows: list[dict]) -> list[tuple[dict, Exception]]:
     """Add the dataset of each of *rows*, a pick's Data Catalog rows, to the
     dataflow, as Add to project adds it (the Data Catalog's install), as
     *user*, marking each row ``installed``: the one way a picked dataset
     joins the dataflow, a Data Catalog row's (``dataset_selection._add_catalog_picks``)
-    and a pick's download's, whenever it lands. Returns the first row the
-    Data Catalog refused, with why, and adds none after it; None once every
-    one is added."""
+    and a pick's download's, whenever it lands. Each is added on its own, so
+    a dataset the Data Catalog refuses keeps none of the others out. Returns
+    each row it refused, with why; empty once every one is added."""
     from utk_curio.backend.app.datasets.application.catalog_service import DatasetCatalogService
 
+    refused: list[tuple[dict, Exception]] = []
     for row in rows:
         try:
             DatasetCatalogService(user).install_dataset(project_id, str(row["datasetId"]))
         except Exception as exc:  # noqa: BLE001 - the pick waits for its install, and says why
             log.warning("Could not add the picked dataset %s to dataflow %s", row.get("datasetId"), project_id,
                         exc_info=True)
-            return row, exc
+            refused.append((row, exc))
+            continue
         row["installed"] = True
-    return None
+    return refused
 
 
 def _acquisition_outcome(acquisitions: list[dict], *,
@@ -210,8 +212,8 @@ def _settle_discovery_acquisitions(user_key: str, project_id: str, *, keeps_the_
         return
     held = _held_discovery_resources(project_id) if downloading else {}
     landed = _landed_downloads(spec, held)
-    refused = _add_to_the_dataflow(agents_spec_reads._acting_user(), project_id, landed) if landed else None
-    told: tuple[str, list] | None = None
+    refused = _add_to_the_dataflow(agents_spec_reads._acting_user(), project_id, landed) if landed else []
+    told: list[tuple[str, list]] = []
     with projects_storage.spec_write_lock(user_key, project_id):
         fresh = dataflow_docs.live(user_key, project_id)
         if fresh is None:
@@ -220,15 +222,14 @@ def _settle_discovery_acquisitions(user_key: str, project_id: str, *, keeps_the_
         # as it is now: a settle that ran meanwhile landed its own, and said so.
         landed_here = agents_dataset_resolution.settle_acquisitions(fresh, held) if held else []
         _say_which_joined(fresh, {row["datasetId"] for row in landed if row.get("installed")})
-        if refused is not None:
-            told = _say_it_could_not_join(fresh, *refused, landed_here=landed_here)
+        told = _say_it_could_not_join(fresh, refused, landed_here=landed_here)
         changed = landed_here + agents_dataset_resolution.settle_installs(fresh)
         if changed:
             agents_simulation.follow_the_sources(user_key, fresh, keeps_the_pause=keeps_the_pause)
-        if changed or told is not None:
+        if changed or told:
             dataflow_docs.write(user_key, project_id, fresh, dataflow_docs.by_curio(user_key, "dataset"))
-    if told is not None:
-        _tell_the_chats(user_key, project_id, *told)
+    for said, chats in told:
+        _tell_the_chats(user_key, project_id, said, chats)
 
 
 def _landed_downloads(spec: dict | None, held: dict) -> list[dict]:
@@ -259,40 +260,49 @@ def _say_which_joined(spec: dict, joined: set) -> None:
                 pick["installed"] = True
 
 
-def _say_it_could_not_join(spec: dict, row: dict, exc: Exception, *,
-                           landed_here: list) -> tuple[str, list[tuple[str, str]]] | None:
-    """Each pick whose download landed as *row*'s dataset, which the Data
-    Catalog would not add to the dataflow (*exc*), says so where what comes
-    of it shows (``next``), in Curio's words first, so the name keeps its
-    case. The dataset is the account's, so its loader still reads it.
+def _say_it_could_not_join(spec: dict, refused: list[tuple[dict, Exception]], *,
+                           landed_here: list) -> list[tuple[str, list[tuple[str, str]]]]:
+    """Each pick whose download landed as the dataset of a row the Data
+    Catalog would not add to the dataflow (*refused*, each row with why)
+    says so where what comes of it shows (``next``), in Curio's words first,
+    so the name keeps its case; a pick two of whose downloads were refused
+    says both. The dataset is the account's, so its loader still reads it.
     Only the Dataset Finders whose download this settle landed say it
     (*landed_here*, ``dataset_resolution.settle_acquisitions``' answer under
     the spec lock), and none once the dataflow holds the dataset: a settle
     that ran meanwhile landed it and said what came of it, and another pick
-    of the dataset says its own. Returns the sentence and the chats that say
-    it in a turn, as they said the pick (:func:`_tell_the_chats`): each such
-    pick's Finder's, and every chat that asked for its card, by attachment
-    and session; None when no pick says it."""
-    if str(row["datasetId"]) in agents_dataset_resolution.held_datasets(spec):
-        return None
-    name = row.get("name") or row["datasetId"]
-    said = f"The downloaded dataset {name} could not be added to the dataflow: {str(exc)[:200].rstrip('.')}."
-    told = False
-    chats: list[tuple[str, str]] = []
-    for record in attachments.list_attachments(spec):
-        state = record.get(agents_dataset_resolution.RECORD_KEY)
-        picks = state.get("picks") if isinstance(state, dict) else None
-        if record.get("attachmentId") not in landed_here:
+    of the dataset says its own. Returns, for each refusal a pick says, the
+    sentence and the chats that say it in a turn, as they said the pick
+    (:func:`_tell_the_chats`): each such pick's Finder's, and every chat that
+    asked for its card, by attachment and session."""
+    told: list[tuple[str, list[tuple[str, str]]]] = []
+    said_on: set[str] = set()
+    for row, exc in refused:
+        if str(row["datasetId"]) in agents_dataset_resolution.held_datasets(spec):
             continue
-        if any(isinstance(pick, dict) and str(pick.get("datasetId") or "") == row["datasetId"] for pick in picks or []):
-            state["next"] = said
+        name = row.get("name") or row["datasetId"]
+        said = f"The downloaded dataset {name} could not be added to the dataflow: {str(exc)[:200].rstrip('.')}."
+        finders: list[str] = []
+        chats: list[tuple[str, str]] = []
+        for record in attachments.list_attachments(spec):
+            state = record.get(agents_dataset_resolution.RECORD_KEY)
+            picks = state.get("picks") if isinstance(state, dict) else None
+            finder = str(record.get("attachmentId") or "")
+            if finder not in landed_here or not any(
+                isinstance(pick, dict) and str(pick.get("datasetId") or "") == row["datasetId"] for pick in picks or []
+            ):
+                continue
+            state["next"] = f"{state.get('next') or ''} {said}".strip() if finder in said_on else said
+            said_on.add(finder)
+            finders.append(finder)
             record["revision"] = int(record.get("revision", 1)) + 1
-            told = True
-            for chat in [str(record.get("attachmentId") or ""), *agents_dataset_resolution.askers_of(state)]:
+            for chat in [finder, *agents_dataset_resolution.askers_of(state)]:
                 session = (attachments.get_attachment(spec, chat) or {}).get("sessionId")
                 if chat and isinstance(session, str) and (chat, session) not in chats:
                     chats.append((chat, session))
-    return (said, chats) if told else None
+        if finders:
+            told.append((said, chats))
+    return told
 
 
 def _tell_the_chats(user_key: str, project_id: str, said: str, chats: list[tuple[str, str]]) -> None:

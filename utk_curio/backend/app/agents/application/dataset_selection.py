@@ -287,13 +287,14 @@ def _add_catalog_picks(user_key: str, project_id: str, spec: dict, rows: list[di
         return _ask_the_owner(user, project_id, needed, node_id=node_id, owner=owner_reviews,
                               node_name=_node_name(user_key, project_id, spec, node_id))
     refused = agents_acquire._add_to_the_dataflow(user, project_id, needed)
-    if refused is None:
+    if not refused:
         return None
-    row, exc = refused
-    name = row.get("name") or row.get("datasetId")
-    # The sentence opens with Curio's words: a name keeps its own case.
-    return {"status": ADD_FAILED,
-            "reason": f"the picked dataset {name} could not be added to the dataflow: {str(exc)[:200]}"}
+    # Each refusal is said, in Curio's words first: a name keeps its own case.
+    return {"status": ADD_FAILED, "reason": "; ".join(
+        f"the picked dataset {row.get('name') or row.get('datasetId')} could not be added to the dataflow: "
+        f"{str(exc)[:200].rstrip('.')}"
+        for row, exc in refused
+    )}
 
 
 def _node_name(user_key: str, project_id: str, spec: dict | None, node_id: str) -> str:
@@ -419,12 +420,17 @@ def _once_it_lands(user_key: str, waiting_plan: dict | None) -> str:
     downloads or waits for its install (*waiting_plan*, the plan that still
     waits for the node, from ``simulation.plan_waiting_on``): Solve the node
     when no plan waits for it; else nothing settles the source's arrival by
-    itself, so the plan's Resume does when its build paused on the node or
-    runs on the plan, and the node's row's Solve otherwise."""
+    itself, so the plan's Resume does when its build paused on the node, and
+    the node's row's Solve otherwise. A build that runs on the plan now may
+    pause on the node, or be stopped, which keeps no pause: Resume then, or
+    Build & validate plan on a line that holds no Resume."""
     if not waiting_plan:
         return "Solve the node once it lands"
     name = _plan_agent_name(user_key, waiting_plan["coord"])
-    action = "Resume" if waiting_plan.get("pausedOn") or waiting_plan.get("running") else "its row's Solve"
+    if waiting_plan.get("running"):
+        return (f"once it lands, press Resume in the {name}'s chat, or Build & validate plan when the plan's line "
+                "holds no Resume, to build the loader")
+    action = "Resume" if waiting_plan.get("pausedOn") else "its row's Solve"
     return f"once it lands, press {action} in the {name}'s chat to build the loader"
 
 
