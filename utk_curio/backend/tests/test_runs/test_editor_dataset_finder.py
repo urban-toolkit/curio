@@ -194,6 +194,26 @@ def _finder_asked(flow) -> bool:
     return dataset_resolution.finder_attachment(spec, "lights", user_key=flow.key) is not None
 
 
+def _the_finders_chat_cleared(client, flow) -> None:
+    """alice clears the chat of the node's Dataset Finder, which drops its
+    record that its search found no usable source, so the next Solve asks it
+    again. Until then a Solve asks no one: with nothing in the Data Catalog
+    tied to the node, no round of it could pass, and the node waits for
+    another search (``dataset_resolution.wait_for_another_search``)."""
+    from utk_curio.backend.app.agents.application import dataset_resolution
+    from utk_curio.backend.app.projects import storage as projects_storage
+
+    spec = projects_storage.read_spec(flow.key, flow.pid)
+    record = dataset_resolution.source_record(spec, "lights", user_key=flow.key) or {}
+    assert record.get("status") == dataset_resolution.STATE_FOUND_NOTHING, record
+    finder = dataset_resolution.finder_attachment(spec, "lights", user_key=flow.key)
+    resp = client.delete(f"/api/agents/projects/{flow.pid}/attachments/{finder['attachmentId']}/session",
+                         headers=_auth(flow.tokens["alice"]))
+    assert resp.status_code == 200, resp.get_data(as_text=True)
+    spec = projects_storage.read_spec(flow.key, flow.pid)
+    assert dataset_resolution.source_record(spec, "lights", user_key=flow.key) is None
+
+
 def _solve_told(client, flow, monkeypatch, who: str) -> str:
     """*who*'s Solve of the node ``lights``, to its end: what the runs it made
     were told, every text of each call's messages and options, the Dataset
@@ -238,7 +258,8 @@ def test_an_editors_solve_asks_the_dataset_finder_with_the_skills_of_her_package
     Dataset Finder for its source, and no run it makes is told the skill the
     package ships, since alice did not add the package herself; alice's Solve
     is. Once alice adds a node of the package herself, bob's Solve is told it
-    too."""
+    too. The Finder finds nothing usable each time, so its chat is cleared
+    before each later Solve, which then asks it again."""
 
     def bobs_change(dataflow: dict) -> None:
         dataflow["packages"] = [*dataflow.get("packages", []), LIGHTS_DIR]
@@ -249,9 +270,11 @@ def test_an_editors_solve_asks_the_dataset_finder_with_the_skills_of_her_package
     bobs = _solve_told(client, flow, monkeypatch, "bob")
     assert _finder_asked(flow), "bob's Solve did not ask the Dataset Finder"
     assert WORDS not in bobs
+    _the_finders_chat_cleared(client, flow)
     assert WORDS in _solve_told(client, flow, monkeypatch, "alice")
 
     _edit(app, flow, "alice", lambda dataflow: dataflow.__setitem__(
         "nodes", [*dataflow["nodes"], _node("lights-2")],
     ))
+    _the_finders_chat_cleared(client, flow)
     assert WORDS in _solve_told(client, flow, monkeypatch, "bob")
