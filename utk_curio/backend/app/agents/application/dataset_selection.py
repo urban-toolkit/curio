@@ -382,15 +382,17 @@ def _once_it_is_added(user_key: str, spec: dict, node_id: str, waiting_plan: dic
     editor's pick asked her for. Her Apply starts no run
     (:func:`settle_source_waits`), so this names the control that does, which
     is on screen once she has added it: the plan's Resume, whose pause stands,
-    or Build & validate plan on a line that holds no Resume while another
-    loader still needs a pick (:func:`_resume_or_start`); the plan row's
-    Solve that left the loader waiting, as for a download
+    or Build & validate plan on a line that holds no Resume
+    (:func:`_resume_or_start`); while another node of the plan waits for a
+    pick, which holds Resume off the line, the added loader's row's Solve,
+    which the line names then, as a download's sentence names it; the plan
+    row's Solve that left the loader waiting, as for a download
     (:func:`_once_it_lands`); outside a plan, Solve this node, in the chat of
     the loader's builder (*spec*'s agent on the node that writes its code),
     or, with none on the loader, the builder to attach first."""
-    if waiting_plan and waiting_plan.get("pausedOn") and not waiting_plan.get("running"):
-        # Her Apply keeps the pause, whose Resume a line may not show while
-        # another loader of the plan still needs a pick.
+    if (waiting_plan and waiting_plan.get("pausedOn") and not waiting_plan.get("running")
+            and not waiting_plan.get("picksWait")):
+        # Her Apply keeps the pause, and its Resume is on the line.
         return _resume_or_start(_plan_agent_name(user_key, waiting_plan["coord"]), "once it is added")
     if waiting_plan:
         return _once_it_lands(user_key, waiting_plan).replace("once it lands", "once it is added")
