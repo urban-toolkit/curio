@@ -686,8 +686,8 @@ class TestAPlanWaitsAsItsSourceDoes:
         recorded turn, in the Finder's chat and in the Dataflow Builder's, say
         to press Resume in the Dataflow Builder's chat once it lands, or Build
         & validate plan on a line that holds no Resume, and never ask for a
-        Solve of the node. While another loader's pick waits they name the
-        row's Solve, as step 7.1's line does
+        Solve of the node. While another loader's pick waits, which holds
+        Resume off step 7.1's line, they name the row's Solve
         (``TestTheRecordSaysWhatComesNext``).
         On main they said "Solve the node once it lands", and that Solve built
         the loader outside its plan; on 04d7e8c03f they said the Dataflow
@@ -1000,11 +1000,11 @@ class TestTheRecordSaysWhatComesNext:
     ):
         """Build & validate paused on two loaders, each waiting for a pick,
         and the user picks a row Curio downloads for one of them. While the
-        other waits for its pick, the plan's line holds no Resume and names
-        the row's Solve of a loader whose source came (step 7.1's line): so
-        the pick names that row's Solve, in its answer, on the record and in
-        both chats' Source recorded turns. On 06f885c859 it named Resume, or
-        Build & validate plan for a line that holds no Resume."""
+        other waits for its pick, the plan's line holds no Resume (step 7.1's
+        line): so the pick names the loader's row's Solve, on the plan's card,
+        in its answer, on the record and in both chats' Source recorded turns.
+        On 06f885c859 it named Resume, or Build & validate plan for a line
+        that holds no Resume."""
         from utk_curio.backend.tests.test_agents.test_dataset_discovery_routes import TWO_LOADERS
 
         user, token = user_and_token

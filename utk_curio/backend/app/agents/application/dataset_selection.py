@@ -431,10 +431,10 @@ def _once_it_lands(user_key: str, waiting_plan: dict | None) -> str:
     Build & validate plan on a line that holds no Resume
     (:func:`_resume_or_start`), and the node's row's Solve otherwise. While
     another node of the plan waits for the user's pick (``picksWait``), the
-    plan's line holds no Resume and names the row's Solve of a loader whose
-    source came, so this names that Solve too. A build that runs on the plan
-    now may pause on the node, or be stopped, which keeps no pause: Resume
-    then, or the start a line that holds no Resume goes on with."""
+    plan's line holds no Resume, so this names the row's Solve, on the plan's
+    card, which builds the loader then. A build that runs on the plan now may
+    pause on the node, or be stopped, which keeps no pause: Resume then, or
+    the start a line that holds no Resume goes on with."""
     if not waiting_plan:
         return "Solve the node once it lands"
     name = _plan_agent_name(user_key, waiting_plan["coord"])
