@@ -56,15 +56,17 @@ from utk_curio.backend.tests.test_agents.test_finder_candidates_usable import (
 #: she adds the dataset, by how the loader waits: the plan's Resume, whose pause
 #: her Apply leaves, the plan row's Solve that left it waiting, and outside a
 #: plan Solve this node, in the loader's Node Builder chat.
-RESUME_ONCE_ADDED = "once it is added, press Resume in the Dataflow Builder's chat to build the loader"
+#: For a plan's pause, and a run on the plan at the pick, which may pause on
+#: the loader or be stopped with no pause kept: Resume, or, on a line that
+#: holds no Resume, the start that goes on (*start*: Build & validate plan,
+#: or Step for a Step's run).
+RESUME_OR_START_ONCE_ADDED = (
+    "once it is added, press Resume in the Dataflow Builder's chat, or {start} when the plan's line holds no "
+    "Resume, to build the loader"
+)
+RESUME_OR_BUILD_ONCE_ADDED = RESUME_OR_START_ONCE_ADDED.format(start="Build & validate plan")
 ROW_SOLVE_ONCE_ADDED = "once it is added, press its row's Solve in the Dataflow Builder's chat to build the loader"
 SOLVE_THIS_NODE_ONCE_ADDED = "once it is added, press Solve this node in the loader's Node Builder chat to build the loader"
-#: What it says when a build ran on the plan at the pick, which may pause on
-#: the loader or be stopped, with no pause kept.
-RESUME_OR_BUILD_ONCE_ADDED = (
-    "once it is added, press Resume in the Dataflow Builder's chat, or Build & validate plan when the plan's "
-    "line holds no Resume, to build the loader"
-)
 #: A second dataset of the portal, which a second loader's pick downloads.
 HOURS = "a3vx-4qab"
 #: Two loaders of the library branches, which two picks can download.
@@ -155,9 +157,10 @@ def _rewrite(h, change) -> None:
     dataflow_docs.write(h.ukey, h.pid, spec, dataflow_docs.person(h.ukey, "edit"))
 
 
-def _a_build_runs(h) -> None:
-    """The plan's Build & validate runs now, as a tab of this start began it:
-    in flight, the pause it resumes from dropped, as its start drops it."""
+def _a_build_runs(h, mode: str = "auto") -> None:
+    """The plan's Build & validate runs now, or its Step (*mode*), as a tab of
+    this start began it: in flight, the pause it resumes from dropped, as its
+    start drops it."""
     import time
 
     from utk_curio.backend.app.agents.application import attachments
@@ -166,7 +169,7 @@ def _a_build_runs(h) -> None:
     def _running(spec):
         session = attachments.get_attachment(spec, h.att)["builderSession"]
         session.update({"simulatingSince": time.time(), "simulateBootId": node_work.this_start(),
-                        "simulateMode": "auto"})
+                        "simulateMode": mode})
         session.pop("pauseReason", None)
 
     _rewrite(h, _running)
@@ -352,14 +355,15 @@ class TestTheOwnersApplyLeavesTheControlThePickNamed:
     ):
         """The pick names the plan's Resume in its answer, in the record every
         tab shows and in both chats' Source recorded turns, and it is on the
-        line once she added the dataset. A dataset's name keeps its own case
-        in it (step 6)."""
+        line once she added the dataset; and Build & validate plan for a line
+        that holds no Resume while another loader still needs a pick. A
+        dataset's name keeps its own case in it (step 6)."""
         h, alice_token, _bob, _dataset_id, body = _an_editors_pick_waits(
             client, db, user_and_token, monkeypatch, name=LOWER_NAME,
         )
         said = _what_the_pick_said(h, body, h.finder_attachment_id(), h.att)
         for text in said:
-            assert RESUME_ONCE_ADDED in text, text
+            assert RESUME_OR_BUILD_ONCE_ADDED in text, text
         _the_owner_applies(client, h, alice_token)
         assert "press Resume" in (_resume_said(_listed(h, BOB_TOKEN)[h.att]) or ""), "no Resume after her Apply"
         for text in said:
@@ -439,7 +443,7 @@ class TestTheOwnersApplyLeavesTheControlThePickNamed:
         for loader in h.loaders:
             picked = _select(h, h.finder_attachment_id(loader), [{"lane": "catalog", "key": dataset_id}])
             assert picked.status_code == 200, picked.get_data(as_text=True)
-            assert RESUME_ONCE_ADDED in (picked.get_json().get("delegated") or {}).get("reason", ""), picked.get_json()
+            assert RESUME_OR_BUILD_ONCE_ADDED in (picked.get_json().get("delegated") or {}).get("reason", ""), picked.get_json()
         assert len(_the_owner_applies(client, h, alice_token)) == 1
         said = _resume_said(_listed(h, BOB_TOKEN)[h.att])
         assert said == "the sources of 10-year storm and 50-year storm were added: press Resume to build them", said
@@ -469,15 +473,18 @@ class TestTheOwnersApplyLeavesTheControlThePickNamed:
         assert len(h.dl_calls) == built, h.dl_calls[built:]
         assert f'curio_load_data("{dataset_id}")' in h.node_content(h.load)
 
+    @pytest.mark.parametrize("builds_it", ["row-solve", "resume"])
     def test_a_pause_kept_for_an_added_loader_beside_one_that_needs_a_pick_names_no_resume(
-        self, client, db, user_and_token, tmp_curio, monkeypatch
+        self, client, db, user_and_token, tmp_curio, monkeypatch, builds_it
     ):
         """He picks on the 10-year loader's card alone. After her Apply the
         pause names the 10-year loader as added and the 50-year one as needing
-        a pick. #1654's line holds no Resume while a pick waits, so the words
-        name what is there on either line: the added loader's row's Solve, and
-        the pick, which goes on with the plan by itself, as a direct pick
-        does. On main the pause named the 50-year loader alone."""
+        a pick. A line that holds no Resume while a pick waits shows none, so
+        the words name what every line holds: the added loader's row's Solve,
+        and the pick, which goes on with the plan by itself, as a direct pick
+        does. This line draws Resume while the pause stands: Resume builds the
+        first and pauses on the second again. On main the pause named the
+        50-year loader alone."""
         h, alice_token, dataset_id = _two_storms_wait(client, db, user_and_token, monkeypatch)
         first, second = h.loaders
         picked = _select(h, h.finder_attachment_id(first), [{"lane": "catalog", "key": dataset_id}])
@@ -487,37 +494,71 @@ class TestTheOwnersApplyLeavesTheControlThePickNamed:
         assert said == ("the source of 10-year storm was added: its row's Solve builds it now; "
                         "50-year storm needs a source: pick one on its card in this chat, and the plan goes on "
                         "with both"), said
-        # Its row's Solve builds the added loader, and the pause names the other alone.
-        assert h.validate("load_10")[-1][1].get("verdict") == "pass"
-        said = _resume_said(_listed(h, BOB_TOKEN)[h.att]) or ""
-        assert said == "50-year storm needs a source: pick one on its card in this chat", said
-        # The pick of the other's source goes on with the plan, as a direct pick does.
-        picked = _select(h, h.finder_attachment_id(second), [{"lane": "catalog", "key": dataset_id}])
-        assert picked.status_code == 200, picked.get_data(as_text=True)
-        assert (picked.get_json().get("delegated") or {}).get("continueWith") == "build", picked.get_json()
-        assert h.simulate("auto")[-1][1].get("status") == "completed"
-        assert all(f'curio_load_data("{dataset_id}")' in h.node_content(loader) for loader in h.loaders)
+        if builds_it == "resume":
+            done = h.simulate("auto")[-1][1]
+            assert (done.get("status"), [n.get("ref") for n in (done.get("reason") or {}).get("nodes") or []]) == (
+                "paused", ["load_50"]), done
+            assert f'curio_load_data("{dataset_id}")' in h.node_content(first)
+            assert "curio_load_data" not in h.node_content(second)
+        else:
+            # Its row's Solve builds the added loader, and the pause names the other alone.
+            assert h.validate("load_10")[-1][1].get("verdict") == "pass"
+            said = _resume_said(_listed(h, BOB_TOKEN)[h.att]) or ""
+            assert said == "50-year storm needs a source: pick one on its card in this chat", said
+            # The pick of the other's source goes on with the plan, as a direct pick does.
+            picked = _select(h, h.finder_attachment_id(second), [{"lane": "catalog", "key": dataset_id}])
+            assert picked.status_code == 200, picked.get_data(as_text=True)
+            assert (picked.get_json().get("delegated") or {}).get("continueWith") == "build", picked.get_json()
+            assert h.simulate("auto")[-1][1].get("status") == "completed"
+            assert all(f'curio_load_data("{dataset_id}")' in h.node_content(loader) for loader in h.loaders)
 
-    def test_a_pick_made_while_a_build_runs_says_what_comes_once_it_is_added(
+    def test_a_pick_waiting_in_the_plans_ledger_outside_the_pause_names_no_resume(
         self, client, db, user_and_token, tmp_curio, monkeypatch
     ):
-        """Bob picked while a Build & validate ran on the plan. That run may
-        pause on the loader, which waits for her review, or be stopped, which
-        keeps no pause: so the pick names Resume, and Build & validate plan
-        for a line that holds no Resume, and never that build, "running now",
-        which has long ended by the time she adds the dataset. Here it was
-        stopped, and Build & validate plan builds the loader."""
+        """The 50-year loader's Finder chat was cleared, which took it off the
+        pause, and its row's Solve asked its Finder again: its pick waits in
+        the plan's ledger, not in the pause. Once her Apply added the 10-year
+        loader's source, the pause named that loader alone and said "press
+        Resume to build it", while a line that holds no Resume while any pick
+        waits shows none. The words follow the ledger, as such a line does."""
+        h, alice_token, dataset_id = _two_storms_wait(client, db, user_and_token, monkeypatch)
+        first, second = h.loaders
+        picked = _select(h, h.finder_attachment_id(first), [{"lane": "catalog", "key": dataset_id}])
+        assert picked.status_code == 200, picked.get_data(as_text=True)
+        cleared = client.delete(f"/api/agents/projects/{h.pid}/attachments/{h.finder_attachment_id(second)}/session",
+                                headers=_auth(alice_token))
+        assert cleared.status_code == 200, cleared.get_data(as_text=True)
+        assert h.validate("load_50")[-1][1].get("verdict") == "awaiting-source"
+        _the_owner_applies(client, h, alice_token)
+        session = _plan_session(h)
+        assert session["nodeStates"]["load_50"] == "awaiting-source", session
+        assert [(n.get("ref"), n.get("added")) for n in session["pauseReason"]["nodes"]] == [("load_10", True)]
+        said = _resume_said(_listed(h, BOB_TOKEN)[h.att]) or ""
+        assert said == "the source of 10-year storm was added: its row's Solve builds it now", said
+
+    @pytest.mark.parametrize("mode, start", [("auto", "Build & validate plan"), ("step", "Step")])
+    def test_a_pick_made_while_a_build_runs_says_what_comes_once_it_is_added(
+        self, client, db, user_and_token, tmp_curio, monkeypatch, mode, start
+    ):
+        """Bob picked while a Build & validate, or a Step, ran on the plan.
+        That run may pause on the loader, which waits for her review, or be
+        stopped, which keeps no pause: so the pick names Resume, and for a
+        line that holds no Resume the start that goes on, a Step after a Step
+        as a direct pick goes on, and never that run, "running now", which
+        has long ended by the time she adds the dataset. Here it was stopped,
+        and that start builds the loader."""
         h, alice_token, _bob, dataset_id, body = _an_editors_pick_waits(
-            client, db, user_and_token, monkeypatch, before_the_pick=_a_build_runs,
+            client, db, user_and_token, monkeypatch, before_the_pick=lambda h: _a_build_runs(h, mode=mode),
         )
         reason = (body.get("delegated") or {}).get("reason") or ""
-        assert RESUME_OR_BUILD_ONCE_ADDED in reason and "running now" not in reason, reason
+        assert RESUME_OR_START_ONCE_ADDED.format(start=start) in reason and "running now" not in reason, reason
         stopped = client.post(f"/api/agents/projects/{h.pid}/attachments/{h.att}/simulate/cancel",
                               headers=_auth(BOB_TOKEN))
         assert stopped.status_code == 200, stopped.get_data(as_text=True)
         _the_owner_applies(client, h, alice_token)
         assert _resume_said(_listed(h, BOB_TOKEN)[h.att]) is None
-        assert h.simulate("auto")[-1][1].get("status") == "completed"
+        done = h.simulate(mode)[-1][1]
+        assert done.get("status") == {"auto": "completed", "step": "stepped"}[mode], done
         assert f'curio_load_data("{dataset_id}")' in h.node_content(h.load)
 
 
@@ -1138,6 +1179,24 @@ class TestAPageLinkReadsWebPage:
         assert (outcome.get("provider"), outcome.get("datasetId")) == ("arcgis", HUB_ITEM), outcome
         assert verify.classify_access(outcome, url)["access"] == verify.ACCESS_UNKNOWN, outcome
         assert outcome.get("webPage") is True, outcome
+
+    def test_a_data_file_link_whose_probe_answers_no_2xx_reads_no_web_page(self):
+        """A Hub link to a dataset's GeoJSON file names a data file, so it is
+        no page: when its own probe answers no 2xx, it keeps the verdict its
+        metadata gave, Verified, with no `webPage`. Round 6 read every such
+        link of the family as a page."""
+        url = f"https://hub.arcgis.com/datasets/{HUB_ITEM}.geojson"
+        metadata = {"data": {"attributes": {"name": "Library Location", "fields": []}}}
+
+        def _fn(method, url, headers=None):
+            if "/api/v3/datasets/" in url:
+                return 200, {"Content-Type": "application/json"}, json.dumps(metadata).encode(), None
+            return 403, {"Content-Type": "text/html"}, b"<html><title>Forbidden</title></html>", None
+
+        outcome = verify.verify_external_source(url, request_fn=_fn, resolver=_resolver("hub.arcgis.com"))
+        assert (outcome.get("status"), outcome.get("datasetId")) == ("verified", HUB_ITEM), outcome
+        assert outcome.get("linkUnchecked"), outcome
+        assert "webPage" not in outcome, outcome
 
     def test_a_page_probe_spends_none_of_the_runs_web_budget(self):
         """A run's web budget is fixed, and its rows' describes come after
