@@ -426,7 +426,7 @@ describe("AgentDatasetCandidatesCard: the source recorded for its node", () => {
     expect(screen.getByRole("status")).toHaveTextContent(/^Recorded: Roads \(City of Chicago\)\.$/);
   });
 
-  it("says a picked source that downloads for a paused plan is Recorded, from the Data Catalog, and to press Resume once it lands", () => {
+  it("says a picked source that downloads for a paused plan is Recorded, from the Data Catalog, and to press Resume, or Build & validate plan on a line with no Resume, once it lands", () => {
     render(
       <AgentDatasetCandidatesCard
         part={PART}
@@ -434,14 +434,16 @@ describe("AgentDatasetCandidatesCard: the source recorded for its node", () => {
         record={{
           status: "awaiting-install",
           picks: [{ ...ROADS, installed: false, acquiring: { jobId: "j1" } }],
-          next: "It is downloading into the Data Catalog: once it lands, press Resume in the Dataflow Builder's chat to build the loader.",
+          // The server's words for a paused plan (`dataset_selection._once_it_lands`).
+          next:
+            "It is downloading into the Data Catalog: once it lands, press Resume in the Dataflow Builder's chat, or Build & validate plan when the plan's line holds no Resume, to build the loader.",
         }}
         waitsForPick={false}
       />,
     );
     // A catalog pick with no provider comes from the Data Catalog.
     expect(screen.getByRole("status")).toHaveTextContent(
-      /^Recorded: Roads \(Data Catalog\)\. It is downloading into the Data Catalog: once it lands, press Resume in the Dataflow Builder's chat to build the loader\.$/,
+      /^Recorded: Roads \(Data Catalog\)\. It is downloading into the Data Catalog: once it lands, press Resume in the Dataflow Builder's chat, or Build & validate plan when the plan's line holds no Resume, to build the loader\.$/,
     );
   });
 
