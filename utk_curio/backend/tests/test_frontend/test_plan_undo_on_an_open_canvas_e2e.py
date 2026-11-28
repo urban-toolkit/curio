@@ -413,7 +413,9 @@ def test_a_plans_undo_asks_first_when_you_typed_into_its_node_and_undone_anyway_
     expect(keep).to_be_focused()
     page.wait_for_function(_CANVAS_HOLDS_JS, arg=[2, 1], timeout=10000)
     card.scroll_into_view_if_needed()
-    save_workflow_test_screenshot(page, SCREENSHOT_STEM, test_name="question", clip_selector=PLAN_CARD)
+    # The card's own frames: no fit of the canvas, which holds no node once the plan is undone.
+    save_workflow_test_screenshot(page, SCREENSHOT_STEM, test_name="question", clip_selector=PLAN_CARD,
+                                  fit_reactflow=False)
 
     # Keep closes the question and changes nothing: no request, the plan's
     # nodes with what was typed, and its Undo again.
@@ -439,7 +441,8 @@ def test_a_plans_undo_asks_first_when_you_typed_into_its_node_and_undone_anyway_
         what="the saved dataflow with no node, no connection and no goal",
     )
     card.scroll_into_view_if_needed()
-    save_workflow_test_screenshot(page, SCREENSHOT_STEM, test_name="undone", clip_selector=PLAN_CARD)
+    save_workflow_test_screenshot(page, SCREENSHOT_STEM, test_name="undone", clip_selector=PLAN_CARD,
+                                  fit_reactflow=False)
 
     # The version before the Undo is the typing, and it holds what was typed.
     versions = _versions(current_server, token, project_id)
