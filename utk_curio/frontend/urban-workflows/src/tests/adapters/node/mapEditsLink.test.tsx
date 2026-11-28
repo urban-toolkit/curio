@@ -207,6 +207,8 @@ function mountCanvas({ settings = KEYED, link = true }: { settings?: EditFeature
         await play.current(MAP_SPEC);
       });
     },
+    /** The map played with *spec*, its document as written then: the run asked for, and left to go. */
+    playMapWith: (spec: string) => play.current(spec),
     /** The map fed a new output, as the node's run hands one on. */
     feedMap: (input: unknown) =>
       act(() => {
@@ -1875,5 +1877,52 @@ test("the overlay draws nothing over the map in any mode: picking, drawing, resh
     await inMode("move");
   } finally {
     putBack();
+  }
+});
+
+test("repro: an edit made while the map's Play waits behind the draw of an earlier edit leaves the Play its document, which then draws both edits", async () => {
+  // The map's document as written for the Play: its layer half as opaque.
+  const PLAYED_SPEC = JSON.stringify({ map: { layerRefs: [{ dataRef: "input_0", isPick: true, opacity: 0.5 }] } });
+  let release = () => {};
+  try {
+    const canvas = mountCanvas();
+    await canvas.playMap();
+
+    // An edit, Remove 200: the map draws it again, and that draw is held under way.
+    heldDraws.until = new Promise<void>((resolve) => {
+      release = () => resolve();
+    });
+    await openAction("remove");
+    pickOnMap([2]);
+    await waitFor(() => expect(screen.getByTestId("interaction-remove-picked")).toHaveTextContent("Remove 1 area"));
+    fireEvent.click(screen.getByTestId("interaction-remove-picked"));
+    await waitFor(() => expect(grammarRuns).toHaveLength(2));
+
+    // The map is played with its document as written now: that run waits
+    // behind the draw under way.
+    act(() => {
+      void canvas.playMapWith(PLAYED_SPEC);
+    });
+
+    // Another edit, Remove 136, while the draw is still under way: the map
+    // asks to draw again once the edits stop coming.
+    canvas.sendAsMap(editSelection([136], "building_id", "input_0"));
+    await waitFor(() => expect(screen.getByTestId("interaction-remove-picked")).toHaveTextContent("Remove 1 area"));
+    fireEvent.click(screen.getByTestId("interaction-remove-picked"));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    });
+    expect(grammarRuns).toHaveLength(2);
+
+    // The draw under way ends, and the Play's run draws: its document, with
+    // both edits.
+    await act(async () => {
+      release();
+    });
+    await waitFor(() => expect(grammarRuns).toHaveLength(3));
+    expect(JSON.stringify(grammarRuns[2].spec.map)).toContain('"opacity":0.5');
+    expect(drawnIds()).toEqual([119]);
+  } finally {
+    release();
   }
 });
