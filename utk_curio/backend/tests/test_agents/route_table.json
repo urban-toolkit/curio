@@ -175,6 +175,13 @@
   "endpoint": "agents_api.record_dataset_selection"
  },
  {
+  "rule": "/api/agents/projects/<project_id>/attachments/<attachment_id>/dataset-selection/goes-on",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "agents_api.claim_goes_on"
+ },
+ {
   "rule": "/api/agents/projects/<project_id>/attachments/<attachment_id>/jobs/stream",
   "methods": [
    "GET"

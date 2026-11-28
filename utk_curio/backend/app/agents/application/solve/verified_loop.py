@@ -270,7 +270,7 @@ class VerifiedRounds:
         try:
             # The node's goal and the dataflow's mission are human-authored intent
             # (a plan goal saying "synthetic sample data" authorizes inline data).
-            ctx = agents_grounding._grounding_context(
+            return agents_grounding._grounding_context(
                 self.user_key, self.project_id, self.grounding_loop_ctx, node_type=self.node_type,
                 base=grounding_base,
                 extra_texts=(str(self.node.get("goal") or ""), str(dataflow.get("task") or "")),
@@ -284,12 +284,6 @@ class VerifiedRounds:
                 # run: a call in it that makes values up is not one a round adds.
                 current=str(self.node.get("content") or ""),
             )
-            if self.is_data_loading:
-                # A loader with a Dataset Finder of its own is built only
-                # from a dataset tied to it, never from one of the listing
-                # nobody picked (step 5.6).
-                ctx.tied = agents_grounding.datasets_tied_to(self.spec, self.node, ctx, user_key=self.user_key)
-            return ctx
         except Exception:
             log.warning("Grounding context unavailable for node %s", self.node_id, exc_info=True)
             return None
@@ -1177,6 +1171,7 @@ class VerifiedRounds:
                 # run ("unavailable") is asked again after the rounds.
                 self.found_no_source = str(source_state.get("detail") or "")
                 self.finder_offer = source_state.get("offer")
+                self._tie_to_the_node()
             self.rounds_trace.append(
                 f"discovery found no source: {str(source_state.get('detail'))[:160]}"
             )
@@ -1192,6 +1187,18 @@ class VerifiedRounds:
         if source_state.get("detail"):
             self.rounds_trace.append(f"source: {str(source_state['detail'])[:160]}")
         return None
+
+    def _tie_to_the_node(self) -> None:
+        """The node's Dataset Finder, asked before the first round, found
+        nothing to pick: its rounds build it only from a dataset tied to it
+        (``grounding.datasets_tied_to``: the dataflow's, one its goal or the
+        dataflow's task names, one picked for it, its widget's or its code's),
+        and its builder is handed only those. The Data Catalog listing holds
+        every dataset Curio ships, which says nothing about this node."""
+        if self.grounding_ctx is None:
+            return
+        task = str(((self.spec or {}).get("dataflow") or {}).get("task") or "")
+        self.grounding_ctx.tied = agents_grounding.datasets_tied_to(self.node, self.grounding_ctx, texts=(task,))
 
     def _offered_since(self) -> bool:
         """Whether the node's Dataset Finder, which found nothing to pick
