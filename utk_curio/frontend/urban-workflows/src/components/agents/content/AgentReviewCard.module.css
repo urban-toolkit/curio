@@ -214,6 +214,22 @@
   flex: 1;
 }
 
+/* A row's Solve, as board S02 draws it: 22px tall, 4px above and below a
+   14px line of 12px type. It answers a pointer 3px past its drawn top and
+   bottom, so it is no harder to hit than main's taller button. */
+.planRowSolve {
+  position: relative;
+  padding: 4px 14px;
+  font-size: 12px;
+  line-height: 14px;
+}
+
+.planRowSolve::after {
+  content: "";
+  position: absolute;
+  inset: -3px 0;
+}
+
 .planNodeHead > .apply,
 .planNodeHead > .planRowRun,
 .planNodeHead > .planRowFailed,
@@ -324,7 +340,7 @@
   font-family: inherit;
   font-size: 12px;
   font-weight: 600;
-  color: var(--curio-text-secondary);
+  color: var(--curio-text-body);
   cursor: pointer;
 }
 

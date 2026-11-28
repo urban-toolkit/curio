@@ -143,7 +143,7 @@ export const PlanNodeRow: React.FC<{
         {onSolve && solvable && !building ? (
           <button
             type="button"
-            className={styles.apply}
+            className={`${styles.apply} ${styles.planRowSolve}`}
             disabled={rowBusy !== null}
             onClick={() => void act("solve", onSolve)}
             aria-label={`Solve node ${label}`}
