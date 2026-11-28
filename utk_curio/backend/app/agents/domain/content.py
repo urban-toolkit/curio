@@ -419,7 +419,8 @@ def _fitted_text(value: object, max_chars: int) -> str | None:
     format, coverage and requirement, why it fits) are shown, never acted
     on: one too long for its bound is shortened, where an over-long name, id
     or link still voids its row. On dev the 100-year loader's Finder gave the
-    right dataset a 179-character reason, and the whole card went."""
+    right dataset a 179-character reason, and the whole card went. A cut
+    ends on a word of its own (:func:`_closed_cut`)."""
     if not isinstance(value, str):
         return None
     text = value.strip()
@@ -427,8 +428,33 @@ def _fitted_text(value: object, max_chars: int) -> str | None:
         return None
     if len(text) <= max_chars:
         return text
-    cut = labels.on_a_word(text, max_chars - 1)
+    cut = _closed_cut(labels.on_a_word(text, max_chars - 1))
     return cut if len(cut) <= max_chars else ""
+
+
+#: The brackets a cut may leave open, and what closes them.
+_OPENS, _CLOSES = "([{", ")]}"
+#: What a cut never ends with before its ellipsis: a sentence's stop, or a
+#: mark that joins words.
+_NO_END = ".!?,;:-"
+
+
+def _closed_cut(cut: str) -> str:
+    """*cut*, a text cut on a word with its ellipsis (``labels.on_a_word``),
+    ending on a word of its own: a bracket the cut leaves open goes, with the
+    words after it ("the city (Chicago…" reads "the city…"), and so does a
+    stop or a joining mark before the ellipsis ("storms.…" reads
+    "storms…"). "" when no word is left."""
+    if not cut.endswith(labels.ELLIPSIS):
+        return cut
+    body = cut[: -len(labels.ELLIPSIS)]
+    opened = max(body.rfind(mark) for mark in _OPENS)
+    if opened >= 0 and not any(mark in body[opened:] for mark in _CLOSES):
+        body = body[:opened]
+    body = body.rstrip()
+    while body and body[-1] in _NO_END:
+        body = body[:-1].rstrip()
+    return f"{body}{labels.ELLIPSIS}" if body else ""
 
 
 def _parse_candidate_row(raw: object, lane: str) -> dict | None:

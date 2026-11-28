@@ -9,6 +9,8 @@ and import order between siblings cannot matter.
 from __future__ import annotations
 
 import logging
+import math
+import time
 
 from utk_curio.backend.app.agents.application import attachments
 from utk_curio.backend.app.agents.application import verify
@@ -171,6 +173,10 @@ def record_dataset_selection(
     if delegated is not None:
         payload["delegated"] = delegated
     after = _what_comes_next(user_key, rows, state, delegated, waiting_plan)
+    if (added or {}).get("status") == ADD_FAILED and delegated is not added:
+        # A dataset the pick downloaded or imported that the dataflow would
+        # not take, said beside what comes of the pick.
+        after = f"{_sentence(added['reason'])} {after}"
     _keep_what_comes_next(user_key, project_id, attachment_id, state, after)
     _say_the_source_is_recorded(user_key, project_id, fresh, attachment_id, rows, state, after, node_id=node_id)
     return payload
@@ -271,11 +277,18 @@ def _keep_how_it_goes_on(user_key: str, project_id: str, waiting: dict[str, str]
     ``created`` (*moved*, ``simulation.follow_the_sources``' entries), or,
     with no plan waiting for the node, the node's builder starting, as a
     direct pick outside a plan starts it. A plan whose Build & validate runs
-    now builds the node itself, and needs none."""
+    now builds the node itself, and needs none.
+
+    A plan goes on once: one Build & validate, or one Step, builds every
+    node the Apply put back, so of several picks one Apply ends on one plan
+    (dev's B: one dataset picked on three loaders' cards, one request), or
+    one a go-on still waits for, only one record keeps it, and the others
+    say the same sentence."""
     with projects_storage.spec_write_lock(user_key, project_id):
         fresh = dataflow_docs.live(user_key, project_id)
         if fresh is None:
             return
+        going = _plans_going_on(fresh)
         kept = False
         for finder_id, node_id in waiting.items():
             finder = attachments.get_attachment(fresh, finder_id)
@@ -292,7 +305,11 @@ def _keep_how_it_goes_on(user_key: str, project_id: str, waiting: dict[str, str]
                 goes_on = {"status": BUILDS_THE_NODE, "nodeId": node_id, "reason": _THE_BUILDER_WRITES_IT}
             else:
                 continue
-            state["goesOn"] = goes_on
+            plan = _a_plans_run(goes_on)
+            if plan is None or plan not in going:
+                state["goesOn"] = goes_on
+                if plan is not None:
+                    going.add(plan)
             state["next"] = _sentence(goes_on["reason"])
             finder["revision"] = int(finder.get("revision", 1)) + 1
             kept = True
@@ -300,53 +317,111 @@ def _keep_how_it_goes_on(user_key: str, project_id: str, waiting: dict[str, str]
             dataflow_docs.write(user_key, project_id, fresh, dataflow_docs.by_curio(user_key, "dataset"))
 
 
-def claim_goes_on(user_key: str, project_id: str, attachment_id: str) -> dict | None:
+def _a_plans_run(goes_on: dict) -> tuple[str, str] | None:
+    """The run of a plan that *goes_on* starts, when it is one the whole plan
+    takes (a Build & validate or a Step): ``(the plan's agent, build or
+    step)``. None for a row's Solve, which builds its own node, and for a
+    node outside a plan."""
+    if goes_on.get("status") != PLAN_WAITING or goes_on.get("continueWith") not in ("build", "step"):
+        return None
+    return str(goes_on.get("attachmentId") or ""), str(goes_on["continueWith"])
+
+
+def _plans_going_on(spec: dict) -> set:
+    """The runs of plans a go-on in *spec* still waits to start
+    (:func:`_a_plans_run`): one whose plan went on without it counts for
+    nothing."""
+    going: set = set()
+    for record in attachments.list_attachments(spec):
+        state = record.get(agents_dataset_resolution.RECORD_KEY)
+        goes_on = state.get("goesOn") if isinstance(state, dict) else None
+        if isinstance(goes_on, dict) and _a_plans_run(goes_on) is not None and _still_waits_to_go_on(spec, goes_on):
+            going.add(_a_plans_run(goes_on))
+    return going
+
+
+#: How long a go-on a tab of the picking account took is that tab's alone:
+#: the tab starts the plan's run at once, and another tab of his that asks
+#: meanwhile is told when to ask again. A tab reloaded before it started the
+#: run leaves the go-on to the next one that asks once this is over.
+GOES_ON_LEASE_S = 20
+
+
+def _clock() -> float:
+    """When a go-on is taken, in seconds since the epoch: a dataflow's
+    processes share it."""
+    return time.time()
+
+
+def claim_goes_on(user_key: str, project_id: str, attachment_id: str) -> dict:
     """How the plan that the pick on this Dataset Finder (*attachment_id*)
-    waited on goes on, once the owner added the dataset an editor picked: the
-    answer a direct pick gives (``plan-waiting``, :func:`_plan_waiting`), for
-    the tab of the editor who picked (``pickedBy``), once, which goes on with
-    it as after his own pick. The record's ``goesOn`` waits for that tab, if
-    it was closed when she applied, and goes as it is answered.
+    waited on goes on, once the owner added the dataset an editor picked, as
+    the tab of the editor who picked (``pickedBy``) is answered:
+    ``{"delegated": <the answer a direct pick gives, plan-waiting>}``, which
+    it goes on with as after his own pick. The record's ``goesOn`` waits for
+    that tab, if it was closed when she applied, and stays until the plan
+    goes on: a tab reloaded after it took the go-on, before it started the
+    run, loses nothing. Another tab of his asking within
+    :data:`GOES_ON_LEASE_S` of a take is told to ask again then
+    (``retryAfterS``), with nothing to run, as the first starts it.
 
     Outside a plan (``builds-the-node``), the node's builder starts from his
     request, as a direct pick outside a plan starts it, through the same
-    :func:`_delegate_confirmed_fetch`, whose answer (``delegating``) this is.
+    :func:`_delegate_confirmed_fetch`, whose answer (``delegating``) this is,
+    and the go-on goes.
 
-    None for any other account, which takes nothing; and None, the record's
-    ``goesOn`` taken off, once it went on without it: the plan's node built or
-    waiting again, or a Build & validate or the row's Solve running on it; a
-    node outside a plan given code meanwhile."""
+    ``{"delegated": None}`` for any other account, which takes nothing; and,
+    the record's ``goesOn`` taken off, once it went on without it: the
+    plan's node built or waiting again, or a Build & validate or the row's
+    Solve running on it; a node outside a plan given other code since the
+    pick."""
     account = str(getattr(agents_spec_reads._acting_user(), "id", "") or "")
+    now = _clock()
     with projects_storage.spec_write_lock(user_key, project_id):
         fresh = agents_spec_reads._live_spec_or_404(user_key, project_id)
         record = agents_spec_reads._record_or_404(fresh, attachment_id)
         state = record.get(agents_dataset_resolution.RECORD_KEY)
         goes_on = state.get("goesOn") if isinstance(state, dict) else None
         if not isinstance(goes_on, dict) or not account or state.get("pickedBy") != account:
-            return None
-        state.pop("goesOn")
-        record["revision"] = int(record.get("revision", 1)) + 1
+            return {"delegated": None}
         outside = goes_on.get("status") == BUILDS_THE_NODE
-        still = _node_waits_for_its_builder(fresh, goes_on) if outside else _still_waits_to_go_on(fresh, goes_on)
+        still = (_node_waits_for_its_builder(fresh, goes_on, state.get("held")) if outside
+                 else _still_waits_to_go_on(fresh, goes_on))
+        taken = now - float(goes_on.get("claimedAt") or 0)
+        if still and not outside and taken < GOES_ON_LEASE_S:
+            return {"delegated": None, "retryAfterS": max(1, math.ceil(GOES_ON_LEASE_S - taken))}
+        if outside or not still:
+            state.pop("goesOn")
+        else:
+            goes_on["claimedAt"] = now
+        record["revision"] = int(record.get("revision", 1)) + 1
         picks = [dict(pick) for pick in state.get("picks") or [] if isinstance(pick, dict)]
         resolved = dict(state)
         dataflow_docs.write(user_key, project_id, fresh, agents_spec_reads._person(user_key, "dataset"))
     if not still:
-        return None
+        return {"delegated": None}
     if outside:
-        return _delegate_confirmed_fetch(user_key, project_id, str(goes_on.get("nodeId") or ""), picks, resolved)
-    return goes_on
+        node_id = str(goes_on.get("nodeId") or "")
+        return {"delegated": _delegate_confirmed_fetch(user_key, project_id, node_id, picks, resolved)}
+    return {"delegated": {key: value for key, value in goes_on.items() if key != "claimedAt"}}
 
 
-def _node_waits_for_its_builder(spec: dict, goes_on: dict) -> bool:
+def _node_waits_for_its_builder(spec: dict, goes_on: dict, held: object) -> bool:
     """Whether the node of a go-on outside a plan (*goes_on*'s ``nodeId``)
-    still waits for its builder: it holds no code yet, and no plan waits for
-    it."""
+    still waits for its builder: no plan waits for it, and it holds the code
+    it held when the pick was made (*held*, the record's ``held``,
+    ``dataset_resolution.held_by``): a starter's, as a Data Loading node
+    dropped from the palette holds, or none. Code it was given since is the
+    user's own source. A record that kept nothing counts a node with no code."""
     node_id = goes_on.get("nodeId")
     node = next((n for n in (spec.get("dataflow") or {}).get("nodes") or []
                  if isinstance(n, dict) and n.get("id") == node_id), None)
-    return (node is not None and not str(node.get("content") or "").strip()
-            and agents_simulation.plan_waiting_on(spec, str(node_id)) is None)
+    if node is None or agents_simulation.plan_waiting_on(spec, str(node_id)) is not None:
+        return False
+    then = held.get("code") if isinstance(held, dict) else None
+    if then is None:
+        return not str(node.get("content") or "").strip()
+    return agents_dataset_resolution.held_by(node)["code"] == then
 
 
 def _still_waits_to_go_on(spec: dict, goes_on: dict) -> bool:
@@ -451,6 +526,9 @@ def _ask_the_owner(user, project_id: str, rows: list[dict], *, node_id: str, own
     for row in rows:
         if _asked_of_the_owner(user, project_id, row, node_id=node_id, node_name=node_name).get("requested"):
             waiting.append(str(row.get("name") or row["datasetId"]))
+            # The pick waits for her review, a dataset he imported into his
+            # own store among them: the dataflow holds it once she adds it.
+            row["awaitsOwner"] = True
         else:
             row["installed"] = True
     if not waiting:
@@ -507,7 +585,10 @@ def _once_it_is_added(user_key: str, node_id: str, waiting_plan: dict | None) ->
     her Apply ends a plan's pause, and Resume with it."""
     if not waiting_plan:
         return f"once it is added, {_THE_BUILDER_WRITES_IT}"
-    return "once it is added, " + _plan_waiting(user_key, node_id, waiting_plan)["reason"]
+    # What goes on once she adds it, never what runs now: a Build & validate
+    # running at the pick has long ended by then, and her Apply's go-on
+    # starts the plan's next run, or that run, still running, builds it.
+    return "once it is added, " + _plan_waiting(user_key, node_id, {**waiting_plan, "running": None})["reason"]
 
 
 def _plan_waiting_for(spec: dict, node_id: str) -> dict | None:

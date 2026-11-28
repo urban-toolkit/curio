@@ -242,12 +242,13 @@ export const agentsApi = {
   /** Once the dataflow's owner added the dataset an editor's pick on this
    * Dataset Finder waited for: how the plan that waited goes on (the
    * `plan-waiting` answer a direct pick gives), for the tab of the editor who
-   * picked, once; null for anyone else, and once it was taken or the plan
-   * went on without it. */
+   * picked, while the plan still waits; null for anyone else, and once the
+   * plan went on without it. Another tab of his that asks moments after one
+   * took it gets null and when to ask again (`retryAfterS`). */
   claimGoesOn(
     projectId: string,
     attachmentId: string,
-  ): Promise<{ delegated: AgentDatasetSelection["delegated"] | null }> {
+  ): Promise<{ delegated: AgentDatasetSelection["delegated"] | null; retryAfterS?: number }> {
     return apiFetch(
       `/api/agents/projects/${encodeURIComponent(projectId)}/attachments/${encodeURIComponent(attachmentId)}/dataset-selection/goes-on`,
       { method: "POST" }

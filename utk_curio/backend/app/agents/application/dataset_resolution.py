@@ -544,8 +544,13 @@ def row_key(lane: str, row: dict) -> str:
 
 def _needs_install(pick: dict) -> bool:
     """A catalog pick whose file is not readable yet: neither installed into the
-    dataflow nor held in the account store (a download still running counts)."""
-    return pick.get("lane") == "catalog" and not pick.get("installed") and not pick.get("imported")
+    dataflow nor held in the account store (a download still running counts);
+    or one an invited editor's pick asked the dataflow's owner to add
+    (``awaitsOwner``), which waits for her review though his own store holds
+    it, as every pick of his of a dataset the dataflow does not hold does."""
+    return pick.get("lane") == "catalog" and not pick.get("installed") and (
+        not pick.get("imported") or bool(pick.get("awaitsOwner"))
+    )
 
 
 def acquired_pick(row: dict, dataset_id: str) -> dict:

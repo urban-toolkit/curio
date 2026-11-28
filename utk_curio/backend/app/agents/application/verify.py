@@ -163,7 +163,12 @@ def _refine_with(provider_module):
     page on the portal (a Hub ``/about``, a Socrata ``/d/<id>``), is probed
     itself once its dataset is confirmed, and its answer is the verdict, with
     the metadata's evidence on top: a page reads Web page, never Verified,
-    and is no link code can fetch.
+    and is no link code can fetch. That probe has a budget of its own
+    (:data:`_PAGE_PROBE_CALLS`), so it spends none of the run's, whose later
+    rows' describes come after the rows' probes; and a page that answers it
+    with no 2xx (it refuses robots, or times out) leaves the verdict the
+    metadata gave, with ``linkUnchecked`` saying why, a link no code fetches
+    (:func:`classify_access`).
     """
 
     def _refine(url: str, *, request_fn=None, resolver=None, budget=None,
@@ -194,17 +199,25 @@ def _refine_with(provider_module):
         except Exception:
             pass  # the generic verdict stands; the refinement is best-effort
         if meta_url != url and not _answers_for_its_link(provider_module, url):
-            outcome = verify_endpoint(
-                url, request_fn=request_fn, resolver=resolver, budget=budget,
+            page = verify_endpoint(
+                url, request_fn=request_fn, resolver=resolver,
+                budget=None if budget is None else egress.CallBudget(_PAGE_PROBE_CALLS),
                 headers=headers, params=params
             )
-            outcome["provider"] = provider_module.PROVIDER_TYPE
-            outcome["datasetId"] = resource_id
+            if page["status"] == "verified":
+                outcome = {**page, "provider": provider_module.PROVIDER_TYPE, "datasetId": resource_id}
+            else:
+                outcome["linkUnchecked"] = str(page.get("detail") or page["status"])[:_DETAIL_MAX]
         if outcome["status"] == "verified":
             outcome.update(evidence)
         return outcome
 
     return _refine
+
+
+#: The calls the probe of a row's page may make, its redirects among them,
+#: apart from the run's budget (:func:`_refine_with`).
+_PAGE_PROBE_CALLS = egress.MAX_REDIRECTS + 1
 
 
 def _answers_for_its_link(provider_module, url: str) -> bool:
@@ -378,6 +391,11 @@ def classify_access(observation: dict | None, url: str | None = None) -> dict:
     http_status = obs.get("httpStatus")
     kind = _content_type_kind(str(obs.get("contentType") or ""), obs.get("finalUrl") or url)
     title = str(obs.get("pageTitle") or "").strip()
+    if status == "verified" and obs.get("linkUnchecked"):
+        # Its portal's metadata confirmed the dataset; the link itself, a
+        # page of the portal, answered no probe, so what it serves is not known.
+        why = f"the portal's metadata confirms the dataset, but its link answered no probe: {obs['linkUnchecked']}"
+        return {"access": ACCESS_UNKNOWN, "why": why[:_ACCESS_WHY_MAX]}
     if status == "verified":
         if kind == "archive":
             why = (

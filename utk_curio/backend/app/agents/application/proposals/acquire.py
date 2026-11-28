@@ -208,8 +208,7 @@ def _settle_discovery_acquisitions(user_key: str, project_id: str) -> list[dict]
         return []
     held = _held_discovery_resources(project_id) if downloading else {}
     landed = _landed_downloads(spec, held)
-    if landed:
-        _add_to_the_dataflow(agents_spec_reads._acting_user(), project_id, landed)
+    refused = _add_to_the_dataflow(agents_spec_reads._acting_user(), project_id, landed) if landed else None
     moved: list[dict] = []
     with projects_storage.spec_write_lock(user_key, project_id):
         fresh = dataflow_docs.live(user_key, project_id)
@@ -217,9 +216,12 @@ def _settle_discovery_acquisitions(user_key: str, project_id: str) -> list[dict]
             return moved
         changed = agents_dataset_resolution.settle_acquisitions(fresh, held) if held else []
         _say_which_joined(fresh, {row["datasetId"] for row in landed if row.get("installed")})
+        if refused is not None:
+            _say_it_could_not_join(fresh, *refused)
         changed += agents_dataset_resolution.settle_installs(fresh)
         if changed:
             moved = agents_simulation.follow_the_sources(user_key, fresh)
+        if changed or refused is not None:
             dataflow_docs.write(user_key, project_id, fresh, dataflow_docs.by_curio(user_key, "dataset"))
     return moved
 
@@ -250,6 +252,21 @@ def _say_which_joined(spec: dict, joined: set) -> None:
         for pick in (state.get("picks") or []) if isinstance(state, dict) else []:
             if isinstance(pick, dict) and pick.get("imported") and str(pick.get("datasetId") or "") in joined:
                 pick["installed"] = True
+
+
+def _say_it_could_not_join(spec: dict, row: dict, exc: Exception) -> None:
+    """Each pick whose download landed as *row*'s dataset, which the Data
+    Catalog would not add to the dataflow (*exc*), says so where what comes
+    of it shows (``next``), in Curio's words first, so the name keeps its
+    case. The dataset is the account's, so its loader still reads it."""
+    name = row.get("name") or row["datasetId"]
+    said = f"The downloaded dataset {name} could not be added to the dataflow: {str(exc)[:200].rstrip('.')}."
+    for record in attachments.list_attachments(spec):
+        state = record.get(agents_dataset_resolution.RECORD_KEY)
+        picks = state.get("picks") if isinstance(state, dict) else None
+        if any(isinstance(pick, dict) and str(pick.get("datasetId") or "") == row["datasetId"] for pick in picks or []):
+            state["next"] = said
+            record["revision"] = int(record.get("revision", 1)) + 1
 
 
 def _held_discovery_resources(project_id: str) -> dict:
