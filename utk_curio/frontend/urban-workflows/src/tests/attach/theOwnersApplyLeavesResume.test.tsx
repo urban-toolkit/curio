@@ -13,8 +13,13 @@ import { render, screen, fireEvent, waitFor, act } from "@testing-library/react"
  */
 
 const mockPlayAllNodes = jest.fn();
+/** The canvas's loader and the node after it, by the names their headers show. */
+const mockNodes = [
+  { id: "n1", position: { x: 0, y: 0 }, data: { nodeId: "n1", title: "Load boundaries" } },
+  { id: "n2", position: { x: 0, y: 0 }, data: { nodeId: "n2", title: "Stats" } },
+];
 jest.mock("../../providers/FlowProvider", () => ({
-  useFlowContext: () => ({ projectId: "p1", dataflowDoc: null, playAllNodes: mockPlayAllNodes }),
+  useFlowContext: () => ({ projectId: "p1", dataflowDoc: null, playAllNodes: mockPlayAllNodes, nodes: mockNodes }),
 }));
 jest.mock("../../services/packages/packagesApi", () => ({ packagesApi: {} }));
 jest.mock("../../services/agents/agentsApi", () => ({
@@ -181,7 +186,11 @@ describe("after the owner's Apply, the plan line holds the Resume the pick named
     const onSimulate = jest.fn().mockResolvedValue({ status: "completed" });
     render(<AgentBuilderStrip attachment={afterHerApply()} onSolve={jest.fn()} onSimulate={onSimulate} />);
     expect(screen.getByText("Paused")).toBeInTheDocument();
-    expect(screen.getByText(`Paused: ${ADDED}`)).toBeInTheDocument();
+    // The line says the pause's added source in its own words (step 7.1's
+    // line), and holds the Resume the server's words name.
+    expect(document.querySelector("[data-curio-plan-words]")).toHaveTextContent(
+      /^Paused · the source of Load boundaries was added$/,
+    );
     fireEvent.click(screen.getByRole("button", { name: "Resume" }));
     await waitFor(() => expect(onSimulate).toHaveBeenCalledWith("auto"));
     expect(onSimulate).toHaveBeenCalledTimes(1);
