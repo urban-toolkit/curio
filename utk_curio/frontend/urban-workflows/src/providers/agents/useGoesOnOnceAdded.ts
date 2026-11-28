@@ -26,6 +26,11 @@ import { goOnWithThePlan, type PlanRuns } from "./usePickGoesOn";
  * a plan starts, could not start. */
 const COULD_NOT_START = new Set(["skipped", "no-builder", "manual-download"]);
 
+/** How many times a tab asks again for a go-on whose run settled with it
+ * still waiting (a Step that acted on another node, a start the plan was busy
+ * for): each ask the server answers, or tells when to ask again. */
+const MAX_RETAKES = 4;
+
 export function useGoesOnOnceAdded(opts: {
   projectRef: { readonly current: string | null };
   attachments: readonly AgentAttachment[];
@@ -41,6 +46,8 @@ export function useGoesOnOnceAdded(opts: {
   // the listing's go-ons be read again when one is due.
   const later = useRef(new Set<ReturnType<typeof setTimeout>>());
   const [again, setAgain] = useState(0);
+  // How many times this tab asked again for each go-on after its run settled.
+  const retaken = useRef(new Map<string, number>());
 
   useEffect(() => {
     const pending = later.current;
@@ -73,18 +80,35 @@ export function useGoesOnOnceAdded(opts: {
             return;
           }
           if (delegated && COULD_NOT_START.has(String(delegated.status))) {
-            // Outside a plan, the loader's builder could not start.
+            // Outside a plan, the loader's builder could not start: what the
+            // record says of it, with what to do next.
             toast?.showToast(
-              `The loader's builder could not start: ${String(delegated.reason ?? "").replace(/\.$/, "")}. ` +
-                "Solve this node, in its Node Builder's chat, builds it.",
+              delegated.said ??
+                `The loader's builder could not start: ${String(delegated.reason ?? "").replace(/\.$/, "")}. ` +
+                  "Solve this node, in its Node Builder's chat, builds it once that is settled.",
               "error",
             );
             return;
           }
-          // A start the server refused gives the go-on back, which no tab
-          // then starts again unasked.
-          goOnWithThePlan(delegated, { runSimulation, validateNode }, toast, (why) => {
-            void agentsApi.claimGoesOn(projectId, finder, why).catch(() => undefined);
+          // A start the server refused for good gives the go-on back, naming
+          // the take it answers, which no tab then starts again unasked.
+          const taken = delegated?.claimedAt;
+          const started = goOnWithThePlan(delegated, { runSimulation, validateNode }, toast, (why) => {
+            const report = taken === undefined
+              ? agentsApi.claimGoesOn(projectId, finder, why)
+              : agentsApi.claimGoesOn(projectId, finder, why, taken);
+            void report.catch(() => undefined);
+          });
+          // A Step acts on one node, in plan order, and a start the plan was
+          // busy for started nothing: either may leave the go-on waiting, so
+          // the tab asks again once that settles, a few times at most.
+          void started?.then(({ busy }) => {
+            if (!busy && delegated?.continueWith !== "step") return;
+            const tries = (retaken.current.get(key) ?? 0) + 1;
+            retaken.current.set(key, tries);
+            if (tries > MAX_RETAKES) return;
+            asked.current.delete(key);
+            setAgain((count) => count + 1);
           });
         })
         .catch(() => {

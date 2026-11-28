@@ -191,6 +191,12 @@ export interface AgentDatasetSelection {
      * validate, one Step (`step`) after a Step, or the plan row's Solve
      * (`node`) that left the node waiting; null while a build runs. */
     continueWith?: "build" | "step" | "node" | null;
+    /** A go-on a tab took (`claimGoesOn`): when it took it, which a report
+     * of its start names. */
+    claimedAt?: number;
+    /** Outside a plan, a builder that could not start: what the record says
+     * of it, and what to do next. */
+    said?: string;
   };
   /** The first chat that asked for the candidates. */
   askedBy?: string;

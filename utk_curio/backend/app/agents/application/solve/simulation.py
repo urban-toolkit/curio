@@ -14,7 +14,7 @@ import time as _time
 import uuid
 
 from utk_curio.backend.app.agents.application import attachments
-from utk_curio.backend.app.agents.application.errors import AgentServiceError
+from utk_curio.backend.app.agents.application.errors import AgentServiceError, PlanBusy
 from utk_curio.backend.app.agents.infrastructure.providers import ProviderConfig
 from utk_curio.backend.app.agents.application import catalog as agents_catalog
 from utk_curio.backend.app.agents.application import dataset_resolution as agents_dataset_resolution
@@ -403,9 +403,9 @@ def _refuse_over_work(session: dict) -> None:
     (``node_work``). A build an earlier start left, or one older than its
     bound, holds nothing."""
     if agents_node_work.build_running(session):
-        raise AgentServiceError("a simulation is already running for this attachment", 409)
+        raise PlanBusy("a simulation is already running for this attachment")
     if agents_node_work.row_solve_running(session):
-        raise AgentServiceError(agents_node_work.ROW_SOLVING, 409)
+        raise PlanBusy(agents_node_work.ROW_SOLVING)
 
 
 def _start_the_run(user_key: str, project_id: str, attachment_id: str, simulate_execution_id: str,
@@ -415,9 +415,10 @@ def _start_the_run(user_key: str, project_id: str, attachment_id: str, simulate_
     record as the dataflow holds it now, under its spec lock: a pick that
     moved the plan's ledger since the run's checks read it keeps its move. A
     run already in flight, or a row's Solve running on the plan, refuses this
-    one (409). The go-ons the run carries out go with its start
-    (``dataset_resolution.retire_go_ons``): however it ends, a Stop or a
-    pause, no tab starts it again with no click."""
+    one (409). A Build & validate builds every node of the plan, so every
+    go-on of the plan goes with its start (``dataset_resolution.retire_go_ons``):
+    however it ends, a Stop or a pause, no tab starts it again with no click.
+    A Step's go-on goes as it acts on that go-on's node (:meth:`_set_current`)."""
     with projects_storage.spec_write_lock(user_key, project_id):
         spec = agents_spec_reads._live_spec_or_404(user_key, project_id)
         record = agents_spec_reads._record_or_404(spec, attachment_id)
@@ -430,7 +431,8 @@ def _start_the_run(user_key: str, project_id: str, attachment_id: str, simulate_
         session.pop("simulateCancelRequested", None)
         session.pop("pauseReason", None)
         record["builderSession"] = session
-        agents_dataset_resolution.retire_go_ons(spec, attachment_id, by=mode, now=now)
+        if mode == "auto":
+            agents_dataset_resolution.retire_go_ons(spec, attachment_id)
         dataflow_docs.write(user_key, project_id, spec, agents_spec_reads._agent_actor(user_key, spec, attachment_id, "simulate"))
 
 
@@ -536,13 +538,21 @@ class SimulationDriver:
         return {"status": "paused", "mode": self.mode, "reason": session["pauseReason"]}
 
     def _set_current(self, ref: str | None) -> None:
-        def _mutate(session):
+        """The node the run acts on now (``currentRef``). A Step carries out
+        the go-ons of that node alone, in the same write
+        (``dataset_resolution.retire_go_ons``): the go-on of another loader,
+        a later one in plan order, stays for a Step that acts on it."""
+        with self._locked():
+            spec, record, session, _ = self._fresh()
             if ref is None:
                 session.pop("currentRef", None)
             else:
                 session["currentRef"] = ref
-
-        self._write_session(_mutate)
+                node_id = (session.get("nodeIds") or {}).get(ref)
+                if self.mode == "step" and node_id:
+                    agents_dataset_resolution.retire_go_ons(spec, self.attachment_id, node_id=node_id)
+            record["builderSession"] = session
+            self._write(spec)
 
     def _cancelled(self) -> bool:
         if self.stop.is_set():

@@ -732,43 +732,24 @@ def mark_dataset_installed(spec: dict, dataset_id: str) -> list[str]:
 #: next one that asks once this is over.
 GOES_ON_LEASE_S = 20
 
-#: Who starts a run of a plan, as ``retire_go_ons`` reads it: a Build &
-#: validate, a Step (the simulation's modes) and a row's Solve
-#: (``node_work.BY_ROW``).
-_BUILD, _STEP, _ROW = "auto", "step", "node"
-
-
-def retire_go_ons(spec: dict, plan_id: str, *, by: str, node_id: str | None = None,
-                  now: float | None = None) -> bool:
-    """Take off, in *spec*, the go-ons (``goesOn``) that a run of the plan
-    *plan_id* starting now carries out, whichever tab starts it, so that none
-    starts a run again however this one ends: a Stop, a pause, a node that
-    fails. The plan's own controls go on with it from then on.
-
-    A Build & validate (*by* ``auto``) builds every node of the plan, so it
-    carries out every go-on of the plan. A Step is one action: one a tab
-    started for a step go-on it took within :data:`GOES_ON_LEASE_S` carries
-    out that one alone, so each loader an Apply released for its Step gets
-    one; any other Step is a person driving the plan, and carries out them
-    all. A row's Solve (*by* ``node``) of *node_id* carries out that node's.
-    Returns whether any went."""
-    held = []
+def retire_go_ons(spec: dict, plan_id: str, *, node_id: str | None = None) -> bool:
+    """Take off, in *spec*, the go-ons (``goesOn``) of the plan *plan_id*
+    that a run acting on its nodes carries out, whichever tab started it, so
+    that none starts a run again however this one ends: a Stop, a pause, a
+    node that fails. A run carries out the go-ons of the nodes it acts on: a
+    Build & validate every node of the plan (*node_id* None), as it starts; a
+    Step the one node it steps, as it acts on it; a row's Solve its own node,
+    as it starts. Returns whether any went."""
+    went = False
     for record in attachments.list_attachments(spec):
         state = record.get(RECORD_KEY)
         goes_on = state.get("goesOn") if isinstance(state, dict) else None
-        if isinstance(goes_on, dict) and goes_on.get("attachmentId") == plan_id:
-            held.append((record, state, goes_on))
-    if by == _ROW:
-        held = [entry for entry in held if entry[2].get("nodeId") == node_id]
-    elif by == _STEP and now is not None:
-        taken = [entry for entry in held if entry[2].get("continueWith") == _STEP
-                 and now - float(entry[2].get("claimedAt") or 0) < GOES_ON_LEASE_S]
-        if taken:
-            held = [max(taken, key=lambda entry: float(entry[2].get("claimedAt") or 0))]
-    for record, state, _goes_on in held:
-        state.pop("goesOn", None)
-        record["revision"] = int(record.get("revision", 1)) + 1
-    return bool(held)
+        if (isinstance(goes_on, dict) and goes_on.get("attachmentId") == plan_id
+                and (node_id is None or goes_on.get("nodeId") == node_id)):
+            state.pop("goesOn", None)
+            record["revision"] = int(record.get("revision", 1)) + 1
+            went = True
+    return went
 
 
 def held_datasets(spec: dict | None) -> set[str]:

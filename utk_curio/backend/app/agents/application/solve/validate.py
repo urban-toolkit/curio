@@ -13,7 +13,7 @@ import time as _time
 import uuid
 
 from utk_curio.backend.app.agents.application import delegation
-from utk_curio.backend.app.agents.application.errors import AgentServiceError
+from utk_curio.backend.app.agents.application.errors import AgentServiceError, PlanBusy
 from utk_curio.backend.app.agents.domain import content
 from utk_curio.backend.app.agents.domain import labels
 from utk_curio.backend.app.agents.domain.counts import count_label
@@ -117,11 +117,11 @@ def validate_node_stream(
         # A row's Solve: never over a build of its plan, nor over Solve this
         # node running on the same node.
         if agents_node_work.build_running(session):
-            raise AgentServiceError(agents_node_work.BUILD_RUNNING, 409)
+            raise PlanBusy(agents_node_work.BUILD_RUNNING)
         if agents_node_work.solve_this_node_over(user_key, spec, node_id):
-            raise AgentServiceError(agents_node_work.NODE_SOLVING, 409)
+            raise PlanBusy(agents_node_work.NODE_SOLVING)
     if agents_node_work.validation_running(session):
-        raise AgentServiceError("a validation is already running for this attachment", 409)
+        raise PlanBusy("a validation is already running for this attachment")
     manifest = agents_catalog._resolve_definition(user_key, record.get("coord", ""))
     resolution = delegation.resolve(
         user_key, project_id, manifest, "node.content.generate"
@@ -187,17 +187,17 @@ def _mark_validating(user_key: str, project_id: str, attachment_id: str, now: fl
         record = agents_spec_reads._record_or_404(spec, attachment_id)
         session = record.get("builderSession") or {}
         if by == agents_node_work.BY_ROW and agents_node_work.build_running(session):
-            raise AgentServiceError(agents_node_work.BUILD_RUNNING, 409)
+            raise PlanBusy(agents_node_work.BUILD_RUNNING)
         if agents_node_work.validation_running(session):
-            raise AgentServiceError("a validation is already running for this attachment", 409)
+            raise PlanBusy("a validation is already running for this attachment")
         session["validatingSince"] = now
         session["validatingRef"] = ref
         session["validatingNodeId"] = node_id
         session["validatingBy"] = by
         session["validatingBootId"] = agents_node_work.this_start()
         record["builderSession"] = session
-        if by == agents_node_work.BY_ROW:
-            agents_dataset_resolution.retire_go_ons(spec, attachment_id, by=by, node_id=node_id)
+        if by == agents_node_work.BY_ROW and node_id:
+            agents_dataset_resolution.retire_go_ons(spec, attachment_id, node_id=node_id)
         dataflow_docs.write(user_key, project_id, spec, agents_spec_reads._agent_actor(user_key, spec, attachment_id, "validate"))
 
 

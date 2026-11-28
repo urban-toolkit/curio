@@ -15,6 +15,7 @@ import uuid
 from utk_curio.backend.app.agents.application import attachments
 from utk_curio.backend.app.agents.application import verify
 from utk_curio.backend.app.agents.domain import content
+from utk_curio.backend.app.agents.repositories import sessions
 from utk_curio.backend.app.agents.application import dataset_resolution as agents_dataset_resolution
 from utk_curio.backend.app.agents.application import spec_reads as agents_spec_reads
 from utk_curio.backend.app.agents.application.proposals import store as agents_store
@@ -210,6 +211,7 @@ def _settle_discovery_acquisitions(user_key: str, project_id: str) -> list[dict]
     landed = _landed_downloads(spec, held)
     refused = _add_to_the_dataflow(agents_spec_reads._acting_user(), project_id, landed) if landed else None
     moved: list[dict] = []
+    told: tuple[str, list] | None = None
     with projects_storage.spec_write_lock(user_key, project_id):
         fresh = dataflow_docs.live(user_key, project_id)
         if fresh is None:
@@ -217,12 +219,14 @@ def _settle_discovery_acquisitions(user_key: str, project_id: str) -> list[dict]
         changed = agents_dataset_resolution.settle_acquisitions(fresh, held) if held else []
         _say_which_joined(fresh, {row["datasetId"] for row in landed if row.get("installed")})
         if refused is not None:
-            _say_it_could_not_join(fresh, *refused)
+            told = _say_it_could_not_join(fresh, *refused)
         changed += agents_dataset_resolution.settle_installs(fresh)
         if changed:
             moved = agents_simulation.follow_the_sources(user_key, fresh)
         if changed or refused is not None:
             dataflow_docs.write(user_key, project_id, fresh, dataflow_docs.by_curio(user_key, "dataset"))
+    if told is not None:
+        _tell_the_chats(user_key, project_id, *told)
     return moved
 
 
@@ -254,19 +258,40 @@ def _say_which_joined(spec: dict, joined: set) -> None:
                 pick["installed"] = True
 
 
-def _say_it_could_not_join(spec: dict, row: dict, exc: Exception) -> None:
+def _say_it_could_not_join(spec: dict, row: dict, exc: Exception) -> tuple[str, list[tuple[str, str]]]:
     """Each pick whose download landed as *row*'s dataset, which the Data
     Catalog would not add to the dataflow (*exc*), says so where what comes
     of it shows (``next``), in Curio's words first, so the name keeps its
-    case. The dataset is the account's, so its loader still reads it."""
+    case. The dataset is the account's, so its loader still reads it.
+    Returns the sentence and the chats that say it in a turn, as they said
+    the pick (:func:`_tell_the_chats`): each such pick's Finder's, and every
+    chat that asked for its card, by attachment and session."""
     name = row.get("name") or row["datasetId"]
     said = f"The downloaded dataset {name} could not be added to the dataflow: {str(exc)[:200].rstrip('.')}."
+    chats: list[tuple[str, str]] = []
     for record in attachments.list_attachments(spec):
         state = record.get(agents_dataset_resolution.RECORD_KEY)
         picks = state.get("picks") if isinstance(state, dict) else None
         if any(isinstance(pick, dict) and str(pick.get("datasetId") or "") == row["datasetId"] for pick in picks or []):
             state["next"] = said
             record["revision"] = int(record.get("revision", 1)) + 1
+            for chat in [str(record.get("attachmentId") or ""), *agents_dataset_resolution.askers_of(state)]:
+                session = (attachments.get_attachment(spec, chat) or {}).get("sessionId")
+                if chat and isinstance(session, str) and (chat, session) not in chats:
+                    chats.append((chat, session))
+    return said, chats
+
+
+def _tell_the_chats(user_key: str, project_id: str, said: str, chats: list[tuple[str, str]]) -> None:
+    """Each of *chats* (attachment, session) says *said* in an agent turn,
+    as a pick's chats say what comes of it: once a download lands, its add
+    to the dataflow is what comes of the pick. A chat that cannot be
+    written is logged; the record's ``next`` says it all the same."""
+    for chat, session in chats:
+        try:
+            sessions.append_turns(user_key, project_id, session, chat, [sessions.make_turn("agent", said)])
+        except Exception:  # noqa: BLE001 - the record says it either way
+            log.warning("Could not say in %s that a download could not join the dataflow", chat, exc_info=True)
 
 
 def _held_discovery_resources(project_id: str) -> dict:

@@ -161,13 +161,17 @@ def claim_goes_on(project_id: str, attachment_id: str):
     plan still waits to go on; with ``"retryAfterS"`` and nothing to run for
     another tab of his that asks moments after one took it; ``{"delegated":
     null}`` for anyone else, and once the plan went on without it. A body
-    ``{"failed": "<why>"}`` says his tab's start of the run was refused: the
-    go-on goes, and the record says why."""
+    ``{"failed": "<why>", "taken": <the go-on's claimedAt>}`` says his tab's
+    start of the run that take started was refused for good: the go-on goes,
+    with the plan's others of its kind, and the record says why. A report
+    that names another take changes nothing."""
     try:
         flow = _dataflow(project_id)
-        failed = (request.get_json(silent=True) or {}).get("failed")
+        body = request.get_json(silent=True) or {}
+        failed, taken = body.get("failed"), body.get("taken")
         answer = agents_services.claim_goes_on(
             flow.key, flow.project_id, attachment_id, failed=str(failed) if failed else None,
+            taken=taken if isinstance(taken, (int, float)) and not isinstance(taken, bool) else None,
         )
     except projects_repo.NotFoundError:
         return _error("project not found", 404)

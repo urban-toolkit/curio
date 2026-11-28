@@ -10,11 +10,13 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 import time
 
 from utk_curio.backend.app.agents.application import attachments
 from utk_curio.backend.app.agents.application import verify
 from utk_curio.backend.app.agents.application.errors import AgentServiceError
+from utk_curio.backend.app.agents.domain import labels
 from utk_curio.backend.app.agents.infrastructure import egress
 from utk_curio.backend.app.agents.infrastructure import provider_config
 from utk_curio.backend.app.agents.repositories import sessions
@@ -330,7 +332,8 @@ def _clock() -> float:
     return time.time()
 
 
-def claim_goes_on(user_key: str, project_id: str, attachment_id: str, failed: str | None = None) -> dict:
+def claim_goes_on(user_key: str, project_id: str, attachment_id: str, failed: str | None = None,
+                  taken: float | None = None) -> dict:
     """How the plan that the pick on this Dataset Finder (*attachment_id*)
     waited on goes on, once the owner added the dataset an editor picked, as
     the tab of the editor who picked (``pickedBy``) is answered:
@@ -343,9 +346,15 @@ def claim_goes_on(user_key: str, project_id: str, attachment_id: str, failed: st
     take is told to ask again then (``retryAfterS``), with nothing to run,
     as the first starts it.
 
-    *failed*: his tab's start of that run was refused, which it says. The
-    go-on goes, so no tab starts the run again with no click, and the record
-    says why and which control on the plan's line goes on with it.
+    *failed*: his tab's start of that run was refused for good, which it
+    says, naming the take it answers (*taken*, the go-on's ``claimedAt``,
+    which the answer carries): a report of another take changes nothing. The
+    go-on goes, with the plan's others of its kind, which would start the
+    same run (:func:`_its_start_failed`), so no tab starts it again with no
+    click, and each record says why and which control on the plan's line
+    goes on with it. A start refused only because the plan runs something
+    now (``errors.PlanBusy``) is no failure: the tab keeps the go-on and asks
+    again, and waits its turn.
 
     Outside a plan (``builds-the-node``), the node's builder starts from his
     request, as a direct pick outside a plan starts it, through the same
@@ -368,11 +377,9 @@ def claim_goes_on(user_key: str, project_id: str, attachment_id: str, failed: st
         if not isinstance(goes_on, dict) or not account or state.get("pickedBy") != account:
             return {"delegated": None}
         if failed is not None:
-            state.pop("goesOn")
-            control = _ITS_CONTROL.get(str(goes_on.get("continueWith") or ""), _ITS_CONTROL["build"])
-            state["next"] = (f"The plan could not go on: {str(failed).strip().rstrip('.')[:200]}. "
-                             f"{control}, on the plan's line, goes on with it.")
-            record["revision"] = int(record.get("revision", 1)) + 1
+            if taken is None or float(goes_on.get("claimedAt") or 0) != float(taken):
+                return {"delegated": None}
+            _its_start_failed(fresh, goes_on, failed)
             dataflow_docs.write(user_key, project_id, fresh, agents_spec_reads._person(user_key, "dataset"))
             return {"delegated": None}
         outside = goes_on.get("status") == BUILDS_THE_NODE
@@ -396,7 +403,43 @@ def claim_goes_on(user_key: str, project_id: str, attachment_id: str, failed: st
         if (delegated or {}).get("status") not in ("delegating", "session-running"):
             delegated = _say_the_builder_could_not_start(user_key, project_id, attachment_id, delegated)
         return {"delegated": delegated}
-    return {"delegated": {key: value for key, value in goes_on.items() if key != "claimedAt"}}
+    # The take it answers (``claimedAt``): a report of its start names it.
+    return {"delegated": dict(goes_on)}
+
+
+#: How far a reason a tab reports, or a builder gives, is said.
+_REASON_MAX_CHARS = 200
+
+
+def _plain(text: object) -> str:
+    """*text* as plain words, bounded: no markup, no line breaks or tabs,
+    no control character, at most :data:`_REASON_MAX_CHARS` characters, and
+    no stop at its end, which the sentence it joins puts."""
+    words = re.sub(r"<[^>]*>", " ", str(text or ""))
+    words = "".join(char for char in words if char.isprintable() or char.isspace())
+    words = " ".join(words.replace("<", " ").replace(">", " ").split())
+    return labels.fit(words, _REASON_MAX_CHARS).rstrip(".")
+
+
+def _its_start_failed(spec: dict, goes_on: dict, failed: object) -> None:
+    """A tab's start of the run *goes_on* names was refused for good
+    (*failed*, why, as the tab reports it). The go-on goes, and so do the
+    plan's other go-ons of its kind, a Build & validate's or a Step's, which
+    would start the same run and fail again, a toast each time; a row's
+    Solve is its node's alone. Each record says why, in plain words, and
+    which control on the plan's line goes on (``next``), so it is said once."""
+    way = str(goes_on.get("continueWith") or "")
+    control = _ITS_CONTROL.get(way, _ITS_CONTROL["build"])
+    said = f"The plan could not go on: {_plain(failed)}. {control}, on the plan's line, goes on with it."
+    for record in attachments.list_attachments(spec):
+        state = record.get(agents_dataset_resolution.RECORD_KEY)
+        other = state.get("goesOn") if isinstance(state, dict) else None
+        if not isinstance(other, dict) or other.get("attachmentId") != goes_on.get("attachmentId"):
+            continue
+        if other is goes_on or (way in ("build", "step") and other.get("continueWith") == way):
+            state.pop("goesOn")
+            state["next"] = said
+            record["revision"] = int(record.get("revision", 1)) + 1
 
 
 def _say_the_builder_could_not_start(user_key: str, project_id: str, attachment_id: str,
@@ -405,11 +448,20 @@ def _say_the_builder_could_not_start(user_key: str, project_id: str, attachment_
     start (*delegated*, :func:`_delegate_confirmed_fetch`'s answer: a node
     being solved, no builder, a model that cannot run, or no source it can
     load). The Finder's record says so where what comes of the pick shows
-    (``next``), with the control that builds the loader, and the answer says
-    the same to the tab that asked, which shows it."""
-    reason = str((delegated or {}).get("reason") or "no source it can load was recorded").strip().rstrip(".")
-    said = (f"The loader's builder could not start: {reason[:200]}. "
-            "Solve this node, in its Node Builder's chat, builds it.")
+    (``next``), with what to do next as fits the reason, and the answer says
+    the same to the tab that asked, which shows it: no builder, and a portal
+    file to import, each say their own step; a builder that could not run
+    leaves Solve this node, in its Node Builder's chat; no source to load, a
+    pick on its Dataset Finder's card."""
+    status = (delegated or {}).get("status")
+    reason = _plain((delegated or {}).get("reason") or "no source it can load was recorded")
+    if status in ("no-builder", "manual-download"):
+        then = ""
+    elif delegated is None:
+        then = " Pick a source on its Dataset Finder's card."
+    else:
+        then = " Solve this node, in its Node Builder's chat, builds it once that is settled."
+    said = f"The loader's builder could not start: {reason}.{then}"
     try:
         with projects_storage.spec_write_lock(user_key, project_id):
             fresh = agents_spec_reads._live_spec_or_404(user_key, project_id)
