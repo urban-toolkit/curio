@@ -2551,8 +2551,9 @@ attached to: *on the canvas*, *on* a node, or *from* one node *to* another for a
 connection. Its **More** menu renames the conversation, edits the initial intent
 the agent starts from, clears the conversation, and says how many tokens it
 used. **Show run details**, in the same menu, is your own setting for every
-chat in this browser: under each reply, the skills its run used, its time and
-tokens and the tools it called, and the cards of its run's trace. A reply that
+chat in this browser: under each reply, one line with the skills its run used,
+its time and tokens and the tools it called, and the cards of its run's trace.
+A tool call an agent writes into its reply as text never shows in it. A reply that
 suggests what to ask next offers **Suggestions**: a pick puts one in the
 message box for you to edit or send. A change an agent makes to
 your dataflow (a node's code or settings, a new node, a plan) lands at once, for
@@ -2589,7 +2590,7 @@ Type `/` at the start of a message to list the agent's
 [skills](SKILL-CATALOG.md#3-using-a-skill). Pick one with the arrow keys and Enter, or a
 click, or keep typing its name, then write the rest of your message: the skill
 goes to the agent with it, as in `/map-edits remove the two tallest towers`.
-Escape closes the list. With **Show run details**, a line under each reply
+Escape closes the list. With **Show run details**, the line under each reply
 names the skills its run used; hover a name to see how the run came to hold it.
 
 The **Dataflow Builder** is the composite agent that plans a whole dataflow. Its
