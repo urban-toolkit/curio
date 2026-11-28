@@ -353,6 +353,21 @@ class TestThePlansCard:
             })"""
         )
         assert cut == [], f"the plan card cuts these names short: {cut}"
+        # Board S02 draws a row's Solve 22px tall. It stays as easy to hit as
+        # main's (6px above and below its type, about 27px): it answers a
+        # pointer 2px past its drawn top and bottom.
+        solve = card.get_by_role("button", name=re.compile(r"^Solve node ")).first
+        expect(solve).to_be_visible(timeout=15000)
+        reach = solve.evaluate(
+            """(button) => {
+                const box = button.getBoundingClientRect();
+                const x = box.left + box.width / 2;
+                const hit = (y) => button.contains(document.elementFromPoint(x, y));
+                return {height: box.height, above: hit(box.top - 2), below: hit(box.bottom + 2)};
+            }"""
+        )
+        assert abs(reach["height"] - 22) <= 1 and reach["above"] and reach["below"], (
+            f"a row's Solve is not drawn 22px tall with a reach past its edges: {reach}")
         save_workflow_test_screenshot(
             page, SCREENSHOT_STEM, test_name="plan_card",
             fit_reactflow=False,

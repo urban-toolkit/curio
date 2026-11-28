@@ -362,10 +362,17 @@ def _goal_line_reads_whole(line, width: int) -> None:
 
     # 3. A long goal is cut short with an ellipsis rather than mid-word, is
     #    still wide enough to read, and leaves its Edit button on the line.
+    #    The goal is longer than the line in the font it is drawn in, measured
+    #    (its text wider than its box), so the claim shows in every window this
+    #    runs in, whatever the font.
     _write_goal(line, LONG_GOAL)
     shown = line.get_by_text(LONG_GOAL, exact=True).evaluate(
         "el => ({ client: el.clientWidth, scroll: el.scrollWidth,"
         " overflow: getComputedStyle(el).textOverflow })"
+    )
+    assert shown["scroll"] > shown["client"] + 1, (
+        f"the long goal fits the line {where} ({shown['scroll']}px of text in "
+        f"{shown['client']}px), so nothing shows it cut short"
     )
     assert shown["overflow"] == "ellipsis", (
         f"a goal longer than the line is cut mid-word {where} "
