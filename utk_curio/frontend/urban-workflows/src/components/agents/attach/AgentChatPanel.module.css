@@ -640,16 +640,15 @@
 }
 
 /* A reply's run details, on one line (board S02-details): the skills its run
-   held or loaded, its time and tokens, and the tools it called. The quietest
-   of the lines under a reply, each skill's and tool's name in the type the
-   docs give a skill's name. */
+   held or loaded, its time and tokens, and the tools it called, in the line's
+   own grey; a skill's name in the text's font, a tool's in the code font. */
 .turnSkills {
-  color: var(--curio-text-muted, var(--curio-text-meta));
+  color: var(--curio-text-secondary);
 }
 
-.turnSkill {
+.turnTool {
   font-family: var(--curio-font-mono, ui-monospace, monospace);
-  font-size: 10.5px;
+  font-size: 11px;
 }
 
 .agentRowAvatar {

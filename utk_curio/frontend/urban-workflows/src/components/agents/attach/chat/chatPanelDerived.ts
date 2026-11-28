@@ -49,56 +49,85 @@ function isCandidates(payload: unknown): boolean {
 }
 
 /** Whether *payload* is a tool call a model wrote as text, in a shape the
- * runtime reads one (`content.extract_tool_request_attempt`): a
- * `toolRequest` or a `delegateRequest`, or the bare `{tool, params}`. */
+ * runtime reads one (`content.calls_in_curio_blocks`): a `toolRequest` or a
+ * `delegateRequest`, or the bare `{tool, params}`. */
 function isToolCall(payload: unknown): boolean {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) return false;
   const call = payload as { toolRequest?: unknown; delegateRequest?: unknown; tool?: unknown; params?: unknown };
   const isObject = (value: unknown) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
-  return isObject(call.toolRequest) || isObject(call.delegateRequest) || (typeof call.tool === "string" && isObject(call.params));
+  return (
+    "toolRequest" in call ||
+    "delegateRequest" in call ||
+    (typeof call.tool === "string" && isObject(call.params))
+  );
 }
 
-/** A fenced block of any language tag, as the runtime reads one. */
-const FENCED = /```[A-Za-z0-9_.-]*[ \t]*\n([\s\S]*?)\n?```/g;
+/** A fenced block of any language tag, as the runtime reads one: its tag,
+ * then its body. */
+const FENCED = /```([A-Za-z0-9_.-]*)[ \t]*\n([\s\S]*?)\n?```/g;
 
-/** The start of an object a reply's cut may end in: candidates, or a call. */
+/** Curio's own fence, which the protocol writes a request in. */
+const CURIO_FENCE = "curio.v1";
+
+/** The start of a candidates object a reply's cut may end in. */
 const OPENS_CANDIDATES = /^\{\s*"datasetCandidates"\s*:/;
-const OPENS_A_CALL = /^\{\s*"(?:toolRequest|delegateRequest)"\s*:/;
 
-/** Whether *text* is the start of an object the reply's cut ended in, as
- * *opens* matches it: it does not parse. The chat keeps a delegated reply's
- * first 2,000 characters (`delegates._run_delegate_traced`), and a model's
- * reply may end at its output cap. */
-function isCut(text: string, opens: RegExp): boolean {
-  return opens.test(text) && parsed(text) === undefined;
+/** Whether *text* is the start of a candidates object the reply's cut ended
+ * in: it does not parse. The chat keeps a delegated reply's first 2,000
+ * characters (`delegates._run_delegate_traced`). */
+function isCutCandidates(text: string): boolean {
+  return OPENS_CANDIDATES.test(text) && parsed(text) === undefined;
+}
+
+/** Whether the body of a block in Curio's own fence is a call: one that
+ * parses as a call, or broken JSON naming a request, as the server counts
+ * one (`content.calls_in_curio_blocks`). */
+function isCallBlock(body: string): boolean {
+  const payload = parsed(body);
+  return payload === undefined ? /"(?:toolRequest|delegateRequest)"/.test(body) : isToolCall(payload);
+}
+
+/** How a reply's words are drawn: whether a card shows the candidates it
+ * printed (`candidatesShownFor`), and whether the server marked calls in it
+ * that did not run (`callsNotRunIn`). */
+export interface ReplyShown {
+  candidatesShown?: boolean;
+  callsNotRun?: boolean;
 }
 
 /**
- * A reply's words as the chat draws them (board F4). A tool call a model
- * wrote into the text, bare or in a fence, whole or cut, is never drawn: the
- * runtime runs a call or refuses it, and says so. The candidates a Dataset
- * Finder printed are left out only where their card shows them
- * (*candidatesShown*, board S08); with no card, they are the reply's whole
- * answer, and are drawn. The agents read the reply whole. Any other text is
- * drawn as it is.
+ * A reply's words as the chat draws them (board F4). The candidates a
+ * Dataset Finder printed, bare or fenced, whole or cut, are left out only
+ * where a card shows them (*candidatesShown*, board S08); with no card, they
+ * are the reply's whole answer, and are drawn. A call the model wrote as
+ * text in Curio's own fence is left out only where the server marked the
+ * reply as holding calls that did not run (*callsNotRun*): a call quoted in
+ * any other fence is the reply's own words, such as an example of a call,
+ * and is drawn as written. The agents read the reply whole. Any other text
+ * is drawn as it is.
  */
-export function shownReplyText(text: string, candidatesShown = false): string {
-  const hidden = (payload: unknown) => isToolCall(payload) || (candidatesShown && isCandidates(payload));
-  const cut = (body: string) => isCut(body, OPENS_A_CALL) || (candidatesShown && isCut(body, OPENS_CANDIDATES));
+export function shownReplyText(text: string, shown: ReplyShown = {}): string {
+  const { candidatesShown = false, callsNotRun = false } = shown;
   const whole = text.trim();
-  if (hidden(parsed(whole)) || cut(whole)) return "";
+  if (candidatesShown && (isCandidates(parsed(whole)) || isCutCandidates(whole))) return "";
   let removed = false;
-  let kept = text.replace(FENCED, (block: string, body: string) => {
-    if (!hidden(parsed(body.trim()))) return block;
+  let kept = text.replace(FENCED, (block: string, tag: string, body: string) => {
+    const inner = body.trim();
+    const candidates = candidatesShown && isCandidates(parsed(inner));
+    const call = callsNotRun && tag === CURIO_FENCE && isCallBlock(inner);
+    if (!candidates && !call) return block;
     removed = true;
     return "";
   });
-  // A fence the cut left open, around a call or the candidates: the reply's
-  // last fence, when it holds an odd number of them.
+  // A fence the cut left open, around the candidates or a marked call: the
+  // reply's last fence, when it holds an odd number of them.
   const at = kept.lastIndexOf("```");
   if (at >= 0 && (kept.match(/```/g) ?? []).length % 2 === 1) {
-    const head = /^```[A-Za-z0-9_.-]*[ \t]*\n/.exec(kept.slice(at));
-    if (head && cut(kept.slice(at + head[0].length).trim())) {
+    const head = /^```([A-Za-z0-9_.-]*)[ \t]*\n/.exec(kept.slice(at));
+    const rest = head ? kept.slice(at + head[0].length).trim() : "";
+    const openCandidates = candidatesShown && isCutCandidates(rest);
+    const openCall = callsNotRun && head?.[1] === CURIO_FENCE && /"(?:toolRequest|delegateRequest)"/.test(rest);
+    if (head && (openCandidates || openCall)) {
       kept = kept.slice(0, at);
       removed = true;
     }
@@ -106,26 +135,35 @@ export function shownReplyText(text: string, candidatesShown = false): string {
   return removed ? kept.trim() : text;
 }
 
-/** What the chat says in place of a reply whose words were only tool calls
- * written as text (`onlyCalls`). */
+/** What the chat says in place of a reply whose words were only calls the
+ * server marked as written as text and not run. */
 export const CALLS_ONLY_WORDS = "Its reply was a tool call written as text, which did not run.";
 
-/** Whether a reply's words were tool calls its model wrote as text and
- * nothing else, which `shownReplyText` leaves none of: calls no tool of the
- * run answered, since the runtime keeps none of a call it runs or gives up
- * on in the words (`tool_rounds._handle_tool_reply`). */
-export function onlyCalls(text: string): boolean {
-  return text.trim() !== "" && shownReplyText(text) === "";
+/** What the chat says under a reply whose words held such a call beside
+ * words of their own. */
+export const CALLS_HELD_WORDS = "Its reply held a tool call written as text, which did not run.";
+
+/** Whether the server marked *turn* as holding, in its words, calls its
+ * model wrote as text that the turn did not run (a `callNotRun` part): its
+ * runtime runs, corrects or drops every call it reads, leaving none of them
+ * in the words, and keeps a call quoted as an example unmarked. */
+export function callsNotRunIn(turn: AgentSessionTurn): boolean {
+  return (turn.content ?? []).some((part) => part.type === "callNotRun");
 }
 
 /** Whether a card in the chat shows the candidates the agent turn at
- * *index* of *turns* printed: the turn carries their card itself, or the
+ * *index* of *turns* printed: the turn carries their card itself; or the
  * turn after it does, as the runtime offers the card of a delegated
- * Finder's reply right below it. */
+ * Finder's reply right below it; or the turn after it says, as the server
+ * wrote it, that another chat's card shows them (`candidatesElsewhere`). */
 export function candidatesShownFor(turns: AgentSessionTurn[], index: number): boolean {
-  const carriesACard = (turn: AgentSessionTurn | undefined) =>
-    turn?.role === "agent" && (turn.content ?? []).some((part) => part.type === "datasetCandidates");
-  return carriesACard(turns[index]) || carriesACard(turns[index + 1]);
+  const carries = (turn: AgentSessionTurn | undefined, type: string) =>
+    turn?.role === "agent" && (turn.content ?? []).some((part) => part.type === type);
+  return (
+    carries(turns[index], "datasetCandidates") ||
+    carries(turns[index + 1], "datasetCandidates") ||
+    carries(turns[index + 1], "candidatesElsewhere")
+  );
 }
 
 /** Whether an agent turn draws nothing in the chat: its words were only

@@ -146,8 +146,27 @@ export interface AgentDelegationPart {
   llmLabel?: string;
 }
 
+/** The server's mark on a turn whose words keep calls its model wrote as
+ * text in Curio's own fence and the turn did not run (`content.
+ * calls_in_curio_blocks`): each by its tool or capability, null for one too
+ * broken to name. The chat leaves those calls out and says they did not run. */
+export interface AgentCallNotRunPart {
+  type: "callNotRun";
+  tools: Array<string | null>;
+}
+
+/** On a Dataset Finder's turn that says where the card of its candidates
+ * is: the chat of the agent that asked (`delegates.say_candidates_elsewhere`),
+ * so the chat leaves the candidates out of the Finder's reply before it. */
+export interface AgentCandidatesElsewherePart {
+  type: "candidatesElsewhere";
+  attachmentId: string | null;
+}
+
 export type AgentContentPart =
   | AgentSuggestedPromptsPart
+  | AgentCallNotRunPart
+  | AgentCandidatesElsewherePart
   | AgentCardPart
   | AgentProposalPart
   | AgentChangePart

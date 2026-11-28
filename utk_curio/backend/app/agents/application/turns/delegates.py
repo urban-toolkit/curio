@@ -111,6 +111,36 @@ def say_no_card(user_key: str, project_id: str, attachment_id: str | None, why: 
         log.warning("Could not say why %s's candidates made no card", attachment_id, exc_info=True)
 
 
+def candidates_elsewhere_words(count: int, asker: str | None) -> str:
+    """What a Dataset Finder's chat says when the card of the *count*
+    candidates it found is in the chat of the agent that asked, *asker*."""
+    where = f"the {asker}'s chat" if asker else "the chat that asked,"
+    return f"I found {count} candidate{_plural_s(count)}; {'it is' if count == 1 else 'they are'} in {where} to pick from."
+
+
+def say_candidates_elsewhere(user_key: str, project_id: str, attachment_id: str | None, card: dict, *,
+                             asker_name: str | None, asker_attachment_id: str | None) -> None:
+    """Say in the chat of the Dataset Finder *attachment_id* where the card
+    of its candidates, *card*, is: in the chat of the agent that asked
+    (*asker_attachment_id*, named *asker_name*), whose turn holds it. Its
+    part (``candidatesElsewhere``) tells the chat that its reply's candidates
+    are shown there, so the reply is drawn without them (board F4)."""
+    if not attachment_id or attachment_id == asker_attachment_id:
+        return
+    lanes = card.get("lanes") if isinstance(card, dict) else None
+    count = sum(len(rows) for rows in (lanes or {}).values() if isinstance(rows, list))
+    try:
+        spec = dataflow_docs.read(user_key, project_id) or {}
+        session_id = (attachments.get_attachment(spec, attachment_id) or {}).get("sessionId")
+        if isinstance(session_id, str):
+            sessions.append_turns(user_key, project_id, session_id, attachment_id, [sessions.make_turn(
+                "agent", candidates_elsewhere_words(count, asker_name),
+                content=[{"type": "candidatesElsewhere", "attachmentId": asker_attachment_id}],
+            )])
+    except Exception:  # noqa: BLE001 - the card is in the chat that asked either way
+        log.warning("Could not say where %s's candidates are", attachment_id, exc_info=True)
+
+
 def _mint_candidates_from_delegate(
     loop_ctx: dict, child_text: str, catalog_rows: list, *, name: str | None = None
 ) -> tuple[dict | None, str, str]:
@@ -475,11 +505,15 @@ def _run_delegate_traced(
                     + (f" ({detail})" if detail else "")
                 )
             lines.append(f"{int((time.monotonic() - started) * 1000)} ms")
+            kept = (text or "")[:2000]
+            # A call the delegate wrote as text and its run did not run stays
+            # in its words; the chat leaves it out and says so (board F4).
+            left = content.calls_in_curio_blocks(kept)
             sessions.append_turns(
                 user_key, project_id, home_session_id, home_attachment_id,
                 [sessions.make_turn(
                     "agent",
-                    (text or "")[:2000],
+                    kept,
                     error=status != "ok",
                     execution=child,
                     # The delegated run's trace: a run detail, which the
@@ -490,7 +524,7 @@ def _run_delegate_traced(
                         "title": f"Delegated task · {status}",
                         "lines": [l[:300] for l in lines[:10]],
                         "runDetails": True,
-                    }],
+                    }, *([{"type": "callNotRun", "tools": left}] if left else [])],
                 )],
             )
     return status, text, child, home_attachment_id

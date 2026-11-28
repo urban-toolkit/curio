@@ -36,11 +36,12 @@ import styles from "../AgentChatPanel.module.css";
 import type { NodeChat } from "../../content/reviewCard/PlanNodesList";
 import type { RowSources } from "../../content/reviewCard/PlanNodeRow";
 import {
+  CALLS_HELD_WORDS,
   CALLS_ONLY_WORDS,
+  callsNotRunIn,
   drawsNothing,
   failedCallWords,
   lastingToolFailures,
-  onlyCalls,
   planNodeStateFor,
   shownReplyText,
   toolsCalledBy,
@@ -159,12 +160,14 @@ export const AgentTurn: React.FC<{
   // the dataflow.
   const ownNode = attachment.target.targetId ?? null;
   const ownRecord = isFinderOnNode ? attachment.sourceRecord ?? null : null;
-  // The reply's words, but for a tool call it wrote as text and the
-  // candidates it printed where their card shows them (board F4).
-  const shownText = t.error ? t.text : shownReplyText(t.text, candidatesShown);
-  // A reply that was only tool calls written as text, which did not run,
-  // says so in place of its words.
-  const callsOnly = !t.error && onlyCalls(t.text);
+  // The reply's words, but for the candidates it printed where a card shows
+  // them and the calls it wrote as text that the server marked as not run
+  // (board F4).
+  const callsNotRun = !t.error && callsNotRunIn(t);
+  const shownText = t.error ? t.text : shownReplyText(t.text, { candidatesShown, callsNotRun });
+  // A reply that was only such calls says so in place of its words; one
+  // that held one beside its own words says so under them.
+  const callsOnly = callsNotRun && t.text.trim() !== "" && !shownText;
   // A reply that was only candidates its card shows, with nothing else to
   // draw, takes no place in the chat (board S08).
   if (
@@ -360,6 +363,7 @@ export const AgentTurn: React.FC<{
           </div>
         ))}
         {canvasUnchanged ? <div className={styles.turnNote}>No changes were made to the canvas</div> : null}
+        {callsNotRun && shownText ? <div className={styles.turnNote}>{CALLS_HELD_WORDS}</div> : null}
         {/* Per-reply execution status (dev/80 amendment): running while THIS
             reply streams, stopped or failed; a reply that finished says its
             time and tokens on its run's line below. */}
@@ -381,7 +385,7 @@ export const AgentTurn: React.FC<{
                   {usedSkills.map((skill, j) => (
                     <React.Fragment key={skill.name}>
                       {j > 0 ? ", " : null}
-                      <span className={styles.turnSkill} data-tooltip={SKILL_USE_WORDS[skill.use]}>
+                      <span data-tooltip={SKILL_USE_WORDS[skill.use]}>
                         {skill.name}
                       </span>
                     </React.Fragment>
@@ -399,7 +403,7 @@ export const AgentTurn: React.FC<{
                   {toolsCalled.map((tool, j) => (
                     <React.Fragment key={tool}>
                       {j > 0 ? ", " : null}
-                      <span className={styles.turnSkill}>{tool}</span>
+                      <span className={styles.turnTool}>{tool}</span>
                     </React.Fragment>
                   ))}
                 </span>

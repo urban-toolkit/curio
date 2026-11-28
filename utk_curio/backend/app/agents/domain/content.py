@@ -1235,6 +1235,45 @@ def parse_parts(body: str) -> list[dict] | None:
 _REQUEST_TYPES = ("toolRequest", "delegateRequest")
 _ANY_BLOCK_RE = re.compile(r"```curio\.v1[ \t]*\n(.*?)\n?```", re.DOTALL)
 
+
+def calls_in_curio_blocks(text: str) -> list[str | None]:
+    """The tool calls and delegations *text* holds in Curio's own fence
+    (``curio.v1``), the fence the protocol writes a request in, each by its
+    tool or capability, None for one too broken to name. In the words a turn
+    keeps, these are calls the runtime did not run: a request it runs,
+    corrects or drops leaves the words. A call in any other fence, or bare,
+    is none of these, but the model's own words, such as an example of how
+    a tool is called. A block the words end inside, never closed (a
+    delegated reply kept to its first 2,000 characters), counts when it
+    names a request."""
+    text = text or ""
+    found: list[str | None] = []
+    opened = text.rfind(TAIL_FENCE)
+    if opened != -1 and "```" not in text[opened + len(TAIL_FENCE):]:
+        if any(f'"{key}"' in text[opened:] for key in REQUEST_KEYS):
+            found.append(None)
+        text = text[:opened]
+    for match in _ANY_BLOCK_RE.finditer(text):
+        body = match.group(1)
+        try:
+            payload = json.loads(body)
+        except (ValueError, TypeError):
+            if any(f'"{key}"' in body for key in REQUEST_KEYS):
+                found.append(None)
+            continue
+        if not isinstance(payload, dict):
+            continue
+        request, delegation = payload.get("toolRequest"), payload.get("delegateRequest")
+        if isinstance(request, dict):
+            found.append(request["tool"] if isinstance(request.get("tool"), str) else None)
+        elif isinstance(delegation, dict):
+            found.append(delegation["capability"] if isinstance(delegation.get("capability"), str) else None)
+        elif "toolRequest" in payload or "delegateRequest" in payload:
+            found.append(None)
+        elif isinstance(payload.get("tool"), str) and isinstance(payload.get("params"), dict):
+            found.append(payload["tool"])
+    return found
+
 # #269, #356: a datasetCandidates block that did not become a card. The model
 # wrote XML, or a fence whose JSON breaks the contract (a bad row, too many
 # rows, broken JSON) or is not the reply's last block, and the raw markup

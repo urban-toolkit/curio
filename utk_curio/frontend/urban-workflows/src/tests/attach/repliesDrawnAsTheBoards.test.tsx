@@ -3,11 +3,13 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
 /**
- * A reply as the boards draw it (fix round 3 of #1654):
+ * A reply as the boards draw it (fix rounds 3 and 4 of #1654):
  * - a Dataset Finder's candidates are left out of its reply only when a card
- *   shows them; with no card, the reply stays whole (board F4);
- * - a tool call a model wrote into its reply's text is never drawn (board F4),
- *   and a reply that was only such a call says that it did not run;
+ *   shows them, in its chat or, as the server says, in another chat's; with no
+ *   card, the reply stays whole (board F4);
+ * - a call the server marks as written as text and not run (`callNotRun`) is
+ *   not drawn, and the chat says it did not run (board F4); a call quoted in
+ *   a reply the server did not mark is drawn as written;
  * - with Show run details on, a reply's skills, time, tokens and tools are one
  *   line (board S02-details).
  */
@@ -88,32 +90,70 @@ describe("a Finder's candidates are left out only where a card shows them", () =
     expect(screen.getByText(PROSE)).toBeInTheDocument();
     expect(document.body.textContent).toContain("datasetCandidates");
   });
+
+  it("leaves them out where the server says another chat's card shows them, and says which chat", () => {
+    const WHERE = "I found 1 candidate; it is in the Node Builder's chat to pick from.";
+    renderChat(FINDER, [
+      reply(`${PROSE}\n\n\`\`\`curio.v1\n${BLOCK}\n\`\`\``),
+      reply(WHERE, { content: [{ type: "candidatesElsewhere", attachmentId: "att-nb" }] }),
+    ]);
+    expect(screen.getByText(PROSE)).toBeInTheDocument();
+    expect(screen.getByText(WHERE)).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain("datasetCandidates");
+  });
 });
 
-describe("a tool call written into a reply's text is never drawn", () => {
-  const CALLS = [
-    ["a request block", '{"toolRequest": {"tool": "dataflow.read", "params": {}}}'],
-    ["a delegation block", '{"delegateRequest": {"capability": "dataset.discover", "inputs": {}}}'],
-    ["a bare call", '{"tool": "dataflow.read", "params": {"nodeId": "n1"}}'],
-  ];
+/** The mark the server puts on a turn whose words keep a call it did not run. */
+const NOT_RUN = (tools: string[]) => ({ content: [{ type: "callNotRun", tools }] });
 
-  it.each(CALLS)("draws the words around %s, and not the call", (_what, call) => {
-    renderChat(agent(), [reply(`I read the dataflow first.\n\n\`\`\`json\n${call}\n\`\`\``)]);
-    expect(screen.getByText("I read the dataflow first.")).toBeInTheDocument();
+describe("a call the server says did not run is left out, and said; a quoted one is drawn", () => {
+  const CALLS = [
+    ["a request block", '{"toolRequest": {"tool": "web.search", "params": "heat"}}', ["web.search"]],
+    ["a delegation block", '{"delegateRequest": {"capability": "dataset.discover", "inputs": 3}}', ["dataset.discover"]],
+    ["a bare call", '{"tool": "web.search", "params": {"query": "heat"}}', ["web.search"]],
+  ] as const;
+
+  it.each(CALLS)("draws the words around %s it marks, says the call did not run, and draws not the call", (_what, call, tools) => {
+    renderChat(agent(), [reply(`I would search first.\n\n\`\`\`curio.v1\n${call}\n\`\`\``, NOT_RUN([...tools]))]);
+    expect(screen.getByText("I would search first.")).toBeInTheDocument();
+    expect(screen.getByText("Its reply held a tool call written as text, which did not run.")).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/"(?:tool|toolRequest|delegateRequest)"/);
   });
 
-  it("says, in place of a reply that was only a call, that the call did not run, and draws not the call", () => {
-    renderChat(agent(), [reply('```json\n{"toolRequest": {"tool": "dataflow.read", "params": {}}}\n```')]);
+  it("says, in place of a reply that was only a marked call, that the call did not run", () => {
+    renderChat(agent(), [
+      reply('```curio.v1\n{"toolRequest": {"tool": "web.search", "params": "heat"}}\n```', NOT_RUN(["web.search"])),
+    ]);
     expect(agentRows()).toHaveLength(1);
     expect(screen.getByText("Its reply was a tool call written as text, which did not run.")).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/"(?:tool|toolRequest|delegateRequest)"/);
   });
 
-  it("draws no call the reply's cut left open", () => {
-    renderChat(agent(), [reply('Reading it.\n\n```json\n{"toolRequest": {"tool": "dataflow.re')]);
+  it.each(CALLS)("draws %s quoted in a reply the server did not mark, as written", (_what, call) => {
+    renderChat(agent(), [reply(`A call reads so:\n\n\`\`\`json\n${call}\n\`\`\``)]);
+    expect(screen.getByText(/^A call reads so:/)).toBeInTheDocument();
+    expect(document.body.textContent).toContain(call);
+    expect(screen.queryByText(/did not run/)).toBeNull();
+  });
+
+  it("draws a quoted call in a marked reply as written, and leaves out only the call at its end", () => {
+    const quoted = '{"tool": "web.search", "params": {"query": "heat"}}';
+    renderChat(agent(), [
+      reply(
+        `A call reads so:\n\n\`\`\`json\n${quoted}\n\`\`\`\n\n\`\`\`curio.v1\n{"toolRequest": {"tool": "web.search", "params": "heat"}}\n\`\`\``,
+        NOT_RUN(["web.search"]),
+      ),
+    ]);
+    expect(document.body.textContent).toContain(quoted);
+    expect(document.body.textContent).not.toContain('"toolRequest"');
+    expect(screen.getByText("Its reply held a tool call written as text, which did not run.")).toBeInTheDocument();
+  });
+
+  it("leaves out a marked call the reply's cut left open, and says it did not run", () => {
+    renderChat(agent(), [reply('Reading it.\n\n```curio.v1\n{"toolRequest": {"tool": "dataflow.re', NOT_RUN([]))]);
     expect(screen.getByText("Reading it.")).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/toolRequest|dataflow\.re/);
+    expect(screen.getByText("Its reply held a tool call written as text, which did not run.")).toBeInTheDocument();
   });
 
   it("draws any other JSON as it is", () => {

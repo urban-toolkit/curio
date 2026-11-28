@@ -980,6 +980,13 @@ class AttachmentTurn:
             if cand_part is not None:
                 self.minted.append(cand_part)
                 delegate_summary = "dataset candidates shown for review: select and confirm"
+                # The card is this turn's: the Finder's own chat, which holds
+                # none, says where its candidates are (board F4).
+                agents_delegates.say_candidates_elsewhere(
+                    self.user_key, self.project_id, home_att, cand_part,
+                    asker_name=getattr(loop_ctx.get("manifest"), "name", None),
+                    asker_attachment_id=loop_ctx.get("attachment_id"),
+                )
             else:
                 # No card shows its candidates: the Finder's own chat says
                 # what it found and why none is offered, below its reply.
@@ -1093,6 +1100,12 @@ class AttachmentTurn:
         (``cutAtOutputLimit``)."""
         reply_text = "\n\n".join(self.folded)
         run_parts = self.minted + self.final_parts  # proposals ride the turn (dev/41)
+        # A call the model wrote as text in Curio's own fence that the turn
+        # did not run stays in its words, for the agents; the mark tells the
+        # chat to leave it out and say it did not run (board F4).
+        left = content.calls_in_curio_blocks(reply_text)
+        if left:
+            run_parts = run_parts + [{"type": "callNotRun", "tools": left}]
         status = "stopped" if self.stopped else "ok"
         ledger.settle(self.user_key, self.reservation, usage=self.usage_total or None, status=status)
         execution = agents_policy._execution_record(
