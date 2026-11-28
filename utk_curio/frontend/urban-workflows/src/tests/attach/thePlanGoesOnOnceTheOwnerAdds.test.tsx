@@ -160,7 +160,10 @@ describe("once the owner added the dataset an editor picked, the plan goes on fr
 
   it("goes on with one Step when a Step left the loader waiting", async () => {
     api.listAttachments.mockResolvedValue({ attachments: [BUILDER, finder("step")] });
-    api.claimGoesOn.mockResolvedValue({ delegated: goesOn("step") });
+    // The server answers the go-on once: the Step it starts acts on the
+    // loader, and takes it off the record.
+    let asks = 0;
+    api.claimGoesOn.mockImplementation(async () => (++asks === 1 ? { delegated: goesOn("step") } : { delegated: null }));
     renderAs(BOB);
     await waitFor(() => expect(api.simulate).toHaveBeenCalledWith("p1", "dfb", "step", expect.any(Function)));
     expect(api.simulate).toHaveBeenCalledTimes(1);
@@ -249,6 +252,33 @@ describe("once the owner added the dataset an editor picked, the plan goes on fr
     expect(
       await screen.findByText(/could not start: this node is being solved.*Solve this node/, {}, { timeout: 3000 }),
     ).toBeTruthy();
+  });
+
+  it("asks again after a Step that left its loader waiting, and steps on in plan order", async () => {
+    // Steps go in plan order: the Step a go-on started approved an earlier
+    // node, and the go-on stays until a Step acts on its loader.
+    api.listAttachments.mockResolvedValue({ attachments: [BUILDER, finder("step")] });
+    let asks = 0;
+    api.claimGoesOn.mockImplementation(async () => (++asks <= 2 ? { delegated: goesOn("step") } : { delegated: null }));
+    renderAs(BOB);
+    await waitFor(() => expect(api.simulate).toHaveBeenCalledTimes(2), { timeout: 3000 });
+    expect(api.simulate.mock.calls.map((call) => call[2])).toEqual(["step", "step"]);
+  });
+
+  it("waits its turn when the plan was busy, with no report and no toast", async () => {
+    // Someone's run held the plan when his tab started: the start was
+    // refused as busy, so the go-on is kept, and his tab asks again.
+    const busy = "a simulation is already running for this attachment";
+    api.simulate.mockRejectedValueOnce(
+      Object.assign(new Error(busy), { status: 409, body: { error: busy, busy: true } }),
+    );
+    let asks = 0;
+    api.claimGoesOn.mockImplementation(async () => (++asks === 1 ? { delegated: goesOn("build") } : { delegated: null }));
+    renderAs(BOB, true);
+    await waitFor(() => expect(api.claimGoesOn).toHaveBeenCalledTimes(2), { timeout: 3000 });
+    await settle();
+    expect(api.claimGoesOn.mock.calls.map((call) => call.length)).toEqual([2, 2]);
+    expect(screen.queryByText(/could not go on/)).toBeNull();
   });
 
   it("runs nothing when the server says the plan went on without it", async () => {
