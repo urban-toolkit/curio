@@ -27,15 +27,17 @@ from .utils import (
     node_execution_timeout_ms,
     node_locator,
     play_node,
+    play_node_and_wait_for_its_run,
     read_node_error_text,
     require_owner_view,
     require_project_page,
     require_user_auth,
     stub_login_and_enter_workflow,
     wait_for_node_done,
-    wait_for_node_settled,
+    wait_for_node_run_to_end,
     wait_for_run_all_to_end,
     wait_for_run_guard_released,
+    watch_node_run,
     watch_run_all,
 )
 
@@ -135,6 +137,9 @@ def test_a_map_draws_a_table_of_its_workspace_and_hands_it_on_in_it(
     require_owner_view(page)
 
     # The second map draws what the first one, in east, hands on: east's blocks.
+    # The run hands the data node's tables to the map with no workspace as
+    # well, which draws them on its own once the run ends (UniversalNode).
+    watch_node_run(page, PLAIN_MAP)
     _play(page, NEXT_MAP, AUTK_TYPE)
     wait_for_node_done(page, EAST_MAP, node_type=AUTK_TYPE)
     frame_nodes(page, [EAST_MAP, NEXT_MAP])
@@ -149,9 +154,10 @@ def test_a_map_draws_a_table_of_its_workspace_and_hands_it_on_in_it(
     assert "blocks@east" in said, said
 
     # A map with no workspace finds no blocks in the default workspace, and says
-    # which table there is.
-    play_node(page, PLAIN_MAP)
-    status = wait_for_node_settled(page, PLAIN_MAP, node_type=AUTK_TYPE)
+    # which table there is. Its own drawing said so already, and its Play is a
+    # second run of it: each wait is for the run it names.
+    wait_for_node_run_to_end(page, PLAIN_MAP, node_type=AUTK_TYPE)
+    status = play_node_and_wait_for_its_run(page, PLAIN_MAP, node_type=AUTK_TYPE)
     detail = read_node_error_text(node_locator(page, PLAIN_MAP)) or ""
     assert status == "error" and "available: east/blocks" in detail, (status, detail)
     wait_for_run_guard_released(page, timeout_ms=node_execution_timeout_ms(AUTK_TYPE))
