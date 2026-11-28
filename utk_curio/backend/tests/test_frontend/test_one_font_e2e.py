@@ -180,8 +180,9 @@ def _fonts_settled(page) -> None:
     is read and judged by the caller."""
     try:
         page.wait_for_function("document.fonts && document.fonts.status === 'loaded'", timeout=FONTS_TIMEOUT_MS)
-    except Exception:  # noqa: BLE001 - the reading after it says what loaded
-        pass
+    except Exception:  # noqa: BLE001
+        # Still loading: the reading after it says what did load.
+        return
 
 
 def _check_page(page, page_name: str, failures: list[str]) -> None:
@@ -252,8 +253,9 @@ class _DrawnFonts:
     def detach(self) -> None:
         try:
             self._cdp.detach()
-        except Exception:  # noqa: BLE001 - the page may be closing
-            pass
+        except Exception:  # noqa: BLE001
+            # The page may be closing, which ends the session too.
+            return
 
 
 def _small_spec(name: str) -> dict:

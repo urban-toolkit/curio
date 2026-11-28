@@ -11,7 +11,8 @@ import path from "path";
  * `var(--curio-font-mono)` for code (Source Code Pro), or `inherit`, the
  * parent's. A `font` shorthand gives its sizes and weights, then one token. A
  * family is named only in the tokens and in fonts.css's @font-face rules: the
- * fonts Curio ships. In code, a font handed to something that cannot read a
+ * fonts Curio ships; a user's visualization keeps its own font
+ * (`VISUALIZATION_FONTS`). In code, a font handed to something that cannot read a
  * CSS variable, as Monaco measures its glyphs in elements of its own and a
  * Vega chart draws on a canvas, is read from a token with `fontToken`.
  *
@@ -27,6 +28,14 @@ const FONT_FILES = path.join(SRC, "assets", "fonts");
 
 const TOKENS = new Set(["var(--curio-font-family)", "var(--curio-font-mono)"]);
 const SKIP_DIRS = new Set(["node_modules", "dist", "assets", "tests"]);
+
+/**
+ * Users' visualizations keep their own fonts, as a Vega-Lite chart's text
+ * names sans-serif and an Autark map's controls system-ui. An Autark plot
+ * names none for some of its axis titles, which take the system font from the
+ * plot's element (Node.css), as they took it from the page before.
+ */
+const VISUALIZATION_FONTS = new Map([["components/Node.css", "system-ui, sans-serif"]]);
 
 function sources(dir: string = SRC, out: string[] = []): string[] {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -104,7 +113,10 @@ export function strays(file: string, source: string): string[] {
   if (css) {
     for (const match of text.matchAll(/(?<![\w-])(font-family|font)\s*:\s*([^;{}]+)/g)) {
       const [, property, value] = match;
-      const ok = property === "font" ? allowedShorthand(value) : allowedFamily(value);
+      const ok =
+        property === "font"
+          ? allowedShorthand(value)
+          : allowedFamily(value) || VISUALIZATION_FONTS.get(rel(file)) === strip(value);
       if (!ok) at(match.index ?? 0, `${property}: ${value.trim()}`);
     }
   } else {
@@ -164,6 +176,13 @@ describe("the font scanner", () => {
     expect(found("a.css", ":root { --curio-font-family: Rubik, sans-serif; }")).toEqual([]);
     expect(found("a.css", "/* font-family: Arial; */ .a { font: inherit; }")).toEqual([]);
     expect(found("a.tsx", "// fontFamily: \"Arial\"\nconst x = 1;")).toEqual([]);
+  });
+
+  it("allows a user's plot its own font in Node.css alone", () => {
+    const plot = '[id^="autk-grammar-plot-"] { font-family: system-ui, sans-serif; }';
+    expect(found("components/Node.css", plot)).toEqual([]);
+    expect(found("components/Other.module.css", plot)).toHaveLength(1);
+    expect(found("components/Node.css", ".a { font-family: Arial; }")).toHaveLength(1);
   });
 
   it("allows @font-face in fonts.css alone", () => {

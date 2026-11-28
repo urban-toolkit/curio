@@ -204,3 +204,11 @@
 [id^="autk-grammar-plot-"] .axis-label {
   fill: currentColor;
 }
+
+/* A plot is a user's visualization, which keeps the font it draws in rather
+   than Curio's (as a Vega-Lite chart's text names sans-serif and an Autark
+   map's controls system-ui): the text a plot names no font for, such as some
+   of its axis titles, takes the system font it always took from the page. */
+[id^="autk-grammar-plot-"] {
+  font-family: system-ui, sans-serif;
+}
