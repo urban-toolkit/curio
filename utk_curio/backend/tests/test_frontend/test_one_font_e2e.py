@@ -510,13 +510,27 @@ def test_a_code_editor_started_before_its_font_loaded_measures_the_font_once_it_
     # The code font's files are held until the editor has started.
     code_files = _code_font_files()
     held: list = []
+    asked: list[str] = []
 
     def hold_the_code_font(route) -> None:
         response = route.fetch()
         if hashlib.sha256(response.body()).hexdigest() in code_files:
+            asked.append(route.request.url)
             held.append((route, response))
         else:
             route.fulfill(response=response)
+
+    def release() -> list[str]:
+        """Let every held request through; what could not be, and why."""
+        refused = []
+        while held:
+            route, response = held.pop()
+            try:
+                route.fulfill(response=response)
+            except Exception as error:  # noqa: BLE001
+                # The page gave the request up, which the font's state then says.
+                refused.append(f"{route.request.url}: {error}")
+        return refused
 
     # The stand-in for the system's code font: Source Code Pro's own latin
     # file, drawn half again as wide, under every family the token falls back
@@ -554,6 +568,7 @@ def test_a_code_editor_started_before_its_font_loaded_measures_the_font_once_it_
             f"the page never asked for {CODE_FONT}'s files ({len(code_files)} in src/assets/fonts), "
             f"so the editor could not have started before it: {before}"
         )
+        print(f"held {CODE_FONT}'s files: {asked}; the editor started on {before}")
         assert "loaded" not in before["codeFont"], f"{CODE_FONT} loaded while its files were held: {before}"
         assert abs(before["measured"] - before["drawn"]) <= 0.02 and before["drawn"] > 0.7 * before["fontSize"], (
             "the editor did not start on the stand-in, so this proves nothing: Monaco measured "
@@ -561,16 +576,22 @@ def test_a_code_editor_started_before_its_font_loaded_measures_the_font_once_it_
             f"{before['fontSize']} px: {before}"
         )
 
-        # The font lands.
+        # The font lands: its requests answered while their route still holds
+        # them (taking the route off lets Playwright pass them on itself).
+        refused = release()
         page.unroute("**/*.woff2", hold_the_code_font)
-        for route, response in held:
-            route.fulfill(response=response)
-        held.clear()
-        page.wait_for_function(
-            "() => [...document.fonts].some((f) => f.family.replace(/[\"']/g, '') === 'Source Code Pro'"
-            " && f.status === 'loaded')",
-            timeout=FONTS_TIMEOUT_MS,
-        )
+        try:
+            page.wait_for_function(
+                "() => [...document.fonts].some((f) => f.family.replace(/[\"']/g, '') === 'Source Code Pro'"
+                " && f.status === 'loaded')",
+                timeout=FONTS_TIMEOUT_MS,
+            )
+        except Exception:  # noqa: BLE001
+            # Said with what the page asked for and what it holds now.
+            raise AssertionError(
+                f"{CODE_FONT} never loaded once its files were let through: held {asked}, "
+                f"refused {refused}, now {_editor_line(page, node_id)}"
+            ) from None
 
         # It draws the line, and the editor measures it again: its widths and
         # the column after the line's end fall on the text it draws.
@@ -596,6 +617,5 @@ def test_a_code_editor_started_before_its_font_loaded_measures_the_font_once_it_
             f"{after['endText']:.1f} px: the caret would not land where the text is (before {before}, after {after})"
         )
     finally:
-        for route, response in held:
-            route.fulfill(response=response)
+        release()
         end_routes(page)
