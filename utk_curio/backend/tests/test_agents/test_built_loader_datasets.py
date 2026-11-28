@@ -254,6 +254,23 @@ class TestAnEditorsBuildWaitsForTheOwner:
         for user in (alice, bob):
             assert sorted(_resolves(user, h.pid, [dataset_id])) == [dataset_id], user.username
 
+    def test_his_build_on_a_shipped_dataset_asks_her_too_as_his_pick_of_it_does(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        """A dataset Curio ships reads in every account's runs, and the
+        dataflow does not list it: his pick of one asks her (#1652's F2b), and
+        so does his build, through the same code."""
+        h, _alice, alice_token, _bob, _dataset_id = _a_loader_on(
+            client, db, user_and_token, monkeypatch, whose="shipped", dataset=SHIPPED,
+        )
+        h.token = BOB_TOKEN
+        done = h.simulate("auto")[-1][1]
+        assert _paused_on(done) == ("paused", ["load"]), done
+        assert h.node_content(h.load) == ""
+        [request] = _requests_of(client, h, alice_token)
+        assert (request["datasetId"], request.get("shared"), request.get("nodeNames")) == (
+            SHIPPED, True, {h.load: "Load boundaries"}), request
+
     def test_his_build_whose_goal_names_her_own_dataset_asks_her_and_spends_no_round(
         self, client, db, user_and_token, tmp_curio, monkeypatch
     ):
