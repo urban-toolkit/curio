@@ -472,6 +472,14 @@ describe("agentsApi", () => {
       { method: "POST" },
     );
   });
+
+  it("undoChange() asked to undo anyway says so in its body: a plan people typed into goes all the same", () => {
+    agentsApi.undoChange("p1", "att 1", "c/1", true);
+    expect(mockFetch).toHaveBeenCalledWith(
+      "/api/agents/projects/p1/attachments/att%201/changes/c%2F1/undo",
+      { method: "POST", body: JSON.stringify({ anyway: true }) },
+    );
+  });
 });
 describe("dev/115 — per-node Solve and background-job re-attach streams", () => {
   const realFetch = global.fetch;

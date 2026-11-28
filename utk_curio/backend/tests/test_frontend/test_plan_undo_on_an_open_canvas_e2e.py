@@ -20,7 +20,15 @@ the canvas, the typing, and named after what it did, so the Provenance drawer
 lists every version on one line, with no branch folded: the plan, the
 typing, then the Undo.
 
-Driven by the scripted provider, so no model is called. Nothing is drawn.
+The plan's card asks before that Undo (step 7.3 of the agent chat plan,
+found by #1641's dev check, where the Undo took the node away with the typing
+in it and asked nothing): it names the node and the typist in its Undo's
+place, Keep changes nothing, and Undo anyway takes the plan away and says the
+typing is kept in Provenance, in the version before the Undo, which the
+drawer lists right above it.
+
+Driven by the scripted provider, so no model is called. Nothing is drawn but
+the plan's card, asking and undone.
 
 Run::
 
@@ -43,6 +51,7 @@ from .utils import (
     require_owner_view,
     require_project_page,
     require_user_auth,
+    save_workflow_test_screenshot,
     script_agent_replies,
     set_node_code,
     stub_db_login,
@@ -113,6 +122,13 @@ TYPED = "return 'counted by hand'"
 CHAT_PANEL = '[role="dialog"][aria-label^="Chat with"]'
 #: What the plan's Undo is named in the history: what it did.
 UNDID = "Undid Dataflow Builder's change"
+#: The plan's card, which its frames clip to.
+PLAN_CARD = '[role="group"][aria-label^="Change: Plan"]'
+#: Where the plan's card's frames go.
+SCREENSHOT_STEM = "plan-undo-asks-first"
+#: The card's question, in its Undo's place, and what it keeps once undone anyway.
+QUESTION = "You typed into Count after this plan landed. Undo removes it with what you typed."
+KEPT = "What you typed into Count is kept in Provenance, in the version before this Undo."
 
 
 def _spec() -> dict:
@@ -352,5 +368,96 @@ def test_a_plans_undo_is_a_version_on_top_of_the_typing_and_provenance_lists_eve
         f"{[(version['id'], version.get('what')) for version in versions]}")
     expect(drawer.locator(f'[data-provenance-item="{typing["id"]}"]')).to_contain_text(f"{TYPIST} edited")
     expect(drawer.locator(f'[data-provenance-item="{undo["id"]}"]')).to_contain_text(UNDID)
+    page.get_by_role("button", name="Close Dataflow provenance", exact=True).click()
+    wait_for_drawer_closed(page, PROVENANCE_DRAWER)
+
+
+def _clicked(page, scope, name: str):
+    """Click the button *name* in *scope* and return the answer to the Undo it
+    posts. Matched without r.ok on purpose: a refused Undo says its status
+    and its words here."""
+    with page.expect_response(
+        lambda r: "/changes/" in r.url and r.url.endswith("/undo") and r.request.method == "POST", timeout=60000,
+    ) as answered:
+        scope.get_by_role("button", name=name, exact=True).click()
+    response = answered.value
+    assert response.status == 200, f"{name} was refused: HTTP {response.status}: {response.text()[:300]}"
+    return response.json()
+
+
+def test_a_plans_undo_asks_first_when_you_typed_into_its_node_and_undone_anyway_keeps_the_typing_in_provenance(
+    app_frontend: "FrontendPage", current_server: str, page,
+):
+    require_project_page()
+    require_user_auth()
+    page.emulate_media(reduced_motion="reduce")
+    landed = _plan_typed_into_on_an_open_canvas(app_frontend, current_server, page, username="plan_undo_asks_first")
+    token, project_id, card, count = landed["token"], landed["project"], landed["card"], landed["count"]
+    undo_bodies: list = []
+    page.on("request", lambda r: undo_bodies.append(r.post_data) if (
+        "/changes/" in r.url and r.url.endswith("/undo") and r.method == "POST") else None)
+
+    # Undo asks first, in the Undo's place, naming the node and its typist;
+    # nothing was undone.
+    answer = _clicked(page, card, "Undo")
+    assert answer["status"] == "applied", answer
+    assert [(node["name"], [by["name"] for by in node["by"]]) for node in answer["typed"]] == [("Count", [TYPIST])], answer
+    question = card.get_by_role("group", name="Undo this plan?")
+    expect(question).to_contain_text(QUESTION, timeout=20000)
+    expect(question.locator("b")).to_have_text(["Count"])
+    expect(card.get_by_role("button", name="Undo", exact=True)).to_have_count(0)
+    anyway = question.get_by_role("button", name="Undo anyway", exact=True)
+    keep = question.get_by_role("button", name="Keep", exact=True)
+    expect(anyway).to_have_attribute("data-tooltip", "Removes the plan's nodes, with what was typed into them")
+    expect(keep).to_have_attribute("data-tooltip", "Leaves the plan and its nodes as they are")
+    expect(keep).to_be_focused()
+    page.wait_for_function(_CANVAS_HOLDS_JS, arg=[2, 1], timeout=10000)
+    card.scroll_into_view_if_needed()
+    save_workflow_test_screenshot(page, SCREENSHOT_STEM, test_name="question", clip_selector=PLAN_CARD)
+
+    # Keep closes the question and changes nothing: no request, the plan's
+    # nodes with what was typed, and its Undo again.
+    keep.click()
+    expect(question).to_have_count(0)
+    expect(card.get_by_role("button", name="Undo", exact=True)).to_be_visible()
+    assert len(undo_bodies) == 1, f"Keep asked the server something: {undo_bodies}"
+    page.wait_for_function(_CANVAS_HOLDS_JS, arg=[2, 1], timeout=10000)
+    kept_flow = _saved(current_server, token, project_id)
+    assert len(kept_flow["nodes"]) == 2 and _code_of(kept_flow, count) == TYPED, kept_flow
+
+    # Asked again, Undo anyway takes the plan away all the same.
+    assert _clicked(page, card, "Undo")["status"] == "applied"
+    undone = _clicked(page, card.get_by_role("group", name="Undo this plan?"), "Undo anyway")
+    assert json.loads(undo_bodies[-1] or "{}") == {"anyway": True}, undo_bodies
+    assert undone["status"] == "undone", undone
+    expect(card.get_by_text("Undone", exact=True)).to_be_visible(timeout=20000)
+    expect(card.get_by_text(KEPT, exact=True)).to_be_visible(timeout=20000)
+    page.wait_for_function(_CANVAS_HOLDS_JS, arg=[0, 0], timeout=30000)
+    _wait_until(
+        lambda: (lambda flow: flow if not flow["nodes"] and not flow["edges"] and not (flow.get("task") or "")
+                 else None)(_saved(current_server, token, project_id)),
+        what="the saved dataflow with no node, no connection and no goal",
+    )
+    card.scroll_into_view_if_needed()
+    save_workflow_test_screenshot(page, SCREENSHOT_STEM, test_name="undone", clip_selector=PLAN_CARD)
+
+    # The version before the Undo is the typing, and it holds what was typed.
+    versions = _versions(current_server, token, project_id)
+    undo, before_it = versions[-1], versions[-2]
+    assert (undo["what"], undo["parent"]) == (UNDID, before_it["id"]), versions[-3:]
+    assert (before_it["kind"], before_it["what"]) == ("typing", f"{TYPIST} edited"), versions[-3:]
+    entries = api_json(f"{current_server}/api/projects/{project_id}/history/nodes/{count}", token)["entries"]
+    held = [entry.get("code") for entry in entries if entry.get("point") == before_it["id"]]
+    assert held == [TYPED], f"the version before the Undo holds {held} in Count, not what was typed: {entries}"
+
+    # The Provenance drawer lists it right above the Undo, on its one line.
+    landed["panel"].get_by_role("button", name="Close chat").click()
+    expect(page.locator(CHAT_PANEL)).to_have_count(0, timeout=10000)
+    leave_agent_badge(page)
+    drawer = _open_provenance(page)
+    expect(drawer.locator(f'[data-provenance-item="{undo["id"]}"]')).to_be_visible(timeout=20000)
+    assert drawer.locator("[data-provenance-fold]").count() == 0, "the drawer folds a branch"
+    assert listed_versions(page)[-2:] == [before_it["id"], undo["id"]], listed_versions(page)
+    expect(drawer.locator(f'[data-provenance-item="{before_it["id"]}"]')).to_contain_text(f"{TYPIST} edited")
     page.get_by_role("button", name="Close Dataflow provenance", exact=True).click()
     wait_for_drawer_closed(page, PROVENANCE_DRAWER)
