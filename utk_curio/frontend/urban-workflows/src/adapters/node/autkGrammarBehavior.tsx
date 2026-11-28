@@ -678,6 +678,10 @@ export const useAutkGrammarBehavior = (
     const hasRunRef = useRef(false);
     const runningRef = useRef(false);
     const pendingSpecRef = useRef<{ spec: string; preview: boolean } | null>(null);
+    // The drawing under way: the node's run trigger (`data.triggerExec`) as it
+    // started, and whether a run reached the node while it drew
+    // (setOutputFromOutside), which takes its outcome away (drawGrammar).
+    const drawingRef = useRef<{ trigger: number; overtaken: boolean } | null>(null);
     const inputProblemRef = useRef<{ reason: NodeEmptyReason; detail?: string } | null>(null);
     // The notice the body should show now, kept so a container that mounts
     // later (the editor remounting its output pane) gets it too.
@@ -719,6 +723,15 @@ export const useAutkGrammarBehavior = (
     // loads data runs there as its run here posts it, so its result says what
     // it loaded, as a run here says it, rather than "not run yet" under Done.
     const setOutputFromOutside = (output: NodeOutput) => {
+        // A run's browser part shows the node running here as it reaches the
+        // node, in the moment before it sends the node's document
+        // (UniversalNode's trigger, which counts `triggerExec` up). A drawing
+        // under way then started before that run, and the drawing the run's
+        // document starts gives the node its outcome instead.
+        const drawing = drawingRef.current;
+        if (output?.code === 'exec' && drawing && (dataRef.current.triggerExec ?? 0) > drawing.trigger) {
+            drawing.overtaken = true;
+        }
         const code = isEmptySpecBuffer(nodeState.code) ? data.defaultCode : nodeState.code;
         const loadsData = classifyAutkSpecString(code) === 'data';
         const ran = output?.code === 'exec' || output?.code === 'success' || output?.code === 'error';
@@ -2028,6 +2041,12 @@ export const useAutkGrammarBehavior = (
      * With *preview*, the map is drawn again for an edit a Map Editor node
      * feeding it made: a draw and nothing else. No run is filed, the node's
      * state stays as its last run left it, and nothing is handed on.
+     *
+     * A drawing a run reaches the node during (the map drawing new rows on
+     * its own when its Play's browser part comes) goes on to its end, as
+     * autk-grammar's run cannot be stopped, but gives the node no outcome.
+     * The drawing the run's document starts after it does, and that outcome
+     * ends the run (setOutputFromOutside).
      */
     const drawGrammar = async (specString: string, preview = false): Promise<void> => {
         // A node that has left the page starts no run: a draw asked for as
@@ -2047,6 +2066,9 @@ export const useAutkGrammarBehavior = (
         runningRef.current = true;
         inputProblemRef.current = null;
         let settled = false;
+        // This drawing, as a run that reaches the node sees it.
+        const drawing = { trigger: dataRef.current.triggerExec ?? 0, overtaken: false };
+        drawingRef.current = drawing;
         // The run as the provenance drawer lists it, once, as it ends (#860). A
         // dropped run is not listed, and neither is a redraw.
         const run = { startedAt: new Date(), code: writtenRef.current, listed: false };
@@ -2055,6 +2077,14 @@ export const useAutkGrammarBehavior = (
             if (leftPage()) return;
             if (o.code === 'success' || o.code === 'error') settled = true;
             if (preview) return;
+            // Nor does a drawing a run reached the node during. Its outcome
+            // would end that run, and the server would keep it as the run's,
+            // while the drawing the run asked for runs after it; or, when it
+            // lands before the run's document reaches the grammar, that
+            // drawing never runs, as the editor hands the grammar a document
+            // only while the node shows it runs. The drawing the run asked for
+            // gives the node its outcome, and is the one its runs list.
+            if (drawing.overtaken) return;
             if (o.code === 'error' && marksNodeErrored) markNodeErrored?.(data.nodeId);
             nodeState.setOutput(o);
             if (settled && !run.listed) {
@@ -2078,6 +2108,7 @@ export const useAutkGrammarBehavior = (
             });
         } finally {
             runningRef.current = false;
+            if (drawingRef.current === drawing) drawingRef.current = null;
         }
         const next = pendingSpecRef.current;
         pendingSpecRef.current = null;
