@@ -50,7 +50,11 @@ const FINDER = agent({
   capabilities: ["dataset.discover", "dataset.select"],
 });
 
-function renderChat(attachment: AgentAttachment, turns: AgentSessionTurn[]) {
+function renderChat(
+  attachment: AgentAttachment,
+  turns: AgentSessionTurn[],
+  overrides: Partial<React.ComponentProps<typeof AgentChatPanel>> = {},
+) {
   return render(
     <AgentChatPanel
       attachment={attachment}
@@ -58,6 +62,7 @@ function renderChat(attachment: AgentAttachment, turns: AgentSessionTurn[]) {
       onSend={jest.fn().mockResolvedValue(undefined)}
       onClose={jest.fn()}
       targetName="Load boundaries"
+      {...overrides}
     />,
     { wrapper: MemoryRouter },
   );
@@ -100,6 +105,30 @@ describe("a Finder's candidates are left out only where a card shows them", () =
     expect(screen.getByText(PROSE)).toBeInTheDocument();
     expect(screen.getByText(WHERE)).toBeInTheDocument();
     expect(document.body.textContent).not.toContain("datasetCandidates");
+  });
+
+  const WHERE = "I found 1 candidate; it is in the Node Builder's chat to pick from.";
+
+  it("draws the reply whole, and says nothing of the other chat, once the server says its card is gone", () => {
+    renderChat(FINDER, [
+      reply(`${PROSE}\n\n\`\`\`curio.v1\n${BLOCK}\n\`\`\``),
+      reply(WHERE, { content: [{ type: "candidatesElsewhere", attachmentId: "att-nb", gone: true }] }),
+    ]);
+    expect(document.body.textContent).toContain("datasetCandidates");
+    expect(screen.queryByText(WHERE)).toBeNull();
+  });
+
+  it("draws the reply whole, and says nothing of the other chat, once that chat's agent is no longer attached", () => {
+    renderChat(
+      FINDER,
+      [
+        reply(`${PROSE}\n\n\`\`\`curio.v1\n${BLOCK}\n\`\`\``),
+        reply(WHERE, { content: [{ type: "candidatesElsewhere", attachmentId: "att-nb" }] }),
+      ],
+      { delegateExists: (id: string) => id !== "att-nb" },
+    );
+    expect(document.body.textContent).toContain("datasetCandidates");
+    expect(screen.queryByText(WHERE)).toBeNull();
   });
 });
 
@@ -147,6 +176,18 @@ describe("a call the server says did not run is left out, and said; a quoted one
     expect(document.body.textContent).toContain(quoted);
     expect(document.body.textContent).not.toContain('"toolRequest"');
     expect(screen.getByText("Its reply held a tool call written as text, which did not run.")).toBeInTheDocument();
+  });
+
+  it("counts the calls it says did not run", () => {
+    const search = '```curio.v1\n{"toolRequest": {"tool": "web.search", "params": "heat"}}\n```';
+    const create = '```curio.v1\n{"toolRequest": {"tool": "node.create", "params": "a node"}}\n```';
+    renderChat(agent(), [
+      reply(`I would search, then add a node.\n\n${search}\n\n${create}`, NOT_RUN(["web.search", "node.create"])),
+      reply(`${search}\n\n${create}`, NOT_RUN(["web.search", "node.create"])),
+    ]);
+    expect(screen.getByText("Its reply held 2 tool calls written as text, which did not run.")).toBeInTheDocument();
+    expect(screen.getByText("Its reply was 2 tool calls written as text, which did not run.")).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/"toolRequest"/);
   });
 
   it("leaves out a marked call the reply's cut left open, and says it did not run", () => {
