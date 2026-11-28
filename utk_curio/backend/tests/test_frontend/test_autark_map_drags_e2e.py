@@ -35,14 +35,13 @@ from .utils import (
     frame_nodes,
     node_locator,
     park_pointer,
-    play_node,
+    play_node_and_wait_for_its_run,
     read_node_error_text,
     require_owner_view,
     require_project_page,
     require_user_auth,
-    run_node_and_wait,
+    run_node_and_wait_for_the_maps_it_feeds,
     stub_login_and_enter_workflow,
-    wait_for_node_settled,
     webgpu_adapter,
 )
 from .utils.node_drawings import _AUTK_MAP_PIXELS_IN_FRAME_JS
@@ -143,9 +142,10 @@ def _open_with_the_map_drawn(page, app_frontend, current_server, *, username: st
     adapter = webgpu_adapter(page)
     assert adapter, f"drawing an Autark map needs a WebGPU adapter, which CI's GPU job has: {adapter}"
 
-    run_node_and_wait(page, LOADER, node_type="DATA_LOADING", timeout_ms=120000)
-    play_node(page, MAP)
-    status = wait_for_node_settled(page, MAP, node_type="autk-grammar", timeout_ms=120000)
+    # The loader's run hands the map its rows, which the map draws on its own,
+    # and the Play is a second run of it: each wait is for the run it names.
+    run_node_and_wait_for_the_maps_it_feeds(page, LOADER, [MAP], node_type="DATA_LOADING", timeout_ms=120000)
+    status = play_node_and_wait_for_its_run(page, MAP, node_type="autk-grammar", timeout_ms=120000)
     detail = read_node_error_text(node_locator(page, MAP)) if status == "error" else ""
     assert status == "done", f"the map did not draw: {detail}"
     assert_autark_map_drawn(page, MAP)

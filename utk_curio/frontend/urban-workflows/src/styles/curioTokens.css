@@ -40,6 +40,9 @@
 
   /* ── Text ──────────────────────────────────────────────────────────── */
   --curio-text-primary: #1E1F23;
+  /* A card's quiet controls and words between the primary and the secondary,
+     as the agent chat's boards draw them (the plan card's Details). */
+  --curio-text-body: #45454F;
   --curio-text-secondary: #6B6B76;
   /* Card meta, publisher lines, table captions. Absorbs the near-identical
      #85868b / #86878c / #999999 that had accumulated across surfaces. */
