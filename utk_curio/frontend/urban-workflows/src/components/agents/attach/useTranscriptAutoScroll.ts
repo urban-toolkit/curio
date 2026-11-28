@@ -10,6 +10,21 @@ const BOTTOM_THRESHOLD_PX = 48;
  * deadline the jump can silently die partway. */
 const JUMP_FLIGHT_MS = 450;
 
+// DIAGNOSTIC ONLY (tmp/chat-follow-diag): every decision of the hook, with
+// where the transcript stood when it made it. Layout is read only where the
+// hook reads it anyway.
+type Trace = Record<string, unknown>;
+function trace(kind: string, el: HTMLElement | null, extra: Trace = {}) {
+  const w = window as unknown as { __curioFollowLog?: Trace[] };
+  if (!w.__curioFollowLog) return;
+  w.__curioFollowLog.push({
+    t: Math.round(performance.now() * 10) / 10,
+    kind,
+    ...(el ? { top: Math.round(el.scrollTop), sh: el.scrollHeight, ch: el.clientHeight } : {}),
+    ...extra,
+  });
+}
+
 export interface TranscriptAutoScroll {
   /** Attach to the scrollable transcript container. */
   containerRef: React.RefObject<HTMLDivElement | null>;
@@ -32,83 +47,26 @@ export interface TranscriptAutoScroll {
 const isNearBottom = (el: HTMLElement) =>
   el.scrollHeight - el.scrollTop - el.clientHeight <= BOTTOM_THRESHOLD_PX;
 
-/**
- * Follow-at-bottom auto-scroll for chat transcripts (memo dev/75, race fixes
- * memo dev/79).
- *
- * The transcript follows new content ONLY while the user is already at (or
- * near) the bottom. Scrolling up detaches auto-follow — streamed chunks keep
- * accumulating below without moving the viewport. Follow resumes when the
- * user returns to the bottom or calls `jumpToLatest`.
- *
- * The pinned flag lives in a ref (streaming replaces the last turn on every
- * SSE chunk — per-chunk re-renders from scroll tracking are not acceptable);
- * `atBottom` state changes only when the flag actually flips.
- *
- * Detach is EAGER (dev/79): browsers coalesce scroll events and dispatch them
- * after queued tasks, so during streaming the next chunk's layout effect runs
- * BEFORE the scroll event that would report the user's wheel-up — waiting for
- * the scroll event means the chunk re-pins over the user's scroll every time.
- * User input that expresses "leave the bottom" therefore unpins synchronously
- * in the input handler itself; a false positive (a nudge still within the
- * threshold) is re-pinned by the next scroll event.
- *
- * A scroll event is read where the transcript stands when it is told, on the
- * frame after the scroll, so after what changed meanwhile. The browser
- * scrolls the transcript itself when its box grows (it clamps the place at
- * the new bottom). When the box shrinks again before the event is told (a
- * line above the transcript comes back taller), the event would read a
- * reader who never moved as one who left the bottom. So while pinned, a
- * scroll event is told late, and the transcript follows to its new bottom,
- * when it finds the transcript where this hook last saw it (nothing moved
- * since), or its box at another size than this hook last saw. The second
- * is a clamp at a layout a script forced between frames (this hook's own
- * read as a turn lands, or a check of what is on screen): the observer
- * below reports a change of size only on a frame, after that frame's scroll
- * events, so no report said where that clamp left the transcript. A scroll
- * that moved it while its box kept its size (the reader's, or one into a
- * card) is read as it is.
- */
 export function useTranscriptAutoScroll({
   content,
   resetKey,
   ready = true,
   itemCount,
 }: {
-  /** Value that changes whenever transcript content changes (turns/messages
-   * array — its reference changes per streamed chunk). */
   content: unknown;
-  /** Changing this force-re-pins (e.g. switching to another agent's chat). */
   resetKey?: unknown;
-  /** False while history hydrates; flipping true force-pins once. */
   ready?: boolean;
-  /** Number of transcript items (turns), NOT content: chunk growth replaces
-   * the last turn without changing it, so `unreadCount` counts whole landed
-   * messages — never streamed chunks (dev/83). Omit → unreadCount stays 0. */
   itemCount?: number;
 }): TranscriptAutoScroll {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const pinnedRef = useRef(true);
-  /** True while a scroll we initiated is (or may still be) in flight, so the
-   * scroll events it fires — including a smooth animation's intermediate
-   * "not at bottom" positions — are never read as the user detaching. */
   const suppressScrollSignal = useRef(false);
-  /** Non-null while a jump's landing guarantee is armed (the deadline timer).
-   * While armed, user-intent handlers stand down: trackpad momentum arriving
-   * right after the click must not cancel the user's explicit jump. */
   const jumpFlightTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [atBottom, setAtBottom] = useState(true);
-  /** Mirror of `itemCount` so event handlers read the current value without
-   * re-subscribing; the snapshot below happens inside those handlers. */
   const itemCountRef = useRef<number | null>(itemCount ?? null);
   itemCountRef.current = itemCount ?? null;
-  /** Item count captured at the pinned→detached moment — the unread baseline. */
   const [countAtDetach, setCountAtDetach] = useState<number | null>(null);
-  /** Where the transcript stood when this hook last saw it: after a scroll
-   * it made, at each scroll event it read, and at each change of size the
-   * observer reported. */
   const seenTopRef = useRef<number | null>(null);
-  /** How tall its box was then. */
   const seenHeightRef = useRef<number | null>(null);
   const noteWhereItStands = useCallback((el: HTMLElement) => {
     seenTopRef.current = el.scrollTop;
@@ -116,14 +74,12 @@ export function useTranscriptAutoScroll({
   }, []);
 
   const setPinned = useCallback((pinned: boolean) => {
+    if (pinned !== pinnedRef.current) trace(pinned ? "pin" : "detach", null, { items: itemCountRef.current });
     if (!pinned && pinnedRef.current) {
-      // Pinned→detached transition: snapshot the count so unreadCount counts
-      // only items landing AFTER this moment. Repeated detached-state calls
-      // (per-scroll position checks) never move the baseline.
       setCountAtDetach(itemCountRef.current);
     }
     pinnedRef.current = pinned;
-    setAtBottom(pinned); // same-value updates bail out — no per-scroll churn
+    setAtBottom(pinned);
   }, []);
 
   const endJumpFlight = useCallback(() => {
@@ -133,25 +89,25 @@ export function useTranscriptAutoScroll({
     }
   }, []);
 
-  const scrollToBottom = useCallback((behavior: ScrollBehavior) => {
+  const scrollToBottom = useCallback((behavior: ScrollBehavior, why = "") => {
     const el = containerRef.current;
     if (!el) return;
     const target = el.scrollHeight - el.clientHeight;
-    // Only a write that will actually move fires a scroll event; suppressing
-    // around a no-op write would swallow the NEXT genuine user scroll.
-    if (Math.abs(el.scrollTop - target) < 1) return;
+    const moves = Math.abs(el.scrollTop - target) >= 1;
+    trace("toBottom", el, { why, target, moves, seenTop: seenTopRef.current, seenH: seenHeightRef.current });
+    if (!moves) return;
     suppressScrollSignal.current = true;
     if (typeof el.scrollTo === "function") {
       el.scrollTo({ top: target, behavior });
     } else {
-      el.scrollTop = target; // jsdom has no scrollTo
+      el.scrollTop = target;
     }
     noteWhereItStands(el);
   }, [noteWhereItStands]);
 
   const pinToLatest = useCallback(() => {
     setPinned(true);
-    scrollToBottom("auto");
+    scrollToBottom("auto", "pinToLatest");
   }, [setPinned, scrollToBottom]);
 
   const jumpToLatest = useCallback(() => {
@@ -160,46 +116,38 @@ export function useTranscriptAutoScroll({
       window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     setPinned(true);
     if (reduceMotion) {
-      scrollToBottom("auto");
+      scrollToBottom("auto", "jump");
       return;
     }
     endJumpFlight();
-    scrollToBottom("smooth");
-    // Landing guarantee (dev/79): if the native animation died (momentum
-    // wheel input cancels it) the deadline lands the jump with an instant
-    // snap. A scroll event arriving near the bottom disarms this early.
+    scrollToBottom("smooth", "jump");
     jumpFlightTimer.current = setTimeout(() => {
       jumpFlightTimer.current = null;
       const el = containerRef.current;
       if (!el || !pinnedRef.current || isNearBottom(el)) return;
       suppressScrollSignal.current = true;
-      // Direct write, not scrollTo: the snap must land even where a smooth
-      // engine is wedged; instant assignment cannot be canceled.
       el.scrollTop = el.scrollHeight - el.clientHeight;
     }, JUMP_FLIGHT_MS);
   }, [setPinned, scrollToBottom, endJumpFlight]);
 
-  // Pinned/detached tracking. Handlers for input that expresses "leave the
-  // bottom" detach EAGERLY (synchronously) — see the hook docstring — and any
-  // genuine user input clears the suppress flag so a user scrolling right
-  // after our programmatic scroll still wins. All of them stand down while a
-  // jump flight is armed.
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
+    (window as unknown as { __curioTranscript?: HTMLElement }).__curioTranscript = el;
     const onWheel = (e: WheelEvent) => {
-      if (jumpFlightTimer.current !== null) return; // momentum can't cancel a jump
-      suppressScrollSignal.current = false;
-      if (e.deltaY < 0) setPinned(false); // wheel-up = explicit detach
-    };
-    const onTouchMove = () => {
+      trace("wheel", null, { dy: e.deltaY });
       if (jumpFlightTimer.current !== null) return;
       suppressScrollSignal.current = false;
-      // Direction is unknowable here; detach and let the next scroll event
-      // re-pin if the position is in fact still near the bottom.
+      if (e.deltaY < 0) setPinned(false);
+    };
+    const onTouchMove = () => {
+      trace("touch", null);
+      if (jumpFlightTimer.current !== null) return;
+      suppressScrollSignal.current = false;
       setPinned(false);
     };
     const onKeyDown = (e: KeyboardEvent) => {
+      trace("key", null, { key: e.key });
       if (jumpFlightTimer.current !== null) return;
       suppressScrollSignal.current = false;
       if (e.key === "ArrowUp" || e.key === "PageUp" || e.key === "Home") {
@@ -207,17 +155,20 @@ export function useTranscriptAutoScroll({
       }
     };
     const onPointerDown = (e: PointerEvent) => {
+      trace("pointer", null, { onEl: e.target === el, x: e.offsetX });
       if (jumpFlightTimer.current !== null) return;
       suppressScrollSignal.current = false;
-      // A drag can only scroll from the scrollbar gutter — the one pointer
-      // target on the container itself past clientWidth (LTR-only app).
-      // Content clicks (text selection) stay position-driven.
       if (e.target === el && e.offsetX >= el.clientWidth) setPinned(false);
     };
     const onScroll = () => {
+      const base = {
+        suppress: suppressScrollSignal.current,
+        pinned: pinnedRef.current,
+        seenTop: seenTopRef.current,
+        seenH: seenHeightRef.current,
+      };
       if (suppressScrollSignal.current) {
-        // Our own scroll (or its animation) — never a detach. Once it lands
-        // at the bottom the signal (and any jump flight) is done.
+        trace("scroll", el, { ...base, read: "own" });
         if (isNearBottom(el)) {
           suppressScrollSignal.current = false;
           endJumpFlight();
@@ -227,17 +178,14 @@ export function useTranscriptAutoScroll({
         return;
       }
       const toldLate = seenTopRef.current !== null && Math.abs(el.scrollTop - seenTopRef.current) < 1;
-      // The box is not the size this hook last saw: the observer reports that
-      // change only after this event, and the browser may have scrolled for it.
       const resized = seenHeightRef.current !== null && Math.abs(el.clientHeight - seenHeightRef.current) >= 1;
       if (pinnedRef.current && (toldLate || resized) && !isNearBottom(el)) {
-        // The transcript is where this hook last saw it, or its box changed
-        // size since: the scroll told is the browser's, made for a change of
-        // size, and the reader never left the bottom.
-        scrollToBottom("auto");
+        trace("scroll", el, { ...base, toldLate, resized, read: "browser-follow" });
+        scrollToBottom("auto", "scroll-told-late");
         noteWhereItStands(el);
         return;
       }
+      trace("scroll", el, { ...base, toldLate, resized, near: isNearBottom(el), read: "position" });
       setPinned(isNearBottom(el));
       noteWhereItStands(el);
     };
@@ -255,49 +203,41 @@ export function useTranscriptAutoScroll({
     };
   }, [setPinned, endJumpFlight, scrollToBottom, noteWhereItStands]);
 
-  // A pending landing-guarantee timer must not outlive the component.
   useEffect(() => endJumpFlight, [endJumpFlight]);
 
-  // Opening/switching a chat (and history hydration completing) always lands
-  // pinned at the newest turn — a previous chat's detached state never leaks.
   useLayoutEffect(() => {
     if (!ready) return;
+    trace("resetPin", null);
     setPinned(true);
-    scrollToBottom("auto");
+    scrollToBottom("auto", "reset");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [resetKey, ready]);
 
-  // Follow content growth only while pinned — instant, not smooth (a smooth
-  // scroll lags per-chunk streaming and stutters). Layout effect so the pin
-  // happens before paint (no one-frame flash of the unscrolled position).
   useLayoutEffect(() => {
     if (!ready) return;
-    if (pinnedRef.current) scrollToBottom("auto");
+    trace("content", null, { pinned: pinnedRef.current, items: itemCountRef.current });
+    if (pinnedRef.current) scrollToBottom("auto", "content");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [content, ready]);
 
-  // Late layout growth React deps can't see (markdown images, panel resize):
-  // re-pin while pinned; while detached the observer must NOT scroll.
   useEffect(() => {
-    if (typeof ResizeObserver === "undefined") return; // jsdom
+    if (typeof ResizeObserver === "undefined") return;
     const el = containerRef.current;
     if (!el) return;
-    const ro = new ResizeObserver(() => {
-      if (pinnedRef.current) scrollToBottom("auto");
-      // Where a change of size left it: the browser may tell its own scroll
-      // for that change only after the next one.
+    const last = el.lastElementChild;
+    const ro = new ResizeObserver((entries) => {
+      trace("ro", el, {
+        pinned: pinnedRef.current,
+        who: entries.map((e) => (e.target === el ? "box" : "last") + ":" + Math.round(e.contentRect.height)).join(","),
+      });
+      if (pinnedRef.current) scrollToBottom("auto", "ro");
       noteWhereItStands(el);
     });
     ro.observe(el);
-    // The last message is where streamed markdown grows after render.
-    if (el.lastElementChild) ro.observe(el.lastElementChild);
+    if (last) ro.observe(last);
     return () => ro.disconnect();
   }, [content, ready, scrollToBottom, noteWhereItStands]);
 
-  // Pure render-time derivation — no effect, no extra state updates on content
-  // churn (the dev/75 zero-per-chunk contract): every re-pin path resets it to
-  // 0 through `atBottom`, and chunk growth can't move it because it keys off
-  // the item COUNT, not the content reference.
   const unreadCount =
     atBottom || itemCount == null || countAtDetach == null
       ? 0
