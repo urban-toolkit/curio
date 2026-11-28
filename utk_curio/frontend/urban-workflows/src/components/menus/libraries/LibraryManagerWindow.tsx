@@ -391,8 +391,8 @@ export default function LibraryManagerWindow({
                   const { name, version } = splitSpec(s.spec);
                   return (
                     <tr key={`pending-${s.libKind}-${s.spec}`} className={styles.rowPending}>
-                      <td className={styles.cellName}>{name}</td>
-                      <td className={styles.cellSpec}>{version || "—"}</td>
+                      <td className={styles.cellName} data-curio-code="true">{name}</td>
+                      <td className={styles.cellSpec} data-curio-code="true">{version || "—"}</td>
                       <td>{s.libKind === "python" ? "Python" : "JavaScript"}</td>
                       <td className={styles.cellSource}>
                         <span className={styles.sourceStandalone}>standalone</span>
@@ -409,14 +409,14 @@ export default function LibraryManagerWindow({
                   const status = statuses[statusKey(r.kind, fullSpec)];
                   return (
                     <tr key={`${r.kind}:${r.source}:${r.name}:${i}`}>
-                      <td className={styles.cellName}>{r.name}</td>
-                      <td className={styles.cellSpec}>{r.spec || "—"}</td>
+                      <td className={styles.cellName} data-curio-code="true">{r.name}</td>
+                      <td className={styles.cellSpec} data-curio-code="true">{r.spec || "—"}</td>
                       <td>{r.kind === "python" ? "Python" : "JavaScript"}</td>
                       <td className={styles.cellSource}>
                         {r.source === "standalone" ? (
                           <span className={styles.sourceStandalone}>standalone</span>
                         ) : (
-                          <span className={styles.sourcePackage}>{wrappingId(r.source)}</span>
+                          <span className={styles.sourcePackage} data-curio-code="true">{wrappingId(r.source)}</span>
                         )}
                         {r.installed === false && (
                           <span

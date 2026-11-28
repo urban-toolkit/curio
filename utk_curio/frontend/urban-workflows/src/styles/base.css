@@ -12,6 +12,13 @@
  * the page keeps its fonts with or without Bootstrap's sheet. Form controls
  * take their parent's font, as Bootstrap's do, where the browser's own style
  * gives them the system's. A component's own class still outranks all four.
+ *
+ * Monaco's stylesheet gives a code editor's root its own system font, for its
+ * text around the code (the find box, a hover's words), and its own monospace
+ * stack for code it shows outside the editor's lines (a hover's code, a
+ * suggestion's details). Under `html` both are the tokens, over Monaco's
+ * `.monaco-editor` whichever loads last. The editor's lines take the code font
+ * Curio hands Monaco (CodeEditor's `fontFamily`).
  */
 
 html:root {
@@ -30,4 +37,9 @@ html :is(code, kbd, pre, samp) {
 
 html :is(button, input, optgroup, select, textarea) {
   font-family: inherit;
+}
+
+html .monaco-editor {
+  font-family: var(--curio-font-family);
+  --monaco-monospace-font: var(--curio-font-mono);
 }

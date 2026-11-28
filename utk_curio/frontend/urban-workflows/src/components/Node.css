@@ -205,10 +205,15 @@
   fill: currentColor;
 }
 
-/* A plot is a user's visualization, which keeps the font it draws in rather
-   than Curio's (as a Vega-Lite chart's text names sans-serif and an Autark
-   map's controls system-ui): the text a plot names no font for, such as some
-   of its axis titles, takes the system font it always took from the page. */
+/* A user's chart keeps the font it draws in rather than Curio's (as a
+   Vega-Lite chart's text names sans-serif and an Autark map's controls
+   system-ui): the text a chart names no font for takes the system font it
+   always took from the page. In a plot, some of its axis titles; under a
+   Vega-Lite chart, the inputs it binds to its parameters, with their names. */
 [id^="autk-grammar-plot-"] {
+  font-family: system-ui, sans-serif;
+}
+
+.vega-bindings {
   font-family: system-ui, sans-serif;
 }

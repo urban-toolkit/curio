@@ -154,7 +154,6 @@
   padding: 8px 12px;
   font-size: 12px;
   font-weight: 600;
-  font-family: var(--curio-font-mono);
   color: var(--curio-text-primary);
   cursor: pointer;
 }
@@ -162,6 +161,11 @@
 /* When the prompt runs, in plain words before its file name. */
 .promptRuns {
   font-family: var(--curio-font-family);
+}
+
+/* The prompt's file, in the type the docs give a file. */
+.promptFile {
+  font-family: var(--curio-font-mono);
 }
 
 /* Prompts are long and contain their own hard wrapping, so preserve it and let

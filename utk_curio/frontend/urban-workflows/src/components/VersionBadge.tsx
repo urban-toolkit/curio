@@ -93,7 +93,9 @@ const VersionBadge: React.FC = () => {
   const mode = ISOLATION_LABELS[resolveIsolationKey(isolation, isolationActive)];
 
   return (
+    // In the code font, so marked as code (test_one_font_e2e.py reads it so).
     <div
+      data-curio-code="true"
       style={{
         position: "fixed",
         bottom: 8,
