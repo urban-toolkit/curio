@@ -304,12 +304,56 @@ def _check_page(page, page_name: str, failures: list[str]) -> None:
             )
 
 
+def _node_in(tree: dict, node_id: int) -> dict | None:
+    """The node *node_id* of a DevTools document tree, shadow trees included."""
+    stack = [tree]
+    while stack:
+        node = stack.pop()
+        if node.get("nodeId") == node_id:
+            return node
+        stack.extend(node.get("children") or [])
+        stack.extend(node.get("shadowRoots") or [])
+    return None
+
+
+def _elements_with_text(tree: dict) -> list[int]:
+    """The node ids of the elements under *tree* whose own children hold text."""
+    found: list[int] = []
+    for child in tree.get("children") or []:
+        if child.get("nodeType") != 1:
+            continue
+        if any(
+            grand.get("nodeType") == 3 and (grand.get("nodeValue") or "").strip()
+            for grand in child.get("children") or []
+        ):
+            found.append(child["nodeId"])
+        found.extend(_elements_with_text(child))
+    return found
+
+
 class _DrawnFonts:
     """The fonts Chrome drew an element's text in, from DevTools (the platform
     fonts its Computed pane lists), one session for the page."""
 
     def __init__(self, page) -> None:
         self._cdp = page.context.new_cdp_session(page)
+
+    def _fonts(self, node: int) -> list[dict]:
+        return self._cdp.send("CSS.getPlatformFontsForNode", {"nodeId": node}).get("fonts") or []
+
+    def _fonts_in_its_shadow(self, selector: str) -> list[dict]:
+        """The fonts Chrome drew the text of *selector*'s own shadow tree in,
+        where a form control keeps its text, which DevTools reads none off the
+        control for: those of the first element there that drew any (a hidden
+        placeholder draws none)."""
+        tree = self._cdp.send("DOM.getDocument", {"depth": -1, "pierce": True})["root"]
+        node = self._cdp.send("DOM.querySelector", {"nodeId": tree["nodeId"], "selector": selector}).get("nodeId")
+        for shadow in (_node_in(tree, node) or {}).get("shadowRoots") or []:
+            for holder in _elements_with_text(shadow):
+                fonts = self._fonts(holder)
+                if fonts:
+                    return fonts
+        return []
 
     def check(self, surface: str, selector: str, family: str, failures: list[str], *, what: str = "") -> None:
         """The font that drew most of *selector*'s text is *family*, shipped."""
@@ -322,7 +366,7 @@ class _DrawnFonts:
         if not node:
             failures.append(f"{surface}: nothing on the page matches {selector}, so no drawn font was read")
             return
-        fonts = self._cdp.send("CSS.getPlatformFontsForNode", {"nodeId": node}).get("fonts") or []
+        fonts = self._fonts(node) or self._fonts_in_its_shadow(selector)
         if not fonts:
             failures.append(f"{surface}: Chrome drew no text for {what}")
             return
@@ -650,6 +694,10 @@ def test_the_dialogs_whose_fonts_changed_draw_in_curios_fonts(
         expect(agent.locator("details summary").first).to_be_visible(timeout=15000)
         _fonts_settled(page)
         _check_surface(page, drawn, "an agent's details", AGENT_DIALOG, failures, drawn_in=("words", "code"))
+        # Its prompts, further down: when each runs, in words, then its file.
+        agent.locator("details summary").first.scroll_into_view_if_needed()
+        _check_surface(page, drawn, "an agent's details at its prompts", AGENT_DIALOG, failures,
+                       drawn_in=("words", "code"))
         page.keyboard.press("Escape")
         expect(agent).to_have_count(0, timeout=10000)
 
