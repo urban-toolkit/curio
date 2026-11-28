@@ -16,7 +16,8 @@ from playwright.sync_api import Page
 from .. import comparisons
 from .environment import REPO_ROOT
 from .capture_waits import (
-    WEBFONT_FAMILIES,
+    CODE_WEBFONT_FAMILY,
+    WEBFONT_FAMILY,
     _wait_for_changes_kept,
     _wait_for_functions_read,
     _wait_for_no_node_running,
@@ -451,7 +452,7 @@ def _assert_mintable(image, expected_path: str, page) -> None:
     if not _wait_for_webfont(page):
         raise AssertionError(
             f"refusing to mint {os.path.basename(expected_path)}: the "
-            f"{' and '.join(WEBFONT_FAMILIES)} webfonts did not both load, so "
+            f"{WEBFONT_FAMILY} and {CODE_WEBFONT_FAMILY} webfonts did not both load, so "
             f"this capture may be in a fallback typeface and would disagree "
             f"with every later run. Check that src/styles/fonts.css and its "
             f"files in src/assets/fonts are served, and re-run."
