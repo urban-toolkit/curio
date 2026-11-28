@@ -24,6 +24,7 @@ from utk_curio.backend.app.agents.domain import dashboards
 from utk_curio.backend.app.agents.domain import failure_text
 from utk_curio.backend.app.agents.domain import map_edits
 from utk_curio.backend.app.agents.infrastructure.providers import ProviderConfig
+from utk_curio.backend.app.agents.application import loader_datasets as agents_loader_datasets
 from utk_curio.backend.app.agents.application import spec_reads as agents_spec_reads
 from utk_curio.backend.app.agents.application.solve import budgets as agents_budgets
 from utk_curio.backend.app.agents.application.solve import verified_loop
@@ -585,6 +586,7 @@ def _verified_content_rounds(
     acting_user=None,
     download_failures: dict | None = None,
     start_source: str = "current content",
+    joins_the_dataflow: bool = False,
 ):
     """dev/115 (DEC-073): the ONE generate → gate → execute → correct loop.
 
@@ -630,6 +632,14 @@ def _verified_content_rounds(
     delegations, roundsTrace, attempts}`` (``outcome = yield from …``).
     ``attempts`` is the bounded trail the cards render: one row per round
     with the content digest, verdict, kind, detail, stderr tail, and output.
+
+    *joins_the_dataflow* (Build & validate, a plan row's Solve and Solve this
+    node, which build a loader as *acting_user*): each dataset the code a
+    round generated for a loader reads that its dataflow does not list joins
+    it, as a pick's dataset does (``loader_datasets``). The owner's build
+    adds it once the code passes; an editor's asks her for it and the loader
+    waits for her review, ``awaiting-source`` with nothing written, and while
+    her review waits the loader's rounds do not run.
     """
     loop = verified_loop.VerifiedRounds(
         user_key, project_id,
@@ -647,4 +657,10 @@ def _verified_content_rounds(
         carry_forward=carry_forward, result_summary_fn=result_summary_fn,
         acting_user=acting_user, download_failures=download_failures, start_source=start_source,
     )
-    return (yield from loop.run())
+    if not joins_the_dataflow:
+        return (yield from loop.run())
+    waits = agents_loader_datasets.wait_before_the_rounds(loop, asker=acting_user, parent_coord=parent_coord)
+    if waits is not None:
+        return waits
+    outcome = yield from loop.run()
+    return agents_loader_datasets.join_after_the_rounds(loop, outcome, asker=acting_user, parent_coord=parent_coord)

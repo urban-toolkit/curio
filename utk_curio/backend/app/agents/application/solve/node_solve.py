@@ -371,6 +371,8 @@ def _run_node_loop(
         result_summary_fn=agents_session._artifact_summary_fn(),
         exec_user_key=user_key,
         acting_user=acting_user,
+        # The datasets the loader it builds reads join its dataflow.
+        joins_the_dataflow=True,
         secrets_fn=agents_grounding._exec_secrets_resolver(keys),
         resolve_source=agents_grounding._source_resolver(
             user_key, project_id, coord=coord, attachment_id=attachment_id,

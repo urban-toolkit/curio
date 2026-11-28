@@ -20,9 +20,11 @@ of his Data Catalog onto her dataflow each ask her (:func:`asked`), as a
   runs read the shared catalog;
 * a dataset of her own Data Catalog needs no copy either: his pick of one on a
   Dataset Finder's card, which a run of hers offered, asks her to add it
-  (``ownersOwn``), and her Apply adds it as her Add to project does. Only
-  that pick asks for one (``owners_own``): no ask by an id names what her
-  store holds.
+  (``ownersOwn``), and her Apply adds it as her Add to project does. So does
+  a loader his agent builds whose goal names one
+  (``agents/application/loader_datasets.py``). Only those ask for one
+  (``owners_own``): no route does, so no ask a person makes by an id names
+  what her store holds.
 """
 
 from __future__ import annotations

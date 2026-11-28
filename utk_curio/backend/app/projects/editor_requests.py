@@ -242,6 +242,16 @@ def check(user, project_id: str, kind_name: str, item: object, *, add: bool = Fa
     _checked(user, project_id, kind_name, item, add=add, owners_own=owners_own)
 
 
+def asked_for(user, project_id: str, kind_name: str, item: object, *, add: bool = False,
+              owners_own: bool = False) -> Asked:
+    """What an ask of *item* is for, as :func:`ask` reads it, asking nothing:
+    the kind's :class:`Asked`, whose ``reason`` says why nothing needs asking
+    (``listed``: the dataflow lists the item), and whose fields say whose the
+    item is (a dataset's ``ownersOwn``, ``shared``). Refused as :func:`ask`
+    refuses."""
+    return _checked(user, project_id, kind_name, item, add=add, owners_own=owners_own)[2]
+
+
 def ask(user, project_id: str, kind_name: str, item: object, *, node_id: object = None,
         node_name: object = None, add: bool = False, owners_own: bool = False) -> dict[str, Any]:
     """An editor's request that the owner add *item*, of the kind *kind_name*,
@@ -257,8 +267,10 @@ def ask(user, project_id: str, kind_name: str, item: object, *, node_id: object 
     *owners_own* lets the kind name an item of the owner's own store, for a
     kind that has such requests (``ASKS_FOR_THE_OWNERS_OWN``): an editor's
     pick on a Dataset Finder's card of a dataset of hers, which the card
-    offered (``agents/application/dataset_selection.py``). The routes never
-    pass it, so no ask by an id names what her store holds.
+    offered (``agents/application/dataset_selection.py``), and a loader an
+    editor's agent builds whose goal names one, or which reads one
+    (``agents/application/loader_datasets.py``). The routes never pass it,
+    so no ask a person makes by an id names what her store holds.
 
     Writes the request beside the dataflow's spec and nothing else: not the
     owner's store, not the dataflow."""
