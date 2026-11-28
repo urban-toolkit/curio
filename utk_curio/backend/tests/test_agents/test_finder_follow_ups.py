@@ -59,6 +59,27 @@ from utk_curio.backend.tests.test_agents.test_finder_candidates_usable import (
 RESUME_ONCE_ADDED = "once it is added, press Resume in the Dataflow Builder's chat to build the loader"
 ROW_SOLVE_ONCE_ADDED = "once it is added, press its row's Solve in the Dataflow Builder's chat to build the loader"
 SOLVE_THIS_NODE_ONCE_ADDED = "once it is added, press Solve this node in the loader's Node Builder chat to build the loader"
+#: What it says when a build ran on the plan at the pick, which may pause on
+#: the loader or be stopped, with no pause kept.
+RESUME_OR_BUILD_ONCE_ADDED = (
+    "once it is added, press Resume in the Dataflow Builder's chat, or Build & validate plan when the plan's "
+    "line holds no Resume, to build the loader"
+)
+#: A second dataset of the portal, which a second loader's pick downloads.
+HOURS = "a3vx-4qab"
+#: Two loaders of the library branches, which two picks can download.
+TWO_BRANCH_LOADERS = {
+    "goal": "map the library branches",
+    "nodes": [
+        {"ref": "load", "nodeType": "curio.builtin/data-loading", "title": "Library branches",
+         "intent": "load the library branches"},
+        {"ref": "hours", "nodeType": "curio.builtin/data-loading", "title": "Branch hours",
+         "intent": "load the branches' hours"},
+        {"ref": "both", "nodeType": "curio.builtin/python-computation", "title": "Both",
+         "intent": "join the branches and their hours"},
+    ],
+    "edges": [{"from": "load", "to": "both"}, {"from": "hours", "to": "both"}],
+}
 #: A dataset named as the dev check's download was, in lower case.
 LOWER_NAME = "x8fc-8rcq.geojson (Chicago Public Library locations)"
 #: A fit reason as long as the dev check's 100-year loader's (179 characters there).
@@ -135,7 +156,8 @@ def _rewrite(h, change) -> None:
 
 
 def _a_build_runs(h) -> None:
-    """The plan's Build & validate runs now, as a tab of this start began it."""
+    """The plan's Build & validate runs now, as a tab of this start began it:
+    in flight, the pause it resumes from dropped, as its start drops it."""
     import time
 
     from utk_curio.backend.app.agents.application import attachments
@@ -145,6 +167,7 @@ def _a_build_runs(h) -> None:
         session = attachments.get_attachment(spec, h.att)["builderSession"]
         session.update({"simulatingSince": time.time(), "simulateBootId": node_work.this_start(),
                         "simulateMode": "auto"})
+        session.pop("pauseReason", None)
 
     _rewrite(h, _running)
 
@@ -425,39 +448,77 @@ class TestTheOwnersApplyLeavesTheControlThePickNamed:
         assert len(h.dl_calls) == built + 2, h.dl_calls[built:]
         assert all(f'curio_load_data("{dataset_id}")' in h.node_content(loader) for loader in h.loaders)
 
-    def test_a_pause_kept_for_an_added_loader_still_names_the_one_that_waits(
+    def test_a_rows_solve_of_an_added_loader_takes_it_off_the_pause(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        """After her Apply, Bob builds the loader with its row's Solve, not
+        Resume. The pause went on saying "press Resume to build it" of a
+        loader already built: a row's Solve moved its row and left the pause
+        as it was. It names the loader no more, and ends, as it names no
+        other; the next Build & validate approves the loader and builds it no
+        more."""
+        h, alice_token, _bob, dataset_id, _body = _an_editors_pick_waits(client, db, user_and_token, monkeypatch)
+        _the_owner_applies(client, h, alice_token)
+        assert _resume_said(_listed(h, BOB_TOKEN)[h.att]), "the premise: her Apply kept the pause"
+        assert h.validate("load")[-1][1].get("verdict") == "pass"
+        session = _listed(h, BOB_TOKEN)[h.att]["builderSession"]
+        assert session["nodeStates"]["load"] == "validated", session
+        assert "pauseReason" not in session, session
+        built = len(h.dl_calls)
+        assert h.simulate("auto")[-1][1].get("status") == "completed"
+        assert len(h.dl_calls) == built, h.dl_calls[built:]
+        assert f'curio_load_data("{dataset_id}")' in h.node_content(h.load)
+
+    def test_a_pause_kept_for_an_added_loader_beside_one_that_needs_a_pick_names_no_resume(
         self, client, db, user_and_token, tmp_curio, monkeypatch
     ):
         """He picks on the 10-year loader's card alone. After her Apply the
-        pause says the 10-year loader's source was added and the 50-year one
-        still needs a pick; Resume builds the first and pauses on the second
-        again. On main it named the 50-year loader alone."""
+        pause names the 10-year loader as added and the 50-year one as needing
+        a pick. #1654's line holds no Resume while a pick waits, so the words
+        name what is there on either line: the added loader's row's Solve, and
+        the pick, which goes on with the plan by itself, as a direct pick
+        does. On main the pause named the 50-year loader alone."""
         h, alice_token, dataset_id = _two_storms_wait(client, db, user_and_token, monkeypatch)
         first, second = h.loaders
         picked = _select(h, h.finder_attachment_id(first), [{"lane": "catalog", "key": dataset_id}])
         assert picked.status_code == 200, picked.get_data(as_text=True)
         _the_owner_applies(client, h, alice_token)
         said = _resume_said(_listed(h, BOB_TOKEN)[h.att]) or ""
-        assert said == ("the source of 10-year storm was added: press Resume to build it; "
-                        "50-year storm needs a source: pick one on its card in this chat"), said
-        done = h.simulate("auto")[-1][1]
-        assert (done.get("status"), [n.get("ref") for n in (done.get("reason") or {}).get("nodes") or []]) == (
-            "paused", ["load_50"]), done
-        assert f'curio_load_data("{dataset_id}")' in h.node_content(first)
-        assert "curio_load_data" not in h.node_content(second)
+        assert said == ("the source of 10-year storm was added: its row's Solve builds it now; "
+                        "50-year storm needs a source: pick one on its card in this chat, and the plan goes on "
+                        "with both"), said
+        # Its row's Solve builds the added loader, and the pause names the other alone.
+        assert h.validate("load_10")[-1][1].get("verdict") == "pass"
+        said = _resume_said(_listed(h, BOB_TOKEN)[h.att]) or ""
+        assert said == "50-year storm needs a source: pick one on its card in this chat", said
+        # The pick of the other's source goes on with the plan, as a direct pick does.
+        picked = _select(h, h.finder_attachment_id(second), [{"lane": "catalog", "key": dataset_id}])
+        assert picked.status_code == 200, picked.get_data(as_text=True)
+        assert (picked.get_json().get("delegated") or {}).get("continueWith") == "build", picked.get_json()
+        assert h.simulate("auto")[-1][1].get("status") == "completed"
+        assert all(f'curio_load_data("{dataset_id}")' in h.node_content(loader) for loader in h.loaders)
 
     def test_a_pick_made_while_a_build_runs_says_what_comes_once_it_is_added(
         self, client, db, user_and_token, tmp_curio, monkeypatch
     ):
-        """Bob picked while a Build & validate ran on the plan. That run
-        pauses on the loader, which waits for her review, so the pick names
-        its Resume, and never that build, "running now", which has long ended
-        by the time she adds the dataset."""
-        _h, _alice_token, _bob, _dataset_id, body = _an_editors_pick_waits(
+        """Bob picked while a Build & validate ran on the plan. That run may
+        pause on the loader, which waits for her review, or be stopped, which
+        keeps no pause: so the pick names Resume, and Build & validate plan
+        for a line that holds no Resume, and never that build, "running now",
+        which has long ended by the time she adds the dataset. Here it was
+        stopped, and Build & validate plan builds the loader."""
+        h, alice_token, _bob, dataset_id, body = _an_editors_pick_waits(
             client, db, user_and_token, monkeypatch, before_the_pick=_a_build_runs,
         )
         reason = (body.get("delegated") or {}).get("reason") or ""
-        assert RESUME_ONCE_ADDED in reason and "running now" not in reason, reason
+        assert RESUME_OR_BUILD_ONCE_ADDED in reason and "running now" not in reason, reason
+        stopped = client.post(f"/api/agents/projects/{h.pid}/attachments/{h.att}/simulate/cancel",
+                              headers=_auth(BOB_TOKEN))
+        assert stopped.status_code == 200, stopped.get_data(as_text=True)
+        _the_owner_applies(client, h, alice_token)
+        assert _resume_said(_listed(h, BOB_TOKEN)[h.att]) is None
+        assert h.simulate("auto")[-1][1].get("status") == "completed"
+        assert f'curio_load_data("{dataset_id}")' in h.node_content(h.load)
 
 
 class TestAnEditorsPickOfADatasetHeImportedWaitsForTheOwner:
@@ -808,16 +869,8 @@ class TestAPicksDownloadIsNamedAndJoinsTheDataflow:
         download of its own could not join."""
         user, token = user_and_token
         landed = _a_dataset(user, LIBRARIES_NAME)
-        plan = {"goal": "map the library branches", "nodes": [
-            {"ref": "load", "nodeType": "curio.builtin/data-loading", "title": "Library branches",
-             "intent": "load the library branches"},
-            {"ref": "hours", "nodeType": "curio.builtin/data-loading", "title": "Branch hours",
-             "intent": "load the branches' hours"},
-            {"ref": "both", "nodeType": "curio.builtin/python-computation", "title": "Both",
-             "intent": "join the branches and their hours"},
-        ], "edges": [{"from": "load", "to": "both"}, {"from": "hours", "to": "both"}]}
         h = _a_download_that_cannot_join(
-            client, user, token, monkeypatch, plan=plan, landed=landed,
+            client, user, token, monkeypatch, plan=TWO_BRANCH_LOADERS, landed=landed,
             other=_catalog_reply((landed, LIBRARIES_NAME, 90, "the branches and their hours")),
         )
         hours = h.loaders[1]
@@ -830,6 +883,64 @@ class TestAPicksDownloadIsNamedAndJoinsTheDataflow:
         assert dr.source_record(h.spec(), hours).get("next") == its_own
         said = [turn.get("text") or "" for turn in h.session_turns(h.finder_attachment_id(hours))]
         assert not any(text.startswith("The downloaded dataset") for text in said), said
+
+    def test_two_downloads_that_land_in_one_settle_are_each_added_and_each_failure_said_once(
+        self, client, user_and_token, tmp_curio, monkeypatch
+    ):
+        """Two loaders' picks download two datasets of the portal, and both
+        land before one settle, whose add the Data Catalog refuses for the
+        first. The add stopped at that refusal: the second never joined the
+        dataflow, and nothing said so or tried it again, as only a pick still
+        downloading is settled. Each is added on its own now: the second
+        joins, and the first's failure is said once, in its own pick's chats."""
+        from utk_curio.backend.app.datasets.application.catalog_service import DatasetCatalogService
+        from utk_curio.backend.app.datasets.domain.errors import DatasetCatalogError
+        from utk_curio.backend.app.datasets.repositories import user_store
+        from utk_curio.backend.app.discovery.domain.errors import DiscoveryError
+
+        user, token = user_and_token
+        _the_portals(monkeypatch)
+        _downloads(monkeypatch)
+
+        def _describe(self, dir_name, resource_id):
+            if (dir_name, resource_id) not in ((CHICAGO, LIBRARIES), (CHICAGO, HOURS)):
+                raise DiscoveryError(f"{resource_id} is not on {dir_name}")
+            return {"resourceId": resource_id, "name": f"Libraries {resource_id}", "formats": ["csv", "geojson"]}
+
+        monkeypatch.setattr(DiscoveryService, "describe_resource", _describe)
+        replies = [json.dumps({"datasetCandidates": {"lanes": {"catalog": [], "external": [{
+            "name": f"Chicago {resource}", "sourceType": "discovery", "sourceId": CHICAGO, "resourceId": resource,
+            "format": "geojson", "fit": {"score": 96, "rationale": "the branches"},
+        }]}}}) for resource in (LIBRARIES, HOURS)]
+        h = _Harness(client, user, token, monkeypatch, plan=TWO_BRANCH_LOADERS, discover_replies=replies)
+        h.simulate("auto")
+        for loader, resource in zip(h.loaders, (LIBRARIES, HOURS)):
+            picked = _select(h, h.finder_attachment_id(loader), [{"lane": "external", "key": f"{CHICAGO}/{resource}"}])
+            assert picked.status_code == 200, picked.get_data(as_text=True)
+            assert (picked.get_json().get("delegated") or {}).get("status") == "acquiring", picked.get_json()
+        landed = {LIBRARIES: _a_dataset(user, "Library branches"), HOURS: _a_dataset(user, "Branch hours")}
+        held = {(CHICAGO, resource): dataset_id for resource, dataset_id in landed.items()}
+        monkeypatch.setattr(user_store.UserDatasetRepository, "discovery_resource_index", lambda self: dict(held))
+        first, second = (row["datasetId"] for row in acquire._landed_downloads(h.spec(), held))
+        install = DatasetCatalogService.install_dataset
+
+        def _the_first_refused(self, project_id, dataset_id, *args, **kwargs):
+            if dataset_id == first:
+                raise DatasetCatalogError("the store is full")
+            return install(self, project_id, dataset_id, *args, **kwargs)
+
+        monkeypatch.setattr(DatasetCatalogService, "install_dataset", _the_first_refused)
+        _settle_as(h, user, monkeypatch)
+        assert (first in _held_by_the_dataflow(h), second in _held_by_the_dataflow(h)) == (False, True)
+        loader_of = {landed[LIBRARIES]: h.loaders[0], landed[HOURS]: h.loaders[1]}
+        joined = dr.source_record(h.spec(), loader_of[second])
+        assert [pick.get("installed") for pick in joined["picks"]] == [True], joined
+
+        def _failures(loader):
+            return [turn.get("text") for turn in h.session_turns(h.finder_attachment_id(loader))
+                    if "could not be added to the dataflow" in (turn.get("text") or "")]
+
+        assert (len(_failures(loader_of[first])), len(_failures(loader_of[second]))) == (1, 0)
 
 
 def _a_download_that_cannot_join(client, user, token, monkeypatch, *, plan=None, landed=None, other=None):
@@ -1011,7 +1122,9 @@ class TestAPageLinkReadsWebPage:
     def test_a_page_that_answers_no_probe_keeps_the_verdict_its_metadata_gave(self):
         """The page refused the probe, as a portal refuses robots: what the
         link serves is not known, and the dataset its metadata confirmed
-        stays Verified, never Refused, and no link code can fetch."""
+        stays verified, never Refused, and no link code can fetch. Its link
+        is a page by its URL, so it reads Web page: Verified means the link
+        answered with data, and it kept reading Verified."""
         url = f"https://hub.arcgis.com/datasets/{HUB_ITEM}/about"
         metadata = {"data": {"attributes": {"name": "Library Location", "fields": []}}}
 
@@ -1023,7 +1136,8 @@ class TestAPageLinkReadsWebPage:
         outcome = verify.verify_external_source(url, request_fn=_fn, resolver=_resolver("hub.arcgis.com"))
         assert outcome.get("status") == "verified", outcome
         assert (outcome.get("provider"), outcome.get("datasetId")) == ("arcgis", HUB_ITEM), outcome
-        assert verify.classify_access(outcome, url)["access"] != verify.ACCESS_FETCHABLE, outcome
+        assert verify.classify_access(outcome, url)["access"] == verify.ACCESS_UNKNOWN, outcome
+        assert outcome.get("webPage") is True, outcome
 
     def test_a_page_probe_spends_none_of_the_runs_web_budget(self):
         """A run's web budget is fixed, and its rows' describes come after
@@ -1049,7 +1163,9 @@ class TestAPageLinkReadsWebPage:
         Each page check had a budget of its own, so the card sent 16 page
         requests beside the run's budget, 48 with longer redirects. They
         share one allowance of 8 calls now, beside the run's budget and never
-        from it, and a row past it keeps the verdict its metadata gave."""
+        from it, and a row past it keeps the verdict its metadata gave. Every
+        row's link is a page, so each reads Web page, the four past the
+        allowance among them."""
         from utk_curio.backend.app.agents.application.turns import grounding
         from utk_curio.backend.app.agents.infrastructure import egress
 
@@ -1071,7 +1187,8 @@ class TestAPageLinkReadsWebPage:
         pages = [url for url in asked if "/about" in url]
         assert len(pages) <= 8, pages
         assert [row["verification"]["status"] for row in rows] == ["verified"] * 8, rows
-        assert [row["verification"].get("webPage") for row in rows] == [True] * 4 + [None] * 4, rows
+        assert [row["verification"].get("webPage") for row in rows] == [True] * 8, rows
+        assert [bool(row["verification"].get("linkUnchecked")) for row in rows] == [False] * 4 + [True] * 4, rows
 
     def test_a_page_link_of_a_dataset_its_portal_does_not_have_still_answers_its_error(self):
         """A guard: the page of a made-up id may answer 200, as a Hub page
