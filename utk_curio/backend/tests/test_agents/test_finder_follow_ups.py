@@ -379,6 +379,44 @@ class TestTheOwnersApplyLetsThePlanGoOn:
         assert done.get("status") == "completed", done
         assert all(f'curio_load_data("{dataset_id}")' in h.node_content(loader) for loader in h.loaders)
 
+    def test_one_apply_of_his_picks_on_two_loaders_row_solves_goes_on_one_row_at_a_time(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        """Bob solved each of two loaders by its plan row's Solve, and each
+        paused for its source; he picks one dataset on both cards, and
+        Alice's one Apply ends both waits. A row's Solve builds its own node,
+        so each go-on is kept, but a plan runs one validation at a time: his
+        tab took both at once and started two row Solves, and the second was
+        refused (409). The plan's go-ons are taken one at a time: the second
+        waits its turn, and both loaders are built."""
+        from utk_curio.backend.app.projects import access
+
+        alice, alice_token = user_and_token
+        bob = _account(db, "bob", "Bob", BOB_TOKEN)
+        dataset_id = _a_dataset(bob, "Peak depths")
+        h = _Harness(client, alice, alice_token, monkeypatch, plan=TWO_STORMS,
+                     discover_replies=[_catalog_reply((dataset_id, "Peak depths", 97, "the storms' peaks"))],
+                     dl_replies=[_reads(dataset_id)])
+        access.add_editor(alice, h.pid, "bob")
+        h.token = BOB_TOKEN
+        for ref in ("load_10", "load_50"):
+            assert h.validate(ref)[-1][1].get("verdict") == "awaiting-source"
+        first, second = h.loaders
+        for loader in h.loaders:
+            picked = _select(h, h.finder_attachment_id(loader), [{"lane": "catalog", "key": dataset_id}])
+            assert picked.status_code == 200, picked.get_data(as_text=True)
+        _the_owner_applies(client, h, alice_token)
+        goes_on = _goes_on(h, BOB_TOKEN, h.finder_attachment_id(first))
+        assert (goes_on.get("continueWith"), goes_on.get("ref")) == ("node", "load_10"), goes_on
+        # His tab asks for the other at once: it waits its turn.
+        wait = _claimed(h, BOB_TOKEN, h.finder_attachment_id(second))
+        assert wait.get("delegated") is None and wait.get("retryAfterS", 0) > 0, wait
+        assert h.validate("load_10")[-1][1].get("verdict") == "pass"
+        goes_on = _goes_on(h, BOB_TOKEN, h.finder_attachment_id(second))
+        assert (goes_on.get("continueWith"), goes_on.get("ref")) == ("node", "load_50"), goes_on
+        assert h.validate("load_50")[-1][1].get("verdict") == "pass"
+        assert all(f'curio_load_data("{dataset_id}")' in h.node_content(loader) for loader in h.loaders)
+
     def test_a_go_on_his_tab_took_but_never_started_is_his_again_later(
         self, client, db, user_and_token, tmp_curio, monkeypatch
     ):
