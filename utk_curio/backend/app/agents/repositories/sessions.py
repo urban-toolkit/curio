@@ -281,15 +281,32 @@ def _set_part_status(user_key: str, project_id: str, session_id: str, kind: str,
     return True
 
 
+def _finders_told_of(turns: list) -> set:
+    """The Dataset Finders' chats whose line says that *turns* hold the card
+    of their candidates (a card's ``finderAttachmentId``): chats told when
+    these turns go, so their line stops saying so."""
+    return {
+        part["finderAttachmentId"]
+        for turn in turns if isinstance(turn, dict)
+        for part in turn.get("content") or []
+        if isinstance(part, dict) and part.get("type") == "datasetCandidates"
+        and isinstance(part.get("finderAttachmentId"), str)
+    }
+
+
 def clear_turns(user_key: str, project_id: str, session_id: str, attachment_id: str) -> int:
     """Empty the transcript but keep the session file/id, and count the
     clear; returns the times the chat was cleared. Told
-    (:func:`when_changed`)."""
+    (:func:`when_changed`), and so is each Finder's chat whose line said
+    the card of its candidates was in this one."""
     path = _session_path(user_key, project_id, session_id)
     with _writing(user_key, project_id):
+        finders = _finders_told_of(read_turns(user_key, project_id, session_id))
         clears = _clears_of(_read(path)) + 1
         _write(path, session_id, attachment_id, [], clears)
     _changed(user_key, project_id, attachment_id)
+    for finder in finders - {attachment_id}:
+        _changed(user_key, project_id, finder)
     return clears
 
 
@@ -323,16 +340,25 @@ def delete_sessions_of(user_key: str, project_id: str, records) -> None:
     attachment. Every removal of attachments ends here, after its write:
     a detach, removing an agent from the dataflow, a save or a plan that
     deletes the node or the connection an agent is attached to. What else
-    ends with them is told (:func:`when_removed`)."""
+    ends with them is told (:func:`when_removed`), and each Finder's chat
+    whose line said the card of its candidates was in one of them is told it
+    changed (:func:`when_changed`)."""
     removed = []
+    finders: set = set()
     for record in records or ():
         if not isinstance(record, dict):
             continue
         session_id = record.get("sessionId")
         if isinstance(session_id, str):
+            try:
+                finders |= _finders_told_of(read_turns(user_key, project_id, session_id))
+            except (SessionError, OSError, ValueError):
+                pass  # an unreadable transcript names no Finder's chat to tell
             delete_session(user_key, project_id, session_id)
         if isinstance(record.get("attachmentId"), str):
             removed.append(record["attachmentId"])
+    for finder in finders - set(removed):
+        _changed(user_key, project_id, finder)
     if removed:
         for hook in list(_removal_hooks):
             try:

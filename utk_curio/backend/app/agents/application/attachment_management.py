@@ -323,7 +323,44 @@ def get_attachment_session(user_key: str, project_id: str, attachment_id: str) -
     )
     settled = {(turn.get("execution") or {}).get("executionId") for turn in turns if isinstance(turn, dict)}
     asks = [each for each in asks if not _settled_in(each, settled)]
+    _say_which_cards_are_gone(user_key, project_id, spec, turns)
     return {"attachmentId": attachment_id, "sessionId": session_id, "turns": turns, "asks": asks, "clears": clears}
+
+
+def _say_which_cards_are_gone(user_key: str, project_id: str, spec: dict, turns: list) -> None:
+    """Mark ``gone`` each line of a Dataset Finder's chat that says another
+    chat holds the card of its candidates (a ``candidatesElsewhere`` part)
+    once that chat no longer does: its agent left the dataflow, or the chat
+    was cleared and holds no card of that id. The chat then draws the
+    Finder's reply whole and says nothing of the other chat. Read each time
+    the chat is read; the transcript keeps the line as it was written."""
+    held: dict = {}
+
+    def cards_of(attachment_id: object) -> set | None:
+        if attachment_id not in held:
+            record = attachments.get_attachment(spec, attachment_id) if isinstance(attachment_id, str) else None
+            session_id = (record or {}).get("sessionId")
+            ids: set | None = None
+            if record is not None:
+                their_turns = (
+                    sessions.read_session(user_key, project_id, session_id)[0] if isinstance(session_id, str) else []
+                )
+                ids = {
+                    part.get("discoveryId")
+                    for turn in their_turns if isinstance(turn, dict)
+                    for part in turn.get("content") or []
+                    if isinstance(part, dict) and part.get("type") == "datasetCandidates"
+                }
+            held[attachment_id] = ids
+        return held[attachment_id]
+
+    for turn in turns:
+        for part in (turn.get("content") or []) if isinstance(turn, dict) else []:
+            if not (isinstance(part, dict) and part.get("type") == "candidatesElsewhere"):
+                continue
+            ids = cards_of(part.get("attachmentId"))
+            if ids is None or (part.get("discoveryId") or None) not in ids:
+                part["gone"] = True
 
 
 def _settled_in(asked: dict, settled: set) -> bool:

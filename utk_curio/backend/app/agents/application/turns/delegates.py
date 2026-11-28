@@ -123,8 +123,10 @@ def say_candidates_elsewhere(user_key: str, project_id: str, attachment_id: str 
     """Say in the chat of the Dataset Finder *attachment_id* where the card
     of its candidates, *card*, is: in the chat of the agent that asked
     (*asker_attachment_id*, named *asker_name*), whose turn holds it. Its
-    part (``candidatesElsewhere``) tells the chat that its reply's candidates
-    are shown there, so the reply is drawn without them (board F4)."""
+    part (``candidatesElsewhere``, naming that chat and the card's
+    ``discoveryId``) tells the chat that its reply's candidates are shown
+    there, so the reply is drawn without them (board F4), while that chat
+    holds the card (``attachment_management.get_attachment_session``)."""
     if not attachment_id or attachment_id == asker_attachment_id:
         return
     lanes = card.get("lanes") if isinstance(card, dict) else None
@@ -135,7 +137,8 @@ def say_candidates_elsewhere(user_key: str, project_id: str, attachment_id: str 
         if isinstance(session_id, str):
             sessions.append_turns(user_key, project_id, session_id, attachment_id, [sessions.make_turn(
                 "agent", candidates_elsewhere_words(count, asker_name),
-                content=[{"type": "candidatesElsewhere", "attachmentId": asker_attachment_id}],
+                content=[{"type": "candidatesElsewhere", "attachmentId": asker_attachment_id,
+                          "discoveryId": card.get("discoveryId")}],
             )])
     except Exception:  # noqa: BLE001 - the card is in the chat that asked either way
         log.warning("Could not say where %s's candidates are", attachment_id, exc_info=True)

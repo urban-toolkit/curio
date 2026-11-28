@@ -730,7 +730,7 @@ export const AgentChatPanel: React.FC<{
                   actions={turnActions}
                   canvasUnchanged={canvasUnchangedFor(attachment, shownTurns, i)}
                   runDetails={runDetails}
-                  candidatesShown={candidatesShownFor(shownTurns, i)}
+                  candidatesShown={candidatesShownFor(shownTurns, i, (id) => delegateExists?.(id) ?? true)}
                 />
               ),
             )
