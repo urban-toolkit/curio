@@ -1,17 +1,23 @@
 """What a plan's ledger, its words and a Dataset Finder's chat say holds true
-(fix round 3 of #1654, from a review of 61c6203c4b).
+(fix rounds 3 and 4 of #1654, from reviews of 61c6203c4b and 7f69bb7844).
 
 - A check holds only on the code it ran on: a batch's end, a row's Solve and
   Solve this node keep the digest of the code they checked, never of code a
   person typed meanwhile.
-- A check of a node outranks an earlier batch's run of it.
-- What comes of a pick says nothing that stops being true when a build ends.
+- A check of a node outranks an earlier batch's run of it, and its reason.
+- What comes of a pick says nothing that stops being true when a build ends,
+  and promises no build nobody starts.
 - A batch's clock keeps the batch's start through its waves.
 - When no card shows a Finder's candidates, its chat says plainly what it
-  found and why none is offered.
+  found and why none is offered; when another chat's card shows them, it says
+  where they are.
+- A call the runtime kept as text without running it is marked on its turn;
+  a call quoted as an example is not.
 - The closing sentence and the checks line say what boards S06 and S02 say.
+- The reconstruction's intents hold no dash.
 
-Each check here fails at its own assertion on 61c6203c4b.
+Each round 3 check fails at its own assertion on 61c6203c4b, and each round 4
+check on 7f69bb7844.
 """
 
 from __future__ import annotations
@@ -176,6 +182,77 @@ class TestACheckOutranksAnEarlierBatch:
         listed = _listed_session(client, token, alice_project, att_id)
         assert listed["nodeStates"]["a"] == "failed", listed
         assert (listed.get("nodeRuns") or {}).get(ids["a"]) != "solved", listed
+        assert ids["a"] not in (listed.get("nodeReasons") or {}), listed
+
+    def _a_batch_that_left_its_reasons(self, client, user, token, project_id, monkeypatch):
+        """A batch that failed every node, no node writer being in the
+        project, keeping its reason on each; then the writer installed through
+        its review. Returns the solve helper, the plan's attachment, its node
+        ids and the reasons the batch kept."""
+        solve = routes_solve.TestSolve()
+        att_id, _canvas, _calls = solve._applied_plan(client, user, token, project_id, monkeypatch, install_writer=False)
+        failed = solve._solve(client, token, project_id, att_id).get_json()
+        assert {r["status"] for r in failed["results"].values()} == {"failed"}, failed["results"]
+        listed = _listed_session(client, token, project_id, att_id)
+        ids, reasons = listed["nodeIds"], listed.get("nodeReasons") or {}
+        assert ids["a"] in reasons, listed
+        solve._release_repair()
+        cards = client.get(f"/api/agents/projects/{project_id}/attachments", headers=_auth(token)).get_json()
+        proposal = next(c for c in cards["attachments"] if c["attachmentId"] == att_id)["activeProposal"]["proposalId"]
+        r = client.post(
+            f"/api/agents/projects/{project_id}/attachments/{att_id}/proposals/{proposal}/apply", headers=_auth(token),
+        )
+        assert r.status_code == 200, r.get_data(as_text=True)
+        return solve, att_id, ids, reasons
+
+    def test_a_rows_failed_check_says_its_own_failure_not_the_batchs_reason(
+        self, client, user_and_token, tmp_curio, alice_project, monkeypatch,
+    ):
+        """A batch left the node failed with its reason; once its writer is
+        in, the row's Solve checks the node, and the check fails on its code.
+        The row's failure is the check's: the batch's reason goes with the
+        batch's run. Before, the row read Failed with the batch's old reason."""
+        user, token = user_and_token
+        _solve, att_id, ids, _reasons = self._a_batch_that_left_its_reasons(
+            client, user, token, alice_project, monkeypatch,
+        )
+        _scripted(monkeypatch)
+        rows = routes_solve.TestValidateNode()
+        rows._fake_exec(monkeypatch, fail_markers=(WRITTEN,))
+        done = rows._validate(client, token, alice_project, att_id, {"ref": "a"})[-1][1]
+        assert done["verdict"] == "fail", done
+        listed = _listed_session(client, token, alice_project, att_id)
+        assert listed["nodeStates"]["a"] == "failed" and listed["nodeRuns"][ids["a"]] == "failed", listed
+        assert ids["a"] not in (listed.get("nodeReasons") or {}), listed
+
+    def test_solve_this_node_drops_the_batchs_reason_for_the_node_it_built(
+        self, client, user_and_token, tmp_curio, alice_project, monkeypatch,
+    ):
+        """A batch left the node failed with its reason; Solve this node then
+        builds it. The node's run is solved, and the batch's reason for it
+        goes. Before, the ledger kept the old reason beside the new run."""
+        user, token = user_and_token
+        _solve, att_id, ids, _reasons = self._a_batch_that_left_its_reasons(
+            client, user, token, alice_project, monkeypatch,
+        )
+        _scripted(monkeypatch)
+        routes_solve.TestValidateNode()._fake_exec(monkeypatch)
+        # The writer came in after the plan landed, so no node holds it yet.
+        builder = client.post(
+            f"/api/agents/projects/{alice_project}/attachments",
+            json={"coord": routes_solve.TestSolve.WRITER, "target": {"kind": "node", "targetId": ids["a"]}},
+            headers=_auth(token),
+        ).get_json()["attachmentId"]
+        r = client.post(
+            f"/api/agents/projects/{alice_project}/attachments/{builder}/solve-node",
+            json={"nodeId": ids["a"]}, headers=_auth(token),
+        )
+        assert r.status_code == 200, r.get_data(as_text=True)
+        done = routes_solve.TestStreamedSolve()._sse_events(r)[-1][1]
+        assert done["verdict"] == "pass", done
+        listed = _listed_session(client, token, alice_project, att_id)
+        assert listed["nodeRuns"][ids["a"]] == "solved", listed
+        assert ids["a"] not in (listed.get("nodeReasons") or {}), listed
 
 
 class TestWhatComesOfAPickStaysTrue:
@@ -191,9 +268,11 @@ class TestWhatComesOfAPickStaysTrue:
             })["reason"]
             for running in ("auto", "step")
         }
+        # A running Step leaves the next Step to the person: nothing builds
+        # the node until it is pressed, as the words say.
         assert said == {
             "auto": "the Dataflow Builder builds Load parks from it",
-            "step": "the Dataflow Builder builds Load parks from it",
+            "step": "the Dataflow Builder's next Step builds Load parks from it",
         }
 
 
@@ -352,3 +431,125 @@ class TestTheBoardsWords:
             "Checks: no cycles. Node Builder on 3 nodes, Dataset Finder on CPL branches; "
             "none on the Python Computation node, where it does not attach."
         ]
+
+
+class TestACallWrittenAsText:
+    """A request block the runtime did not run, kept in the reply's words, is
+    marked on its turn (a ``callNotRun`` part naming its tool), so the chat
+    leaves it out and says it did not run; a call quoted as an example, in any
+    other fence, is the reply's own words, and marks nothing."""
+
+    def _reply(self, client, token, project_id, monkeypatch, reply):
+        att, _calls = routes_proposals.TestReviewProposals()._setup(
+            client, token, project_id, monkeypatch, replies=[reply],
+        )
+        body = source_grounding._run(client, token, project_id, att, "how would you search the web?")
+        turns = client.get(
+            f"/api/agents/projects/{project_id}/attachments/{att}/session", headers=_auth(token),
+        ).get_json()["turns"]
+        return body, [t for t in turns if t.get("role") == "agent"][-1]
+
+    def test_a_request_block_the_runtime_did_not_run_marks_its_turn(
+        self, client, user_and_token, tmp_curio, alice_project, monkeypatch,
+    ):
+        """The Node Builder holds no web.search: its request block, whose
+        params are no object, is no request the runtime runs or corrects, and
+        stays in the words. Before, the turn said nothing of it."""
+        _, token = user_and_token
+        block = '```curio.v1\n{"toolRequest": {"tool": "web.search", "params": "heat islands in Chicago"}}\n```'
+        body, turn = self._reply(client, token, alice_project, monkeypatch, f"I would search the web first.\n\n{block}")
+        assert block in turn["text"], turn["text"]
+        marks = [p for p in turn.get("content") or [] if p.get("type") == "callNotRun"]
+        assert marks == [{"type": "callNotRun", "tools": ["web.search"]}], turn.get("content")
+        assert [p for p in body["content"] if p.get("type") == "callNotRun"] == marks, body["content"]
+
+    def test_a_call_quoted_as_an_example_marks_nothing(
+        self, client, user_and_token, tmp_curio, alice_project, monkeypatch,
+    ):
+        """Asked how a web search is called, the reply quotes one in a json
+        fence: the reply's own words, which the chat draws as written."""
+        _, token = user_and_token
+        example = '```json\n{"tool": "web.search", "params": {"query": "heat islands in Chicago"}}\n```'
+        _body, turn = self._reply(client, token, alice_project, monkeypatch, f"A web search is called so:\n\n{example}")
+        assert example in turn["text"], turn["text"]
+        assert not [p for p in turn.get("content") or [] if p.get("type") == "callNotRun"], turn.get("content")
+
+    def test_what_counts_as_a_call_kept_in_curios_fence(self):
+        """Each call in a ``curio.v1`` block, by its tool or capability, None
+        for one too broken to name, a block the words end inside among them;
+        a call in another fence, and a block that is no call, count for
+        nothing."""
+        from utk_curio.backend.app.agents.domain import content
+
+        assert content.calls_in_curio_blocks(
+            'A.\n```curio.v1\n{"toolRequest": {"tool": "web.search", "params": "x"}}\n```\nB.\n'
+            '```curio.v1\n{"delegateRequest": {"capability": "dataset.discover", "inputs": 3}}\n```'
+        ) == ["web.search", "dataset.discover"]
+        assert content.calls_in_curio_blocks('```curio.v1\n{"toolRequest": {"tool": "web.se\n```') == [None]
+        assert content.calls_in_curio_blocks('Reading it.\n\n```curio.v1\n{"toolRequest": {"tool": "dataflow.re') == [None]
+        assert content.calls_in_curio_blocks('```json\n{"tool": "web.search", "params": {}}\n```') == []
+        assert content.calls_in_curio_blocks('```curio.v1\n{"suggestedPrompts": ["a"]}\n```') == []
+        assert content.calls_in_curio_blocks("Answer.\n```curio.v1\n{broken\n```") == []
+
+
+class TestTheFindersChatWhenItsCardIsElsewhere:
+    def test_it_says_in_one_line_which_chat_holds_its_candidates(
+        self, client, user_and_token, tmp_curio, alice_project, monkeypatch,
+    ):
+        """A Node Builder's chat turn asks the Dataset Finder for sources, and
+        the card of what it found is made on the Node Builder's turn. The
+        Finder's chat, which holds no card, says where its candidates are, in
+        a line whose part names that chat, so the chat leaves the reply's
+        candidates out (board F4). Before, it drew the reply's JSON."""
+        _, token = user_and_token
+        nb, df = source_grounding.NB, source_grounding.DF
+        source_grounding._install(client, token, alice_project, nb, df)
+        asker = source_grounding._attach(client, token, alice_project, nb)
+        urls = [f"https://data.example.org/heat-{i}.geojson" for i in range(2)]
+        source_grounding._fake_probe(
+            monkeypatch, {url: {"status": "verified", "httpStatus": 200, "checkedAt": "now"} for url in urls},
+        )
+        rows = [{
+            "name": f"Chicago heat {i}", "sourceType": "portal", "url": url,
+            "fit": {"score": 85, "rationale": "tract-level heat"},
+        } for i, url in enumerate(urls)]
+        source_grounding._script(monkeypatch, [
+            source_grounding._delegate_tail("dataset.discover", {"intent": "tract-level heat data"}),
+            json.dumps({"datasetCandidates": {"lanes": {"external": rows, "catalog": []}}}),
+            "Pick one of the sources, and I will build the loader.",
+        ])
+        body = source_grounding._run(client, token, alice_project, asker, "build a node that loads tract-level heat data")
+        assert [p for p in body["content"] if p["type"] == "datasetCandidates"], body["content"]
+        cards = client.get(f"/api/agents/projects/{alice_project}/attachments", headers=_auth(token)).get_json()
+        finder = next(c["attachmentId"] for c in cards["attachments"] if c["coord"] == df)
+        turns = client.get(
+            f"/api/agents/projects/{alice_project}/attachments/{finder}/session", headers=_auth(token),
+        ).get_json()["turns"]
+        line = [t for t in turns if t.get("role") == "agent"][-1]
+        assert line["text"] == "I found 2 candidates; they are in the Node Builder's chat to pick from.", turns
+        assert line.get("content") == [{"type": "candidatesElsewhere", "attachmentId": asker}], line
+
+
+class TestNoDashInTheOraclesIntents:
+    def test_each_intent_says_its_parts_with_a_colon_and_a_semicolon(self):
+        """Curio's text holds no en or em dash: the reconstruction's intents,
+        which its plan card's rows draw, put an em dash before "covers" and
+        "reads"."""
+        from utk_curio.backend.app.agents.evaluation import oracle
+
+        intents = {"loads": {"mustMention": ["branches", "addresses"]}, "chart": {"mustMention": ["count"]}}
+        said = [
+            oracle._intent_for("loads", "loader", intents, ["data/cpl.csv"]),
+            oracle._intent_for("loads", "loader", {}, ["data/cpl.csv"]),
+            oracle._intent_for("loads", "loader", {}, (), synthetic=True),
+            oracle._intent_for("chart", "visualization", intents),
+            oracle._intent_for("chart", "visualization", {}),
+        ]
+        assert said == [
+            "Load for loads: covers branches, addresses; reads data/cpl.csv",
+            "Load step for loads: reads data/cpl.csv",
+            "Load step for loads: builds sample data inline (synthetic)",
+            "Visualise for chart: covers count",
+            "Visualise step for chart",
+        ]
+        assert not [text for text in said if "—" in text or "–" in text], said
