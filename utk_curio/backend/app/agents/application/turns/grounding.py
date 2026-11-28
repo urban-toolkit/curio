@@ -778,6 +778,15 @@ def _source_resolver(
                     spec, node_id, user_key=user_key,
                 ),
             }
+        if (state["state"] == agents_dataset_resolution.STATE_FOUND_NOTHING and stage == "pre"
+                and not _nothing_tied_to(node, grounding_ctx, texts=extra_texts)):
+            # Its Finder found nothing usable, and a dataset is tied to the node
+            # since, which no literal names (the dataflow's task names its title,
+            # or the chat asked for it by its id): its rounds may load it, so
+            # they run, as after a first ask with the tie, and no one is asked.
+            return {"state": "unresolved", "detail": state["detail"],
+                    "attachmentId": state["attachmentId"], "discovery": "no-candidates",
+                    "offer": _card_on_offer(spec, node_id, user_key=user_key)}
         if state["state"] != agents_dataset_resolution.STATE_UNRESOLVED:
             # Candidates (or a reviewed install) already await the user: say so
             # without spending a model call on a second identical card. What

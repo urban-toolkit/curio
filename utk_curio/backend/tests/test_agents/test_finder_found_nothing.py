@@ -328,26 +328,60 @@ class TestNoOtherLoaderIsHeldBack:
     def test_the_other_loaders_pick_builds_it_while_the_first_still_waits(
         self, client, user_and_token, tmp_curio, monkeypatch
     ):
+        """The 50-year loader's card offers a link code fetches, whose pick
+        adds no dataset to the dataflow: the Resume builds that loader, asks
+        the 10-year loader's Finder nothing, and pauses again on it alone."""
+        from utk_curio.backend.tests.test_agents.test_dataset_discovery_routes import CANDIDATES, FETCHABLE, URL
+
         _the_shipped_cap(monkeypatch)
         user, token = user_and_token
-        dataset_id = _a_dataset(user, GAUGE)
-        broken = _a_block_that_does_not_parse(dataset_id, GAUGE)
-        card = _catalog_reply((dataset_id, GAUGE, 95, "the 50-year storm's peak depth"))
-        h = _Harness(client, user, token, monkeypatch, plan=TWO_STORMS,
-                     discover_replies=[broken, broken, card], dl_replies=[_reads(dataset_id)])
+        broken = _a_block_that_does_not_parse("data.peaks", GAUGE)
+        h = _Harness(client, user, token, monkeypatch, plan=TWO_STORMS, discover_replies=[broken, broken, CANDIDATES],
+                     dl_replies=[f'import pandas as pd\nreturn pd.read_json("{URL}")'])
+        monkeypatch.setattr(
+            "utk_curio.backend.app.agents.application.verify.verify_external_source", lambda url, **k: dict(FETCHABLE),
+        )
         h.simulate("auto")
         load_50 = h.loaders[1]
-        picked = _select(h, h.finder_attachment_id(load_50), [{"lane": "catalog", "key": dataset_id}])
-        assert picked.status_code == 200, picked.get_data(as_text=True)
+        assert h.select(URL, node_id=load_50)["status"] == dr.STATE_RESOLVED
         before = len(h.model_calls)
         done = h.simulate("auto")[-1][1]
         assert _asked(h, before) == (3, 1, 1), (_asked(h, before), done.get("reason"))
-        assert h.node_content(load_50) == _reads(dataset_id)
+        assert URL in h.node_content(load_50)
         reason = done.get("reason") or {}
         assert [entry.get("ref") for entry in reason.get("nodes") or []] == ["load_10"], reason
         assert reason.get("message") == f"10-year storm needs a source: {FOUND_NOTHING}", reason
         states = _plan_session(h)["nodeStates"]
         assert (states["load_10"], states["load_50"]) == ("awaiting-source", "approved"), states
+
+    def test_a_dataset_the_other_loaders_pick_adds_to_the_dataflow_ends_the_first_ones_wait(
+        self, client, user_and_token, tmp_curio, monkeypatch
+    ):
+        """The 50-year loader's pick of a Data Catalog dataset adds it to the
+        dataflow, and a dataset of the dataflow is tied to every loader of it
+        (``grounding.datasets_tied_to``): the Resume builds both loaders from
+        it, one round each, and asks no Finder."""
+        from utk_curio.backend.tests.test_agents.test_finder_candidates_usable import _held_by_the_dataflow
+
+        _the_shipped_cap(monkeypatch)
+        user, token = user_and_token
+        dataset_id = _a_dataset(user, GAUGE)
+        broken = _a_block_that_does_not_parse(dataset_id, GAUGE)
+        card = _catalog_reply((dataset_id, GAUGE, 95, "every storm's peak depth at the gauge"))
+        h = _Harness(client, user, token, monkeypatch, plan=TWO_STORMS,
+                     discover_replies=[broken, broken, card], dl_replies=[_reads(dataset_id)])
+        h.simulate("auto")
+        load_10, load_50 = h.loaders
+        picked = _select(h, h.finder_attachment_id(load_50), [{"lane": "catalog", "key": dataset_id}])
+        assert picked.status_code == 200, picked.get_data(as_text=True)
+        assert dataset_id in _held_by_the_dataflow(h)
+        before = len(h.model_calls)
+        done = h.simulate("auto")[-1][1]
+        both = h.ref_ids()["both"]
+        dependents = [call for call in h.model_calls[before:] if f'"nodeId": "{both}"' in (call or "")]
+        assert _asked(h, before) == (3, 2, 2 + len(dependents)) and len(dependents) == 1, (_asked(h, before), done)
+        assert done.get("status") == "completed", done
+        assert h.node_content(load_10) == h.node_content(load_50) == _reads(dataset_id)
 
 
 # ── 4. The way on the reason names ───────────────────────────────────────────
@@ -403,6 +437,28 @@ class TestTheWayOnTheReasonNames:
         h.simulate("auto")
         assert (len(h.discover_calls), len(h.dl_calls)) == (1, 1)
         assert h.node_content(h.load) == _reads(dataset_id)
+        assert _plan_session(h)["nodeStates"]["load"] == "approved"
+
+    def test_a_dataset_tied_since_gives_the_loader_its_rounds_and_asks_its_finder_nothing(
+        self, client, user_and_token, tmp_curio, monkeypatch
+    ):
+        """The wait lasts only while nothing is tied to the loader. Once the
+        dataflow's task names a dataset of the Data Catalog, which no literal
+        of the loader names, a Resume gives the loader its rounds, which may
+        load that dataset, as a first ask with that tie does, and its Finder
+        is not asked again."""
+        from utk_curio.backend.tests.test_agents.test_dataset_discovery_routes import _a_task_naming
+
+        user, token = user_and_token
+        tied = _a_dataset(user, "Ward offices")
+        h = _Harness(client, user, token, monkeypatch, discover_replies=[EMPTY], dl_replies=[_reads(tied)])
+        first = h.simulate("auto")[-1][1]
+        assert (first.get("reason") or {}).get("message") == f"Load boundaries needs a source: {FOUND_NOTHING}", first
+        _a_task_naming("Ward offices")(h)
+        h.simulate("auto")
+        assert (len(h.discover_calls), len(h.dl_calls)) == (1, 1)
+        assert tied in h.dl_calls[0], "its Node Builder was not handed the dataset tied to the loader"
+        assert h.node_content(h.load) == _reads(tied)
         assert _plan_session(h)["nodeStates"]["load"] == "approved"
 
     def test_clearing_the_finders_chat_ends_the_wait_and_the_next_build_asks_it_again(
