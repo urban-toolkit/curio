@@ -73,14 +73,24 @@ export function useTranscriptAutoScroll({
     seenHeightRef.current = el.clientHeight;
   }, []);
 
+  // DIAGNOSTIC: which fix runs, from the page (main, anchor, full).
+  const fixMode = () => (window as unknown as { __curioFollowFix?: string }).__curioFollowFix || "main";
+  const anchorWhile = useCallback((pinned: boolean) => {
+    const el = containerRef.current;
+    if (!el || fixMode() === "main") return;
+    el.style.overflowAnchor = pinned ? "none" : "";
+    trace("anchoring", null, { off: pinned });
+  }, []);
+
   const setPinned = useCallback((pinned: boolean) => {
     if (pinned !== pinnedRef.current) trace(pinned ? "pin" : "detach", null, { items: itemCountRef.current });
     if (!pinned && pinnedRef.current) {
       setCountAtDetach(itemCountRef.current);
     }
+    if (pinned !== pinnedRef.current) anchorWhile(pinned);
     pinnedRef.current = pinned;
     setAtBottom(pinned);
-  }, []);
+  }, [anchorWhile]);
 
   const endJumpFlight = useCallback(() => {
     if (jumpFlightTimer.current !== null) {
@@ -208,6 +218,7 @@ export function useTranscriptAutoScroll({
   useLayoutEffect(() => {
     if (!ready) return;
     trace("resetPin", null);
+    anchorWhile(true);
     setPinned(true);
     scrollToBottom("auto", "reset");
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -228,13 +239,19 @@ export function useTranscriptAutoScroll({
     const ro = new ResizeObserver((entries) => {
       trace("ro", el, {
         pinned: pinnedRef.current,
-        who: entries.map((e) => (e.target === el ? "box" : "last") + ":" + Math.round(e.contentRect.height)).join(","),
+        who: entries
+          .map((e) => (e.target === el ? "box" : e.target === last ? "last" : "child") + ":" + Math.round(e.contentRect.height))
+          .join(","),
       });
       if (pinnedRef.current) scrollToBottom("auto", "ro");
       noteWhereItStands(el);
     });
     ro.observe(el);
-    if (last) ro.observe(last);
+    if (fixMode() === "full") {
+      for (const child of Array.from(el.children)) ro.observe(child);
+    } else if (last) {
+      ro.observe(last);
+    }
     return () => ro.disconnect();
   }, [content, ready, scrollToBottom, noteWhereItStands]);
 

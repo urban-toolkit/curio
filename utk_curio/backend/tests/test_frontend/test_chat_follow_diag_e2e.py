@@ -185,16 +185,18 @@ def _record(page) -> str:
     return "\n".join(lines)
 
 
-@pytest.mark.parametrize("forced", [False, True], ids=["plain", "forced"])
-@pytest.mark.parametrize("attempt", [1, 2, 3])
-def test_chat_follow_diag(app_frontend: "FrontendPage", current_server: str, page, forced: bool, attempt: int):
+@pytest.mark.parametrize("fix", ["main", "anchor", "full"])
+@pytest.mark.parametrize("attempt", [1, 2, 3, 4])
+def test_chat_follow_diag(app_frontend: "FrontendPage", current_server: str, page, fix: str, attempt: int):
+    forced = True
     require_project_page()
     require_user_auth()
     page.emulate_media(reduced_motion="reduce")
+    page.add_init_script(f"window.__curioFollowFix = {json.dumps(fix)};")
     page.add_init_script(_INIT_JS)
     login = stub_db_login(
         page, frontend_url=app_frontend.base_url, backend_url=current_server,
-        username=f"chat_follow_diag_{int(forced)}_{attempt}", name="Handoff Owner", project_name="Pedestrians",
+        username=f"chat_follow_diag_{fix}_{attempt}", name="Handoff Owner", project_name="Pedestrians",
         project_spec={"dataflow": {
             "name": "Pedestrians", "task": "", "timestamp": 1789193389280, "provenance_id": "Pedestrians",
             "nodes": [], "edges": [],
@@ -247,4 +249,4 @@ def test_chat_follow_diag(app_frontend: "FrontendPage", current_server: str, pag
         in_view = False
     pill = panel.get_by_role("button", name=re.compile(r"^Jump to ")).count()
     record = _record(page)
-    pytest.fail(f"DIAG forced={forced} attempt={attempt} in_view={in_view} pill={pill}\n{record}", pytrace=False)
+    pytest.fail(f"DIAG fix={fix} attempt={attempt} in_view={in_view} pill={pill}\n{record}", pytrace=False)
