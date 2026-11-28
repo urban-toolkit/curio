@@ -544,8 +544,13 @@ def row_key(lane: str, row: dict) -> str:
 
 def _needs_install(pick: dict) -> bool:
     """A catalog pick whose file is not readable yet: neither installed into the
-    dataflow nor held in the account store (a download still running counts)."""
-    return pick.get("lane") == "catalog" and not pick.get("installed") and not pick.get("imported")
+    dataflow nor held in the account store (a download still running counts);
+    or one an invited editor's pick asked the dataflow's owner to add
+    (``awaitsOwner``), which waits for her review though his own store holds
+    it, as every pick of his of a dataset the dataflow does not hold does."""
+    return pick.get("lane") == "catalog" and not pick.get("installed") and (
+        not pick.get("imported") or bool(pick.get("awaitsOwner"))
+    )
 
 
 def _from(origin: str | None) -> dict:
@@ -743,6 +748,46 @@ def held_datasets(spec: dict | None) -> set[str]:
         str(ref.get("datasetId") or ref.get("id"))
         for ref in refs if isinstance(ref, dict) and (ref.get("datasetId") or ref.get("id"))
     }
+
+
+#: The parts that hold a candidates card: the Finder's own, and its copy in a
+#: chat that asked for it.
+_CARD_PARTS = ("datasetCandidates", "sourcePick")
+
+
+def cards_as_held(turns: list, spec: dict | None) -> list:
+    """*turns* of a chat with each candidates card in them saying, of each
+    Data Catalog row, whether the dataflow of *spec* holds its dataset now
+    (``installed``, :func:`held_datasets`), not as the listing said when the
+    card was offered. Once a pick for one loader adds a dataset, the card of
+    another loader that offers it says so, as does a copy a chat that asked
+    holds. The pick reads the listing again either way
+    (:func:`resolve_picks`); the rows keep the order they were offered in.
+    The turns are copied where a card changes; the stored ones stay."""
+    held = held_datasets(spec)
+    out = []
+    for turn in turns or []:
+        content = turn.get("content") if isinstance(turn, dict) else None
+        if isinstance(content, list) and any(isinstance(p, dict) and p.get("type") in _CARD_PARTS for p in content):
+            turn = {**turn, "content": [
+                card_as_held(part, held) if isinstance(part, dict) and part.get("type") in _CARD_PARTS else part
+                for part in content
+            ]}
+        out.append(turn)
+    return out
+
+
+def card_as_held(part: dict, held: set[str]) -> dict:
+    """The candidates card *part* with each Data Catalog row ``installed`` as
+    the dataflow holds its dataset (*held*, :func:`held_datasets`); a copy."""
+    lanes = part.get("lanes") if isinstance(part.get("lanes"), dict) else {}
+    rows = lanes.get("catalog")
+    if not isinstance(rows, list):
+        return part
+    return {**part, "lanes": {**lanes, "catalog": [
+        {**row, "installed": str(row["datasetId"]) in held} if isinstance(row, dict) and row.get("datasetId") else row
+        for row in rows
+    ]}}
 
 
 def installs_awaited(spec: dict | None) -> set[str]:
@@ -1124,6 +1169,8 @@ def ask_again(user_key: str, project_id: str, node: dict, asker_id: str) -> bool
         part = _offered_part(user_key, project_id, finder)
         if part is None:
             return False
+        # Its rows say what the dataflow holds now, not when it was offered.
+        part = card_as_held(part, held_datasets(spec))
         # The card first, then the record: a tab that sees the record name this
         # chat among the askers finds the card in it.
         _mirror_candidates_turn(

@@ -2513,9 +2513,13 @@ class TestASolveNamesTheNodeAsItsCanvasDoes:
             json={"coord": "agent.curio.dataflow-builder@1", "target": {"kind": "canvas"}},
             headers=_auth(token),
         ).get_json()["attachmentId"]
-        # The plan saves the loader's goal as its title, a colon and its intent.
+        # The plan saves the loader's goal as its title, a colon and its intent,
+        # which names the dataset the loader reads, so the loader has a source
+        # and gets its rounds: with none, its Dataset Finder is asked first, and
+        # once it finds nothing, the rounds may read only a dataset tied to it.
         plan = {"goal": "pedestrians", "nodes": [
-            {"ref": "load", "nodeType": DL, "title": "Load pedestrians", "intent": self.GOAL}], "edges": []}
+            {"ref": "load", "nodeType": DL, "title": "Load pedestrians",
+             "intent": f"{self.GOAL} from {dataset_id}"}], "edges": []}
         loader = f'import pandas as pd\ndataset_path = curio_data_path("{dataset_id}")\ndf = pd.read_csv(dataset_path)\nreturn df'
         replies = ["Plan.\n```curio.v1\n" + json.dumps({"dataflowPlan": plan}) + "\n```", loader]
         calls = []
