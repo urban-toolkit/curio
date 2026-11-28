@@ -142,13 +142,6 @@ export interface AgentDatasetSourceRecord {
    * pick left open (a portal file to import, another row to pick) shows it
    * in every tab; a Recorded card leaves it to that turn. */
   next?: string;
-  /** The account of the invited editor whose pick waited for the owner to
-   * add its dataset. */
-  pickedBy?: string;
-  /** How the plan that waited for the node goes on, once the owner added
-   * the dataset that editor picked: the answer a direct pick gives, which
-   * his tab takes once (`claimGoesOn`). */
-  goesOn?: AgentDatasetSelection["delegated"];
 }
 
 /** dev/126: the recorded selection for a node. */
@@ -191,12 +184,6 @@ export interface AgentDatasetSelection {
      * validate, one Step (`step`) after a Step, or the plan row's Solve
      * (`node`) that left the node waiting; null while a build runs. */
     continueWith?: "build" | "step" | "node" | null;
-    /** A go-on a tab took (`claimGoesOn`): when it took it, which a report
-     * of its start names. */
-    claimedAt?: number;
-    /** Outside a plan, a builder that could not start: what the record says
-     * of it, and what to do next. */
-    said?: string;
   };
   /** The first chat that asked for the candidates. */
   askedBy?: string;

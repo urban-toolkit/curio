@@ -725,33 +725,6 @@ def mark_dataset_installed(spec: dict, dataset_id: str) -> list[str]:
     return changed
 
 
-#: How long a go-on a tab of the picking account took is that tab's alone
-#: (``dataset_selection.claim_goes_on``): the tab starts the plan's run at
-#: once, and another tab of his that asks meanwhile is told when to ask
-#: again. A tab reloaded before it started the run leaves the go-on to the
-#: next one that asks once this is over.
-GOES_ON_LEASE_S = 20
-
-def retire_go_ons(spec: dict, plan_id: str, *, node_id: str | None = None) -> bool:
-    """Take off, in *spec*, the go-ons (``goesOn``) of the plan *plan_id*
-    that a run acting on its nodes carries out, whichever tab started it, so
-    that none starts a run again however this one ends: a Stop, a pause, a
-    node that fails. A run carries out the go-ons of the nodes it acts on: a
-    Build & validate every node of the plan (*node_id* None), as it starts; a
-    Step the one node it steps, as it acts on it; a row's Solve its own node,
-    as it starts. Returns whether any went."""
-    went = False
-    for record in attachments.list_attachments(spec):
-        state = record.get(RECORD_KEY)
-        goes_on = state.get("goesOn") if isinstance(state, dict) else None
-        if (isinstance(goes_on, dict) and goes_on.get("attachmentId") == plan_id
-                and (node_id is None or goes_on.get("nodeId") == node_id)):
-            state.pop("goesOn", None)
-            record["revision"] = int(record.get("revision", 1)) + 1
-            went = True
-    return went
-
-
 def held_datasets(spec: dict | None) -> set[str]:
     """The ids of the datasets the dataflow of *spec* holds: the refs Add to
     project, an applied install and an owner's Apply of an editor's request

@@ -152,12 +152,8 @@ def _svc_error(exc: AgentServiceError):
 
     Kept as the explicit form the handlers already call so the mapping has a
     single definition without rewriting 32 call sites; :func:`_map_agent_errors`
-    below reuses it for anything that escapes a handler. A run refused because
-    the plan or the node runs something now says so (``busy``,
-    ``errors.PlanBusy``), so a tab may start it again once that run ends.
+    below reuses it for anything that escapes a handler.
     """
-    if getattr(exc, "busy", False):
-        return jsonify({"error": str(exc), "busy": True}), getattr(exc, "status", 409)
     return _error(str(exc), getattr(exc, "status", 400))
 
 

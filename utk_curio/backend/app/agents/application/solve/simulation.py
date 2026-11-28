@@ -14,7 +14,7 @@ import time as _time
 import uuid
 
 from utk_curio.backend.app.agents.application import attachments
-from utk_curio.backend.app.agents.application.errors import AgentServiceError, PlanBusy
+from utk_curio.backend.app.agents.application.errors import AgentServiceError
 from utk_curio.backend.app.agents.infrastructure.providers import ProviderConfig
 from utk_curio.backend.app.agents.application import catalog as agents_catalog
 from utk_curio.backend.app.agents.application import dataset_resolution as agents_dataset_resolution
@@ -122,13 +122,29 @@ def _waits_said(wait: str, labels: list[str]) -> str:
             else f"{names} need a source: pick each one on its card in this chat")
 
 
-def awaiting_source_reason(user_key: str, spec: dict, session: dict, plan: dict, refs) -> dict:
+#: What a pause's entry says of a loader whose source came while nothing ran,
+#: as the owner's Apply of an editor's request adds it (:func:`follow_the_sources`'
+#: *keeps_the_pause*): the pause stands for it, and its Resume builds it.
+ADDED = "added"
+
+
+def _added_said(labels: list[str]) -> str:
+    """How a pause says that the loaders *labels* have their source now, which
+    came while no run went on, and that its Resume builds them."""
+    if len(labels) == 1:
+        return f"the source of {labels[0]} was added: press Resume to build it"
+    return f"the sources of {_names(labels)} were added: press Resume to build them"
+
+
+def awaiting_source_reason(user_key: str, spec: dict, session: dict, plan: dict, refs, added=()) -> dict:
     """Why Build & validate paused: every node of *refs* waits for its source,
     and no other node can go on. Each waits for what the plan's ledger says
     (``validate.SOURCE_WAITS``): the user's pick on its candidates card, a
     download into the Data Catalog, or an install. Each is named by its ref,
     its node and its Finder's attachment, and the message names them by what
-    they wait for; the strip ends it with how to go on."""
+    they wait for; the strip ends it with how to go on. A node of *added* has
+    its source now, which came while no run went on: its entry says so
+    (:data:`ADDED`), and the message first says that Resume builds it."""
     node_ids = session.get("nodeIds") or {}
     states = session.get("nodeStates") or {}
     nodes = []
@@ -136,14 +152,18 @@ def awaiting_source_reason(user_key: str, spec: dict, session: dict, plan: dict,
     for ref in refs:
         node_id = node_ids.get(ref)
         finder = agents_dataset_resolution.finder_attachment(spec, node_id, user_key=user_key) if node_id else None
-        nodes.append({"ref": ref, "nodeId": node_id, "attachmentId": (finder or {}).get("attachmentId")})
-        wait = states.get(ref) if states.get(ref) in agents_validate.SOURCE_WAITS else agents_validate.AWAITING_SOURCE
+        entry = {"ref": ref, "nodeId": node_id, "attachmentId": (finder or {}).get("attachmentId")}
+        state = states.get(ref)
+        if ref in added:
+            entry[ADDED] = True
+            wait = ADDED
+        else:
+            wait = state if state in agents_validate.SOURCE_WAITS else agents_validate.AWAITING_SOURCE
+        nodes.append(entry)
         waiting.setdefault(wait, []).append(agents_plans._plan_endpoint_label(ref, plan, {}))
-    message = "; ".join(
-        _waits_said(wait, waiting[wait])
-        for wait in agents_validate.SOURCE_WAITS if wait in waiting
-    )
-    return {"kind": agents_validate.AWAITING_SOURCE, "nodes": nodes, "message": message}
+    said = [_added_said(waiting[ADDED])] if ADDED in waiting else []
+    said += [_waits_said(wait, waiting[wait]) for wait in agents_validate.SOURCE_WAITS if wait in waiting]
+    return {"kind": agents_validate.AWAITING_SOURCE, "nodes": nodes, "message": "; ".join(said)}
 
 
 def _in_flight(session: dict) -> str | None:
@@ -154,25 +174,34 @@ def _in_flight(session: dict) -> str | None:
     return agents_node_work.build_running(session)
 
 
-def _pause_follows(user_key: str, spec: dict, record: dict, session: dict) -> None:
+def _pause_follows(user_key: str, spec: dict, record: dict, session: dict, added=()) -> None:
     """A pause for loaders' sources names those of its loaders that still wait,
-    each as it waits now, and ends when none does."""
+    each as it waits now, and ends when none does. A loader whose source came
+    while no run went on (*added*: the refs the owner's Apply placed again,
+    :func:`follow_the_sources`) keeps it standing, named as added, until it
+    is built: nothing started a run, so the pause's Resume builds it, as the
+    pick said, and a run's start ends the pause (:func:`_start_the_run`)."""
     reason = session.get("pauseReason")
     if not (isinstance(reason, dict) and reason.get("kind") == agents_validate.AWAITING_SOURCE):
         return
     states = session.get("nodeStates") or {}
-    left = [
-        entry.get("ref") for entry in reason.get("nodes") or []
-        if isinstance(entry, dict) and states.get(entry.get("ref")) in agents_validate.SOURCE_WAITS
+    named = [entry for entry in reason.get("nodes") or [] if isinstance(entry, dict)]
+    came = [
+        entry.get("ref") for entry in named
+        if states.get(entry.get("ref")) == "created" and (entry.get(ADDED) or entry.get("ref") in added)
     ]
-    if not left:
+    left = [entry.get("ref") for entry in named if states.get(entry.get("ref")) in agents_validate.SOURCE_WAITS]
+    if not left and not came:
         session.pop("pauseReason", None)
         return
     proposal = agents_store._plan_proposal_any(spec, record.get("attachmentId"), session.get("planProposalId"))
-    session["pauseReason"] = awaiting_source_reason(user_key, spec, session, (proposal or {}).get("plan") or {}, left)
+    session["pauseReason"] = awaiting_source_reason(
+        user_key, spec, session, (proposal or {}).get("plan") or {},
+        [entry.get("ref") for entry in named if entry.get("ref") in came or entry.get("ref") in left], added=came,
+    )
 
 
-def follow_the_sources(user_key: str, spec: dict) -> list[dict]:
+def follow_the_sources(user_key: str, spec: dict, *, keeps_the_pause: bool = False) -> list[dict]:
     """Each landed plan's waits follow its loaders' sources, in *spec*, the
     dataflow a writer holds under its spec lock after it changed a Dataset
     Finder's record. A plan node that waits for its source
@@ -183,7 +212,11 @@ def follow_the_sources(user_key: str, spec: dict) -> list[dict]:
     its download landed, its install was applied, or the record went with a
     cleared chat or a Finder taken off, and the next pass asks a Finder
     again. A pause for sources names those still waiting, each as it waits,
-    and ends when none does.
+    and ends when none does: the run a pick or a Solve starts goes on.
+    *keeps_the_pause*: this change starts no run, as the owner's Apply of an
+    editor's request (``dataset_selection.settle_source_waits``). A pause
+    that named a node placed again then stands, saying its source was added,
+    so that its Resume builds it (:func:`_pause_follows`).
 
     Returns one entry per plan node that moved: its plan's agent
     (``attachmentId``, ``coord``), its ``ref``, ``nodeId`` and new
@@ -216,7 +249,8 @@ def follow_the_sources(user_key: str, spec: dict) -> list[dict]:
             if states[ref] not in agents_validate.SOURCE_WAITS:
                 (session.get("sourceWaitBy") or {}).pop(ref, None)
         paused_on = _paused_on(session)
-        _pause_follows(user_key, spec, record, session)
+        _pause_follows(user_key, spec, record, session,
+                       added=[ref for ref in refs if states[ref] == "created"] if keeps_the_pause else ())
         moved += [{
             "attachmentId": record.get("attachmentId"),
             "coord": str(record.get("coord") or ""),
@@ -403,9 +437,9 @@ def _refuse_over_work(session: dict) -> None:
     (``node_work``). A build an earlier start left, or one older than its
     bound, holds nothing."""
     if agents_node_work.build_running(session):
-        raise PlanBusy("a simulation is already running for this attachment")
+        raise AgentServiceError("a simulation is already running for this attachment", 409)
     if agents_node_work.row_solve_running(session):
-        raise PlanBusy(agents_node_work.ROW_SOLVING)
+        raise AgentServiceError(agents_node_work.ROW_SOLVING, 409)
 
 
 def _start_the_run(user_key: str, project_id: str, attachment_id: str, simulate_execution_id: str,
@@ -415,10 +449,7 @@ def _start_the_run(user_key: str, project_id: str, attachment_id: str, simulate_
     record as the dataflow holds it now, under its spec lock: a pick that
     moved the plan's ledger since the run's checks read it keeps its move. A
     run already in flight, or a row's Solve running on the plan, refuses this
-    one (409). A Build & validate builds every node of the plan, so every
-    go-on of the plan goes with its start (``dataset_resolution.retire_go_ons``):
-    however it ends, a Stop or a pause, no tab starts it again with no click.
-    A Step's go-on goes as it acts on that go-on's node (:meth:`_set_current`)."""
+    one (409)."""
     with projects_storage.spec_write_lock(user_key, project_id):
         spec = agents_spec_reads._live_spec_or_404(user_key, project_id)
         record = agents_spec_reads._record_or_404(spec, attachment_id)
@@ -431,8 +462,6 @@ def _start_the_run(user_key: str, project_id: str, attachment_id: str, simulate_
         session.pop("simulateCancelRequested", None)
         session.pop("pauseReason", None)
         record["builderSession"] = session
-        if mode == "auto":
-            agents_dataset_resolution.retire_go_ons(spec, attachment_id)
         dataflow_docs.write(user_key, project_id, spec, agents_spec_reads._agent_actor(user_key, spec, attachment_id, "simulate"))
 
 
@@ -538,21 +567,13 @@ class SimulationDriver:
         return {"status": "paused", "mode": self.mode, "reason": session["pauseReason"]}
 
     def _set_current(self, ref: str | None) -> None:
-        """The node the run acts on now (``currentRef``). A Step carries out
-        the go-ons of that node alone, in the same write
-        (``dataset_resolution.retire_go_ons``): the go-on of another loader,
-        a later one in plan order, stays for a Step that acts on it."""
-        with self._locked():
-            spec, record, session, _ = self._fresh()
+        def _mutate(session):
             if ref is None:
                 session.pop("currentRef", None)
             else:
                 session["currentRef"] = ref
-                node_id = (session.get("nodeIds") or {}).get(ref)
-                if self.mode == "step" and node_id:
-                    agents_dataset_resolution.retire_go_ons(spec, self.attachment_id, node_id=node_id)
-            record["builderSession"] = session
-            self._write(spec)
+
+        self._write_session(_mutate)
 
     def _cancelled(self) -> bool:
         if self.stop.is_set():

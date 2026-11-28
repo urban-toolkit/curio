@@ -15,61 +15,6 @@ import { useCallback } from "react";
 import { useOptionalToastContext } from "../ToastProvider";
 import type { AgentDatasetPick, AgentDatasetSelection } from "../../services/agents/types";
 
-/** What goes on with a plan: its Build & validate or one Step, and a plan
- * row's Solve, each started from this tab. */
-export interface PlanRuns {
-  runSimulation: (attachmentId: string, mode: "step" | "auto") => Promise<unknown>;
-  validateNode: (attachmentId: string, target: { ref?: string }) => Promise<unknown>;
-}
-
-/** The control on the plan's line each way of going on is, which a toast
- * offers when the start was refused. */
-const ITS_CONTROL = { build: "Build & validate plan", step: "Step", node: "Solve" } as const;
-
-/**
- * The plan that waited for a node goes on from this tab, as a `plan-waiting`
- * answer says (*delegated*: a direct pick's, or the one the owner's Apply of
- * an editor's pick kept for the tab of the editor who picked,
- * `useGoesOnOnceAdded`): with its Build & validate (`build`), with one Step
- * (`step`), or with the plan row's Solve (`node`) for its ref. A build
- * running now builds the node itself, and any other answer starts nothing.
- * A start the server refused for good is said in a toast, whose button
- * starts the run again, as the plan line's own does; *onFailed* hears why, so
- * the tab of a kept go-on gives it back and no tab starts the run again
- * unasked. A start refused only because the plan runs something now (the
- * answer's `busy`) is no failure: nothing is said, and the go-on's tab asks
- * again once the run it started settles (the promise this returns; null when
- * nothing started), as `useGoesOnOnceAdded` does.
- */
-export function goOnWithThePlan(
-  delegated: AgentDatasetSelection["delegated"] | null | undefined,
-  runs: PlanRuns,
-  toast: ReturnType<typeof useOptionalToastContext>,
-  onFailed?: (why: string) => void,
-): Promise<{ busy: boolean }> | null {
-  if (delegated?.status !== "plan-waiting" || !delegated.attachmentId || delegated.running) return null;
-  const planAgent = delegated.attachmentId;
-  const way = delegated.continueWith;
-  const start = (): Promise<unknown> | null =>
-    way === "build"
-      ? runs.runSimulation(planAgent, "auto")
-      : way === "step"
-        ? runs.runSimulation(planAgent, "step")
-        : way === "node" && delegated.ref
-          ? runs.validateNode(planAgent, { ref: delegated.ref })
-          : null;
-  const said = (e: unknown): { busy: boolean } => {
-    if ((e as { body?: { busy?: boolean } } | null)?.body?.busy) return { busy: true };
-    const why = e instanceof Error ? e.message : String(e);
-    onFailed?.(why);
-    toast?.showToast(`The plan could not go on with the source: ${why}`, "error", {
-      action: way ? { label: ITS_CONTROL[way], onClick: () => void start()?.catch(said) } : undefined,
-    });
-    return { busy: false };
-  };
-  return start()?.then(() => ({ busy: false }), said) ?? null;
-}
-
 export function usePickGoesOn(opts: {
   recordDatasetSelection: (
     attachmentId: string,
@@ -95,7 +40,24 @@ export function usePickGoesOn(opts: {
       for (const asker of askers) {
         if (asker !== attachmentId) void refreshAfterMutation(asker).catch(() => undefined);
       }
-      goOnWithThePlan(selection.delegated, { runSimulation, validateNode }, toast);
+      const delegated = selection.delegated;
+      if (delegated?.status === "plan-waiting" && delegated.attachmentId && !delegated.running) {
+        const planAgent = delegated.attachmentId;
+        const goesOn =
+          delegated.continueWith === "build"
+            ? runSimulation(planAgent, "auto")
+            : delegated.continueWith === "step"
+              ? runSimulation(planAgent, "step")
+              : delegated.continueWith === "node" && delegated.ref
+                ? validateNode(planAgent, { ref: delegated.ref })
+                : null;
+        goesOn?.catch((e) => {
+          toast?.showToast(
+            `The plan could not go on with the source: ${e instanceof Error ? e.message : String(e)}`,
+            "error",
+          );
+        });
+      }
       return selection;
     },
     [recordDatasetSelection, refreshAfterMutation, runSimulation, validateNode, toast],

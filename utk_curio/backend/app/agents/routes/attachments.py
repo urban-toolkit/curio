@@ -150,37 +150,6 @@ def record_dataset_selection(project_id: str, attachment_id: str):
 
 
 @agents_bp.route(
-    "/projects/<project_id>/attachments/<attachment_id>/dataset-selection/goes-on",
-    methods=["POST"],
-)
-@require_auth
-def claim_goes_on(project_id: str, attachment_id: str):
-    """How the plan a pick waited on goes on, once the owner added the
-    dataset an editor picked: ``{"delegated": <the plan-waiting answer a
-    direct pick gives>}`` for the tab of the editor who picked, while the
-    plan still waits to go on; with ``"retryAfterS"`` and nothing to run for
-    another tab of his that asks moments after one took it; ``{"delegated":
-    null}`` for anyone else, and once the plan went on without it. A body
-    ``{"failed": "<why>", "taken": <the go-on's claimedAt>}`` says his tab's
-    start of the run that take started was refused for good: the go-on goes,
-    with the plan's others of its kind, and the record says why. A report
-    that names another take changes nothing."""
-    try:
-        flow = _dataflow(project_id)
-        body = request.get_json(silent=True) or {}
-        failed, taken = body.get("failed"), body.get("taken")
-        answer = agents_services.claim_goes_on(
-            flow.key, flow.project_id, attachment_id, failed=str(failed) if failed else None,
-            taken=taken if isinstance(taken, (int, float)) and not isinstance(taken, bool) else None,
-        )
-    except projects_repo.NotFoundError:
-        return _error("project not found", 404)
-    except AgentServiceError as exc:
-        return _svc_error(exc)
-    return jsonify(answer), 200
-
-
-@agents_bp.route(
     "/projects/<project_id>/attachments/<attachment_id>/session", methods=["GET"]
 )
 @require_auth
