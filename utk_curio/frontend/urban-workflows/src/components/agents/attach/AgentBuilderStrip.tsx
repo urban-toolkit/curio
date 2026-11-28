@@ -269,17 +269,27 @@ export const AgentBuilderStrip: React.FC<{
   // line's own (`pickIds`).
   const pause: PauseView | null = (() => {
     if (!pauseReason) return null;
+    const idOf = (n: { ref?: string; nodeId?: string | null }) => n.nodeId ?? (n.ref ? plan?.nodeIds?.[n.ref] : undefined);
+    const entries = pauseReason.nodes ?? [];
     const pausedIds = [
-      ...(pauseReason.nodes ?? []).map((n) => n.nodeId ?? (n.ref ? plan?.nodeIds?.[n.ref] : undefined)),
+      ...entries.filter((n) => pauseReason.kind !== "awaiting-source" || !n.added).map(idOf),
       pauseReason.ref ? plan?.nodeIds?.[pauseReason.ref] ?? session.nodeIds?.[pauseReason.ref] : undefined,
     ].filter((id): id is string => Boolean(id));
     if (pauseReason.kind === "validation-failed") {
       return { kind: "failed", names: pausedIds.map(nodeNameOf) };
     }
     if (pauseReason.kind === "awaiting-source") {
+      // A loader whose source was added while nothing ran: the pause stands
+      // for it, and its Resume builds it (`added`).
+      const added = entries
+        .filter((n) => n.added)
+        .map(idOf)
+        .filter((id): id is string => Boolean(id))
+        .map(nodeNameOf);
+      if (pausedIds.length === 0) return { kind: "added", names: added };
       const waits = pausedIds.map((id) => WAIT_OF_STATE[stateOf(id) ?? ""] ?? "pick");
       const kind = waits.includes("download") ? "download" : waits.includes("install") ? "install" : "pick";
-      return { kind, names: pausedIds.filter((_, i) => waits[i] === kind).map(nodeNameOf) };
+      return { kind, names: pausedIds.filter((_, i) => waits[i] === kind).map(nodeNameOf), added };
     }
     return { kind: "other", names: [], message: pauseReason.message };
   })();
@@ -302,6 +312,7 @@ export const AgentBuilderStrip: React.FC<{
     waitingForPick: running ? [] : pickIds.map(nodeNameOf),
     pickBlocksAll,
     pause: pause && pause.kind !== "pick" ? pause : null,
+    added: running ? [] : pause?.kind === "added" ? pause.names : pause?.added ?? [],
     failed: running ? [] : failed.map(nodeNameOf),
     ended: !solveRunning && solveEndedBy && solveEndedBy !== "complete" ? solveEndedBy : null,
     buildStopped,
@@ -525,6 +536,12 @@ export const AgentBuilderStrip: React.FC<{
               <>
                 <span className={styles.lineMuted}>{" · "}</span>
                 <span className={styles.lineWarn}>{words.waits}</span>
+              </>
+            ) : null}
+            {words.also ? (
+              <>
+                <span className={styles.lineMuted}>{" · "}</span>
+                <span>{words.also}</span>
               </>
             ) : null}
           </span>

@@ -46,18 +46,46 @@ export interface PlanLineWords {
   predicate?: string;
   tone?: "warn" | "fail";
   waits?: string;
+  /** Last, after a dot: the loaders whose source was added while a pick
+   *  still waits, and what builds them. */
+  also?: string;
 }
 
 /** Why a build paused, as the line names it. */
 export interface PauseView {
   /** `pick`: nodes wait for the person's pick of their source; `download`
-   *  and `install`: for a source picked; `failed`: a node's check failed;
-   *  `other`: anything else, said in the server's words. */
-  kind: "pick" | "download" | "install" | "failed" | "other";
+   *  and `install`: for a source picked; `added`: nothing but loaders whose
+   *  source came while no run went on, which Resume builds; `failed`: a
+   *  node's check failed; `other`: anything else, said in the server's
+   *  words. */
+  kind: "pick" | "download" | "install" | "added" | "failed" | "other";
   /** The nodes it is about, by name, in plan order. */
   names: string[];
+  /** The loaders of a pause for sources whose source was added, by name,
+   *  beside the ones it still waits for. */
+  added?: string[];
   /** The server's words, for `other`. */
   message?: string;
+}
+
+/** "A", "A and B", "A, B and C". */
+function listed(names: string[]): string {
+  return names.length <= 1 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
+/** The loaders whose source was added, as the line names them: "the source
+ *  of A", "the sources of A and B". */
+function addedSources(names: string[]): { subject: string; predicate: string } {
+  return names.length === 1
+    ? { subject: `the source of ${names[0]}`, predicate: "was added" }
+    : { subject: `the sources of ${listed(names)}`, predicate: "were added" };
+}
+
+/** What the line says of loaders whose source was added while a pick still
+ *  waits, which holds Resume off: their rows' Solves build them. */
+function addedBesidePicks(names: string[]): string {
+  const { subject, predicate } = addedSources(names);
+  return `${subject} ${predicate}: ${names.length === 1 ? "its row's Solve builds it" : "their rows' Solves build them"}`;
 }
 
 /** How many of *n* things, "1 node", "3 nodes". */
@@ -77,7 +105,10 @@ function named(names: string[]): { subject: string; several: boolean } {
  * branches failed", "Failed · 2 nodes", "Stopped · 2 left", "Interrupted · 2
  * left". A pause or a failure names its node, or counts them when several.
  * Nodes that wait for the person's pick pause the plan when no other node is
- * left to build (*pickBlocksAll*); else the line ends with them.
+ * left to build (*pickBlocksAll*); else the line ends with them. A pause's
+ * loaders whose source was added (*added*) are said as "Paused · the source
+ * of CPL branches was added", which Resume builds; while a pick still waits,
+ * Resume is off, and the line ends with them and their rows' Solves.
  */
 export function planLineWords(opts: {
   phase: string;
@@ -86,6 +117,8 @@ export function planLineWords(opts: {
   /** Every node left to build waits for a pick. */
   pickBlocksAll: boolean;
   pause: PauseView | null;
+  /** The pause's loaders whose source was added, by name. */
+  added?: string[];
   /** Nodes whose Solve failed, by name. */
   failed: string[];
   /** How the last batch session ended: stopped, budget or blocked. */
@@ -97,11 +130,20 @@ export function planLineWords(opts: {
   left: number;
 }): PlanLineWords {
   const { waitingForPick, pickBlocksAll } = opts;
+  const added = opts.added ?? [];
   if (waitingForPick.length > 0) {
     const { subject, several } = named(waitingForPick);
     const predicate = several ? "need a source" : "needs a source";
-    if (pickBlocksAll) return { phase: "Paused", subject, predicate, tone: "warn" };
-    return { ...lineWordsBesidePicks(opts), waits: `${subject} ${predicate}` };
+    const also = added.length > 0 ? { also: addedBesidePicks(added) } : {};
+    if (pickBlocksAll) return { phase: "Paused", subject, predicate, tone: "warn", ...also };
+    return { ...lineWordsBesidePicks({ ...opts, pause: opts.pause?.kind === "added" ? null : opts.pause }), waits: `${subject} ${predicate}`, ...also };
+  }
+  if (added.length > 0) {
+    // The pause stands for loaders whose source was added: Resume builds
+    // them, and what else it still waits for comes after.
+    const rest = opts.pause && opts.pause.kind !== "added" ? lineWordsBesidePicks(opts) : null;
+    const said = rest?.subject && rest.predicate ? { waits: `${rest.subject} ${rest.predicate}` } : {};
+    return { phase: "Paused", ...addedSources(added), ...said };
   }
   return lineWordsBesidePicks(opts);
 }
