@@ -40,7 +40,7 @@ from .utils import (
     assert_autark_map_drawn,
     changed_pixels,
     node_locator,
-    play_node,
+    play_node_and_wait_for_its_run,
     read_node_error_text,
     require_owner_view,
     require_project_page,
@@ -48,6 +48,7 @@ from .utils import (
     require_webgpu,
     run_all_and_wait,
     run_node_and_wait,
+    run_node_and_wait_for_the_maps_it_feeds,
     stub_login_and_enter_workflow,
     wait_for_node_settled,
     webgpu_adapter,
@@ -410,9 +411,10 @@ def test_a_dataframe_without_geometry_is_refused_with_the_reason(
           spec=_spec(DF_WITHOUT_GEOMETRY, MAP_ON_INPUT))
     require_webgpu(page)
 
-    run_node_and_wait(page, LOADER_ID, node_type="DATA_LOADING", timeout_ms=120000)
-    play_node(page, AUTK_ID)
-    status = wait_for_node_settled(page, AUTK_ID, node_type="autk-grammar", timeout_ms=120000)
+    # The loader's run hands the map its rows, which the map draws on its own,
+    # and the Play is a second run of it: each wait is for the run it names.
+    run_node_and_wait_for_the_maps_it_feeds(page, LOADER_ID, [AUTK_ID], node_type="DATA_LOADING", timeout_ms=120000)
+    status = play_node_and_wait_for_its_run(page, AUTK_ID, node_type="autk-grammar", timeout_ms=120000)
     assert status == "error", "an input with no geometry must not end in Done"
 
     error = read_node_error_text(node_locator(page, AUTK_ID)) or ""
@@ -443,9 +445,8 @@ def test_a_polygon_that_collapses_on_the_grid_is_refused_with_autk_dbs_reason_al
     adapter = webgpu_adapter(page)
     assert adapter, f"running an Autark node needs a WebGPU adapter, which CI's GPU job has: {adapter}"
 
-    run_node_and_wait(page, LOADER_ID, node_type="DATA_LOADING", timeout_ms=120000)
-    play_node(page, AUTK_ID)
-    status = wait_for_node_settled(page, AUTK_ID, node_type="autk-grammar", timeout_ms=120000)
+    run_node_and_wait_for_the_maps_it_feeds(page, LOADER_ID, [AUTK_ID], node_type="DATA_LOADING", timeout_ms=120000)
+    status = play_node_and_wait_for_its_run(page, AUTK_ID, node_type="autk-grammar", timeout_ms=120000)
     assert status == "error", "a polygon that collapses on autk-db's grid must not end in Done"
 
     error = read_node_error_text(node_locator(page, AUTK_ID)) or ""
