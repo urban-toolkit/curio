@@ -68,6 +68,20 @@ const isNearBottom = (el: HTMLElement) =>
  * events, so no report said where that clamp left the transcript. A scroll
  * that moved it while its box kept its size (the reader's, or one into a
  * card) is read as it is.
+ *
+ * While it follows, the transcript is out of the browser's scroll anchoring
+ * (`overflow-anchor: none`). With anchoring on, a clamp leaves the browser's
+ * anchor lower in the box than it was, and the next layout with room moves
+ * the place back by as much: a scroll no reader made, while the box keeps
+ * the size this hook saw. When a script forces that layout between frames,
+ * the scroll is told before the observer reports what else the layout
+ * changed (the newest card grown as a listing of the agents lands, outside
+ * the turns), and this hook read the transcript, short of its new bottom,
+ * as a reader who left it. So while following, this hook keeps the bottom
+ * itself: the observer below watches every child of the transcript, and
+ * follows a card above the newest turn that changes size, which anchoring
+ * followed before. Once the reader leaves the bottom, anchoring is back and
+ * keeps their place.
  */
 export function useTranscriptAutoScroll({
   content,
@@ -115,6 +129,13 @@ export function useTranscriptAutoScroll({
     seenHeightRef.current = el.clientHeight;
   }, []);
 
+  /** The transcript out of the browser's scroll anchoring while it follows,
+   * in it once the reader leaves the bottom (the docstring says why). */
+  const anchorWhile = useCallback((pinned: boolean) => {
+    const el = containerRef.current;
+    if (el) el.style.overflowAnchor = pinned ? "none" : "";
+  }, []);
+
   const setPinned = useCallback((pinned: boolean) => {
     if (!pinned && pinnedRef.current) {
       // Pinned→detached transition: snapshot the count so unreadCount counts
@@ -122,9 +143,10 @@ export function useTranscriptAutoScroll({
       // (per-scroll position checks) never move the baseline.
       setCountAtDetach(itemCountRef.current);
     }
+    if (pinned !== pinnedRef.current) anchorWhile(pinned);
     pinnedRef.current = pinned;
     setAtBottom(pinned); // same-value updates bail out — no per-scroll churn
-  }, []);
+  }, [anchorWhile]);
 
   const endJumpFlight = useCallback(() => {
     if (jumpFlightTimer.current !== null) {
@@ -262,6 +284,7 @@ export function useTranscriptAutoScroll({
   // pinned at the newest turn — a previous chat's detached state never leaks.
   useLayoutEffect(() => {
     if (!ready) return;
+    anchorWhile(true);
     setPinned(true);
     scrollToBottom("auto");
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -289,8 +312,11 @@ export function useTranscriptAutoScroll({
       noteWhereItStands(el);
     });
     ro.observe(el);
-    // The last message is where streamed markdown grows after render.
-    if (el.lastElementChild) ro.observe(el.lastElementChild);
+    // Every turn: the newest is where streamed markdown grows after render,
+    // and a card above it can change size as what it shows lands (a plan's
+    // states, a listing's record), which anchoring no longer follows while
+    // the transcript follows its newest turn.
+    for (const child of Array.from(el.children)) ro.observe(child);
     return () => ro.disconnect();
   }, [content, ready, scrollToBottom, noteWhereItStands]);
 
