@@ -849,6 +849,9 @@ def _verify_candidate_parts(parts: list, loop_ctx: dict | None = None) -> None:
         if loop_ctx is not None
         else egress.CallBudget(agents_budgets.RUN_EGRESS_CALLS)
     )
+    # The checks of the rows' pages spend an allowance of their own, never
+    # the budget the rows' describes need after the probes.
+    pages = _run_page_budget(loop_ctx)
     roster = agents_roster._LazyRoster().asked_by(
         (loop_ctx or {}).get("asker"), lookups=(loop_ctx or {}).get("lookups"),
     )
@@ -868,7 +871,7 @@ def _verify_candidate_parts(parts: list, loop_ctx: dict | None = None) -> None:
                     "detail": "the egress budget was spent before this row, so it was not checked",
                 }
             else:
-                row["verification"] = verify.verify_external_source(url, budget=budget)
+                row["verification"] = verify.verify_external_source(url, budget=budget, page_budget=pages)
                 if loop_ctx is not None and row["verification"].get("status") == "verified":
                     loop_ctx.setdefault("_verified_urls", {})[url] = row["verification"]
             agents_mint._mint_row_access(row)
@@ -960,6 +963,20 @@ def _run_egress_budget(loop_ctx: dict) -> "egress.CallBudget":
         budget = egress.CallBudget(int(loop_ctx.get("_egress_limit") or agents_budgets.RUN_EGRESS_CALLS))
         loop_ctx["_egress_budget"] = budget
     return budget
+
+
+def _run_page_budget(loop_ctx: dict | None) -> "egress.CallBudget":
+    """The run's allowance for the checks of its rows' pages
+    (``budgets.RUN_PAGE_PROBE_CALLS``), beside its egress budget and never
+    from it, created lazily on the loop context as that budget is; one of
+    its own for a pass with no loop context."""
+    if loop_ctx is None:
+        return egress.CallBudget(agents_budgets.RUN_PAGE_PROBE_CALLS)
+    pages = loop_ctx.get("_page_budget")
+    if pages is None:
+        pages = egress.CallBudget(agents_budgets.RUN_PAGE_PROBE_CALLS)
+        loop_ctx["_page_budget"] = pages
+    return pages
 
 
 def _catalog_listing_items(project_id: str, user=None) -> list | None:
@@ -1162,6 +1179,7 @@ def _grounding_context(
         reachable = _reachable_modules(user_key, node_type, project_id, keys)
     texts.extend(t for t in extra_texts if isinstance(t, str) and t.strip())
     budget = _run_egress_budget(loop_ctx)
+    pages = _run_page_budget(loop_ctx)
     cache: dict = loop_ctx.setdefault("_probe_cache", {})
 
     def _probe(url: str, *, headers=None, params=None) -> dict:
@@ -1177,8 +1195,10 @@ def _grounding_context(
             # dev/116: a probe carrying a connection key is evidence for ONE
             # correction — never cached under the bare URL, never a verified
             # source (the caller redacts the outcome).
-            return verify.verify_external_source(url, budget=budget, headers=headers, params=params)
-        result = verify.verify_external_source(url, budget=budget)
+            return verify.verify_external_source(
+                url, budget=budget, page_budget=pages, headers=headers, params=params,
+            )
+        result = verify.verify_external_source(url, budget=budget, page_budget=pages)
         cache[url] = result
         if result.get("status") == "verified":
             loop_ctx.setdefault("_verified_urls", {})[url] = result

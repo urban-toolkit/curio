@@ -216,12 +216,13 @@ def _probe_the_external_picks_again(rows: list[dict]) -> "agents_roster._LazyRos
     Returns the roster it was confirmed with, which holds what each portal
     described of its rows, the title of each resource among it."""
     budget = egress.CallBudget(agents_budgets.RUN_EGRESS_CALLS)
+    pages = egress.CallBudget(agents_budgets.RUN_PAGE_PROBE_CALLS)
     roster = agents_roster._LazyRoster()
     for row in rows:
         if row["lane"] != "external":
             continue
         if row.get("url"):
-            row["verification"] = verify.verify_external_source(row["url"], budget=budget)
+            row["verification"] = verify.verify_external_source(row["url"], budget=budget, page_budget=pages)
             agents_mint._mint_row_access(row)
         agents_acquire._mint_row_acquirable(row, roster, budget)
     return roster
@@ -279,16 +280,17 @@ def _keep_how_it_goes_on(user_key: str, project_id: str, waiting: dict[str, str]
     direct pick outside a plan starts it. A plan whose Build & validate runs
     now builds the node itself, and needs none.
 
-    A plan goes on once: one Build & validate, or one Step, builds every
-    node the Apply put back, so of several picks one Apply ends on one plan
-    (dev's B: one dataset picked on three loaders' cards, one request), or
-    one a go-on still waits for, only one record keeps it, and the others
-    say the same sentence."""
+    Each record keeps its own, true of its own node: a loader released for
+    its Step gets its Step, and a go-on stays with each node until a run
+    carries it out (``dataset_resolution.retire_go_ons``), whichever editor
+    picked it. A plan goes on once all the same: its go-ons are taken one at
+    a time (:func:`_its_turn_in`), and a Build & validate started for one
+    carries out every go-on of the plan (dev's B: one dataset picked on
+    three loaders' cards, one request, one build)."""
     with projects_storage.spec_write_lock(user_key, project_id):
         fresh = dataflow_docs.live(user_key, project_id)
         if fresh is None:
             return
-        going = _plans_going_on(fresh)
         kept = False
         for finder_id, node_id in waiting.items():
             finder = attachments.get_attachment(fresh, finder_id)
@@ -305,11 +307,7 @@ def _keep_how_it_goes_on(user_key: str, project_id: str, waiting: dict[str, str]
                 goes_on = {"status": BUILDS_THE_NODE, "nodeId": node_id, "reason": _THE_BUILDER_WRITES_IT}
             else:
                 continue
-            plan = _a_plans_run(goes_on)
-            if plan is None or plan not in going:
-                state["goesOn"] = goes_on
-                if plan is not None:
-                    going.add(plan)
+            state["goesOn"] = goes_on
             state["next"] = _sentence(goes_on["reason"])
             finder["revision"] = int(finder.get("revision", 1)) + 1
             kept = True
@@ -317,34 +315,13 @@ def _keep_how_it_goes_on(user_key: str, project_id: str, waiting: dict[str, str]
             dataflow_docs.write(user_key, project_id, fresh, dataflow_docs.by_curio(user_key, "dataset"))
 
 
-def _a_plans_run(goes_on: dict) -> tuple[str, str] | None:
-    """The run of a plan that *goes_on* starts, when it is one the whole plan
-    takes (a Build & validate or a Step): ``(the plan's agent, build or
-    step)``. None for a row's Solve, which builds its own node, and for a
-    node outside a plan."""
-    if goes_on.get("status") != PLAN_WAITING or goes_on.get("continueWith") not in ("build", "step"):
-        return None
-    return str(goes_on.get("attachmentId") or ""), str(goes_on["continueWith"])
+#: How long a go-on a tab of the picking account took is that tab's alone
+#: (``dataset_resolution.GOES_ON_LEASE_S``).
+GOES_ON_LEASE_S = agents_dataset_resolution.GOES_ON_LEASE_S
 
-
-def _plans_going_on(spec: dict) -> set:
-    """The runs of plans a go-on in *spec* still waits to start
-    (:func:`_a_plans_run`): one whose plan went on without it counts for
-    nothing."""
-    going: set = set()
-    for record in attachments.list_attachments(spec):
-        state = record.get(agents_dataset_resolution.RECORD_KEY)
-        goes_on = state.get("goesOn") if isinstance(state, dict) else None
-        if isinstance(goes_on, dict) and _a_plans_run(goes_on) is not None and _still_waits_to_go_on(spec, goes_on):
-            going.add(_a_plans_run(goes_on))
-    return going
-
-
-#: How long a go-on a tab of the picking account took is that tab's alone:
-#: the tab starts the plan's run at once, and another tab of his that asks
-#: meanwhile is told when to ask again. A tab reloaded before it started the
-#: run leaves the go-on to the next one that asks once this is over.
-GOES_ON_LEASE_S = 20
+#: The control on the plan's line that goes on as each go-on does, which a
+#: start that failed names.
+_ITS_CONTROL = {"build": "Build & validate plan", "step": "Step", "node": "The row's Solve"}
 
 
 def _clock() -> float:
@@ -353,28 +330,34 @@ def _clock() -> float:
     return time.time()
 
 
-def claim_goes_on(user_key: str, project_id: str, attachment_id: str) -> dict:
+def claim_goes_on(user_key: str, project_id: str, attachment_id: str, failed: str | None = None) -> dict:
     """How the plan that the pick on this Dataset Finder (*attachment_id*)
     waited on goes on, once the owner added the dataset an editor picked, as
     the tab of the editor who picked (``pickedBy``) is answered:
     ``{"delegated": <the answer a direct pick gives, plan-waiting>}``, which
     it goes on with as after his own pick. The record's ``goesOn`` waits for
-    that tab, if it was closed when she applied, and stays until the plan
-    goes on: a tab reloaded after it took the go-on, before it started the
-    run, loses nothing. Another tab of his asking within
-    :data:`GOES_ON_LEASE_S` of a take is told to ask again then
-    (``retryAfterS``), with nothing to run, as the first starts it.
+    that tab, if it was closed when she applied, and stays until a run
+    carries it out (``dataset_resolution.retire_go_ons``, as the run starts):
+    a tab reloaded after it took the go-on, before it started the run, loses
+    nothing. Another tab of his asking within :data:`GOES_ON_LEASE_S` of a
+    take is told to ask again then (``retryAfterS``), with nothing to run,
+    as the first starts it.
+
+    *failed*: his tab's start of that run was refused, which it says. The
+    go-on goes, so no tab starts the run again with no click, and the record
+    says why and which control on the plan's line goes on with it.
 
     Outside a plan (``builds-the-node``), the node's builder starts from his
     request, as a direct pick outside a plan starts it, through the same
     :func:`_delegate_confirmed_fetch`, whose answer (``delegating``) this is,
-    and the go-on goes.
+    and the go-on goes; a builder that cannot start is said, with the
+    control that builds the loader (:func:`_say_the_builder_could_not_start`).
 
     ``{"delegated": None}`` for any other account, which takes nothing; and,
     the record's ``goesOn`` taken off, once it went on without it: the
-    plan's node built or waiting again, or a Build & validate or the row's
-    Solve running on it; a node outside a plan given other code since the
-    pick."""
+    plan's node built or waiting again, a Build & validate running on the
+    plan or the row's Solve on the node; a node outside a plan given other
+    code since the pick."""
     account = str(getattr(agents_spec_reads._acting_user(), "id", "") or "")
     now = _clock()
     with projects_storage.spec_write_lock(user_key, project_id):
@@ -383,6 +366,14 @@ def claim_goes_on(user_key: str, project_id: str, attachment_id: str) -> dict:
         state = record.get(agents_dataset_resolution.RECORD_KEY)
         goes_on = state.get("goesOn") if isinstance(state, dict) else None
         if not isinstance(goes_on, dict) or not account or state.get("pickedBy") != account:
+            return {"delegated": None}
+        if failed is not None:
+            state.pop("goesOn")
+            control = _ITS_CONTROL.get(str(goes_on.get("continueWith") or ""), _ITS_CONTROL["build"])
+            state["next"] = (f"The plan could not go on: {str(failed).strip().rstrip('.')[:200]}. "
+                             f"{control}, on the plan's line, goes on with it.")
+            record["revision"] = int(record.get("revision", 1)) + 1
+            dataflow_docs.write(user_key, project_id, fresh, agents_spec_reads._person(user_key, "dataset"))
             return {"delegated": None}
         outside = goes_on.get("status") == BUILDS_THE_NODE
         still = (_node_waits_for_its_builder(fresh, goes_on, state.get("held")) if outside
@@ -401,9 +392,36 @@ def claim_goes_on(user_key: str, project_id: str, attachment_id: str) -> dict:
     if not still:
         return {"delegated": None}
     if outside:
-        node_id = str(goes_on.get("nodeId") or "")
-        return {"delegated": _delegate_confirmed_fetch(user_key, project_id, node_id, picks, resolved)}
+        delegated = _delegate_confirmed_fetch(user_key, project_id, str(goes_on.get("nodeId") or ""), picks, resolved)
+        if (delegated or {}).get("status") not in ("delegating", "session-running"):
+            delegated = _say_the_builder_could_not_start(user_key, project_id, attachment_id, delegated)
+        return {"delegated": delegated}
     return {"delegated": {key: value for key, value in goes_on.items() if key != "claimedAt"}}
+
+
+def _say_the_builder_could_not_start(user_key: str, project_id: str, attachment_id: str,
+                                     delegated: dict | None) -> dict:
+    """The loader's builder, which a go-on outside a plan starts, could not
+    start (*delegated*, :func:`_delegate_confirmed_fetch`'s answer: a node
+    being solved, no builder, a model that cannot run, or no source it can
+    load). The Finder's record says so where what comes of the pick shows
+    (``next``), with the control that builds the loader, and the answer says
+    the same to the tab that asked, which shows it."""
+    reason = str((delegated or {}).get("reason") or "no source it can load was recorded").strip().rstrip(".")
+    said = (f"The loader's builder could not start: {reason[:200]}. "
+            "Solve this node, in its Node Builder's chat, builds it.")
+    try:
+        with projects_storage.spec_write_lock(user_key, project_id):
+            fresh = agents_spec_reads._live_spec_or_404(user_key, project_id)
+            record = attachments.get_attachment(fresh, attachment_id)
+            state = (record or {}).get(agents_dataset_resolution.RECORD_KEY)
+            if isinstance(state, dict):
+                state["next"] = said
+                record["revision"] = int(record.get("revision", 1)) + 1
+                dataflow_docs.write(user_key, project_id, fresh, agents_spec_reads._person(user_key, "dataset"))
+    except Exception:  # noqa: BLE001 - the answer says it either way
+        log.warning("Could not keep why the builder of %s could not start", attachment_id, exc_info=True)
+    return {"status": (delegated or {}).get("status") or "skipped", "reason": reason, "said": said}
 
 
 def _node_waits_for_its_builder(spec: dict, goes_on: dict, held: object) -> bool:
@@ -428,14 +446,14 @@ def _still_waits_to_go_on(spec: dict, goes_on: dict) -> bool:
     """Whether the plan of *goes_on* (its agent, ``ref`` and ``nodeId``) still
     waits to go on with that node: placed again and not built since, with no
     Build & validate running on the plan, which builds it, and no row's Solve
-    running on the node. A row's Solve of another of its nodes holds the plan
-    only for its time (:func:`_its_turn_in`)."""
+    running on the node. A Step, or a row's Solve of another of its nodes,
+    holds the plan only for its time (:func:`_its_turn_in`)."""
     session = _plan_session(spec, goes_on)
     ref = goes_on.get("ref")
     return (
         (session.get("nodeIds") or {}).get(ref) == goes_on.get("nodeId")
         and (session.get("nodeStates") or {}).get(ref) == "created"
-        and agents_node_work.build_running(session) is None
+        and agents_node_work.build_running(session) != "auto"
         and (agents_node_work.row_solve_running(session) or {}).get("nodeId") != goes_on.get("nodeId")
     )
 
@@ -451,12 +469,15 @@ def _its_turn_in(spec: dict, finder_id: str, goes_on: dict, now: float) -> int |
     Dataset Finder *finder_id*, asks again, or None when it is its turn. A
     plan runs one thing at a time (``validate`` refuses a second validation
     of it, and a build beside a row's Solve), so its go-ons are taken one at
-    a time: while a row's Solve runs on another of its nodes, and while a go-on
-    of the plan a tab took within :data:`GOES_ON_LEASE_S` is that tab's to
-    start, this one, or another that still waits to go on. One Apply that
-    ends picks on several loaders, each paused in its own row's Solve, so
-    builds them one after another."""
-    if agents_node_work.row_solve_running(_plan_session(spec, goes_on)):
+    a time: while a Step runs on it, or a row's Solve on another of its
+    nodes, and while a go-on of the plan a tab took within
+    :data:`GOES_ON_LEASE_S` is that tab's to start, this one, or another
+    that still waits to go on. One Apply that ends picks on several loaders,
+    each paused in its own row's Solve or Step, so builds them one after
+    another, and one that ends picks a Build & validate goes on with builds
+    them all in one run (``retire_go_ons``)."""
+    session = _plan_session(spec, goes_on)
+    if agents_node_work.build_running(session) or agents_node_work.row_solve_running(session):
         return GOES_ON_LEASE_S
     plan_id = goes_on.get("attachmentId")
     for record in attachments.list_attachments(spec):

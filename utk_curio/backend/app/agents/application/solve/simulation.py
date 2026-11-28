@@ -415,7 +415,9 @@ def _start_the_run(user_key: str, project_id: str, attachment_id: str, simulate_
     record as the dataflow holds it now, under its spec lock: a pick that
     moved the plan's ledger since the run's checks read it keeps its move. A
     run already in flight, or a row's Solve running on the plan, refuses this
-    one (409)."""
+    one (409). The go-ons the run carries out go with its start
+    (``dataset_resolution.retire_go_ons``): however it ends, a Stop or a
+    pause, no tab starts it again with no click."""
     with projects_storage.spec_write_lock(user_key, project_id):
         spec = agents_spec_reads._live_spec_or_404(user_key, project_id)
         record = agents_spec_reads._record_or_404(spec, attachment_id)
@@ -428,6 +430,7 @@ def _start_the_run(user_key: str, project_id: str, attachment_id: str, simulate_
         session.pop("simulateCancelRequested", None)
         session.pop("pauseReason", None)
         record["builderSession"] = session
+        agents_dataset_resolution.retire_go_ons(spec, attachment_id, by=mode, now=now)
         dataflow_docs.write(user_key, project_id, spec, agents_spec_reads._agent_actor(user_key, spec, attachment_id, "simulate"))
 
 

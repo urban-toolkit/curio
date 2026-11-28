@@ -160,10 +160,15 @@ def claim_goes_on(project_id: str, attachment_id: str):
     direct pick gives>}`` for the tab of the editor who picked, while the
     plan still waits to go on; with ``"retryAfterS"`` and nothing to run for
     another tab of his that asks moments after one took it; ``{"delegated":
-    null}`` for anyone else, and once the plan went on without it."""
+    null}`` for anyone else, and once the plan went on without it. A body
+    ``{"failed": "<why>"}`` says his tab's start of the run was refused: the
+    go-on goes, and the record says why."""
     try:
         flow = _dataflow(project_id)
-        answer = agents_services.claim_goes_on(flow.key, flow.project_id, attachment_id)
+        failed = (request.get_json(silent=True) or {}).get("failed")
+        answer = agents_services.claim_goes_on(
+            flow.key, flow.project_id, attachment_id, failed=str(failed) if failed else None,
+        )
     except projects_repo.NotFoundError:
         return _error("project not found", 404)
     except AgentServiceError as exc:

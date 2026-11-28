@@ -441,20 +441,36 @@ _NO_END = ".!?,;:-"
 
 def _closed_cut(cut: str) -> str:
     """*cut*, a text cut on a word with its ellipsis (``labels.on_a_word``),
-    ending on a word of its own: a bracket the cut leaves open goes, with the
-    words after it ("the city (Chicago…" reads "the city…"), and so does a
-    stop or a joining mark before the ellipsis ("storms.…" reads
-    "storms…"). "" when no word is left."""
+    with no bracket the cut leaves open and no stop or joining mark before
+    the ellipsis ("storms.…" reads "storms…"). A bracket opened near its end
+    goes with the words after it, as long as half the text stays ("the city
+    (Chicago…" reads "the city…"); else only the opening marks the cut left
+    open go, and every word stays ("Libraries (all 81 branches…" reads
+    "Libraries all 81 branches…"). "" when no word is left."""
     if not cut.endswith(labels.ELLIPSIS):
         return cut
     body = cut[: -len(labels.ELLIPSIS)]
-    opened = max(body.rfind(mark) for mark in _OPENS)
-    if opened >= 0 and not any(mark in body[opened:] for mark in _CLOSES):
-        body = body[:opened]
+    open_at = _left_open(body)
+    if open_at and len(body[: open_at[0]].rstrip()) >= len(body) // 2:
+        body = body[: open_at[0]]
+    elif open_at:
+        body = "".join(char for index, char in enumerate(body) if index not in set(open_at))
+        body = " ".join(body.split())
     body = body.rstrip()
     while body and body[-1] in _NO_END:
         body = body[:-1].rstrip()
     return f"{body}{labels.ELLIPSIS}" if body else ""
+
+
+def _left_open(text: str) -> list[int]:
+    """Where *text* opens a bracket it never closes, in order."""
+    opened: list[int] = []
+    for index, char in enumerate(text):
+        if char in _OPENS:
+            opened.append(index)
+        elif char in _CLOSES and opened:
+            opened.pop()
+    return opened
 
 
 def _parse_candidate_row(raw: object, lane: str) -> dict | None:

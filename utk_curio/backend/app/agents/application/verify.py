@@ -163,15 +163,17 @@ def _refine_with(provider_module):
     page on the portal (a Hub ``/about``, a Socrata ``/d/<id>``), is probed
     itself once its dataset is confirmed, and its answer is the verdict, with
     the metadata's evidence on top: a page reads Web page, never Verified,
-    and is no link code can fetch. That probe has a budget of its own
-    (:data:`_PAGE_PROBE_CALLS`), so it spends none of the run's, whose later
-    rows' describes come after the rows' probes; and a page that answers it
-    with no 2xx (it refuses robots, or times out) leaves the verdict the
+    and is no link code can fetch. That probe spends *page_budget*, the run's
+    allowance for its rows' pages (``budgets.RUN_PAGE_PROBE_CALLS``), never
+    *budget*, whose later rows' describes come after the rows' probes; a
+    caller with a budget and no allowance gives each probe its own
+    (:data:`_PAGE_PROBE_CALLS`). A page that answers no 2xx (it refuses
+    robots, times out, or the allowance is spent) leaves the verdict the
     metadata gave, with ``linkUnchecked`` saying why, a link no code fetches
     (:func:`classify_access`).
     """
 
-    def _refine(url: str, *, request_fn=None, resolver=None, budget=None,
+    def _refine(url: str, *, request_fn=None, resolver=None, budget=None, page_budget=None,
                 headers=None, params=None) -> dict:
         resource_id = provider_module.recognize(url)
         meta_url = provider_module.metadata_url(url, resource_id) if resource_id else None
@@ -199,9 +201,10 @@ def _refine_with(provider_module):
         except Exception:
             pass  # the generic verdict stands; the refinement is best-effort
         if meta_url != url and not _answers_for_its_link(provider_module, url):
+            if page_budget is None and budget is not None:
+                page_budget = egress.CallBudget(_PAGE_PROBE_CALLS)
             page = verify_endpoint(
-                url, request_fn=request_fn, resolver=resolver,
-                budget=None if budget is None else egress.CallBudget(_PAGE_PROBE_CALLS),
+                url, request_fn=request_fn, resolver=resolver, budget=page_budget,
                 headers=headers, params=params
             )
             if page["status"] == "verified":
@@ -216,7 +219,8 @@ def _refine_with(provider_module):
 
 
 #: The calls the probe of a row's page may make, its redirects among them,
-#: apart from the run's budget (:func:`_refine_with`).
+#: for a caller with a budget that gives no allowance for pages
+#: (:func:`_refine_with`).
 _PAGE_PROBE_CALLS = egress.MAX_REDIRECTS + 1
 
 
@@ -265,10 +269,12 @@ _VALIDATORS: list = _LazyValidators()
 
 
 def verify_external_source(url: str | None, *, request_fn=None, resolver=None, budget=None,
-                           headers=None, params=None) -> dict:
+                           page_budget=None, headers=None, params=None) -> dict:
     """The one entry the Dataset Finder gate and the researcher enrichment
     call: dispatch to the matching refinement, else the generic probe; no
-    URL at all is an honest ``unverified``."""
+    URL at all is an honest ``unverified``. *page_budget* is the run's
+    allowance for its rows' pages, which a refinement's probe of a page link
+    spends instead of *budget* (:func:`_refine_with`)."""
     if not isinstance(url, str) or not url.strip():
         return {
             "status": "unverified",
@@ -283,7 +289,7 @@ def verify_external_source(url: str | None, *, request_fn=None, resolver=None, b
             # is the predicate.
             if recognize(url):
                 outcome = validator(
-                    url, request_fn=request_fn, resolver=resolver, budget=budget,
+                    url, request_fn=request_fn, resolver=resolver, budget=budget, page_budget=page_budget,
                     headers=headers, params=params,
                 )
                 break

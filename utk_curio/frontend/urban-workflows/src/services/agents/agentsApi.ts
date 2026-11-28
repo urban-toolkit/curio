@@ -244,14 +244,17 @@ export const agentsApi = {
    * `plan-waiting` answer a direct pick gives), for the tab of the editor who
    * picked, while the plan still waits; null for anyone else, and once the
    * plan went on without it. Another tab of his that asks moments after one
-   * took it gets null and when to ask again (`retryAfterS`). */
+   * took it gets null and when to ask again (`retryAfterS`). With *failed*,
+   * the tab says its start of the run was refused, and why: the go-on goes,
+   * so no tab starts that run again with no click. */
   claimGoesOn(
     projectId: string,
     attachmentId: string,
+    failed?: string,
   ): Promise<{ delegated: AgentDatasetSelection["delegated"] | null; retryAfterS?: number }> {
     return apiFetch(
       `/api/agents/projects/${encodeURIComponent(projectId)}/attachments/${encodeURIComponent(attachmentId)}/dataset-selection/goes-on`,
-      { method: "POST" }
+      failed === undefined ? { method: "POST" } : { method: "POST", body: JSON.stringify({ failed }) }
     );
   },
 

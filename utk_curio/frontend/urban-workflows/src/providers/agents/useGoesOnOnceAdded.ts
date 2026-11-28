@@ -10,7 +10,10 @@
  * asks moments after one took it is told when to ask again (`retryAfterS`),
  * and asks then: if the first tab was reloaded before it started the run,
  * this one takes it. A tab of his opened later, after one closed during the
- * wait, takes it then. The owner's tab takes nothing.
+ * wait, takes it then. The owner's tab takes nothing. A start the server
+ * refused gives the go-on back (`claimGoesOn` with why), so no tab starts it
+ * again unasked, and the toast's button starts it again; outside a plan, a
+ * builder that could not start is said, with the control that builds it.
  */
 import { useEffect, useRef, useState } from "react";
 
@@ -18,6 +21,10 @@ import { useOptionalToastContext } from "../ToastProvider";
 import { useUserContext } from "../userContext";
 import { agentsApi, type AgentAttachment } from "../../services/agents";
 import { goOnWithThePlan, type PlanRuns } from "./usePickGoesOn";
+
+/** What the server answers when the loader's builder, which a go-on outside
+ * a plan starts, could not start. */
+const COULD_NOT_START = new Set(["skipped", "no-builder", "manual-download"]);
 
 export function useGoesOnOnceAdded(opts: {
   projectRef: { readonly current: string | null };
@@ -49,10 +56,12 @@ export function useGoesOnOnceAdded(opts: {
       const key = `${projectId}:${attachment.attachmentId}:${record.recordedAt ?? ""}`;
       if (asked.current.has(key)) continue;
       asked.current.add(key);
+      const finder = attachment.attachmentId;
       agentsApi
-        .claimGoesOn(projectId, attachment.attachmentId)
+        .claimGoesOn(projectId, finder)
         .then((answer) => {
-          if (!answer?.delegated && answer?.retryAfterS) {
+          const delegated = answer?.delegated;
+          if (!delegated && answer?.retryAfterS) {
             // Another tab of his took it moments ago, and starts it: asked
             // again then, it is this tab's if that one went first.
             const timer = setTimeout(() => {
@@ -63,7 +72,20 @@ export function useGoesOnOnceAdded(opts: {
             later.current.add(timer);
             return;
           }
-          goOnWithThePlan(answer?.delegated, { runSimulation, validateNode }, toast);
+          if (delegated && COULD_NOT_START.has(String(delegated.status))) {
+            // Outside a plan, the loader's builder could not start.
+            toast?.showToast(
+              `The loader's builder could not start: ${String(delegated.reason ?? "").replace(/\.$/, "")}. ` +
+                "Solve this node, in its Node Builder's chat, builds it.",
+              "error",
+            );
+            return;
+          }
+          // A start the server refused gives the go-on back, which no tab
+          // then starts again unasked.
+          goOnWithThePlan(delegated, { runSimulation, validateNode }, toast, (why) => {
+            void agentsApi.claimGoesOn(projectId, finder, why).catch(() => undefined);
+          });
         })
         .catch(() => {
           // Not taken: the next listing asks again.

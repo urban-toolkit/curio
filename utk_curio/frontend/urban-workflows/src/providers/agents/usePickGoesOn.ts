@@ -22,6 +22,10 @@ export interface PlanRuns {
   validateNode: (attachmentId: string, target: { ref?: string }) => Promise<unknown>;
 }
 
+/** The control on the plan's line each way of going on is, which a toast
+ * offers when the start was refused. */
+const ITS_CONTROL = { build: "Build & validate plan", step: "Step", node: "Solve" } as const;
+
 /**
  * The plan that waited for a node goes on from this tab, as a `plan-waiting`
  * answer says (*delegated*: a direct pick's, or the one the owner's Apply of
@@ -29,29 +33,35 @@ export interface PlanRuns {
  * `useGoesOnOnceAdded`): with its Build & validate (`build`), with one Step
  * (`step`), or with the plan row's Solve (`node`) for its ref. A build
  * running now builds the node itself, and any other answer starts nothing.
- * The toast says why a plan could not go on.
+ * A start the server refused is said in a toast, whose button starts the run
+ * again, as the plan line's own does; *onFailed* hears why, so the tab of a
+ * kept go-on gives it back and no tab starts the run again unasked.
  */
 export function goOnWithThePlan(
   delegated: AgentDatasetSelection["delegated"] | null | undefined,
   runs: PlanRuns,
   toast: ReturnType<typeof useOptionalToastContext>,
+  onFailed?: (why: string) => void,
 ): void {
   if (delegated?.status !== "plan-waiting" || !delegated.attachmentId || delegated.running) return;
   const planAgent = delegated.attachmentId;
-  const goesOn =
-    delegated.continueWith === "build"
+  const way = delegated.continueWith;
+  const start = (): Promise<unknown> | null =>
+    way === "build"
       ? runs.runSimulation(planAgent, "auto")
-      : delegated.continueWith === "step"
+      : way === "step"
         ? runs.runSimulation(planAgent, "step")
-        : delegated.continueWith === "node" && delegated.ref
+        : way === "node" && delegated.ref
           ? runs.validateNode(planAgent, { ref: delegated.ref })
           : null;
-  goesOn?.catch((e) => {
-    toast?.showToast(
-      `The plan could not go on with the source: ${e instanceof Error ? e.message : String(e)}`,
-      "error",
-    );
-  });
+  const said = (e: unknown) => {
+    const why = e instanceof Error ? e.message : String(e);
+    onFailed?.(why);
+    toast?.showToast(`The plan could not go on with the source: ${why}`, "error", {
+      action: way ? { label: ITS_CONTROL[way], onClick: () => void start()?.catch(said) } : undefined,
+    });
+  };
+  start()?.catch(said);
 }
 
 export function usePickGoesOn(opts: {

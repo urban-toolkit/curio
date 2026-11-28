@@ -179,7 +179,9 @@ def _mark_validating(user_key: str, project_id: str, attachment_id: str, now: fl
     move. The guard names the node and who runs it, and the start it runs in,
     so the listing names a row's Solve while it runs (``validating``). A
     validation already running refuses this one (409), and so does a build
-    running on the plan for a row's Solve."""
+    running on the plan for a row's Solve. A row's Solve carries out the
+    go-ons of its node, which go with its start
+    (``dataset_resolution.retire_go_ons``)."""
     with projects_storage.spec_write_lock(user_key, project_id):
         spec = agents_spec_reads._live_spec_or_404(user_key, project_id)
         record = agents_spec_reads._record_or_404(spec, attachment_id)
@@ -194,6 +196,8 @@ def _mark_validating(user_key: str, project_id: str, attachment_id: str, now: fl
         session["validatingBy"] = by
         session["validatingBootId"] = agents_node_work.this_start()
         record["builderSession"] = session
+        if by == agents_node_work.BY_ROW:
+            agents_dataset_resolution.retire_go_ons(spec, attachment_id, by=by, node_id=node_id)
         dataflow_docs.write(user_key, project_id, spec, agents_spec_reads._agent_actor(user_key, spec, attachment_id, "validate"))
 
 
