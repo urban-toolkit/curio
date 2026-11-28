@@ -5,6 +5,7 @@ import { faRobot } from "@fortawesome/free-solid-svg-icons";
 import {
   DATASET_SELECT_CAPABILITY,
   declaresCapability,
+  doneRunWords,
   installsIntoAccount,
   NODE_BUILD_CAPABILITY,
   SKILL_USE_WORDS,
@@ -35,9 +36,11 @@ import styles from "../AgentChatPanel.module.css";
 import type { NodeChat } from "../../content/reviewCard/PlanNodesList";
 import type { RowSources } from "../../content/reviewCard/PlanNodeRow";
 import {
+  CALLS_ONLY_WORDS,
   drawsNothing,
   failedCallWords,
   lastingToolFailures,
+  onlyCalls,
   planNodeStateFor,
   shownReplyText,
   toolsCalledBy,
@@ -131,7 +134,10 @@ export const AgentTurn: React.FC<{
   canvasUnchanged?: boolean;
   /** The viewer shows run details. */
   runDetails?: boolean;
-}> = ({ turn: t, attachment, tint, meta, actions, canvasUnchanged = false, runDetails = false }) => {
+  /** A card in the chat shows the candidates the reply printed
+   * (`candidatesShownFor`), which its words then leave out. */
+  candidatesShown?: boolean;
+}> = ({ turn: t, attachment, tint, meta, actions, canvasUnchanged = false, runDetails = false, candidatesShown = false }) => {
   // An agent on a node that records the dataset the node loads.
   const isFinderOnNode =
     declaresCapability(attachment, DATASET_SELECT_CAPABILITY) && attachment.target.kind === "node";
@@ -140,8 +146,11 @@ export const AgentTurn: React.FC<{
   const usedSkills = t.error || !runDetails ? [] : skillsUsedBy(t.execution);
   const toolsCalled = runDetails && !t.error ? toolsCalledBy(t) : [];
   // How the reply ended: running, stopped and failed are always said; a reply
-  // that finished says its time and tokens with Show run details.
+  // that finished says its time and tokens with Show run details, on the one
+  // line of its run's details (board S02-details).
   const shownMeta = meta && (meta.kind !== "done" || runDetails) ? meta : null;
+  const runWords = shownMeta?.kind === "done" ? doneRunWords(shownMeta) : null;
+  const detailsLine = runDetails && !t.error && (usedSkills.length > 0 || runWords !== null || toolsCalled.length > 0);
   // An install on an invited editor's chat is the owner's to review.
   const waitsForOwner = (part: AgentProposalPart) =>
     Boolean(actions.installsWaitForOwner) && installsIntoAccount(part.tool);
@@ -150,12 +159,18 @@ export const AgentTurn: React.FC<{
   // the dataflow.
   const ownNode = attachment.target.targetId ?? null;
   const ownRecord = isFinderOnNode ? attachment.sourceRecord ?? null : null;
-  // The reply's words, but for the candidates it printed, which their card
-  // shows.
-  const shownText = t.error ? t.text : shownReplyText(t.text);
-  // A reply that was only those candidates, with nothing else to draw,
-  // takes no place in the chat (board S08).
-  if (drawsNothing(t, shownText, runDetails, { failedCalls: failedCalls.length, meta: Boolean(shownMeta), canvasUnchanged })) {
+  // The reply's words, but for a tool call it wrote as text and the
+  // candidates it printed where their card shows them (board F4).
+  const shownText = t.error ? t.text : shownReplyText(t.text, candidatesShown);
+  // A reply that was only tool calls written as text, which did not run,
+  // says so in place of its words.
+  const callsOnly = !t.error && onlyCalls(t.text);
+  // A reply that was only candidates its card shows, with nothing else to
+  // draw, takes no place in the chat (board S08).
+  if (
+    !callsOnly &&
+    drawsNothing(t, shownText, runDetails, { failedCalls: failedCalls.length, meta: Boolean(shownMeta), canvasUnchanged })
+  ) {
     return null;
   }
   return (
@@ -165,7 +180,13 @@ export const AgentTurn: React.FC<{
       </span>
       <div className={styles.agentCol}>
         <div className={`${styles.msgAgent} ${t.error ? styles.msgError : ""}`}>
-          {t.error ? t.text : shownText ? <SafeAgentContent text={shownText} onInternalLink={actions.onInternalLink} /> : null}
+          {t.error ? (
+            t.text
+          ) : shownText ? (
+            <SafeAgentContent text={shownText} onInternalLink={actions.onInternalLink} />
+          ) : callsOnly ? (
+            <span className={styles.turnCallsOnly}>{CALLS_ONLY_WORDS}</span>
+          ) : null}
           {t.error ? <LlmConfigAction remedy={t.remedy} /> : null}
           {(t.content ?? [])
             .filter((p): p is AgentCardPart => p.type === "card" && (runDetails || (p as AgentCardPart).runDetails !== true))
@@ -339,37 +360,58 @@ export const AgentTurn: React.FC<{
           </div>
         ))}
         {canvasUnchanged ? <div className={styles.turnNote}>No changes were made to the canvas</div> : null}
-        {/* The skills this reply's run held or loaded, from its record: each
-            name says on hover how the run came to hold it. */}
-        {usedSkills.length > 0 ? (
-          <div className={`${styles.turnNote} ${styles.turnSkills}`} data-curio-reply-skills="true">
-            Skills:{" "}
-            {usedSkills.map((skill, j) => (
-              <React.Fragment key={skill.name}>
-                {j > 0 ? ", " : null}
-                <span className={styles.turnSkill} data-tooltip={SKILL_USE_WORDS[skill.use]}>
-                  {skill.name}
-                </span>
-              </React.Fragment>
-            ))}
-          </div>
-        ) : null}
         {/* Per-reply execution status (dev/80 amendment): running while THIS
-            reply streams, then its own duration + tokens. */}
-        {shownMeta ? (
+            reply streams, stopped or failed; a reply that finished says its
+            time and tokens on its run's line below. */}
+        {shownMeta && runWords === null ? (
           <div className={styles.turnMeta}>
             <AgentRunStatusLine display={shownMeta} tintClassName={tint} />
           </div>
         ) : null}
-        {toolsCalled.length > 0 ? (
-          <div className={`${styles.turnNote} ${styles.turnSkills}`} data-curio-reply-tools="true">
-            Tools:{" "}
-            {toolsCalled.map((tool, j) => (
-              <React.Fragment key={tool}>
-                {j > 0 ? ", " : null}
-                <span className={styles.turnSkill}>{tool}</span>
-              </React.Fragment>
-            ))}
+        {/* With Show run details, what the reply's run used, on one line
+            (board S02-details): the skills it held or loaded, each saying on
+            hover how the run came to hold it; its time and tokens; and the
+            tools it called. */}
+        {detailsLine ? (
+          <div className={`${styles.turnNote} ${styles.turnSkills}`} data-curio-run-details="true">
+            {[
+              usedSkills.length > 0 ? (
+                <span data-curio-reply-skills="true">
+                  skills{" "}
+                  {usedSkills.map((skill, j) => (
+                    <React.Fragment key={skill.name}>
+                      {j > 0 ? ", " : null}
+                      <span className={styles.turnSkill} data-tooltip={SKILL_USE_WORDS[skill.use]}>
+                        {skill.name}
+                      </span>
+                    </React.Fragment>
+                  ))}
+                </span>
+              ) : null,
+              runWords ? (
+                <span data-tooltip={shownMeta?.kind === "done" && shownMeta.answeredBy ? `answered by ${shownMeta.answeredBy}` : undefined}>
+                  {runWords}
+                </span>
+              ) : null,
+              toolsCalled.length > 0 ? (
+                <span data-curio-reply-tools="true">
+                  tools{" "}
+                  {toolsCalled.map((tool, j) => (
+                    <React.Fragment key={tool}>
+                      {j > 0 ? ", " : null}
+                      <span className={styles.turnSkill}>{tool}</span>
+                    </React.Fragment>
+                  ))}
+                </span>
+              ) : null,
+            ]
+              .filter((part) => part !== null)
+              .map((part, j) => (
+                <React.Fragment key={j}>
+                  {j > 0 ? " · " : null}
+                  {part}
+                </React.Fragment>
+              ))}
           </div>
         ) : null}
       </div>

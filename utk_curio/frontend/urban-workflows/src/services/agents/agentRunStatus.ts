@@ -59,6 +59,24 @@ export function formatTokenCount(n: number): string {
 }
 
 /**
+ * A finished reply's time and tokens as its run details line says them
+ * (board S02-details): `14s · 38.3k tokens (36,104 in, 2,211 out)`, either
+ * part alone when the record has only one, null when it has neither.
+ */
+export function doneRunWords(display: { durationMs?: number; usage?: AgentUsage | null }): string | null {
+  const usage = display.usage;
+  const inTokens = usage?.inputTokens ?? 0;
+  const outTokens = usage?.outputTokens ?? 0;
+  const parts = [
+    display.durationMs != null ? formatDuration(display.durationMs) : null,
+    usage && inTokens + outTokens > 0
+      ? `${formatTokenCount(inTokens + outTokens)} tokens (${inTokens.toLocaleString("en-US")} in, ${outTokens.toLocaleString("en-US")} out)`
+      : null,
+  ].filter((part): part is string => part !== null);
+  return parts.length > 0 ? parts.join(" · ") : null;
+}
+
+/**
  * Cumulative provider-reported session usage: the sum of every turn's
  * persisted execution usage (memo dev/37) plus the in-flight run's interim
  * sums when given. Returns null when nothing was ever reported — the counter

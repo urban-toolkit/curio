@@ -82,7 +82,7 @@ describe("the line under a reply", () => {
         skillsLoaded: ["provenance", "widgets"],
       },
     });
-    expect(line()).toHaveTextContent("Skills: widgets, map-edits, scenarios, provenance");
+    expect(line()?.textContent).toBe("skills widgets, map-edits, scenarios, provenance");
     // How each came to be held, on hover of its name.
     expect(getByTooltip(document.body, "Handed for this chat's node or instruction")).toHaveTextContent("widgets");
     expect(getByTooltip(document.body, "Named with / in the message")).toHaveTextContent("map-edits");
@@ -99,7 +99,7 @@ describe("the line under a reply", () => {
       text: "Done.",
       execution: { executionId: "e1", usage: null, status: "ok", pins: { skills } },
     });
-    expect(line()).toHaveTextContent("Skills: widgets, map-edits, scenarios");
+    expect(line()?.textContent).toBe("skills widgets, map-edits, scenarios");
     expect(getByTooltip(document.body, "Handed for words in the message")).toHaveTextContent("scenarios");
   });
 
@@ -128,7 +128,7 @@ describe("the line under a reply", () => {
       text: "Hello.",
       execution: { executionId: "e1", usage: null, status: "ok", pins: { skills: { handed: ["widgets"] } } },
     });
-    expect(line()).toHaveTextContent("Skills: widgets");
+    expect(line()?.textContent).toBe("skills widgets");
   });
 
   it("is absent while the viewer does not show run details", () => {
@@ -181,6 +181,6 @@ describe("a reply that just streamed in", () => {
     expect(reply.execution?.skillsLoaded).toEqual(["provenance"]);
     renderTurn(reply);
     expect(screen.getByText("Done.")).toBeInTheDocument();
-    expect(line()).toHaveTextContent("Skills: widgets, map-edits, provenance");
+    expect(line()?.textContent).toBe("skills widgets, map-edits, provenance");
   });
 });

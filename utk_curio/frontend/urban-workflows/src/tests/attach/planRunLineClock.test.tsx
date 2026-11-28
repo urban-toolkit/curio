@@ -49,7 +49,7 @@ describe("the plan line's running clock, drawn again mid-run", () => {
         onCancelSolve={jest.fn()}
       />,
     );
-    expect(line()).toHaveTextContent(/\b2:0\d\b/);
+    expect(line()).toHaveTextContent(/ · 2:0\d · /);
   });
 
   it("a build counts from when it began, not from when the line was drawn", () => {
@@ -64,7 +64,7 @@ describe("the plan line's running clock, drawn again mid-run", () => {
         onCancelSimulate={jest.fn()}
       />,
     );
-    expect(line()).toHaveTextContent(/\b2:0\d\b/);
+    expect(line()).toHaveTextContent(/ · 2:0\d · /);
   });
 
   it("a server clock ahead of the browser's counts from when the line first saw the run", () => {
@@ -79,6 +79,6 @@ describe("the plan line's running clock, drawn again mid-run", () => {
         onCancelSimulate={jest.fn()}
       />,
     );
-    expect(line()).toHaveTextContent(/\b0:00\b/);
+    expect(line()).toHaveTextContent(/ · 0:00 · /);
   });
 });

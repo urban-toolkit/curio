@@ -47,6 +47,7 @@ import { useRunDetails } from "./chat/runDetails";
 import { WaitingAskRow } from "./chat/WaitingAskRow";
 import {
   askedLine,
+  candidatesShownFor,
   canvasUnchangedFor,
   shownInChat,
   suggestedPromptsOf,
@@ -729,6 +730,7 @@ export const AgentChatPanel: React.FC<{
                   actions={turnActions}
                   canvasUnchanged={canvasUnchangedFor(attachment, shownTurns, i)}
                   runDetails={runDetails}
+                  candidatesShown={candidatesShownFor(shownTurns, i)}
                 />
               ),
             )

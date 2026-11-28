@@ -245,7 +245,7 @@ def test_a_skill_added_to_an_agent_reaches_its_chat(page, frontend_server, curre
     show_run_details(panel)
     line = panel.locator('[data-curio-reply-skills="true"]')
     used = [*spec.instruction_skills, ADDED]
-    expect(line).to_have_text(f"Skills: {', '.join(used)}", timeout=15000)
+    expect(line).to_have_text(f"skills {', '.join(used)}", timeout=15000)
     expect(line.locator("[data-tooltip]")).to_have_count(len(used))
     expect(line.locator("[data-tooltip]").last).to_have_text(ADDED)
     expect(line.locator("[data-tooltip]").last).to_have_attribute("data-tooltip", "Named with / in the message")

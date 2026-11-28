@@ -905,21 +905,24 @@ describe("AgentChatPanel's Show run details", () => {
 
   it("is off for a viewer who never turned it on: no time, tokens, skills or tools under a reply", () => {
     renderPanel({ turns: ranTurns });
-    expect(screen.queryByText(/Finished in/)).toBeNull();
+    expect(document.querySelector('[data-curio-run-details="true"]')).toBeNull();
+    expect(screen.queryByText(/Finished in|38\.3k tokens|\b14s\b/)).toBeNull();
     expect(document.querySelector('[data-curio-reply-skills="true"]')).toBeNull();
     expect(document.querySelector('[data-curio-reply-tools="true"]')).toBeNull();
     expect(screen.getByText("I planned 3 nodes.")).toBeInTheDocument();
   });
 
-  it("on, puts each reply's skills, time and tokens, and the tools it called, each once, under it", () => {
+  it("on, puts each reply's skills, time and tokens, and the tools it called, each once, on one line under it", () => {
     renderPanel({ turns: ranTurns });
     showRunDetails();
-    expect(document.querySelector('[data-curio-reply-skills="true"]')).toHaveTextContent(
-      "Skills: reuse-first, data-sources",
+    const lines = document.querySelectorAll('[data-curio-run-details="true"]');
+    expect(lines).toHaveLength(1);
+    expect(lines[0].textContent).toBe(
+      "skills reuse-first, data-sources · 14s · 38.3k tokens (36,104 in, 2,211 out) · tools dataflow.read, catalog.search, dataflow.plan.write",
     );
-    expect(screen.getByRole("status")).toHaveTextContent("Finished in 14s · 38.3k tokens");
-    expect(document.querySelector('[data-curio-reply-tools="true"]')).toHaveTextContent(
-      "Tools: dataflow.read, catalog.search, dataflow.plan.write",
+    expect(lines[0].querySelector('[data-curio-reply-skills="true"]')).toHaveTextContent("skills reuse-first, data-sources");
+    expect(lines[0].querySelector('[data-curio-reply-tools="true"]')).toHaveTextContent(
+      "tools dataflow.read, catalog.search, dataflow.plan.write",
     );
     fireEvent.click(screen.getByRole("button", { name: /^More/ }));
     expect(screen.getByRole("menuitemcheckbox", { name: /^Show run details/ })).toHaveAttribute("aria-checked", "true");
@@ -937,10 +940,11 @@ describe("AgentChatPanel's Show run details", () => {
       attachment: { ...attachment, attachmentId: "a2", sessionId: "s2other", name: "Other Agent" },
       turns: ranTurns,
     });
-    expect(screen.getByRole("status")).toHaveTextContent("Finished in 14s");
+    expect(document.querySelector('[data-curio-run-details="true"]')).toHaveTextContent("14s · 38.3k tokens (36,104 in, 2,211 out)");
     showRunDetails();
     expect(window.localStorage.getItem(RUN_DETAILS_KEY)).toBeNull();
-    expect(screen.queryByText(/Finished in/)).toBeNull();
+    expect(document.querySelector('[data-curio-run-details="true"]')).toBeNull();
+    expect(screen.queryByText(/38\.3k tokens/)).toBeNull();
     second.unmount();
   });
 
@@ -951,7 +955,7 @@ describe("AgentChatPanel's Show run details", () => {
     try {
       renderPanel({ turns: ranTurns });
       showRunDetails();
-      expect(screen.getByRole("status")).toHaveTextContent("Finished in 14s");
+      expect(document.querySelector('[data-curio-run-details="true"]')).toHaveTextContent("14s · 38.3k tokens (36,104 in, 2,211 out)");
     } finally {
       setItem.mockRestore();
     }
@@ -2090,11 +2094,13 @@ describe("AgentChatPanel per-reply run status (memo dev/80)", () => {
     });
     // Off, a reply that finished says nothing of its run.
     expect(screen.queryByRole("status")).toBeNull();
+    expect(document.querySelector('[data-curio-run-details="true"]')).toBeNull();
     showRunDetails();
-    const statuses = screen.getAllByRole("status");
-    expect(statuses).toHaveLength(2);
-    expect(statuses[0]).toHaveTextContent("Finished in 12s · 1.4k tokens");
-    expect(statuses[1]).toHaveTextContent("Finished in 1s · 200 tokens");
+    const lines = document.querySelectorAll('[data-curio-run-details="true"]');
+    expect(lines).toHaveLength(2);
+    expect(lines[0].textContent).toBe("12s · 1.4k tokens (400 in, 1,032 out)");
+    expect(lines[1].textContent).toBe("1s · 200 tokens (100 in, 100 out)");
+    expect(screen.queryByRole("status")).toBeNull();
   });
 
   it("the cumulative counter accumulates across replies while each keeps its own", () => {
@@ -2281,7 +2287,9 @@ describe("AgentChatPanel per-reply run status (memo dev/80)", () => {
       ],
     });
     showRunDetails();
-    expect(screen.getByRole("status")).toHaveTextContent("Finished in 12s · 1.4k tokens");
+    const lines = document.querySelectorAll('[data-curio-run-details="true"]');
+    expect(lines).toHaveLength(1);
+    expect(lines[0].textContent).toBe("12s · 1.4k tokens (400 in, 1,032 out)");
   });
 
   it("a turn the runtime wrote after the reply (a source's candidates) takes no run record of its own", () => {
@@ -2300,9 +2308,10 @@ describe("AgentChatPanel per-reply run status (memo dev/80)", () => {
     });
     showRunDetails();
     // One line, the reply's: the runtime's turn is not the reply again.
-    const statuses = screen.getAllByRole("status");
-    expect(statuses).toHaveLength(1);
-    expect(statuses[0]).toHaveTextContent("Finished in 12s · 1.4k tokens");
+    const lines = document.querySelectorAll('[data-curio-run-details="true"]');
+    expect(lines).toHaveLength(1);
+    expect(lines[0].textContent).toBe("12s · 1.4k tokens (400 in, 1,032 out)");
+    expect(screen.queryByRole("status")).toBeNull();
   });
 
   it("a failed reply shows the failed state with elapsed-at-failure from the run record", () => {

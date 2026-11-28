@@ -11,7 +11,9 @@ import styles from "./AgentRunStatusLine.module.css";
  *
  * running: pulsing dot + rotating label + elapsed ("Cooking… · 0:12")
  * done:    "✓ Finished in 12s · 1.4k tokens" — this reply's own duration and
- *          Actual tokens, which the chat shows with Show run details
+ *          Actual tokens. With Show run details the chat says them on the
+ *          reply's run details line (`doneRunWords`), and this line only for
+ *          a finished reply whose record holds neither
  * error:   "Failed after 8s" (the error turn itself keeps the message)
  * stopped: "Stopped by Ana after 8s": someone stopped the turn, and what it
  *          said until then stays
