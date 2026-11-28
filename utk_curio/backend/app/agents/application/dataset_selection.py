@@ -673,8 +673,10 @@ def _plan_waiting(user_key: str, project_id: str, node_id: str, released: dict) 
     builds CPL branches from it."): the words the card's Recorded line ends
     with (the record's ``next``), which every tab shows after the build
     ends, so they name no run that ends with it. A Build & validate running
-    now builds the loader, and a running Step's next Step does: nothing more
-    is to start (``continueWith`` None, ``running`` names the run). Otherwise the plan's
+    now builds the loader ("The Dataflow Builder builds X from it."), and a
+    running Step's next Step does, which the person presses ("The Dataflow
+    Builder's next Step builds X from it."): nothing more is to start
+    (``continueWith`` None, ``running`` names the run). Otherwise the plan's
     agent goes on by itself, from the tab that picked, as the user was going
     (``waitedBy``): with Build & validate (``build``) after a Build &
     validate, with one Step (``step``) after a Step, and with the plan row's
@@ -688,7 +690,9 @@ def _plan_waiting(user_key: str, project_id: str, node_id: str, released: dict) 
         _GOES_ON_WITH.get(str(released.get("waitedBy") or ""))
         or ("build" if released.get("pausedOn") else "node")
     )
-    if continue_with == "step":
+    if running == "step":
+        reason = f"the {name}'s next Step builds {node} from it"
+    elif continue_with == "step":
         reason = f"the {name} goes on with its plan by one Step, as you were stepping"
     else:
         reason = f"the {name} builds {node} from it"

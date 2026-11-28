@@ -637,6 +637,17 @@ def run_of_verdict(verdict: str) -> str | None:
     return None
 
 
+def drop_batch_reason(session: dict, node_id: object) -> None:
+    """A check of the node *node_id* is newer than a batch's word on it: the
+    reason the batch kept for it (``nodeReasons``) goes, so its row says what
+    the check found, never the batch's older reason as the check's."""
+    reasons = session.get("nodeReasons")
+    if isinstance(reasons, dict):
+        reasons.pop(node_id, None)
+        if not reasons:
+            session.pop("nodeReasons", None)
+
+
 def _settle_node_state(user_key, project_id, attachment_id, ref, verdict: str, *,
                        by: str = agents_node_work.BY_ROW, check: str | None = None,
                        checked_code: str | None = None, change: dict | None = None) -> dict:
@@ -653,16 +664,19 @@ def _settle_node_state(user_key, project_id, attachment_id, ref, verdict: str, *
     as a build's), and a build's pause on its failure ends; one that did not
     lose its check. Either way, this check is the node's newest word: the
     node's run (``nodeRuns``) says what it found (:func:`run_of_verdict`),
-    never an earlier batch's. Returns the builder session."""
+    never an earlier batch's, and the batch's reason for the node goes
+    (:func:`drop_batch_reason`). Returns the builder session."""
     with projects_storage.spec_write_lock(user_key, project_id):
         fresh = agents_spec_reads._live_spec_or_404(user_key, project_id)
         fresh_record = agents_spec_reads._record_or_404(fresh, attachment_id)
         fresh_session = fresh_record.get("builderSession") or {}
         if ref and isinstance(fresh_session.get("nodeStates"), dict):
             node_id = (fresh_session.get("nodeIds") or {}).get(ref)
-            runs = fresh_session.get("nodeRuns")
-            if isinstance(runs, dict) and node_id in runs and run_of_verdict(verdict) is not None:
-                runs[node_id] = run_of_verdict(verdict)
+            if run_of_verdict(verdict) is not None:
+                runs = fresh_session.get("nodeRuns")
+                if isinstance(runs, dict) and node_id in runs:
+                    runs[node_id] = run_of_verdict(verdict)
+                drop_batch_reason(fresh_session, node_id)
             if verdict in ("pass", "not-executable"):
                 # dev/118: a browser-rendered kind proceeds like a pass in the
                 # plan's ledger (Simulation Mode auto-approves it); the
