@@ -679,9 +679,38 @@ export const useAutkGrammarBehavior = (
     const runningRef = useRef(false);
     const pendingSpecRef = useRef<{ spec: string; preview: boolean } | null>(null);
     // The drawing under way: the node's run trigger (`data.triggerExec`) as it
-    // started, and whether a run reached the node while it drew
-    // (setOutputFromOutside), which takes its outcome away (drawGrammar).
+    // started, and whether a run reached the node while it drew, which takes
+    // its outcome away (drawGrammar).
     const drawingRef = useRef<{ trigger: number; overtaken: boolean } | null>(null);
+    // A run reaching the node. usePlayAll's `triggerLevel` counts the node's
+    // `triggerExec` up when the run runs the node, and its `skipExec` when it
+    // does not, as a node feeding it failed; UniversalNode's effects, which
+    // run after this hook's, react to each.
+    //  - A run that runs the node shows it running through
+    //    `setOutputFromOutside` just before it sends the node's document. The
+    //    count is kept for that send alone (`triggerSendRef`), until this
+    //    commit's effects have run: a trigger that sends nothing (a node with
+    //    no Play, or no editor) asks for no drawing.
+    //  - A run that does not run the node shows why on it, and the drawing
+    //    under way gives the node no outcome over that.
+    const triggerSeenRef = useRef(data.triggerExec ?? 0);
+    const skipSeenRef = useRef(data.skipExec ?? 0);
+    const triggerSendRef = useRef<number | null>(null);
+    useEffect(() => {
+        const trigger = data.triggerExec ?? 0;
+        if (trigger > triggerSeenRef.current) {
+            triggerSeenRef.current = trigger;
+            triggerSendRef.current = trigger;
+            queueMicrotask(() => {
+                if (triggerSendRef.current === trigger) triggerSendRef.current = null;
+            });
+        }
+        const skip = data.skipExec ?? 0;
+        if (skip > skipSeenRef.current) {
+            skipSeenRef.current = skip;
+            if (drawingRef.current) drawingRef.current.overtaken = true;
+        }
+    }, [data.triggerExec, data.skipExec]);
     const inputProblemRef = useRef<{ reason: NodeEmptyReason; detail?: string } | null>(null);
     // The notice the body should show now, kept so a container that mounts
     // later (the editor remounting its output pane) gets it too.
@@ -723,14 +752,16 @@ export const useAutkGrammarBehavior = (
     // loads data runs there as its run here posts it, so its result says what
     // it loaded, as a run here says it, rather than "not run yet" under Done.
     const setOutputFromOutside = (output: NodeOutput) => {
-        // A run's browser part shows the node running here as it reaches the
-        // node, in the moment before it sends the node's document
-        // (UniversalNode's trigger, which counts `triggerExec` up). A drawing
-        // under way then started before that run, and the drawing the run's
-        // document starts gives the node its outcome instead.
-        const drawing = drawingRef.current;
-        if (output?.code === 'exec' && drawing && (dataRef.current.triggerExec ?? 0) > drawing.trigger) {
-            drawing.overtaken = true;
+        // A run's trigger shows the node running here just before it sends
+        // the node's document (`triggerSendRef`, above). A drawing under way
+        // then started before that run, and the drawing the run's document
+        // starts gives the node its outcome instead. Any other "running" the
+        // node is shown, such as a Play's click on it, takes nothing away.
+        const sent = triggerSendRef.current;
+        if (output?.code === 'exec' && sent !== null) {
+            triggerSendRef.current = null;
+            const drawing = drawingRef.current;
+            if (drawing && sent > drawing.trigger) drawing.overtaken = true;
         }
         const code = isEmptySpecBuffer(nodeState.code) ? data.defaultCode : nodeState.code;
         const loadsData = classifyAutkSpecString(code) === 'data';
@@ -2046,7 +2077,8 @@ export const useAutkGrammarBehavior = (
      * its own when its Play's browser part comes) goes on to its end, as
      * autk-grammar's run cannot be stopped, but gives the node no outcome.
      * The drawing the run's document starts after it does, and that outcome
-     * ends the run (setOutputFromOutside).
+     * ends the run (setOutputFromOutside); a run that does not run the node
+     * leaves the reason it shows there.
      */
     const drawGrammar = async (specString: string, preview = false): Promise<void> => {
         // A node that has left the page starts no run: a draw asked for as
@@ -2056,9 +2088,14 @@ export const useAutkGrammarBehavior = (
         if (runningRef.current) {
             // A run is under way (a redraw on new input, or a Play): run once
             // more when it ends, with the latest document, rather than two runs
-            // racing for the same canvas. A run asked for wins over a redraw.
+            // racing for the same canvas. A run asked for wins over a redraw,
+            // and keeps its document: a Map Editor node's redraw is of the
+            // document the node last drew, older than the run's, and the run
+            // draws the edits too.
             const queued = pendingSpecRef.current;
-            pendingSpecRef.current = { spec: text, preview: preview && (queued?.preview ?? true) };
+            pendingSpecRef.current = preview && queued && !queued.preview
+                ? queued
+                : { spec: text, preview: preview && (queued?.preview ?? true) };
             return;
         }
         lastSpecRef.current = text;
@@ -2067,7 +2104,7 @@ export const useAutkGrammarBehavior = (
         inputProblemRef.current = null;
         let settled = false;
         // This drawing, as a run that reaches the node sees it.
-        const drawing = { trigger: dataRef.current.triggerExec ?? 0, overtaken: false };
+        const drawing = { trigger: triggerSeenRef.current, overtaken: false };
         drawingRef.current = drawing;
         // The run as the provenance drawer lists it, once, as it ends (#860). A
         // dropped run is not listed, and neither is a redraw.
