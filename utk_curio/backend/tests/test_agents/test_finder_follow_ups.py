@@ -40,7 +40,7 @@ from utk_curio.backend.tests.test_agents.test_dataset_discovery_routes import (
     _Harness,
     _reads,
 )
-from utk_curio.backend.tests.test_agents.test_editors_drive_agents import BOB_TOKEN, _account
+from utk_curio.backend.tests.test_agents.test_editors_drive_agents import BOB_TOKEN, CAROL_TOKEN, _account
 from utk_curio.backend.tests.test_agents.test_fetch_delegation import _plan_session, _select
 from utk_curio.backend.tests.test_agents.test_finder_candidates_usable import (
     CHICAGO,
@@ -159,6 +159,42 @@ def _a_build_runs(h) -> None:
                         "simulateMode": "auto"})
 
     _rewrite(h, _running)
+
+
+def _every_go_on_taken_long_ago(spec) -> None:
+    """Every go-on a tab took was taken long ago: a tab asking now is not
+    told to wait for another's start (``claimedAt``)."""
+    from utk_curio.backend.app.agents.application import attachments
+
+    for record in attachments.list_attachments(spec):
+        goes_on = (record.get(dr.RECORD_KEY) or {}).get("goesOn")
+        if isinstance(goes_on, dict):
+            goes_on["claimedAt"] = 0
+
+
+def _his_build_of_the_plan_ends_before_the_loader(h, client, ended: str) -> None:
+    """The Build & validate his tab started for the go-on ends before it
+    builds the loader: he stops it, or it pauses, the sandbox unreachable."""
+    import time
+
+    from utk_curio.backend.app.agents.application import attachments
+    from utk_curio.backend.app.agents.application.solve import simulation
+
+    simulation._start_the_run(h.ukey, h.pid, h.att, "his-build", "auto", time.time())
+    if ended == "stopped":
+        stopped = client.post(f"/api/agents/projects/{h.pid}/attachments/{h.att}/simulate/cancel",
+                              headers=_auth(BOB_TOKEN))
+        assert stopped.status_code == 200, stopped.get_data(as_text=True)
+        return
+
+    def _paused(spec):
+        session = attachments.get_attachment(spec, h.att)["builderSession"]
+        for key in simulation._IN_FLIGHT:
+            session.pop(key, None)
+        session["pauseReason"] = {"kind": "infrastructure", "ref": "load",
+                                  "message": "the sandbox is unreachable: retry when it is back"}
+
+    _rewrite(h, _paused)
 
 
 def _refuse_installs(monkeypatch, why: str = "the store is full") -> None:
@@ -447,6 +483,169 @@ class TestTheOwnersApplyLetsThePlanGoOn:
         assert _claimed(h, BOB_TOKEN) == {"delegated": None}
         assert "goesOn" not in (_listed(h, BOB_TOKEN)[h.finder_attachment_id()]["sourceRecord"] or {})
 
+    @pytest.mark.parametrize("ended", ["stopped", "paused"])
+    def test_a_go_on_whose_run_ended_before_the_loader_is_not_started_again(
+        self, client, db, user_and_token, tmp_curio, monkeypatch, ended
+    ):
+        """His tab took the go-on and started the Build & validate it names,
+        which ended before it built the loader: he stopped it, or it paused.
+        The go-on went with the run it started. Kept, any later tab of his, a
+        reload or the next day's, started a run with no click, over his Stop."""
+        h, alice_token, _bob, _dataset_id, _body = _an_editors_pick_waits(client, db, user_and_token, monkeypatch)
+        _the_owner_applies(client, h, alice_token)
+        assert _goes_on(h, BOB_TOKEN).get("continueWith") == "build"
+        _his_build_of_the_plan_ends_before_the_loader(h, client, ended)
+        assert _plan_session(h)["nodeStates"]["load"] == "created", "the premise: the loader was not built"
+        _rewrite(h, _every_go_on_taken_long_ago)
+        assert _claimed(h, BOB_TOKEN) == {"delegated": None}
+        assert "goesOn" not in (_listed(h, BOB_TOKEN)[h.finder_attachment_id()]["sourceRecord"] or {})
+
+    def test_a_go_on_whose_run_failed_to_start_is_said_and_not_started_again(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        """His tab's Build & validate was refused as it started, and his tab
+        says so. The go-on goes, so no later tab starts the run with no
+        click, and the record says why and which control goes on with it."""
+        h, alice_token, _bob, _dataset_id, _body = _an_editors_pick_waits(client, db, user_and_token, monkeypatch)
+        _the_owner_applies(client, h, alice_token)
+        assert _goes_on(h, BOB_TOKEN).get("continueWith") == "build"
+        r = client.post(
+            f"/api/agents/projects/{h.pid}/attachments/{h.finder_attachment_id()}/dataset-selection/goes-on",
+            json={"failed": "the model's key was refused"}, headers=_auth(BOB_TOKEN),
+        )
+        assert (r.status_code, r.get_json()) == (200, {"delegated": None}), r.get_data(as_text=True)
+        record = _listed(h, BOB_TOKEN)[h.finder_attachment_id()]["sourceRecord"]
+        assert "goesOn" not in record, record
+        said = record.get("next") or ""
+        assert "could not go on" in said and "the model's key was refused" in said, said
+        assert "Build & validate plan" in said, said
+        _rewrite(h, _every_go_on_taken_long_ago)
+        assert _claimed(h, BOB_TOKEN) == {"delegated": None}
+
+    def test_one_apply_of_his_picks_on_two_loaders_he_was_stepping_goes_on_a_step_for_each(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        """He was stepping when both loaders paused for their source. One
+        Step is one action, so a go-on kept on one record alone stepped one
+        loader, while the other's record said the plan goes on by one Step
+        with no go-on left. Each record keeps its own, taken one at a time."""
+        from utk_curio.backend.app.agents.application.solve import validate
+        from utk_curio.backend.app.projects import access
+
+        alice, alice_token = user_and_token
+        bob = _account(db, "bob", "Bob", BOB_TOKEN)
+        dataset_id = _a_dataset(bob, "Peak depths")
+        h = _Harness(client, alice, alice_token, monkeypatch, plan=TWO_STORMS,
+                     discover_replies=[_catalog_reply((dataset_id, "Peak depths", 97, "the storms' peaks"))],
+                     dl_replies=[_reads(dataset_id)])
+        access.add_editor(alice, h.pid, "bob")
+        h.token = BOB_TOKEN
+        h.simulate("step")
+        h.simulate("step")
+        states = _plan_session(h)["nodeStates"]
+        assert {states["load_10"], states["load_50"]} <= set(validate.SOURCE_WAITS), states
+        for loader in h.loaders:
+            picked = _select(h, h.finder_attachment_id(loader), [{"lane": "catalog", "key": dataset_id}])
+            assert picked.status_code == 200, picked.get_data(as_text=True)
+        _the_owner_applies(client, h, alice_token)
+        first, second = (h.finder_attachment_id(loader) for loader in h.loaders)
+        assert _goes_on(h, BOB_TOKEN, first).get("continueWith") == "step"
+        h.simulate("step")
+        assert _goes_on(h, BOB_TOKEN, second).get("continueWith") == "step"
+
+    def test_a_loader_built_another_way_leaves_the_go_on_of_the_others(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        """One Apply ended his picks on two loaders while his tab was
+        closed, and Alice solved the first one by its row's Solve. His tab,
+        opened later, goes on with the plan for the other; kept on the first
+        record alone, the go-on went with that loader."""
+        from utk_curio.backend.app.projects import access
+
+        alice, alice_token = user_and_token
+        bob = _account(db, "bob", "Bob", BOB_TOKEN)
+        dataset_id = _a_dataset(bob, "Peak depths")
+        h = _Harness(client, alice, alice_token, monkeypatch, plan=TWO_STORMS,
+                     discover_replies=[_catalog_reply((dataset_id, "Peak depths", 97, "the storms' peaks"))],
+                     dl_replies=[_reads(dataset_id)])
+        access.add_editor(alice, h.pid, "bob")
+        h.token = BOB_TOKEN
+        done = h.simulate("auto")[-1][1]
+        assert (done.get("status"), (done.get("reason") or {}).get("kind")) == ("paused", "awaiting-source"), done
+        for loader in h.loaders:
+            picked = _select(h, h.finder_attachment_id(loader), [{"lane": "catalog", "key": dataset_id}])
+            assert picked.status_code == 200, picked.get_data(as_text=True)
+        _the_owner_applies(client, h, alice_token)
+        h.token = alice_token
+        assert h.validate("load_10")[-1][1].get("verdict") == "pass"
+        answers = [_goes_on(h, BOB_TOKEN, h.finder_attachment_id(loader)) for loader in h.loaders]
+        assert [answer.get("continueWith") for answer in answers] == [None, "build"], answers
+        h.token = BOB_TOKEN
+        assert h.simulate("auto")[-1][1].get("status") == "completed"
+        assert f'curio_load_data("{dataset_id}")' in h.node_content(h.loaders[1])
+
+    def test_two_editors_picks_go_on_from_the_tab_of_either(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        """Carol and Bob each picked one dataset of Alice's, on a loader of
+        one plan. Her Apply ends both waits while Carol's tab is closed. Kept
+        on the first record alone, Carol's, the go-on left Bob's tab nothing,
+        while his record said the plan goes on."""
+        from utk_curio.backend.app.projects import access
+
+        alice, alice_token = user_and_token
+        _account(db, "bob", "Bob", BOB_TOKEN)
+        _account(db, "carol", "Carol", CAROL_TOKEN)
+        dataset_id = _a_dataset(alice, "Peak depths")
+        h = _Harness(client, alice, alice_token, monkeypatch, plan=TWO_STORMS,
+                     discover_replies=[_catalog_reply((dataset_id, "Peak depths", 97, "the storms' peaks"))],
+                     dl_replies=[_reads(dataset_id)])
+        access.add_editor(alice, h.pid, "bob")
+        access.add_editor(alice, h.pid, "carol")
+        done = h.simulate("auto")[-1][1]
+        assert (done.get("status"), (done.get("reason") or {}).get("kind")) == ("paused", "awaiting-source"), done
+        for token, loader in ((CAROL_TOKEN, h.loaders[0]), (BOB_TOKEN, h.loaders[1])):
+            h.token = token
+            picked = _select(h, h.finder_attachment_id(loader), [{"lane": "catalog", "key": dataset_id}])
+            assert picked.status_code == 200, picked.get_data(as_text=True)
+        _the_owner_applies(client, h, alice_token)
+        goes_on = _goes_on(h, BOB_TOKEN, h.finder_attachment_id(h.loaders[1]))
+        assert goes_on.get("continueWith") == "build", goes_on
+
+    def test_outside_a_plan_a_builder_that_cannot_start_is_said(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        """Outside a plan, his tab's take starts the loader's builder. When
+        it cannot start, the go-on went silently while the record still said
+        the builder writes the loader: it says why, and the control that
+        builds it."""
+        from utk_curio.backend.app.agents.application.errors import AgentServiceError
+        from utk_curio.backend.app.agents.application.solve import node_solve
+        from utk_curio.backend.app.projects import access
+        from utk_curio.backend.tests.test_agents.test_dataset_discovery_routes import _solve_this_node
+
+        alice, alice_token = user_and_token
+        bob = _account(db, "bob", "Bob", BOB_TOKEN)
+        dataset_id = _a_dataset(bob, "Library branches")
+        h = _Harness(client, alice, alice_token, monkeypatch,
+                     discover_replies=[_catalog_reply((dataset_id, "Library branches", 90, "the branches"))],
+                     dl_replies=[_reads(dataset_id)])
+        access.add_editor(alice, h.pid, "bob")
+        h.token = BOB_TOKEN
+        assert _solve_this_node(h, h.node_builder_attachment_id()).get("verdict") == "awaiting-source"
+        picked = _select(h, h.finder_attachment_id(), [{"lane": "catalog", "key": dataset_id}])
+        assert picked.status_code == 200, picked.get_data(as_text=True)
+        _the_owner_applies(client, h, alice_token)
+
+        def _being_solved(*args, **kwargs):
+            raise AgentServiceError("this node is being solved: wait for its Solve to end", 409)
+
+        monkeypatch.setattr(node_solve, "solve_node_stream", _being_solved)
+        delegated = _goes_on(h, BOB_TOKEN)
+        assert delegated.get("status") == "skipped", delegated
+        said = dr.source_record(h.spec(), h.load).get("next") or ""
+        assert "could not start" in said and "being solved" in said and "Solve this node" in said, said
+
     def test_the_pick_says_the_plan_goes_on_once_it_is_added_and_names_no_control(
         self, client, db, user_and_token, tmp_curio, monkeypatch
     ):
@@ -563,6 +762,19 @@ class TestAFieldOverItsLimitIsCutNotTheCard:
         assert bracket == "Branch locations of the city…", bracket
         stop = content._fitted_text("Peak depths of the simulated storms. One row per storm and period", 40)
         assert stop == "Peak depths of the simulated storms…", stop
+
+    def test_a_bracket_left_open_early_loses_its_mark_not_the_words_after_it(self):
+        """Cut back to before a bracket opened early, "Libraries (all 81
+        branches…" read "Libraries…", a field that opens with one read "",
+        and a bracket that opened another, closed, stayed open."""
+        early = content._fitted_text(
+            "Libraries (all 81 branches, with their hours and services, refreshed weekly by the city", 60,
+        )
+        assert early == "Libraries all 81 branches, with their hours and services…", early
+        first = content._fitted_text("(all 81 branches of the city's public libraries, with their hours and services", 40)
+        assert first == "all 81 branches of the city's public…", first
+        nested = content._fitted_text("Branches (by ward (north side) and their hours, refreshed weekly by the city", 40)
+        assert nested == "Branches by ward (north side) and…", nested
 
     def test_a_chats_own_block_with_a_reason_over_its_limit_is_a_card(self):
         reply = ("I found it.\n\n```curio.v1\n"
@@ -936,6 +1148,35 @@ class TestAPageLinkReadsWebPage:
         assert url in asked, asked
         assert (outcome.get("status"), outcome.get("webPage")) == ("verified", True), outcome
         assert budget.used == 1, budget.used
+
+    def test_a_cards_page_checks_spend_an_allowance_of_their_own_and_no_more(self, monkeypatch):
+        """Eight Hub rows of one card link their pages, each a redirect away.
+        Each page check had a budget of its own, so the card sent 16 page
+        requests beside the run's budget, 48 with longer redirects. They
+        share one allowance of 8 calls now, beside the run's budget and never
+        from it, and a row past it keeps the verdict its metadata gave."""
+        from utk_curio.backend.app.agents.application.turns import grounding
+        from utk_curio.backend.app.agents.infrastructure import egress
+
+        metadata = json.dumps({"data": {"attributes": {"name": "Library Location", "fields": []}}}).encode()
+        asked: list[str] = []
+
+        def _request(method, url, **kw):
+            asked.append(url)
+            if "/api/v3/datasets/" in url:
+                return 200, {"Content-Type": "application/json"}, metadata, None
+            if url.endswith("/final"):
+                return 200, {"Content-Type": "text/html"}, b"<html><title>Hub</title></html>", None
+            return 302, {"Location": url + "/final"}, b"", url + "/final"
+
+        monkeypatch.setattr(egress, "_default_request", _request)
+        monkeypatch.setattr(egress, "check_url", lambda url, **kw: (True, ""))
+        rows = [{"name": f"Row {i}", "url": f"https://hub.arcgis.com/datasets/{i:032x}_0/about"} for i in range(8)]
+        grounding._verify_candidate_parts([{"type": "datasetCandidates", "lanes": {"external": rows}}], {})
+        pages = [url for url in asked if "/about" in url]
+        assert len(pages) <= 8, pages
+        assert [row["verification"]["status"] for row in rows] == ["verified"] * 8, rows
+        assert [row["verification"].get("webPage") for row in rows] == [True] * 4 + [None] * 4, rows
 
     def test_a_page_link_of_a_dataset_its_portal_does_not_have_still_answers_its_error(self):
         """A guard: the page of a made-up id may answer 200, as a Hub page
