@@ -125,7 +125,8 @@ export const AgentDetailModal: React.FC<AgentDetailModalProps> = ({ agent, onClo
   ];
 
   const rows: [string, React.ReactNode][] = [
-    ["Identifier", agent.id],
+    // Code, as the capability ids under the modes are.
+    ["Identifier", <span className={styles.identifier} data-curio-code="true">{agent.id}</span>],
     ["Version", agent.version],
     ["Category", agent.category],
     ["Publisher", agent.provenance?.publisher ?? "curio"],

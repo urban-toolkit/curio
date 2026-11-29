@@ -81,10 +81,12 @@ export function AgentCatalogBrowseCard({
         <p className={styles.cardDescription} {...(!agent.purpose ? { "aria-hidden": true } : {})}>
           {agent.purpose || " "}
         </p>
-        {/* See DataCatalogBrowseCard: aims the #333 baseline at the claim. */}
+        {/* See DataCatalogBrowseCard: aims the #333 baseline at the claim.
+            The tags are the agent's category and the kinds it attaches to,
+            as its manifest names them: code, as its id is. */}
         <div className={styles.tagRow} data-curio-tag-row="true">
           {tags.map((tag) => (
-            <span key={tag} className={styles.tag} data-curio-tag-chip="true">
+            <span key={tag} className={`${styles.tag} ${styles.codeText}`} data-curio-tag-chip="true" data-curio-code="true">
               {tag}
             </span>
           ))}
@@ -95,7 +97,7 @@ export function AgentCatalogBrowseCard({
         <span className={styles.metaLeft}>
           {agent.capabilities.length} capabilit{agent.capabilities.length === 1 ? "y" : "ies"}
         </span>
-        <span className={styles.metaRight}>{agent.id}</span>
+        <span className={`${styles.metaRight} ${styles.codeText}`} data-curio-code="true">{agent.id}</span>
       </div>
 
       <div className={styles.cardActions}>

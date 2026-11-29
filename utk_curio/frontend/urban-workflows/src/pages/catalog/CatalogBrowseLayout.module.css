@@ -628,6 +628,12 @@
   font-size: 11px;
 }
 
+/* Code a card or a drawer shows, such as an agent's id or its capability
+ * ids, marked `data-curio-code`: set in the code font, as code is. */
+.codeText {
+  font-family: var(--curio-font-mono);
+}
+
 .liveDot {
   width: 8px;
   height: 8px;

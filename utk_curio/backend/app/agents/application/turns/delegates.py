@@ -86,20 +86,26 @@ def _extract_candidates_reply(child_text: str) -> dict | None:
 #: Where :func:`_mint_candidates_from_delegate` leaves, on its loop context,
 #: why it made no card: how many rows the reply named, how many named a
 #: dataset the Data Catalog does not hold (``dropped``), how many were rated
-#: under the fit floor (``under``), and whether no row could be read
-#: (``unread``). :func:`say_no_card` says it in the Finder's chat.
+#: under the fit floor (``under``), and whether no list of candidates could
+#: be read in the reply (``unread``). A list that was read and names no row
+#: found nothing. :func:`say_no_card` says it in the Finder's chat.
 NO_CARD = "_no_card"
 
 
 def no_card_words(why: dict, label: str | None) -> str:
     """What a Dataset Finder's chat says when the runtime made no card of its
     reply (*why*, :data:`NO_CARD`), for the node named *label* when there is
-    one: what it found, and why none is offered."""
+    one: what it found, and why none is offered. A list that names nothing
+    found no usable source, as the places that wait on the Finder say
+    (``dataset_resolution.found_nothing_said``); only a reply whose list
+    Curio could not read says so."""
     named = int(why.get("named") or 0)
     dropped, under = int(why.get("dropped") or 0), int(why.get("under") or 0)
     for_node = f" for {label}" if label else ""
-    if why.get("unread") or not named:
+    if why.get("unread"):
         return f"I offered no candidates{for_node}: Curio could not read a list of candidates in my reply."
+    if not named:
+        return f"I found no usable source{for_node}."
     reasons = []
     if dropped:
         reasons.append(f"{dropped} {'is' if dropped == 1 else 'are'} not in the Data Catalog")
@@ -186,7 +192,12 @@ def _mint_candidates_from_delegate(
     }})
     named = len(catalog_raw) + len(external_raw)
     if parsed is None:
-        loop_ctx[NO_CARD] = {"named": named, "dropped": dropped, "unread": not dropped or bool(external_raw or kept)}
+        # A list read whole that names no row found nothing. Rows named that
+        # do not parse, or a lane that is no list, are a list Curio could not
+        # read.
+        lists = all(isinstance(lanes[lane], list) for lane in content._CANDIDATE_LANES if lane in lanes)
+        unread = not lists or (bool(named) and (not dropped or bool(external_raw or kept)))
+        loop_ctx[NO_CARD] = {"named": named, "dropped": dropped, "unread": unread}
         note = (" " + agent_text.message("dataset.candidates-none-usable-dropped", dropped=dropped, s=_plural_s(dropped))
                 if dropped else "")
         return None, agent_text.message("dataset.candidates-none-usable", who=who, note=note), "no-candidates"

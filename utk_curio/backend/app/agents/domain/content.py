@@ -747,6 +747,9 @@ def _parse_dataflow_plan_verbose(raw: object) -> tuple[dict | None, list[str]]:
         nodes_raw = []
     nodes: list[dict] = []
     refs: set[str] = set()
+    # Each title as it reads, by where it was first given: two nodes the plan
+    # titles alike cannot be told apart on its card or on the canvas.
+    titled: dict[str, str] = {}
     for i, node_raw in enumerate(nodes_raw):
         where = f"nodes[{i}]"
         if not isinstance(node_raw, dict):
@@ -770,6 +773,12 @@ def _parse_dataflow_plan_verbose(raw: object) -> tuple[dict | None, list[str]]:
             errors.append(agent_text.message("plan.ref-reused", where=where, ref=repr(ref)))
             continue
         refs.add(ref)
+        title = str(node_raw["title"]).strip()
+        reads = " ".join(title.split()).casefold()
+        if reads in titled:
+            errors.append(agent_text.message("plan.title-reused", where=where, title=repr(title), first=titled[reads]))
+            continue
+        titled[reads] = where
         node = {
             "ref": ref,
             # Canonicalise at the BOUNDARY (memo dev/93 D3). A node type has

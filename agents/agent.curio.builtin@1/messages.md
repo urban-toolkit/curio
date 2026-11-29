@@ -668,6 +668,10 @@ nodes has {count} entries (max {max_nodes})
 
 {where}.ref {ref} is used by an earlier node: refs must be unique
 
+## plan.title-reused
+
+{where}.title {title} reads as the title of {first}: give each node a title of its own, so the plan's card and the canvas tell them apart
+
 ## plan.node-content-not-string
 
 {where}.content must be a string
