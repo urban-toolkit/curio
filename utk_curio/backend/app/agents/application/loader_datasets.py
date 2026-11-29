@@ -31,7 +31,9 @@ writes as the owner does:
 While her review of what a loader's source waits for stands, its build asks no
 model (:func:`wait_before_the_rounds`), until the node holds a newer source of
 its own. Her Apply ends the wait (``dataset_selection.settle_source_waits``),
-and so does her own Add to project of the dataset; her Dismiss ends it saying
+and so does an add of her own of the dataset (Add to project, Add to all
+projects, her Apply of an install card: ``editor_requests.settle_listed``),
+never a build of hers; her Dismiss ends it saying
 she declined, which stands until a new pick or a changed goal
 (``dataset_resolution.declined_of``). The chat that asked for the build says
 once that Curio asked her (:func:`asked_said`).

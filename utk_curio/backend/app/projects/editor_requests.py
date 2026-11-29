@@ -34,7 +34,8 @@ says what is asked and what her Apply does (:data:`KINDS`):
 * :func:`dismiss`, the owner's alone, drops the request, and tells what
   registered for it (:func:`when_dismissed`): the agents end the wait of a
   node whose source was the item, saying she declined it.
-* :func:`settle_listed`: when her own Add to project lists an item a request
+* :func:`settle_listed`: when an add of her own (Add to project, Add to all
+  projects, her Apply of an agent's install card) lists an item a request
   asks for, the request leaves her review, and what an Apply tells is told.
 
 Each change is told to the dataflow's room (:data:`CHANGED_EVENT`), so every
@@ -391,13 +392,15 @@ def review(user, project_id: str, kind_name: str, request_id: str) -> dict[str, 
 
 
 def settle_listed(user, project_id: str, kind_name: str, item: object) -> int:
-    """Her own Add to project listed *item* in her dataflow: the request of
-    the kind *kind_name* for it asks for what the dataflow lists now, so it
-    leaves her review, settled, and what an Apply tells is told
+    """An add of her own listed *item* in her dataflow: her Add to project,
+    her Add to all projects, or her Apply of an agent's install card. The
+    request of the kind *kind_name* for it asks for what the dataflow lists
+    now, so it leaves her review, settled, and what an Apply tells is told
     (:func:`when_applied`), as her Apply of it would tell it: the wait of a
-    node whose source it is ends. Only her Apply and her own Add to project
-    settle a request: a build of hers never does. Nothing for a change that
-    is not hers. Returns how many requests were settled."""
+    node whose source it is ends. Only her Apply and those adds of hers
+    settle a request: a build of hers never does, its add of a dataset Curio
+    ships included. Nothing for a change that is not hers. Returns how many
+    requests were settled."""
     from utk_curio.backend.app.projects.repositories import NotFoundError
 
     kind = kind_of(kind_name)
