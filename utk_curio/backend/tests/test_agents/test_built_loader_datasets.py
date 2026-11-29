@@ -2050,7 +2050,8 @@ class TestHerRecordHoldsOnlyWhatHerOwnChangesNamed:
         assert _resolves(bob, h.pid, [hers, "imported.decoy"]) == {}
         listing = client.get(f"/api/datasets/catalog?dataflowId={h.pid}", headers=_auth(alice_token))
         assert listing.status_code == 200, listing.get_data(as_text=True)[:300]
-        assert {i["id"]: i for i in listing.get_json()["items"]}[hers].get("installed") is not True
+        # Her own upload no other dataflow uses leaves her store with her Remove, as on main.
+        assert ({i["id"]: i for i in listing.get_json()["items"]}.get(hers) or {}).get("installed") is not True
 
     def test_a_ref_pairing_her_folder_with_another_id_lists_nothing_of_hers(
         self, client, db, user_and_token, tmp_curio, monkeypatch
