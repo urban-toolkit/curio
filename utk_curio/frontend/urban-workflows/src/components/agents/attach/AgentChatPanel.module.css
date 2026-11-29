@@ -647,7 +647,7 @@
 }
 
 .turnTool {
-  font-family: var(--curio-font-mono, ui-monospace, monospace);
+  font-family: var(--curio-font-mono);
   font-size: 11px;
 }
 
@@ -774,7 +774,7 @@
 }
 
 .skillOptionName {
-  font-family: var(--curio-font-mono, ui-monospace, monospace);
+  font-family: var(--curio-font-mono);
   font-size: 11.5px;
   font-weight: 600;
   color: var(--curio-text-primary);

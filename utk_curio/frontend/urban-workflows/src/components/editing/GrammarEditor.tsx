@@ -15,6 +15,7 @@ import { NOTEBOOK_SPEC_EDITOR_MAX, useNotebookEditorHeight } from "./useNotebook
 import { nodeEditorLook } from "./nodeEditorLook";
 import { NODE_EDITOR_SCROLLING } from "./nodeEditorScrolling";
 import { isEmptySpecBuffer } from "../../utils/starterSpec";
+import { fontToken } from "../../styles/fontTokens";
 
 const NO_REFERENCES: ReferenceScope = { widgets: [], inputs: [] };
 const NO_INPUTS: InputScope[] = [];
@@ -260,7 +261,7 @@ export default function GrammarEditor({
                     onMount={handleEditorMount}
                     options={{
                         fontSize: 13,
-                        fontFamily: "'Source Code Pro', Consolas, 'Courier New', monospace",
+                        fontFamily: fontToken("--curio-font-mono"),
                         minimap: { enabled: false },
                         readOnly: readOnly,
                         scrollBeyondLastLine: false,

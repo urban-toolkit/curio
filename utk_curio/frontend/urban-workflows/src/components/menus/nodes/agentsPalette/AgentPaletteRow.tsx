@@ -70,7 +70,7 @@ export const AgentPaletteRow = memo(function AgentPaletteRow({
         data-tooltip-side="right"
       >
         <span className={packageStyles.packageKindRowLabel}>{agent.name}</span>
-        <span className={rowStyles.coord}>{agent.dirName}</span>
+        <span className={rowStyles.coord} data-curio-code="true">{agent.dirName}</span>
         <span className={rowStyles.pills}>
           {hooks.map((h) => {
             const chipClass = rowStyles[`chip_${agentCategoryKey(h)}` as keyof typeof rowStyles];

@@ -2,7 +2,7 @@ import { AccessLevelType } from "../constants";
 import { IInteraction, IPropagation } from "../providers/FlowProvider";
 import { PythonInterpreter } from "../PythonInterpreter";
 import { JavaScriptInterpreter } from "../JavaScriptInterpreter";
-import type { SelectionEchoOptions } from "../utils/selectionEcho";
+import type { OutputOptions } from "../providers/flow/flowTypes";
 
 /**
  * Represents the content structure of code data
@@ -86,8 +86,12 @@ export interface INodeData {
   defaultCode?: string;
   pythonInterpreter?: PythonInterpreter;
   jsInterpreter?: JavaScriptInterpreter;
-  /** `options.selectionEcho`: the output is a selection coming back, not new data (see utils/selectionEcho). */
-  outputCallback?: (nodeId: string, output: string, options?: SelectionEchoOptions) => void;
+  /**
+   * `options.selectionEcho`: the output is a selection coming back, not new
+   * data (see utils/selectionEcho); `options.endsNoRun`: it ends no run
+   * (providers/flow/flowTypes `OutputOptions`).
+   */
+  outputCallback?: (nodeId: string, output: string, options?: OutputOptions) => void;
   codeChangeCallback?: (nodeId: string, output: string) => void;
   interactionsCallback?: (interactions: any, nodeId: string) => void;
   propagationCallback?: (propagation: IPropagation) => void;

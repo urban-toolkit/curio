@@ -29,7 +29,8 @@ describe("a reply's run details line", () => {
   });
 
   it("names its tools in the code font", () => {
-    expect(declaredValue(PANEL, ".turnTool", "font-family")).toMatch(/monospace/);
+    // Curio's code token, Source Code Pro (curioTokens.css), no other stack.
+    expect(declaredValue(PANEL, ".turnTool", "font-family")).toBe("var(--curio-font-mono)");
   });
 });
 

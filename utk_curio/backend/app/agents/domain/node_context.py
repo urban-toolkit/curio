@@ -22,13 +22,18 @@ all of that since dev/67-2 (and, since dev/135, for browser-rendered kinds
 too), so every node row now carries a bounded ``runtime`` block beside the
 legacy word: what happened, what it said, what it produced, and which origin
 produced the record.
+
+Step 5.11: each record is read as the member the context is composed for
+reads it (``execution/run_text.py``): a run whose datasets they may not all
+read gives its status, origin, kind and times, no ``message``, and
+``textWithheld``, so a build knows the run printed what it may not read.
 """
 
 from __future__ import annotations
 
 from utk_curio.backend.app.agents.domain import labels
 from utk_curio.backend.app.agents.domain import map_edits
-from utk_curio.backend.app.execution import runtime_journal
+from utk_curio.backend.app.execution import run_text, runtime_journal
 from utk_curio.backend.app.agents.domain import agent_text
 
 _MAX_NEIGHBORS = 8
@@ -40,9 +45,12 @@ _MAX_DATASETS = 12
 #: and the browser cannot describe one node's failure at different sizes.
 _RUNTIME_MESSAGE_CHARS = 240
 #: The keys a node row's ``runtime`` block can carry, in its order: what one
-#: journal record says, then ``render``, the render's own block beside a run's.
-#: The Node Builder's content mode lists them from here.
-RUNTIME_BLOCK_KEYS = ("status", "message", "outputType", "origin", "kind", "ranAt", "durationMs", "render")
+#: journal record says, ``textWithheld`` when its text is not the reader's,
+#: then ``render``, the render's own block beside a run's. The Node Builder's
+#: content mode lists them from here.
+RUNTIME_BLOCK_KEYS = (
+    "status", "message", "textWithheld", "outputType", "origin", "kind", "ranAt", "durationMs", "render",
+)
 
 
 def _widget_context(node: dict) -> dict:
@@ -82,11 +90,14 @@ def _neighbors(adjacency: dict[str, list[str]], start: str) -> list[str]:
 
 
 def compose_node_context(
-    user_key: str, project_id: str, spec: dict | None, node_id: str
+    user_key: str, project_id: str, spec: dict | None, node_id: str, *, reader=None,
 ) -> dict | None:
     """The structured context for generating/modifying one node's content,
     or ``None`` when the node is not in the spec (the caller reports that
-    honestly rather than composing against a ghost)."""
+    honestly rather than composing against a ghost).
+
+    *reader* is the account the context is for: the asker a job's thread
+    names, else the request's account (``run_text.RunText``)."""
     dataflow = (spec or {}).get("dataflow") or {}
     nodes = {
         n.get("id"): n for n in dataflow.get("nodes") or [] if isinstance(n, dict)
@@ -103,6 +114,20 @@ def compose_node_context(
             forward.setdefault(source, []).append(target)
             reverse.setdefault(target, []).append(source)
     runtime = runtime_journal.status_map(user_key, project_id)
+    upstream_ids = _neighbors(reverse, node_id)
+    downstream_ids = _neighbors(forward, node_id)
+    # Each node's run and render, read once, as the reader reads them: what
+    # their datasets are looked up for all at once (``run_text``).
+    text = run_text.RunText(reader, store_key=user_key, dataflow_id=project_id)
+    read: dict[str, tuple] = {}
+    for nid in (node_id, *upstream_ids, *downstream_ids):
+        if (runtime.get(nid) or {}).get("status") and nid not in read:
+            read[nid] = (
+                runtime_journal.read_record(user_key, project_id, nid),
+                runtime_journal.read_render_record(user_key, project_id, nid),
+            )
+    text.prepare([record for pair in read.values() for record in pair])
+    read = {nid: (text.shown(ran), text.shown(render)) for nid, (ran, render) in read.items()}
 
     def _status(nid: str) -> str:
         return (runtime.get(nid) or {}).get("status") or "never-executed"
@@ -121,6 +146,7 @@ def compose_node_context(
         values = {
             "status": status or None,
             "message": message[-_RUNTIME_MESSAGE_CHARS:] or None,
+            "textWithheld": True if record.get(run_text.WITHHELD) else None,
             "outputType": str(output["dataType"])[:60] if output.get("dataType") else None,
             "origin": str(record["origin"])[:20] if record.get("origin") else None,
             # dev/136: `empty-render:<cause>` — what KIND of outcome this was.
@@ -146,8 +172,7 @@ def compose_node_context(
         status = _status(nid)
         if status == "never-executed":
             return {"status": status}
-        run = runtime_journal.read_record(user_key, project_id, nid)
-        render = runtime_journal.read_render_record(user_key, project_id, nid)
+        run, render = read.get(nid) or (None, None)
         block = _describe(run) or _describe(render) or {"status": status}
         if run and render:
             described = _describe(render)
@@ -204,8 +229,8 @@ def compose_node_context(
         # dev/135: the owner's `a29d1ad8` — a Vega node visibly red, and the
         # agent attached to it told nothing but "never-executed".
         "runtime": _runtime_block(node_id),
-        "upstream": [_row(nid) for nid in _neighbors(reverse, node_id)],
-        "downstream": [_row(nid) for nid in _neighbors(forward, node_id)],
+        "upstream": [_row(nid) for nid in upstream_ids],
+        "downstream": [_row(nid) for nid in downstream_ids],
         "graphSummary": {
             "name": dataflow.get("name"),
             "goal": dataflow.get("task"),

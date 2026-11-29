@@ -1287,7 +1287,7 @@ const buttonAcceptSuggestion: CSS.Properties = {
     cursor: "pointer",
     backgroundColor: "#1E1F23",
     color: "rgb(251, 252, 246)",
-    fontFamily: "Rubik",
+    fontFamily: "var(--curio-font-family)",
     padding: "6px 10px",
     fontWeight: "bold",
     border: "none",

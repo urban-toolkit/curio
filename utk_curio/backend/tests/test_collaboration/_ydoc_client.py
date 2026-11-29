@@ -20,6 +20,7 @@ from pycrdt import (
     create_sync_message,
     create_update_message,
     handle_sync_message,
+    merge_updates,
     read_message,
 )
 
@@ -102,6 +103,46 @@ class DocClient:
         unsent, self._unsent = self._unsent, []
         self.sent += unsent
         return [self.send(create_update_message(update)) for update in unsent]
+
+    def hold(self, change) -> bytes:
+        """Make *change* in one transaction, as :meth:`edit` does, and send
+        nothing yet: its update, which :meth:`release` sends, as a tab offline
+        holds its changes until its next sync carries them."""
+        self.pump()
+        with self.doc.transaction():
+            change(self.doc)
+        unsent, self._unsent = self._unsent, []
+        assert unsent, "the change changed nothing"
+        return unsent[0] if len(unsent) == 1 else merge_updates(*unsent)
+
+    def release(self, update: bytes) -> dict:
+        """Send *update*, a change :meth:`hold` kept back; the ack."""
+        self.sent.append(update)
+        return self.send(create_update_message(update))
+
+    def take(self, update: bytes) -> None:
+        """Apply *update* as one the server sent: no change of this tab's own,
+        so nothing it sends carries it."""
+        self._remote = True
+        try:
+            self.doc.apply_update(update)
+        finally:
+            self._remote = False
+
+    def reconnect(self, application, token: str) -> dict:
+        """Drop this tab's socket and sync again on a new one, signed in with
+        *token*, as a tab whose connection came back does: it names the doc it
+        holds, and answers the server's step 1 with what the server lacks of
+        that doc (:meth:`pump`). The new sync's ack."""
+        from ._support import connect, join
+
+        self.socket.disconnect(namespace=NAMESPACE)
+        socketio = application.extensions.get("socketio")
+        assert socketio is not None, "the app serves no Socket.IO"
+        self.socket = connect(socketio, application, token)
+        assert join(self.socket, self.project_id)["ok"] is True
+        self.socket.get_received(namespace=NAMESPACE)
+        return self.sync()
 
     def kept(self) -> list:
         """The answers to this tab's queued updates the server sent since the

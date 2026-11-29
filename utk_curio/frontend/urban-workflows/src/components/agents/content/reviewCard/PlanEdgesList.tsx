@@ -22,7 +22,7 @@ export const PlanEdgesList: React.FC<{ part: PlanDisplay }> = ({ part }) => (
           <li key={index} className={styles.planEdgeRow}>
             {/* Wraps rather than cut: two rows to different targets
                 used to read the same (#511). */}
-            <span className={styles.planEdgeNames} data-tooltip={names}>
+            <span className={styles.planEdgeNames} data-curio-code="true" data-tooltip={names}>
               {names}
             </span>
           </li>

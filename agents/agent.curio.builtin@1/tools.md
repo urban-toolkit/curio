@@ -32,7 +32,7 @@ Search the web for factual verification. Params: {"q": "<query>"}. Returns bound
 
 ## node.runtime.read
 
-Read one node's LAST execution outcome: status, error traceback tail, stdout tail, output metadata, and whether the node's content changed since that run. Params: {"nodeId": "..."} (defaults to the node this agent is attached to). A node that never ran reports status "never-executed".
+Read one node's LAST execution outcome: status, error traceback tail, stdout tail, output metadata, and whether the node's content changed since that run. Params: {"nodeId": "..."} (defaults to the node this agent is attached to). A node that never ran reports status "never-executed". A run of another member's that read a dataset the person you work for cannot read, or used that member's saved key, gives its status and times, empty tails and "textWithheld": true: never guess what it printed.
 
 ## node.read
 

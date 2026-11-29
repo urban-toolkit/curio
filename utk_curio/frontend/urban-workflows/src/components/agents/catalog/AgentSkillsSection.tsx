@@ -116,6 +116,7 @@ export const AgentSkillsSection: React.FC<AgentSkillsSectionProps> = ({ coord, a
                     <button
                       type="button"
                       className={`${styles.skillName} ${styles.skillNameButton}`}
+                      data-curio-code="true"
                       data-tooltip={row.description}
                       aria-haspopup="dialog"
                       onClick={() => void openDetails(row.name)}
@@ -179,7 +180,7 @@ export const AgentSkillsSection: React.FC<AgentSkillsSectionProps> = ({ coord, a
                     disabled={busy}
                     onClick={() => void act(() => skillsApi.addSkill(coord, skill.name))}
                   >
-                    <span className={styles.skillName}>{skill.name}</span>
+                    <span className={styles.skillName} data-curio-code="true">{skill.name}</span>
                     <span className={styles.skillPickText}>{skill.description}</span>
                   </button>
                 </li>

@@ -93,7 +93,7 @@ select:focus {
     background-color: #e8e8e8;
     padding: 2px 4px;
     border-radius: 3px;
-    font-family: 'Courier New', monospace;
+    font-family: var(--curio-font-mono);
     color: #333;
 }
 

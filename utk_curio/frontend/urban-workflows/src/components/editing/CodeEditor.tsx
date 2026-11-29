@@ -28,6 +28,7 @@ import { useProvenanceContext } from "../../providers/ProvenanceProvider";
 import { useMonacoExternalValue } from "../../hook/useMonacoExternalValue";
 import { useYMonacoBinding } from "./useYMonacoBinding";
 import { CredentialHint } from "./CredentialHint";
+import { fontToken } from "../../styles/fontTokens";
 import {
     credentialLiterals,
     findingsKey,
@@ -587,7 +588,7 @@ function CodeEditor({
                         // @ts-ignore
                         inlineSuggest: true,
                         fontSize: 13,
-                        fontFamily: "'Source Code Pro', Consolas, 'Courier New', monospace",
+                        fontFamily: fontToken("--curio-font-mono"),
                         formatOnType: true,
                         autoClosingBrackets: "always",
                         minimap: { enabled: false },
@@ -635,7 +636,7 @@ function CodeEditor({
                     // In a notebook cell the output takes its own height.
                     ...(inCell ? { flex: "none", maxHeight: `${NOTEBOOK_OUTPUT_MAX}px`, padding: "6px 8px 0" } : {}),
                     fontSize: "11px",
-                    fontFamily: "'Source Code Pro', Consolas, 'Courier New', monospace",
+                    fontFamily: "var(--curio-font-mono)",
                     whiteSpace: "pre-wrap",
                     color: output.code === "error" ? "#c0392b" : "#333",
                     userSelect: "text",

@@ -83,4 +83,20 @@ describe("fonts are self-hosted", () => {
     // Rubik; 300/400/600 are the weights the old CDN request carried.
     expect([...weights].sort()).toEqual(["300", "400", "600"]);
   });
+
+  it("declares each family at the weights the app asks for", () => {
+    const css = fs.readFileSync(FONTS_CSS, "utf8");
+    const weights = new Map<string, Set<string>>();
+    for (const [, block] of css.matchAll(/@font-face\s*\{([^}]*)\}/g)) {
+      const family = /font-family:\s*['"]?([^'";]+)/.exec(block)?.[1].trim() ?? "";
+      const weight = /font-weight:\s*(\d+)/.exec(block)?.[1] ?? "";
+      weights.set(family, new Set([...(weights.get(family) ?? []), weight]));
+    }
+    // Rubik's three, and code's regular and the semibold its bold text takes
+    // (no code is set in italics).
+    expect(Object.fromEntries([...weights].map(([family, set]) => [family, [...set].sort()]))).toEqual({
+      Rubik: ["300", "400", "600"],
+      "Source Code Pro": ["400", "600"],
+    });
+  });
 });

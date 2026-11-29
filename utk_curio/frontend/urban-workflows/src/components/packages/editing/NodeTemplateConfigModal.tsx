@@ -113,6 +113,7 @@ export function NodeTemplateConfigModal({
           <textarea
             id="kind-config-description"
             className={styles.textarea}
+            data-curio-code="true"
             style={{ minHeight: 72 }}
             value={config.description}
             onChange={(e) => patch({ description: e.target.value })}

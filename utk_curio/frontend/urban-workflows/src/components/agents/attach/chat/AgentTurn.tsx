@@ -102,8 +102,12 @@ export interface AgentTurnActions {
   /** dev/84: a package.install proposal applies THROUGH the install review dialog. */
   beginPackageReview: (proposalId: string, dirName: string) => Promise<unknown>;
   onDismissProposal?: (proposalId: string) => Promise<void>;
-  /** Undo a change this attachment's agent made. */
-  onUndoChange?: (changeId: string) => Promise<unknown>;
+  /** Undo a change this attachment's agent made; with *anyway*, a plan
+   * people typed into is undone all the same. */
+  onUndoChange?: (changeId: string, anyway?: boolean) => Promise<unknown>;
+  /** The viewer's account: a plan's card names the viewer "you" among who
+   * typed into its nodes. */
+  viewerAccount?: string | null;
   /** Why the server refused the last Undo, Apply or Dismiss of the card of
    * a change or a proposal, by its id, as the chat keeps it. */
   refusalOf?: (cardId: string) => string | null;
@@ -326,6 +330,7 @@ export const AgentTurn: React.FC<{
                 part={part}
                 tintClassName={tint}
                 onUndo={actions.onUndoChange}
+                viewerAccount={actions.viewerAccount ?? null}
                 refusal={actions.refusalOf?.(part.changeId) ?? null}
                 planNodeState={planNodeStateFor(attachment, part, Boolean(actions.buildRunning), actions.planLive)}
                 onSolvePlanNode={actions.onSolvePlanNode}
@@ -407,7 +412,7 @@ export const AgentTurn: React.FC<{
                   {toolsCalled.map((tool, j) => (
                     <React.Fragment key={tool}>
                       {j > 0 ? ", " : null}
-                      <span className={styles.turnTool}>{tool}</span>
+                      <span className={styles.turnTool} data-curio-code="true">{tool}</span>
                     </React.Fragment>
                   ))}
                 </span>

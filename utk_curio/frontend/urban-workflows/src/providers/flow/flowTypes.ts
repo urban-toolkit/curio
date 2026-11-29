@@ -2,9 +2,23 @@
 // an interaction, a propagation between pools, and how a node's run ended.
 import type { SelectionEchoOptions } from "../../utils/selectionEcho";
 
-/** `selectionEcho`: a selection coming back through a Data Pool, not new data,
- * and `selectionSource` whose it is (utils/selectionEcho). */
-export interface IOutput extends SelectionEchoOptions {
+/**
+ * How a node hands an output on (its `outputCallback`): `selectionEcho`, a
+ * selection coming back through a Data Pool, not new data, and
+ * `selectionSource` whose it is (utils/selectionEcho).
+ */
+export interface OutputOptions extends SelectionEchoOptions {
+    /**
+     * The output ends no run: it goes on to the nodes this one feeds, as any
+     * output does, but a run that waits for the node does not count it as the
+     * node's part ending (`signalNodeExecDone`). An Autark node's drawing that
+     * a run reached the node during hands on what it drew so: the run waits
+     * for the drawing it asked for (autkGrammarBehavior).
+     */
+    endsNoRun?: boolean;
+}
+
+export interface IOutput extends OutputOptions {
     nodeId: string;
     output: unknown;
 }

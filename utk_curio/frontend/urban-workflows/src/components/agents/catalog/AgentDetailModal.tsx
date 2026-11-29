@@ -227,7 +227,7 @@ export const AgentDetailModal: React.FC<AgentDetailModalProps> = ({ agent, onClo
                     }`}
                   </span>
                   {/* The capability ids a mode covers, for developers. */}
-                  <div className={styles.modeIds}>{mode.capabilities.join(", ")}</div>
+                  <div className={styles.modeIds} data-curio-code="true">{mode.capabilities.join(", ")}</div>
                 </li>
               ))}
             </ul>
@@ -279,7 +279,7 @@ export const AgentDetailModal: React.FC<AgentDetailModalProps> = ({ agent, onClo
                         {" · "}
                       </>
                     ) : null}
-                    {name}
+                    <span className={styles.promptFile} data-curio-code="true">{name}</span>
                   </summary>
                   <pre className={styles.promptText}>{bundle.prompts[name]}</pre>
                 </details>

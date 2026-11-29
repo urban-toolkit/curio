@@ -417,6 +417,8 @@ registerBehavior('data-export', useDataExportBehavior);
 
 Both land in one global registry; packages reference behavior keys by name, not by import.
 
+A node's UI draws in Curio's two fonts: Rubik for words, the page's own font, which text inherits, and Source Code Pro for code. A style names a font only through their tokens, `var(--curio-font-family)` and `var(--curio-font-mono)` ([`styles/curioTokens.css`](../utk_curio/frontend/urban-workflows/src/styles/curioTokens.css)), or `inherit`; Curio's own code is held to that by [`oneFont.test.ts`](../utk_curio/frontend/urban-workflows/src/tests/styles/oneFont.test.ts). Something that cannot read a CSS variable, such as a chart drawn on a canvas, reads a token with `fontToken` ([`styles/fontTokens.ts`](../utk_curio/frontend/urban-workflows/src/styles/fontTokens.ts)). Text in the code font sits in a `code` or `pre` element, or in one marked `data-curio-code`. A user's chart keeps the fonts it draws in, not Curio's: the text of an Autark plot and the inputs a Vega-Lite chart binds stay in the system font (`system-ui, sans-serif`, in [`components/Node.css`](../utk_curio/frontend/urban-workflows/src/components/Node.css)).
+
 ### 4.5 The backend route
 
 My Node's route is a single handler in [`api/routes.py`](../utk_curio/backend/app/api/routes.py) (`POST /storeOutput`), which hands the rows the node made in the browser to the sandbox (`/artifacts/store`), and answers the output reference the node hands on: a Python or JavaScript node reads only a stored output. Reusable utilities a route calls belong under `common/`, not in any specific blueprint. Accumulated Shadow and Spatial Join have no route of their own: their work runs in the sandbox, in their packages' functions.

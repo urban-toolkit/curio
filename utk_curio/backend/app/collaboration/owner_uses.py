@@ -26,6 +26,12 @@ which tells each change to :func:`noted` with the transaction that made it).
   stays out of it, so an editor's run reads it from the editor's own store or
   the shared catalog, as any item the owner's store does not hold, until the
   owner names it herself.
+* A transaction that took in more than its own input carried, what another
+  input left waiting for it, is no one's, whatever its origin: an editor's
+  tab can make a change wait for the owner's next one and land in its
+  transaction (``dataflow_docs._its_own``). It names nothing anew on the
+  record, and with the owner's origin what it takes out leaves the record
+  (:func:`noted_taking_out`).
 
 The record is ``owner-uses.json`` beside the spec, which the doc does not
 carry and no tab receives. A dataflow without one, made before the record was
@@ -350,6 +356,26 @@ def packages_put_in(user_key: str, project_id: str, packages: Iterable[str]) -> 
         record = Record(held.items | {(PACKAGES, package) for package in packages})
         if record != held:
             _write(path, record)
+
+
+def noted_taking_out(entry) -> None:
+    """After a transaction on the open doc *entry*, under its lock, whose
+    origin is the owner's but that is no one's own: it took in what another
+    input left waiting for it (``dataflow_docs._its_own``). What it names
+    anew stays off the record, and each item the dataflow names nowhere
+    after it leaves the record, as her own change takes it off: in doubt, an
+    item leaves her editors' reach, and never comes into it. Never raises:
+    the doc's change stands."""
+    if not entry.uses_touched:
+        return
+    entry.uses_touched = False
+    before, entry.uses = entry.uses, _named_in(entry)
+    if before is None or entry.uses is None or before == entry.uses:
+        return
+    named = _items(entry.uses)
+    # The entries it found whose items the dataflow names still: nothing anew.
+    left = Counter({held: count for held, count in before.items() if (held[0], held[1]) in named})
+    changed(entry.user_key, entry.project_id, before, left, by_owner=True)
 
 
 # ---------------------------------------------------------------------------

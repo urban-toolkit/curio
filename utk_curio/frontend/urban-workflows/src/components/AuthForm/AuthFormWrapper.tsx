@@ -76,8 +76,7 @@ export const AuthFormWrapper: React.FC<Props> = ({ children }) => {
 const outerStyle: CSS.Properties = {
   display: "flex",
   minHeight: "100vh",
-  fontFamily:
-    "Rubik, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, Arial, sans-serif",
+  fontFamily: "var(--curio-font-family)",
 };
 
 const leftPanelStyle: CSS.Properties = {

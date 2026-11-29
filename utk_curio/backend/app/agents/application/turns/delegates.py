@@ -1586,7 +1586,9 @@ def _enriched_delegate_inputs(
     node_type = _new_node_type(inputs)
     if node_id:
         spec = projects_storage.read_spec(user_key, project_id)
-        composed = node_context.compose_node_context(user_key, project_id, spec, node_id)
+        composed = node_context.compose_node_context(
+            user_key, project_id, spec, node_id, reader=loop_ctx.get("asker"),
+        )
         if composed is None:
             return inputs
         enriched = {**inputs, "nodeContext": composed}

@@ -178,7 +178,7 @@ export const SkillDetailModal: React.FC<SkillDetailModalProps> = ({ skill, onClo
               <summary className={styles.promptName}>
                 <span className={styles.promptRuns}>What an agent reads</span>
                 {" · "}
-                SKILL.md
+                <span className={styles.promptFile} data-curio-code="true">SKILL.md</span>
               </summary>
               <pre className={styles.promptText}>{text.text}</pre>
             </details>
