@@ -367,14 +367,17 @@ def ask(user, project_id: str, kind_name: str, item: object, *, node_id: object 
     return {"requested": True, "request": _shown(request)}
 
 
-def pending(user, project_id: str, kind_name: str, *, everyone: bool = False) -> list[dict[str, Any]]:
+def pending(user, project_id: str, kind_name: str, *, everyone: bool = False,
+            standing: bool = False) -> list[dict[str, Any]]:
     """The requests of the kind *kind_name* the owner has not reviewed, oldest
     first: all of them for the owner, and for an editor every one but what a
     build of hers asked her for (``herBuild``), which names a dataset of her
     own store by its title, unless he asked for it too (``askers``). Every
     editor's tab reads an editor's request, whose node then waits.
     *everyone*, for the server's own reads of what waits (whether a node's
-    source waits for her review), lists them all for an editor too."""
+    source waits for her review), lists them all for an editor too; with
+    *standing*, only those that stand (:func:`_still_editing`): a request her
+    Apply refuses, its asker gone, holds no build."""
     kind = kind_of(kind_name)
     flow = Dataflow(user, project_id, kind.ITEMS)
     with _lock(flow.project_id):
@@ -382,6 +385,8 @@ def pending(user, project_id: str, kind_name: str, *, everyone: bool = False) ->
     shown = [r for r in requests if r.get("status") == "pending" and _kind_name(r) == kind_name]
     if not (flow.owner or everyone):
         shown = [r for r in shown if not r.get("herBuild") or str(user.id) in (r.get("askers") or [])]
+    if standing:
+        shown = [r for r in shown if _still_editing(flow, r)]
     return [_shown(r) for r in shown]
 
 

@@ -65,10 +65,11 @@ ASKS_FOR_THE_OWNERS_OWN = True
 def _own_folders(user_key: str, dataset_id: str) -> tuple[list[Any], bool]:
     """The rows of the dataset index of the store *user_key* that hold
     *dataset_id*: its folder, or for a layer group each layer's; and whether
-    one of them is a collection."""
+    one of them is a collection. Read from the store's manifests when the
+    index does not read (``index.rows_or_manifests``)."""
     from utk_curio.backend.app.datasets.repositories import index as index_repo
 
-    rows = list(index_repo.safe_sync_rows_by_dir(user_key).values())
+    rows = list((index_repo.rows_or_manifests(user_key) or {}).values())
     if is_layer_group_id(dataset_id):
         held = [row for row in rows if row.group_id == dataset_id]
     else:

@@ -67,6 +67,9 @@ this node's and a plan's Solve's (``rounds._verified_content_rounds``'
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
+import functools
 import logging
 
 from utk_curio.backend.app.agents.application import askers as agents_askers
@@ -161,22 +164,68 @@ def _layers_read(user_key: str, group_id: str, listed: set[str], *, store_key: s
     is *store_key*, each of hers the dataflow lists (*listed*) and each of
     his own, never a layer of hers it does not list, which would tell him
     the group has more; and for both, each the shared catalog *shared*
-    holds."""
+    holds. None when a store's datasets do not read: the group is then
+    neither listed nor Curio's."""
     layers = _layers_of(user_key, group_id)
-    if store_key is not None and store_key != user_key:
-        layers = (layers & listed) | _layers_of(store_key, group_id)
-    return layers | set(shared[1].get(group_id) or ())
+    if layers is not None and store_key is not None and store_key != user_key:
+        his = _layers_of(store_key, group_id)
+        layers = None if his is None else (layers & listed) | his
+    return None if layers is None else layers | set(shared[1].get(group_id) or ())
 
 
-def _layers_of(store_key: str, group_id: str) -> set[str]:
+def _layers_of(store_key: str, group_id: str) -> set[str] | None:
     """The ids of the layers of the group *group_id* the store *store_key*
-    holds, by its dataset index."""
+    holds (:func:`_store_datasets`); None when its datasets do not read."""
+    held = _store_datasets(store_key)
+    return None if held is None else {dataset_id for dataset_id, group in held if group == group_id}
+
+
+#: The store reads of the check running on this thread, by store key, so a
+#: check reads each store's index once (:func:`_one_read_per_store`).
+_STORE_READS: contextvars.ContextVar[dict | None] = contextvars.ContextVar("loader_datasets_store_reads",
+                                                                          default=None)
+
+
+@contextlib.contextmanager
+def _one_read_per_store():
+    """Within it, each store's datasets are read once (:func:`_store_datasets`)."""
+    token = _STORE_READS.set({}) if _STORE_READS.get() is None else None
+    try:
+        yield
+    finally:
+        if token is not None:
+            _STORE_READS.reset(token)
+
+
+def _reads_each_store_once(check):
+    """*check*, a check of a build or a write, reading each store once."""
+
+    @functools.wraps(check)
+    def once(*args, **kwargs):
+        with _one_read_per_store():
+            return check(*args, **kwargs)
+
+    return once
+
+
+def _store_datasets(store_key: str) -> list[tuple[str, str | None]] | None:
+    """The ``(id, layer group)`` of each dataset the store *store_key* holds:
+    by its index, else by its manifests on disk when the index does not read
+    (``index.rows_or_manifests``), since the index's safe read answers an
+    empty store on any failure; None when neither reads, so every check
+    treats the store's every dataset and layer as hers. A copy of a dataset
+    Curio ships, which the index leaves out, is none."""
     from utk_curio.backend.app.datasets.repositories import index as index_repo
 
-    return {
-        str(row.dataset_id) for row in index_repo.safe_sync_rows_by_dir(store_key).values()
-        if row.group_id == group_id and row.dataset_id
-    }
+    reads = _STORE_READS.get()
+    if reads is not None and store_key in reads:
+        return reads[store_key]
+    rows = index_repo.rows_or_manifests(store_key)
+    held = None if rows is None else [(str(row.dataset_id), row.group_id or None) for row in rows.values()
+                                      if row.dataset_id]
+    if reads is not None:
+        reads[store_key] = held
+    return held
 
 
 def _shipped(user_key: str, ids, *, listed: set[str], shared: tuple, store_key: str | None = None) -> list[str]:
@@ -219,23 +268,29 @@ def _adds_of(shipped: list[str], *, listed: set[str], shared: tuple) -> list[str
     return adds
 
 
-def _held_ids(store_key: str) -> set[str]:
-    """The ids of the datasets the store *store_key* holds, by its index: a
-    copy of a dataset Curio ships, which the index leaves out, is none."""
-    from utk_curio.backend.app.datasets.repositories import index as index_repo
+class _Everything:
+    """What a store holds when its datasets do not read: every id, so none
+    counts as Curio's."""
 
-    return {str(row.dataset_id) for row in index_repo.safe_sync_rows_by_dir(store_key).values() if row.dataset_id}
+    def __contains__(self, _item) -> bool:
+        return True
+
+
+def _held_ids(store_key: str):
+    """The ids of the datasets the store *store_key* holds
+    (:func:`_store_datasets`): a copy of a dataset Curio ships is none, and
+    every id is one when its datasets do not read."""
+    held = _store_datasets(store_key)
+    return _Everything() if held is None else {dataset_id for dataset_id, _group in held}
 
 
 def _in_store(store_key: str, ids) -> list[str]:
     """Those of *ids* the store *store_key* holds, by their ids or their
-    layer group's."""
-    from utk_curio.backend.app.datasets.repositories import index as index_repo
-
-    held: set[str] = set()
-    for row in index_repo.safe_sync_rows_by_dir(store_key).values():
-        held.update(str(each) for each in (row.dataset_id, row.group_id) if each)
-    return [dataset_id for dataset_id in ids if dataset_id in held]
+    layer group's (:func:`_store_datasets`); none when its datasets do not
+    read, so nothing of it is asked for and the run is not run."""
+    held = _store_datasets(store_key) or []
+    named = {each for dataset_id, group in held for each in (dataset_id, group) if each}
+    return [dataset_id for dataset_id in ids if dataset_id in named]
 
 
 def _store_of(asker) -> str | None:
@@ -415,6 +470,7 @@ def _waits_for_her(loop, rows: list[dict], owner: str, *, asker, parent_coord: s
 # ── a build's rounds ─────────────────────────────────────────────────────────
 
 
+@_reads_each_store_once
 def wait_before_the_rounds(loop, *, asker, parent_coord: str) -> dict | None:
     """Before the rounds of the node of *loop* (``VerifiedRounds``), any
     asker's: the outcome the loop answers when nothing changed since the
@@ -449,10 +505,11 @@ def wait_before_the_rounds(loop, *, asker, parent_coord: str) -> dict | None:
             "wait": agents_dataset_resolution.WAITS_FOR_INSTALL,
         }
         return loop._awaiting_source(state, rounds=0, after=None, stopped_by=None)
-    # A Finder attached after her ask, as a later build's search attaches one,
-    # holds no wait: the request still holds it while the code reads its dataset.
-    reading = set(reads(node, str(node.get("content") or ""))) if finder else None
-    named = _asked_for(asker, loop.project_id, loop.node_id, reading=reading)
+    # A request holds the node while its dataset is what the node's code reads,
+    # when it reads any (a Finder attached after her ask, as a later build's
+    # search attaches one, holds no wait), and while its run may not read it.
+    reading = set(reads(node, str(node.get("content") or "")))
+    named = _asked_for(asker, loop, reading=reading if (finder or reading) else None)
     named = named or _asked_upstream(loop, spec, asker)
     if named:
         # An editor's drawer does not list what her own build asked for.
@@ -488,6 +545,7 @@ def _asked_upstream(loop, spec: dict | None, asker) -> list[dict]:
             and read[str(request["datasetId"])] & set(request.get("nodeIds") or [])]
 
 
+@_reads_each_store_once
 def before_the_run(loop, *, asker, parent_coord: str) -> dict | None:
     """Just before the sandbox runs a round of the node of *loop*, any
     build's, while the dataflow has editors: everything the run executes may
@@ -593,6 +651,7 @@ def _not_run(loop, ids: list[str]) -> dict:
     }
 
 
+@_reads_each_store_once
 def join_after_the_rounds(loop, outcome: dict, *, asker, parent_coord: str) -> dict:
     """After the rounds of the loader of *loop*: *outcome*, the loop's, once
     each dataset the code a round generated and that passed its check reads,
@@ -646,27 +705,37 @@ def _her_review_waits(asker, project_id: str, record: dict | None) -> bool:
 
 
 def _requested(asker, project_id: str) -> list[dict]:
-    """The dataflow's requests for datasets the owner has not reviewed,
-    whoever asked; none for a dataflow with no row, such as a hosted guest's
-    own copy, which no editor shares."""
+    """The dataflow's requests for datasets the owner has not reviewed that
+    stand, whoever asked: a request her Apply refuses, its asker gone, holds
+    no build (``editor_requests.pending``'s *standing*). None for a dataflow
+    with no row, such as a hosted guest's own copy, which no editor shares."""
     from utk_curio.backend.app.projects.repositories import NotFoundError
 
     try:
-        return projects_editor_requests.pending(asker, project_id, _DATASETS, everyone=True)
+        return projects_editor_requests.pending(asker, project_id, _DATASETS, everyone=True, standing=True)
     except (projects_editor_requests.RequestError, NotFoundError):
         return []
 
 
-def _asked_for(asker, project_id: str, node_id: str, *, reading: set[str] | None = None) -> list[dict]:
-    """The pick rows of the datasets a request that names the node *node_id*
-    asks the owner for, which no Dataset Finder of the node holds the wait
-    of, and with *reading*, only those of them its code reads now: each named
-    as its request names it to every editor, by its title, or by its id alone
-    for what her build asked for (``herBuild``), as the build that asked
-    named it."""
-    return [_request_row(request) for request in _requested(asker, project_id)
-            if node_id in (request.get("nodeIds") or [])
-            and (reading is None or str(request.get("datasetId") or "") in reading)]
+def _asked_for(asker, loop, *, reading: set[str] | None = None) -> list[dict]:
+    """The pick rows of the datasets a request that stands names the node of
+    *loop* for, which no Dataset Finder of the node holds the wait of: with
+    *reading*, only those of them its code reads now, and only those its run
+    may still not read (:func:`_outside_the_allowlist`), as a dataset the
+    dataflow came to list by a change that settled no request. Each is named
+    as its request names it to every editor, by its title, or by its id
+    alone for what her build asked for (``herBuild``), as the build that
+    asked named it."""
+    requests = [request for request in _requested(asker, loop.project_id)
+                if loop.node_id in (request.get("nodeIds") or [])
+                and (reading is None or str(request.get("datasetId") or "") in reading)]
+    if not requests:
+        return []
+    store_key = _store_of(asker) if owner_reviewing(loop.project_id, asker) is not None else None
+    outside = set(_outside_the_allowlist(loop.user_key, loop.project_id,
+                                         sorted({str(request.get("datasetId") or "") for request in requests}),
+                                         store_key=store_key))
+    return [_request_row(request) for request in requests if str(request.get("datasetId") or "") in outside]
 
 
 def _request_row(request: dict) -> dict:
@@ -765,6 +834,7 @@ def _node_in(spec: dict | None, node_id: object) -> dict | None:
 # ── a chat's write ───────────────────────────────────────────────────────────
 
 
+@_reads_each_store_once
 def before_a_write(user_key: str, project_id: str, loop_ctx: dict, node: dict, code: str, *,
                    created: bool = False) -> tuple[str, str, None] | None:
     """Before a chat's write of *code* into the loader *node* (*created*: a
@@ -794,6 +864,7 @@ def before_a_write(user_key: str, project_id: str, loop_ctx: dict, node: dict, c
     return "proposed", agent_text.message("mint.loader-write-waits-for-the-owner", datasets=names, owner=owner), None
 
 
+@_reads_each_store_once
 def after_a_write(user_key: str, project_id: str, loop_ctx: dict, node: dict, code: str) -> None:
     """After the owner's chat wrote *code* into the loader *node*, or created
     one of a loader's template, and the write landed: each dataset Curio

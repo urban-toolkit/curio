@@ -70,6 +70,14 @@ _FIELDS = frozenset({
 _METADATA = next(name for name, place in _LAYOUT["node"].items() if place == doc_mapping.METADATA)
 _TYPE = _LAYOUT["node"]["type"]
 _NODE_KEYS = frozenset({_TYPE, _METADATA})
+#: The keys of a node's map no change of which changes what the node names:
+#: the layout's own but its type and its metadata (its code, place, size,
+#: title, goal, ports, pin and widgets, which a drag, typing and a widget's
+#: value write). Any other key, its type or its metadata's bound models, or a
+#: key the layout does not give a node, which the doc reads over the node's
+#: fields (``doc_mapping._node_out``: an "id" key is read as the node's id),
+#: is noted.
+_UNNAMING_NODE_KEYS = doc_mapping.NODE_DOC_KEYS - _NODE_KEYS
 #: The setting of a node's ``metadata`` that binds models to it.
 _MODEL_REFS = "modelRefs"
 #: The entry, in :func:`entries`, of each package a lockfile names.
@@ -377,8 +385,8 @@ def watch(entry) -> None:
                 path = list(event.path)
                 keys = set(getattr(event, "keys", None) or {})
                 if (not path
-                        or (len(path) == 1 and keys & _NODE_KEYS)
-                        or (len(path) > 1 and path[1] == _TYPE)
+                        or (len(path) == 1 and keys - _UNNAMING_NODE_KEYS)
+                        or (len(path) > 1 and path[1] not in _UNNAMING_NODE_KEYS and path[1] != _METADATA)
                         or (len(path) == 2 and path[1] == _METADATA and _MODEL_REFS in keys)
                         or (len(path) > 2 and path[1] == _METADATA and path[2] == _MODEL_REFS)):
                     entry.uses_touched = True
