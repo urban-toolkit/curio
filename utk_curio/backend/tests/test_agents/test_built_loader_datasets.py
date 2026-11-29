@@ -133,6 +133,36 @@ def _unlisted_said(dataset_id: str) -> str:
     return f"its run reads {dataset_id}, which this dataflow does not list"
 
 
+def _a_layer_group(user, group: str, title: str = "Transit", layers=("stops", "routes")) -> list[str]:
+    """A layer group *group* of *user*'s Data Catalog, a layer of it for each
+    of *layers*, as a file of several layers imports: the ids of its layers."""
+    from utk_curio.backend.app.datasets.install.installer import install_imported_file
+    from utk_curio.backend.app.projects.services import _user_dir_key
+
+    return [
+        install_imported_file(_user_dir_key(user), f"name,count\n{name},1\n".encode(), f"{name}.csv", "csv",
+                              title=f"{title} ({name})", group_id=group, layer_name=name).manifest.id
+        for name in layers
+    ]
+
+
+def _his_remove(client, h, dataset_id: str):
+    """Bob's Remove from project of *dataset_id*, in the Data Catalog's drawer."""
+    return client.delete(f"/api/dataflows/{h.pid}/datasets/{dataset_id}", headers=_auth(BOB_TOKEN))
+
+
+def _his_add_to_project(client, h, dataset_id: str):
+    """Bob's Add to project of *dataset_id*, which asks her for it."""
+    return client.post(f"/api/dataflows/{h.pid}/datasets/requests", json={"datasetId": dataset_id, "add": True},
+                       headers=_auth(BOB_TOKEN))
+
+
+def _builder_calls(h, node_id: str) -> int:
+    """How often the builder of the node *node_id* was asked for its code."""
+    return sum(1 for frame in h.model_calls if "[delegated task" in str(frame)
+               and "discoveryReplyContract" not in str(frame) and f'"nodeId": "{node_id}"' in str(frame))
+
+
 def _solve_this_node_on(h, node_id: str) -> dict:
     """Solve this node on the node *node_id*, from the chat of its own Node
     Builder, to its end: its done payload."""
@@ -928,14 +958,18 @@ class TestHerRecordEndsASearchAndFeedsTheBuilder:
 # ── No editor's build looks into her store ───────────────────────────────────
 
 
-def _his_build_on(client, alice, alice_token, bob, monkeypatch, *, goal: str, dataset_id: str, task: str | None = None):
+def _his_build_on(client, alice, alice_token, bob, monkeypatch, *, goal: str, dataset_id: str, task: str | None = None,
+                  subject: str = "", offers: bool = False):
     """Bob's Build & validate of a fresh dataflow of Alice's, which he edits,
     whose loader's goal is *goal* and whose Node Builder writes code reading
     *dataset_id*: what it leaves for him to see and what it cost, with
-    *dataset_id* written ``<id>``."""
+    *dataset_id* written ``<id>``, the words *subject* of his goal
+    ``<subject>``, and the dataflow's own ids by their roles. Its Dataset
+    Finder finds nothing, or, with *offers*, offers *dataset_id* on its card."""
     from utk_curio.backend.app.projects import access
 
-    h = _Harness(client, alice, alice_token, monkeypatch, discover_replies=[NOTHING_FOUND],
+    finder = _catalog_candidates((dataset_id, "A dataset", 90)) if offers else NOTHING_FOUND
+    h = _Harness(client, alice, alice_token, monkeypatch, discover_replies=[finder],
                  dl_replies=[_reads(dataset_id)])
     access.add_editor(alice, h.pid, "bob")
     _bob_changes(h, bob, h.load, goal=goal)
@@ -944,17 +978,26 @@ def _his_build_on(client, alice, alice_token, bob, monkeypatch, *, goal: str, da
     h.token = BOB_TOKEN
     done = h.simulate("auto")[-1][1]
     record = dr.source_record(h.spec(), h.load) or {}
+    chats = [card for card in (h.att, h.node_builder_attachment_id(), h.finder_attachment_id()) if card]
+    roles = {h.pid: "<dataflow>", **{card: f"<chat {at}>" for at, card in enumerate(chats)},
+             **{str(node.get("id")): f"<node {at}>" for at, node in enumerate(h.spec()["dataflow"]["nodes"])}}
 
     def unnamed(text) -> str:
-        return str(text or "").replace(dataset_id, "<id>")
+        text = str(text or "").replace(dataset_id, "<id>")
+        for value, role in roles.items():
+            text = text.replace(value, role)
+        return text.replace(subject, "<subject>") if subject else text
 
+    turns = [turn for card in chats for turn in h.session_turns(card)]
     return {
         "build": (done.get("status"), _paused_on(done), unnamed((done.get("reason") or {}).get("message"))),
         "record": (record.get("status"), len(record.get("picks") or []), unnamed(record.get("next"))),
         "calls": (len(h.model_calls), len(h.discover_calls), len(h.dl_calls)),
         "requests": (_requests_of(client, h, alice_token), _requests_of(client, h, BOB_TOKEN)),
-        "said": [unnamed(turn.get("text")) for card in (h.att, h.node_builder_attachment_id(), h.finder_attachment_id())
-                 if card for turn in h.session_turns(card)],
+        "said": [unnamed(turn.get("text")) for turn in turns],
+        "cards": [(part.get("type"), unnamed(json.dumps(part.get("lanes"), sort_keys=True)))
+                  for turn in turns for part in turn.get("content") or []
+                  if isinstance(part, dict) and part.get("type") in ("datasetCandidates", "sourcePick")],
         "ledger": _plan_session(h).get("nodeStates"),
     }
 
@@ -967,10 +1010,15 @@ class TestHisBuildSeesNothingOfHers:
     what he can name. Now his build reads only his own listing: an id or a
     title of hers he names is one that exists nowhere."""
 
-    @pytest.mark.parametrize("named", ["id", "computed", "title"])
+    @pytest.mark.parametrize("finder", ["finds nothing", "offers it"])
+    @pytest.mark.parametrize("named", ["id", "computed", "title", "group"])
     def test_an_id_or_title_of_hers_he_names_is_one_that_exists_nowhere(
-        self, client, db, user_and_token, tmp_curio, monkeypatch, named
+        self, client, db, user_and_token, tmp_curio, monkeypatch, named, finder
     ):
+        """The final review's finding 6 widened it: the chats' words and the
+        candidates cards of both builds are the same too, whether his Dataset
+        Finder finds nothing or offers the id on its card, and a layer group
+        of hers is one that exists nowhere."""
         from utk_curio.backend.app.datasets.install.installer import install_computed_file_for_node
         from utk_curio.backend.app.projects.services import _user_dir_key
 
@@ -982,20 +1030,26 @@ class TestHisBuildSeesNothingOfHers:
                 dataflow_id="her-other-dataflow", title="Employee salaries",
             ).manifest.id
             nowhere = "computed.not-a-dataflow.n9"
+        elif named == "group":
+            _a_layer_group(alice, "gpkg.employeesalaries", title="Employee salaries")
+            hers, nowhere = "gpkg.employeesalaries", "gpkg.fruitprices"
         else:
             hers = _a_dataset(alice, "Employee salaries")
             nowhere = "imported.x000000000000"
         words = "load the employee salaries" if named == "title" else "load the employee salaries from {id}"
-        hers_seen = _his_build_on(client, alice, alice_token, bob, monkeypatch,
-                                  goal=words.format(id=hers), dataset_id=hers)
+        offers = finder == "offers it"
+        hers_seen = _his_build_on(client, alice, alice_token, bob, monkeypatch, goal=words.format(id=hers),
+                                  dataset_id=hers, subject="employee salaries", offers=offers)
         nowhere_seen = _his_build_on(client, alice, alice_token, bob, monkeypatch,
                                      goal=words.format(id=nowhere).replace("employee salaries", "fruit prices"),
-                                     dataset_id=nowhere)
+                                     dataset_id=nowhere, subject="fruit prices", offers=offers)
         assert hers_seen["requests"] == ([], []), hers_seen["requests"]
         assert hers_seen["calls"] == nowhere_seen["calls"], (hers_seen["calls"], nowhere_seen["calls"])
         assert hers_seen["record"] == nowhere_seen["record"], (hers_seen["record"], nowhere_seen["record"])
         assert hers_seen["build"] == nowhere_seen["build"], (hers_seen["build"], nowhere_seen["build"])
         assert hers_seen["ledger"] == nowhere_seen["ledger"]
+        assert hers_seen["said"] == nowhere_seen["said"], (hers_seen["said"], nowhere_seen["said"])
+        assert hers_seen["cards"] == nowhere_seen["cards"], (hers_seen["cards"], nowhere_seen["cards"])
         assert not any("Employee salaries" in said for said in hers_seen["said"]), hers_seen["said"]
 
     def test_his_build_asks_only_for_what_each_loaders_code_reads(
@@ -1518,3 +1572,245 @@ class TestAnEditorsRunReadsNoUnlistedDatasetOfHers:
         h.simulate("auto")
         assert _resolves(bob, h.pid, [dataset_id]) == {}
         assert dataset_id not in _held_by_the_dataflow(h)
+
+
+# ── The final boundary review: what her record lists ─────────────────────────
+
+
+class TestHerRecordListsOnlyWhatHerDataflowStillHolds:
+    """The final review's finding 1: her record outlived an editor's Remove
+    from project. His Remove writes as him, which leaves her record as it
+    was, so every reader of it still listed the dataset: his pick of it on
+    her card was marked added with no request, his loader was built on it
+    and his runs failed, and his Add to project answered that the dataflow
+    lists it, where main answered not found. What her record lists counts
+    only while the dataflow's refs still name its folder."""
+
+    def _his_remove_of_hers(self, client, db, user_and_token, monkeypatch):
+        """Her build's card offers her dataset, she adds it to the dataflow,
+        invites Bob, and Bob removes it from the dataflow. Returns the
+        harness, acting as Bob, her token, bob and her dataset."""
+        from utk_curio.backend.app.projects import access
+
+        alice, alice_token = user_and_token
+        bob = _account(db, "bob", "Bob", BOB_TOKEN)
+        hers = _a_dataset(alice, "Library branches")
+        h = _Harness(client, alice, alice_token, monkeypatch,
+                     discover_replies=[_catalog_candidates((hers, "Library branches", 90))], dl_replies=[_reads(hers)])
+        h.simulate("auto")
+        _her_add_to_project(client, h, alice_token, hers)
+        access.add_editor(alice, h.pid, "bob")
+        removed = _his_remove(client, h, hers)
+        assert removed.status_code == 200, removed.get_data(as_text=True)
+        assert hers not in _held_by_the_dataflow(h)
+        h.token = BOB_TOKEN
+        return h, alice_token, bob, hers
+
+    def test_after_his_remove_his_pick_of_her_dataset_asks_her(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        h, alice_token, _bob, hers = self._his_remove_of_hers(client, db, user_and_token, monkeypatch)
+        picked = _select(h, h.finder_attachment_id(), [{"lane": "catalog", "key": hers}])
+        assert picked.status_code == 200, picked.get_data(as_text=True)
+        assert [r["datasetId"] for r in _requests_of(client, h, alice_token)] == [hers]
+        record = dr.source_record(h.spec(), h.load) or {}
+        assert record.get("status") == dr.STATE_AWAITING_INSTALL, record
+        assert not [p for p in record.get("picks") or [] if p.get("installed")], record
+
+    def test_after_his_remove_his_add_to_project_of_it_is_not_found_as_on_main(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        h, alice_token, _bob, hers = self._his_remove_of_hers(client, db, user_and_token, monkeypatch)
+        asked = _his_add_to_project(client, h, hers)
+        assert asked.status_code == 404, asked.get_data(as_text=True)
+        assert _requests_of(client, h, alice_token) == []
+
+    def test_after_his_remove_her_add_and_her_own_remove_still_list_and_unlist_it(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        h, alice_token, bob, hers = self._his_remove_of_hers(client, db, user_and_token, monkeypatch)
+        _her_add_to_project(client, h, alice_token, hers)
+        assert sorted(_resolves(bob, h.pid, [hers])) == [hers]
+        removed = h.client.delete(f"/api/dataflows/{h.pid}/datasets/{hers}", headers=_auth(alice_token))
+        assert removed.status_code == 200, removed.get_data(as_text=True)
+        assert _resolves(bob, h.pid, [hers]) == {}
+        assert _his_add_to_project(client, h, hers).status_code == 404
+
+    def test_her_rewrite_of_a_ref_bob_wrote_puts_nothing_of_hers_on_her_record(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        """The final review's finding 8, from before this step, which made
+        her record the allowlist: Bob wrote a ref pairing an id with the
+        folder of a dataset of hers the dataflow does not list, and her
+        Unpublish of that id rewrote the ref in place, keeping its folder
+        (``mutations.clearing_published``). As her change, it put the folder
+        on her record, and his Play read her dataset under his id. Only her
+        own adds put a folder on her record now."""
+        from utk_curio.backend.app.collaboration import owner_uses
+        from utk_curio.backend.app.datasets.application.catalog_service import DatasetCatalogService
+        from utk_curio.backend.app.datasets.application.mutations import clearing_published
+        from utk_curio.backend.app.projects import access
+
+        alice, alice_token = user_and_token
+        bob = _account(db, "bob", "Bob", BOB_TOKEN)
+        hers = _a_dataset(alice, "Library branches")
+        h = _Harness(client, alice, alice_token, monkeypatch)
+        access.add_editor(alice, h.pid, "bob")
+        assert _requests_of(client, h, alice_token) == []
+        folder, published = _folder_of(alice, hers), "imported.p00000000000"
+        refs = list(h.spec()["dataflow"].get("datasets") or [])
+        _bob_changes(h, bob, datasets=[*refs, {"datasetId": published, "dirName": folder, "origin": "hub",
+                                               "publishedToHub": True}])
+        # Her Unpublish's write of each dataflow of hers (``owner_operations.clear_published``).
+        DatasetCatalogService(alice).installed.mutate_refs(h.pid, clearing_published(published))
+        assert [r.get("publishedToHub") for r in h.spec()["dataflow"]["datasets"] if r.get("dirName") == folder] == [
+            False]
+        assert not owner_uses.recorded(h.ukey, h.pid).dataset(folder)
+        assert _resolves(bob, h.pid, [published, hers]) == {}
+
+
+class TestHisBuildReadsALayerGroupAsHisRunsDo:
+    """The final review's finding 2: his build stopped a layer group she
+    imported and listed, reading its layers in his store alone, where his
+    runs read the layers the dataflow lists of hers (``listing.py``'s
+    ``members_of``). A group's layers are what he can see now: those the
+    dataflow lists of hers, his own and those Curio ships, never a layer of
+    hers it does not list, which would tell him the group has more."""
+
+    def _his_build_on_her_group(self, client, db, user_and_token, monkeypatch, *, lists):
+        """Her group of two layers, of which her dataflow lists *lists* (the
+        group, or its first layer), and Bob's Build & validate of the loader
+        whose goal names the group. Returns the harness, her token, the
+        group's layers and his build's done payload."""
+        from utk_curio.backend.app.projects import access
+
+        alice, alice_token = user_and_token
+        _account(db, "bob", "Bob", BOB_TOKEN)
+        group = "gpkg.transitlayers"
+        layers = _a_layer_group(alice, group)
+        h = _Harness(client, alice, alice_token, monkeypatch, goal=f"load the transit layers from {group}",
+                     dl_replies=[_reads(group)])
+        _her_add_to_project(client, h, alice_token, group if lists == "the group" else layers[0])
+        access.add_editor(alice, h.pid, "bob")
+        h.token = BOB_TOKEN
+        return h, alice_token, layers, h.simulate("auto")[-1][1]
+
+    def test_his_build_on_her_listed_group_reads_its_layers(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        h, alice_token, layers, done = self._his_build_on_her_group(client, db, user_and_token, monkeypatch,
+                                                                    lists="the group")
+        assert done.get("status") == "completed", done
+        assert _read_by_the_loader(h) == ["gpkg.transitlayers"], h.node_content(h.load)
+        assert all(_ran(h, layer) for layer in layers), h.exec_payloads
+        assert _requests_of(client, h, alice_token) == []
+
+    def test_his_build_on_a_group_she_listed_in_part_reads_only_what_she_listed(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        """A layer of hers the dataflow does not list is neither read nor
+        told of: his build runs on the layer she listed, as his runs read
+        the group, and asks her nothing."""
+        h, alice_token, (listed, unlisted), done = self._his_build_on_her_group(
+            client, db, user_and_token, monkeypatch, lists="a layer")
+        assert done.get("status") == "completed", done
+        assert _ran(h, listed) and not _ran(h, unlisted), h.exec_payloads
+        assert _requests_of(client, h, alice_token) == []
+        said = [turn.get("text") or "" for card in (h.att, h.node_builder_attachment_id(), h.finder_attachment_id())
+                if card for turn in h.session_turns(card)]
+        assert not any(unlisted in text or "Transit (routes)" in text for text in said), said
+
+
+# ── The final boundary review: what waits for her review ────────────────────
+
+
+class TestAWaitForHerReviewAsksNoModel:
+    """The final review's findings 3 and 4: her ask merged into his request
+    outlived the last editor, and a wait no Dataset Finder held cost a
+    generation round before each build's check stopped it again."""
+
+    def test_her_ask_merged_into_his_request_goes_with_the_last_editor(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        """Bob picked her dataset on her loader's card, which asked her for
+        it; then her build of the node it feeds, whose code reads it, asked
+        her too, the same request. Once she takes Bob off the dataflow no
+        one but her reads its runs: her node waits no more, as her build's
+        own request goes (``drop_her_builds``), and his loader's wait stays,
+        as on main."""
+        from utk_curio.backend.app.projects import access
+
+        h, alice_token, bob, hers, loader = _her_card_on_his_pick(client, db, user_and_token, monkeypatch)
+        h.token = alice_token
+        _bob_changes(h, h.user, loader, content=_reads(SHIPPED))
+        _the_builder_writes(h, monkeypatch, h.stats, _reads(hers))
+        h.validate("stats")
+        [request] = _requests_of(client, h, alice_token)
+        assert sorted(request["nodeIds"]) == sorted([loader, h.stats]), request
+        assert not _ran(h, hers), h.exec_payloads
+        access.remove_editor(h.user, h.pid, bob.id)
+        [request] = _requests_of(client, h, alice_token)
+        assert request["nodeIds"] == [loader], request
+        since = len(h.exec_payloads)
+        h.validate("stats")
+        assert _ran(h, hers, since), h.exec_payloads[since:]
+
+    def test_a_node_whose_slice_reads_what_she_was_asked_for_asks_no_model_again(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        """Her loader of her own dataset, built before she invited Bob, feeds
+        the node her Solve builds: the first Solve asks her for the dataset,
+        the request naming the loader. While she has not answered, the next
+        Solve of the node asks its builder nothing."""
+        from utk_curio.backend.app.projects import access
+
+        h, alice, alice_token, _bob, hers = _a_loader_on(client, db, user_and_token, monkeypatch, whose="hers",
+                                                         invite=False)
+        assert h.simulate("auto")[-1][1].get("status") == "completed"
+        access.add_editor(alice, h.pid, "bob")
+        h.validate("stats")
+        assert [(r["datasetId"], r["nodeIds"]) for r in _requests_of(client, h, alice_token)] == [(hers, [h.load])]
+        asked, since = _builder_calls(h, h.stats), len(h.exec_payloads)
+        h.validate("stats")
+        assert _builder_calls(h, h.stats) == asked, h.model_calls[-1:]
+        assert not _ran(h, hers, since), h.exec_payloads[since:]
+        assert [(r["datasetId"], r["nodeIds"]) for r in _requests_of(client, h, alice_token)] == [(hers, [h.load])]
+
+    def test_her_chats_write_on_her_dataset_holds_its_loaders_wait_and_her_dismiss_sticks(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        """Her chat wrote a loader that reads a dataset of hers the dataflow
+        does not list, which asked her for it; the loader's Dataset Finder,
+        whose card waited for a pick, held no wait. Her row's Solve of the
+        loader asked its builder again before the check stopped it; now the
+        Finder holds the wait, the Solve asks no model, and once she
+        dismisses the request the next Solve ends saying she declined it,
+        asking her nothing again."""
+        from utk_curio.backend.app.agents.infrastructure import providers
+        from utk_curio.backend.app.projects import access
+
+        alice, alice_token = user_and_token
+        _account(db, "bob", "Bob", BOB_TOKEN)
+        hers = _a_dataset(alice, "Library branches")
+        h = _Harness(client, alice, alice_token, monkeypatch,
+                     discover_replies=[_catalog_candidates((SHIPPED, "Pedestrians by hour", 90))])
+        assert _paused_on(h.simulate("auto")[-1][1]) == ("paused", ["load"])
+        access.add_editor(alice, h.pid, "bob")
+        harness_model = providers.run_chat_turn
+        _scripted(monkeypatch, [_a_write(h.load, _reads(hers)), "The loader reads the library branches."])
+        _ask_in(h, h.node_builder_attachment_id(), alice_token, f"Load the library branches, {hers}.")
+        monkeypatch.setattr("utk_curio.backend.app.agents.infrastructure.providers.run_chat_turn", harness_model)
+        assert _read_by_the_loader(h) == [hers], h.node_content(h.load)
+        [request] = _requests_of(client, h, alice_token)
+        built = len(h.dl_calls)
+        h.validate("load")
+        assert len(h.dl_calls) == built, h.dl_calls[built:]
+        assert (dr.source_record(h.spec(), h.load) or {}).get("status") == dr.STATE_AWAITING_INSTALL
+        dismissed = client.delete(f"/api/dataflows/{h.pid}/datasets/requests/{request['proposalId']}",
+                                  headers=_auth(alice_token))
+        assert dismissed.status_code == 200, dismissed.get_data(as_text=True)
+        h.validate("load")
+        assert len(h.dl_calls) == built, h.dl_calls[built:]
+        assert ((dr.source_record(h.spec(), h.load) or {}).get("declined") or {}).get("datasetId") == hers
+        assert _requests_of(client, h, alice_token) == []
+        assert not _ran(h, hers), h.exec_payloads
