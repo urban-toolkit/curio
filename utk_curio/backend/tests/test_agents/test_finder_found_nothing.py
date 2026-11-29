@@ -33,6 +33,17 @@ The review of #1660 (11-28):
 - A reply in the Finder's own chat whose block does not parse is asked once
   more too, and every chat that reaches the loader gets the next card.
 
+Its second review (11-28):
+
+- The owner's Apply of an editor's request, and Add to all projects, end the
+  wait as Add to project does.
+- A number the user typed counts as the check counts it
+  (``source_grounding.added_values``), a pasted CSV among them; and a source
+  other than a dataset tied to the loader gives it three rounds at most
+  (``budgets.FOUND_NOTHING_MAX_ATTEMPTS``), not the whole budget.
+- Both readers of a Finder's reply take its last candidates block as its
+  answer.
+
 Names main lacks are read inside each test, so the module imports on main and
 each test fails at its own check.
 """
@@ -205,6 +216,23 @@ class TestWhatTheSecondAskNames:
         why = delegates._candidates_block_error(reply)
         assert why and "Expecting ',' delimiter" in why, why
         assert "property name" not in why, why
+
+    def test_the_card_is_read_from_the_answer_too_not_an_example_before_it(self):
+        """Both readers take the reply's last block that names
+        ``datasetCandidates`` as its answer: the card comes from it, and when
+        it does not parse, an example block before it that does is no card.
+        Second review of #1660."""
+        from utk_curio.backend.app.agents.application.turns import delegates
+
+        example = _catalog_reply(("data.example", "An example", 50, "the shape of a row"))
+        answer = _catalog_reply(("data.peaks", "Peak depths", 95, "the storms' peak depths"))
+        reply = f"A block reads like this:\n```json\n{example}\n```\n\nMine:\n```curio.v1\n{answer}\n```"
+        block = delegates._extract_candidates_reply(reply)
+        assert [row["datasetId"] for row in block["lanes"]["catalog"]] == ["data.peaks"], block
+        broken = f"A block reads like this:\n```json\n{example}\n```\n\n" + _a_block_that_does_not_parse(
+            "data.peaks", "Peak depths")
+        assert delegates._extract_candidates_reply(broken) is None
+        assert "Expecting ',' delimiter" in (delegates._candidates_block_error(broken) or ""), broken
 
     @pytest.mark.parametrize("reply", [
         "No source covers that.",
@@ -583,6 +611,62 @@ class TestThePauseFollowsTheWait:
         assert done.get("status") == "completed", done
         assert h.node_content(h.load) == _reads(dataset_id)
 
+    def test_the_owners_apply_of_an_editors_request_ends_the_wait_and_its_resume_builds_the_loader(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        """Bob, an editor Alice invited, built the plan, and the loader's
+        Finder found nothing usable. He asks Alice to add a dataset of his to
+        her dataflow, and her Apply adds it: the loader waits for nothing, the
+        pause stands saying its source was added, and Bob's Resume builds it
+        from that dataset, asking its Finder nothing. Second review of #1660:
+        the Apply ended no search wait."""
+        from utk_curio.backend.app.projects import access
+        from utk_curio.backend.tests.test_agents.test_editors_drive_agents import BOB_TOKEN, _account
+        from utk_curio.backend.tests.test_agents.test_finder_follow_ups import _the_owner_applies
+
+        alice, alice_token = user_and_token
+        bob = _account(db, "bob", "Bob", BOB_TOKEN)
+        dataset_id = _a_dataset(bob, "Peak depths")
+        h = _Harness(client, alice, alice_token, monkeypatch, discover_replies=[EMPTY], dl_replies=[_reads(dataset_id)])
+        access.add_editor(alice, h.pid, "bob")
+        h.token = BOB_TOKEN
+        h.simulate("auto")
+        assert _plan_session(h)["nodeStates"]["load"] == SEARCH
+        asked = client.post(f"/api/dataflows/{h.pid}/datasets/requests", json={"datasetId": dataset_id, "add": True},
+                            headers=_auth(BOB_TOKEN))
+        assert asked.status_code == 201, asked.get_data(as_text=True)
+        _the_owner_applies(client, h, alice_token)
+        session = _plan_session(h)
+        assert session["nodeStates"]["load"] == "created", session
+        reason = session.get("pauseReason") or {}
+        assert reason.get("message") == "the source of Load boundaries was added: press Resume to build it", reason
+        done = h.simulate("auto")[-1][1]
+        assert (len(h.discover_calls), len(h.dl_calls)) == (1, 1)
+        assert done.get("status") == "completed", done
+        assert h.node_content(h.load) == _reads(dataset_id)
+
+    def test_add_to_all_projects_ends_the_wait_and_its_resume_builds_the_loader(
+        self, client, user_and_token, tmp_curio, monkeypatch
+    ):
+        """Add to all projects puts the dataset in every dataflow of the
+        account, each through the process that owns it, with no request of
+        the dataflow's own: the loader waits for nothing, the pause says its
+        source was added, and the Resume builds it. Second review of #1660."""
+        user, token = user_and_token
+        dataset_id = _a_dataset(user, "Peak depths")
+        h = _Harness(client, user, token, monkeypatch, discover_replies=[EMPTY], dl_replies=[_reads(dataset_id)])
+        h.simulate("auto")
+        added = client.post("/api/datasets/defaults", json={"datasetId": dataset_id}, headers=_auth(token))
+        assert added.status_code == 200, added.get_data(as_text=True)
+        session = _plan_session(h)
+        assert session["nodeStates"]["load"] == "created", session
+        reason = session.get("pauseReason") or {}
+        assert reason.get("message") == "the source of Load boundaries was added: press Resume to build it", reason
+        done = h.simulate("auto")[-1][1]
+        assert (len(h.discover_calls), len(h.dl_calls)) == (1, 1)
+        assert done.get("status") == "completed", done
+        assert h.node_content(h.load) == _reads(dataset_id)
+
     def test_the_users_own_code_on_the_loader_ends_the_wait_once_solve_this_node_builds_it(
         self, client, user_and_token, tmp_curio, monkeypatch
     ):
@@ -781,17 +865,28 @@ SYNTHETIC = "use synthetic data if none exists"
 #: listed reads it so once 5.7 lands (the review of #1659).
 NOWHERE = "imported.x0a1b2c3d4e5f"
 
+#: Counts the user pastes in the Dataflow Builder's chat, as a CSV.
+PASTED_CSV = "name,count\nLoop,2450\nPilsen,1500\nHyde Park,1700"
+#: The loader's code its Node Builder writes from them, every value typed.
+PASTED_CSV_LOADER = (
+    "import pandas as pd\n"
+    "return pd.DataFrame({'name': ['Loop', 'Pilsen', 'Hyde Park'], 'count': [2450, 1500, 1700]})"
+)
+
 #: Each source a round's grounding context may hold beside a dataset tied to
 #: the loader, by the fields that hold it, and whether the hold stands with it.
+#: A number the user typed is one the check lets inline data write
+#: (``source_grounding.added_values``), whatever it says.
 SOURCES = {
     "nothing": ({}, True),
     "a-chat-asking-for-no-data": ({"user_messages": ("plan it",)}, True),
-    "a-year-and-a-count-in-the-chat": ({"user_messages": ("Compare the 2023 crimes with the top 10 parks",)}, True),
+    "years-in-the-chat": ({"user_messages": ("Compare 2019 with 2023",)}, False),
+    "a-pasted-csv-of-counts": ({"user_messages": (PASTED_CSV,)}, False),
     "synthetic-data-asked-for": ({"synthetic_requested": True}, False),
     "a-path-the-user-typed": ({"user_paths": {"/data/street_poles.csv"}}, False),
     "a-url-a-card-verified": ({"verified_urls": {"https://data.example.org/poles.csv": {"status": "verified"}}}, False),
     "values-the-user-typed": ({"user_messages": ("Use these: Loop 2450, Pilsen 1500, Hyde Park 1700",)}, False),
-    "a-saved-keys-host": ({"secrets": "city"}, False),
+    "a-saved-key": ({"secrets": "city"}, False),
 }
 
 
@@ -805,26 +900,99 @@ def _the_user_says(h, words: str) -> None:
     ])
 
 
+def _a_context_holding(source: str):
+    """The round's grounding context that holds the source *source* of
+    :data:`SOURCES`, and nothing else."""
+    from utk_curio.backend.app.agents.application import source_grounding
+
+    fields, _holds = SOURCES[source]
+    if "secrets" in fields:
+        fields = {"secrets": {"city": source_grounding.SecretRef("city", "data.cityofchicago.org")}}
+    return source_grounding.GroundingContext(**fields)
+
+
 class TestEverySourceTheCheckAcceptsGivesTheRounds:
     """The hold sees every source the round's check accepts beside a dataset
     tied to the loader: made-up data the user asked for in the chat that
-    asked, a path the user typed, a URL a card there verified, values the
-    user typed there, a saved connection key's host. With any of them the
-    rounds may pass, so they run, as on main; with none they could not, so
-    none runs. A goal naming a dataset no listing holds is none of them.
-    Review of #1660, and of #1659 for the last."""
+    asked, a path the user typed, a URL a card there verified, a number the
+    user typed there, which the check lets inline data write, by the check's
+    own rule (``source_grounding.added_values``), or a saved connection key.
+    With any of them the rounds may pass, so they run, at most
+    ``budgets.FOUND_NOTHING_MAX_ATTEMPTS`` of them, since such a source is
+    often none of this loader's: then the plan pauses on its failure, as it
+    did before. With none they could not, so none runs. A goal naming a
+    dataset no listing holds is none of them. Review of #1660, its second
+    review, and of #1659 for the last."""
 
     @pytest.mark.parametrize("source", list(SOURCES))
     def test_the_hold_stands_only_when_the_context_holds_no_source_the_check_accepts(self, source):
-        from utk_curio.backend.app.agents.application import source_grounding
         from utk_curio.backend.app.agents.application.turns import grounding
 
-        fields, holds = SOURCES[source]
-        if "secrets" in fields:
-            fields = {"secrets": {"city": source_grounding.SecretRef("city", "data.cityofchicago.org")}}
-        ctx = source_grounding.GroundingContext(**fields)
         node = {"id": "n1", "goal": "load the street poles"}
-        assert grounding._nothing_tied_to(node, ctx, texts=("map the street poles",)) is holds
+        assert grounding._nothing_tied_to(node, _a_context_holding(source), texts=("map the street poles",)) is (
+            SOURCES[source][1]
+        )
+
+    @pytest.mark.parametrize("source", list(SOURCES))
+    def test_another_source_gets_the_loader_three_rounds_at_most_and_none_gets_it_none(self, source):
+        """The rounds a loader gets once its Finder found nothing usable: the
+        few of ``FOUND_NOTHING_MAX_ATTEMPTS`` on another source, none with no
+        source; a dataset tied to it keeps its whole budget (None)."""
+        from utk_curio.backend.app.agents.application import source_grounding
+        from utk_curio.backend.app.agents.application.solve import budgets
+        from utk_curio.backend.app.agents.application.turns import grounding
+
+        assert budgets.FOUND_NOTHING_MAX_ATTEMPTS == 3
+        node = {"id": "n1", "goal": "load the street poles"}
+        expected = 0 if SOURCES[source][1] else budgets.FOUND_NOTHING_MAX_ATTEMPTS
+        assert grounding._rounds_at_most(node, _a_context_holding(source), texts=()) == expected
+        tied = source_grounding.CatalogRef("data.poles", "Street poles", "csv", "", installed=False)
+        ctx = _a_context_holding(source)
+        ctx.catalog_ids = {"data.poles": tied}
+        assert grounding._rounds_at_most(node, ctx, texts=()) is None
+
+    def test_a_pasted_csv_of_counts_gives_the_loader_rounds_that_build_it_inline(
+        self, client, user_and_token, tmp_curio, monkeypatch
+    ):
+        """The user pastes the counts the loader is to hold, as a CSV, in the
+        Dataflow Builder's chat. Its Finder finds nothing usable, and its
+        first round builds it inline from them, which the check accepts.
+        On the head the second review read, the rule read no CSV, so no round
+        ran, and the build paused."""
+        _the_shipped_cap(monkeypatch)
+        user, token = user_and_token
+        h = _Harness(client, user, token, monkeypatch, message=f"plan it, from these counts:\n{PASTED_CSV}",
+                     discover_replies=[EMPTY], dl_replies=[PASTED_CSV_LOADER])
+        before = len(h.model_calls)
+        done = h.simulate("auto")[-1][1]
+        assert _asked(h, before) == (1, 1, 3), (_asked(h, before), done.get("reason"))
+        assert done.get("status") == "completed", done
+        assert h.node_content(h.load) == PASTED_CSV_LOADER
+
+    @pytest.mark.parametrize("source", ["years-in-the-chat", "a-saved-key"])
+    def test_another_source_that_is_not_the_loaders_costs_three_rounds_then_the_pause(
+        self, client, user_and_token, tmp_curio, monkeypatch, source
+    ):
+        """Years the user wrote in the Dataflow Builder's chat ("Compare 2019
+        with 2023"), or a saved connection key and nothing else, are sources
+        the check accepts, so the loader gets its rounds; none of them is its
+        data, so each is refused. After three of them the plan pauses on the
+        loader's failure, at the shipped budget of 40 attempts: 4 model calls
+        where the head the second review read made 41."""
+        from utk_curio.backend.app.users.connection_keys import default_store
+
+        _the_shipped_cap(monkeypatch)
+        user, token = user_and_token
+        message = "Compare 2019 with 2023" if source == "years-in-the-chat" else "plan it"
+        if source == "a-saved-key":
+            default_store().put(str(user.id), "city", "data.cityofchicago.org", "not-a-real-key", "query:key")
+        h = _Harness(client, user, token, monkeypatch, message=message, discover_replies=[EMPTY], dl_replies=INVENTED)
+        before = len(h.model_calls)
+        done = h.simulate("auto")[-1][1]
+        assert _asked(h, before) == (1, 3, 4), (_asked(h, before), done.get("reason"))
+        reason = done.get("reason") or {}
+        assert (done.get("status"), reason.get("kind"), reason.get("ref")) == ("paused", "validation-failed", "load"), done
+        assert h.node_content(h.load) == ""
 
     def test_a_goal_naming_a_dataset_that_exists_nowhere_runs_no_round_and_pauses(
         self, client, user_and_token, tmp_curio, monkeypatch
