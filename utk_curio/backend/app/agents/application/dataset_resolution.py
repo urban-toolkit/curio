@@ -1307,7 +1307,7 @@ def found_nothing_said(finder_name: str | None, *, rounds: int = 0) -> str:
     name = (finder_name or "").strip() or "Dataset Finder"
     if rounds > 0:
         built = "its round" if rounds == 1 else f"its {rounds} rounds"
-        return (f"its {name} found no usable source, and {built} built from what the chat gives failed, "
+        return (f"its {name} found no usable source, and {built} built from the other sources at hand failed, "
                 "so ask it in its chat for another search, then pick a source on its card, "
                 "or add a dataset to the dataflow")
     return (f"its {name} found no usable source, so ask it in its chat for another search, "

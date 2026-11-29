@@ -146,9 +146,9 @@ export const NodeSolveRow: React.FC<{
           "then Solve this node again."
         : awaitingSource === "search" && roundsFailed > 0
           ? `Awaiting a source: ${finder ? `this node's ${finder}` : "this node's Dataset Finder"} found no usable ` +
-            `source, and ${roundsFailed === 1 ? "its round" : `its ${roundsFailed} rounds`} built from what the chat ` +
-            "gives failed. Ask it in its chat for another search, then pick a source on its card, or add a dataset " +
-            "to the dataflow. Nothing was written."
+            `source, and ${roundsFailed === 1 ? "its round" : `its ${roundsFailed} rounds`} built from the other ` +
+            "sources at hand failed. Ask it in its chat for another search, then pick a source on its card, or add a " +
+            "dataset to the dataflow. Nothing was written."
         : awaitingSource === "search"
           ? `Awaiting a source: ${finder ? `this node's ${finder}` : "this node's Dataset Finder"} found no usable ` +
             "source. Ask it in its chat for another search, then pick a source on its card. Nothing was generated " +
