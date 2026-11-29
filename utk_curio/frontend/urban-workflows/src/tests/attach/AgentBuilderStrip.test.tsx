@@ -863,10 +863,10 @@ describe("AgentBuilderStrip — dev/131 the session, and nodes that depend on yo
   // keeps, and still goes to them, as while every node left waited on them.
   // Review of #1664's round 3.
   it.each([
-    ["stopped", "Stopped", "this chat's card of its candidates (waitsForYou)"],
-    ["budget", "Out of time", "this chat's card of its candidates (waitsForYou)"],
-    ["stopped", "Stopped", "its ledger (awaiting-source)"],
-  ])("after a Solve that ended %s, a loader whose pick waits keeps Show its sources, read off %s", (endedBy, phaseWords, how) => {
+    ["stopped", "this chat's card of its candidates (waitsForYou)", "Stopped"],
+    ["budget", "this chat's card of its candidates (waitsForYou)", "Out of time"],
+    ["stopped", "its ledger (awaiting-source)", "Stopped"],
+  ])("after a Solve that ended %s, a loader whose pick waits keeps Show its sources, read off %s", (endedBy, how, phaseWords) => {
     const agent = how.startsWith("its ledger")
       ? planned({ ra: "awaiting-source", rb: "created" })
       : ({ ...attachment({ phase: "applied", nodeRuns: { a: "pending", b: "pending" } }), waitsForYou: ["a"] } as AgentAttachment);
