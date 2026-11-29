@@ -356,8 +356,10 @@ class TestTheOwnersApplyLeavesTheControlThePickNamed:
         """The pick names the plan's Resume in its answer, in the record every
         tab shows and in both chats' Source recorded turns, and it is on the
         line once she added the dataset; and Build & validate plan for a line
-        that holds no Resume while another loader still needs a pick. A
-        dataset's name keeps its own case in it (step 6)."""
+        that holds no Resume once no pause stands (while another loader still
+        needs a pick, it names the row's Solve:
+        ``test_a_pick_while_another_loader_waits_for_a_pick_names_the_rows_solve_the_line_names``).
+        A dataset's name keeps its own case in it (step 6)."""
         h, alice_token, _bob, _dataset_id, body = _an_editors_pick_waits(
             client, db, user_and_token, monkeypatch, name=LOWER_NAME,
         )
@@ -437,13 +439,15 @@ class TestTheOwnersApplyLeavesTheControlThePickNamed:
     ):
         """Dev's B with an editor: his Build & validate, or his Steps, paused
         on both loaders, and he picks one dataset on both cards, one request.
-        Her one Apply leaves one pause naming both, and one Resume builds
-        both, once each."""
+        His first pick, made while the other loader still waits for its pick,
+        names its row's Solve, as the plan's line does then; his second, with
+        no pick left waiting, names Resume. Her one Apply leaves one pause
+        naming both, and one Resume builds both, once each."""
         h, alice_token, dataset_id = _two_storms_wait(client, db, user_and_token, monkeypatch, stepping=stepping)
-        for loader in h.loaders:
+        for loader, then in zip(h.loaders, (ROW_SOLVE_ONCE_ADDED, RESUME_OR_BUILD_ONCE_ADDED)):
             picked = _select(h, h.finder_attachment_id(loader), [{"lane": "catalog", "key": dataset_id}])
             assert picked.status_code == 200, picked.get_data(as_text=True)
-            assert RESUME_OR_BUILD_ONCE_ADDED in (picked.get_json().get("delegated") or {}).get("reason", ""), picked.get_json()
+            assert then in (picked.get_json().get("delegated") or {}).get("reason", ""), picked.get_json()
         assert len(_the_owner_applies(client, h, alice_token)) == 1
         said = _resume_said(_listed(h, BOB_TOKEN)[h.att])
         assert said == "the sources of 10-year storm and 50-year storm were added: press Resume to build them", said
@@ -451,6 +455,26 @@ class TestTheOwnersApplyLeavesTheControlThePickNamed:
         assert h.simulate("auto")[-1][1].get("status") == "completed"
         assert len(h.dl_calls) == built + 2, h.dl_calls[built:]
         assert all(f'curio_load_data("{dataset_id}")' in h.node_content(loader) for loader in h.loaders)
+
+    def test_a_pick_while_another_loader_waits_for_a_pick_names_the_rows_solve_the_line_names(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        """The leaner chat's dev check (check 7, case D): Bob picks a dataset
+        for one loader while the other still waits for its pick. After her
+        Apply the plan's line holds no Resume and says the added loader's
+        row's Solve builds it, so his pick names that Solve, in its answer, on
+        the record and in both chats' Source recorded turns. It said "press
+        Resume in the Dataflow Builder's chat, or Build & validate plan when
+        the plan's line holds no Resume"."""
+        h, alice_token, dataset_id = _two_storms_wait(client, db, user_and_token, monkeypatch)
+        picked = _select(h, h.finder_attachment_id(h.load), [{"lane": "catalog", "key": dataset_id}])
+        assert picked.status_code == 200, picked.get_data(as_text=True)
+        for text in _what_the_pick_said(h, picked.get_json(), h.finder_attachment_id(h.load), h.att):
+            assert ROW_SOLVE_ONCE_ADDED in text, text
+            assert "Resume" not in text, text
+        _the_owner_applies(client, h, alice_token)
+        said = _resume_said(_listed(h, BOB_TOKEN)[h.att]) or ""
+        assert said.startswith("the source of 10-year storm was added: its row's Solve builds it now;"), said
 
     def test_a_rows_solve_of_an_added_loader_takes_it_off_the_pause(
         self, client, db, user_and_token, tmp_curio, monkeypatch

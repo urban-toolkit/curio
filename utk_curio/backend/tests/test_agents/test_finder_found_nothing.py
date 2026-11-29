@@ -1171,13 +1171,13 @@ class TestTheRecordOfAFinderThatFoundNothing:
     def test_a_pick_or_candidates_that_came_while_the_finder_ran_are_never_written_over(self, status):
         record = {"status": status, "discoveryId": "card-1", "askers": ["chat-a"], "askedBy": "chat-a"}
         spec = _a_finder_holding(json.loads(json.dumps(record)))
-        assert dr.mark_found_nothing(spec, "finder", detail="nothing usable", asked_by="chat-b") is None
+        assert dr.mark_found_nothing(spec, "finder", detail="nothing usable", listed=set(), asked_by="chat-b") is None
         finder = attachments.get_attachment(spec, "finder")
         assert (finder[dr.RECORD_KEY], finder["revision"]) == (record, 1)
 
     def test_a_card_the_record_named_before_the_ask_stays_named(self):
         spec = _a_finder_holding({"status": dr.STATE_NOT_NEEDED, "skippedBecause": "a path", "discoveryId": "older-card"})
-        state = dr.mark_found_nothing(spec, "finder", detail="nothing usable", asked_by="chat-b")
+        state = dr.mark_found_nothing(spec, "finder", detail="nothing usable", listed=set(), asked_by="chat-b")
         assert (state["status"], state["discoveryId"]) == (dr.STATE_FOUND_NOTHING, "older-card"), state
 
     def test_a_chat_that_asked_before_stays_an_asker_beside_the_one_that_asks_now(self):
@@ -1186,5 +1186,5 @@ class TestTheRecordOfAFinderThatFoundNothing:
         askers, so the next card reaches both."""
         spec = _a_finder_holding({"status": dr.STATE_FOUND_NOTHING, "detail": "nothing usable",
                                   "askers": ["chat-a"], "askedBy": "chat-a"})
-        state = dr.mark_found_nothing(spec, "finder", detail="nothing usable", asked_by="chat-b")
+        state = dr.mark_found_nothing(spec, "finder", detail="nothing usable", listed=set(), asked_by="chat-b")
         assert dr.askers_of(state) == ["chat-a", "chat-b"], state
