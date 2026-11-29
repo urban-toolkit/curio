@@ -27,6 +27,13 @@ The review of #1666 (round 2):
 
 Each of round 2's new checks fails at its own assertion on 370eefe303, the
 PR's first head; its guards pass there.
+
+Round 3 (its checks fail at their own assertions on 55864bbef2): a node of
+the dataflow is read as the card names it, by its own scenario, not one the
+plan gives it, and by its template's label when it has no title; scenario
+names are read as titles are; the correction lists each clash on a line of
+its own under one header, and says to rename the new node, never to remove
+the other one.
 """
 
 from __future__ import annotations
@@ -131,16 +138,37 @@ class TestTheCheckNamesTheSharedTitle:
         assert plan is None, plan
         assert len(errors) == 1 and "'Shadow map'" in errors[0] and "nodes[1]" in errors[0], errors
 
+    def test_scenarios_whose_names_read_alike_are_one_scenario(self):
+        """Scenario names are read as titles are, case and spaces aside: the
+        card's "Shadow map (Existing)" and "Shadow map (existing)" read
+        alike. Review of #1666, round 3 (N3)."""
+        plan, errors = _parse(_plan("Buildings", "Shadow map", "Shadow map", scenarios=[
+            {"name": "Existing", "nodes": ["n1"]},
+            {"name": "existing ", "nodes": ["n2"]},
+        ]))
+        assert plan is None, plan
+        assert any("'Shadow map'" in error and "nodes[1]" in error for error in errors), errors
 
-def _existing_titles(user, project_id: str, titles: dict) -> None:
-    """Give the dataflow's nodes, by id, the *titles*, through its one writer."""
+
+def _on_existing_nodes(user, project_id: str, fields: dict) -> None:
+    """Set *fields* (by node id, each a mapping of fields) on the dataflow's
+    nodes, a node not there yet added, through its one writer."""
     key = _user_dir_key(user)
     with projects_storage.spec_write_lock(key, project_id):
         live = dataflow_docs.live(key, project_id)
-        for node in live["dataflow"]["nodes"]:
-            if node["id"] in titles:
-                node["title"] = titles[node["id"]]
+        nodes = live["dataflow"]["nodes"]
+        for node_id, values in fields.items():
+            node = next((n for n in nodes if n["id"] == node_id), None)
+            if node is None:
+                node = {"id": node_id, "content": "print(2)", "x": 600, "y": 20}
+                nodes.append(node)
+            node.update(values)
         dataflow_docs.write(key, project_id, live, dataflow_docs.person(key, "edit"))
+
+
+def _existing_titles(user, project_id: str, titles: dict) -> None:
+    """Give the dataflow's nodes, by id, the *titles*, through its one writer."""
+    _on_existing_nodes(user, project_id, {node_id: {"title": title} for node_id, title in titles.items()})
 
 
 class TestTheDataflowsOwnNodes:
@@ -148,12 +176,13 @@ class TestTheDataflowsOwnNodes:
     or in none, reads alike on the card ("X after X") and on the canvas.
     Review of #1666, finding 5: main checked no title at all."""
 
-    def _land(self, client, user, token, project_id, monkeypatch, *plans):
+    def _land(self, client, user, token, project_id, monkeypatch, *plans, existing=None):
         helper = routes_proposals.TestDataflowPlanMint()
         att_id, calls = helper._setup(client, user, token, project_id, monkeypatch,
                                       replies=[_tail(plan) for plan in plans])
-        # The dataflow's node n1 (the helper's), titled as the dev check's count.
-        _existing_titles(user, project_id, {"n1": "Stables per operator"})
+        # The dataflow's node n1 (the helper's), titled as the dev check's count,
+        # unless the test gives the dataflow's nodes their own fields.
+        _on_existing_nodes(user, project_id, existing or {"n1": {"title": "Stables per operator"}})
         body = helper._run(client, token, project_id, att_id).get_json()
         return routes_proposals._landed_plan(body), calls
 
@@ -168,6 +197,66 @@ class TestTheDataflowsOwnNodes:
         assert len(calls) == 2, len(calls)
         feedback = calls[1][-1]["content"]
         assert "'Stables per operator'" in feedback and "'n1'" in feedback, feedback
+        # It says to rename the new node, never to remove the other one
+        # (review of #1666, round 3, N5): removeNodes only for a node the plan
+        # replaces.
+        assert "rename this new node" in feedback and "only when this plan replaces it" in feedback, feedback
+
+    def test_a_node_of_the_dataflow_is_read_in_its_own_scenario_not_one_the_plan_gives_it(
+        self, client, user_and_token, tmp_curio, alice_project, monkeypatch,
+    ):
+        """The plan selects the dataflow's n1 into a new scenario, beside a new
+        node of n1's title outside any. The card names n1 by the dataflow's
+        scenarios as they are, none, so the two read alike ("X after X").
+        Review of #1666, round 3 (N1)."""
+        user, token = user_and_token
+        moved = [{"name": "Existing", "nodes": ["n1"]}]
+        alike = _plan("Stables per operator", edges=[{"from": "n1", "to": "n0"}], scenarios=moved)
+        renamed = _plan("Stables per operator chart", edges=[{"from": "n1", "to": "n0"}], scenarios=moved)
+        card, calls = self._land(client, user, token, alice_project, monkeypatch, alike, renamed)
+        assert [n["title"] for n in card["plan"]["nodes"]] == ["Stables per operator chart"], card["plan"]["nodes"]
+        assert len(calls) == 2, len(calls)
+        assert "'Stables per operator'" in calls[1][-1]["content"], calls[1][-1]["content"]
+
+    def test_a_node_of_the_dataflow_with_no_title_is_read_by_its_templates_label(
+        self, client, user_and_token, tmp_curio, alice_project, monkeypatch,
+    ):
+        """The card names an untitled node by its template's label: a new node
+        titled "Python Computation" beside an untitled Python Computation node
+        reads alike. Review of #1666, round 3 (N6)."""
+        user, token = user_and_token
+        untitled = {"n1": {"type": "curio.builtin/python-computation"}}
+        alike = _plan("Python Computation", edges=[{"from": "n1", "to": "n0"}])
+        renamed = _plan("Stables per operator", edges=[{"from": "n1", "to": "n0"}])
+        card, calls = self._land(client, user, token, alice_project, monkeypatch, alike, renamed, existing=untitled)
+        assert [n["title"] for n in card["plan"]["nodes"]] == ["Stables per operator"], card["plan"]["nodes"]
+        assert len(calls) == 2, len(calls)
+        assert "'Python Computation'" in calls[1][-1]["content"], calls[1][-1]["content"]
+
+    def test_each_clash_is_a_line_of_its_own_under_one_header(
+        self, client, user_and_token, tmp_curio, alice_project, monkeypatch,
+    ):
+        """Two new nodes read as two of the dataflow's: the correction says so
+        under one header, a line for each, as every other correction lists
+        its errors. Review of #1666, round 3 (N4)."""
+        user, token = user_and_token
+        both = {"goal": "chart the stables", "nodes": [
+            {"ref": "a", "nodeType": CA, "title": "Stables per operator", "intent": "count them"},
+            {"ref": "b", "nodeType": CA, "title": "Stables chart", "intent": "chart them"},
+        ], "edges": [{"from": "a", "to": "b"}]}
+        renamed = {**both, "nodes": [
+            {**both["nodes"][0], "title": "Stables per operator, again"},
+            {**both["nodes"][1], "title": "Stables chart, again"},
+        ]}
+        existing = {"n1": {"title": "Stables per operator"},
+                    "n2": {"type": "curio.builtin/python-computation", "title": "Stables chart"}}
+        card, calls = self._land(client, user, token, alice_project, monkeypatch, both, renamed, existing=existing)
+        assert [n["title"] for n in card["plan"]["nodes"]] == ["Stables per operator, again", "Stables chart, again"]
+        feedback = calls[1][-1]["content"]
+        assert (
+            "the plan's new nodes read as nodes of the dataflow:\n- nodes[0].title 'Stables per operator'" in feedback
+            and "\n- nodes[1].title 'Stables chart'" in feedback
+        ), feedback
 
     def test_a_node_that_replaces_one_the_plan_removes_keeps_its_title(
         self, client, user_and_token, tmp_curio, alice_project, monkeypatch,
