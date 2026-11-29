@@ -735,6 +735,8 @@ def after_a_write(user_key: str, project_id: str, loop_ctx: dict, node: dict, co
         log.warning("A loader's dataset did not join dataflow %s: %s", project_id, line)
     hers = _in_store(user_key, [dataset_id for dataset_id in ids if dataset_id not in shipped])
     rows = _her_rows(hers)
-    if hers and has_editors(project_id) and _she_is_asked(user_key, project_id, spec, node, rows, asker=asker,
-                                                          owner=_named(_project(project_id)), her_build=True):
+    asked = hers and has_editors(project_id) and _she_is_asked(
+        user_key, project_id, spec, node, rows, asker=asker, owner=_named(_project(project_id)), her_build=True)
+    if asked and node.get("id"):
+        # A create's new loader has no id here: its request names no node.
         _record_the_wait(user_key, project_id, node, rows, asker=asker, parent_manifest=loop_ctx.get("manifest"))
