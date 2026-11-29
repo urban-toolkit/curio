@@ -342,6 +342,10 @@ const PlanAChat: React.FC<{ withCode: () => string[] }> = ({ withCode }) => {
       <AgentChatPanel
         attachment={builder}
         turns={[PLAN_A_CARD]}
+        // What runs on the plan now, as the dock hands it the chat.
+        solveProgress={ctx.solveProgress["a1"]}
+        solveErrors={ctx.solveErrors["a1"]}
+        solveNotices={ctx.solveNotices["a1"]}
         solveWaiting={ctx.solveWaiting["a1"]}
         solveRemedies={ctx.solveRemedies["a1"]}
         solveEndedBy={ctx.solveEndedBy["a1"] ?? null}
