@@ -515,6 +515,40 @@ describe("the dataflow's own fields, connections and scenarios", () => {
         expect(canvasNode("k")).toBeUndefined();
     });
 
+    test("both builders of a node's outputCallback hand on its options: an output that ends no run goes on and leaves the run waiting", async () => {
+        // n and m come from the load, with useCode's callback; k and j come
+        // from another tab's change, with useDataflowDoc's `runtime`. Run All's
+        // first level is n and k, which feed m and j, its next level, which
+        // runs once both have ended.
+        await open(serverDoc(spec().dataflow));
+        await fromAnotherTab((df) => {
+            df.nodes.push({ id: "k", type: TYPE, x: 50, y: 60, content: "z = 1\n", saveOutputDataset: false });
+            df.nodes.push({ id: "j", type: TYPE, x: 650, y: 60, content: "w = 1\n", saveOutputDataset: false });
+            df.edges.push({ id: "k-j", source: "k", target: "j", sourceHandle: "out", targetHandle: "in" });
+        });
+        expect(api.edges.map((e: any) => e.id).sort()).toEqual(["k-j", "n-m"]);
+        const triggersOfM = () => canvasNode("m").data.triggerExec ?? 0;
+        const turns: Array<[ending: string, other: string]> = [["k", "n"], ["n", "k"]];
+        for (const [ending, other] of turns) {
+            act(() => api.playAllNodes());
+            await flush();
+            expect(api.isRunActive).toBe(true);
+            const triggered = triggersOfM();
+            act(() => canvasNode(other).data.outputCallback(other, { path: `rows-of-${other}`, dataType: "outputs" }));
+            const goesOn = { path: `rows-of-${ending}-that-end-no-run`, dataType: "outputs" };
+            act(() => canvasNode(ending).data.outputCallback(ending, goesOn, { endsNoRun: true }));
+            await flush();
+            // Its rows went on to the nodes it feeds, and the run waits for it.
+            if (ending === "n") expect(canvasNode("m").data.input).toEqual(goesOn);
+            expect(triggersOfM()).toBe(triggered);
+            act(() => canvasNode(ending).data.outputCallback(ending, { path: `rows-of-${ending}`, dataType: "outputs" }));
+            await flush();
+            expect(triggersOfM()).toBe(triggered + 1);
+            act(() => api.cancelRun());
+            await flush();
+        }
+    });
+
     test("a node another tab adds and removes before this canvas draws it stays out of the doc", async () => {
         await open(serverDoc(spec().dataflow));
         // The node's change and its removal, with no render between them.
