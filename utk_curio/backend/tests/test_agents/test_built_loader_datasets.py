@@ -2365,9 +2365,10 @@ class TestARemoveAndAWaitHoldOnlyWhatTheyName:
         access.remove_editor(alice, h.pid, bob.id)
         h.token = alice_token
         before = len(asked)
-        h.validate("stats")
+        done = h.validate("stats")[-1][1]
         # Her build runs its rounds, each refused by the gate: his dataset is in no Data Catalog of hers.
         assert len(asked) > before, "a request her Apply refuses held her build"
+        assert (done.get("evidence") or {}).get("kind") != "awaiting-owner", done
         applied = client.post(f"/api/dataflows/{h.pid}/datasets/requests/{request['proposalId']}/apply",
                               headers=_auth(alice_token))
         assert applied.status_code == 409, applied.get_data(as_text=True)
@@ -2403,3 +2404,157 @@ class TestARemoveAndAWaitHoldOnlyWhatTheyName:
         h.simulate("auto")
         assert not any(_ran(h, layer) for layer in layers), h.exec_payloads
         assert [r["datasetId"] for r in _requests_of(client, h, alice_token)] == [named]
+
+
+# ── The review of round 7 ────────────────────────────────────────────────────
+
+
+class TestARemoveReadsEveryRefAndAWaitEndsWithWhatHeldIt:
+    """The round 7 review's N1 to N3 and its departures a and b. A ref his
+    tab wrote whose folder is no text failed every Remove of hers in the
+    dataflow, and a legacy ref of a dataset ahead of hers left its folder in
+    her store. A wait went on holding a node whose code changed since it
+    asked, and let go of his own ask of a dataset Curio ships, which each
+    build of his then asked her for again. Her Apply refused for an editor
+    who left took his request with no word to the pick that waited on it."""
+
+    @pytest.mark.parametrize("folder", [{"not": "text"}, ["not", "text"]], ids=["a map", "a list"])
+    def test_her_remove_goes_on_beside_a_ref_whose_folder_is_no_text(
+        self, client, db, user_and_token, tmp_curio, monkeypatch, folder
+    ):
+        """N1: the membership of such a folder raised in her Remove's own
+        change of the refs, so every Remove of hers failed and changed
+        nothing, and she could take no dataset away from him."""
+        from utk_curio.backend.app.projects import access
+
+        alice, alice_token = user_and_token
+        bob = _account(db, "bob", "Bob", BOB_TOKEN)
+        hers = _a_dataset(alice, "Library branches")
+        h = _Harness(client, alice, alice_token, monkeypatch)
+        _her_add_to_project(client, h, alice_token, hers)
+        access.add_editor(alice, h.pid, "bob")
+        junk = {"datasetId": "imported.junk", "dirName": folder}
+        _bob_changes(h, bob, datasets=[*(h.spec()["dataflow"].get("datasets") or []), junk])
+        assert junk in (h.spec()["dataflow"].get("datasets") or []), "the dataflow holds no such ref"
+        removed = client.delete(f"/api/dataflows/{h.pid}/datasets/{hers}", headers=_auth(alice_token))
+        assert removed.status_code == 200, removed.get_data(as_text=True)
+        left = [r.get("datasetId") for r in h.spec()["dataflow"].get("datasets") or []]
+        assert hers not in left and "imported.junk" in left, left
+
+    def test_her_remove_takes_off_its_folder_behind_a_legacy_ref_of_it(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        """N3: the ref taken as removed was the first ref of the dataset, so
+        a legacy ref of it, with no folder, ahead of hers named no folder,
+        and her upload nothing used stayed in her store."""
+        from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
+
+        alice, alice_token = user_and_token
+        hers = _a_dataset(alice, "Library branches")
+        h = _Harness(client, alice, alice_token, monkeypatch)
+        _her_add_to_project(client, h, alice_token, hers)
+        folder = _folder_of(alice, hers)
+        refs = list(h.spec()["dataflow"].get("datasets") or [])
+        _bob_changes(h, alice, datasets=[{"datasetId": hers, "origin": "imported"}, *refs])
+        removed = client.delete(f"/api/dataflows/{h.pid}/datasets/{hers}", headers=_auth(alice_token))
+        assert removed.status_code == 200, removed.get_data(as_text=True)
+        assert hers not in [r.get("datasetId") for r in h.spec()["dataflow"].get("datasets") or []]
+        assert not dataset_dir(h.ukey, folder).exists(), "her upload nothing uses stayed in her store"
+
+    def test_a_node_whose_build_asked_her_asks_no_model_while_its_code_is_as_it_was(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        """A guard of round 5's no model call: Stats' code, which its plan
+        built, reads no dataset, and her Solve's code that read hers was not
+        written. While her review waits and its code is as it was, its next
+        Solve asks its builder nothing."""
+        h, _alice_token, _hers, asked = _her_stats_build_asked_her(client, db, user_and_token, monkeypatch)
+        stats = next(n for n in h.spec()["dataflow"]["nodes"] if n.get("id") == h.stats)
+        assert str(stats.get("content") or "").strip() and not dataset_ids_in_code(stats["content"]), stats
+        before = len(asked)
+        h.validate("stats")
+        assert len(asked) == before, "a wait for her review asked the builder again"
+
+    def test_a_node_whose_code_changed_since_it_asked_to_read_nothing_is_held_no_more(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        """Departure a's residual: a node whose code reads nothing stayed
+        held while a request named it, though its code changed since. Its
+        next Solve asks its builder, whose code asks her again, and the node
+        then waits with its new code."""
+        h, _alice_token, _hers, asked = _her_stats_build_asked_her(client, db, user_and_token, monkeypatch)
+        _bob_changes(h, h.user, h.stats, content="import pandas as pd\n\nreturn pd.DataFrame({'count': [1]})")
+        before = len(asked)
+        h.validate("stats")
+        assert len(asked) == before + 1, "the request held a node whose code changed since it asked"
+        again = len(asked)
+        h.validate("stats")
+        assert len(asked) == again, "a wait for her review asked the builder again"
+
+    def test_his_own_ask_of_a_dataset_curio_ships_holds_his_loader_with_no_model_call(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        """N2: his build of a loader of a dataset Curio ships asks her for
+        it, and with no Dataset Finder to hold the wait, the filter of what
+        his run may read let go of his ask, so each build of his asked the
+        model again while she reviewed."""
+        from utk_curio.backend.app.agents.application import loader_datasets
+
+        h, _alice, alice_token, _bob, _shipped = _a_loader_on(client, db, user_and_token, monkeypatch,
+                                                              whose="shipped", dataset=SHIPPED)
+        finder = h.finder_attachment_id()
+        taken = client.delete(f"/api/agents/projects/{h.pid}/attachments/{finder}", headers=_auth(alice_token))
+        assert taken.status_code == 200, taken.get_data(as_text=True)
+        monkeypatch.setattr(loader_datasets, "_finder_of", lambda *args, **kwargs: None)
+        h.token = BOB_TOKEN
+        first = h.validate("load")[-1][1]
+        assert ((first.get("evidence") or {}).get("kind"), h.node_content(h.load)) == ("awaiting-owner", ""), first
+        [request] = _requests_of(client, h, alice_token)
+        assert (request["datasetId"], request["nodeIds"]) == (SHIPPED, [h.load]), request
+        built = len(h.dl_calls)
+        second = h.validate("load")[-1][1]
+        assert len(h.dl_calls) == built, "his own ask of a dataset Curio ships held no build of his"
+        assert (second.get("evidence") or {}).get("kind") == "awaiting-owner", second
+
+    def test_her_builds_ask_of_a_dataset_she_published_holds_no_build_of_his(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        """N2's other side: her build's ask of a dataset she published, which
+        his run reads from the shared catalog as one Curio ships, holds no
+        build of his, as a filter by what the dataflow lists alone would."""
+        from utk_curio.backend.app.projects import access
+
+        h, alice, alice_token, _bob, hers = _a_loader_on(client, db, user_and_token, monkeypatch, whose="hers",
+                                                         invite=False)
+        assert h.simulate("auto")[-1][1].get("status") == "completed"
+        _publishes(alice, monkeypatch, tmp_curio, hers)
+        access.add_editor(alice, h.pid, "bob")
+        h.validate("stats")
+        assert [(r["datasetId"], r["nodeIds"], r.get("herBuild")) for r in _requests_of(client, h, alice_token)] == [
+            (hers, [h.load], True)]
+        h.token = BOB_TOKEN
+        built = len(h.dl_calls)
+        h.validate("load")
+        assert len(h.dl_calls) > built, "her build's ask of a dataset she published held his build"
+
+    def test_her_apply_refused_for_an_editor_who_left_ends_the_picks_wait(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        """Departure b's trap: her Apply takes the request off her review,
+        and for an editor she took off the dataflow answers 409, which told
+        nothing, so the loader's record went on waiting on a request no one
+        could answer any more. It tells what her Dismiss tells."""
+        from utk_curio.backend.app.projects import access
+
+        h, alice, alice_token, bob, _his, done = _his_build_waits(client, db, user_and_token, monkeypatch)
+        assert _paused_on(done) == ("paused", ["load"]), done
+        [request] = _requests_of(client, h, alice_token)
+        access.remove_editor(alice, h.pid, bob.id)
+        applied = client.post(f"/api/dataflows/{h.pid}/datasets/requests/{request['proposalId']}/apply",
+                              headers=_auth(alice_token))
+        assert applied.status_code == 409, applied.get_data(as_text=True)
+        assert _requests_of(client, h, alice_token) == []
+        record = dr.source_record(h.spec(), h.load)
+        assert dr.source_wait(record) != dr.WAITS_FOR_INSTALL, record
+        h.token = alice_token
+        assert h.validate("load")[-1][1].get("verdict") != "awaiting-source"
