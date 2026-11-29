@@ -119,6 +119,14 @@ def _widget_of(h) -> str:
     return next(w.get("value") for w in (node.get("metadata") or {}).get("widgets") or [] if w.get("name") == "data")
 
 
+def _a_legacy_ref(h, alice, dataset_id: str) -> None:
+    """Alice's dataflow lists *dataset_id* by a ref with no folder, as a ref
+    written before the store kept folders does (``mutations._ref_from_item``'s
+    legacy ref): her change, which her record, holding folders, cannot hold."""
+    refs = list(h.spec()["dataflow"].get("datasets") or [])
+    _bob_changes(h, alice, datasets=[*refs, {"datasetId": dataset_id, "origin": "imported"}])
+
+
 def _unlisted_said(dataset_id: str) -> str:
     """What every place that says a build's run was stopped says of a run
     that reads *dataset_id*, which the dataflow does not list."""
@@ -805,8 +813,43 @@ class TestHerRecordEndsASearchAndFeedsTheBuilder:
     wait for another search until the dataflow holds a dataset it did not
     hold then, and hands each builder the dataflow's datasets. Both read the
     dataflow's doc's refs, which Bob's tab writes too: his ref to her dataset
-    ended her loader's wait, and her builder was handed it. Both read her own
-    record now (``installed.listed_by_the_owner``)."""
+    ended her loader's wait, and her builder was handed it. Both read what
+    the dataflow lists by one rule now (``dataset_resolution.listed_of``):
+    her own record while it has editors (``installed.listed_by_the_owner``),
+    its doc's refs while no one edits with her, which only she and agents
+    working for her write."""
+
+    def test_a_legacy_ref_with_no_folder_still_ties_her_loader_while_no_one_edits_with_her(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        """Her record holds folders, and a legacy ref has none: in a dataflow
+        no one edits with her, its dataset still ties her loader and reaches
+        her builder, as on main."""
+        alice, alice_token = user_and_token
+        hers = _a_dataset(alice, "Library branches")
+        h = _Harness(client, alice, alice_token, monkeypatch, discover_replies=[EMPTY], dl_replies=[_reads(hers)])
+        _a_legacy_ref(h, alice, hers)
+        done = h.simulate("auto")[-1][1]
+        assert done.get("status") == "completed", done
+        assert _read_by_the_loader(h) == [hers], h.node_content(h.load)
+
+    def test_once_an_editor_is_invited_a_legacy_ref_no_longer_counts(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        """The same dataflow with an editor reads her record, which holds no
+        ref without a folder: the legacy ref ties nothing until she adds the
+        dataset again, and her build waits for another search."""
+        from utk_curio.backend.app.projects import access
+
+        alice, alice_token = user_and_token
+        _account(db, "bob", "Bob", BOB_TOKEN)
+        hers = _a_dataset(alice, "Library branches")
+        h = _Harness(client, alice, alice_token, monkeypatch, discover_replies=[EMPTY], dl_replies=[_reads(hers)])
+        _a_legacy_ref(h, alice, hers)
+        access.add_editor(alice, h.pid, "bob")
+        done = h.simulate("auto")[-1][1]
+        assert (done.get("reason") or {}).get("message") == f"Load boundaries needs a source: {FOUND_NOTHING}", done
+        assert h.dl_calls == [], h.dl_calls
 
     def test_a_ref_bob_writes_ends_no_wait_for_another_search(
         self, client, db, user_and_token, tmp_curio, monkeypatch
