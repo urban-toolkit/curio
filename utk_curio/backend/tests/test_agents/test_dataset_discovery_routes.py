@@ -1952,8 +1952,10 @@ class TestARowsSolveIsWorkOnItsNode:
         """Solve this node runs on the loader: its Node Builder's live
         ``solve-node`` job in this process. A Solve of the whole plan is
         refused with 409, since it would solve the loader beside it: a node
-        of this plan is being solved. On 94ecfa4fee it started (200). Review
-        of #1664's final round, finding 6."""
+        of this plan is being solved. On 94ecfa4fee it passed every check
+        and asked for its batch's job (``started``), which this test does
+        not run, so it answered 500. Review of #1664's final round, finding
+        6."""
         user, token = user_and_token
         h = _Harness(client, user, token, monkeypatch)
         node_builder = h.node_builder_attachment_id()
