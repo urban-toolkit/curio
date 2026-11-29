@@ -713,9 +713,7 @@ def _record_change(entry, change: Change, point: Optional[dict], touched: Touche
                    before: dict[str, Optional[str]]) -> None:
     state = _state(entry)
     if change.origin == dataflow_docs.TAKEN_IN_ORIGIN:
-        # No one's change (dataflow_docs._its_own): no person's typing spans
-        # it, so each typing under way is its point first, ending before it.
-        close_typing(entry)
+        _close_each_before(entry)
     by = (point or {}).get("by") or _by(change.origin)
     for node in touched.contents:
         state.authors[node] = by
@@ -749,6 +747,22 @@ def _record_change(entry, change: Change, point: Optional[dict], touched: Touche
     if touched.graph():
         _add(entry, {"kind": GRAPH, "what": _graph_label(touched), "by": by,
                      **_place(entry, change.start, change.end)})
+
+
+def _close_each_before(entry) -> None:
+    """Before a change that is no one's (``dataflow_docs.TAKEN_IN_ORIGIN``):
+    each typing under way is its point, ending where its last change ended,
+    with the code its node held there as the log holds it, so neither its
+    span nor its note holds that change. Every person's typing: a typing
+    point holds the dataflow over its whole span, so one that went on past
+    such a change would hold it, whatever node it changed."""
+    state = _kept(entry)
+    if state is None:
+        return
+    for key, typing in list(state.typing.items()):
+        place = (typing.doc, typing.day, typing.end)
+        flow = _dataflows_at(entry.folder(), [place]).get(place)
+        _close(entry, key, end=typing.end, code=_node_code(flow, typing.node) if flow is not None else None)
 
 
 def _typed(entry, tab: Tab, by: dict, node: str, change: Change, parent: Optional[str]) -> None:

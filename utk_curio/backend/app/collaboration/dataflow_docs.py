@@ -133,10 +133,14 @@ that names no package reads as the packages of the dataflow's nodes; a writer
 that names those in it says which they are (:func:`write`'s *backfilled*), and
 they name nothing anew. yrs holds a struct whose dependency is missing, and a
 deletion of what the doc does not hold yet, until a later update brings it,
-and lands it in that update's transaction, while every tab can name the
-owner's next item and the server's ahead. So a transaction is its origin's
-only when it took in no more than its own input carried (:func:`_its_own`);
-one that took in more is no one's (:data:`TAKEN_IN_ORIGIN`): it names nothing
+and lands it in that update's transaction (a struct past a gap in its own
+client's clocks it lands at once, without moving the state vector), while
+every tab can name the owner's next item and the server's ahead. So nothing
+another socket sent may wait inside the doc: a tab's update is refused at the
+door, before it applies, unless it reads as yrs reads it and lands whole now
+(:func:`_at_the_door`). Behind the door, a transaction is its origin's only
+when it took in no more than its own input carried (:func:`_its_own`); one
+that took in more is no one's (:data:`TAKEN_IN_ORIGIN`): it names nothing
 anew of hers, what it takes out with her origin leaves her record, its point
 of the history names no one, and its update goes to every tab.
 
@@ -224,12 +228,12 @@ SPEC_ORIGIN = "spec"
 RULES_ORIGIN = "rules"
 #: The origin the history and the owner's record take a transaction for when
 #: it took in more than its own input carried (:func:`_its_own`): what another
-#: input left waiting. yrs holds a struct whose dependency is missing, and a
-#: deletion of what the doc does not hold yet, until a later update brings
-#: it, and lands it in that update's transaction; and every tab can name an
-#: owner's next item ahead (her tab's client id and next clock), and the
-#: server's. Such a transaction is no one's: its point names no one, and the
-#: owner's record gains nothing from it.
+#: input left waiting. yrs holds a struct whose dependency is missing until a
+#: later update brings it, and lands it in that update's transaction, and
+#: every tab can name an owner's next item ahead (her tab's client id and next
+#: clock), and the server's. The door lets nothing wait (:func:`_at_the_door`);
+#: should something land so all the same, its transaction is no one's: its
+#: point names no one, and the owner's record gains nothing from it.
 TAKEN_IN_ORIGIN = "taken in"
 #: What a tab whose connection a merge rule took out is told, on its socket.
 CONNECTION_DROPPED_EVENT = "connection_dropped"
@@ -382,10 +386,6 @@ class _OpenDoc:
         self.uses = None
         self.uses_touched = False
         self.uses_watching = None
-        #: The deletions tabs' updates left waiting for what the doc does not
-        #: hold yet: each client's spans of clocks, ``(first, past the last)``
-        #: (:func:`_left_waiting`).
-        self.waiting_deletes: dict[int, list[tuple[int, int]]] = {}
         # Guarded by this module's lock.
         self.changed_at: Optional[float] = None
         self.dirty_since: Optional[float] = None
@@ -770,7 +770,6 @@ def _attach(entry: _OpenDoc, doc) -> None:
     entry.doc = doc
     entry.doc_id = doc_mapping.doc_id(doc)
     entry.updates = []
-    entry.waiting_deletes = {}  # nothing waits in a doc attached anew
     entry.awareness = Awareness(doc)
     entry.awareness.set_local_state(None)  # the server is no one in the room
     _put_agents_back(entry)
@@ -2110,22 +2109,35 @@ def _state_vector(data: bytes) -> dict[int, int]:
     return clocks
 
 
-def _carried(update: bytes) -> update_reads.Carried:
-    """What the update *update* carries, read from its own bytes
-    (``update_reads.carried``): each client's clocks it holds structs at, and
-    those it deletes. Nothing, for an update that does not read: no clock its
-    apply moves is then one it carried."""
-    return update_reads.carried(update) or update_reads.Carried({}, {})
+def _at_the_door(entry: _OpenDoc, data: bytes, held: dict[int, int]) -> tuple[Optional[update_reads.Read],
+                                                                              Optional[str]]:
+    """A tab's update *data* at the open doc's door, before it applies: read
+    as yrs reads it (``update_reads.read``), and why it is refused, or
+    ``None``. Nothing another socket sent may wait inside the doc for an
+    update yet to come, so the doc takes an update only when it lands whole
+    now, the doc holding each client's clocks before *held*: none of its
+    structs starts past its client's clocks, needs an origin, a right origin
+    or a type the doc does not hold, nor is the server's own, and it deletes
+    nothing the doc does not hold (``update_reads.waits``). One that does
+    not read as yrs reads it is refused too."""
+    its = update_reads.read(data)
+    if its is None:
+        return None, "it does not read as yrs reads it"
+    own = entry.doc.client_id
+    if any(struct.client == own for struct in its.structs):
+        return its, "it holds structs of the server's own client"
+    return its, update_reads.waits(its, held)
 
 
 def _its_own(before: dict[int, int], now: dict[int, int], carried: dict[int, list[tuple[int, int]]]) -> bool:
     """Whether a transaction that moved the doc's clocks from *before* to
     *now* took in only what its input carried, *carried* each client's clocks
-    its input holds structs at (:func:`_carried`): its input holds every
-    clock it moved. One that moved a clock its input does not hold, of a
-    client it does not carry or past what it carries, took in structs that
+    its input holds structs at (``update_reads.carried_by``): its input holds
+    every clock it moved. One that moved a clock its input does not hold, of
+    a client it does not carry or past what it carries, took in structs that
     another input left waiting for it, and is no one's
-    (:data:`TAKEN_IN_ORIGIN`)."""
+    (:data:`TAKEN_IN_ORIGIN`). The door lets nothing wait
+    (:func:`_at_the_door`): this is the second line behind it."""
     return all(update_reads.covers(carried, client, before.get(client, 0), clock)
                for client, clock in now.items() if before.get(client) != clock)
 
@@ -2140,43 +2152,6 @@ def _the_servers_own(entry: _OpenDoc, before: dict[int, int]) -> bool:
     now = _clocks(entry.doc)
     client = entry.doc.client_id
     return _its_own(before, now, {client: [(before.get(client, 0), now.get(client, 0))]})
-
-
-def _deletions_landed(entry: _OpenDoc, now: dict[int, int]) -> bool:
-    """Whether a deletion a tab's earlier update left waiting
-    (:func:`_left_waiting`) may have landed in the apply that left the doc
-    at the clocks *now*: yrs tries what waits at each apply, and deletes what
-    the doc holds by then. What still waits stays noted."""
-    landed = False
-    for client, spans in list(entry.waiting_deletes.items()):
-        held = now.get(client, 0)
-        if spans[0][0] >= held:
-            continue
-        landed = True
-        left = [(max(start, held), end) for start, end in spans if end > held]
-        if left:
-            entry.waiting_deletes[client] = left
-        else:
-            del entry.waiting_deletes[client]
-    return landed
-
-
-def _left_waiting(entry: _OpenDoc, deletes: Iterable[dict[int, list[tuple[int, int]]]],
-                  now: dict[int, int]) -> None:
-    """Note each deletion of *deletes*, the updates of one apply's
-    (:func:`_carried`), whose clocks the doc, at the clocks *now*, does not
-    hold yet: it waits, and lands in a later apply (:func:`_deletions_landed`).
-    A tab deletes only what its doc holds, so a tab's honest update leaves
-    none waiting."""
-    waiting: dict[int, list[tuple[int, int]]] = {}
-    for each in deletes:
-        for client, spans in each.items():
-            held = now.get(client, 0)
-            waiting.setdefault(client, []).extend((max(start, held), end) for start, end in spans if end > held)
-    for client, spans in update_reads.joined(waiting).items():
-        entry.waiting_deletes[client] = update_reads.joined(
-            {client: entry.waiting_deletes.get(client, []) + spans},
-        )[client]
 
 
 def _noted(entry: _OpenDoc, origin, own: bool, *, backfilled: Iterable[str] = ()) -> None:
@@ -2692,12 +2667,16 @@ def _apply_updates(entry: _OpenDoc, updates: dict[str, list[_Queued]], answers: 
     """A batch's updates (:func:`_apply_batch`), each socket's as one
     transaction, the sockets in the order each first came.
 
-    A socket's transaction is its tab's only when it took in nothing but what
-    the socket's updates carried (:func:`_its_own`, :func:`_deletions_landed`).
-    One that took in what another input left waiting is no one's
-    (:data:`TAKEN_IN_ORIGIN`): the owner's record gains nothing from it, its
-    point of the history names no one, and its update goes to every tab, the
-    socket's own too, which never sent all of it."""
+    Each update comes to the door first (:func:`_at_the_door`), each on the
+    doc as the socket's earlier ones left it: one that would leave anything
+    waiting, or does not read as yrs reads it, is refused ``invalid_message``,
+    as one that does not apply, and logged. Behind the door, a socket's
+    transaction is its tab's only when it took in nothing but what the
+    socket's applied updates carried (:func:`_its_own`). One that took in what
+    another input left waiting is no one's (:data:`TAKEN_IN_ORIGIN`): the
+    owner's record gains nothing from it, its point of the history names no
+    one, and its update goes to every tab, the socket's own too, which never
+    sent all of it."""
     _roll(entry)
     clocks = _clocks(entry.doc)
     changes: list[tuple[Optional[str], list[bytes]]] = []
@@ -2714,17 +2693,20 @@ def _apply_updates(entry: _OpenDoc, updates: dict[str, list[_Queued]], answers: 
         #: typing, a socket's most updates, leaves their count alone.
         appeared: dict[str, tuple] = {}
         held = len(graph[1])
-        #: Each client's clocks the socket's updates hold structs at, and the
-        #: deletions of those that applied.
+        #: Each client's clocks the socket's applied updates hold structs at,
+        #: and the clocks the doc holds as each of its updates comes to the
+        #: door: one lands whole on those its earlier ones left.
         carried: dict[int, list[tuple[int, int]]] = {}
-        deletes: list[dict[int, list[tuple[int, int]]]] = []
+        holds = dict(clocks)
         with entry.doc.transaction(origin=sid):
             for item in items:
                 if item.data == b"\x00\x00":
                     continue
-                its = _carried(item.data)
-                for client, spans in its.structs.items():
-                    carried.setdefault(client, []).extend(spans)
+                its, why = _at_the_door(entry, item.data, holds)
+                if why is not None:
+                    logger.warning("dataflow %s: an update from %s was refused: %s", entry.project_id, sid, why)
+                    _refuse(answers, sid, "invalid_message")
+                    continue
                 try:
                     entry.doc.apply_update(item.data)
                 except (ValueError, RuntimeError, IndexError, AssertionError):
@@ -2732,16 +2714,16 @@ def _apply_updates(entry: _OpenDoc, updates: dict[str, list[_Queued]], answers: 
                                 exc_info=True)
                     _refuse(answers, sid, "invalid_message")
                 else:
-                    deletes.append(its.deletes)
+                    for client, spans in update_reads.carried_by(its).structs.items():
+                        carried.setdefault(client, []).extend(spans)
+                        holds[client] = max(holds.get(client, 0), spans[-1][1])
                     count = len(entry.doc.get("edges", type=Map))
                     if count > held:
                         _appeared(entry.doc, graph[1], appeared)
                     held = count
         tab = history.Tab(sid, items[-1].me)
         now = _clocks(entry.doc)
-        landed = _deletions_landed(entry, now)
-        own = _its_own(clocks, now, update_reads.joined(carried)) and not landed
-        _left_waiting(entry, deletes, now)
+        own = _its_own(clocks, now, update_reads.joined(carried))
         if not own:
             logger.warning("dataflow %s: an update from %s landed what another left waiting; the change is no "
                            "one's", entry.project_id, sid)
