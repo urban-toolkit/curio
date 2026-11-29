@@ -703,6 +703,43 @@ describe("the map's history lists a Play once, from when it reached the map", ()
     expect(times()).toEqual([[stamp(5), stamp(5)]]);
     expect(mockEvents).toContain(handsOn(REDRAWN));
   });
+
+  test("repro: a Play whose run ends on any outside output, while its document waits, leaves its moment to no later drawing", async () => {
+    // A Play overtakes the map's own drawing while its document waits in the
+    // widgets pass. Its run ends there: the node is given back what it showed
+    // before, from outside (useServerRun's `showOnNode`, `played.before`), an
+    // output that is neither a success nor an error. Its document then finds
+    // the node no longer running, and draws nothing (review of #1666, round 3).
+    await drawingOnItsOwn();
+    at(1);
+    await playsServerPart(PLAYED_POINTS);
+    mockWidgetsPass.held = true;
+    await playsBrowserPart();
+    expect(mockWidgetsPass.waiting).toHaveLength(1);
+    await act(async () => {
+      handTheMap({ serverOutput: { seq: 2, output: { code: "", content: "" } } });
+    });
+    expect(mapData().output?.code).toBe("");
+    await act(async () => {
+      canvas.cancelRun();
+    });
+    at(3);
+    await ownDrawingEnds();
+    mockWidgetsPass.held = false;
+    await act(async () => {
+      mockWidgetsPass.waiting.splice(0).forEach((pass) => pass());
+    });
+    // Later, new rows reach the map, and it draws them on its own: no run asked for that drawing.
+    at(5);
+    await act(async () => {
+      handTheMap({ input: REDRAWN });
+    });
+    await waitFor(() => expect(history.entries()).toHaveLength(1));
+
+    // It is listed from its own start, not from when the ended Play reached the map.
+    expect(times()).toEqual([[stamp(5), stamp(5)]]);
+    expect(mockEvents).toContain(handsOn(REDRAWN));
+  });
 });
 
 test("guard: a drawing that ends during the run's part on the server keeps its outcome, and the Play ends on its own drawing's hand-on", async () => {
