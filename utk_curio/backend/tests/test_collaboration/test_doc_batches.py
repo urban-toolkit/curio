@@ -480,14 +480,18 @@ def _added(node_id: str, node_type: str):
 
 
 def test_two_tabs_updates_in_one_batch_are_each_credited_to_its_own_tab(room, monkeypatch):
-    """Behind alice's update, ana's tab (alice's own) adds a node of a package
-    of alice's and bob's a node of a package of his, and both come in one
+    """ana's tab (alice's own) and bob's have typed. Behind alice's update,
+    ana's tab adds a node of a package of alice's and bob's a node of a
+    package of his, neither from its tab's first clock, and both come in one
     batch: each socket's transaction took in only what its tab sent, so each
     is its tab's, as before. alice's record of what her dataflow names gains
     her package and not his, and each node's point is named after its tab."""
     from utk_curio.backend.app.collaboration import history, owner_uses
 
-    tabs, _everyone = _room_of_tabs(room)
+    tabs, everyone = _room_of_tabs(room)
+    for name in ("ana", "bob"):
+        assert tabs[name].edit(_type(f"# {name} first\n"))[0]["ok"] is True
+    _take(everyone)
     burst = _Burst(room, monkeypatch)
     count = len(history.points(room.owner_key, room.project_id))
     answers: dict = {}
