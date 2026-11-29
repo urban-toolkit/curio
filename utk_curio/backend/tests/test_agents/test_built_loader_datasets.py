@@ -56,6 +56,7 @@ from utk_curio.backend.tests.test_agents.test_finder_candidates_usable import (
     _requests_of,
 )
 from utk_curio.backend.tests.test_agents.test_finder_follow_ups import _listed, _resume_said, _the_owner_applies
+from utk_curio.backend.tests.test_agents.test_finder_found_nothing import EMPTY, FOUND_NOTHING, SEARCH
 
 #: A dataset Curio ships, small enough for a test's install.
 SHIPPED = "data.curio.example-pedestrians-by-hour"
@@ -116,6 +117,46 @@ def _widget_of(h) -> str:
     """The dataset the loader's Data widget ``data`` holds now."""
     node = next(n for n in h.spec()["dataflow"]["nodes"] if n.get("id") == h.load)
     return next(w.get("value") for w in (node.get("metadata") or {}).get("widgets") or [] if w.get("name") == "data")
+
+
+def _unlisted_said(dataset_id: str) -> str:
+    """What every place that says a build's run was stopped says of a run
+    that reads *dataset_id*, which the dataflow does not list."""
+    return f"its run reads {dataset_id}, which this dataflow does not list"
+
+
+def _solve_this_node_on(h, node_id: str) -> dict:
+    """Solve this node on the node *node_id*, from the chat of its own Node
+    Builder, to its end: its done payload."""
+    from utk_curio.backend.tests.test_agents.test_dataset_discovery_routes import _sse_events
+
+    solved = h.client.post(
+        f"/api/agents/projects/{h.pid}/attachments/{h.node_builder_attachment_id(node_id)}/solve-node",
+        json={"nodeId": node_id}, headers=_auth(h.token),
+    )
+    assert solved.status_code == 200, solved.get_data(as_text=True)
+    return _sse_events(solved)[-1][1]
+
+
+def _blocks_the_builder_reads(h, monkeypatch) -> list[str]:
+    """The dataflow blocks the loaders' builders are handed from now on, each
+    as the message that holds the dataflow's datasets: filled as they are
+    asked."""
+    from utk_curio.backend.app.agents.infrastructure import providers
+
+    scripted = providers.run_chat_turn
+    blocks: list[str] = []
+
+    def _run(config, messages, **kwargs):
+        frame = (messages[-1].get("content") if messages else "") or ""
+        if "[delegated task" in frame and "discoveryReplyContract" not in frame and any(
+                f'"nodeId": "{node_id}"' in frame for node_id in h.loaders):
+            blocks.extend(str(m.get("content") or "") for m in messages
+                          if "Datasets in this dataflow" in str(m.get("content") or ""))
+        return scripted(config, messages, **kwargs)
+
+    monkeypatch.setattr("utk_curio.backend.app.agents.infrastructure.providers.run_chat_turn", _run)
+    return blocks
 
 
 def _the_builder_writes(h, monkeypatch, node_id: str, code: str | None = None, *, meanwhile=None) -> None:
@@ -703,6 +744,142 @@ class TestABuildsRunReadsOnlyWhatSheListed:
         )
         outcome = loader_datasets.before_the_run(loop, asker=None, parent_coord="")
         assert outcome is not None and outcome.get("verdict") == "fail", outcome
+
+    def test_her_solve_this_node_whose_slice_reads_his_dataset_says_nothing_ran(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        """The words of the stop (``unlisted-dataset``), in Solve this node:
+        Bob typed into the loader code that reads a dataset of his own store,
+        which her runs do not read and the dataflow does not list. Her Solve
+        this node of the node it feeds runs nothing and says why, in its chat
+        and on its row (``notRun``), not that every attempt is listed with the
+        code it ran."""
+        from utk_curio.backend.app.projects import access
+
+        alice, alice_token = user_and_token
+        bob = _account(db, "bob", "Bob", BOB_TOKEN)
+        his = _a_dataset(bob, "Library branches")
+        h = _Harness(client, alice, alice_token, monkeypatch, goal=f"load the pedestrians from {SHIPPED}",
+                     dl_replies=[_reads(SHIPPED)])
+        assert h.simulate("auto")[-1][1].get("status") == "completed"
+        access.add_editor(alice, h.pid, "bob")
+        _bob_changes(h, bob, h.load, content=_reads(his))
+        since = len(h.exec_payloads)
+        solved = _solve_this_node_on(h, h.stats)
+        assert not _ran(h, his, since), h.exec_payloads[since:]
+        said = h.session_turns(h.node_builder_attachment_id(h.stats))[-1].get("text")
+        assert said == f"Not run: {_unlisted_said(his)}. Nothing was written.", said
+        assert solved.get("notRun") == _unlisted_said(his), solved
+
+    def test_her_plan_build_of_a_node_whose_slice_reads_his_dataset_says_nothing_ran(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        """The same stop in Build & validate: the plan pauses on the node
+        saying why, and the chat that asked says it once, not that each
+        attempt's code is in the node's chat."""
+        from utk_curio.backend.app.projects import access
+
+        alice, alice_token = user_and_token
+        bob = _account(db, "bob", "Bob", BOB_TOKEN)
+        his = _a_dataset(bob, "Library branches")
+        h = _Harness(client, alice, alice_token, monkeypatch, goal=f"load the pedestrians from {SHIPPED}",
+                     dl_replies=[_reads(SHIPPED)])
+        h.validate("load")
+        access.add_editor(alice, h.pid, "bob")
+        _bob_changes(h, bob, h.load, content=_reads(his))
+        since, before = len(h.exec_payloads), len(h.session_turns(h.att))
+        done = h.simulate("auto")[-1][1]
+        assert not _ran(h, his, since), h.exec_payloads[since:]
+        reason = done.get("reason") or {}
+        assert (done.get("status"), reason.get("ref")) == ("paused", "stats"), done
+        assert reason.get("message") == (f"{_unlisted_said(his)}, so nothing ran or was written: edit the code "
+                                         "that reads it, then continue"), reason
+        assert _new_turns(h, h.att, before).count(f"Stats: {_unlisted_said(his)}, so nothing ran.") == 1
+
+
+# ── With our #1660: a Dataset Finder that found nothing usable ───────────────
+
+
+class TestHerRecordEndsASearchAndFeedsTheBuilder:
+    """Our #1660 (5.9) has a loader whose Dataset Finder found nothing usable
+    wait for another search until the dataflow holds a dataset it did not
+    hold then, and hands each builder the dataflow's datasets. Both read the
+    dataflow's doc's refs, which Bob's tab writes too: his ref to her dataset
+    ended her loader's wait, and her builder was handed it. Both read her own
+    record now (``installed.listed_by_the_owner``)."""
+
+    def test_a_ref_bob_writes_ends_no_wait_for_another_search(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        from utk_curio.backend.app.projects import access
+
+        alice, alice_token = user_and_token
+        bob = _account(db, "bob", "Bob", BOB_TOKEN)
+        hers = _a_dataset(alice, "Library branches")
+        h = _Harness(client, alice, alice_token, monkeypatch, discover_replies=[EMPTY], dl_replies=[_reads(hers)])
+        access.add_editor(alice, h.pid, "bob")
+        done = h.simulate("auto")[-1][1]
+        assert (done.get("reason") or {}).get("message") == f"Load boundaries needs a source: {FOUND_NOTHING}", done
+        refs = list(h.spec()["dataflow"].get("datasets") or [])
+        _bob_changes(h, bob, datasets=[*refs, {"datasetId": hers}])
+        built = len(h.dl_calls)
+        h.simulate("auto")
+        assert len(h.dl_calls) == built, h.dl_calls[built:]
+        assert _plan_session(h)["nodeStates"]["load"] == SEARCH
+        assert not _ran(h, hers), h.exec_payloads
+
+    def test_a_ref_bob_writes_reaches_no_builder(self, client, db, user_and_token, tmp_curio, monkeypatch):
+        """Her loader's goal names a dataset she listed, so its builder is
+        asked: the dataflow block it is handed lists hers, never the one Bob's
+        ref names."""
+        from utk_curio.backend.app.projects import access
+
+        alice, alice_token = user_and_token
+        bob = _account(db, "bob", "Bob", BOB_TOKEN)
+        hers = _a_dataset(alice, "Library branches")
+        listed = _a_dataset(alice, "Ward offices")
+        h = _Harness(client, alice, alice_token, monkeypatch, goal=f"load the ward offices from {listed}",
+                     dl_replies=[_reads(listed)])
+        access.add_editor(alice, h.pid, "bob")
+        _her_add_to_project(client, h, alice_token, listed)
+        refs = list(h.spec()["dataflow"].get("datasets") or [])
+        _bob_changes(h, bob, datasets=[*refs, {"datasetId": hers}])
+        blocks = _blocks_the_builder_reads(h, monkeypatch)
+        h.simulate("auto")
+        assert blocks and all(listed in block for block in blocks), blocks
+        assert not any(hers in block for block in blocks), blocks
+
+    def test_his_goal_naming_her_unlisted_dataset_runs_no_round_as_one_that_exists_nowhere(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        """The no-rounds test our #1660 and this PR owe each other: a goal
+        naming a dataset id that resolves nowhere for its builder ties
+        nothing, so once its Dataset Finder finds nothing usable, no round
+        runs. His build cannot see her store, so an id of hers in the goal is
+        one of those: his build runs no round and pauses on the loader, as for
+        an id that exists nowhere, and asks her for nothing."""
+        from utk_curio.backend.app.projects import access
+
+        alice, alice_token = user_and_token
+        _account(db, "bob", "Bob", BOB_TOKEN)
+        hers = _a_dataset(alice, "Employee salaries")
+
+        def his_build(dataset_id: str):
+            h = _Harness(client, alice, alice_token, monkeypatch, goal=f"load the employee salaries from {dataset_id}",
+                         discover_replies=[EMPTY], dl_replies=[_reads(dataset_id)])
+            access.add_editor(alice, h.pid, "bob")
+            h.token = BOB_TOKEN
+            return h, h.simulate("auto")[-1][1]
+
+        h, done = his_build(hers)
+        assert (len(h.dl_calls), h.exec_payloads) == (0, []), h.dl_calls
+        reason = done.get("reason") or {}
+        assert (done.get("status"), reason.get("kind")) == ("paused", "awaiting-source"), done
+        assert reason.get("message") == f"Load boundaries needs a source: {FOUND_NOTHING}", reason
+        assert _requests_of(client, h, alice_token) == []
+        nowhere, nowhere_done = his_build("imported.x000000000000")
+        assert (len(nowhere.dl_calls), (nowhere_done.get("reason") or {}).get("message")) == (
+            0, reason.get("message")), nowhere_done
 
 
 # ── No editor's build looks into her store ───────────────────────────────────
