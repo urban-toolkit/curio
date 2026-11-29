@@ -425,9 +425,11 @@ def wait_before_the_rounds(loop, *, asker, parent_coord: str) -> dict | None:
     (``dataset_resolution.declined_of``): unless the node holds a newer source
     of its own (:func:`_newer_own_source`), as a pick that waits is ended. A
     node whose wait no Finder holds, a loader whose Finder is gone or a node
-    of any other kind, waits while a request names it, and while the
-    dataflow has editors, so does a node a node of whose slice reads what a
-    request names that node for (:func:`_asked_upstream`)."""
+    of any other kind, waits while a request names it, a loader whose
+    Finder's record holds no such wait while a request names it for what its
+    code reads, and while the dataflow has editors, so does a node a node of
+    whose slice reads what a request names that node for
+    (:func:`_asked_upstream`)."""
     if asker is None:
         return None
     spec = dataflow_docs.read(loop.user_key, loop.project_id) or loop.spec
@@ -447,7 +449,10 @@ def wait_before_the_rounds(loop, *, asker, parent_coord: str) -> dict | None:
             "wait": agents_dataset_resolution.WAITS_FOR_INSTALL,
         }
         return loop._awaiting_source(state, rounds=0, after=None, stopped_by=None)
-    named = _asked_for(asker, loop.project_id, loop.node_id) if not finder else []
+    # A Finder attached after her ask, as a later build's search attaches one,
+    # holds no wait: the request still holds it while the code reads its dataset.
+    reading = set(reads(node, str(node.get("content") or ""))) if finder else None
+    named = _asked_for(asker, loop.project_id, loop.node_id, reading=reading)
     named = named or _asked_upstream(loop, spec, asker)
     if named:
         # An editor's drawer does not list what her own build asked for.
@@ -652,14 +657,16 @@ def _requested(asker, project_id: str) -> list[dict]:
         return []
 
 
-def _asked_for(asker, project_id: str, node_id: str) -> list[dict]:
+def _asked_for(asker, project_id: str, node_id: str, *, reading: set[str] | None = None) -> list[dict]:
     """The pick rows of the datasets a request that names the node *node_id*
     asks the owner for, which no Dataset Finder of the node holds the wait
-    of: each named as its request names it to every editor, by its title, or
-    by its id alone for what her build asked for (``herBuild``), as the build
-    that asked named it."""
+    of, and with *reading*, only those of them its code reads now: each named
+    as its request names it to every editor, by its title, or by its id alone
+    for what her build asked for (``herBuild``), as the build that asked
+    named it."""
     return [_request_row(request) for request in _requested(asker, project_id)
-            if node_id in (request.get("nodeIds") or [])]
+            if node_id in (request.get("nodeIds") or [])
+            and (reading is None or str(request.get("datasetId") or "") in reading)]
 
 
 def _request_row(request: dict) -> dict:
