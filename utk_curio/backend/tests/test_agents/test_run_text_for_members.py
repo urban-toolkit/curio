@@ -59,6 +59,8 @@ PRINTED = {
     "trees": "TREES-ROWS elm,oak",
     "lights": "LIGHTS-ROWS 1,40",
     "bus": "BUS-ROWS Clark,22",
+    "coll": "COLLECTION-ROWS rec-1.wav",
+    "group": "GROUP-ROWS Clark,22",
 }
 
 
@@ -155,6 +157,22 @@ def flow(client, db, user_and_token, sandbox, tmp_path, monkeypatch):
         pid=pid, key=_user_dir_key(alice), people={"alice": alice, "bob": bob},
         tokens={"alice": alice_token, "bob": BOB_TOKEN}, nodes={n["id"]: n for n in nodes},
     )
+
+
+def _another_dataflow(client, flow, nodes: list) -> SimpleNamespace:
+    """A second dataflow of alice's, of *nodes*, with bob invited to edit it."""
+    from utk_curio.backend.app.projects import access
+
+    resp = client.post("/api/projects", data=json.dumps({
+        "name": "Recordings and transit",
+        "spec": {"dataflow": {"name": "Recordings and transit", "nodes": nodes, "edges": []}},
+        "outputs": [],
+    }), headers=auth_headers(flow.tokens["alice"]))
+    assert resp.status_code == 201, resp.get_data(as_text=True)
+    pid = resp.get_json()["id"]
+    access.add_editor(flow.people["alice"], pid, "bob")
+    return SimpleNamespace(pid=pid, key=flow.key, people=flow.people, tokens=flow.tokens,
+                           nodes={n["id"]: n for n in nodes})
 
 
 def _play(client, flow, who: str, node_id: str, input_ref: dict | None = None) -> dict:
@@ -419,6 +437,42 @@ def test_an_editor_reads_what_a_run_on_a_listed_or_a_shipped_dataset_printed(app
         assert PRINTED[node_id] in _agent_reads(app, flow, "bob", node_id), node_id
         runtime = _build_context(flow, "bob", node_id)["runtime"]
         assert PRINTED[node_id] in str(runtime.get("message") or ""), runtime
+
+
+def test_an_editor_reads_what_a_run_on_a_listed_collection_or_layer_group_printed(
+    app, client, flow, tmp_path, monkeypatch,
+):
+    """A run on a collection alice's dataflow lists, and one on a layer group
+    whose layers it lists, show bob what they printed, as before: the
+    collection resolves for his runs as a dataset and is found for them as a
+    collection, and the group's layers, which the run read one by one,
+    resolve for his runs too."""
+    from utk_curio.backend.app.datasets.service import DatasetCatalogService
+    from utk_curio.backend.app.discovery.infrastructure import storage
+    from utk_curio.backend.tests.test_datasets.test_editor_datasets import REPO, _a_collection
+
+    # The committed Discovery Catalog, whose source the collection's files are of.
+    monkeypatch.setenv(storage.ENV_ROOT, str(REPO / "discovery"))
+    alice = flow.people["alice"]
+    collection = _a_collection(alice, tmp_path)
+    group = "gpkg.xtransitlayers"
+    for name, body in (("stops", BUS_STOPS), ("routes", b"route,stops\n22,40\n")):
+        DatasetCatalogService(alice)._mutations._install_imported_bytes(
+            body, f"transit_{name}.csv", "csv", title=f"Transit ({name})", group_id=group, layer_name=name,
+        )
+    other = _another_dataflow(client, flow, [
+        {"id": "coll", "type": CODE, "goal": "show the recordings",
+         "content": f'# node coll\nc = curio_load_collection("{collection}")\nprint(c)\nreturn c'},
+        {"id": "group", "type": CODE, "goal": "show the transit layers",
+         "content": f'# node group\nlayers = curio_load_data("{group}")\nprint(layers)\nreturn layers'},
+    ])
+    _install(client, flow.tokens["alice"], other.pid, collection)
+    _install(client, flow.tokens["alice"], other.pid, group)
+
+    for node_id in ("coll", "group"):
+        _play(client, other, "alice", node_id)
+        read = _agent_reads(app, other, "bob", node_id)
+        assert PRINTED[node_id] in read, f"bob's agent did not read what alice's {node_id} printed: {read}"
 
 
 def test_an_editor_reads_the_status_and_times_of_a_run_whose_text_he_cannot_read(app, client, flow):

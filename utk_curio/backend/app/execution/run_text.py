@@ -211,9 +211,9 @@ class RunText:
         collections = [i for i in collections if i not in self._collections]
         if not datasets and not collections:
             return
-        account = self._account()
         lock = _LOOKUPS.get()
         with lock if lock is not None else contextlib.nullcontext():
+            account = self._account()
             resolved = self._resolved_datasets(account, datasets) if datasets else set()
             found = self._found_collections(account, collections) if collections else set()
         for dataset_id in datasets:
