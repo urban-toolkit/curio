@@ -77,9 +77,9 @@ class TestReachability:
     ):
         driver = _driver(client, user_and_token, monkeypatch)
         # A plan names the datasets its loaders read: a loader reading one
-        # the attempt does not install (data-pool-vega-2's shipped ones) asks
-        # its Dataset Finder first otherwise, which the oracle answers with
-        # no card, and is then built only from a dataset tied to it.
+        # the attempt does not install asks its Dataset Finder first
+        # otherwise, which the oracle answers with no card, and is then built
+        # only from a dataset tied to it.
         result = oracle_attempt(
             fixture, driver, templates=TEMPLATES, example=_example(fixture), name_uninstalled_reads=True,
         )
