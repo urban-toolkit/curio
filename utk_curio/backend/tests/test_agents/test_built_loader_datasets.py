@@ -41,6 +41,7 @@ from utk_curio.backend.app.agents.application import dataset_resolution as dr
 from utk_curio.backend.app.datasets.domain.code_refs import dataset_ids_in_code
 from utk_curio.backend.tests._support.agent_routes import _auth
 from utk_curio.backend.tests.test_agents.test_dataset_discovery_routes import (
+    CA,
     DL,
     TWO_LOADERS,
     _a_dataset,
@@ -1813,4 +1814,374 @@ class TestAWaitForHerReviewAsksNoModel:
         assert len(h.dl_calls) == built, h.dl_calls[built:]
         assert ((dr.source_record(h.spec(), h.load) or {}).get("declined") or {}).get("datasetId") == hers
         assert _requests_of(client, h, alice_token) == []
+        assert not _ran(h, hers), h.exec_payloads
+
+
+# ── The review of round 5: what counts as Curio's ───────────────────────────
+
+
+def _publishes(alice, monkeypatch, tmp_curio, dataset_id: str) -> None:
+    """Alice publishes *dataset_id* to the shared Data Catalog, which every
+    account reads: its copy there keeps its id and its layer group."""
+    from utk_curio.backend.app.datasets.application.catalog_service import DatasetCatalogService
+
+    monkeypatch.setenv("CURIO_CATALOG_ROOT", str(tmp_curio / "shared-catalog"))
+    DatasetCatalogService(alice).publish_dataset(dataset_id, {})
+
+
+def _a_round(h, node: dict):
+    """A build's round of *node* in the harness's dataflow, as
+    ``VerifiedRounds`` hands the checks one: the candidate is the node's code."""
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        user_key=h.ukey, project_id=h.pid, node_id=node["id"], node=node, spec=h.spec(), candidate=node["content"],
+        use_current=False, is_data_loading=True, rounds_used=1, rounds_trace=[], delegations=[], attempts=[],
+        _round_codes=lambda: [node["content"]], _round_nodes=lambda: [(node, node["content"])],
+    )
+
+
+class TestWhatCountsAsCuriosIsWhatHerRunsReadFromIt:
+    """The review of round 5's F1: a published layer keeps its group's id, so
+    once she published one layer of a group of hers, the group counted as one
+    Curio ships. Her build ran on every layer of it her store holds, and its
+    add put them all in the dataflow. A group counts as Curio's only when each
+    layer its run reads is listed or Curio's, and her build adds those layers
+    alone; and a dataset her store holds is hers, published or not, since her
+    runs read her store's copy first."""
+
+    def test_her_build_on_her_group_with_one_layer_published_runs_none_of_it_and_adds_nothing(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        from utk_curio.backend.app.projects import access
+
+        alice, alice_token = user_and_token
+        bob = _account(db, "bob", "Bob", BOB_TOKEN)
+        group = "gpkg.transitlayers"
+        stops, routes = _a_layer_group(alice, group)
+        _publishes(alice, monkeypatch, tmp_curio, stops)
+        h = _Harness(client, alice, alice_token, monkeypatch, dl_replies=[_reads(group)])
+        access.add_editor(alice, h.pid, "bob")
+        _bob_changes(h, bob, h.load, goal=f"load the transit layers from {group}")
+        h.simulate("auto")
+        assert not _ran(h, routes) and not _ran(h, stops), h.exec_payloads
+        assert not {stops, routes, group} & set(_held_by_the_dataflow(h)), _held_by_the_dataflow(h)
+
+    def test_her_build_with_an_editor_on_a_dataset_of_hers_she_published_runs_nothing_and_asks_her(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        """The review's lower-confidence case: her runs read her store's copy
+        of a dataset she published, which may have changed since."""
+        from utk_curio.backend.app.projects import access
+
+        alice, alice_token = user_and_token
+        _account(db, "bob", "Bob", BOB_TOKEN)
+        hers = _a_dataset(alice, "Library branches")
+        _publishes(alice, monkeypatch, tmp_curio, hers)
+        h = _Harness(client, alice, alice_token, monkeypatch, goal=f"load the library branches from {hers}",
+                     dl_replies=[_reads(hers)])
+        access.add_editor(alice, h.pid, "bob")
+        h.simulate("auto")
+        assert not _ran(h, hers), h.exec_payloads
+        assert [r["datasetId"] for r in _requests_of(client, h, alice_token)] == [hers]
+
+    def test_a_group_curio_ships_runs_and_joins_by_its_shipped_layers_alone(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        """Its add is each layer Curio ships, never the group, whose add puts
+        in every layer of it the reader's listing holds."""
+        from utk_curio.backend.app.agents.application import loader_datasets
+        from utk_curio.backend.app.agents.application.proposals import acquire
+        from utk_curio.backend.app.datasets.application import editor_requests as datasets_editor_requests
+        from utk_curio.backend.app.projects import access
+
+        alice, alice_token = user_and_token
+        _account(db, "bob", "Bob", BOB_TOKEN)
+        h = _Harness(client, alice, alice_token, monkeypatch)
+        access.add_editor(alice, h.pid, "bob")
+        group = "gpkg.shippedlayers"
+        shipped = datasets_editor_requests._shared_items
+        monkeypatch.setattr(datasets_editor_requests, "_shared_items", lambda: [
+            *shipped(), *({**item, "groupId": group} for item in shipped() if item.get("id") == SHIPPED)])
+        added: list = []
+        monkeypatch.setattr(acquire, "_add_to_the_dataflow",
+                            lambda asker, project_id, rows: added.extend(row["datasetId"] for row in rows) or [])
+        node = {"id": h.load, "type": DL, "content": _reads(group)}
+        loop = _a_round(h, node)
+        assert loader_datasets.before_the_run(loop, asker=alice, parent_coord="") is None
+        loader_datasets.join_after_the_rounds(loop, {"verdict": "pass", "candidate": node["content"]}, asker=alice,
+                                              parent_coord="")
+        assert added == [SHIPPED], added
+
+    def test_a_check_reads_the_shared_catalog_once(self, client, db, user_and_token, tmp_curio, monkeypatch):
+        """The review's F8: each group's layers and each id read the whole
+        shared catalog again."""
+        from utk_curio.backend.app.agents.application import loader_datasets
+        from utk_curio.backend.app.datasets.application import editor_requests as datasets_editor_requests
+        from utk_curio.backend.app.projects import access
+
+        alice, alice_token = user_and_token
+        _account(db, "bob", "Bob", BOB_TOKEN)
+        h = _Harness(client, alice, alice_token, monkeypatch)
+        access.add_editor(alice, h.pid, "bob")
+        scans: list = []
+        shipped = datasets_editor_requests._shared_items
+        monkeypatch.setattr(datasets_editor_requests, "_shared_items", lambda: scans.append(1) or shipped())
+        node = {"id": h.load, "type": DL,
+                "content": f'a = curio_load_data("gpkg.onelayers")\nb = curio_load_data("gpkg.twolayers")\n'
+                           f'c = curio_load_data("{SHIPPED}")\nreturn a'}
+        loader_datasets.before_the_run(_a_round(h, node), asker=alice, parent_coord="")
+        assert len(scans) == 1, len(scans)
+
+
+# ── The review of round 5: what her record holds ────────────────────────────
+
+
+class TestHerRecordHoldsOnlyWhatHerOwnChangesNamed:
+    """The review of round 5's F2, F3 and F4, two of them from before this
+    step, which made her record the allowlist: a ref his tab put inside a
+    nested list was never noted, so her next change named its folder anew; a
+    ref whose stamp is no text failed her change after the doc had changed;
+    and a second ref naming her folder under another id outlived her Remove."""
+
+    def test_a_ref_his_tab_nests_in_the_datasets_list_never_joins_her_record(
+        self, app, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        from pycrdt import Array, Map
+
+        from utk_curio.backend.app.collaboration import owner_uses
+        from utk_curio.backend.app.projects import access
+        from utk_curio.backend.tests.test_collaboration._ydoc_client import synced_tab
+
+        alice, alice_token = user_and_token
+        bob = _account(db, "bob", "Bob", BOB_TOKEN)
+        hers = _a_dataset(alice, "Library branches")
+        listed = _a_dataset(alice, "Ward offices")
+        h = _Harness(client, alice, alice_token, monkeypatch)
+        _her_add_to_project(client, h, alice_token, listed)
+        access.add_editor(alice, h.pid, "bob")
+        refs = list(h.spec()["dataflow"].get("datasets") or [])
+        folder = _folder_of(alice, hers)
+        tab = synced_tab(app, BOB_TOKEN, h.pid)
+
+        def nested(doc):
+            doc.get("dataflow", type=Map)["datasets"] = Array([dict(ref) for ref in refs])
+
+        def inside(doc):
+            doc.get("dataflow", type=Map)["datasets"].append({"datasetId": "imported.decoy", "dirName": folder})
+
+        for change in (nested, inside):
+            acks = tab.edit(change)
+            assert acks and all(ack.get("ok") is True for ack in acks), acks
+        nodes = list(h.spec()["dataflow"]["nodes"])
+        _bob_changes(h, alice, nodes=[*nodes, {"id": "her-node", "type": CA, "content": ""}])
+        assert not owner_uses.recorded(h.ukey, h.pid).dataset(folder)
+        assert _resolves(bob, h.pid, ["imported.decoy", hers]) == {}
+
+    def test_a_change_nested_in_its_lockfile_or_in_a_nodes_models_is_noted(self, tmp_curio):
+        """The same blind spot in the lockfile and a node's bound models,
+        deeper than the keys a change was noted by."""
+        from types import SimpleNamespace
+
+        from pycrdt import Array, Map
+
+        from utk_curio.backend.app.collaboration import doc_mapping, owner_uses
+
+        flow = {"name": "t", "edges": [], "datasets": [], "packages": [],
+                "nodes": [{"id": "n1", "type": DL, "content": "", "metadata": {"modelRefs": []}}]}
+        doc = doc_mapping.new_doc()
+        doc_mapping.dataflow_to_doc(flow, doc, doc_id="d")
+        entry = SimpleNamespace(doc=doc, project_id="p", user_key="alice")
+        owner_uses.watch(entry)
+        fields = doc.get("dataflow", type=Map)
+        node = doc.get("nodes", type=Map)["n1"]
+        steps = [
+            lambda: fields.__setitem__("packages", Array([])),
+            lambda: fields["packages"].append("curio.other@1"),
+            lambda: node.__setitem__(owner_uses._METADATA, Map({owner_uses._MODEL_REFS: Array([])})),
+            lambda: node[owner_uses._METADATA][owner_uses._MODEL_REFS].append({"id": "model.curio.other"}),
+        ]
+        for at, step in enumerate(steps):
+            entry.uses_touched = False
+            with doc.transaction():
+                step()
+            assert entry.uses_touched, f"step {at} was not noted"
+
+    def test_a_ref_whose_stamp_is_no_text_never_fails_her_change(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        from utk_curio.backend.app.collaboration import owner_uses
+        from utk_curio.backend.app.datasets.application.catalog_service import DatasetCatalogService
+        from utk_curio.backend.app.datasets.application.mutations import clearing_published
+        from utk_curio.backend.app.projects import access
+
+        alice, alice_token = user_and_token
+        bob = _account(db, "bob", "Bob", BOB_TOKEN)
+        listed = _a_dataset(alice, "Ward offices")
+        h = _Harness(client, alice, alice_token, monkeypatch)
+        _her_add_to_project(client, h, alice_token, listed)
+        access.add_editor(alice, h.pid, "bob")
+        folder = _folder_of(alice, listed)
+        refs = list(h.spec()["dataflow"].get("datasets") or [])
+        _bob_changes(h, bob, datasets=[*refs, {"datasetId": "imported.decoy", "dirName": folder,
+                                               "installedAt": {"any": "object"}}])
+        # Her Unpublish's write of the dataflow, which rewrites her ref in place.
+        DatasetCatalogService(alice).installed.mutate_refs(h.pid, clearing_published(listed))
+        assert owner_uses.recorded(h.ukey, h.pid).dataset(folder)
+        assert sorted(_resolves(bob, h.pid, [listed])) == [listed]
+
+    def test_her_remove_takes_off_every_ref_naming_its_folder(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        from utk_curio.backend.app.projects import access
+
+        alice, alice_token = user_and_token
+        bob = _account(db, "bob", "Bob", BOB_TOKEN)
+        hers = _a_dataset(alice, "Library branches")
+        h = _Harness(client, alice, alice_token, monkeypatch)
+        _her_add_to_project(client, h, alice_token, hers)
+        access.add_editor(alice, h.pid, "bob")
+        folder = _folder_of(alice, hers)
+        refs = list(h.spec()["dataflow"].get("datasets") or [])
+        _bob_changes(h, bob, datasets=[*refs, {"datasetId": "imported.decoy", "dirName": folder}])
+        removed = client.delete(f"/api/dataflows/{h.pid}/datasets/{hers}", headers=_auth(alice_token))
+        assert removed.status_code == 200, removed.get_data(as_text=True)
+        assert [r for r in h.spec()["dataflow"].get("datasets") or [] if r.get("dirName") == folder] == []
+        assert _resolves(bob, h.pid, [hers, "imported.decoy"]) == {}
+        listing = client.get(f"/api/datasets/catalog?dataflowId={h.pid}", headers=_auth(alice_token))
+        assert listing.status_code == 200, listing.get_data(as_text=True)[:300]
+        assert {i["id"]: i for i in listing.get_json()["items"]}[hers].get("installed") is not True
+
+    def test_a_ref_pairing_her_folder_with_another_id_lists_nothing_of_hers(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        """A ref counts toward her record only when its id is the one her
+        store gives its folder: his ref pairing another id with the folder
+        of a dataset she listed lets his runs read nothing under that id."""
+        from utk_curio.backend.app.projects import access
+
+        alice, alice_token = user_and_token
+        bob = _account(db, "bob", "Bob", BOB_TOKEN)
+        hers = _a_dataset(alice, "Library branches")
+        h = _Harness(client, alice, alice_token, monkeypatch)
+        _her_add_to_project(client, h, alice_token, hers)
+        access.add_editor(alice, h.pid, "bob")
+        refs = list(h.spec()["dataflow"].get("datasets") or [])
+        _bob_changes(h, bob, datasets=[*refs, {"datasetId": "imported.decoy", "dirName": _folder_of(alice, hers)}])
+        assert _resolves(bob, h.pid, ["imported.decoy"]) == {}
+        assert sorted(_resolves(bob, h.pid, [hers])) == [hers]
+
+
+# ── The review of round 5: what a wait for her review says ─────────────────
+
+
+class TestAWaitForHerReviewSaysSo:
+    """The review of round 5's F5 and F6: a plan's pause on a node that waits
+    for her review said "validation failed" and pointed at attempts no round
+    ran, and his build held on what her build asked her for pointed him at a
+    drawer that does not list it."""
+
+    def test_her_plans_pause_on_a_node_waiting_for_her_review_says_so(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        from utk_curio.backend.app.agents.infrastructure import providers
+        from utk_curio.backend.app.projects import access
+
+        alice, alice_token = user_and_token
+        _account(db, "bob", "Bob", BOB_TOKEN)
+        hers = _a_dataset(alice, "Library branches")
+        h = _Harness(client, alice, alice_token, monkeypatch,
+                     discover_replies=[_catalog_candidates((SHIPPED, "Pedestrians by hour", 90))])
+        assert _paused_on(h.simulate("auto")[-1][1]) == ("paused", ["load"])
+        access.add_editor(alice, h.pid, "bob")
+        harness_model = providers.run_chat_turn
+        _scripted(monkeypatch, [_a_write(h.load, _reads(hers)), "The loader reads the library branches."])
+        _ask_in(h, h.node_builder_attachment_id(), alice_token, f"Load the library branches, {hers}.")
+        monkeypatch.setattr("utk_curio.backend.app.agents.infrastructure.providers.run_chat_turn", harness_model)
+        done = h.simulate("auto")[-1][1]
+        reason = done.get("reason") or {}
+        assert (done.get("status"), reason.get("ref")) == ("paused", "stats"), done
+        assert reason.get("message") == (f"{hers} waits {HER_REVIEW.format(what='it')}, so nothing ran or was "
+                                         "written: once her Apply adds it, continue to build the node"), reason
+
+    def test_his_build_held_on_what_her_build_asked_names_her_review_and_no_drawer(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        from utk_curio.backend.app.projects import access
+
+        h, alice, alice_token, _bob, hers = _a_loader_on(client, db, user_and_token, monkeypatch, whose="hers",
+                                                         invite=False)
+        assert h.simulate("auto")[-1][1].get("status") == "completed"
+        access.add_editor(alice, h.pid, "bob")
+        h.validate("stats")
+        assert [(r["datasetId"], r["nodeIds"], r.get("herBuild")) for r in _requests_of(client, h, alice_token)] == [
+            (hers, [h.load], True)]
+        h.token = BOB_TOKEN
+        asked = _builder_calls(h, h.stats)
+        done = h.validate("stats")[-1][1]
+        assert _builder_calls(h, h.stats) == asked, h.model_calls[-1:]
+        detail = (done.get("evidence") or {}).get("detail")
+        assert detail == f"{hers} waits for Alice, who owns this dataflow, to add it", done
+
+
+# ── The review of round 5: the waits round 5 left untested ──────────────────
+
+
+class TestTheWaitsOfAJoinedRequestAndAMissingFinder:
+    """The review of round 5's F7: what no test ran."""
+
+    def test_at_the_last_editor_her_loaders_wait_on_his_request_ends_and_his_stays(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        """Bob picked her dataset on her first loader's card; her build of the
+        second, whose code she typed to read it, asked her too, the same
+        request, and its Dataset Finder holds the wait. Once she takes Bob
+        off the dataflow her loader's wait ends (``release_awaited``'s
+        *nodes*), and his loader's wait stays, as on main."""
+        from utk_curio.backend.app.projects import access
+
+        alice, alice_token = user_and_token
+        bob = _account(db, "bob", "Bob", BOB_TOKEN)
+        hers = _a_dataset(alice, "Library branches")
+        h = _Harness(client, alice, alice_token, monkeypatch, plan=TWO_LOADERS,
+                     discover_replies=[_catalog_candidates((hers, "Library branches", 90))], dl_replies=[_reads(hers)])
+        h.simulate("auto")
+        access.add_editor(alice, h.pid, "bob")
+        parks, schools = h.ref_ids()["parks"], h.ref_ids()["schools"]
+        h.token = BOB_TOKEN
+        picked = _select(h, h.finder_attachment_id(parks), [{"lane": "catalog", "key": hers}])
+        assert picked.status_code == 200, picked.get_data(as_text=True)
+        h.token = alice_token
+        _bob_changes(h, alice, schools, content=_reads(hers))
+        h.validate("schools")
+        [request] = _requests_of(client, h, alice_token)
+        assert sorted(request["nodeIds"]) == sorted([parks, schools]), request
+        assert (dr.source_record(h.spec(), schools) or {}).get("status") == dr.STATE_AWAITING_INSTALL
+        access.remove_editor(alice, h.pid, bob.id)
+        assert (dr.source_record(h.spec(), schools) or {}).get("status") == dr.STATE_RESOLVED
+        assert (dr.source_record(h.spec(), parks) or {}).get("status") == dr.STATE_AWAITING_INSTALL
+
+    def test_her_chats_write_with_no_finder_to_hold_its_wait_holds_it_by_the_request(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        from utk_curio.backend.app.agents.application import loader_datasets
+        from utk_curio.backend.app.agents.infrastructure import providers
+        from utk_curio.backend.app.projects import access
+
+        alice, alice_token = user_and_token
+        _account(db, "bob", "Bob", BOB_TOKEN)
+        hers = _a_dataset(alice, "Library branches")
+        h = _Harness(client, alice, alice_token, monkeypatch)
+        access.add_editor(alice, h.pid, "bob")
+        monkeypatch.setattr(loader_datasets, "_finder_of", lambda *args, **kwargs: None)
+        harness_model = providers.run_chat_turn
+        _scripted(monkeypatch, [_a_write(h.load, _reads(hers)), "The loader reads the library branches."])
+        _ask_in(h, h.node_builder_attachment_id(), alice_token, f"Load the library branches, {hers}.")
+        monkeypatch.setattr("utk_curio.backend.app.agents.infrastructure.providers.run_chat_turn", harness_model)
+        assert _read_by_the_loader(h) == [hers], h.node_content(h.load)
+        [request] = _requests_of(client, h, alice_token)
+        assert (request["datasetId"], request["nodeIds"], request.get("herBuild")) == (hers, [h.load], True)
+        built = len(h.dl_calls)
+        h.validate("load")
+        assert len(h.dl_calls) == built, h.dl_calls[built:]
         assert not _ran(h, hers), h.exec_payloads
