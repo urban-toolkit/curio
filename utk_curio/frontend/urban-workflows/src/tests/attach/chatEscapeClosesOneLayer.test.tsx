@@ -11,14 +11,13 @@
  * runs last, found the menu or the dialog closed already and its layer of the
  * modal stack let go, and closed the chat too. jsdom runs every listener
  * first, so here each keydown listener added on `window` or `document` commits
- * its updates as it returns (`flushSync`), as a browser does.
+ * its updates as it returns (`commitAfterEachListener`), as a browser does.
  * drawersOverDefine.test.tsx models a drawer's close the same way.
  *
  * The real chat panel, rail, More menu, ModalShell and Clear dialog; the flow
  * and the packages API are mocked.
  */
 import React from "react";
-import { flushSync } from "react-dom";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import "@testing-library/jest-dom";
 import { MemoryRouter } from "react-router-dom";
@@ -33,45 +32,7 @@ jest.mock("../../services/packages/packagesApi", () => ({
 import { AgentChatPanel } from "../../components/agents/attach/AgentChatPanel";
 import { modalStackDepth } from "../../components/ModalShell";
 import type { AgentAttachment } from "../../services/agents";
-
-/** Each keydown listener as it was added, by the listener its caller gave. */
-const committing = new WeakMap<EventListenerOrEventListenerObject, EventListener>();
-
-/** From now on, every keydown listener added on *target* commits what it did
- *  as it returns, as a browser's microtask checkpoint after a listener does.
- *  Returns the undo. */
-function commitAfterEachListener(target: Window | Document): () => void {
-  const add: EventTarget["addEventListener"] = target.addEventListener;
-  const remove: EventTarget["removeEventListener"] = target.removeEventListener;
-  const asAdded = (listener: EventListenerOrEventListenerObject): EventListener => {
-    let wrapped = committing.get(listener);
-    if (!wrapped) {
-      wrapped = (event: Event) => {
-        if (typeof listener === "function") listener.call(target, event);
-        else listener.handleEvent(event);
-        flushSync(() => {});
-      };
-      committing.set(listener, wrapped);
-    }
-    return wrapped;
-  };
-  Object.defineProperty(target, "addEventListener", {
-    configurable: true,
-    writable: true,
-    value: (type: string, listener: EventListenerOrEventListenerObject | null, options?: boolean | AddEventListenerOptions) =>
-      add.call(target, type, type === "keydown" && listener ? asAdded(listener) : listener, options),
-  });
-  Object.defineProperty(target, "removeEventListener", {
-    configurable: true,
-    writable: true,
-    value: (type: string, listener: EventListenerOrEventListenerObject | null, options?: boolean | EventListenerOptions) =>
-      remove.call(target, type, type === "keydown" && listener ? committing.get(listener) ?? listener : listener, options),
-  });
-  return () => {
-    Object.defineProperty(target, "addEventListener", { configurable: true, writable: true, value: add });
-    Object.defineProperty(target, "removeEventListener", { configurable: true, writable: true, value: remove });
-  };
-}
+import { commitAfterEachListener } from "../_support/commitAfterEachListener";
 
 let undo: Array<() => void> = [];
 
