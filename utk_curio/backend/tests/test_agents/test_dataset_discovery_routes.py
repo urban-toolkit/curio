@@ -1369,6 +1369,11 @@ class TestAPickIsNeverLost:
     def test_a_pick_that_lands_as_a_rows_solve_starts_is_kept(
         self, client, user_and_token, tmp_curio, monkeypatch
     ):
+        """The pick of parks lands as the row's Solve of schools marks itself.
+        It is kept, and since a build would be refused over that row's Solve,
+        nothing goes on: the pause stands, naming parks as added, which its
+        Resume builds, beside schools, which still needs a pick (review of
+        #1664's round 6, finding C)."""
         user, token = user_and_token
         h = _Harness(client, user, token, monkeypatch, plan=TWO_LOADERS)
         ids = h.ref_ids()
@@ -1379,12 +1384,13 @@ class TestAPickIsNeverLost:
         assert done.get("verdict") == "awaiting-source", done
         assert inside.answer.get("status") == 200, inside.answer
         delegated = (inside.answer.get("body") or {}).get("delegated") or {}
-        assert delegated.get("status") == "plan-waiting", inside.answer
+        assert (delegated.get("status"), delegated.get("continueWith")) == ("plan-waiting", None), inside.answer
         session = h.cards()[h.att]["builderSession"]
         assert (session["nodeStates"]["parks"], session["nodeStates"]["schools"]) == (
             "created", "awaiting-source",
         ), session
-        assert [n.get("ref") for n in (session.get("pauseReason") or {}).get("nodes") or []] == ["schools"], session
+        named = [(n.get("ref"), bool(n.get("added"))) for n in (session.get("pauseReason") or {}).get("nodes") or []]
+        assert named == [("parks", True), ("schools", False)], session
 
     def test_a_pick_that_lands_as_the_asking_chat_is_cleared_is_kept(
         self, client, user_and_token, tmp_curio, monkeypatch
@@ -1639,10 +1645,27 @@ class _NoJob:
 
 
 def _no_solve_job(monkeypatch) -> list:
-    """Start no Solve this node job: a request that passes its checks answers
-    an empty stream. Returns the kinds of the jobs asked for."""
+    """Start no Solve this node job: a request that passes its checks claims
+    a job that runs nothing and answers an empty stream, whether it claims
+    its job and then runs it (``register_job``, ``run_job``) or starts it in
+    one call (``start_job``). Returns the kinds of the jobs asked for, with
+    ``"taken back"`` after each that a refusal took back (``release_job``)."""
     started: list = []
-    monkeypatch.setattr(agent_jobs, "start_job", lambda **kw: started.append(kw.get("kind")) or _NoJob())
+    release = agent_jobs.release_job
+
+    def _asked(**kw):
+        started.append(kw.get("kind"))
+        return _NoJob()
+
+    def _taken_back(job):
+        if not isinstance(job, _NoJob):
+            return release(job)
+        started.append("taken back")
+
+    monkeypatch.setattr(agent_jobs, "start_job", _asked)
+    monkeypatch.setattr(agent_jobs, "register_job", _asked)
+    monkeypatch.setattr(agent_jobs, "run_job", lambda job, events, app_context=None: job)
+    monkeypatch.setattr(agent_jobs, "release_job", _taken_back)
     monkeypatch.setattr(agent_jobs, "subscribe", lambda job: iter(()))
     return started
 
@@ -2174,6 +2197,516 @@ class TestARowsSolveIsWorkOnItsNode:
         ))
         assert answer == (200, ""), (first, then, answer)
         assert started == (["solve-batch"] if then == "solve" else None), started
+
+
+def _starts_first(name, post):
+    """Run *post*, another tab's start of a build or a row's Solve, on a
+    thread of its own and wait for its answer: the start that comes in
+    between two steps of this one. Its stream stays open, as the stream of
+    a tab that has not left: the test client read its first event, and the
+    work it started is in flight, paused at that event, while this test goes
+    on. A stream closed at once would end that work before this one's next
+    step, as a tab that leaves ends it. Returns ``{name: (status, error),
+    "leave": ...}``: the test calls ``leave`` once it is done, which closes
+    the stream, and the work ends."""
+    answer: dict = {}
+    answered, gone = threading.Event(), threading.Event()
+
+    def _read():
+        try:
+            response = post()
+            status = response.status_code
+            answer[name] = (status, "" if status == 200 else str(
+                (response.get_json(silent=True) or {}).get("error") or ""))
+        finally:
+            answered.set()
+        try:
+            gone.wait(WAIT_S)
+        finally:
+            response.close()
+
+    thread = threading.Thread(target=_read, daemon=True)
+    thread.start()
+    assert answered.wait(WAIT_S), "the request on the other thread never answered"
+
+    def _leave():
+        gone.set()
+        thread.join(WAIT_S)
+
+    answer["leave"] = _leave
+    return answer
+
+
+def _leave(first: dict) -> None:
+    """The other tab of :func:`_starts_first` leaves, when it started."""
+    first.get("leave", lambda: None)()
+
+
+#: The registry's own start of a job, kept from before a test stubs it out
+#: (:func:`_no_solve_job`): the jobs a test holds open are real ones.
+_START_A_JOB = agent_jobs.start_job
+
+
+def _a_batch_held_open(h):
+    """A Solve of the whole plan claimed and running: the Dataflow Builder's
+    live ``solve-batch`` job, held until its gate opens."""
+    gate = threading.Event()
+
+    def _the_batch():
+        gate.wait(timeout=10)
+        yield "done", {}
+
+    job = _START_A_JOB(
+        user_key=h.ukey, project_id=h.pid, attachment_id=h.att,
+        kind="solve-batch", job_id="a-whole-plan-solve", events=_the_batch(),
+    )
+    return job, gate
+
+
+def _a_node_solve_held_open(h):
+    """Solve this node of the loader claimed and running: its Node Builder's
+    live ``solve-node`` job, held until its gate opens."""
+    gate = threading.Event()
+
+    def _the_node_solve():
+        gate.wait(timeout=10)
+        yield "done", {}
+
+    job = _START_A_JOB(
+        user_key=h.ukey, project_id=h.pid, attachment_id=h.node_builder_attachment_id(),
+        kind="solve-node", job_id="a-node-solve", events=_the_node_solve(),
+    )
+    return job, gate
+
+
+def _between_the_node_solves_checks_and_its_claim(monkeypatch, start):
+    """Run *start* once, as Solve this node passes its checks and before it
+    claims its job: in the work it does in between (its settle of the
+    downloads its loader picked, ``acquire._settle_discovery_acquisitions``),
+    on its first call: a row's Solve that *start* runs settles them too, and
+    settles them as it would. Returns what *start* answered."""
+    from utk_curio.backend.app.agents.application.proposals import acquire
+
+    settle = acquire._settle_discovery_acquisitions
+    answered: dict = {}
+    asked: list = []
+
+    def _settle(*args, **kwargs):
+        if not asked:
+            asked.append(True)
+            answered.update(start() or {"started": True})
+        return settle(*args, **kwargs)
+
+    monkeypatch.setattr(acquire, "_settle_discovery_acquisitions", _settle)
+    return answered
+
+
+def _solve_this_node_answered(h, token):
+    """Solve this node of the loader, from its Node Builder, as its chat posts
+    it: its status, and the error the chat shows when it was refused."""
+    return _answered(h.client.post(
+        f"/api/agents/projects/{h.pid}/attachments/{h.node_builder_attachment_id()}/solve-node",
+        json={"nodeId": h.load}, headers=_auth(token),
+    ))
+
+
+class TestNoTwoStartsRunTogether:
+    """Two tabs start work on the same plan at the same moment: any two of a
+    Solve of the whole plan, a Build & validate, a row's Solve and Solve
+    this node. Each start checks before it claims, and the other may claim in
+    between. So each claims its work first, then checks every other hold on
+    the plan again under the dataflow's spec lock (``node_work.claimed``),
+    taking its claim back and refusing itself (409) when one holds it; a build
+    and a row's Solve mark themselves under that lock. One is refused and one
+    runs, never both. Review of #1664's round 6, the coordinator's call on the
+    race, and the review of round 6, finding D."""
+
+    def _claims_after(self, monkeypatch, request_first):
+        """The Solve's claim of its job, with another tab's start in between
+        the Solve's checks and that claim: *request_first*'s answer, and the
+        kinds of the jobs asked for. The Solve's job runs nothing."""
+        claim = agent_jobs.register_job
+        first: dict = {}
+
+        def _claim(**kw):
+            if not first:
+                first.update(request_first())
+            return claim(**kw)
+
+        monkeypatch.setattr(agent_jobs, "register_job", _claim)
+        monkeypatch.setattr(agent_jobs, "run_job", lambda job, events, app_context=None: job)
+        monkeypatch.setattr(agent_jobs, "subscribe", lambda job: iter(()))
+        return first
+
+    def test_a_build_that_starts_before_the_solves_claim_refuses_the_solve(
+        self, client, user_and_token, tmp_curio, monkeypatch
+    ):
+        """An earlier Solve of the whole plan ran to its end. Another tab's
+        Build & validate starts after the next Solve's checks and before its
+        claim. The Solve is refused with 409, the plan is being built, and
+        its job is taken back: none of it runs, and the earlier Solve's job
+        is the plan's latest again. The build runs. On f6ea67af92 both ran."""
+        user, token = user_and_token
+        h = _Harness(client, user, token, monkeypatch)
+        assert h.solve().get("results")
+        earlier = agent_jobs.latest_job(h.ukey, h.att)
+        first = self._claims_after(monkeypatch, lambda: _starts_first("build", lambda: h.client.post(
+            f"/api/agents/projects/{h.pid}/attachments/{h.att}/simulate", json={"mode": "auto"}, headers=_auth(token),
+        )))
+        try:
+            solve = _plan_line_solve(h)
+            building = _builder_session(h).get("simulatingSince")
+            claimed = agent_jobs.live_job(h.ukey, h.att)
+        finally:
+            _leave(first)
+        assert solve[0] == 409 and "the plan is being built: Stop the build to Solve" in solve[1], (solve, first)
+        assert first.get("build") == (200, ""), first
+        assert building, "the build runs"
+        assert claimed is None, claimed
+        assert agent_jobs.latest_job(h.ukey, h.att) is earlier
+
+    def test_a_rows_solve_that_starts_before_the_solves_claim_refuses_the_solve(
+        self, client, user_and_token, tmp_curio, monkeypatch
+    ):
+        """Another tab's row Solve of the loader starts after the whole-plan
+        Solve's checks and before its claim. The Solve is refused with 409, a
+        node of this plan is being solved, and its job is taken back. The
+        row's Solve runs. On f6ea67af92 both ran."""
+        user, token = user_and_token
+        h = _Harness(client, user, token, monkeypatch)
+        first = self._claims_after(monkeypatch, lambda: _starts_first("row", lambda: h.client.post(
+            f"/api/agents/projects/{h.pid}/attachments/{h.att}/validate-node", json={"ref": "load"},
+            headers=_auth(token),
+        )))
+        try:
+            solve = _plan_line_solve(h)
+            session = _builder_session(h)
+            claimed = agent_jobs.live_job(h.ukey, h.att)
+        finally:
+            _leave(first)
+        assert solve[0] == 409 and "a node of this plan is being solved: wait for its Solve to end" in solve[1], (
+            solve, first,
+        )
+        assert first.get("row") == (200, ""), first
+        assert (session.get("validatingNodeId"), session.get("validatingBy")) == (h.load, "node"), (
+            "the row's Solve runs"
+        )
+        assert claimed is None, claimed
+
+    def test_a_solve_that_claims_before_a_rows_solve_marks_itself_refuses_the_row(
+        self, client, user_and_token, tmp_curio, monkeypatch
+    ):
+        """A row's Solve of the loader passes its checks; before it marks
+        itself in flight, a Solve of the whole plan claims its job. The row's
+        Solve is refused with 409, the plan is being solved, and marks
+        nothing. The Solve runs. On f6ea67af92 both ran."""
+        from utk_curio.backend.app.agents.application.solve import session as solve_session
+
+        user, token = user_and_token
+        h = _Harness(client, user, token, monkeypatch)
+        check = solve_session._check_delegate_llms
+        held: list = []
+
+        def _then_the_solve_claims(*args, **kwargs):
+            if not held:
+                held.append(_a_batch_held_open(h))
+            return check(*args, **kwargs)
+
+        monkeypatch.setattr(solve_session, "_check_delegate_llms", _then_the_solve_claims)
+        try:
+            row = _answered(client.post(
+                f"/api/agents/projects/{h.pid}/attachments/{h.att}/validate-node",
+                json={"ref": "load"}, headers=_auth(token),
+            ))
+            marked = _builder_session(h).get("validatingSince")
+            running = agent_jobs.live_job(h.ukey, h.att)
+        finally:
+            for job, gate in held:
+                gate.set()
+                job.thread.join(timeout=5)
+        assert row[0] == 409 and "the plan is being solved: Stop its Solve to Solve its nodes" in row[1], row
+        assert not marked, marked
+        assert running is not None and running.kind == "solve-batch", running
+
+    def test_a_solve_that_claims_before_a_build_marks_itself_refuses_the_build(
+        self, client, user_and_token, tmp_curio, monkeypatch
+    ):
+        """A Build & validate passes its checks; before it marks itself in
+        flight, a Solve of the whole plan claims its job. The build is
+        refused with 409, the plan is being solved, and marks nothing: it
+        checks again under the spec lock it marks itself under. The Solve
+        runs. The guard of the build's side, which f6ea67af92 already held."""
+        from utk_curio.backend.app.agents.application.solve import session as solve_session
+
+        user, token = user_and_token
+        h = _Harness(client, user, token, monkeypatch)
+        check = solve_session._check_delegate_llms
+        held: list = []
+
+        def _then_the_solve_claims(*args, **kwargs):
+            if not held:
+                held.append(_a_batch_held_open(h))
+            return check(*args, **kwargs)
+
+        monkeypatch.setattr(solve_session, "_check_delegate_llms", _then_the_solve_claims)
+        try:
+            build = _answered(client.post(
+                f"/api/agents/projects/{h.pid}/attachments/{h.att}/simulate",
+                json={"mode": "auto"}, headers=_auth(token),
+            ))
+            marked = _builder_session(h).get("simulatingSince")
+            running = agent_jobs.live_job(h.ukey, h.att)
+        finally:
+            for job, gate in held:
+                gate.set()
+                job.thread.join(timeout=5)
+        assert build[0] == 409 and "the plan is being solved: Stop its Solve to build it" in build[1], build
+        assert not marked, marked
+        assert running is not None and running.kind == "solve-batch", running
+
+    def test_solve_this_node_that_claims_before_the_solves_claim_refuses_the_solve(
+        self, client, user_and_token, tmp_curio, monkeypatch
+    ):
+        """Solve this node of the loader claims its job after a Solve of the
+        whole plan passed its checks and before it claims. The Solve is
+        refused with 409, a node of this plan is being solved, and its job is
+        taken back. Solve this node runs. On 5f225afe8c both ran."""
+        user, token = user_and_token
+        h = _Harness(client, user, token, monkeypatch)
+        held: list = []
+        first = self._claims_after(monkeypatch, lambda: held.append(_a_node_solve_held_open(h)) or {"node": True})
+        try:
+            solve = _plan_line_solve(h)
+            claimed = agent_jobs.live_job(h.ukey, h.att)
+            running = agent_jobs.live_job(h.ukey, h.node_builder_attachment_id())
+        finally:
+            for job, gate in held:
+                gate.set()
+                job.thread.join(timeout=5)
+        assert solve[0] == 409 and "a node of this plan is being solved: wait for its Solve to end" in solve[1], (
+            solve, first,
+        )
+        assert claimed is None, claimed
+        assert running is not None and running.kind == "solve-node", running
+
+    def test_a_solve_that_claims_before_solve_this_node_claims_refuses_solve_this_node(
+        self, client, user_and_token, tmp_curio, monkeypatch
+    ):
+        """A Solve of the whole plan claims its job after Solve this node of
+        the loader passed its checks and before it claims. Solve this node is
+        refused with 409, the plan is being solved, and its job is taken
+        back. The Solve runs. On 5f225afe8c both ran."""
+        user, token = user_and_token
+        h = _Harness(client, user, token, monkeypatch)
+        started = _no_solve_job(monkeypatch)
+        held: list = []
+        _between_the_node_solves_checks_and_its_claim(monkeypatch, lambda: held.append(_a_batch_held_open(h)))
+        try:
+            node = _solve_this_node_answered(h, token)
+            claimed = agent_jobs.live_job(h.ukey, h.node_builder_attachment_id())
+            running = agent_jobs.live_job(h.ukey, h.att)
+        finally:
+            for job, gate in held:
+                gate.set()
+                job.thread.join(timeout=5)
+        assert node[0] == 409 and "the plan is being solved: Stop its Solve to Solve this node" in node[1], (
+            node, started,
+        )
+        assert started == ["solve-node", "taken back"], started
+        assert claimed is None, claimed
+        assert running is not None and running.kind == "solve-batch", running
+
+    def test_a_build_that_starts_before_solve_this_node_claims_refuses_solve_this_node(
+        self, client, user_and_token, tmp_curio, monkeypatch
+    ):
+        """Another tab's Build & validate starts after Solve this node of the
+        loader passed its checks and before it claims. Solve this node is
+        refused with 409, the plan is being built, and its job is taken
+        back. The build runs. On 5f225afe8c both ran."""
+        user, token = user_and_token
+        h = _Harness(client, user, token, monkeypatch)
+        started = _no_solve_job(monkeypatch)
+        first = _between_the_node_solves_checks_and_its_claim(monkeypatch, lambda: _starts_first(
+            "build", lambda: h.client.post(
+                f"/api/agents/projects/{h.pid}/attachments/{h.att}/simulate", json={"mode": "auto"},
+                headers=_auth(token),
+            ),
+        ))
+        try:
+            node = _solve_this_node_answered(h, token)
+            building = _builder_session(h).get("simulatingSince")
+        finally:
+            _leave(first)
+        assert node[0] == 409 and "the plan is being built: Stop the build to Solve" in node[1], (node, first, started)
+        assert first.get("build") == (200, ""), first
+        assert started == ["solve-node", "taken back"], started
+        assert building, "the build runs"
+
+    def test_solve_this_node_that_claims_before_a_rows_solve_marks_itself_refuses_the_row(
+        self, client, user_and_token, tmp_curio, monkeypatch
+    ):
+        """A row's Solve of the loader passes its checks; before it marks
+        itself in flight, Solve this node of the loader claims its job. The
+        row's Solve is refused with 409, this node is being solved, and marks
+        nothing. Solve this node runs. On 5f225afe8c both ran."""
+        from utk_curio.backend.app.agents.application.solve import session as solve_session
+
+        user, token = user_and_token
+        h = _Harness(client, user, token, monkeypatch)
+        check = solve_session._check_delegate_llms
+        held: list = []
+
+        def _then_the_node_solve_claims(*args, **kwargs):
+            if not held:
+                held.append(_a_node_solve_held_open(h))
+            return check(*args, **kwargs)
+
+        monkeypatch.setattr(solve_session, "_check_delegate_llms", _then_the_node_solve_claims)
+        try:
+            row = _answered(client.post(
+                f"/api/agents/projects/{h.pid}/attachments/{h.att}/validate-node",
+                json={"ref": "load"}, headers=_auth(token),
+            ))
+            marked = _builder_session(h).get("validatingSince")
+            running = agent_jobs.live_job(h.ukey, h.node_builder_attachment_id())
+        finally:
+            for job, gate in held:
+                gate.set()
+                job.thread.join(timeout=5)
+        assert row[0] == 409 and "this node is being solved: wait for its Solve to end" in row[1], row
+        assert not marked, marked
+        assert running is not None and running.kind == "solve-node", running
+
+    def test_a_rows_solve_that_starts_before_solve_this_node_claims_refuses_solve_this_node(
+        self, client, user_and_token, tmp_curio, monkeypatch
+    ):
+        """Another tab's row Solve of the loader starts after Solve this node
+        of the loader passed its checks and before it claims. Solve this node
+        is refused with 409, this node is being solved, and its job is taken
+        back. The row's Solve runs. On 5f225afe8c both ran."""
+        user, token = user_and_token
+        h = _Harness(client, user, token, monkeypatch)
+        started = _no_solve_job(monkeypatch)
+        first = _between_the_node_solves_checks_and_its_claim(monkeypatch, lambda: _starts_first(
+            "row", lambda: h.client.post(
+                f"/api/agents/projects/{h.pid}/attachments/{h.att}/validate-node", json={"ref": "load"},
+                headers=_auth(token),
+            ),
+        ))
+        try:
+            node = _solve_this_node_answered(h, token)
+            solving = _builder_session(h).get("validatingNodeId")
+        finally:
+            _leave(first)
+        assert node[0] == 409 and "this node is being solved: wait for its Solve to end" in node[1], (
+            node, first, started,
+        )
+        assert first.get("row") == (200, ""), first
+        assert started == ["solve-node", "taken back"], started
+        assert solving == h.load, "the row's Solve runs"
+
+    def test_solve_this_node_that_claims_before_a_build_marks_itself_refuses_the_build(
+        self, client, user_and_token, tmp_curio, monkeypatch
+    ):
+        """A Build & validate passes its checks; before it marks itself in
+        flight, Solve this node of the loader claims its job. The build is
+        refused with 409, a node of this plan is being solved, and marks
+        nothing: it checks again under the spec lock it marks itself under.
+        The guard of the build's side, which 5f225afe8c already held."""
+        from utk_curio.backend.app.agents.application.solve import session as solve_session
+
+        user, token = user_and_token
+        h = _Harness(client, user, token, monkeypatch)
+        check = solve_session._check_delegate_llms
+        held: list = []
+
+        def _then_the_node_solve_claims(*args, **kwargs):
+            if not held:
+                held.append(_a_node_solve_held_open(h))
+            return check(*args, **kwargs)
+
+        monkeypatch.setattr(solve_session, "_check_delegate_llms", _then_the_node_solve_claims)
+        try:
+            build = _answered(client.post(
+                f"/api/agents/projects/{h.pid}/attachments/{h.att}/simulate",
+                json={"mode": "auto"}, headers=_auth(token),
+            ))
+            marked = _builder_session(h).get("simulatingSince")
+            running = agent_jobs.live_job(h.ukey, h.node_builder_attachment_id())
+        finally:
+            for job, gate in held:
+                gate.set()
+                job.thread.join(timeout=5)
+        assert build[0] == 409 and "a node of this plan is being solved: wait for its Solve to end" in build[1], build
+        assert not marked, marked
+        assert running is not None and running.kind == "solve-node", running
+
+
+class TestAPickWhileAnotherNodeOfThePlanIsSolved:
+    """Build & validate paused on the loader's pick, while another node of the
+    plan is solved on its own: Solve this node runs on it, or its row's
+    Solve. The pick lands, and the plan cannot go on now: a build would be
+    refused over that node's Solve. So the pick starts nothing (no
+    ``continueWith``, so the tab that picked asks for no build and shows no
+    refusal), the pause stands with the loader's source recorded, and the
+    line's Resume builds the loader once that Solve ended. Review of #1664's
+    round 6, finding C."""
+
+    @pytest.fixture(autouse=True)
+    def _six_actions(self, monkeypatch):
+        monkeypatch.setattr(budgets, "SIMULATE_MAX_ACTIONS", 6)
+
+    @pytest.mark.parametrize("held_by", ["solve this node", "a row's solve"])
+    def test_the_pick_keeps_the_pause_and_resume_builds_the_loader_after(
+        self, client, user_and_token, tmp_curio, monkeypatch, held_by
+    ):
+        """On f6ea67af92 the pick ended the pause and went on with Build &
+        validate, which the tab asked for and the server refused (409): the
+        plan was left neither paused nor running."""
+        user, token = user_and_token
+        h = _Harness(client, user, token, monkeypatch, dl_replies=[f'import pandas as pd\nreturn pd.read_json("{URL}")'])
+        monkeypatch.setattr(
+            'utk_curio.backend.app.agents.application.verify.verify_external_source',
+            lambda url, **k: dict(FETCHABLE),
+        )
+        monkeypatch.setattr(
+            "utk_curio.backend.app.agents.application.solve.node_solve.solve_node_stream", lambda *a, **k: None,
+        )
+        paused = h.simulate("auto")[-1][1]
+        assert (paused.get("reason") or {}).get("kind") == "awaiting-source", paused
+        gate = threading.Event()
+        held = None
+        if held_by == "solve this node":
+            def _its_solve():
+                gate.wait(timeout=10)
+                yield "done", {}
+
+            held = agent_jobs.start_job(
+                user_key=h.ukey, project_id=h.pid, attachment_id=h.node_builder_attachment_id(h.stats),
+                kind="solve-node", job_id="the-stats-solve", events=_its_solve(),
+            )
+        else:
+            _left_on_the_plan(
+                h, validatingSince=time.time(), validatingRef="stats", validatingNodeId=h.stats,
+                validatingBy="node", validatingBootId=shared_budgets.BOOT_ID,
+            )
+        try:
+            delegated = h.select(URL).get("delegated") or {}
+            reason = _builder_session(h).get("pauseReason") or {}
+        finally:
+            gate.set()
+            if held is not None:
+                held.thread.join(timeout=5)
+        assert (delegated.get("status"), delegated.get("continueWith")) == ("plan-waiting", None), delegated
+        assert reason.get("kind") == "awaiting-source", reason
+        assert [entry.get("ref") for entry in reason.get("nodes") or [] if entry.get("added")] == ["load"], reason
+        if held is None:
+            _left_on_the_plan(h, drop=("validatingSince", "validatingRef", "validatingNodeId", "validatingBy",
+                                       "validatingBootId"))
+        done = h.simulate("auto")[-1][1]
+        assert done.get("status") == "completed", done
+        assert set(done["builderSession"]["nodeStates"].values()) == {"approved"}, done
+        assert URL in h.node_content(h.load)
 
 
 class TestAPickGoesOnAsTheUserWasGoing:
