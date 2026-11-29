@@ -230,6 +230,42 @@ def test_a_write_that_leaves_the_attachments_as_they_were_tells_no_one(flow, tab
     assert _heard(tabs) == {"alice": [], "bob": [], "carol": []}
 
 
+def test_a_dataset_added_to_the_dataflow_is_told_to_the_owners_and_the_editors_tabs(flow, tabs):
+    """alice adds a dataset of her Data Catalog to her dataflow with Add to
+    project. No agent's attachment changes, but which of its loaders wait for
+    their source follows the dataflow's datasets (a search a dataset added
+    since ends), so the owner's and the editors' tabs list the agents again,
+    with no reload. On 5f225afe8c no tab was told. Review of #1664's round 6,
+    finding A."""
+    from utk_curio.backend.app.datasets.install.installer import install_imported_file
+    from utk_curio.backend.app.projects.services import _user_dir_key
+
+    dataset_id = install_imported_file(
+        _user_dir_key(flow.alice), b"a,b\n1,2\n", "rows.csv", "csv", title="Ward offices",
+    ).manifest.id
+    r = flow.client.post(f"/api/dataflows/{flow.project}/datasets/install", json={"datasetId": dataset_id},
+                         headers=_auth(ALICE))
+    assert r.status_code == 200, r.get_data(as_text=True)
+
+    _the_editors_are_told_once(flow, tabs)
+
+
+def test_the_datasets_a_writer_changes_in_the_doc_are_told_to_the_owners_and_the_editors_tabs(flow, tabs):
+    """A writer changes the dataflow's datasets in its doc, as the owner's
+    Apply of an editor's request and an applied install do: the owner's and
+    the editors' tabs are told the same way."""
+    from utk_curio.backend.app.collaboration import dataflow_docs
+    from utk_curio.backend.app.projects.services import _user_dir_key
+
+    ukey = _user_dir_key(flow.alice)
+    spec = dataflow_docs.live(ukey, flow.project)
+    spec["dataflow"]["datasets"] = [*(spec["dataflow"].get("datasets") or []), {"datasetId": "data.utk.ward-offices"}]
+    written = dataflow_docs.write(ukey, flow.project, spec, dataflow_docs.person(ukey, "edit"))
+    assert written.wrote
+
+    _the_editors_are_told_once(flow, tabs)
+
+
 def test_a_burst_of_changes_is_told_at_once_and_once_more_when_the_wait_ends(flow, tabs, monkeypatch):
     """Three new titles in a row, well inside one wait: the first is told at
     once, and the two after it once, when the wait ends, so the last is told."""

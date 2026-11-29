@@ -12,28 +12,31 @@ there, and its plan line goes to the Finder's chat.
 
 A dataset the dataflow holds since the Finder found nothing ends that wait
 (``dataset_resolution.search_ended``), as it ends it for a build, whose
-rounds then load it. A source the person gives the loader on the node since
-its card was offered, a dataset on its Data widget or code that reads one,
-ends the wait on the card (``held``, #1642), as it ends it for a build; what
-the loader held before its card does not. A node its plan counts as built
-waits for no source at all, whatever its Finder's record says.
+rounds then load it. Otherwise the Finder's record is what the listing
+reads, and the build writes it whenever it ends a wait: a pick, a skip, a
+round of the loader that passes. What the person gives the loader on the
+node keeps its wait until then. A node its plan counts as built waits for no
+source at all, whatever its Finder's record says.
 
 Step 7.4 of the agent chat plan, the final review of #1664 (finding 2), and
-the review of its round 5 (findings 1 and 5).
+the reviews of its rounds 5 (findings 1 and 5) and 6 (findings B and E).
 """
 
 from __future__ import annotations
 
 import pytest
 
+from utk_curio.backend.app.agents.application import dataset_resolution as dr
 from utk_curio.backend.app.agents.application.solve import validate
 from utk_curio.backend.tests.test_agents.test_dataset_discovery_routes import (
     _a_dataset,
+    _a_task_naming,
     _builder_session,
     _Harness,
     _in_the_dataflow,
     _left_on_the_plan,
     _reads,
+    _solve_this_node,
     _the_loader_holds,
 )
 from utk_curio.backend.tests.test_agents.test_finder_found_nothing import EMPTY, INVENTED, NOTHING_USABLE, _finder_says
@@ -96,37 +99,52 @@ class TestADatasetAddedSinceEndsTheSearchWait:
         assert _builder_session(h)["nodeStates"]["load"] == "created"
 
 
-class TestASourceGivenOnTheLoaderEndsItsWait:
+class TestASourceGivenOnTheLoaderKeepsItsWait:
     """Build & validate paused on the loader, which waits for the pick on its
-    Finder's card. A build counts only what the loader holds since the card
-    was offered (``held``, ``grounding._node_own_source``): a source given
-    on the node since ends the wait, and Resume builds the loader from it,
-    while what it held before does not."""
+    Finder's card. The Finder's record is what the listing reads, and only the
+    build ends that wait: what the person gives the loader on the node keeps
+    it, the rail's dot and the hold on the nodes below among it, until a
+    round of the loader passes on it (a build counts only what the loader
+    holds since the card was offered, once its gate grounds it: ``held``,
+    ``grounding._node_own_source``); what it held before does not end it."""
 
-    @pytest.mark.parametrize("given", ["widget", "code"])
-    def test_a_source_given_since_its_card_ends_the_wait_in_the_listing(
+    @pytest.mark.parametrize("given", ["widget", "code", "half-typed code"])
+    def test_what_the_person_gives_the_loader_keeps_its_wait_until_a_round_of_it_passes(
         self, client, user_and_token, tmp_curio, monkeypatch, given
     ):
-        """The person gives the loader its source on the node: a dataset on
-        its Data widget, or code that reads one. The listing names it under
-        ``waitsForYou`` for neither the plan's agent nor its Finder. On
-        76f1ad6c41 it named it for both until the Finder's record changed,
-        so every node below the loader waited, and Solve this node there.
-        Review of #1664's round 5, finding 5."""
+        """The person gives the loader its source on the node, a dataset on
+        its Data widget or code that reads one, or only starts typing its
+        code. The listing still names it under ``waitsForYou`` for the plan's
+        agent and its Finder. Then the loader's row's Solve runs: on a source
+        given, its round passes and no one waits for the loader any more; on
+        half-typed code no round passes, and the wait stays. On 5f225afe8c
+        the listing ended the wait as soon as the code or the widget changed,
+        while the build still waited on the card. Review of #1664's round 6,
+        finding E."""
         user, token = user_and_token
         dataset_id = _a_dataset(user, "Ward offices")
-        h = _Harness(client, user, token, monkeypatch)
+        built = "data = curio_load_data([!! data !!])\nreturn data" if given == "widget" else _reads(dataset_id)
+        h = _Harness(client, user, token, monkeypatch, dl_replies=[built])
         paused = h.simulate("auto")[-1][1]
         assert (paused.get("reason") or {}).get("kind") == "awaiting-source", paused
         finder = h.finder_attachment_id()
-        before = h.cards()
-        assert (before[h.att].get("waitsForYou"), before[finder].get("waitsForYou")) == ([h.load], [h.load]), before
         if given == "widget":
             _the_loader_holds(h, datasets={"data": dataset_id})
-        else:
+        elif given == "code":
             _the_loader_holds(h, content=_reads(dataset_id))
+        else:
+            _the_loader_holds(h, content="data = curio_load_da")
+        held = h.cards()
+        assert (held[h.att].get("waitsForYou"), held[finder].get("waitsForYou")) == ([h.load], [h.load]), held
+        done = h.validate("load")[-1][1]
         cards = h.cards()
-        assert (cards[h.att].get("waitsForYou"), cards[finder].get("waitsForYou")) == ([], []), cards
+        waits = (cards[h.att].get("waitsForYou"), cards[finder].get("waitsForYou"))
+        if given == "half-typed code":
+            assert done.get("verdict") == "awaiting-source", done
+            assert waits == ([h.load], [h.load]), cards
+        else:
+            assert done.get("verdict") == "pass", done
+            assert waits == ([], []), cards
 
     @pytest.mark.parametrize("held", ["widget", "code"])
     def test_what_the_loader_held_before_its_card_keeps_the_wait_in_the_listing(
@@ -211,3 +229,41 @@ class TestANodeItsPlanBuiltWaitsForNothing:
             _left_on_the_plan(h, nodeStates={**(session.get("nodeStates") or {}), "load": built})
         cards = h.cards()
         assert (cards[h.att].get(named), cards[finder].get(named)) == ([], []), cards
+
+
+class TestALoaderItsRoundsBuiltWaitsForNothing:
+    """A round of a loader that waits for its source passes: the build writes
+    its Finder's record as ended, whatever it waited for, so the record says
+    it waits for nothing, the room hears it, and the listing names it for no
+    one. Review of #1664's round 6, finding B."""
+
+    @pytest.mark.parametrize("entry", ["solve", "row", "node"])
+    def test_a_loader_whose_finder_found_nothing_built_on_a_dataset_the_task_ties_waits_for_nothing(
+        self, client, user_and_token, tmp_curio, monkeypatch, entry
+    ):
+        """A whole-plan Solve leaves the loader waiting for another search, its
+        Finder having found nothing usable. Then the dataflow's task names the
+        title of a dataset in the person's Data Catalog, not in the dataflow,
+        which ties it to the loader: a Solve of the whole plan, the loader's
+        row's Solve or Solve this node runs its rounds on it, and they pass.
+        Its Finder's record waits for nothing, and the listing names the
+        loader for no one, so nothing below it waits for it. On 5f225afe8c
+        the record still said its Finder found nothing usable."""
+        user, token = user_and_token
+        dataset_id = _a_dataset(user, "Ward offices")
+        h = _Harness(client, user, token, monkeypatch, discover_replies=[EMPTY], dl_replies=[_reads(dataset_id)])
+        h.solve()
+        finder = h.finder_attachment_id()
+        assert dr.source_wait(dr.source_record(h.spec(), h.load)) == dr.WAITS_FOR_SEARCH
+        _a_task_naming("Ward offices")(h)
+        if entry == "solve":
+            assert h.solve()["results"][h.load]["status"] == "solved"
+        elif entry == "row":
+            assert h.validate("load")[-1][1].get("verdict") == "pass"
+        else:
+            assert _solve_this_node(h, h.node_builder_attachment_id()).get("verdict") == "pass"
+        record = dr.source_record(h.spec(), h.load)
+        assert dr.source_wait(record) is None, record
+        cards = h.cards()
+        waits = {who: (cards[who].get("waitsForYou"), cards[who].get("waitsForSearch")) for who in (h.att, finder)}
+        assert waits == {h.att: ([], []), finder: ([], [])}, waits
