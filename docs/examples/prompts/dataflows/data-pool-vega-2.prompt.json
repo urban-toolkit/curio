@@ -10,7 +10,10 @@
   "prompt": "Load the Chicago green roofs and the zip-coded boundary polygons from the Data Catalog and join them so each roof carries its zip code. Route the joined result through a fan-out, then pick out the ten zip codes with the largest green roof area and chart them as a Vega-Lite bar chart.",
   "context": null,
   "required": {
-    "datasets": [],
+    "datasets": [
+      "data.cityofchicago.green-roofs",
+      "data.utk.chicago-boundary"
+    ],
     "packages": [],
     "paths": []
   },

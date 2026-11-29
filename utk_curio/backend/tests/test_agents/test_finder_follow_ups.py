@@ -356,8 +356,10 @@ class TestTheOwnersApplyLeavesTheControlThePickNamed:
         """The pick names the plan's Resume in its answer, in the record every
         tab shows and in both chats' Source recorded turns, and it is on the
         line once she added the dataset; and Build & validate plan for a line
-        that holds no Resume while another loader still needs a pick. A
-        dataset's name keeps its own case in it (step 6)."""
+        that holds no Resume once no pause stands (while another loader still
+        needs a pick, it names the row's Solve:
+        ``test_a_pick_while_another_loader_waits_for_a_pick_names_the_rows_solve_the_line_names``).
+        A dataset's name keeps its own case in it (step 6)."""
         h, alice_token, _bob, _dataset_id, body = _an_editors_pick_waits(
             client, db, user_and_token, monkeypatch, name=LOWER_NAME,
         )

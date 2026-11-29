@@ -782,8 +782,9 @@ class TestAPlanWaitsAsItsSourceDoes:
         """Since step 5.4 the owner's own pick of a Data Catalog dataset the
         dataflow does not hold adds it at once ("Pick adds it", 11-26), so the
         pick that waits for its install is an editor's: he asks the owner, as
-        his Add to project does. The pick, the plan's row and its pause say it
-        waits for the install, and the owner's Apply of his request puts the
+        his Add to project does. The pick and the plan's row say it waits for
+        the install, its pause says whose review that install waits for and
+        where she gives it, and the owner's Apply of his request puts the
         row back. Before step 5.4 the owner's pick waited so, and the
         Finder's applied dataset.install put it back, which
         ``test_the_finders_applied_install_puts_a_waiting_row_back`` keeps."""
@@ -805,7 +806,9 @@ class TestAPlanWaitsAsItsSourceDoes:
         session = _plan_session(h)
         assert session["nodeStates"]["load"] == "awaiting-install", session
         message = (session.get("pauseReason") or {}).get("message") or ""
-        assert "install" in message and "asks you" not in message, session
+        assert message == (
+            "Load boundaries waits for Alice, who owns this dataflow, to add its dataset from the requests in "
+            "the Data Catalog's drawer"), session
         # The owner applies his request: the dataset is in her dataflow.
         listed = client.get(f"/api/dataflows/{h.pid}/datasets/requests", headers=_auth(alice_token))
         assert listed.status_code == 200, listed.get_data(as_text=True)
