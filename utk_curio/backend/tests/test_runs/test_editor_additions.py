@@ -1758,7 +1758,9 @@ def test_her_sync_after_a_reconnect_that_carries_his_node_with_hers_after_it_is_
     took in only what her tab sent: hers, as before. Her record gains
     Rasterization, the point is named after her, and bob's play of her node
     gets her Rasterization's modules."""
-    from utk_curio.backend.app.collaboration import dataflow_docs, history, owner_uses, update_reads
+    from pycrdt import Doc
+
+    from utk_curio.backend.app.collaboration import dataflow_docs, history, owner_uses
 
     alice, bob = _tab(app, flow, "alice", client_id=2 ** 52 + 5), _tab(app, flow, "bob", client_id=1001)
     assert alice.edit(_typed("helpers", "# hers\n"))[0].get("ok") is True
@@ -1768,8 +1770,15 @@ def test_her_sync_after_a_reconnect_that_carries_his_node_with_hers_after_it_is_
     count = len(history.points(flow.key, flow.pid))
     alice.take(bob.hold(_in_trill(_with_node(_node("bobs")))))
     hers = alice.hold(_in_trill(_with_her_rasterization("calc")))
-    assert any(other == bob.doc.client_id for struct in update_reads.read(hers).structs
-               for other, _clock in struct.needs), "her change does not need his"
+    alone = Doc()
+    entry = dataflow_docs._open_entry(flow.pid)
+    with entry.lock:
+        alone.apply_update(entry.doc.get_update())
+    alone.apply_update(hers)
+    mine = alice.doc.client_id
+    assert dataflow_docs._clocks(alone).get(mine, 0) < dataflow_docs._clocks(alice.doc)[mine], (
+        "her change lands without his: it does not need his"
+    )
 
     assert alice.reconnect(app, flow.tokens["alice"]).get("ok") is True
     _answer, ack = alice.answers[-1]
