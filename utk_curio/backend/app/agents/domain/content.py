@@ -778,7 +778,7 @@ def _parse_dataflow_plan_verbose(raw: object) -> tuple[dict | None, list[str]]:
             continue
         refs.add(ref)
         title = str(node_raw["title"]).strip()
-        reads = (plan_title_key(title), _scenario_key(scenario_of.get(ref)))
+        reads = (labels.title_key(title), labels.scenario_key(scenario_of.get(ref)))
         if reads in titled:
             errors.append(agent_text.message("plan.title-reused", where=where, title=repr(title), first=titled[reads]))
             continue
@@ -981,20 +981,6 @@ def _parse_dataflow_plan_verbose(raw: object) -> tuple[dict | None, list[str]]:
     return plan, []
 
 
-def plan_title_key(title: object) -> str:
-    """A node's title, or a scenario's name, as a reader reads it, case and
-    runs of spaces aside: two nodes whose titles read alike, in scenarios
-    whose names read alike or in none, cannot be told apart on a plan's card
-    or on the canvas."""
-    return " ".join(str(title or "").split()).casefold()
-
-
-def _scenario_key(name: str | None) -> str | None:
-    """The scenario named *name* as a reader reads its name, or None for no
-    scenario: the card names a scenario's node with its scenario."""
-    return plan_title_key(name) or None
-
-
 def selection_scenarios(raw: object) -> dict[str, str]:
     """Each node a plan's selections name, a ref or an existing node's id, to
     the name of the scenario that selects it, which the plan's card names it
@@ -1020,17 +1006,22 @@ def titles_taken(plan: dict, kept: Mapping[str, str], kept_scenarios: Mapping[st
     its id, as the card names it (its title, else its template's label,
     ``labels.node_label``), the nodes the plan removes left out, each read in
     its scenario as the dataflow holds it now (*kept_scenarios*), as the card
-    reads it; a new node is read by its title, in the scenario the plan
-    selects it into. A duplicate's copies take their originals' titles, and
-    their originals answer for them."""
+    reads it, and, when it is in none, in the one the plan selects it into
+    too, as the canvas holds it once the plan lands (a node another scenario
+    holds is the scenarios' check's to refuse); a new node is read by its
+    title, in the scenario the plan selects it into. A duplicate's copies
+    take their originals' titles, and their originals answer for them."""
     in_plan = selection_scenarios(plan.get("scenarios"))
-    by_key = {
-        (plan_title_key(name), _scenario_key(kept_scenarios.get(node_id))): node_id
-        for node_id, name in kept.items() if plan_title_key(name)
-    }
+    by_key: dict[tuple[str, str | None], str] = {}
+    for node_id, name in kept.items():
+        if not labels.title_key(name):
+            continue
+        held = kept_scenarios.get(node_id)
+        for scenario in [held] if held or node_id not in in_plan else [None, in_plan[node_id]]:
+            by_key.setdefault((labels.title_key(name), labels.scenario_key(scenario)), node_id)
     taken = []
     for i, node in enumerate(plan.get("nodes") or []):
-        key = (plan_title_key(node.get("title")), _scenario_key(in_plan.get(node.get("ref"))))
+        key = (labels.title_key(node.get("title")), labels.scenario_key(in_plan.get(node.get("ref"))))
         node_id = None if node.get("copyOf") else by_key.get(key)
         if node_id is not None:
             taken.append(agent_text.message("plan.title-taken", where=f"nodes[{i}]", title=repr(node.get("title")),

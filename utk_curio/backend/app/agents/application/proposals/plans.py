@@ -483,9 +483,9 @@ def _scenarios_taken_now(user_key: str, project_id: str, plan: dict) -> str | No
         return None
     current = plan_scenarios.existing_scenarios(dataflow_docs.live(user_key, project_id) or {})
     owner = {m for s in current for m in s["nodes"]}
-    names = {s["name"] for s in current}
     for scenario in planned:
-        if scenario["name"] in names or any(m in owner for m in scenario.get("nodes") or []):
+        named = plan_scenarios.name_taken(scenario["name"], current) is not None
+        if named or any(m in owner for m in scenario.get("nodes") or []):
             return agent_text.message("change.plan-scenario-taken", name=scenario["name"])
     return None
 

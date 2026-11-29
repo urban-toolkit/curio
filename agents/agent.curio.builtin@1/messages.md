@@ -538,7 +538,7 @@ plan node {ref} ({label}) holds only its template's widgets ({widgets}), which i
 
 ## plan.scenario-name-taken
 
-scenarios[{index}] {name}: the dataflow already has a scenario named {name}: each scenario needs its own name
+scenarios[{index}] {name}: the dataflow already has a scenario named {held}: each scenario needs its own name
 
 ## plan.scenario-member-unknown
 

@@ -12,9 +12,10 @@ what needs the saved dataflow:
   against the widgets the node it copies will hold, its template's among
   them; an existing node a selection names is in the dataflow and in no other
   scenario; a scenario
-  takes a name none of the dataflow's has, since scenario chips color and
-  order scenarios by name; each scenario takes its color, as a scenario made
-  on the canvas does;
+  takes a name that reads as none of the dataflow's, case and runs of spaces
+  aside (:func:`name_taken`), since scenario chips color and order scenarios
+  by name; each scenario takes its color, as a scenario made on the canvas
+  does;
 * on the plan's card: each scenario with its nodes by name, and each node in
   one labelled with it, so a copy and its original read apart;
 * at apply: a created node carries its widgets, its settings (a Data Pool's
@@ -81,11 +82,13 @@ def mint_errors(plan: dict, available: dict, existing_nodes: dict, scenarios: li
             ))
     errors.extend(_duplicate_value_errors(plan, template_of))
     owner = {member: s["name"] for s in scenarios for member in s["nodes"]}
-    taken = {s["name"] for s in scenarios}
     refs = {n["ref"] for n in plan["nodes"]}
     for index, scenario in enumerate(plan.get("scenarios") or []):
-        if scenario["name"] in taken:
-            errors.append(agent_text.message("plan.scenario-name-taken", index=index, name=repr(scenario['name'])))
+        held = name_taken(scenario["name"], scenarios)
+        if held is not None:
+            errors.append(agent_text.message(
+                "plan.scenario-name-taken", index=index, name=repr(scenario['name']), held=repr(held),
+            ))
         for member in scenario["nodes"]:
             if member in refs:
                 continue
@@ -99,6 +102,16 @@ def mint_errors(plan: dict, available: dict, existing_nodes: dict, scenarios: li
                     owner=repr(owner[member]),
                 ))
     return errors
+
+
+def name_taken(name: str, scenarios: list) -> str | None:
+    """The name, as it is written, of the scenario of *scenarios* whose name
+    reads as *name*, case and runs of spaces aside, as the plan's grammar and
+    its title checks read one (``labels.scenario_key``); None when none does.
+    Scenario chips color and order scenarios by name, so a plan saves no
+    scenario under such a name."""
+    key = labels.scenario_key(name)
+    return next((s["name"] for s in scenarios if labels.scenario_key(s["name"]) == key), None)
 
 
 def _duplicate_value_errors(plan: dict, template_of) -> list[str]:
@@ -262,7 +275,6 @@ def apply_scenarios(spec: dict, proposal: dict, ref_to_id: dict, *, final: bool)
     node_ids = {n.get("id") for n in dataflow.get("nodes") or [] if isinstance(n, dict)}
     current = existing_scenarios(spec)
     owner = {m: s["name"] for s in current for m in s["nodes"]}
-    names = {s["name"] for s in current}
     created: list[dict] = []
     for index, scenario in enumerate(planned):
         key = str(index)
@@ -273,7 +285,7 @@ def apply_scenarios(spec: dict, proposal: dict, ref_to_id: dict, *, final: bool)
             if final:
                 states[key] = "refused"
             continue
-        if any(m in owner for m in members) or scenario["name"] in names:
+        if any(m in owner for m in members) or name_taken(scenario["name"], current) is not None:
             states[key] = "refused"
             continue
         entry = {"id": str(uuid.uuid4()), "name": scenario["name"], "color": scenario["color"]}
@@ -282,7 +294,6 @@ def apply_scenarios(spec: dict, proposal: dict, ref_to_id: dict, *, final: bool)
         entry["nodes"] = members
         current.append(entry)
         owner.update({m: entry["name"] for m in members})
-        names.add(entry["name"])
         states[key] = "applied"
         saved_ids[key] = entry["id"]
         created.append(entry)
