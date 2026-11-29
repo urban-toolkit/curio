@@ -20,11 +20,12 @@ of his Data Catalog onto her dataflow each ask her (:func:`asked`), as a
   runs read the shared catalog;
 * a dataset of her own Data Catalog needs no copy either: his pick of one on a
   Dataset Finder's card, which a run of hers offered, asks her to add it
-  (``ownersOwn``), and her Apply adds it as her Add to project does. So does
-  a loader his agent builds whose goal names one
-  (``agents/application/loader_datasets.py``). Only those ask for one
-  (``owners_own``): no route does, so no ask a person makes by an id names
-  what her store holds.
+  (``ownersOwn``), and her Apply adds it as her Add to project does. Only
+  that pick asks for one (``owners_own``): no route does, and no build of
+  his, so no ask he makes by an id names what her store holds;
+* a dataset of her own a build of hers reads while the dataflow has editors
+  asks her too (``herBuild``, ``agents/application/loader_datasets.py``), so
+  nothing of hers joins the dataflow without her Apply.
 """
 
 from __future__ import annotations
@@ -76,9 +77,10 @@ def _own_folders(user_key: str, dataset_id: str) -> tuple[list[Any], bool]:
     return held, collection
 
 
-def _shared_item(dataset_id: str) -> dict[str, Any] | None:
+def shared_item(dataset_id: str) -> dict[str, Any] | None:
     """The shared catalog's dataset *dataset_id*, which every account reads,
-    or None."""
+    or None: a dataset Curio ships. The agents ask it too, of what a loader
+    they build reads (``agents/application/loader_datasets.py``)."""
     from utk_curio.backend.app.datasets.repositories.local import LocalDatasetRepository
     from utk_curio.backend.app.datasets.repositories.registry import DatasetRegistryRepository
 
@@ -124,7 +126,7 @@ def asked(flow, dataset_id: str, *, add: bool, owners_own: bool = False) -> Aske
         store: str | None = flow.asker_key
         where = f"from {_history_person(flow.user)['name']}'s Data Catalog"
     else:
-        shared = _shared_item(dataset_id)
+        shared = shared_item(dataset_id)
         if shared is None:
             if owners_own:
                 return _owners_own(flow, dataset_id)

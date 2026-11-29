@@ -282,6 +282,11 @@ def install_dataset(dataflow_id: str):
         source_item=body.get("sourceItem") or None,
         node_title=body.get("nodeTitle") or None,
     )
+    # Her own Add to project settles an editor's request for the dataset,
+    # which asks for what the dataflow lists now, as her Apply of it would.
+    from utk_curio.backend.app.projects import editor_requests as projects_editor_requests
+
+    projects_editor_requests.settle_listed(g.user, dataflow_id, "datasets", dataset_id)
     return jsonify(payload), 200
 
 

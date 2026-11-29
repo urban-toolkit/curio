@@ -57,8 +57,8 @@ def _map_request_errors(fn):
 @require_auth
 @_map_request_errors
 def list_requests(dataflow_id: str, kind: str):
-    """The requests of the kind the owner has not reviewed, for her and her
-    editors; 403 for anyone else."""
+    """The requests of the kind the owner has not reviewed: all of them for
+    her, and for an editor his own; 403 for anyone else."""
     from utk_curio.backend.app.projects import editor_requests
 
     return jsonify({"requests": editor_requests.pending(g.user, dataflow_id, kind)}), 200
@@ -111,7 +111,8 @@ def apply_request(dataflow_id: str, request_id: str, kind: str):
 @require_auth
 @_map_request_errors
 def dismiss_request(dataflow_id: str, request_id: str, kind: str):
-    """The owner's Dismiss: the request goes and nothing else changes."""
+    """The owner's Dismiss: the request goes, and a node whose source waited
+    for it waits no longer, saying she declined it."""
     from utk_curio.backend.app.projects import editor_requests
 
     return jsonify(editor_requests.dismiss(g.user, dataflow_id, kind, request_id)), 200

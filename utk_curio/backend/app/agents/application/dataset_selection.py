@@ -240,10 +240,37 @@ def settle_source_waits(user_key: str, project_id: str) -> None:
     agents_acquire._settle_discovery_acquisitions(user_key, project_id, keeps_the_pause=True)
 
 
+def decline_source_waits(user_key: str, project_id: str, request: dict) -> None:
+    """The dataflow's owner dismissed *request*: each node whose source waited
+    for her review of its dataset waits no longer, its record keeping what
+    she declined against the node's goal (``dataset_resolution.mark_declined``),
+    which every tab's card says. A plan that waited for such a node places it
+    again; its next build says she declined, and asks her nothing, until a
+    new pick or a changed goal. Registered with the editor requests
+    (``when_dismissed``), which call it with the dataflow's owner key."""
+    from utk_curio.backend.app.projects.models import Project
+    from utk_curio.backend.extensions import db
+
+    dataset_id = str(request.get("datasetId") or "")
+    project = db.session.get(Project, project_id)
+    owner = project.owner if project is not None else None
+    name = (owner.name or owner.username) if owner is not None else "the owner"
+    if not dataset_id:
+        return
+    with projects_storage.spec_write_lock(user_key, project_id):
+        fresh = dataflow_docs.live(user_key, project_id)
+        if fresh is None or not agents_dataset_resolution.mark_declined(fresh, dataset_id, owner=name):
+            return
+        agents_simulation.follow_the_sources(user_key, fresh)
+        dataflow_docs.write(user_key, project_id, fresh, dataflow_docs.person(user_key, "dataset"))
+
+
 # The owner's Apply of an editor's request ends the wait of a pick for what it
-# added, at once: the projects package tells what it applied, and imports
-# nothing of the agents.
+# added, at once, and her Dismiss ends it saying she declined: the projects
+# package tells what it applied or dismissed, and imports nothing of the
+# agents.
 projects_editor_requests.when_applied(settle_source_waits)
+projects_editor_requests.when_dismissed(decline_source_waits)
 
 
 #: What a pick's answer says when its Data Catalog dataset waits for the
@@ -310,34 +337,38 @@ def _node_name(user_key: str, project_id: str, spec: dict | None, node_id: str) 
 
 
 def _ask_the_owner(user, project_id: str, rows: list[dict], *, node_id: str, owner: str,
-                   node_name: str | None = None) -> dict | None:
+                   node_name: str | None = None, her_build: bool = False) -> dict | None:
     """An editor's request that the dataflow's *owner* add each of *rows*,
     naming the node *node_id* and its name (*node_name*), which her card
     shows: a dataset of his, which her Apply copies into her store, one of
     the shared catalog, or one of her own, which a card of a run of hers
     offered (``owners_own``: the listing he picked from vouched for each row,
     :func:`_resolved_picks`). A dataset the dataflow holds already needs no
-    request.
+    request. *her_build*: the owner's own ask, for a build of hers
+    (``loader_datasets``), the same request on the same card.
 
     Every row is checked before any is asked for, so a row the requests
     refuse, one no Data Catalog holds any more, refuses the pick (422) and
     leaves no request of its other rows in her review."""
     for row in rows:
-        _asked_of_the_owner(user, project_id, row, node_id=node_id, check=True)
+        _asked_of_the_owner(user, project_id, row, node_id=node_id, check=True, her_build=her_build)
     waiting = []
     for row in rows:
-        if _asked_of_the_owner(user, project_id, row, node_id=node_id, node_name=node_name).get("requested"):
+        if _asked_of_the_owner(user, project_id, row, node_id=node_id, node_name=node_name,
+                               her_build=her_build).get("requested"):
             waiting.append(str(row.get("name") or row["datasetId"]))
             # The pick waits for her review, a dataset he imported into his
             # own store among them: the dataflow holds it once she adds it.
+            # Her name says whose review it waits for, wherever the wait is said.
             row["awaitsOwner"] = True
+            row["reviewer"] = owner
         else:
             row["installed"] = True
     return {"status": OWNER_REVIEW, "names": waiting, "owner": owner} if waiting else None
 
 
 def _asked_of_the_owner(user, project_id: str, row: dict, *, node_id: str, node_name: str | None = None,
-                        check: bool = False) -> dict:
+                        check: bool = False, her_build: bool = False) -> dict:
     """The editor's request for the dataset of *row* (:func:`_ask_the_owner`),
     or with *check* the request's checks alone, which ask for nothing. A
     refusal is the pick's: the request's own status, or a 422 for a dataset
@@ -347,10 +378,11 @@ def _asked_of_the_owner(user, project_id: str, row: dict, *, node_id: str, node_
     dataset_id = str(row["datasetId"])
     try:
         if check:
-            projects_editor_requests.check(user, project_id, "datasets", dataset_id, add=True, owners_own=True)
+            projects_editor_requests.check(user, project_id, "datasets", dataset_id, add=True, owners_own=True,
+                                           her_build=her_build)
             return {}
         return projects_editor_requests.ask(user, project_id, "datasets", dataset_id, node_id=node_id,
-                                            node_name=node_name, add=True, owners_own=True)
+                                            node_name=node_name, add=True, owners_own=True, her_build=her_build)
     except projects_editor_requests.RequestError as exc:
         raise AgentServiceError(str(exc), exc.status) from exc
     except DatasetCatalogError as exc:
@@ -372,8 +404,7 @@ def _add_outcome(user_key: str, spec: dict, added: dict | None, waiting_plan: di
     then = _once_it_is_added(user_key, spec, node_id, waiting_plan)
     return {
         "status": OWNER_REVIEW,
-        "reason": f"the pick waits for {added['owner']}, who owns this dataflow, to add {names} from the "
-                  f"requests in the Data Catalog's drawer; {then}",
+        "reason": f"the pick waits {agents_dataset_resolution.owners_review(added['owner'], names)}; {then}",
     }
 
 
