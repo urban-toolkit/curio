@@ -2246,7 +2246,13 @@ class TestNoTwoStartsRunTogether:
             f"/api/agents/projects/{h.pid}/attachments/{h.att}/simulate", json={"mode": "auto"}, headers=_auth(token),
         ))}))
         solve = _plan_line_solve(h)
-        assert solve[0] == 409 and "the plan is being built: Stop the build to Solve" in solve[1], (solve, first)
+        from utk_curio.backend.app.agents.application.solve import node_work as _nw
+        _file = _builder_session(h)
+        _live = (attachments.get_attachment(dataflow_docs.live(h.ukey, h.pid), h.att) or {}).get("builderSession") or {}
+        _diag = {k: (_file.get(k), _live.get(k)) for k in ("simulatingSince", "simulateBootId", "simulateMode", "phase")}
+        _diag["running"] = (_nw.build_running(_file), _nw.build_running(_live), _nw.this_start())
+        _diag["job"] = getattr(agent_jobs.live_job(h.ukey, h.att), "job_id", None)
+        assert solve[0] == 409 and "the plan is being built: Stop the build to Solve" in solve[1], (solve, first, _diag)
         assert first.get("build") == (200, ""), first
         assert _builder_session(h).get("simulatingSince"), "the build runs"
         assert agent_jobs.live_job(h.ukey, h.att) is None
