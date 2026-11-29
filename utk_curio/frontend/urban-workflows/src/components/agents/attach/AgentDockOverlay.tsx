@@ -11,9 +11,9 @@ import type { AgentAttachment } from "../../../services/agents";
 import { useAgentAttachmentsContext } from "../../../providers/agents";
 import { usePeopleHere } from "../../../providers/collab/usePeopleHere";
 import { composeAgentRunContext, skillsApi } from "../../../services/agents";
-import { solveNodeHoldFor } from "../../../services/agents/planBuild";
+import { planSolveHoldFor, solveNodeHoldFor } from "../../../services/agents/planBuild";
 import { useAgentCanvasMutations } from "./useAgentCanvasMutations";
-import { nodeNameIn, upstreamGraphOf, useCanvasReading } from "./upstreamGraph";
+import { canvasNodesOf, nodeNameIn, upstreamGraphOf, useCanvasReading } from "./upstreamGraph";
 import { useFlowContext } from "../../../providers/FlowProvider";
 import { useUserContext } from "../../../providers/userContext";
 import { useSlideDrawerPresentation } from "../../../hook/useSlideDrawerPresentation";
@@ -82,37 +82,20 @@ export const AgentDockOverlay: React.FC = () => {
   // What each agent is attached to, for the open chat's header and its rail
   // (#228). Computed here, above the `!ctx` return, because it uses hooks.
   const targetNames = useTargetNames(ctx?.attachments ?? NO_ATTACHMENTS);
-  // The nodes on the canvas, read off React Flow's store as one string, so a
-  // node added or removed draws the chat again and nothing else does: a
-  // candidates card whose Finder is gone says whether its node went too.
-  const nodeIdsOnCanvas = useStore(
-    useCallback((state: any) => Array.from((state.nodeInternals?.keys?.() ?? []) as Iterable<string>).join("\n"), []),
-  );
-  const nodeOnCanvas = useCallback(
-    (nodeId: string) => nodeIdsOnCanvas.split("\n").includes(nodeId),
-    [nodeIdsOnCanvas],
-  );
-  // Each node on the canvas by the name its header shows, read off React
-  // Flow's store as one string, so a rename renames a change card's node at
-  // once and a drag draws nothing again.
-  const nodeNamesOnCanvas = useStore(
-    useCallback((state: any) => {
-      const names: Record<string, string> = {};
-      for (const nodeId of (state.nodeInternals?.keys?.() ?? []) as Iterable<string>) {
-        const name = nodeNameIn(state, nodeId);
-        if (name) names[nodeId] = name;
-      }
-      return JSON.stringify(names);
-    }, []),
-  );
-  const nodeNames = useMemo(() => JSON.parse(nodeNamesOnCanvas) as Record<string, string>, [nodeNamesOnCanvas]);
-  const nodeNameOf = useCallback((nodeId: string) => nodeNames[nodeId] ?? null, [nodeNames]);
   // What the upstream rule reads (`upstreamWaitOf`), read once: the canvas
   // off React Flow's store and the code typed into its nodes, as one string,
   // so only a change the rule sees draws the chat again, and the nodes whose
   // source waits off the agents' list. Solve this node and the chat's plan
   // cards wait on the same reading.
   const canvasRead = useCanvasReading();
+  // The nodes on the canvas, and each by the name its header shows, off the
+  // same reading: a node added or removed, or renamed, draws the chat again
+  // (a candidates card whose Finder is gone says whether its node went too,
+  // a change card names its node as its header does), and a pan or a drag
+  // does no work.
+  const canvasNodes = useMemo(() => canvasNodesOf(canvasRead), [canvasRead]);
+  const nodeOnCanvas = useCallback((nodeId: string) => canvasNodes.ids.has(nodeId), [canvasNodes]);
+  const nodeNameOf = useCallback((nodeId: string) => canvasNodes.names[nodeId] ?? null, [canvasNodes]);
   const agentsNow = ctx?.attachments ?? NO_ATTACHMENTS;
   const solveWaitingNow = ctx?.solveWaiting;
   const upstream = useMemo(
@@ -197,6 +180,12 @@ export const AgentDockOverlay: React.FC = () => {
     shown?.target.kind === "node" && shown.target.targetId
       ? solveNodeHoldFor(shown.target.targetId, ctx.attachments, ctx.simulating, upstream)
       : null;
+  // The other way round, no Solve of a whole plan starts while a node of it
+  // is solved on its own: its row's Solve, or Solve this node, the listing's
+  // or this tab's.
+  const planSolveHold = shown?.builderSession
+    ? planSolveHoldFor(shown, ctx.attachments, ctx.solveNodeActivity)
+    : null;
 
   const onDetach = (attachmentId: string) => {
     if (ctx.selectedId === attachmentId) ctx.closeChat();
@@ -298,6 +287,7 @@ export const AgentDockOverlay: React.FC = () => {
               solveNodeWaitsFor={solveNodeHold?.words ?? null}
               // The same reading, for the chat's plan cards: each row waits on it.
               upstream={upstream}
+              planSolveHold={planSolveHold}
               onDismissProposal={(proposalId) =>
                 ctx.dismissProposal(shown.attachmentId, proposalId)
               }

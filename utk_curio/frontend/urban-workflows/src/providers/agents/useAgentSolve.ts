@@ -283,7 +283,14 @@ export function useAgentSolve(opts: {
       solveAbortRef.current.set(attachmentId, controller);
       try {
         if (job.kind === "solve-batch") {
-          await agentsApi.attachJobStream(pid, attachmentId, solveEventHandler(attachmentId), controller.signal);
+          const result = await agentsApi.attachJobStream(pid, attachmentId, solveEventHandler(attachmentId), controller.signal);
+          // How the session ended, as the tab that started it reads it: the
+          // line's words and its action after a Stop or a timeout. None for a
+          // job that errored.
+          const endedBy = (result as { endedBy?: unknown } | null)?.endedBy;
+          if (typeof endedBy === "string" && endedBy) {
+            setSolveEndedBy((prev) => ({ ...prev, [attachmentId]: endedBy }));
+          }
         } else {
           await agentsApi.attachJobStream(
             pid, attachmentId,

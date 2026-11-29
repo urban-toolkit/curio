@@ -11,10 +11,11 @@ the listing's ``buildRunning`` and ``validating``.
 
 While a build runs on a plan, no row's Solve and no Solve this node of one of
 its nodes starts; while a Solve of the whole plan runs on it, which writes and
-runs its nodes, no Solve this node of one of them starts; while a row's Solve
-runs on a node, no Build & validate of its plan and no Solve this node of that
-node starts; while Solve this node runs on a node, no row's Solve of it
-starts. Each refusal is a 409 that says why.
+runs its nodes, no row's Solve and no Solve this node of one of them starts;
+while a row's Solve runs on a node, no Build & validate of its plan and no
+Solve this node of that node starts; while Solve this node runs on a node, no
+row's Solve of it and no Solve of the whole plan that holds it starts. Each
+refusal is a 409 that says why.
 """
 
 from __future__ import annotations
@@ -30,7 +31,10 @@ from utk_curio.backend.app.common import shared_budgets
 BUILD_RUNNING = "the plan is being built: Stop the build to Solve"
 #: Why Solve this node does not start while a Solve of the whole plan runs.
 BATCH_RUNNING = "the plan is being solved: Stop its Solve to Solve this node"
-#: Why a Build & validate does not start while a row's Solve runs on its plan.
+#: Why a row's Solve does not start while a Solve of the whole plan runs.
+BATCH_RUNNING_ROW = "the plan is being solved: Stop its Solve to Solve its nodes"
+#: Why a Build & validate does not start while a row's Solve runs on its plan,
+#: and a Solve of the whole plan while Solve this node runs on one of its nodes.
 ROW_SOLVING = "a node of this plan is being solved: wait for its Solve to end"
 #: Why a second Solve of a node does not start while one runs on it.
 NODE_SOLVING = "this node is being solved: wait for its Solve to end"
@@ -115,6 +119,14 @@ def row_solve_over(spec: dict | None, node_id: str) -> bool:
         (row_solve_running(session) or {}).get("nodeId") == node_id
         for _record, session in _plan_sessions(spec)
     )
+
+
+def solve_this_node_over_plan(user_key: str, spec: dict | None, session: object) -> bool:
+    """Whether Solve this node runs on a node of the plan of *session* (a plan
+    agent's ``builderSession``): :func:`solve_this_node_over` of any of its
+    nodes."""
+    node_ids = ((session if isinstance(session, dict) else {}).get("nodeIds") or {}).values()
+    return any(solve_this_node_over(user_key, spec, node_id) for node_id in node_ids if node_id)
 
 
 def solve_this_node_over(user_key: str, spec: dict | None, node_id: str) -> bool:

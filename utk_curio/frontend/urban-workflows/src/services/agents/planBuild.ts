@@ -112,6 +112,28 @@ export function upstreamWaitOf(
   return null;
 }
 
+/** Whether a node of *among* is upstream of the node *nodeId*, directly or
+ *  not, over data connections through the nodes on *graph*'s canvas, as
+ *  `upstreamWaitOf` walks them. */
+export function upstreamOfAny(nodeId: string, graph: UpstreamGraph, among: ReadonlySet<string>): boolean {
+  const onCanvas = new Set(graph.nodes.map((node) => node.id));
+  const seen = new Set([nodeId]);
+  let level = [nodeId];
+  while (level.length > 0) {
+    const above: string[] = [];
+    for (const at of level) {
+      for (const source of incomingSourceIds(graph.edges, at)) {
+        if (!onCanvas.has(source) || seen.has(source)) continue;
+        seen.add(source);
+        if (among.has(source)) return true;
+        above.push(source);
+      }
+    }
+    level = above;
+  }
+  return false;
+}
+
 /** What a row, and Solve this node, say of a wait: "after X". */
 export function upstreamWaitWords(wait: UpstreamWait): string {
   return `after ${wait.name}`;
@@ -215,6 +237,28 @@ export function solveNodeHoldFor(
   if (attachments.some((a) => a.validating?.nodeId === nodeId)) return { hint: NODE_ROW_SOLVE_HINT, words: null };
   const wait = upstream ? upstreamWaitOf(nodeId, upstream) : null;
   return wait ? { hint: upstreamWaitHint(wait), words: upstreamWaitWords(wait) } : null;
+}
+
+/** Why the plan line's Solve of the whole plan of *attachment* may not start
+ * now: a node of the plan is being solved on its own, by its row's Solve (the
+ * listing's `validating`), or by Solve this node, from an agent on it whose
+ * job the listing names (`solve-node`) or this tab runs (*solvingNodes*, by
+ * attachment, the narration of its Solve). The server refuses the same
+ * Solve while Solve this node runs. Null when nothing holds it. */
+export function planSolveHoldFor(
+  attachment: AgentAttachment,
+  attachments: AgentAttachment[],
+  solvingNodes: Record<string, unknown> = {},
+): string | null {
+  if (attachment.validating) return ROW_SOLVE_RUNNING_HINT;
+  const planNodes = new Set(Object.values(attachment.builderSession?.nodeIds ?? {}));
+  const solving = attachments.some(
+    (a) =>
+      a.target.kind === "node" &&
+      Boolean(a.target.targetId && planNodes.has(a.target.targetId)) &&
+      ((a.liveJob?.status === "running" && a.liveJob.kind === "solve-node") || Boolean(solvingNodes[a.attachmentId])),
+  );
+  return solving ? ROW_SOLVE_RUNNING_HINT : null;
 }
 
 /** Why Solve this node may not start on the node *nodeId* now

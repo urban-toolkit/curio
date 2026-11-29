@@ -2,7 +2,14 @@ import React, { useEffect, useState } from "react";
 import clsx from "clsx";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faChevronDown, faChevronUp } from "@fortawesome/free-solid-svg-icons";
-import { ROW_SOLVE_RUNNING_HINT, buildRunningOn, builtNodeIds, isBuiltNode } from "../../../services/agents/planBuild";
+import {
+  ROW_SOLVE_RUNNING_HINT,
+  buildRunningOn,
+  builtNodeIds,
+  isBuiltNode,
+  upstreamOfAny,
+  type UpstreamGraph,
+} from "../../../services/agents/planBuild";
 import type { AgentAttachment, AgentRemedy, AgentSolveWave } from "../../../services/agents";
 import { LlmConfigAction, remedyOf } from "../../llmConfigs/LlmConfigAction";
 import { useFlowContext } from "../../../providers/FlowProvider";
@@ -109,8 +116,8 @@ const PlanRunLine: React.FC<{
  * itself), Open its Dataset Finder while a loader, its Finder having found no
  * usable source, waits for the person's ask in that chat for another search
  * (the pick on the card it offers goes on the same way), each while every
- * node left waits on them, or after a Solve the person stopped or that ran
- * out of time while the server says one waits, Resume when a build
+ * node left waits on them, after a Solve the person stopped or that ran out
+ * of time too, by the waits the server keeps, Resume when a build
  * paused on anything else, Run workflow once the plan is ready. Beside it, a menu holds Build & validate plan and Step while
  * a landed plan has nodes left to build and nothing runs. Each node's own
  * state, its Solve and Run, are on its row of the plan's card. What comes with
@@ -181,6 +188,14 @@ export const AgentBuilderStrip: React.FC<{
   finderNameOf?: (nodeId: string) => string | null | undefined;
   /** The viewer shows run details: the batch's pass and wave. */
   runDetails?: boolean;
+  /** The dock's reading of the canvas (`upstreamWaitOf`'s), which says what
+   *  each node reads from: after a stopped or timed out Solve, the line goes
+   *  to the waits the server keeps only while they hold back every node left.
+   *  Omitted, no node waits behind another. */
+  upstream?: UpstreamGraph;
+  /** Why the line's Solve waits now: a node of the plan is being solved on
+   *  its own (`planSolveHoldFor`). Omitted or null, nothing holds it. */
+  solveHold?: string | null;
 }> = ({
   attachment,
   onSolve,
@@ -202,6 +217,8 @@ export const AgentBuilderStrip: React.FC<{
   sourcesHintOf,
   finderNameOf,
   runDetails = false,
+  upstream,
+  solveHold = null,
 }) => {
   const { playAllNodes, isRunActive: browserRunActive, serverRunActive, nodes } = useFlowContext();
   const isRunActive = browserRunActive || serverRunActive;
@@ -284,13 +301,15 @@ export const AgentBuilderStrip: React.FC<{
   const pickIds = ids.filter((id) => waitsForPick.has(id)).concat([...waitsForPick].filter((id) => !ids.includes(id)));
   // The loaders whose Dataset Finder found no usable source, which wait for
   // the person's ask in its chat for another search, the same way: no card
-  // of their sources is anywhere yet. A pick known for one is its wait.
+  // of their sources is anywhere yet, and the listing names them for this
+  // agent (`waitsForSearch`). A pick known for one is its wait.
   const waitsForSearch = new Set(
     [
       ...(solveWaiting ?? []).filter((w) => w.kind === "dataset-selection" && waitsForASearch(w)).map((w) => w.nodeId),
       ...Object.entries(solveRemedies ?? {})
         .filter(([, remedy]) => remedy?.kind === "dataset-selection" && waitsForASearch(remedy))
         .map(([id]) => id),
+      ...(attachment.waitsForSearch ?? []),
       ...ids.filter((id) => stateOf(id) === "awaiting-search"),
     ].filter((id) => !waitsForPick.has(id) && !builtIds.has(id)),
   );
@@ -368,15 +387,31 @@ export const AgentBuilderStrip: React.FC<{
         .every((id) => waitsForPick.has(id) || waitsForSearch.has(id) || waitsUpstream.has(id)));
   // After a Solve the person stopped, or one that ran out of time, its list of
   // what waits is gone with it, and the line still goes to what waits on the
-  // person, as the server keeps it: a loader whose pick waits (its ledger's
-  // `awaiting-source`, or this chat's card of its candidates, `waitsForYou`)
-  // keeps Show its sources, and one that waits for another search (its
-  // ledger's `awaiting-search`) Open its Dataset Finder.
+  // person, as the server keeps it, while those waits hold back every node
+  // left to build, as `pickBlocksAll` means: each node left is such a wait,
+  // or reads from one, directly or not, on the canvas the dock reads
+  // (`upstream`). A loader whose pick waits (its ledger's `awaiting-source`,
+  // or this chat's card of its candidates, `waitsForYou`) keeps Show its
+  // sources; one that waits for another search (its ledger's
+  // `awaiting-search`, or the listing's `waitsForSearch`) Open its Dataset
+  // Finder. A node no wait holds back keeps the line's Solve, or its Retry.
   const endedOnTheServersWaits = solveEndedBy === "stopped" || solveEndedBy === "budget";
-  const serverPickWaits = [...(attachment.waitsForYou ?? []), ...ids.filter((id) => stateOf(id) === "awaiting-source")].some(
-    (id) => !builtIds.has(id),
+  const serverPicks = new Set(
+    [...(attachment.waitsForYou ?? []), ...ids.filter((id) => stateOf(id) === "awaiting-source")].filter(
+      (id) => !builtIds.has(id),
+    ),
   );
-  const serverSearchWaits = ids.some((id) => stateOf(id) === "awaiting-search" && !builtIds.has(id));
+  const serverSearches = new Set(
+    [...(attachment.waitsForSearch ?? []), ...ids.filter((id) => stateOf(id) === "awaiting-search")].filter(
+      (id) => !builtIds.has(id) && !serverPicks.has(id),
+    ),
+  );
+  const serverWaits = new Set([...serverPicks, ...serverSearches]);
+  const serverWaitsBlockAll =
+    serverWaits.size > 0 &&
+    ids
+      .filter((id) => !isBuilt(id))
+      .every((id) => serverWaits.has(id) || (upstream !== undefined && upstreamOfAny(id, upstream, serverWaits)));
   const words = planLineWords({
     phase: shownPhase,
     waitingForPick: running ? [] : pickIds.map(nodeNameOf),
@@ -396,9 +431,12 @@ export const AgentBuilderStrip: React.FC<{
     canStopSolve: Boolean(onCancelSolve),
     building: building !== null,
     canStopBuild: Boolean(onCancelSimulate),
-    waitsForPick: pickIds.length > 0 && (pickBlocksAll || (endedOnTheServersWaits && serverPickWaits)),
+    waitsForPick:
+      pickIds.length > 0 && (pickBlocksAll || (endedOnTheServersWaits && serverPicks.size > 0 && serverWaitsBlockAll)),
     waitsForSearch:
-      pickIds.length === 0 && searchIds.length > 0 && (pickBlocksAll || (endedOnTheServersWaits && serverSearchWaits)),
+      pickIds.length === 0 &&
+      searchIds.length > 0 &&
+      (pickBlocksAll || (endedOnTheServersWaits && serverSearches.size > 0 && serverWaitsBlockAll)),
     paused: Boolean(pauseReason && landedPlan && onSimulate),
     phase: shownPhase,
   });
@@ -634,8 +672,10 @@ export const AgentBuilderStrip: React.FC<{
           <button
             type="button"
             className={styles.solve}
-            disabled={solveRunning}
-            data-tooltip={solveHint}
+            // A node of the plan solved on its own holds it, saying why: the
+            // batch would solve the node beside it.
+            disabled={solveRunning || solveHold !== null}
+            data-tooltip={solveHold ?? solveHint}
             onClick={() => void solve(failed.length && !pending.length ? failed : undefined)}
           >
             {solveRunning ? "Solving…" : solveLabel}

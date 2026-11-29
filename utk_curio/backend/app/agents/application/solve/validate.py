@@ -108,9 +108,10 @@ def validate_node_stream(
 
     *by* says who runs it: a row's Solve (``node``, the route's), or a Build &
     validate (its mode, ``auto`` or ``step``). A row's Solve is work on its
-    node (``node_work``): it does not start while a build runs on the plan, or
-    while Solve this node runs on the node, and the listing names it while it
-    runs. One validation runs on a plan at a time.
+    node (``node_work``): it does not start while a build or a Solve of the
+    whole plan runs on the plan, or while Solve this node runs on the node,
+    and the listing names it while it runs. One validation runs on a plan at
+    a time.
     """
 
     agents_acquire._settle_discovery_acquisitions(user_key, project_id)
@@ -129,10 +130,13 @@ def validate_node_stream(
         raise AgentServiceError(f"node {node_id!r} not found in the saved spec", 404)
     now = _time.time()
     if by == agents_node_work.BY_ROW:
-        # A row's Solve: never over a build of its plan, nor over Solve this
-        # node running on the same node.
+        # A row's Solve: never over a build of its plan, nor over a Solve of
+        # the whole plan, which writes and runs the node itself, nor over
+        # Solve this node running on the same node.
         if agents_node_work.build_running(session):
             raise AgentServiceError(agents_node_work.BUILD_RUNNING, 409)
+        if agents_node_work.batch_over(user_key, spec, node_id):
+            raise AgentServiceError(agents_node_work.BATCH_RUNNING_ROW, 409)
         if agents_node_work.solve_this_node_over(user_key, spec, node_id):
             raise AgentServiceError(agents_node_work.NODE_SOLVING, 409)
     if agents_node_work.validation_running(session):

@@ -10,7 +10,7 @@ import { useStoreApi } from "reactflow";
 
 import type { AgentAttachment } from "../../../services/agents";
 import { builtNodeIds, type UpstreamGraph, type UpstreamNode } from "../../../services/agents/planBuild";
-import { subscribeToRegistry } from "../../../registry/nodeRegistry";
+import { registryRevision, subscribeToRegistry } from "../../../registry/nodeRegistry";
 import { resolveNodeDisplayLabel } from "../../../utils/palettePackageFactoryDraft";
 import { codeEditRevision, subscribeToCodeEdits } from "../../../utils/references/codeEdits";
 import { ROW_WAIT_WORDS, nodeRunsCode } from "../content/reviewCard/reviewCardText";
@@ -45,27 +45,45 @@ function edgesOf(state: any) {
   }));
 }
 
+/** A node as the reading holds it: what the upstream rule reads of it, and
+ *  the name its header shows (*label*), null when it has none to show. */
+type ReadNode = UpstreamNode & { label: string | null };
+
 /**
  * The canvas as the upstream rule reads it, off React Flow's store, as one
  * string: each node's name, whether it runs code and whether it holds any,
  * and the connections with their handles, which tell an interaction link.
  * Never a node's code itself: the dock reads it again as code is typed
  * (`useCanvasReading`), and it changes only when a node goes from empty to
- * holding code, or back.
+ * holding code, or back. Each node's header name rides along, which the dock
+ * names nodes by (`canvasNodesOf`).
  */
 export function canvasReading(state: any): string {
-  const nodes: UpstreamNode[] = [];
+  const nodes: ReadNode[] = [];
   for (const node of (state.nodeInternals?.values?.() ?? []) as Iterable<any>) {
     if (!node?.id) continue;
     const type = node.data?.nodeType ?? node.type ?? "";
+    const label = nodeNameIn(state, node.id);
     nodes.push({
       id: node.id,
-      name: nodeNameIn(state, node.id) ?? node.id,
+      name: label ?? node.id,
       runsCode: typeof type === "string" && nodeRunsCode(type),
       hasCode: holdsCode(node.data?.code),
+      label,
     });
   }
   return JSON.stringify({ nodes, edges: edgesOf(state) });
+}
+
+/** The nodes of a reading (`canvasReading`'s string): their ids, and each
+ *  by the name its header shows, as React Flow's store holds them when the
+ *  reading was taken, so a rename renames a node at once and a pan or a drag
+ *  does no work. */
+export function canvasNodesOf(reading: string): { ids: Set<string>; names: Record<string, string> } {
+  const { nodes } = JSON.parse(reading) as { nodes: ReadNode[] };
+  const names: Record<string, string> = {};
+  for (const node of nodes) if (node.label) names[node.id] = node.label;
+  return { ids: new Set(nodes.map((node) => node.id)), names };
 }
 
 /** A reading of the canvas (*reading*), and what it was taken from: React
@@ -135,22 +153,20 @@ function readingOf(state: any, codeEdits: number, kinds: number, kept: KeptReadi
  * Flow's store, and says so only through `noteCodeEdit` (`useNodeState`), as
  * an agent's write on a canvas its doc binds does: a reading taken off React
  * Flow's store alone kept a node's old code until a pan or a click. A kind
- * registered later names its nodes and says whether they run code. The
- * reading is built again only when what it reads changed (`readingOf`).
+ * registered later names its nodes and says whether they run code: the
+ * snapshot reads the registry's revision (`registryRevision`), as it reads
+ * the code edits', so a kind registered after the first read and before the
+ * store listens still counts. The reading is built again only when what it
+ * reads changed (`readingOf`).
  */
 export function useCanvasReading(): string {
   const store = useStoreApi();
   const kept = useRef<KeptReading | null>(null);
-  // The node kinds' changes seen while subscribed.
-  const kinds = useRef(0);
   const subscribe = useCallback(
     (changed: () => void) => {
       const offStore = store.subscribe(changed);
       const offCode = subscribeToCodeEdits(changed);
-      const offKinds = subscribeToRegistry(() => {
-        kinds.current += 1;
-        changed();
-      });
+      const offKinds = subscribeToRegistry(changed);
       return () => {
         offStore();
         offCode();
@@ -160,7 +176,7 @@ export function useCanvasReading(): string {
     [store],
   );
   const read = useCallback(() => {
-    kept.current = readingOf(store.getState(), codeEditRevision(), kinds.current, kept.current);
+    kept.current = readingOf(store.getState(), codeEditRevision(), registryRevision(), kept.current);
     return kept.current.reading;
   }, [store]);
   return useSyncExternalStore(subscribe, read, read);
@@ -169,10 +185,11 @@ export function useCanvasReading(): string {
 /**
  * The nodes whose source waits: those each plan's ledger keeps waiting for
  * one (the states a row says a wait in, `ROW_WAIT_WORDS`), those whose card
- * waits on the person (`waitsForYou`), and those a running Solve says wait for
- * the person's pick or search (`dataset-selection`). A node a plan's ledger
- * built is none of them, whatever the last whole-plan Solve said
- * (`builtNodeIds`).
+ * waits on the person (`waitsForYou`) or that wait for the person's ask for
+ * another search (`waitsForSearch`), as the listing says them, and those a
+ * running Solve says wait for the person's pick or search
+ * (`dataset-selection`). A node a plan's ledger built is none of them,
+ * whatever the last whole-plan Solve said (`builtNodeIds`).
  */
 export function nodesWaitingForSource(
   attachments: AgentAttachment[],
@@ -189,6 +206,7 @@ export function nodesWaitingForSource(
       if (nodeId && ROW_WAIT_WORDS[state] !== undefined) waiting.add(nodeId);
     }
     for (const nodeId of attachment.waitsForYou ?? []) waiting.add(nodeId);
+    for (const nodeId of attachment.waitsForSearch ?? []) waiting.add(nodeId);
     for (const wait of solveWaiting[attachment.attachmentId] ?? []) {
       if (wait.kind === "dataset-selection") waiting.add(wait.nodeId);
     }
@@ -196,13 +214,17 @@ export function nodesWaitingForSource(
   return Array.from(waiting).filter((nodeId) => !built.has(nodeId));
 }
 
-/** The reading the rule reads: the canvas (`canvasReading`'s string) and the
- *  nodes whose source waits. */
+/** The reading the rule reads: the canvas (`canvasReading`'s string, each
+ *  node as the rule reads it) and the nodes whose source waits. */
 export function upstreamGraphOf(
   canvas: string,
   attachments: AgentAttachment[],
   solveWaiting?: Record<string, Array<{ nodeId: string; kind: string }> | undefined>,
 ): UpstreamGraph {
-  const { nodes, edges } = JSON.parse(canvas) as Pick<UpstreamGraph, "nodes" | "edges">;
-  return { nodes, edges, waitingForSource: nodesWaitingForSource(attachments, solveWaiting) };
+  const { nodes, edges } = JSON.parse(canvas) as { nodes: Array<UpstreamNode & { label?: unknown }>; edges: UpstreamGraph["edges"] };
+  return {
+    nodes: nodes.map(({ id, name, runsCode, hasCode }) => ({ id, name, runsCode, hasCode })),
+    edges,
+    waitingForSource: nodesWaitingForSource(attachments, solveWaiting),
+  };
 }

@@ -379,13 +379,32 @@ def waiting_on_user(spec: dict | None) -> dict[str, list[str]]:
     resolves the node, a skip, the node's removal or its Finder taken off
     ends every wait; an asker's chat cleared ends its own
     (:func:`forget_asker`)."""
+    return _waiting_for(spec, WAITS_FOR_PICK)
+
+
+def waiting_for_search(spec: dict | None) -> dict[str, list[str]]:
+    """Who waits for the user's ask for another search, by attachment id: the
+    ids of the nodes it waits on, as :func:`waiting_on_user` says who waits
+    for a pick. A node's Dataset Finder waits while its source waits for
+    another search (:func:`source_wait` ``search``: it found no usable
+    source, and nothing is tied to the node), and so does each chat that
+    asked for the node's source, while it is on the dataflow. No ledger state
+    of a whole-plan Solve says it: the listing does."""
+    return _waiting_for(spec, WAITS_FOR_SEARCH)
+
+
+def _waiting_for(spec: dict | None, wait: str) -> dict[str, list[str]]:
+    """Who waits for the user on a node's source, by attachment id, while the
+    source waits for *wait* (:func:`source_wait`): the node's Dataset Finder
+    and every chat that asked for the source (the record's askers,
+    :func:`askers_of`) on the dataflow."""
     records = attachments.list_attachments(spec or {})
     present = {record.get("attachmentId") for record in records}
     waits: dict[str, list[str]] = {}
     for record in records:
         target = record.get("target") or {}
         node_id = target.get("targetId")
-        if source_wait(record.get(RECORD_KEY)) != WAITS_FOR_PICK:
+        if source_wait(record.get(RECORD_KEY)) != wait:
             continue
         if target.get("kind") != "node" or not node_id:
             continue

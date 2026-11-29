@@ -34,6 +34,7 @@ from utk_curio.backend.app.agents.application import spec_reads as agents_spec_r
 from utk_curio.backend.app.agents.application.proposals import acquire as agents_acquire
 from utk_curio.backend.app.agents.application.solve import budgets as agents_budgets
 from utk_curio.backend.app.agents.application.solve import batch as agents_batch
+from utk_curio.backend.app.agents.application.solve import node_work as agents_node_work
 from utk_curio.backend.app.agents.application.turns import grounding as agents_grounding
 from utk_curio.backend.app.agents.application.turns import roster as agents_roster
 from utk_curio.backend.app.collaboration import dataflow_docs, owner_guard
@@ -254,6 +255,11 @@ def solve_attachment_stream(
         agent_jobs.check_can_start(user_key, attachment_id)
     except agent_jobs.JobRefused as exc:
         raise AgentServiceError(str(exc), exc.status)
+    # Work on a node of the plan holds this Solve back (``node_work``): Solve
+    # this node running on one of its nodes, which the batch would solve
+    # beside it.
+    if agents_node_work.solve_this_node_over_plan(user_key, spec, session):
+        raise AgentServiceError(agents_node_work.ROW_SOLVING, 409)
     node_runs: dict = session.get("nodeRuns") or {}
     targets = [
         node_id
