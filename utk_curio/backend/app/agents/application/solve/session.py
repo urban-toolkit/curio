@@ -194,6 +194,19 @@ def stop_agent_jobs() -> list:
     return jobs
 
 
+def _refuse_while_held(user_key: str, spec: dict, attachment_id: str, session: dict) -> None:
+    """Refuse a Solve of the whole plan of *attachment_id* before it persists
+    any in-flight state: while the attachment runs another job, and while
+    work on a node of the plan holds it back (``node_work``), Solve this node
+    running on one of its nodes, which the batch would solve beside it."""
+    try:
+        agent_jobs.check_can_start(user_key, attachment_id)
+    except agent_jobs.JobRefused as exc:
+        raise AgentServiceError(str(exc), exc.status)
+    if agents_node_work.solve_this_node_over_plan(user_key, spec, session):
+        raise AgentServiceError(agents_node_work.ROW_SOLVING, 409)
+
+
 def solve_attachment_stream(
     user_key: str,
     project_id: str,
@@ -250,16 +263,8 @@ def solve_attachment_stream(
     now = _time.time()
     if session.get("phase") == "solving" and now - agents_budgets.solve_last_seen(session) < agents_budgets.SOLVE_STALE_SECONDS:
         raise AgentServiceError("a solve is already running for this plan", 409)
-    try:
-        # dev/115: refuse BEFORE persisting any in-flight state.
-        agent_jobs.check_can_start(user_key, attachment_id)
-    except agent_jobs.JobRefused as exc:
-        raise AgentServiceError(str(exc), exc.status)
-    # Work on a node of the plan holds this Solve back (``node_work``): Solve
-    # this node running on one of its nodes, which the batch would solve
-    # beside it.
-    if agents_node_work.solve_this_node_over_plan(user_key, spec, session):
-        raise AgentServiceError(agents_node_work.ROW_SOLVING, 409)
+    # dev/115: refuse BEFORE persisting any in-flight state.
+    _refuse_while_held(user_key, spec, attachment_id, session)
     node_runs: dict = session.get("nodeRuns") or {}
     targets = [
         node_id
