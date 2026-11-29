@@ -52,6 +52,9 @@ BATCH_RUNNING_BUILD = "the plan is being solved: Stop its Solve to build it"
 ROW_SOLVING = "a node of this plan is being solved: wait for its Solve to end"
 #: Why a second Solve of a node does not start while one runs on it.
 NODE_SOLVING = "this node is being solved: wait for its Solve to end"
+#: Why a row's Solve, or a build's own validation, does not start while a
+#: validation runs on the plan: one runs on a plan at a time.
+VALIDATING = "a validation is already running for this attachment"
 
 #: What a row's Solve stamps as who runs a validation (``validatingBy``); a
 #: build's own validations stamp its mode, ``auto`` or ``step``.
@@ -174,8 +177,10 @@ def held_back(work: str, user_key: str, spec: dict | None, attachment_id: str,
     the whole plan of the agent *attachment_id*; :data:`BUILD`, its Build &
     validate; :data:`ROW`, its row's Solve of the node *node_id*; or
     :data:`NODE`, Solve this node of *node_id* from the agent *attachment_id*
-    on it. Each is held back by the other three running on the plan's nodes;
-    a second start of its own kind is refused by its own record or job."""
+    on it. Each is held back by the other three running on the plan's nodes,
+    and a row's Solve by any validation running on its plan too, one at a
+    time (another row's Solve); a second start of its own kind is refused by
+    its own record or job."""
     if work == NODE:
         if build_over(spec, node_id):
             return BUILD_RUNNING
@@ -188,7 +193,9 @@ def held_back(work: str, user_key: str, spec: dict | None, attachment_id: str,
             return BUILD_RUNNING
         if batch_over(user_key, spec, node_id):
             return BATCH_RUNNING_ROW
-        return NODE_SOLVING if solve_this_node_over(user_key, spec, node_id) else None
+        if solve_this_node_over(user_key, spec, node_id):
+            return NODE_SOLVING
+        return VALIDATING if validation_running(session) else None
     if work == BATCH and build_running(session):
         return BUILD_RUNNING
     if row_solve_running(session) or solve_this_node_over_plan(user_key, spec, session):

@@ -512,6 +512,14 @@ def mark_skipped(spec: dict, attachment_id: str, *, literal: str) -> dict | None
     current = record.get(RECORD_KEY)
     if isinstance(current, dict) and current.get("status") == STATE_RESOLVED:
         return None
+    return _needs_nothing(record, literal)
+
+
+def _needs_nothing(record: dict, literal: str) -> dict | None:
+    """Write on the Finder's attachment *record* that its node needs no pick
+    (``not-needed``), *literal* saying why: the record that ends every wait
+    it said. None when it said so already: no write, no revision bump."""
+    current = record.get(RECORD_KEY)
     written = {
         "status": STATE_NOT_NEEDED,
         "skippedBecause": literal[:200],
@@ -542,12 +550,15 @@ def mark_built_by_its_rounds(spec: dict, node_id: str, *, user_key: str | None =
     ask for another search, is over, as the build ends it, so the record
     says the node waits for nothing (``not-needed``, as a skip says it), the
     room hears of the agents' change, and the listing names the node for no
-    one. A pick the record keeps stays: it is the node's source. None when
-    nothing waited, as for a node with no Dataset Finder."""
+    one. So is the wait for the import of a portal file picked, which
+    grounds nothing yet: its card closes, and the import's pick on it later
+    is refused, so it changes nothing on the built node. A pick that
+    resolved the node stays: it is the node's source. None when nothing
+    waited, as for a node with no Dataset Finder."""
     finder = finder_attachment(spec, node_id, user_key=user_key)
     if finder is None or source_wait(finder.get(RECORD_KEY)) not in (WAITS_FOR_PICK, WAITS_FOR_SEARCH):
         return None
-    return mark_skipped(spec, str(finder.get("attachmentId") or ""), literal=BUILT_BY_ITS_ROUNDS)
+    return _needs_nothing(finder, BUILT_BY_ITS_ROUNDS)
 
 
 def resolve_picks(

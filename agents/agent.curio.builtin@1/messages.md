@@ -10,7 +10,10 @@ gives, and only those.
 
 A feature's own words are not here, even when a run reads them later: a
 node's error on Play, the run journal's reason, a probe's verdict, a card or a
-chat record stays with its feature.
+chat record stays with its feature. A line a chat keeps for the agents, which
+they read again as their own words or as what came of the person's act, is
+here: a Dataset Finder's line when no card shows its candidates, and what
+comes of a pick on its card.
 
 ## tool-round.plan-fence
 
@@ -1387,6 +1390,30 @@ The Discovery Catalog's portals could not be searched for this need: say so, and
 ## dataset.candidates-shown-under-the-fit-floor
 
 Dropped {dropped} row{s} rated under a fit of {min_fit}: none of them holds the data the node loads.
+
+## dataset.pick-next-step-builds
+
+the {name}'s next Step builds {node} from it
+
+## dataset.pick-goes-on-by-one-step
+
+the {name} goes on with its plan by one Step, as you were stepping
+
+## dataset.pick-builds
+
+the {name} builds {node} from it
+
+## dataset.pick-resume-builds-after
+
+Resume builds {node} from it once the Solve running on the plan ends
+
+## dataset.pick-row-solve-builds-after
+
+its row's Solve in the {name}'s chat builds {node} from it once the Solve running on the plan ends
+
+## dataset.pick-row-solve-builds
+
+its row's Solve in the {name}'s chat builds {node} from it
 
 ## delegate.content-not-written
 

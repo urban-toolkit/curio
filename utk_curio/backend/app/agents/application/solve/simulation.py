@@ -298,6 +298,18 @@ def _in_flight(session: dict) -> str | None:
     return agents_node_work.build_running(session)
 
 
+def _line_resumes(session: dict) -> bool:
+    """Whether the plan's line holds Resume now, by its plan agent's record
+    *session*: a pause stands, and no loader of the plan waits for the
+    user's pick or ask for another search, as its ledger says, while which
+    the line holds no Resume and names an added loader's row's Solve
+    (``awaiting_source_reason``'s ``picks_wait``)."""
+    person_waits = (agents_validate.AWAITING_SOURCE, agents_validate.AWAITING_SEARCH)
+    return bool(session.get("pauseReason")) and not any(
+        state in person_waits for state in (session.get("nodeStates") or {}).values()
+    )
+
+
 def _pause_follows(user_key: str, spec: dict, record: dict, session: dict, added=()) -> None:
     """A pause for loaders' sources names those of its loaders that still wait,
     each as it waits now, and ends when none does. A loader whose source came
@@ -345,7 +357,9 @@ def follow_the_sources(user_key: str, spec: dict, *, keeps_the_pause: bool = Fal
     Resume builds it (:func:`_pause_follows`).
     It stands so too while a build of the plan would be refused, a row's
     Solve or Solve this node running on one of its nodes, and each entry
-    names that hold (``held``, ``node_work.held_back``, else None).
+    names that hold (``held``, ``node_work.held_back``, else None), what
+    would refuse its node's row's Solve now (``rowHeld``, else None), and
+    whether the plan's line holds Resume (``resumes``, :func:`_line_resumes`).
 
     Returns one entry per plan node that moved: its plan's agent
     (``attachmentId``, ``coord``), its ``ref``, ``nodeId`` and new
@@ -383,9 +397,8 @@ def follow_the_sources(user_key: str, spec: dict, *, keeps_the_pause: bool = Fal
         # pause stands with the source recorded, so its Resume builds the node
         # once that Solve ended. A Solve of the whole plan picks the node up.
         running = _in_flight(session)
-        held = None if running else agents_node_work.held_back(
-            agents_node_work.BUILD, user_key, spec, str(record.get("attachmentId") or ""),
-        )
+        plan_agent = str(record.get("attachmentId") or "")
+        held = None if running else agents_node_work.held_back(agents_node_work.BUILD, user_key, spec, plan_agent)
         held = held if held == agents_node_work.ROW_SOLVING else None
         _pause_follows(user_key, spec, record, session,
                        added=[ref for ref in refs if states[ref] == "created"]
@@ -401,6 +414,9 @@ def follow_the_sources(user_key: str, spec: dict, *, keeps_the_pause: bool = Fal
             "paused": bool(session.get("pauseReason")),
             "running": running,
             "held": held,
+            # What a row's Solve of the node meets now, as its start checks it.
+            "rowHeld": agents_node_work.held_back(agents_node_work.ROW, user_key, spec, plan_agent, node_ids.get(ref)),
+            "resumes": _line_resumes(session),
         } for ref in refs]
     return moved
 

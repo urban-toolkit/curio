@@ -210,18 +210,27 @@ class JobRegistry:
     def _active_count(self, user_key: str) -> int:
         return sum(1 for job in self._jobs.values() if job.user_key == user_key and job.live)
 
+    def _refusal(self, user_key: str, key: str, *, across: bool) -> JobRefused | None:
+        """Why a job of *key* may not start now, or None: the key runs a job,
+        or, when this process counts the cap (not *across* processes), the
+        user is at it. The caller holds the registry's lock."""
+        current = self._by_key.get((user_key, key))
+        if current and (job := self._jobs.get(current)) is not None and job.live:
+            return JobRefused(self.busy_message, 409, job_id=job.job_id)
+        if (not across and self.max_active_per_user is not None
+                and self._active_count(user_key) >= self.max_active_per_user):
+            return JobRefused(self.cap_message, 429)
+        return None
+
     def check_can_start(self, user_key: str, key: str) -> None:
         """Raise :class:`JobRefused` when a job may not start. Called before the
         caller persists anything, so a refusal leaves nothing behind."""
         self.sweep_finished()
         across = self._capped_across_processes()
         with self._lock:
-            current = self._by_key.get((user_key, key))
-            if current and (job := self._jobs.get(current)) is not None and job.live:
-                raise JobRefused(self.busy_message, 409, job_id=job.job_id)
-            if (not across and self.max_active_per_user is not None
-                    and self._active_count(user_key) >= self.max_active_per_user):
-                raise JobRefused(self.cap_message, 429)
+            refusal = self._refusal(user_key, key, across=across)
+        if refusal is not None:
+            raise refusal
         if across and self._places.count(user_key) >= self.max_active_per_user:
             raise JobRefused(self.cap_message, 429)
 
@@ -263,12 +272,16 @@ class JobRegistry:
         """Register *job_id* as the key's live job before anything runs it, so
         the record its caller writes next names a job this process holds.
         :meth:`run` then drives its events, and :meth:`fail` ends it when the
-        caller fails before that."""
+        caller fails before that. The key's check and its hold are one step
+        under the registry's lock, so of two registers of one key at once one
+        is refused (:class:`JobRefused`), whichever holds the key first, and
+        the place it took in its user's cap is given back."""
         if kind not in self.kinds:
             raise ValueError(f"unknown job kind {kind!r}")
         self.check_can_start(user_key, key)
+        across = self._capped_across_processes()
         place = None
-        if self._capped_across_processes():
+        if across:
             # The check and the hold in one step, in every process.
             place = self._places.take(user_key, self.max_active_per_user)
             if place is None:
@@ -279,8 +292,14 @@ class JobRegistry:
             place=place,
         )
         with self._lock:
-            self._jobs[job_id] = job
-            self._by_key[(user_key, key)] = job_id
+            refusal = self._refusal(user_key, key, across=across)
+            if refusal is None:
+                self._jobs[job_id] = job
+                self._by_key[(user_key, key)] = job_id
+        if refusal is not None:
+            if place is not None:
+                place.release()
+            raise refusal
         return job
 
     def fail(self, job: Job, message: str) -> None:

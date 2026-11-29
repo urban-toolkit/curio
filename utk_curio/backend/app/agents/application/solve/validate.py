@@ -132,12 +132,13 @@ def validate_node_stream(
     if by == agents_node_work.BY_ROW:
         # A row's Solve: never over a build of its plan, nor over a Solve of
         # the whole plan, which writes and runs the node itself, nor over
-        # Solve this node running on the same node.
+        # Solve this node running on the same node, nor beside another
+        # validation of the plan.
         held = agents_node_work.held_back(agents_node_work.ROW, user_key, spec, attachment_id, node_id)
         if held is not None:
             raise AgentServiceError(held, 409)
     if agents_node_work.validation_running(session):
-        raise AgentServiceError("a validation is already running for this attachment", 409)
+        raise AgentServiceError(agents_node_work.VALIDATING, 409)
     manifest = agents_catalog._resolve_definition(user_key, record.get("coord", ""))
     resolution = delegation.resolve(
         user_key, project_id, manifest, "node.content.generate"
@@ -205,7 +206,7 @@ def _mark_validating(user_key: str, project_id: str, attachment_id: str, now: fl
         record = agents_spec_reads._record_or_404(spec, attachment_id)
         session = record.get("builderSession") or {}
         if agents_node_work.validation_running(session):
-            raise AgentServiceError("a validation is already running for this attachment", 409)
+            raise AgentServiceError(agents_node_work.VALIDATING, 409)
         session["validatingSince"] = now
         session["validatingRef"] = ref
         session["validatingNodeId"] = node_id
