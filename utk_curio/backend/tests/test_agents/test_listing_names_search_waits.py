@@ -15,7 +15,8 @@ A dataset the dataflow holds since the Finder found nothing ends that wait
 rounds then load it. A source the person gives the loader on the node since
 its card was offered, a dataset on its Data widget or code that reads one,
 ends the wait on the card (``held``, #1642), as it ends it for a build; what
-the loader held before its card does not.
+the loader held before its card does not. A node its plan counts as built
+waits for no source at all, whatever its Finder's record says.
 
 Step 7.4 of the agent chat plan, the final review of #1664 (finding 2), and
 the review of its round 5 (findings 1 and 5).
@@ -31,6 +32,7 @@ from utk_curio.backend.tests.test_agents.test_dataset_discovery_routes import (
     _builder_session,
     _Harness,
     _in_the_dataflow,
+    _left_on_the_plan,
     _reads,
     _the_loader_holds,
 )
@@ -147,3 +149,65 @@ class TestASourceGivenOnTheLoaderEndsItsWait:
         finder = h.finder_attachment_id()
         cards = h.cards()
         assert (cards[h.att].get("waitsForYou"), cards[finder].get("waitsForYou")) == ([h.load], [h.load]), cards
+
+
+class TestANodeItsPlanBuiltWaitsForNothing:
+    """A node its plan counts as built, by its ledger's state (validated,
+    approved) or by its run (solved), waits for no source, as the plan
+    card's rows and the dock read it (``planBuild.isBuiltNode``): the
+    listing names it under neither ``waitsForYou`` nor ``waitsForSearch``,
+    whatever its Finder's record still says. Review of #1664's round 6, the
+    coordinator's call on its search waits."""
+
+    def test_a_loader_filled_by_hand_after_its_finder_found_nothing_then_built_by_its_rows_solve(
+        self, client, user_and_token, tmp_curio, monkeypatch
+    ):
+        """The whole-plan Solve leaves the loader waiting for another search,
+        its Finder having found nothing usable. The person fills the loader
+        by hand with code that reads a dataset of the Data Catalog, and its
+        row's Solve builds it from that code. The plan's ledger counts it
+        built, and the listing names it for no one, so its row offers no
+        Finder action and nothing below it waits for it."""
+        user, token = user_and_token
+        dataset_id = _a_dataset(user, "Ward offices")
+        h = _Harness(client, user, token, monkeypatch, discover_replies=[EMPTY], dl_replies=[_reads(dataset_id)])
+        h.solve()
+        finder = h.finder_attachment_id()
+        before = h.cards()
+        assert (before[h.att].get("waitsForSearch"), before[finder].get("waitsForSearch")) == ([h.load], [h.load]), before
+        _the_loader_holds(h, content=_reads(dataset_id))
+        done = h.validate("load")[-1][1]
+        assert done.get("verdict") == "pass", done
+        assert _builder_session(h)["nodeStates"]["load"] == "validated"
+        cards = h.cards()
+        waits = {who: (cards[who].get("waitsForYou"), cards[who].get("waitsForSearch")) for who in (h.att, finder)}
+        assert waits == {h.att: ([], []), finder: ([], [])}, waits
+
+    @pytest.mark.parametrize("built", ["validated", "approved", "run solved"])
+    @pytest.mark.parametrize("wait", ["pick", "search"])
+    def test_a_node_its_plan_counts_as_built_is_named_as_waiting_for_no_one(
+        self, client, user_and_token, tmp_curio, monkeypatch, wait, built
+    ):
+        """The loader's row's Solve leaves it waiting for its pick, or, its
+        Finder having found nothing usable, for another search. Then its plan
+        counts it built, its Finder's record unchanged: its ledger's state is
+        validated or approved, or its run solved, as a build or a Solve that
+        built it from another source leaves it. The listing names it for
+        neither the plan's agent nor its Finder. On f6ea67af92 it named it
+        for both, by the record alone."""
+        user, token = user_and_token
+        search = wait == "search"
+        h = _Harness(client, user, token, monkeypatch,
+                     discover_replies=[EMPTY] if search else None, dl_replies=INVENTED if search else None)
+        h.validate("load")
+        finder = h.finder_attachment_id()
+        named = "waitsForSearch" if search else "waitsForYou"
+        before = h.cards()
+        assert (before[h.att].get(named), before[finder].get(named)) == ([h.load], [h.load]), before
+        session = _builder_session(h)
+        if built == "run solved":
+            _left_on_the_plan(h, nodeRuns={**(session.get("nodeRuns") or {}), h.load: "solved"})
+        else:
+            _left_on_the_plan(h, nodeStates={**(session.get("nodeStates") or {}), "load": built})
+        cards = h.cards()
+        assert (cards[h.att].get(named), cards[finder].get(named)) == ([], []), cards
