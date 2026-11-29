@@ -1171,7 +1171,8 @@ def _agent_writes(app, flow, who: str, spec, ahead=None) -> None:
     with app.test_request_context():
         g.user = getattr(flow, who)
         actor = spec_reads._agent_actor(flow.key, spec, ATTACHMENT, "plan")
-        assert dataflow_docs.write(flow.key, flow.pid, spec, actor).wrote
+        written = dataflow_docs.write(flow.key, flow.pid, spec, actor)
+    assert written.wrote, "the agent's write wrote nothing"
     if ahead is not None:
         entry = dataflow_docs._open_entry(flow.pid)
         server = entry.doc.client_id
