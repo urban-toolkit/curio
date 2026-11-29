@@ -232,8 +232,19 @@ function ctx() {
   };
 }
 
-/** The dock on the seeded canvas, the plan's card in its chat. */
-function mount() {
+/** The frames the chat slides in over (`useSlideDrawerPresentation`): until
+ *  it is presented it is hidden from the page's roles, its buttons with it. */
+async function settleFrames() {
+  await act(async () => {
+    await new Promise((r) => requestAnimationFrame(() => r(null)));
+    await new Promise((r) => requestAnimationFrame(() => r(null)));
+    await new Promise((r) => setTimeout(r, 0));
+  });
+}
+
+/** The dock on the seeded canvas, the plan's card in its chat, once the chat
+ *  slid in. */
+async function mount() {
   const nodes = canvasNodes();
   mockCtx.mockReturnValue(ctx());
   render(
@@ -243,6 +254,7 @@ function mount() {
     </ReactFlowProvider>,
     { wrapper: MemoryRouter },
   );
+  await settleFrames();
   return nodes;
 }
 
@@ -263,8 +275,8 @@ beforeEach(() => {
 });
 
 describe("The dock's reading of the canvas follows code typed into a node", () => {
-  it("the row below a node offers its Solve once the node holds code, and waits again once it is cleared", () => {
-    const nodes = mount();
+  it("the row below a node offers its Solve once the node holds code, and waits again once it is cleared", async () => {
+    const nodes = await mount();
     expect(row("perZip")).toHaveAttribute("data-curio-row-view", "after");
     expect(within(row("perZip")).getByText("after Branches as points")).toBeInTheDocument();
 
@@ -279,8 +291,8 @@ describe("The dock's reading of the canvas follows code typed into a node", () =
     expect(within(row("join")).getByRole("button", { name: "Run through node Branch in ZIP" })).toBeDisabled();
   });
 
-  it("builds nothing on a pan, a zoom or a drag, and builds again when a node's code comes or goes", () => {
-    const nodes = mount();
+  it("builds nothing on a pan, a zoom or a drag, and builds again when a node's code comes or goes", async () => {
+    const nodes = await mount();
     const afterMount = hasCodeReads;
     act(() => {
       flowStore!.setState({ transform: [120, -40, 1.5] });
