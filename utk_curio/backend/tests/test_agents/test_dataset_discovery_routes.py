@@ -2347,6 +2347,73 @@ class TestNoTwoStartsRunTogether:
         assert running is not None and running.kind == "solve-batch", running
 
 
+class TestAPickWhileAnotherNodeOfThePlanIsSolved:
+    """Build & validate paused on the loader's pick, while another node of the
+    plan is solved on its own: Solve this node runs on it, or its row's
+    Solve. The pick lands, and the plan cannot go on now: a build would be
+    refused over that node's Solve. So the pick starts nothing (no
+    ``continueWith``, so the tab that picked asks for no build and shows no
+    refusal), the pause stands with the loader's source recorded, and the
+    line's Resume builds the loader once that Solve ended. Review of #1664's
+    round 6, finding C."""
+
+    @pytest.fixture(autouse=True)
+    def _six_actions(self, monkeypatch):
+        monkeypatch.setattr(budgets, "SIMULATE_MAX_ACTIONS", 6)
+
+    @pytest.mark.parametrize("held_by", ["solve this node", "a row's solve"])
+    def test_the_pick_keeps_the_pause_and_resume_builds_the_loader_after(
+        self, client, user_and_token, tmp_curio, monkeypatch, held_by
+    ):
+        """On f6ea67af92 the pick ended the pause and went on with Build &
+        validate, which the tab asked for and the server refused (409): the
+        plan was left neither paused nor running."""
+        user, token = user_and_token
+        h = _Harness(client, user, token, monkeypatch, dl_replies=[f'import pandas as pd\nreturn pd.read_json("{URL}")'])
+        monkeypatch.setattr(
+            'utk_curio.backend.app.agents.application.verify.verify_external_source',
+            lambda url, **k: dict(FETCHABLE),
+        )
+        monkeypatch.setattr(
+            "utk_curio.backend.app.agents.application.solve.node_solve.solve_node_stream", lambda *a, **k: None,
+        )
+        paused = h.simulate("auto")[-1][1]
+        assert (paused.get("reason") or {}).get("kind") == "awaiting-source", paused
+        gate = threading.Event()
+        held = None
+        if held_by == "solve this node":
+            def _its_solve():
+                gate.wait(timeout=10)
+                yield "done", {}
+
+            held = agent_jobs.start_job(
+                user_key=h.ukey, project_id=h.pid, attachment_id=h.node_builder_attachment_id(h.stats),
+                kind="solve-node", job_id="the-stats-solve", events=_its_solve(),
+            )
+        else:
+            _left_on_the_plan(
+                h, validatingSince=time.time(), validatingRef="stats", validatingNodeId=h.stats,
+                validatingBy="node", validatingBootId=shared_budgets.BOOT_ID,
+            )
+        try:
+            delegated = h.select(URL).get("delegated") or {}
+            reason = _builder_session(h).get("pauseReason") or {}
+        finally:
+            gate.set()
+            if held is not None:
+                held.thread.join(timeout=5)
+        assert (delegated.get("status"), delegated.get("continueWith")) == ("plan-waiting", None), delegated
+        assert reason.get("kind") == "awaiting-source", reason
+        assert [entry.get("ref") for entry in reason.get("nodes") or [] if entry.get("added")] == ["load"], reason
+        if held is None:
+            _left_on_the_plan(h, drop=("validatingSince", "validatingRef", "validatingNodeId", "validatingBy",
+                                       "validatingBootId"))
+        done = h.simulate("auto")[-1][1]
+        assert done.get("status") == "completed", done
+        assert set(done["builderSession"]["nodeStates"].values()) == {"approved"}, done
+        assert URL in h.node_content(h.load)
+
+
 class TestAPickGoesOnAsTheUserWasGoing:
     """After the user's pick, the plan goes on as the user was going: one
     Step after a Step, Build & validate after Build & validate, and the
