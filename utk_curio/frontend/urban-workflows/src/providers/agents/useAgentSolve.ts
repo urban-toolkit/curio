@@ -207,15 +207,28 @@ export function useAgentSolve(opts: {
   }, []);
 
   /** The live overlay is display-only: gone on the terminal event. So is what
-   * the session waited for, however it ended (finished, stopped, out of time):
-   * what still waits once it ended is the plan's ledger's and the listing's
-   * to say (`waitsForYou`), which the refresh after it reads. A list kept
-   * past the end held back the nodes below a loader built since. */
+   * the session waited on the person for, however it ended (finished,
+   * stopped, out of time): its list, and its remedies that wait for a pick or
+   * a search (`dataset-selection`). What still waits once it ended is the
+   * plan's ledger's and the listing's to say (`waitsForYou`), which the
+   * refresh after it reads. Kept past the end, they held back the nodes below
+   * a loader built since, and the plan line named it as needing a source. A
+   * key's remedy stays: its Add key is the fix. */
   const clearLiveOverlay = useCallback((attachmentId: string) => {
     solveAbortRef.current.delete(attachmentId);
     setSolveProgress((prev) => without(prev, attachmentId));
     setSolveWave((prev) => without(prev, attachmentId));
     setSolveWaiting((prev) => without(prev, attachmentId));
+    setSolveRemedies((prev) => {
+      const forAttachment = prev[attachmentId];
+      if (!forAttachment || !Object.values(forAttachment).some((remedy) => remedy?.kind === "dataset-selection")) {
+        return prev;
+      }
+      const kept = Object.fromEntries(
+        Object.entries(forAttachment).filter(([, remedy]) => remedy?.kind !== "dataset-selection"),
+      );
+      return Object.keys(kept).length > 0 ? { ...prev, [attachmentId]: kept } : without(prev, attachmentId);
+    });
   }, []);
 
   const solveAttachment = useCallback(
