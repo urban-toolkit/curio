@@ -21,6 +21,12 @@ Two rules hold now, by the code a loader reads, never by those words:
   is one that exists nowhere. His own datasets, and those Curio ships, ask
   her, and his loader waits for her review, as his pick of them does.
 
+While the dataflow has editors, everything a build's run executes, every node
+of its slice as the build took it, reads only what she listed herself (her own
+record, never the refs of the dataflow's doc, which an editor's tab writes too)
+and what Curio ships; anything else stops the run before the sandbox and asks
+her for what can be asked.
+
 Names main lacks are read inside each test, so the module imports on main and
 each test fails at its own check.
 """
@@ -42,7 +48,7 @@ from utk_curio.backend.tests.test_agents.test_dataset_discovery_routes import (
     _reads,
     _solve_this_node,
 )
-from utk_curio.backend.tests.test_agents.test_editors_drive_agents import BOB_TOKEN, _account
+from utk_curio.backend.tests.test_agents.test_editors_drive_agents import BOB_TOKEN, CAROL_TOKEN, _account
 from utk_curio.backend.tests.test_agents.test_fetch_delegation import _plan_session, _select
 from utk_curio.backend.tests.test_agents.test_finder_candidates_usable import (
     _catalog_candidates,
@@ -60,6 +66,8 @@ NOTHING_FOUND = "I could not find a source for this loader."
 HER_REVIEW = "for Alice, who owns this dataflow, to add {what} from the requests in the Data Catalog's drawer"
 #: What every place that says Alice declined a dataset of Bob's says.
 DECLINED = "Alice declined adding Library branches to this dataflow: pick another source, or change the loader's goal"
+#: A loader's code that reads the dataset its Data widget ``data`` holds.
+CHIP = "data = curio_load_data([!! data !!])\nreturn data"
 
 
 def _asked_in_the_chat(names: str, subject: str = "Load boundaries") -> str:
@@ -82,9 +90,54 @@ def _read_by_the_loader(h, node_id=None) -> list[str]:
     return dataset_ids_in_code(h.node_content(node_id or h.load))
 
 
-def _ran(h, dataset_id: str) -> bool:
-    """Whether any run of the dataflow's code in the sandbox read *dataset_id*."""
-    return any(dataset_id in json.dumps(payload, default=str) for payload in h.exec_payloads)
+def _ran(h, dataset_id: str, since: int = 0) -> bool:
+    """Whether any run of the dataflow's code in the sandbox, from its
+    *since*-th on, read *dataset_id*."""
+    return any(dataset_id in json.dumps(payload, default=str) for payload in h.exec_payloads[since:])
+
+
+def _folder_of(user, dataset_id: str) -> str:
+    """The folder of *user*'s store that holds *dataset_id*, by its index."""
+    from utk_curio.backend.app.datasets.repositories import index as index_repo
+    from utk_curio.backend.app.projects.services import _user_dir_key
+
+    rows = index_repo.safe_sync_rows_by_dir(_user_dir_key(user))
+    return next(folder for folder, row in rows.items() if row.dataset_id == dataset_id)
+
+
+def _bob_sets_the_widget(h, bob, dataset_id: str) -> None:
+    """Bob's change of the loader's Data widget ``data`` to *dataset_id*."""
+    node = next(n for n in h.spec()["dataflow"]["nodes"] if n.get("id") == h.load)
+    widget = {"type": "dataset", "name": "data", "default": "", "value": dataset_id}
+    _bob_changes(h, bob, h.load, metadata={**(node.get("metadata") or {}), "widgets": [widget]})
+
+
+def _widget_of(h) -> str:
+    """The dataset the loader's Data widget ``data`` holds now."""
+    node = next(n for n in h.spec()["dataflow"]["nodes"] if n.get("id") == h.load)
+    return next(w.get("value") for w in (node.get("metadata") or {}).get("widgets") or [] if w.get("name") == "data")
+
+
+def _the_builder_writes(h, monkeypatch, node_id: str, code: str | None = None, *, meanwhile=None) -> None:
+    """The node *node_id*'s builder answers its delegated task with *code*,
+    else as the harness scripts it; *meanwhile*, once, runs as it writes the
+    first answer, before the build reads it."""
+    from utk_curio.backend.app.agents.infrastructure import providers
+
+    scripted = providers.run_chat_turn
+    done: list = []
+
+    def _run(config, messages, **kwargs):
+        frame = (messages[-1].get("content") if messages else "") or ""
+        if "[delegated task" in frame and "discoveryReplyContract" not in frame and f'"nodeId": "{node_id}"' in frame:
+            if meanwhile is not None and not done:
+                done.append(True)
+                meanwhile()
+            if code is not None:
+                return code
+        return scripted(config, messages, **kwargs)
+
+    monkeypatch.setattr("utk_curio.backend.app.agents.infrastructure.providers.run_chat_turn", _run)
 
 
 def _a_loader_on(client, db, user_and_token, monkeypatch, *, whose: str, dataset: str | None = None,
@@ -317,6 +370,25 @@ class TestHerBuildAddsNothingOfHers:
         assert said == (f"Awaiting the source of 'Load boundaries': {_asked_in_the_chat(hers, 'it')[:-1]}. "
                         "Solve this node again once it is added. Nothing was written."), said
 
+    def test_once_no_editor_is_left_her_builds_requests_go_and_her_resume_builds_the_loader(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        """The review's nit 6: her build asked her for her dataset while Bob
+        edited the dataflow. Once she takes him off it, no one but her reads
+        its runs, as on main: her build's request leaves her review, and her
+        Resume builds the loader reading her dataset. On the head before, the
+        request stayed and the loader waited for it."""
+        from utk_curio.backend.app.projects import access
+
+        h, alice, alice_token, bob, hers = _a_loader_on(client, db, user_and_token, monkeypatch, whose="hers")
+        assert _paused_on(h.simulate("auto")[-1][1]) == ("paused", ["load"])
+        assert [r["datasetId"] for r in _requests_of(client, h, alice_token)] == [hers]
+        access.remove_editor(alice, h.pid, bob.id)
+        assert _requests_of(client, h, alice_token) == []
+        done = h.simulate("auto")[-1][1]
+        assert done.get("status") == "completed", done
+        assert _read_by_the_loader(h) == [hers], h.node_content(h.load)
+
     def test_her_build_adds_a_shipped_dataset_its_loader_reads(
         self, client, db, user_and_token, tmp_curio, monkeypatch
     ):
@@ -496,6 +568,141 @@ class TestSharedTextAddsNothingOfHers:
         assert [r["datasetId"] for r in _requests_of(client, h, BOB_TOKEN)] == [hers]
         assert hers not in _held_by_the_dataflow(h)
         assert not _ran(h, hers), h.exec_payloads
+
+
+# ── What a build's run reads, while the dataflow has editors ─────────────────
+
+
+class TestABuildsRunReadsOnlyWhatSheListed:
+    """The boundary review of the second head: while the dataflow has
+    editors, everything a build's run executes may read only the datasets
+    the dataflow lists by her own record (``collaboration.owner_uses``) and
+    those Curio ships. What the dataflow's doc lists is no such record, since
+    Bob's tab writes it too; the check read the loader as the dataflow holds
+    it now while the run reads it as the build took it; and it held a
+    loader's own code alone, while every node of the run's slice may read
+    the Data Catalog."""
+
+    @pytest.mark.parametrize("ref", ["no folder", "her folder", "a listed folder"])
+    def test_a_ref_bob_writes_lists_nothing_of_hers_for_her_solve(
+        self, client, db, user_and_token, tmp_curio, monkeypatch, ref
+    ):
+        """Break 1: Bob wrote a ref to her dataset into the dataflow's list,
+        with no folder, with its own folder, or with the folder of a dataset
+        she listed. Her Solve this node ran the loader on it as her, and the
+        run's trail, which every editor reads, may hold its rows."""
+        h, alice, alice_token, bob, hers = _a_loader_on(client, db, user_and_token, monkeypatch, whose="hers")
+        listed = _a_dataset(alice, "Ward offices")
+        _her_add_to_project(client, h, alice_token, listed)
+        folder = {"no folder": None, "her folder": _folder_of(alice, hers),
+                  "a listed folder": _folder_of(alice, listed)}[ref]
+        refs = list(h.spec()["dataflow"].get("datasets") or [])
+        _bob_changes(h, bob, datasets=[*refs, {"datasetId": hers, **({"dirName": folder} if folder else {})}])
+        _solve_this_node(h, h.node_builder_attachment_id())
+        assert not _ran(h, hers), h.exec_payloads
+        assert hers in [r["datasetId"] for r in _requests_of(client, h, alice_token)]
+
+    def test_a_ref_bob_writes_settles_no_wait_of_her_build(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        """Break 1, on a wait: her build asked her for her dataset, and Bob's
+        ref to it made the next settle mark her pick added, with no Apply of
+        hers."""
+        h, _alice, alice_token, bob, hers = _a_loader_on(client, db, user_and_token, monkeypatch, whose="hers")
+        assert _paused_on(h.simulate("auto")[-1][1]) == ("paused", ["load"])
+        refs = list(h.spec()["dataflow"].get("datasets") or [])
+        _bob_changes(h, bob, datasets=[*refs, {"datasetId": hers}])
+        built = len(h.dl_calls)
+        h.simulate("auto")
+        record = dr.source_record(h.spec(), h.load) or {}
+        assert record.get("status") == dr.STATE_AWAITING_INSTALL, record
+        assert not [p for p in record.get("picks") or [] if p.get("datasetId") == hers and p.get("installed")], record
+        assert [r["datasetId"] for r in _requests_of(client, h, alice_token)] == [hers]
+        assert len(h.dl_calls) == built, h.dl_calls[built:]
+        assert not _ran(h, hers), h.exec_payloads
+
+    def test_a_widget_bob_swaps_while_the_round_is_written_runs_nothing_on_her_dataset(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        """Break 2: Bob put her dataset in the loader's Data widget, and while
+        the round's code was written he swapped it for one she listed. The
+        check read the loader as the dataflow held it then and passed; the
+        run read the loader as the build took it, her dataset in its widget."""
+        from utk_curio.backend.app.projects import access
+
+        alice, alice_token = user_and_token
+        bob = _account(db, "bob", "Bob", BOB_TOKEN)
+        hers = _a_dataset(alice, "Library branches")
+        listed = _a_dataset(alice, "Ward offices")
+        h = _Harness(client, alice, alice_token, monkeypatch, dl_replies=[CHIP])
+        access.add_editor(alice, h.pid, "bob")
+        _her_add_to_project(client, h, alice_token, listed)
+        _bob_sets_the_widget(h, bob, hers)
+        _the_builder_writes(h, monkeypatch, h.load, meanwhile=lambda: _bob_sets_the_widget(h, bob, listed))
+        _solve_this_node(h, h.node_builder_attachment_id())
+        assert _widget_of(h) == listed, "Bob's swap did not land"
+        assert not _ran(h, hers), h.exec_payloads
+
+    def test_a_python_node_whose_goal_names_her_dataset_runs_nothing_on_it(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        """Break 3: the check held a loader's own code alone, and any node's
+        code may read the Data Catalog. A goal naming her dataset makes it one
+        the node's builder may read (#411): Bob names it in a Python node's
+        goal, and her build of the node runs nothing on it. She is asked for
+        it, the request naming the node."""
+        from utk_curio.backend.app.projects import access
+
+        alice, alice_token = user_and_token
+        bob = _account(db, "bob", "Bob", BOB_TOKEN)
+        hers = _a_dataset(alice, "Library branches")
+        h = _Harness(client, alice, alice_token, monkeypatch, goal=f"load the pedestrians from {SHIPPED}",
+                     dl_replies=[_reads(SHIPPED)])
+        access.add_editor(alice, h.pid, "bob")
+        _bob_changes(h, bob, h.stats, goal=f"count the library branches of {hers}")
+        _the_builder_writes(h, monkeypatch, h.stats, _reads(hers))
+        h.simulate("auto")
+        assert not _ran(h, hers), h.exec_payloads
+        assert [(r["datasetId"], r["nodeIds"]) for r in _requests_of(client, h, alice_token)] == [(hers, [h.stats])]
+
+    def test_her_solve_of_a_node_runs_no_loader_of_her_dataset_built_before_the_invite(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        """Break 3, upstream: a loader of her dataset, built before she
+        invited Bob, runs in the slice of her Solve of a node it feeds. That
+        Solve runs nothing on her dataset: she is asked for it, the request
+        naming the loader that reads it."""
+        from utk_curio.backend.app.projects import access
+
+        h, alice, alice_token, _bob, hers = _a_loader_on(client, db, user_and_token, monkeypatch, whose="hers",
+                                                         invite=False)
+        assert h.simulate("auto")[-1][1].get("status") == "completed"
+        assert _read_by_the_loader(h) == [hers], h.node_content(h.load)
+        access.add_editor(alice, h.pid, "bob")
+        since = len(h.exec_payloads)
+        h.validate("stats")
+        assert not _ran(h, hers, since), h.exec_payloads[since:]
+        assert [(r["datasetId"], r["nodeIds"]) for r in _requests_of(client, h, alice_token)] == [(hers, [h.load])]
+
+    def test_a_build_whose_asker_is_unknown_runs_nothing_she_did_not_list(self, tmp_curio, monkeypatch):
+        """The review's nit 11: with no asker the check let the run go. While
+        the dataflow has editors, a run that reads what she did not list does
+        not run."""
+        from types import SimpleNamespace
+
+        from utk_curio.backend.app.agents.application import loader_datasets
+        from utk_curio.backend.app.datasets.repositories import installed
+
+        monkeypatch.setattr(loader_datasets, "has_editors", lambda project_id: True)
+        monkeypatch.setattr(installed, "listed_by_the_owner", lambda owner_key, project_id: set(), raising=False)
+        node = {"id": "n1", "type": DL, "content": _reads("imported.x000000000000")}
+        loop = SimpleNamespace(
+            user_key="alice", project_id="p1", node_id="n1", node=node, spec={"dataflow": {"nodes": [node]}},
+            candidate=node["content"], is_data_loading=True, rounds_used=1, rounds_trace=[], delegations=[],
+            attempts=[], _round_codes=lambda: [node["content"]], _round_nodes=lambda: [(node, node["content"])],
+        )
+        outcome = loader_datasets.before_the_run(loop, asker=None, parent_coord="")
+        assert outcome is not None and outcome.get("verdict") == "fail", outcome
 
 
 # ── No editor's build looks into her store ───────────────────────────────────
@@ -811,9 +1018,48 @@ class TestAnEditorsBuildWaitsForTheOwner:
         second = h.validate("load")[-1][1]
         assert len(h.dl_calls) == built, h.dl_calls[built:]
         assert (second.get("verdict"), (second.get("evidence") or {}).get("kind")) == ("fail", "awaiting-owner")
+        # The review's nit 10: a later build names his dataset by its title, as the first does.
+        assert (second.get("evidence") or {}).get("detail") == f"Library branches waits {HER_REVIEW.format(what='it')}"
         assert len(_requests_of(client, h, alice_token)) == 1
         assert first == [_asked_in_the_chat("Library branches")], first
         assert _new_turns(h, h.att, again) == []
+
+    @pytest.mark.parametrize("answer", ["waiting", "declined"])
+    def test_a_comment_typed_into_his_loader_keeps_its_wait_and_her_dismiss(
+        self, client, db, user_and_token, tmp_curio, monkeypatch, answer
+    ):
+        """The review's nit 7: a source of the node's own ends a wait as
+        main's ``grounding._node_own_source`` reads one, code the gate grounds
+        on a source or a dataset its widget holds since. A comment typed into
+        the loader is neither, yet it ended his wait, and her Dismiss."""
+        h, _alice, alice_token, bob, _his, _done = _his_build_waits(client, db, user_and_token, monkeypatch)
+        if answer == "declined":
+            [request] = _requests_of(client, h, alice_token)
+            dismissed = client.delete(f"/api/dataflows/{h.pid}/datasets/requests/{request['proposalId']}",
+                                      headers=_auth(alice_token))
+            assert dismissed.status_code == 200, dismissed.get_data(as_text=True)
+        _bob_changes(h, bob, h.load, content="# the city's library branches\n")
+        built = len(h.dl_calls)
+        h.simulate("auto")
+        assert len(h.dl_calls) == built, h.dl_calls[built:]
+
+    def test_her_dismiss_declines_only_the_loaders_waiting_on_that_request(self):
+        """The review's nit 8: two editors' own copies of one dataset make two
+        requests for its id, and her Dismiss of one declined every loader
+        waiting on the id. Only the loaders waiting on the request she
+        dismissed are declined."""
+        def finder(attachment_id: str, node_id: str, request_id: str) -> dict:
+            return {"attachmentId": attachment_id, "target": {"kind": "node", "targetId": node_id},
+                    dr.RECORD_KEY: {"status": dr.STATE_AWAITING_INSTALL, "picks": [
+                        {"lane": "catalog", "datasetId": "x", "name": "Library branches", "installed": False,
+                         "awaitsOwner": True, "requestId": request_id}]}}
+
+        spec = {"dataflow": {
+            "nodes": [{"id": "n1", "type": DL, "content": ""}, {"id": "n2", "type": DL, "content": ""}], "edges": [],
+            "agentAttachments": [finder("f1", "n1", "bobs"), finder("f2", "n2", "carols")],
+        }}
+        assert dr.mark_declined(spec, {"datasetId": "x", "proposalId": "bobs"}, owner="Alice") == ["f1"]
+        assert spec["dataflow"]["agentAttachments"][1][dr.RECORD_KEY]["status"] == dr.STATE_AWAITING_INSTALL
 
     def test_his_ask_keeps_the_picks_and_the_card_the_record_held(self):
         """The review's nit: the ask replaced the Dataset Finder's record with
@@ -900,10 +1146,10 @@ class TestAnEditorsWaitSaysWhoseReviewItIs:
 
 class TestHerOwnAddSettlesHisRequest:
     """When the owner adds the dataset herself, with Add to project, Add to
-    all projects or her Apply of an install card, an editor's request for it
-    asks for what the dataflow lists: it leaves her review, as her Apply of
-    it would. A build of hers never settles one, its add of a dataset Curio
-    ships included."""
+    all projects or her Apply of an install card, or her build adds a
+    dataset Curio ships, an editor's request for it asks for what the
+    dataflow lists: it leaves her review, as her Apply of it would. A
+    dataset of her own store no build adds, so none settles a request."""
 
     def test_her_add_to_project_settles_his_request_and_ends_the_loaders_wait(
         self, client, db, user_and_token, tmp_curio, monkeypatch
@@ -944,12 +1190,39 @@ class TestHerOwnAddSettlesHisRequest:
         said = _resume_said(_listed(h, BOB_TOKEN)[h.att])
         assert said == "the source of Load boundaries was added: press Resume to build it", said
 
-    def test_her_builds_add_of_a_shipped_dataset_settles_no_request(
+    def test_a_request_two_editors_asked_for_is_hers_to_apply_while_either_still_edits(
         self, client, db, user_and_token, tmp_curio, monkeypatch
     ):
-        """Her build adds a dataset Curio ships that its loader reads, but a
-        build is no add of hers: his request for the same dataset stays in
-        her review."""
+        """The review's nit 8: a request keeps every editor who asked for it,
+        and her Apply of it goes on while any of them still edits. On the
+        head before, Carol's ask of what Bob had asked for was not kept, and
+        once Bob no longer edited, her Apply was refused."""
+        from utk_curio.backend.app.projects import access
+
+        alice, alice_token = user_and_token
+        bob = _account(db, "bob", "Bob", BOB_TOKEN)
+        _account(db, "carol", "Carol", CAROL_TOKEN)
+        h = _Harness(client, alice, alice_token, monkeypatch)
+        access.add_editor(alice, h.pid, "bob")
+        access.add_editor(alice, h.pid, "carol")
+        for token in (BOB_TOKEN, CAROL_TOKEN):
+            asked = client.post(f"/api/dataflows/{h.pid}/datasets/requests", json={"datasetId": SHIPPED, "add": True},
+                                headers=_auth(token))
+            assert asked.status_code in (200, 201), asked.get_data(as_text=True)
+        [request] = _requests_of(client, h, alice_token)
+        access.remove_editor(alice, h.pid, bob.id)
+        applied = client.post(f"/api/dataflows/{h.pid}/datasets/requests/{request['proposalId']}/apply",
+                              headers=_auth(alice_token))
+        assert applied.status_code == 200, applied.get_data(as_text=True)
+        assert SHIPPED in _held_by_the_dataflow(h)
+
+    def test_her_builds_add_of_a_shipped_dataset_settles_his_request_for_it(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        """The boundary review's nit 9: her build adds a dataset Curio ships
+        that its loader reads, which is not hers, so his request for the same
+        dataset settles as her own add settles it, and his loader's wait
+        ends. On the head before, his request stayed in her review."""
         from utk_curio.backend.app.projects import access
 
         alice, alice_token = user_and_token
@@ -968,8 +1241,8 @@ class TestHerOwnAddSettlesHisRequest:
         h.validate("schools")
         assert _read_by_the_loader(h, ids["schools"]) == [SHIPPED], h.node_content(ids["schools"])
         assert SHIPPED in _held_by_the_dataflow(h)
-        assert [(r["datasetId"], r["nodeIds"]) for r in _requests_of(client, h, alice_token)] == [
-            (SHIPPED, [ids["parks"]])]
+        assert _requests_of(client, h, alice_token) == []
+        assert (dr.source_record(h.spec(), ids["parks"]) or {}).get("status") == dr.STATE_RESOLVED
 
 
 # ── A plan's Solve ───────────────────────────────────────────────────────────
