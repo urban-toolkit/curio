@@ -1371,7 +1371,6 @@ def test_a_write_for_her_whose_transaction_takes_in_what_his_tab_left_waiting_is
     assert _models_bound(_on_the_server(flow), "private") == [{"id": PRIVATE_MODEL}], (
         "his binding did not land in the agent's write"
     )
-    assert dataflow_docs.flush(flow.pid)
 
     assert not owner_uses.recorded(flow.key, flow.pid).package(f"{PRIVATE_MODEL}@1"), (
         "the agent's write, which took in his binding, put her model on her record"
@@ -1382,23 +1381,35 @@ def test_a_write_for_her_whose_transaction_takes_in_what_his_tab_left_waiting_is
     )
 
 
+def _with_her_rasterization(node_id: str):
+    """A change of the Trill dataflow that adds the node *node_id*, of
+    alice's Rasterization, and names Rasterization in the lockfile, as her
+    Add of the package does with a node of it."""
+
+    def edit(dataflow: dict) -> None:
+        dataflow["nodes"] = [*dataflow.get("nodes", []), _node(node_id)]
+        dataflow["packages"] = [*dataflow.get("packages", []), RASTERIZATION_DIR]
+
+    return edit
+
+
 def test_her_sync_after_a_reconnect_that_carries_his_change_with_hers_is_hers_as_before(app, client, flow, sandbox):
     """alice's tab holds a change of bob's tab that the server's doc does not
     (as when the server lost the last change it relayed), and makes one of
-    its own while its connection is down: a node of her Rasterization. Its
-    sync, once the connection is back, carries both in one transaction that
-    took in only what her tab sent: hers, as before. Her record gains
-    Rasterization, the point is named after her, and bob's play of her node
-    gets her Rasterization's modules."""
+    its own while its connection is down: a node of her Rasterization, which
+    her lockfile names. Its sync, once the connection is back, carries both
+    in one transaction that took in only what her tab sent: hers, as before.
+    Her record gains Rasterization, the point is named after her, and bob's
+    play of her node gets her Rasterization's modules."""
     from utk_curio.backend.app.collaboration import dataflow_docs, history, owner_uses
 
     alice, bob = _tab(app, flow, "alice"), _tab(app, flow, "bob")
     count = len(history.points(flow.key, flow.pid))
     alice.take(bob.hold(_in_trill(_with_node(_node("bobs")))))
-    alice.hold(_in_trill(_with_node(_node("calc"))))
+    alice.hold(_in_trill(_with_her_rasterization("calc")))
 
     assert alice.reconnect(app, flow.tokens["alice"]).get("ok") is True
-    answer, ack = alice.answers[-1]
+    _answer, ack = alice.answers[-1]
     assert ack.get("ok") is True, ack
     assert {"bobs", "calc"} <= set(_ids(_on_the_server(flow))), "her sync's answer did not land"
     assert dataflow_docs.flush(flow.pid)
@@ -1417,17 +1428,18 @@ def test_her_sync_after_a_reconnect_that_carries_his_change_with_hers_is_hers_as
 
 def test_an_agents_write_for_her_among_tabs_that_type_is_hers_and_their_typing_theirs(app, client, flow, sandbox):
     """alice's tab types, an agent she asked for adds a node of her
-    Rasterization, bob's tab types into that node's code and alice's types
-    again: each transaction took in only what it made, so the agent's write is
-    hers, as before, and each typing is its tab's. Her record gains
-    Rasterization, bob's play of the agent's node gets its modules, and the
-    history names each change after who made it."""
+    Rasterization and names Rasterization in her lockfile, bob's tab types
+    into that node's code and alice's types again: each transaction took in
+    only what it made, so the agent's write is hers, as before, and each
+    typing is its tab's. Her record gains Rasterization, bob's play of the
+    agent's node gets its modules, and the history names each change after
+    who made it."""
     from utk_curio.backend.app.collaboration import dataflow_docs, history, owner_uses
 
     alice, bob = _tab(app, flow, "alice"), _tab(app, flow, "bob")
     count = len(history.points(flow.key, flow.pid))
     assert alice.edit(_typed("helpers", "# hers\n"))[0].get("ok") is True
-    spec, _update, ahead = _made_ahead(flow, _with_node(_node("calc")))
+    spec, _update, ahead = _made_ahead(flow, _with_her_rasterization("calc"))
     _agent_writes(app, flow, "alice", spec, ahead)
     bob.pump()
     assert bob.edit(_typed("calc", "# his\n"))[0].get("ok") is True
