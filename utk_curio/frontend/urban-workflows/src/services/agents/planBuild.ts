@@ -13,6 +13,10 @@ import type { AgentAttachment, AgentSessionTurn, AgentSourcePickPart } from "./t
 /** Why no Solve is offered while a build of the plan runs. */
 export const BUILD_RUNNING_HINT = "The plan is being built: Stop the build to Solve";
 
+/** Why no plan row's Run starts while a build of the plan runs: the build
+ * runs the plan's nodes itself, as Solve's hint says of a Solve. */
+export const BUILD_RUNNING_RUN_HINT = "The plan is being built: Stop the build to Run";
+
 /** Why no build, Step or other row's Solve starts while a row's Solve of the
  * plan runs. */
 export const ROW_SOLVE_RUNNING_HINT = "A node of this plan is being solved: wait for its Solve to end";

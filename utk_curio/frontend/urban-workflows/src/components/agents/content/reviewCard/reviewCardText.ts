@@ -6,12 +6,15 @@
  * and effect lines, and a plan's details.
  */
 import type { AgentProposalPart, AgentSourceRef } from "../../../../services/agents";
-import { isBuiltNode } from "../../../../services/agents/planBuild";
+import { BUILD_RUNNING_RUN_HINT, isBuiltNode } from "../../../../services/agents/planBuild";
 
 /** What a plan's sections read of its card, a change's: its tool and plan. */
 export type PlanDisplay = { tool: string; plan?: AgentProposalPart["plan"] };
 import { tryGetNodeDescriptor } from "../../../../registry/nodeRegistry";
 import nodeSettings from "../../../../contracts/nodeSettings.json";
+
+/** One connection of a plan, as its card lists it. */
+type PlanEdge = NonNullable<NonNullable<PlanDisplay["plan"]>["edges"]>[number];
 
 /** dev/114 (DEC-072): the Source block's kind headline — how the runtime
  * grounded what the agent's code opens or fetches. */
@@ -319,15 +322,47 @@ export type PlanRowView =
   /** Nothing to say or offer while a build or a Solve runs over the plan. */
   | "none";
 
-/** A landed plan node's row (dev/71): what it shows, whether its Solve may
- * run, and the facts it names. Its connections landed with the plan, so only
- * an upstream plan node not built yet holds it back ("after"). While a build
- * or a Solve runs over the plan no row's Solve starts, and a row the run is
- * not at says nothing of what it waits for: the line says what runs. A loader whose
- * source waits says what for; one that waits for the person's pick goes on
- * by itself once the pick is made, so its row offers no Solve, and so does one
- * that waits for the person's ask for another search, whose card's pick goes
- * on the same way. */
+/** The connection out of the nearest plan node upstream of *ref* not built
+ * yet, or null when every one is built: its own inputs first, in the plan's
+ * order, then theirs, and so on up. Only data connections count, as the
+ * node's Solve runs its upstream through them (`run_plan.ancestors`): an
+ * interaction link carries a selection, often from a view below back up the
+ * dataflow, and runs nothing, so through it a row would wait for a node that
+ * waits for it. */
+function nearestUnbuiltUpstream(
+  ref: string,
+  edges: PlanEdge[],
+  inPlan: Set<string>,
+  built: (ref: string) => boolean,
+): PlanEdge | null {
+  const seen = new Set([ref]);
+  let level = [ref];
+  while (level.length) {
+    const above: string[] = [];
+    for (const at of level) {
+      for (const edge of edges) {
+        if (edge.to !== at || edge.kind === "interaction" || !inPlan.has(edge.from) || seen.has(edge.from)) continue;
+        if (!built(edge.from)) return edge;
+        seen.add(edge.from);
+        above.push(edge.from);
+      }
+    }
+    level = above;
+  }
+  return null;
+}
+
+/** A landed plan node's row (dev/71): what it shows, whether its Solve and
+ * its Run may run, and the facts it names. Its connections landed with the
+ * plan, so a plan node upstream of it not built yet, an input or a node
+ * upstream of one, holds it back ("after"), and the row names the nearest:
+ * its Solve would run them. While a build or a Solve runs over the plan no
+ * row's Solve starts, and a row the run is not at says nothing of what it
+ * waits for: the line says what runs. While a build runs, no built row's Run
+ * starts either, and its Run says why. A loader whose source waits says what
+ * for; one that waits for the person's pick goes on by itself once the pick
+ * is made, so its row offers no Solve, and so does one that waits for the
+ * person's ask for another search, whose card's pick goes on the same way. */
 export function planNodeRowState(
   part: PlanDisplay,
   node: { ref: string; nodeType?: string },
@@ -351,7 +386,7 @@ export function planNodeRowState(
   const builtRef = (ref: string) => isBuiltNode(nodeStates[ref], runOf(ref));
   const nodeId = idOf(node.ref);
   const run = runOf(node.ref);
-  const unsolvedUpstream = incoming.filter((edge) => planRefSet.has(edge.from) && !builtRef(edge.from));
+  const waitsFor = nearestUnbuiltUpstream(node.ref, planEdges, planRefSet, builtRef);
   const buildRunning = Boolean(planNodeState?.buildRunning);
   const batchRunning = Boolean(planNodeState?.batchRunning);
   const solvingRef = planNodeState?.solvingRef ?? null;
@@ -380,13 +415,16 @@ export function planNodeRowState(
                 ? "failed"
                 : buildRunning || batchRunning || solvingRef !== null
                   ? "none"
-                  : unsolvedUpstream.length
+                  : waitsFor
                     ? "after"
                     : "solve";
   // Its Solve, while nothing runs over the plan: a node not built yet, one
   // whose check failed, and a loader whose source was picked and waits.
   const solvable =
     ["solve", "failed", "download", "install"].includes(view) && !buildRunning && !batchRunning && solvingRef === null;
+  // Its Run, once built, waits while a build runs on the plan, as Solve this
+  // node does, and says why.
+  const runBlocker = buildRunning ? BUILD_RUNNING_RUN_HINT : null;
   // How the code it holds was checked: the ledger's word, which the server
   // keeps only of the code each node holds now, else the live run's own.
   // Never guessed from its kind: a row whose code no check ran on claims none.
@@ -405,10 +443,11 @@ export function planNodeRowState(
     state,
     view,
     solvable,
+    runBlocker,
     solving,
     check,
     atWork,
-    afterLabel: unsolvedUpstream[0]?.fromLabel ?? null,
+    afterLabel: waitsFor?.fromLabel ?? null,
     reason: view === "failed" && nodeId ? planNodeState?.failures?.[nodeId] ?? null : null,
     notice: nodeId ? planNodeState?.notices?.[nodeId] ?? null : null,
     nodeId,

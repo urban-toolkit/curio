@@ -17,15 +17,18 @@ export interface RowSources {
 /** One node of a landed plan (dev/71's lifecycle), one row: its name, which
  * opens the chat of its node's own agent; its state in one word, or a tick
  * once its code landed and a check ran on it ("Not checked" when none did);
- * its Solve while it can run and its Run once built; then what it does, and
- * why it failed when it did. A row whose node waits for the person's pick
- * goes to its own sources, and one whose Finder found no usable source to
- * that Finder's chat, to ask for another search. */
+ * its Solve while it can run and its Run once built, which waits, saying why,
+ * while a build runs on the plan; then what it does, and why it failed when it
+ * did. A row whose node waits for the person's pick goes to its own sources,
+ * and one whose Finder found no usable source to that Finder's chat, to ask
+ * for another search. */
 export const PlanNodeRow: React.FC<{
   node: { ref: string; nodeType: string; title: string; intent: string; expects?: string; scenario?: string };
   view: PlanRowView;
   /** Its Solve may start now. */
   solvable: boolean;
+  /** Why its Run may not start now: a build runs on the plan. */
+  runBlocker?: string | null;
   /** How its code was checked, once built: ran, valid, written. */
   check: string | null;
   /** What a build or a Solve does on it now. */
@@ -49,6 +52,7 @@ export const PlanNodeRow: React.FC<{
   node,
   view,
   solvable,
+  runBlocker = null,
   check,
   atWork,
   afterLabel,
@@ -69,7 +73,7 @@ export const PlanNodeRow: React.FC<{
   const [rowLine, setRowLine] = useState<string | null>(null);
 
   const act = async (kind: "solve" | "run", fn?: (onLine: (line: string) => void) => Promise<void>) => {
-    if (!fn || rowBusy) return;
+    if (!fn || rowBusy || (kind === "run" && runBlocker)) return;
     setRowBusy(kind);
     setRowError(null);
     let running = true;
@@ -173,7 +177,8 @@ export const PlanNodeRow: React.FC<{
           <button
             type="button"
             className={styles.planRowRun}
-            disabled={rowBusy !== null}
+            disabled={rowBusy !== null || runBlocker !== null}
+            data-tooltip={runBlocker ?? undefined}
             onClick={() => void act("run", onRun)}
             aria-label={`Run through node ${label}`}
           >

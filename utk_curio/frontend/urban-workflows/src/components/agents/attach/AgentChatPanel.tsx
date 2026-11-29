@@ -28,7 +28,7 @@ import { usePackageInstallReview } from "./usePackageInstallReview";
 // dev/84: genuine cross-feature reuse: agent package proposals apply through
 // the SAME install review the Nodes Catalog drawer uses, never a duplicate.
 import { InstallPermissionsModal } from "../../packages/publishing/InstallPermissionsDialog";
-import { escapeAnswered, modalStackDepth } from "../../ModalShell";
+import { escapeAnswered, modalDrawerOpen, modalStackDepth } from "../../ModalShell";
 import styles from "./AgentChatPanel.module.css";
 import { PlanningTemplates } from "./builderStrip/PlanningTemplates";
 import { AgentRail } from "./chat/AgentRail";
@@ -436,6 +436,12 @@ export const AgentChatPanel: React.FC<{
       // so the modal cannot stop it firing. It has to stand down itself, or
       // dismissing the dialog closed the chat behind it as well.
       if (modalStackDepth() > 0) return;
+      // A drawer open over the chat as a modal (the Data Catalog's, unpinned)
+      // owns Escape too, though it holds no layer of the stack. Its listener
+      // answers the Escape, but runs after this one whenever this one was
+      // added first: this one is added again only when the chat's close
+      // changes.
+      if (modalDrawerOpen()) return;
       if (e.key === "Escape" && !title.editing && !goalLine.editing) onClose();
     };
     window.addEventListener("keydown", onKey);
