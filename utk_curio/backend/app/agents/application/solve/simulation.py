@@ -343,6 +343,9 @@ def follow_the_sources(user_key: str, spec: dict, *, keeps_the_pause: bool = Fal
     (``proposals/apply._apply_dataset_install``). A pause that named a node
     placed again then stands, saying its source was added, so that its
     Resume builds it (:func:`_pause_follows`).
+    It stands so too while a build of the plan would be refused, a row's
+    Solve or Solve this node running on one of its nodes, and each entry
+    names that hold (``held``, ``node_work.held_back``, else None).
 
     Returns one entry per plan node that moved: its plan's agent
     (``attachmentId``, ``coord``), its ``ref``, ``nodeId`` and new
@@ -350,11 +353,8 @@ def follow_the_sources(user_key: str, spec: dict, *, keeps_the_pause: bool = Fal
     validate paused on it, rather than a row's Solve leaving it waiting),
     what left it waiting (``waitedBy``: ``auto`` or ``step`` for Build &
     validate or a Step, ``node`` for a row's Solve, as ``sourceWaitBy``
-    recorded it, else None), whether a pause still stands (``paused``), the
-    mode of a Build & validate running on it (``running``, else None), and
-    what would refuse a build of it now (``held``, ``node_work.held_back``:
-    a row's Solve or Solve this node of one of its nodes, else None), which
-    keeps the pause as *keeps_the_pause* does."""
+    recorded it, else None), whether a pause still stands (``paused``) and
+    the mode of a Build & validate running on it (``running``, else None)."""
     moved: list[dict] = []
     for record in attachments.list_attachments(spec):
         session = record.get("builderSession")
