@@ -159,7 +159,8 @@ jest.mock(
 );
 
 import UniversalNode from "../../components/UniversalNode";
-import ProvenanceProvider from "../../providers/ProvenanceProvider";
+import ProvenanceProvider, { useProvenanceContext, type NodeExecRecord } from "../../providers/ProvenanceProvider";
+import { formatDate, mapTypes } from "../../utils/formatters";
 import { usePlayAll } from "../../providers/flow/usePlayAll";
 import type { PlayAllState } from "../../providers/flow/usePlayAll";
 import { useApplyOutput } from "../../providers/flow/useApplyOutput";
@@ -213,6 +214,19 @@ const canvas: {
 
 /** The map's data as the canvas holds it now. */
 const mapData = () => canvas.nodes().find((node) => node.id === "map")?.data;
+
+/**
+ * The map's history, as the Provenance drawer lists its runs: the entries the
+ * canvas's ProvenanceProvider filed for it, read where the provider keeps
+ * them (a canvas bound to no dataflow's doc keeps them in the browser).
+ */
+const history: { entries: () => NodeExecRecord[] } = { entries: () => [] };
+
+function HistoryProbe() {
+  const { provenanceGraphNodesRef } = useProvenanceContext();
+  history.entries = () => provenanceGraphNodesRef.current["map"] ?? [];
+  return null;
+}
 
 /**
  * Where `propagateDownstreamInputs` takes a node's rows to the nodes it feeds
@@ -289,6 +303,7 @@ function Canvas({ data }: { data: any }) {
   return (
     <MockFlowContext.Provider value={flow}>
       <ProvenanceProvider>
+        <HistoryProbe />
         <UniversalNode data={map.data} isConnectable />
       </ProvenanceProvider>
     </MockFlowContext.Provider>
@@ -526,6 +541,120 @@ test("guard: a Play with no drawing under way ends on its own drawing's hand-on"
     "the map shows success",
   ]);
   expect(reports).toEqual([{ status: "ok" }]);
+});
+
+/**
+ * The Play's entry in the map's history (step 5.12 of the agent chat plan).
+ * Dev 0.17.450 listed each Play that overtook a drawing once, but from the
+ * overtaken drawing's hand-on, about 2 s after the Play reached the map
+ * (ci-reports/font-and-hand-on-dev-1129, side finding 2), while a Play with
+ * no drawing under way is listed from when it reached the map. The entry is
+ * the Play's own drawing's, its kinds and its document the Play's; that
+ * drawing starts once the one it waited behind has ended, and its run was
+ * dated from there.
+ *
+ * The clock the entries are dated by is the test's: `Date` alone is stopped,
+ * at the second each phase sets, and every timer, the microtask queue and the
+ * animation frames run as they do on the canvas.
+ */
+describe("the map's history lists a Play once, from when it reached the map", () => {
+  /** Every clock but `Date` stays the page's own. */
+  const REAL = [
+    "hrtime", "nextTick", "performance", "queueMicrotask", "requestAnimationFrame", "cancelAnimationFrame",
+    "requestIdleCallback", "cancelIdleCallback", "setImmediate", "clearImmediate", "setInterval",
+    "clearInterval", "setTimeout", "clearTimeout",
+  ] as const;
+  /** The moment *second* of one minute, as the canvas's clock reads it. */
+  const second = (s: number) => new Date(2026, 10, 29, 10, 9, s);
+  /** Stop the clock at *s*. */
+  const at = (s: number) => jest.setSystemTime(second(s));
+  /** A run's time as its entry keeps it. */
+  const stamp = (s: number) => formatDate(second(s));
+  /** Each entry's start and end, in order. */
+  const times = () => history.entries().map((entry) => [entry.startTime, entry.endTime]);
+
+  beforeEach(() => {
+    jest.useFakeTimers({ doNotFake: [...REAL] });
+    at(0);
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  test("repro: a Play whose drawing waited behind the map's own drawing is listed from when it reached the map", async () => {
+    const releasePlayedPoints = holdRead("art-played-points");
+    await drawingOnItsOwn();
+    at(1);
+    await playsServerPart(PLAYED_POINTS);
+    await playsBrowserPart();
+    at(3);
+    await ownDrawingEnds();
+    at(5);
+    await playedRowsArrive(releasePlayedPoints);
+
+    expect(mockEvents).toContain(RUN_ENDS);
+    expect(times()).toEqual([[stamp(1), stamp(5)]]);
+  });
+
+  test("repro: a Play whose document was still in the widgets pass when the map's own drawing ended is listed from when it reached the map", async () => {
+    const releasePlayedPoints = holdRead("art-played-points");
+    await drawingOnItsOwn();
+    at(1);
+    await playsServerPart(PLAYED_POINTS);
+    mockWidgetsPass.held = true;
+    await playsBrowserPart();
+    at(3);
+    await ownDrawingEnds();
+    at(4);
+    mockWidgetsPass.held = false;
+    await act(async () => {
+      mockWidgetsPass.waiting.splice(0).forEach((pass) => pass());
+    });
+    at(5);
+    await playedRowsArrive(releasePlayedPoints);
+
+    expect(mockEvents).toContain(RUN_ENDS);
+    expect(times()).toEqual([[stamp(1), stamp(5)]]);
+  });
+
+  test("guard: the drawing a Play overtook files no entry, and the Play's entry is its own drawing's", async () => {
+    const releasePlayedPoints = holdRead("art-played-points");
+    await drawingOnItsOwn();
+    at(1);
+    await playsServerPart(PLAYED_POINTS);
+    await playsBrowserPart();
+    at(3);
+    await ownDrawingEnds();
+    at(5);
+    await playedRowsArrive(releasePlayedPoints);
+
+    // One entry: the overtaken drawing's rows went on, and filed none. It
+    // ends when the Play's own drawing ended, after its own hand-on, and
+    // holds the kinds the Play handed the map and the document it drew.
+    const [entry, ...more] = history.entries();
+    expect(more).toEqual([]);
+    expect(entry).toMatchObject({
+      endTime: stamp(5),
+      inputs: mapTypes([PLAYED_POINTS.dataType]),
+      outputs: mapTypes([PLAYED_POINTS.dataType]),
+      code: MAP,
+    });
+    expect(mockEvents.indexOf(handsOn(LOADED))).toBeLessThan(mockEvents.indexOf(handsOn(PLAYED_POINTS)));
+  });
+
+  test("guard: a Play with no drawing under way is listed from when it reached the map, after the drawing before it", async () => {
+    const releasePlayedPoints = holdRead("art-played-points");
+    await drawingOnItsOwn();
+    at(1);
+    await ownDrawingEnds();
+    at(2);
+    await playsServerPart(PLAYED_POINTS);
+    await playsBrowserPart();
+    at(4);
+    await playedRowsArrive(releasePlayedPoints);
+
+    expect(times()).toEqual([[stamp(0), stamp(1)], [stamp(2), stamp(4)]]);
+  });
 });
 
 test("guard: a drawing that ends during the run's part on the server keeps its outcome, and the Play ends on its own drawing's hand-on", async () => {
