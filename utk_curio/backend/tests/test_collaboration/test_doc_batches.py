@@ -463,6 +463,52 @@ def test_an_update_that_does_not_apply_is_refused_alone_and_the_rest_of_its_batc
         assert tab.dataflow() == seen, f"{name}'s tab holds another doc than carol's"
 
 
+def _added(node_id: str, node_type: str):
+    """A change that adds a node of *node_type*, as a tab's canvas writes one."""
+
+    def change(doc):
+        import copy
+
+        from utk_curio.backend.app.collaboration import doc_mapping
+
+        before = doc_mapping.doc_to_dataflow(doc)
+        after = copy.deepcopy(before)
+        after["nodes"].append({"id": node_id, "type": node_type, "x": 0, "y": 0, "content": ""})
+        doc_mapping.apply_dataflow(doc, before, after)
+
+    return change
+
+
+def test_two_tabs_updates_in_one_batch_are_each_credited_to_its_own_tab(room, monkeypatch):
+    """Behind alice's update, ana's tab (alice's own) adds a node of a package
+    of alice's and bob's a node of a package of his, and both come in one
+    batch: each socket's transaction took in only what its tab sent, so each
+    is its tab's, as before. alice's record of what her dataflow names gains
+    her package and not his, and each node's point is named after its tab."""
+    from utk_curio.backend.app.collaboration import history, owner_uses
+
+    tabs, _everyone = _room_of_tabs(room)
+    burst = _Burst(room, monkeypatch)
+    count = len(history.points(room.owner_key, room.project_id))
+    answers: dict = {}
+    burst.run(
+        _sender(tabs["alice"], _type("# alice\n"), answers, "alice"),
+        _sender(tabs["ana"], _added("from-ana", "ai.test.hers/tool@1"), answers, "ana"),
+        _sender(tabs["bob"], _added("from-bob", "ai.test.his/tool@1"), answers, "bob"),
+    )
+
+    for name in ("alice", "ana", "bob"):
+        assert all(ack.get("ok") is True for ack in answers.get(name) or [{}]), (name, answers.get(name))
+    assert max(burst.writes) >= 2, f"ana's and bob's updates were not one batch: {burst.writes}"
+    record = owner_uses.recorded(room.owner_key, room.project_id)
+    assert record.package("ai.test.hers@1"), "the node alice's own tab added is not on her record"
+    assert not record.package("ai.test.his@1"), "the node bob's tab added is on alice's record"
+    made = [point for point in history.points(room.owner_key, room.project_id)[count:] if point["kind"] == "graph"]
+    assert sorted((point["what"], point["by"]["name"]) for point in made) == [
+        ("Node added", "Alice"), ("Node added", "Bob"),
+    ], made
+
+
 def test_steady_typing_wakes_the_thread_that_writes_the_docs_only_when_a_write_becomes_due(room, monkeypatch):
     """A doc's write is due a second after its last change and at most ten
     after its first, so a later change never makes it due sooner: the thread
