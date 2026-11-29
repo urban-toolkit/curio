@@ -107,6 +107,7 @@ from utk_curio.backend.app.agents.application.solve.session import (
     stop_agent_jobs,
 )
 from utk_curio.backend.app.agents.application.solve.simulation import (
+    follow_ended_searches,
     request_simulate_cancel,
     simulate_stream,
 )
@@ -219,6 +220,7 @@ __all__ = [
     "solve_attachment",
     "solve_attachment_stream",
     "stop_agent_jobs",
+    "follow_ended_searches",
     "request_simulate_cancel",
     "simulate_stream",
     "validate_node_stream",

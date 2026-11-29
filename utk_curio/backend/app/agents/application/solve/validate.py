@@ -43,28 +43,42 @@ from utk_curio.backend.app.projects import storage as projects_storage
 #: Dataset Finder's chat, as the verdict of its validation names it: its row
 #: needs a source, and Build & validate goes on past it.
 AWAITING_SOURCE = "awaiting-source"
+#: A plan node's state while its Dataset Finder, which found no usable
+#: source, waits for the user's ask in its chat for another search: no card
+#: holds its sources yet, and the card that search offers is the one it then
+#: waits on, as ``awaiting-source``.
+AWAITING_SEARCH = "awaiting-search"
 #: A plan node's state while the source picked for it downloads into the
 #: Data Catalog, and while the dataset picked for it waits for its install.
 AWAITING_DOWNLOAD = "awaiting-download"
 AWAITING_INSTALL = "awaiting-install"
 #: The states of a plan node that waits for its source: Build & validate goes
 #: on past it, and its row keeps its Solve.
-SOURCE_WAITS = (AWAITING_SOURCE, AWAITING_DOWNLOAD, AWAITING_INSTALL)
+SOURCE_WAITS = (AWAITING_SOURCE, AWAITING_SEARCH, AWAITING_DOWNLOAD, AWAITING_INSTALL)
 
 
 def plan_wait_state(spec: dict, node_id: str | None, user_key: str) -> str:
     """The state a plan node whose source waited is in now, as its Dataset
     Finder's record in *spec* says (``dataset_resolution.source_wait``): it
-    waits for the user, for a download or for an install, or, when its
-    source waits for nothing more, it is placed again (``created``): the pick
-    resolved it, the download landed, the install was applied, or the record
-    went and the next validation asks the Finder again."""
-    record = agents_dataset_resolution.source_record(spec, node_id, user_key=user_key) if node_id else None
+    waits for the user's pick, for the user's ask for another search (with
+    no card, until the card that search offers), for a download or for an
+    install, or, when its source waits for nothing more, it is placed again
+    (``created``): the pick resolved it, the download landed, the install was
+    applied, the dataflow holds a dataset since its Finder found nothing
+    (``dataset_resolution.search_ended``), or the record went and the next
+    validation asks the Finder again."""
+    finder = agents_dataset_resolution.finder_attachment(spec, node_id, user_key=user_key) if node_id else None
+    record = (finder or {}).get(agents_dataset_resolution.RECORD_KEY)
+    record = record if isinstance(record, dict) else None
+    wait = agents_dataset_resolution.source_wait(record)
+    if wait == agents_dataset_resolution.WAITS_FOR_SEARCH and agents_dataset_resolution.search_ended(spec, finder):
+        return "created"
     return {
         agents_dataset_resolution.WAITS_FOR_PICK: AWAITING_SOURCE,
+        agents_dataset_resolution.WAITS_FOR_SEARCH: AWAITING_SEARCH,
         agents_dataset_resolution.WAITS_FOR_DOWNLOAD: AWAITING_DOWNLOAD,
         agents_dataset_resolution.WAITS_FOR_INSTALL: AWAITING_INSTALL,
-    }.get(agents_dataset_resolution.source_wait(record), "created")
+    }.get(wait, "created")
 
 
 def validate_node_stream(

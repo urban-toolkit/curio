@@ -82,6 +82,11 @@ class VerifiedRounds:
     the outcome dict (``verdict``, ``evidence``, ``rounds``, ``candidate``,
     ``delegations``, ``roundsTrace``, ``attempts``, ``stoppedBy``)."""
 
+    #: The few rounds only another source than a dataset tied to the node gave
+    #: it, when its Dataset Finder found nothing usable before the first round
+    #: (``budgets.FOUND_NOTHING_MAX_ATTEMPTS``); None while it has its budget.
+    rounds_at_most: int | None = None
+
     def __init__(
         self,
         user_key: str,
@@ -1142,12 +1147,17 @@ class VerifiedRounds:
                          stopped_by: str | None) -> dict:
         """The node waits for its source: for what the resolver's *state*
         says it waits on (``wait``: the user's pick, a download into the Data
-        Catalog, or an install), which the evidence keeps (``sourceWait``)."""
+        Catalog, an install, or, when its Dataset Finder found no usable
+        source and nothing is tied to it, the user's ask for another search,
+        before any round or once the few another source gave it failed), which
+        the evidence keeps (``sourceWait``), and so does its remedy, which
+        opens the node's Finder's chat."""
         detail = str(state.get("detail") or "a source must be selected")
         wait = str(state.get("wait") or "pick")
         traced = {
             "download": f"awaiting its download: {detail[:160]}",
             "install": f"awaiting its install: {detail[:160]}",
+            "search": f"awaiting another search: {detail[:160]}",
         }.get(wait, f"awaiting dataset selection: {detail[:160]}")
         return {
             "verdict": "awaiting-source",
@@ -1160,6 +1170,7 @@ class VerifiedRounds:
                     "kind": "dataset-selection",
                     "attachmentId": state["attachmentId"],
                     "nodeId": self.node_id,
+                    "sourceWait": wait,
                 }} if state.get("attachmentId") else {}),
             },
             "rounds": rounds,
@@ -1190,10 +1201,17 @@ class VerifiedRounds:
             # builder's own decline) rather than a promise of candidates.
             if source_state.get("discovery") == "no-candidates":
                 # The Finder ran and found nothing to pick. One that could not
-                # run ("unavailable") is asked again after the rounds.
+                # run ("unavailable") is asked again after the rounds. With no
+                # dataset tied to the node, only another source the check
+                # accepts, the rounds are few (``budgets.FOUND_NOTHING_MAX_ATTEMPTS``),
+                # and once they fail it waits for another search (:meth:`_finish`).
                 self.found_no_source = str(source_state.get("detail") or "")
                 self.finder_offer = source_state.get("offer")
                 self._tie_to_the_node()
+                at_most = source_state.get("roundsAtMost")
+                if isinstance(at_most, int) and not isinstance(at_most, bool) and at_most > 0:
+                    self.max_rounds = min(self.max_rounds, at_most)
+                    self.rounds_at_most = at_most
             self.rounds_trace.append(
                 f"discovery found no source: {str(source_state.get('detail'))[:160]}"
             )
@@ -1236,9 +1254,38 @@ class VerifiedRounds:
             return False
         return now.get("state") == "awaiting" or now.get("offer") != self.finder_offer
 
+    def _search_after_its_rounds(self, verdict: str, evidence: dict) -> dict | None:
+        """The node's Dataset Finder, asked before the first round, found
+        nothing usable and nothing is tied to the node, so its rounds were the
+        few another source the check accepts gives (:attr:`rounds_at_most`),
+        and they failed: unless that Finder has a card for the user since, the
+        node waits for another search, as one with no such source does before
+        any round, and why says both (the resolver's ``rounds_failed``). The
+        trail of its rounds stays. None otherwise, or when the wait could not
+        be recorded, and the node keeps its failure. A builder that could not
+        be asked failed no round."""
+        if (verdict != "fail" or self.rounds_at_most is None or not self.rounds_used
+                or self.stopped_by == "generation" or not _takes(self.resolve_source, "rounds_failed")
+                or self._offered_since()):
+            return None
+        try:
+            state = self.resolve_source(self.node, self.grounding_ctx, stage="post",
+                                        rounds_failed=self.rounds_used) or {}
+        except Exception:  # noqa: BLE001
+            log.warning("The wait of node %s for another search could not be recorded", self.node_id, exc_info=True)
+            return None
+        if state.get("state") != "awaiting":
+            return None
+        self.rounds_trace.append(f"awaiting another search: {str(state.get('detail') or '')[:160]}")
+        return self._awaiting_source(state, rounds=self.rounds_used, after=str(evidence.get("detail") or "")[:600],
+                                     stopped_by=self.stopped_by or "rounds")
+
     def _finish(self) -> dict:
         final_evidence = (self.verdict_result or {}).get("evidence") or {}
         final_verdict = self.verdict_result["verdict"] if self.verdict_result else "fail"
+        waiting = self._search_after_its_rounds(final_verdict, final_evidence)
+        if waiting is not None:
+            return waiting
         refused_for_its_source = (
             self.is_data_loading
             and self.resolve_source is not None

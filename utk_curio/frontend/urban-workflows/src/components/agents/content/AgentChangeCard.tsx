@@ -70,7 +70,7 @@ export const AgentChangeCard: React.FC<{
   nodeChatOf?: (nodeId: string) => NodeChat | null;
   /** Where a plan node that waits for the person's pick finds its sources,
    * which its row goes to. */
-  sourcesOf?: (nodeId: string) => RowSources | null;
+  sourcesOf?: (nodeId: string, wait?: "pick" | "search") => RowSources | null;
   /** The name the header of the change's node shows, null when the node is
    * not on the canvas. */
   nodeName?: string | null;

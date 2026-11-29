@@ -70,6 +70,16 @@ SIMULATE_MAX_ACTIONS = 500
 # that wants a tighter one.
 DEFAULT_SOLVE_ATTEMPTS = 40
 
+#: The attempts a data-loading node gets when its Dataset Finder, asked before
+#: its first round, found nothing usable, no dataset is tied to it, and only
+#: another source the round's source check accepts is in reach: made-up data
+#: the user asked for, a path or a number the user typed, a verified URL, a
+#: saved connection key (``grounding._rounds_at_most``). Such a source is
+#: often none of this node's, so its rounds stop after these few, below the
+#: whole budget, and when they fail the node waits for another search, as
+#: one with no such source does before any round (step 5.9).
+FOUND_NOTHING_MAX_ATTEMPTS = 3
+
 
 DEFAULT_SOLVE_NODE_BUDGET_S = 15 * 60
 

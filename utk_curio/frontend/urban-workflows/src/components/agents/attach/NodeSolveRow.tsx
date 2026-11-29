@@ -14,13 +14,14 @@ export const SOLVE_NODE_HINT =
 export const SOLVE_NODE_RUNNING_HINT = "Solve keeps running if you close this panel.";
 
 /** What a node's source waits on, once a Solve ended waiting for it: the
- * user's pick, a download into the Data Catalog, an install, or the
- * dataflow owner's review of the request an invited editor's pick or build
- * filed, which only she applies. */
-type SourceWait = "pick" | "download" | "install" | "review";
+ * user's pick, a download into the Data Catalog, an install, the dataflow
+ * owner's review of the request an invited editor's pick or build filed,
+ * which only she applies, or, when its Dataset Finder found no usable
+ * source, the user's ask in that Finder's chat for another search. */
+type SourceWait = "pick" | "download" | "install" | "review" | "search";
 
-/** The waits a Solve's done payload names (`sourceWait`) that ask for no pick. */
-const NAMED_WAITS: ReadonlySet<string> = new Set(["download", "install", "review"]);
+/** The waits a Solve's done payload names (`sourceWait`) other than a pick. */
+const OTHER_WAITS: ReadonlySet<string> = new Set(["download", "install", "review", "search"]);
 
 /**
  * dev/115 (DEC-073, Amendment A2): Solve this node, one line under the Goal
@@ -35,9 +36,11 @@ const NAMED_WAITS: ReadonlySet<string> = new Set(["download", "install", "review
  * waiting for the node's source says what the source waits on (the done
  * payload's `sourceWait`): the user's pick, on the card this chat holds
  * because its Solve asked for it (*onShowCard*) or in its Finder's chat, a
- * download into the Data Catalog, an install, or the dataflow owner's review
- * of an invited editor's request, by her name (the payload's `reviewer`).
- * Only a pick is asked for.
+ * download into the Data Catalog, an install, the dataflow owner's review of
+ * an invited editor's request, by her name (the payload's `reviewer`), or,
+ * when the Finder found no usable source, the user's ask in its chat for
+ * another search, whose card then holds the pick. Only a pick, and that
+ * search, is asked for.
  */
 export const NodeSolveRow: React.FC<{
   onSolveNode: () => Promise<unknown>;
@@ -63,6 +66,9 @@ export const NodeSolveRow: React.FC<{
   // for a review, the name of the dataflow's owner who gives it.
   const [awaitingSource, setAwaitingSource] = useState<SourceWait | null>(null);
   const [reviewer, setReviewer] = useState<string>("");
+  // The rounds a Solve ran before it waited for another search: the few
+  // another source gave the node, which failed.
+  const [roundsFailed, setRoundsFailed] = useState(0);
   const [remedy, setRemedy] = useState<AgentRemedy | null>(null);
   const running = busy || live;
 
@@ -77,6 +83,7 @@ export const NodeSolveRow: React.FC<{
     setError(null);
     setNotice(null);
     setAwaitingSource(null);
+    setRoundsFailed(0);
     setRemedy(null);
   }, [live, busy]);
 
@@ -86,6 +93,7 @@ export const NodeSolveRow: React.FC<{
     setError(null);
     setNotice(null);
     setAwaitingSource(null);
+    setRoundsFailed(0);
     setRemedy(null);
     try {
       const done = (await onSolveNode()) as
@@ -108,8 +116,10 @@ export const NodeSolveRow: React.FC<{
       else if (done?.verdict === "infrastructure") setNotice("Not verified: the sandbox was unreachable; nothing was changed.");
       else if (done?.verdict === "awaiting-source") {
         // A server from before the wait was named asked for a pick.
-        setAwaitingSource(done.sourceWait && NAMED_WAITS.has(done.sourceWait) ? (done.sourceWait as SourceWait) : "pick");
+        const wait = done.sourceWait && OTHER_WAITS.has(done.sourceWait) ? (done.sourceWait as SourceWait) : "pick";
+        setAwaitingSource(wait);
         setReviewer(done.reviewer ?? "");
+        setRoundsFailed(wait === "search" ? done.rounds ?? 0 : 0);
       }
       else if (done?.verdict === "fail")
         setNotice(
@@ -147,6 +157,15 @@ export const NodeSolveRow: React.FC<{
         : awaitingSource === "review"
           ? `Awaiting its source: it waits for ${whoReviews} to add it from the requests in the Data Catalog's ` +
             "drawer. Solve this node again once it is added."
+        : awaitingSource === "search" && roundsFailed > 0
+          ? `Awaiting a source: ${finder ? `this node's ${finder}` : "this node's Dataset Finder"} found no usable ` +
+            `source, and ${roundsFailed === 1 ? "its round" : `its ${roundsFailed} rounds`} built from the other ` +
+            "sources at hand failed. Ask it in its chat for another search, then pick a source on its card, or add a " +
+            "dataset to the dataflow. Nothing was written."
+        : awaitingSource === "search"
+          ? `Awaiting a source: ${finder ? `this node's ${finder}` : "this node's Dataset Finder"} found no usable ` +
+            "source. Ask it in its chat for another search, then pick a source on its card. Nothing was generated " +
+            "or written."
         : awaitingSource === "pick"
           ? showCard
             ? "Awaiting a source: pick one on its card below with Use this source. Nothing was generated or written."
@@ -179,11 +198,16 @@ export const NodeSolveRow: React.FC<{
         <button type="button" className={actionStyles.button} onClick={showCard}>
           Show its sources
         </button>
-      ) : remedy && (awaitingSource === null || awaitingSource === "pick") ? (
+      ) : remedy && (awaitingSource === null || awaitingSource === "pick" || awaitingSource === "search") ? (
         <>
           <AddKeyAction remedy={remedy} />
           {/* dev/126: a data-loading node whose source is with the user. */}
-          <OpenDatasetFinderAction remedy={remedy} onOpenChat={onOpenChat} agentName={finder} />
+          <OpenDatasetFinderAction
+            remedy={remedy}
+            onOpenChat={onOpenChat}
+            agentName={finder}
+            searchFirst={awaitingSource === "search"}
+          />
         </>
       ) : null}
     </div>

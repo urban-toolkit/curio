@@ -224,9 +224,11 @@ def _settle_discovery_acquisitions(user_key: str, project_id: str, *, keeps_the_
     needs only the dataflow. Reads the spec first, so a project with nothing
     to settle costs one read. A plan that waited for such a node goes on with
     it (``simulation.follow_the_sources``): a running Build & validate builds
-    it, or the next one does. *keeps_the_pause*: this settle starts no run, as
-    the owner's Apply's, so a pause that waited for such a node stands, and
-    its Resume builds it.
+    it, or the next one does. So does a node whose Dataset Finder found no
+    usable source, once the dataflow holds a dataset it did not hold then,
+    however it was added (``dataset_resolution.search_ended``).
+    *keeps_the_pause*: this settle starts no run, as the owner's Apply's, so
+    a pause that waited for such a node stands, and its Resume builds it.
     """
 
     from utk_curio.backend.app.datasets.repositories.installed import listed_by_the_owner
@@ -238,6 +240,8 @@ def _settle_discovery_acquisitions(user_key: str, project_id: str, *, keeps_the_
     # into its doc settles no pick.
     listed = listed_by_the_owner(user_key, project_id) if awaited else set()
     if not downloading and not awaited & listed:
+        if agents_dataset_resolution.searches_ended(spec):
+            agents_simulation.follow_ended_searches(user_key, project_id, keeps_the_pause=keeps_the_pause)
         return
     held = _held_discovery_resources(project_id) if downloading else {}
     landed = _landed_downloads(spec, held)
@@ -255,9 +259,9 @@ def _settle_discovery_acquisitions(user_key: str, project_id: str, *, keeps_the_
         changed = landed_here + agents_dataset_resolution.settle_installs(
             fresh, listed_by_the_owner(user_key, project_id),
         )
-        if changed:
-            agents_simulation.follow_the_sources(user_key, fresh, keeps_the_pause=keeps_the_pause)
-        if changed or told:
+        moved = (agents_simulation.follow_the_sources(user_key, fresh, keeps_the_pause=keeps_the_pause)
+                 if changed or agents_dataset_resolution.searches_ended(fresh) else [])
+        if changed or told or moved:
             dataflow_docs.write(user_key, project_id, fresh, dataflow_docs.by_curio(user_key, "dataset"))
     for said, chats in told:
         _tell_the_chats(user_key, project_id, said, chats)

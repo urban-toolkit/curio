@@ -523,9 +523,13 @@ class SolveBatch:
         selection of its candidates, the source picked for it downloading into
         the Data Catalog, or that source not installed yet, which for a dataset
         an invited editor asked the dataflow's owner to add waits for her review
-        (``dataset_resolution.reviewer_of``). A pick the user already made is
-        never asked for again."""
+        (``dataset_resolution.reviewer_of``); or, when its Finder found no
+        usable source, why and what to do (the evidence's detail,
+        ``dataset_resolution.found_nothing_said``). A pick the user already
+        made is never asked for again."""
         wait = evidence.get("sourceWait") or agents_dataset_resolution.WAITS_FOR_PICK
+        if wait == agents_dataset_resolution.WAITS_FOR_SEARCH:
+            return "awaiting a source: " + str(evidence.get("detail") or "")[:240]
         if wait not in (agents_dataset_resolution.WAITS_FOR_DOWNLOAD, agents_dataset_resolution.WAITS_FOR_INSTALL):
             return "awaiting your dataset selection: " + str(evidence.get("detail") or "")[:240]
         try:

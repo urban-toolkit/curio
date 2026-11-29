@@ -721,24 +721,44 @@ class TestALoaderIsBuiltOnlyFromADatasetTiedToIt:
     is: the dataflow's, one its goal names, one picked for it, its widget's or
     its code's."""
 
+    @pytest.mark.parametrize("tie", ["nothing", "the-task-names-another"])
     @pytest.mark.parametrize("entry", ["row-solve", "solve"])
     @pytest.mark.parametrize("finder_said", ["nothing", "under-the-floor"])
     def test_a_loader_whose_finder_left_no_card_is_not_built_from_a_dataset_nobody_picked(
-        self, client, user_and_token, tmp_curio, monkeypatch, finder_said, entry
+        self, client, user_and_token, tmp_curio, monkeypatch, finder_said, entry, tie
     ):
+        """With another dataset tied to the loader, here by the dataflow's
+        task, its rounds run, and its Node Builder is handed that dataset and
+        not the one nothing ties to it. With nothing tied no round could pass,
+        so none runs, and the loader waits for another search (step 5.9): on
+        main its rounds ran then too."""
+        from utk_curio.backend.tests.test_agents.test_dataset_discovery_routes import _a_task_naming
+
         user, token = user_and_token
         dataset_id = _a_dataset(user, "Storm peaks")
+        prepare = tied = None
+        if tie != "nothing":
+            tied = _a_dataset(user, "Ward offices")
+            prepare = _a_task_naming("Ward offices")
         reply = ("I could not find a source for this loader." if finder_said == "nothing"
                  else _catalog_reply((dataset_id, "Storm peaks", 25, "a neighbour of the data, not the data")))
-        h = _Harness(client, user, token, monkeypatch, discover_replies=[reply], dl_replies=[_reads(dataset_id)])
+        h = _Harness(client, user, token, monkeypatch, discover_replies=[reply], dl_replies=[_reads(dataset_id)],
+                     prepare=prepare)
         if entry == "solve":
             outcome = h.solve()["results"][h.load]
             built = outcome.get("status") == "solved"
+            waits = outcome.get("status") == "pending"
         else:
             outcome = h.validate("load")[-1][1]
             built = outcome.get("verdict") == "pass"
-        assert h.dl_calls, "the loader's rounds never ran"
-        assert dataset_id not in h.dl_calls[0], "its Node Builder was handed a dataset nothing ties to the loader"
+            waits = outcome.get("verdict") == "awaiting-source"
+        if tied is None:
+            assert h.dl_calls == [], "a round ran for a loader nothing is tied to"
+            assert waits and len(h.discover_calls) == 1, (len(h.discover_calls), outcome)
+        else:
+            assert h.dl_calls, "the loader's rounds never ran"
+            assert dataset_id not in h.dl_calls[0], "its Node Builder was handed a dataset nothing ties to the loader"
+            assert tied in h.dl_calls[0], "its Node Builder was not handed the dataset tied to the loader"
         assert not built, outcome
         assert h.node_content(h.load) == ""
         assert dataset_id not in _held_by_the_dataflow(h)
