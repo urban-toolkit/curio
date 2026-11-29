@@ -2219,10 +2219,33 @@ class TestNoTwoStartsRunTogether:
         kinds of the jobs asked for. The Solve's job runs nothing."""
         claim = agent_jobs.register_job
         first: dict = {}
+        from utk_curio.backend.app.agents.application.solve import node_work as _nw
+        from utk_curio.backend.app.agents.application.solve import session as _ss
+        spied = _nw.build_running
+        calls: list = []
+        first["calls"] = calls
+
+        def _spy(session):
+            calls.append((threading.current_thread().name, (session or {}).get("simulatingSince"),
+                          (session or {}).get("phase")))
+            return spied(session)
+
+        monkeypatch.setattr(_nw, "build_running", _spy)
+        verify = getattr(_ss, "_verify_the_claim", None)
+
+        def _verified(*a, **k):
+            calls.append(("verify", a[2] if len(a) > 2 else None))
+            return verify(*a, **k)
+
+        if verify is not None:
+            monkeypatch.setattr(_ss, "_verify_the_claim", _verified)
 
         def _claim(**kw):
-            if not first:
+            if not first.get("ended"):
                 first.update(request_first())
+                live = (attachments.get_attachment(dataflow_docs.live(kw["user_key"], kw["project_id"]),
+                                                   kw["attachment_id"]) or {}).get("builderSession") or {}
+                first["after"] = (live.get("simulatingSince"), live.get("validatingSince"))
             return claim(**kw)
 
         monkeypatch.setattr(agent_jobs, "register_job", _claim)
