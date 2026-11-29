@@ -387,18 +387,22 @@ def _her_rows(ids: list[str]) -> list[dict]:
 
 
 def _she_is_asked(user_key: str, project_id: str, spec: dict | None, node: dict, rows: list[dict], *,
-                  asker, owner: str, her_build: bool = False) -> bool:
+                  asker, owner: str, her_build: bool = False, code: str | None = None) -> bool:
     """File the requests that the owner add each of *rows*, naming the loader
     *node* as its header does, as an editor's pick of each would
     (``dataset_selection._ask_the_owner``), or, with *her_build*, her own
     build's, on the same card: one request stands for a dataset, whoever
-    asked. Marks each row it asked for ``awaitsOwner``. Whether one waits for
-    her review."""
+    asked. Each keeps what the node's code was as the dataflow holds it
+    (*code*, else *node*'s), by its digest (``nodeCodes``), so a wait it
+    holds ends once that code changes (:func:`_asked_for`). Marks each row it
+    asked for ``awaitsOwner``. Whether one waits for her review."""
     node_id = str(node.get("id") or "") or None
     name = agents_dataset_selection._node_name(user_key, project_id, spec, node_id) if node_id else None
+    held = agents_dataset_resolution.held_by(node if code is None else {**node, "content": code})["code"]
     try:
         asked = agents_dataset_selection._ask_the_owner(
             asker, project_id, rows, node_id=node_id, owner=owner, node_name=name, her_build=her_build,
+            node_code=held if node_id else None,
         )
     except AgentServiceError:
         log.warning("The datasets of loader %s could not be asked of the owner of %s", node_id, project_id,
@@ -479,12 +483,12 @@ def wait_before_the_rounds(loop, *, asker, parent_coord: str) -> dict | None:
     has neither applied nor dismissed (:func:`_her_review_waits`), and ends
     saying she declined one she dismissed, while its goal is the same
     (``dataset_resolution.declined_of``): unless the node holds a newer source
-    of its own (:func:`_newer_own_source`), as a pick that waits is ended. A
-    node whose wait no Finder holds, a loader whose Finder is gone or a node
-    of any other kind, waits while a request names it, a loader whose
-    Finder's record holds no such wait while a request names it for what its
-    code reads, and while the dataflow has editors, so does a node a node of
-    whose slice reads what a request names that node for
+    of its own (:func:`_newer_own_source`), as a pick that waits is ended.
+    Any other node waits while a request names it for what its code reads,
+    or, when no Finder holds its wait, a loader whose Finder is gone or a node
+    of any other kind, while its code is what it was when the request named
+    it (:func:`_asked_for`); and while the dataflow has editors, so does a
+    node a node of whose slice reads what a request names that node for
     (:func:`_asked_upstream`)."""
     if asker is None:
         return None
@@ -505,12 +509,7 @@ def wait_before_the_rounds(loop, *, asker, parent_coord: str) -> dict | None:
             "wait": agents_dataset_resolution.WAITS_FOR_INSTALL,
         }
         return loop._awaiting_source(state, rounds=0, after=None, stopped_by=None)
-    # A request holds the node while its dataset is what the node's code reads,
-    # when it reads any (a Finder attached after her ask, as a later build's
-    # search attaches one, holds no wait), and while its run may not read it.
-    reading = set(reads(node, str(node.get("content") or "")))
-    named = _asked_for(asker, loop, reading=reading if (finder or reading) else None)
-    named = named or _asked_upstream(loop, spec, asker)
+    named = _asked_for(asker, loop, node, finder=bool(finder)) or _asked_upstream(loop, spec, asker)
     if named:
         # An editor's drawer does not list what her own build asked for.
         drawer = owner_reviewing(loop.project_id, asker) is None or not any(row.get("herBuild") for row in named)
@@ -599,15 +598,23 @@ def _outside_the_allowlist(user_key: str, project_id: str, ids: list[str], *,
     (:func:`not_listed`, a layer group by its layers in the store
     *store_key*, an editor's own, else hers) and what Curio ships as the
     run's reader reads it (:func:`_shipped`), the shared catalog read once."""
+    return _unlisted_and_outside(user_key, project_id, ids, store_key=store_key)[1]
+
+
+def _unlisted_and_outside(user_key: str, project_id: str, ids: list[str], *,
+                          store_key: str | None = None) -> tuple[list[str], list[str]]:
+    """Those of *ids* the dataflow does not list by her own record
+    (:func:`not_listed`), and of them those its run may not read while it has
+    editors (:func:`_outside_the_allowlist`): all but what Curio ships."""
     from utk_curio.backend.app.datasets.repositories.installed import listed_by_the_owner
 
     if not ids:
-        return []
+        return [], []
     listed = listed_by_the_owner(user_key, project_id)
     shared = _shared_catalog()
     unlisted = not_listed(user_key, project_id, ids, store_key=store_key, listed=listed, shared=shared)
     shipped = set(_shipped(user_key, unlisted, listed=listed, shared=shared, store_key=store_key))
-    return [dataset_id for dataset_id in unlisted if dataset_id not in shipped]
+    return unlisted, [dataset_id for dataset_id in unlisted if dataset_id not in shipped]
 
 
 def _asked_before_the_run(loop, rows: list[dict], read: dict[str, dict], *, asker, owner: str | None,
@@ -628,8 +635,10 @@ def _asked_before_the_run(loop, rows: list[dict], read: dict[str, dict], *, aske
         by_node.setdefault(node_id, []).append(row)
         nodes[node_id] = node
     for node_id, asked in by_node.items():
+        # The node built is the candidate here: the dataflow holds its code as the build took it.
+        held = str(loop.node.get("content") or "") if node_id == str(loop.node_id) else None
         if not _she_is_asked(loop.user_key, loop.project_id, loop.spec, nodes[node_id], asked, asker=asker,
-                             owner=her_name, her_build=owner is None):
+                             owner=her_name, her_build=owner is None, code=held):
             return _not_run(loop, [str(row["datasetId"]) for row in asked])
     if loop.is_data_loading and set(by_node) == {str(loop.node_id)}:
         return _waits_for_her(loop, rows, her_name, asker=asker, parent_coord=parent_coord)
@@ -717,25 +726,49 @@ def _requested(asker, project_id: str) -> list[dict]:
         return []
 
 
-def _asked_for(asker, loop, *, reading: set[str] | None = None) -> list[dict]:
+def _asked_for(asker, loop, node: dict, *, finder: bool) -> list[dict]:
     """The pick rows of the datasets a request that stands names the node of
-    *loop* for, which no Dataset Finder of the node holds the wait of: with
-    *reading*, only those of them its code reads now, and only those its run
+    *loop* for, which no Dataset Finder of the node holds the wait of: those
+    its code, as *node* holds it now, reads (a Finder attached after her ask,
+    as a later build's search attaches one, holds no wait), and on a node no
+    Finder holds (*finder*), any while its code is what it was when the
+    request named it (``nodeCodes``; for a request that kept none, while its
+    code reads nothing): a build would ask the same again. Only those its run
     may still not read (:func:`_outside_the_allowlist`), as a dataset the
-    dataflow came to list by a change that settled no request. Each is named
-    as its request names it to every editor, by its title, or by its id
-    alone for what her build asked for (``herBuild``), as the build that
-    asked named it."""
+    dataflow came to list by a change that settled no request, but for an
+    editor's own ask of one Curio ships, which his build asks her for while
+    the dataflow does not list it (:func:`join_after_the_rounds`); her
+    build's ask of one she published holds no build of his, whose run reads
+    it as Curio's. Each is named as its request names it to every editor, by
+    its title, or by its id alone for what her build asked for
+    (``herBuild``), as the build that asked named it."""
+    reading = set(reads(node, str(node.get("content") or "")))
+    code = agents_dataset_resolution.held_by(node)["code"]
+
+    def holds(request: dict) -> bool:
+        if str(request.get("datasetId") or "") in reading:
+            return True
+        asked_on = (request.get("nodeCodes") or {}).get(loop.node_id)
+        return not finder and (asked_on == code if asked_on else not reading)
+
     requests = [request for request in _requested(asker, loop.project_id)
-                if loop.node_id in (request.get("nodeIds") or [])
-                and (reading is None or str(request.get("datasetId") or "") in reading)]
+                if loop.node_id in (request.get("nodeIds") or []) and holds(request)]
     if not requests:
         return []
-    store_key = _store_of(asker) if owner_reviewing(loop.project_id, asker) is not None else None
-    outside = set(_outside_the_allowlist(loop.user_key, loop.project_id,
-                                         sorted({str(request.get("datasetId") or "") for request in requests}),
-                                         store_key=store_key))
-    return [_request_row(request) for request in requests if str(request.get("datasetId") or "") in outside]
+    editor = owner_reviewing(loop.project_id, asker) is not None
+    unlisted, outside = _unlisted_and_outside(loop.user_key, loop.project_id,
+                                              sorted({str(request.get("datasetId") or "") for request in requests}),
+                                              store_key=_store_of(asker) if editor else None)
+    return [_request_row(request) for request in requests
+            if str(request.get("datasetId") or "") in outside
+            or (editor and str(request.get("datasetId") or "") in unlisted and _asked_by(request, asker))]
+
+
+def _asked_by(request: dict, asker) -> bool:
+    """Whether *asker* asked for *request*: first (``by``) or since (``askers``)."""
+    account = str(getattr(asker, "id", "") or "")
+    return bool(account) and (str((request.get("by") or {}).get("account") or "") == account
+                              or account in (request.get("askers") or []))
 
 
 def _request_row(request: dict) -> dict:
@@ -896,7 +929,8 @@ def after_a_write(user_key: str, project_id: str, loop_ctx: dict, node: dict, co
     hers = _in_store(user_key, [dataset_id for dataset_id in ids if dataset_id not in shipped])
     rows = _her_rows(hers)
     asked = hers and has_editors(project_id) and _she_is_asked(
-        user_key, project_id, spec, node, rows, asker=asker, owner=_named(_project(project_id)), her_build=True)
+        user_key, project_id, spec, node, rows, asker=asker, owner=_named(_project(project_id)), her_build=True,
+        code=code)
     if asked and node.get("id"):
         # A create's new loader has no id here: its request names no node.
         _record_the_wait(user_key, project_id, node, rows, asker=asker, parent_manifest=loop_ctx.get("manifest"))

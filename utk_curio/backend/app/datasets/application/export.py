@@ -187,7 +187,7 @@ def _dataset_consumer_nodes_in_spec(
     *dataset_id*, else ``None``. An empty list means the dataflow uses/owns the
     dataset (e.g. produced or installed) but no node consumes it downstream.
     With *dir_name*, a ``dataflow.datasets`` ref uses it only when it names
-    that folder, or names none (a legacy ref).
+    that folder, or names none (a legacy ref, or one whose folder is no text).
 
     *dataflow_id* is used only to attribute the *producer* correctly (see
     :func:`_producer_node_id_for`); ref/binding-based usage is still detected in
@@ -237,8 +237,9 @@ def _dataset_consumer_nodes_in_spec(
             consumer_ids.append(nid)
 
     for ref in datasets:
+        folder = ref.get("dirName") if isinstance(ref, dict) else None
         if isinstance(ref, dict) and dataset_id in (ref.get("datasetId"), ref.get("id")) and (
-                dir_name is None or not ref.get("dirName") or ref.get("dirName") == dir_name):
+                dir_name is None or not isinstance(folder, str) or not folder or folder == dir_name):
             uses = True
 
     for node in nodes:

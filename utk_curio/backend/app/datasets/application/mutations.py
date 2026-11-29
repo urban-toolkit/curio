@@ -171,6 +171,14 @@ def clearing_published(dataset_id: str) -> Any:
     return _clear_published
 
 
+def _ref_folder(ref: dict[str, Any]) -> str | None:
+    """The folder a dataflow's ref names: its ``dirName`` when that is text.
+    A ref an editor's tab wrote whose folder is no text names none, as a
+    legacy ref does."""
+    folder = ref.get("dirName")
+    return folder if isinstance(folder, str) and folder else None
+
+
 class CatalogMutations:
     """Write-side catalog operations: import, publish, install, uninstall.
 
@@ -1323,20 +1331,21 @@ class CatalogMutations:
             named = [ref for ref in refs if ref.get("datasetId") == dataset_id or ref.get("id") == dataset_id]
             if not named:
                 return None
-            # The ref removed is one naming the dataset's own folder (or none,
-            # a legacy ref): a ref an editor's tab wrote pairing its id with
-            # another folder is no ref of it, and that folder stays named.
-            removed.append(next((ref for ref in named if own(ref.get("dirName"))), named[0]))
-            # Every ref naming its own folder goes too: one under another id
-            # would keep the folder named in her dataflow.
-            folders = {ref["dirName"] for ref in named if ref.get("dirName") and own(ref["dirName"])}
-            return [ref for ref in refs if ref not in named and not (ref.get("dirName") and ref["dirName"] in folders)]
+            # Every ref naming the dataset's own folder goes: one under another
+            # id would keep the folder named in her dataflow. A ref an editor's
+            # tab wrote pairing its id with another folder is no ref of it, and
+            # that folder stays named.
+            folders = {folder for folder in map(_ref_folder, named) if folder and own(folder)}
+            # The ref removed names its own folder, else none (a legacy ref).
+            removed.append(next((ref for ref in named if _ref_folder(ref) in folders), None)
+                           or next((ref for ref in named if not _ref_folder(ref)), named[0]))
+            return [ref for ref in refs if ref not in named and _ref_folder(ref) not in folders]
 
         spec = self.installed.mutate_refs(dataflow_id, _drop)
         removed_ref = removed[0] if removed else None
         if removed_ref is None:
             raise DatasetCatalogError("Dataset is not installed in this dataflow", 404)
-        if not own(removed_ref.get("dirName")):
+        if not own(_ref_folder(removed_ref)):
             removed_ref = None
         next_refs = (spec.get("dataflow") or {}).get("datasets") or []
 
@@ -1358,8 +1367,8 @@ class CatalogMutations:
             and removed_ref.get("origin") not in ("computed", "source_node")
             and not visitor_copies.copies_for(self.user)
         ):
-            dir_name = removed_ref.get("dirName")
-            if dir_name and str(dir_name).startswith("imported."):
+            dir_name = _ref_folder(removed_ref)
+            if dir_name and dir_name.startswith("imported."):
                 self._remove_orphaned_imported_store_dir(dataset_id, dir_name)
 
         return {"datasets": next_refs}

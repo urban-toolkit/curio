@@ -276,7 +276,7 @@ def asked_for(user, project_id: str, kind_name: str, item: object, *, add: bool 
 
 def ask(user, project_id: str, kind_name: str, item: object, *, node_id: object = None,
         node_name: object = None, add: bool = False, owners_own: bool = False,
-        her_build: bool = False) -> dict[str, Any]:
+        her_build: bool = False, node_code: object = None) -> dict[str, Any]:
     """An editor's request that the owner add *item*, of the kind *kind_name*,
     to her dataflow: dropped on the node *node_id*, or onto the canvas, which
     made that node, or added with Add to project (*add*). The answer says when
@@ -298,6 +298,10 @@ def ask(user, project_id: str, kind_name: str, item: object, *, node_id: object 
     dataflow does not list (``agents/application/loader_datasets.py``): her
     Apply adds it, and nothing else does for that build.
 
+    *node_code*: a build's ask, the digest of the node's code as the dataflow
+    held it then, kept by node (``nodeCodes``), the latest ask's: a build of
+    the node waits on the request while its code is that code.
+
     Writes the request beside the dataflow's spec and nothing else: not the
     owner's store, not the dataflow."""
     kind, flow, asked = _checked(user, project_id, kind_name, item, add=add, owners_own=owners_own,
@@ -306,6 +310,7 @@ def ask(user, project_id: str, kind_name: str, item: object, *, node_id: object 
         return {"requested": False, "reason": asked.reason}
     node = str(node_id).strip() if isinstance(node_id, str) and node_id.strip() else None
     named = str(node_name).strip() if node and isinstance(node_name, str) and node_name.strip() else None
+    code = node_code if node and isinstance(node_code, str) and node_code else None
 
     from utk_curio.backend.app.common.record_clock import utc_now
     from utk_curio.backend.app.projects.services import _history_person
@@ -344,6 +349,9 @@ def ask(user, project_id: str, kind_name: str, item: object, *, node_id: object 
             if named and (mine.get("nodeNames") or {}).get(node) != named:
                 mine.setdefault("nodeNames", {})[node] = named
                 changed = True
+            if code and (mine.get("nodeCodes") or {}).get(node) != code:
+                mine.setdefault("nodeCodes", {})[node] = code
+                changed = True
             if changed:
                 _write(flow.owner_key, flow.project_id, requests)
             request = mine
@@ -358,6 +366,7 @@ def ask(user, project_id: str, kind_name: str, item: object, *, node_id: object 
                 "by": _history_person(user),
                 "nodeIds": [node] if node else [],
                 **({"nodeNames": {node: named}} if named else {}),
+                **({"nodeCodes": {node: code}} if code else {}),
                 **({"herBuild": True} if her_build else {}),
                 "requestedAt": utc_now().strftime("%Y-%m-%dT%H:%M:%SZ"),
             }
@@ -469,7 +478,9 @@ def apply(user, project_id: str, kind_name: str, request_id: str) -> dict[str, A
     outside the lock the review's reads take.
 
     A request whose asker no longer edits the dataflow, or whose store is no
-    longer his, goes with a 409 that says why. One the kind cannot apply
+    longer his, goes with a 409 that says why, and what her Dismiss tells is
+    told (:func:`when_dismissed`): a node whose source waited for it waits no
+    longer, as no one can answer it now. One the kind cannot apply
     (``kind.refusal`` names why) comes back to her review with a 409 that says
     why, and the kind takes back what this Apply did."""
     kind = kind_of(kind_name)
@@ -480,6 +491,7 @@ def apply(user, project_id: str, kind_name: str, request_id: str) -> dict[str, A
     name = request.get(kind.NAME) or request.get(kind.ITEM)
     asker = (request.get("by") or {}).get("name") or "the editor"
     if not _still_editing(flow, request):
+        _tell_what_was_dismissed(flow, request)
         _tell_the_room(flow.project_id, kind_name)
         raise RequestError(f"{name} could not be added: {asker} no longer edits this dataflow.", 409)
     try:
@@ -610,10 +622,10 @@ def _without_her_ask(request: dict[str, Any]) -> dict[str, Any]:
     hers = [node for node in request.pop("ownerNodes", None) or [] if isinstance(node, str)]
     request.pop("ownerAsked", None)
     request["nodeIds"] = [node for node in request.get("nodeIds") or [] if node not in hers]
-    names = request.get("nodeNames")
-    if isinstance(names, dict):
-        for node in hers:
-            names.pop(node, None)
+    for by_node in (request.get("nodeNames"), request.get("nodeCodes")):
+        if isinstance(by_node, dict):
+            for node in hers:
+                by_node.pop(node, None)
     return {**_shown(request), "nodeIds": hers, "herNodesOnly": True}
 
 
