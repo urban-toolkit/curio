@@ -104,6 +104,10 @@ export interface AgentRemedy {
   /** dataset-selection (dev/126): the chat to open, and the node it resolves. */
   attachmentId?: string;
   nodeId?: string;
+  /** dataset-selection: what the node's source waits for, a pick on the
+   *  Finder's card, or, when the Finder found no usable source, the person's
+   *  ask in its chat for another search (`search`). */
+  sourceWait?: string;
 }
 
 /** dev/126: one confirmed candidate — identifiers ONLY. The server resolves

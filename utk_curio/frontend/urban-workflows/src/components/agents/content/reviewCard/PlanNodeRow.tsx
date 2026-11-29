@@ -6,7 +6,9 @@ import styles from "../AgentReviewCard.module.css";
 import { ROW_CHECK, ROW_UNCHECKED, ROW_WAIT_WORDS, type PlanRowView } from "./reviewCardText";
 
 /** Where a row whose node waits for the person's pick goes: its sources, in
- *  this chat or in its Dataset Finder's, and the tooltip that says which. */
+ *  this chat or in its Dataset Finder's, and the tooltip that says which; for
+ *  a node that waits for another search, its Finder's chat, where the search
+ *  is asked for. */
 export interface RowSources {
   show: () => void;
   hint: string;
@@ -17,7 +19,8 @@ export interface RowSources {
  * once its code landed and a check ran on it ("Not checked" when none did);
  * its Solve while it can run and its Run once built; then what it does, and
  * why it failed when it did. A row whose node waits for the person's pick
- * goes to its own sources. */
+ * goes to its own sources, and one whose Finder found no usable source to
+ * that Finder's chat, to ask for another search. */
 export const PlanNodeRow: React.FC<{
   node: { ref: string; nodeType: string; title: string; intent: string; expects?: string; scenario?: string };
   view: PlanRowView;
@@ -39,7 +42,8 @@ export const PlanNodeRow: React.FC<{
   /** Opens the chat of its node's own agent, named *chatAgentName*. */
   onOpenChat?: () => void;
   chatAgentName?: string | null;
-  /** Its node's sources, while it waits for the person's pick. */
+  /** Its node's sources, while it waits for the person's pick, or its
+   *  Finder's chat, while it waits for the person's ask for another search. */
   sources?: RowSources | null;
 }> = ({
   node,
@@ -131,6 +135,20 @@ export const PlanNodeRow: React.FC<{
           </button>
         ) : view === "pick" ? (
           <span className={styles.planRowWaits}>{ROW_WAIT_WORDS["awaiting-source"]}</span>
+        ) : view === "search" && sources ? (
+          // Its Finder found no usable source: its word goes to that Finder's
+          // chat, where another search is asked for, and its tooltip says so.
+          <button
+            type="button"
+            className={styles.planRowWaitsLink}
+            data-tooltip={sources.hint}
+            aria-label={`${ROW_WAIT_WORDS["awaiting-search"]}: ask the Dataset Finder of ${label} for another search`}
+            onClick={sources.show}
+          >
+            {ROW_WAIT_WORDS["awaiting-search"]}
+          </button>
+        ) : view === "search" ? (
+          <span className={styles.planRowWaits}>{ROW_WAIT_WORDS["awaiting-search"]}</span>
         ) : view === "download" ? (
           <span className={styles.planRowWaits}>{ROW_WAIT_WORDS["awaiting-download"]}</span>
         ) : view === "install" ? (

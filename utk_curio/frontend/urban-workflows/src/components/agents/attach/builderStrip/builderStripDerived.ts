@@ -10,26 +10,39 @@ import type { AgentBuilderSession, AgentProposalSummary, AgentRemedy, AgentSolve
 import { isBuiltNode } from "../../../../services/agents/planBuild";
 
 /** The plan line's one action, or none while a build nobody can stop runs. */
-export type PlanMainAction = "solve" | "stop-solve" | "stop-build" | "resume" | "show-sources" | "run" | null;
+export type PlanMainAction =
+  | "solve"
+  | "stop-solve"
+  | "stop-build"
+  | "resume"
+  | "show-sources"
+  | "open-finder"
+  | "run"
+  | null;
 
 /** Which action the plan line holds: Stop while a batch or a build runs and
  *  can be stopped; Show its sources while a node waits for the person's pick
- *  of its source, which goes on by itself once made; Resume when a build
- *  paused on anything else; Run workflow once the plan is ready; else Solve
- *  (or its Retry, or Solving… while a batch nobody can stop runs). A running
- *  build offers no Solve: it would run over the same nodes. */
+ *  of its source, which goes on by itself once made; Open its Dataset Finder
+ *  while a node, its Finder having found no usable source, waits for the
+ *  person's ask in that Finder's chat for another search, whose card's pick
+ *  goes on the same way; Resume when a build paused on anything else; Run
+ *  workflow once the plan is ready; else Solve (or its Retry, or Solving…
+ *  while a batch nobody can stop runs). A running build offers no Solve: it
+ *  would run over the same nodes. */
 export function mainActionOf(opts: {
   solveRunning: boolean;
   canStopSolve: boolean;
   building: boolean;
   canStopBuild: boolean;
   waitsForPick: boolean;
+  waitsForSearch?: boolean;
   paused: boolean;
   phase: string;
 }): PlanMainAction {
   if (opts.solveRunning) return opts.canStopSolve ? "stop-solve" : "solve";
   if (opts.building) return opts.canStopBuild ? "stop-build" : null;
   if (opts.waitsForPick) return "show-sources";
+  if (opts.waitsForSearch) return "open-finder";
   if (opts.paused) return "resume";
   return opts.phase === "ready" ? "run" : "solve";
 }
@@ -46,6 +59,10 @@ export interface PlanLineWords {
   predicate?: string;
   tone?: "warn" | "fail";
   waits?: string;
+  /** After a dot, beside nodes that wait for a pick: the loaders whose
+   *  Finder found no usable source, which wait for the person's ask in its
+   *  chat for another search (in the wait's tone). */
+  search?: string;
   /** Last, after a dot: the loaders whose source was added while a pick
    *  still waits, and what builds them. */
   also?: string;
@@ -53,12 +70,13 @@ export interface PlanLineWords {
 
 /** Why a build paused, as the line names it. */
 export interface PauseView {
-  /** `pick`: nodes wait for the person's pick of their source; `download`
-   *  and `install`: for a source picked; `added`: nothing but loaders whose
-   *  source came while no run went on, which Resume builds; `failed`: a
-   *  node's check failed; `other`: anything else, said in the server's
-   *  words. */
-  kind: "pick" | "download" | "install" | "added" | "failed" | "other";
+  /** `pick`: nodes wait for the person's pick of their source; `search`:
+   *  for the person's ask for another search, their Finders having found no
+   *  usable source; `download` and `install`: for a source picked; `added`:
+   *  nothing but loaders whose source came while no run went on, which
+   *  Resume builds; `failed`: a node's check failed; `other`: anything else,
+   *  said in the server's words. */
+  kind: "pick" | "search" | "download" | "install" | "added" | "failed" | "other";
   /** The nodes it is about, by name, in plan order. */
   names: string[];
   /** The loaders of a pause for sources whose source was added, by name,
@@ -98,6 +116,17 @@ function named(names: string[]): { subject: string; several: boolean } {
   return names.length === 1 ? { subject: names[0], several: false } : { subject: plural(names.length, "node"), several: true };
 }
 
+/** What the line says of loaders whose Dataset Finder, named *finder*,
+ *  found no usable source: "CPL branches needs a source: ask its Dataset
+ *  Finder for another search", "2 nodes need a source: ask each one's Dataset
+ *  Finder for another search". */
+function searchWords(names: string[], finder: string): { subject: string; predicate: string } {
+  const { subject, several } = named(names);
+  return several
+    ? { subject, predicate: `need a source: ask each one's ${finder} for another search` }
+    : { subject, predicate: `needs a source: ask its ${finder} for another search` };
+}
+
 /**
  * The plan line's words while nothing runs: "Planned · 3 nodes", "Planned ·
  * 2 of 3 built" once some are built, "Ready · 3 nodes built", "Paused · CPL
@@ -105,16 +134,24 @@ function named(names: string[]): { subject: string; several: boolean } {
  * branches failed", "Failed · 2 nodes", "Stopped · 2 left", "Interrupted · 2
  * left". A pause or a failure names its node, or counts them when several.
  * Nodes that wait for the person's pick pause the plan when no other node is
- * left to build (*pickBlocksAll*); else the line ends with them. A pause's
- * loaders whose source was added (*added*) are said as "Paused · the source
- * of CPL branches was added", which Resume builds; while a pick still waits,
- * Resume is off, and the line ends with them and their rows' Solves.
+ * left to build (*pickBlocksAll*); else the line ends with them. Loaders
+ * whose Dataset Finder found no usable source (*waitingForSearch*) wait the
+ * same way, for the person's ask in that Finder's chat for another search,
+ * which the line says to make, after the picks when nodes wait for both. A
+ * pause's loaders whose source was added (*added*) are said as "Paused · the
+ * source of CPL branches was added", which Resume builds; while a pick or a
+ * search still waits, Resume is off, and the line ends with them and their
+ * rows' Solves.
  */
 export function planLineWords(opts: {
   phase: string;
   /** Nodes that wait for the person's pick of their source, by name. */
   waitingForPick: string[];
-  /** Every node left to build waits for a pick. */
+  /** Loaders that wait for the person's ask for another search, by name. */
+  waitingForSearch?: string[];
+  /** The name of the Finder the line says to ask for that search. */
+  finder?: string;
+  /** Every node left to build waits for a pick or a search. */
   pickBlocksAll: boolean;
   pause: PauseView | null;
   /** The pause's loaders whose source was added, by name. */
@@ -131,12 +168,20 @@ export function planLineWords(opts: {
 }): PlanLineWords {
   const { waitingForPick, pickBlocksAll } = opts;
   const added = opts.added ?? [];
+  const searching = opts.waitingForSearch ?? [];
+  const search = searching.length > 0 ? searchWords(searching, opts.finder || "Dataset Finder") : null;
+  const also = added.length > 0 ? { also: addedBesidePicks(added) } : {};
+  const besidePause = { ...opts, pause: opts.pause?.kind === "added" ? null : opts.pause };
   if (waitingForPick.length > 0) {
     const { subject, several } = named(waitingForPick);
     const predicate = several ? "need a source" : "needs a source";
-    const also = added.length > 0 ? { also: addedBesidePicks(added) } : {};
-    if (pickBlocksAll) return { phase: "Paused", subject, predicate, tone: "warn", ...also };
-    return { ...lineWordsBesidePicks({ ...opts, pause: opts.pause?.kind === "added" ? null : opts.pause }), waits: `${subject} ${predicate}`, ...also };
+    const searched = search ? { search: `${search.subject} ${search.predicate}` } : {};
+    if (pickBlocksAll) return { phase: "Paused", subject, predicate, tone: "warn", ...searched, ...also };
+    return { ...lineWordsBesidePicks(besidePause), waits: `${subject} ${predicate}`, ...searched, ...also };
+  }
+  if (search) {
+    if (pickBlocksAll) return { phase: "Paused", ...search, tone: "warn", ...also };
+    return { ...lineWordsBesidePicks(besidePause), waits: `${search.subject} ${search.predicate}`, ...also };
   }
   if (added.length > 0) {
     // The pause stands for loaders whose source was added: Resume builds

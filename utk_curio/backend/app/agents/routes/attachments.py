@@ -19,6 +19,7 @@ from utk_curio.backend.app.agents.routes.common import _svc_error
 from utk_curio.backend.app.agents.routes.common import agents_bp
 from utk_curio.backend.app.agents.service import AgentServiceError
 from utk_curio.backend.app.agents.infrastructure import agent_jobs as agents_agent_jobs
+from utk_curio.backend.app.datasets import service as datasets_service
 from utk_curio.backend.app.projects import repositories as projects_repo
 from utk_curio.backend.app.users.dependencies import require_auth
 
@@ -147,6 +148,21 @@ def record_dataset_selection(project_id: str, attachment_id: str):
     except AgentServiceError as exc:
         return _svc_error(exc)
     return jsonify(payload), 200
+
+
+def _what_an_add_ended(owner_key: str, dataflow_id: str) -> None:
+    """A dataset was added to the dataflow *dataflow_id* of the store
+    *owner_key*, by Add to project or Add to all projects, which start no
+    run: each of its loaders whose Dataset Finder found no usable source
+    waits for another search no more, and the plan's pause says its source
+    was added (``simulation.follow_ended_searches``). Told by the datasets
+    (``datasets.service.when_added_to_a_dataflow``), with no request needed:
+    Add to all projects writes each dataflow from the process that owns it."""
+    agents_services.follow_ended_searches(owner_key, dataflow_id)
+
+
+# The datasets tell what they added, and import nothing of the agents.
+datasets_service.when_added_to_a_dataflow(_what_an_add_ended)
 
 
 @agents_bp.route(

@@ -95,9 +95,10 @@ export interface AgentBuilderSession {
   nodeRuns?: Record<string, "pending" | "solving" | "solved" | "failed" | "skipped">;
   /** dev/67-5: plan ref → its per-node lifecycle state. A loader waiting for
    * its source is `awaiting-source` (the user's pick in its Dataset Finder's
-   * chat), `awaiting-download` (the source picked downloads into the Data
-   * Catalog) or `awaiting-install` (the dataset picked waits for its
-   * install). */
+   * chat), `awaiting-search` (its Finder found no usable source: the user's
+   * ask in that chat for another search, whose card it then waits on),
+   * `awaiting-download` (the source picked downloads into the Data Catalog)
+   * or `awaiting-install` (the dataset picked waits for its install). */
   nodeStates?: Record<string, string>;
   /** dev/67-5: plan ref → the created node's real id. */
   nodeIds?: Record<string, string>;
@@ -116,7 +117,8 @@ export interface AgentBuilderSession {
    * `awaiting-source`: no node can go on but loaders that wait for their
    * source, each as its `nodeStates` entry says; `nodes` names each by its
    * plan ref, its node and its Dataset Finder's attachment, whose chat holds
-   * the candidates. */
+   * the candidates, or, for a loader that waits for another search, where
+   * that search is asked for. */
   pauseReason?: {
     kind: string;
     ref?: string;

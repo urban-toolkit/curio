@@ -545,22 +545,40 @@ class TestDiscoveryIsInitiated:
         assert record["status"] == dr.STATE_NOT_NEEDED
         assert record["skippedBecause"] == "/data/community_areas.csv"
 
+    @pytest.mark.parametrize("tie", ["nothing", "the-task-names-one"])
     def test_discovery_that_finds_nothing_keeps_the_nodes_own_failure(
-        self, client, user_and_token, tmp_curio, monkeypatch
+        self, client, user_and_token, tmp_curio, monkeypatch, tie
     ):
         """"Awaiting your selection" would be a lie when there is nothing to
-        select: the node keeps its own honest outcome and the discovery attempt
-        rides along as the reason. The Finder, asked before the rounds, is not
-        asked again after them: each of the session's two passes asks it once,
-        before its 3 rounds."""
+        select. With a dataset tied to the loader, its rounds may build it, so
+        they run: the node keeps its own honest outcome and the discovery
+        attempt rides along as the reason. The Finder, asked before the
+        rounds, is not asked again after them: each of the session's two
+        passes asks it once, before its 3 rounds. With nothing tied no round
+        could pass, so none runs: the node waits for another search, saying
+        why, and the Finder is asked once in all. On main that case ran the
+        rounds too, and failed (step 5.9, ``test_finder_found_nothing.py``)."""
         user, token = user_and_token
+        prepare = None
+        if tie != "nothing":
+            _a_dataset(user, "Ward offices")
+            prepare = _a_task_naming("Ward offices")
         h = _Harness(
             client, user, token, monkeypatch,
             discover_replies=["No source covers that."],
             dl_replies=['import pandas as pd\nreturn pd.read_csv("invented.csv")'],
+            prepare=prepare,
         )
         body = h.solve()
         load = body["results"][h.load]
+        if tie == "nothing":
+            assert (load["status"], len(h.discover_calls), h.dl_calls, h.exec_payloads) == ("pending", 1, [], []), load
+            assert load["reason"] == (
+                "awaiting a source: its Dataset Finder found no usable source, so ask it in its chat for "
+                "another search, then pick a source on its card"
+            ), load
+            assert load["attempts"] == [], load
+            return
         assert load["status"] == "failed"
         assert "ungrounded-source" in load["error"]
         assert "invented.csv" in load["error"]
@@ -1998,6 +2016,21 @@ def _reads(dataset_id: str) -> str:
     return f'data = curio_load_data("{dataset_id}")\nreturn data'
 
 
+def _a_task_naming(title: str):
+    """A harness's ``prepare`` that gives the dataflow a task naming the
+    dataset titled *title*. That ties the dataset to every loader of the
+    dataflow (``grounding.datasets_tied_to``), though no loader's goal names
+    it, so a loader's Dataset Finder is still asked before its first round,
+    and when it finds nothing usable the loader's rounds run on that tie."""
+
+    def _prepare(h):
+        spec = dataflow_docs.live(h.ukey, h.pid)
+        spec["dataflow"]["task"] = f"compare the community areas with the {title.lower()}"
+        dataflow_docs.write(h.ukey, h.pid, spec, dataflow_docs.person(h.ukey, "edit"))
+
+    return _prepare
+
+
 def _in_the_dataflow(h, dataset_id: str) -> None:
     """Add *dataset_id* to the dataflow, as Add to project does."""
     r = h.client.post(f"/api/dataflows/{h.pid}/datasets/install", json={"datasetId": dataset_id},
@@ -2410,13 +2443,20 @@ def _a_pick_that_waits_for_its_install(h, card_id: str, dataset_id: str) -> None
         dataflow_docs.write(h.ukey, h.pid, spec, dataflow_docs.person(h.ukey, "dataset"))
 
 
+#: The dataset the dataflow's task names in the tests of the rounds that run
+#: after a Finder found nothing (``_a_task_naming``).
+TIED = "Ward offices"
+
+
 class TestTheFinderAfterTheRounds:
     """A loader with no source whose Dataset Finder, asked before the first
-    round, had nothing to offer: its rounds run, and when they are refused for
-    their source the loader keeps its own failure, with why, and the Finder is
-    not asked a second time. Unless that ask never ran, or a card came since:
-    then the Finder is asked again, or the loader waits for the card's pick,
-    as on main. Found by the review of #1642."""
+    round, had nothing to offer, and to which a dataset is tied, here by the
+    dataflow's task (``_a_task_naming``): its rounds run, and when they are
+    refused for their source the loader keeps its own failure, with why, and
+    the Finder is not asked a second time. Unless that ask never ran, or a
+    card came since: then the Finder is asked again, or the loader waits for
+    the card's pick, as on main. Found by the review of #1642. With nothing
+    tied, no round runs (step 5.9): ``test_finder_found_nothing.py``."""
 
     def test_a_finder_that_could_not_run_before_the_rounds_is_asked_again_after_them(
         self, client, user_and_token, tmp_curio, monkeypatch
@@ -2442,7 +2482,9 @@ class TestTheFinderAfterTheRounds:
         rounds ran it offered a card in its own chat, where the user asked it.
         On 271aec86a4 the loader failed, and the Finder was not asked again."""
         user, token = user_and_token
-        h = _Harness(client, user, token, monkeypatch, discover_replies=["No source covers that.", CANDIDATES])
+        _a_dataset(user, TIED)
+        h = _Harness(client, user, token, monkeypatch, discover_replies=["No source covers that.", CANDIDATES],
+                     prepare=_a_task_naming(TIED))
         offered = _during_the_loaders_first_round(
             h, monkeypatch, lambda: dr.offer_from_chat(h.ukey, h.pid, h.finder_attachment_id(), _a_card("its-own")),
         )
@@ -2461,7 +2503,9 @@ class TestTheFinderAfterTheRounds:
         and the Finder is not asked again. On 271aec86a4 the loader failed
         beside the waiting card."""
         user, token = user_and_token
-        h = _Harness(client, user, token, monkeypatch, discover_replies=["No source covers that."])
+        _a_dataset(user, TIED)
+        h = _Harness(client, user, token, monkeypatch, discover_replies=["No source covers that."],
+                     prepare=_a_task_naming(TIED))
         left = _during_the_loaders_first_round(h, monkeypatch, lambda: _candidates_another_ask_left(h, "another-ask"))
         done = h.validate("load")[-1][1]
         assert left == [True]
@@ -2476,7 +2520,9 @@ class TestTheFinderAfterTheRounds:
         own failure, whose evidence says why discovery found nothing
         (``discovery``), and the Finder was asked once."""
         user, token = user_and_token
-        h = _Harness(client, user, token, monkeypatch, discover_replies=["No source covers that."])
+        _a_dataset(user, TIED)
+        h = _Harness(client, user, token, monkeypatch, discover_replies=["No source covers that."],
+                     prepare=_a_task_naming(TIED))
         done = h.validate("load")[-1][1]
         evidence = done.get("evidence") or {}
         assert (done.get("verdict"), evidence.get("kind")) == ("fail", "ungrounded-source"), done
@@ -2496,8 +2542,9 @@ class TestTheFinderAfterTheRounds:
         that waits for its install leaves that card on offer, and the loader
         waits for the install."""
         user, token = user_and_token
-        dataset_id = _a_dataset(user, "Ward offices")
-        h = _Harness(client, user, token, monkeypatch, discover_replies=["No source covers that.", CANDIDATES])
+        dataset_id = _a_dataset(user, TIED)
+        h = _Harness(client, user, token, monkeypatch, discover_replies=["No source covers that.", CANDIDATES],
+                     prepare=_a_task_naming(TIED))
         _offered_while_nothing_waits(h, {**_a_card("before"), "lanes": {"external": [], "catalog": [
             {"datasetId": dataset_id, "name": "Ward offices", "sourceType": "catalog", "installed": False},
         ]}})

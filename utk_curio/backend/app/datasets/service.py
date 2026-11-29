@@ -9,6 +9,7 @@ layer modules.
 from __future__ import annotations
 
 from utk_curio.backend.app.datasets.application.catalog_service import DatasetCatalogService
+from utk_curio.backend.app.datasets.application.owner_operations import when_added_to_a_dataflow
 from utk_curio.backend.app.datasets.application.preview import DatasetPreviewService
 from utk_curio.backend.app.datasets.domain.computed import ComputedDatasetIndexer
 from utk_curio.backend.app.datasets.domain.errors import DatasetCatalogError
@@ -30,4 +31,5 @@ __all__ = [
     "InstalledDatasetRepository",
     "LocalDatasetRepository",
     "_computed_output_format",
+    "when_added_to_a_dataflow",
 ]

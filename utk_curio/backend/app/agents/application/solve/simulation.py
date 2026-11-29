@@ -169,14 +169,34 @@ def _names(labels: list[str]) -> str:
     return labels[0] if len(labels) == 1 else ", ".join(labels[:-1]) + " and " + labels[-1]
 
 
-def _waits_said(wait: str, labels: list[str]) -> str:
+def _waits_said(wait: str, labels: list[str], *, finders: list[str] | None = None,
+                rounds: list[int] | None = None) -> str:
     """How a pause says that the loaders *labels* wait for their source, for
     *wait* (a state of ``validate.SOURCE_WAITS``): the user's pick on each
     one's candidates card, which the chat of the plan's agent holds (the chat
     that asks for a loader's candidates gets their card), a download into the
-    Data Catalog, or the install of the dataset picked."""
+    Data Catalog, or the install of the dataset picked. A loader whose Dataset
+    Finder found no usable source waits for the user's ask for another search
+    (``validate.AWAITING_SEARCH``), and the pause says so, and what to do
+    (``dataset_resolution.found_nothing_said``), naming each loader's own
+    Finder, *finders*, by its name, in the order of *labels*: one name for
+    all of them when they share it. One whose few rounds failed first
+    (*rounds*, ``dataset_resolution.rounds_failed``) says that too, each
+    loader on its own then."""
     one = len(labels) == 1
     names = labels[0] if one else _names(labels)
+    if wait == agents_validate.AWAITING_SEARCH:
+        named = [finder or "Dataset Finder" for finder in (finders or [None] * len(labels))]
+        failed = list(rounds or [0] * len(labels))
+        if one or any(failed):
+            return "; ".join(
+                f"{label} needs a source: {agents_dataset_resolution.found_nothing_said(finder, rounds=count)}"
+                for label, finder, count in zip(labels, named, failed)
+            )
+        finders_of = (f"the {named[0]} of each" if len(set(named)) == 1
+                      else _names([f"{label}'s {finder}" for label, finder in zip(labels, named)]))
+        return (f"{names} need a source: {finders_of} found no usable source, so ask each one in its chat for "
+                "another search, then pick a source on its card")
     if wait == agents_validate.AWAITING_DOWNLOAD:
         return (f"{names} waits for its source to download into the Data Catalog" if one
                 else f"{names} wait for their sources to download into the Data Catalog")
@@ -197,9 +217,10 @@ ADDED = "added"
 def _added_said(labels: list[str], *, picks_wait: bool) -> str:
     """How a pause says that the loaders *labels* have their source now, which
     came while no run went on, and what builds them: its Resume, or, while
-    another loader of the plan waits for a pick (*picks_wait*), each one's
-    row's Solve. A line may hold no Resume while a pick waits, so then the
-    pause names what every line holds; this line holds Resume all the same."""
+    another loader of the plan waits for a pick or for another search
+    (*picks_wait*), each one's row's Solve. A line may hold no Resume while
+    either waits, so then the pause names what every line holds; this line
+    holds Resume all the same."""
     one = len(labels) == 1
     came = f"the source of {labels[0]} was added" if one else f"the sources of {_names(labels)} were added"
     if not picks_wait:
@@ -220,11 +241,16 @@ def awaiting_source_reason(user_key: str, spec: dict, session: dict, plan: dict,
     (:data:`ADDED`), and the message first says what builds it
     (:func:`_added_said`). While another node waits for a pick, which goes on
     with the plan by itself as a direct pick does, it says the plan goes on
-    with them all once that pick is made."""
+    with them all once that pick is made. A node whose Finder found no usable
+    source waits for the user's ask for another search
+    (``validate.AWAITING_SEARCH``): the message names it with its own words
+    and its own Finder (:func:`_waits_said`), after the picks."""
     node_ids = session.get("nodeIds") or {}
     states = session.get("nodeStates") or {}
     nodes = []
     waiting: dict[str, list[str]] = {}
+    searched_by: list[str] = []
+    searched_rounds: list[int] = []
     for ref in refs:
         node_id = node_ids.get(ref)
         finder = agents_dataset_resolution.finder_attachment(spec, node_id, user_key=user_key) if node_id else None
@@ -235,20 +261,29 @@ def awaiting_source_reason(user_key: str, spec: dict, session: dict, plan: dict,
             wait = ADDED
         else:
             wait = state if state in agents_validate.SOURCE_WAITS else agents_validate.AWAITING_SOURCE
+            if wait == agents_validate.AWAITING_SEARCH:
+                searched_by.append(agents_dataset_resolution._finder_name(user_key, finder) if finder else "")
+                searched_rounds.append(agents_dataset_resolution.rounds_failed(finder))
         nodes.append(entry)
         waiting.setdefault(wait, []).append(agents_plans._plan_endpoint_label(ref, plan, {}))
     picks = waiting.get(agents_validate.AWAITING_SOURCE, [])
-    # Any loader of the plan whose pick waits, as its ledger says, whether the
-    # pause names it or not, as a line that hides Resume while a pick waits
+    # Any loader of the plan whose pick waits, or its ask for another search,
+    # whose card's pick goes on the same way, as its ledger says, whether the
+    # pause names it or not, as a line that hides Resume while either waits
     # reads it.
-    picks_wait = bool(picks) or agents_validate.AWAITING_SOURCE in states.values()
+    person_waits = (agents_validate.AWAITING_SOURCE, agents_validate.AWAITING_SEARCH)
+    picks_wait = bool(picks) or any(state in person_waits for state in states.values())
     said = [_added_said(waiting[ADDED], picks_wait=picks_wait)] if ADDED in waiting else []
-    for wait in agents_validate.SOURCE_WAITS:
+    # The suffix goes on the picks, else on the searches whose card's pick goes on.
+    goes_on = agents_validate.AWAITING_SOURCE if picks else agents_validate.AWAITING_SEARCH
+    for wait in (agents_validate.AWAITING_SOURCE, agents_validate.AWAITING_SEARCH,
+                 agents_validate.AWAITING_DOWNLOAD, agents_validate.AWAITING_INSTALL):
         if wait not in waiting:
             continue
-        part = _waits_said(wait, waiting[wait])
-        if wait == agents_validate.AWAITING_SOURCE and ADDED in waiting:
-            part += f", and the plan goes on with {'both' if len(picks) + len(waiting[ADDED]) == 2 else 'them all'}"
+        part = _waits_said(wait, waiting[wait], finders=searched_by, rounds=searched_rounds)
+        if wait == goes_on and ADDED in waiting:
+            count = len(waiting[wait]) + len(waiting[ADDED])
+            part += f", and the plan goes on with {'both' if count == 2 else 'them all'}"
         said.append(part)
     return {"kind": agents_validate.AWAITING_SOURCE, "nodes": nodes, "message": "; ".join(said)}
 
@@ -352,6 +387,28 @@ def follow_the_sources(user_key: str, spec: dict, *, keeps_the_pause: bool = Fal
             "running": _in_flight(session),
         } for ref in refs]
     return moved
+
+
+def follow_ended_searches(user_key: str, project_id: str, *, keeps_the_pause: bool = True) -> None:
+    """A dataset was added to the dataflow: each plan loader whose Dataset
+    Finder found no usable source, and which waited for another search,
+    waits for nothing now, a dataset of its dataflow being tied to it
+    (``dataset_resolution.search_ended``). The plan's waits follow
+    (:func:`follow_the_sources`). An add that starts no run (Add to
+    project, Add to all projects, the owner's Apply of an editor's request:
+    *keeps_the_pause*) leaves a pause that named such a loader standing,
+    saying its source was added, and its Resume builds it. Needs no request:
+    the dataflow is read by its owner's key *user_key*, under its spec lock,
+    as it is now; a dataflow with no such loader costs one read of its
+    spec."""
+    if not agents_dataset_resolution.searches_ended(projects_storage.read_spec(user_key, project_id)):
+        return
+    with projects_storage.spec_write_lock(user_key, project_id):
+        spec = dataflow_docs.live(user_key, project_id)
+        if spec is None or not agents_dataset_resolution.searches_ended(spec):
+            return
+        if follow_the_sources(user_key, spec, keeps_the_pause=keeps_the_pause):
+            dataflow_docs.write(user_key, project_id, spec, dataflow_docs.by_curio(user_key, "dataset"))
 
 
 def plan_waiting_on(spec: dict, node_id: str) -> dict | None:
@@ -717,16 +774,18 @@ class SimulationDriver:
     def _free_recheck(self, spec: dict, session: dict, ref: str) -> bool:
         """Whether validating *ref* again is a free check: it waits for its
         source, and its Dataset Finder's record still holds what it waits on
-        (candidates awaiting a pick, or a pick awaiting its download or
-        install), so the check asks no one and changes nothing. A node whose
-        record went asks a Finder anew, and one whose record resolved is
-        built: either is an action."""
+        (candidates awaiting a pick, a pick awaiting its download or install,
+        or a Finder that found nothing awaiting another search), so the check
+        asks no one and changes nothing. A node whose record went asks a
+        Finder anew, and one whose record resolved is built: either is an
+        action."""
         if (session.get("nodeStates") or {}).get(ref) not in agents_validate.SOURCE_WAITS:
             return False
         node_id = (session.get("nodeIds") or {}).get(ref)
         record = agents_dataset_resolution.source_record(spec, node_id, user_key=self.user_key) if node_id else None
         return (record or {}).get("status") in (
             agents_dataset_resolution.STATE_CANDIDATES_PENDING, agents_dataset_resolution.STATE_AWAITING_INSTALL,
+            agents_dataset_resolution.STATE_FOUND_NOTHING,
         )
 
     # ── the loop ─────────────────────────────────────────────────────────────

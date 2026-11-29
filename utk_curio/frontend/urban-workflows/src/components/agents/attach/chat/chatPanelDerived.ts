@@ -349,7 +349,10 @@ export interface PlanLive {
   solveProgress?: Record<string, string>;
   solveErrors?: Record<string, string>;
   solveNotices?: Record<string, string>;
-  solveWaiting?: Array<{ nodeId: string; kind: string }>;
+  /** A `dataset-selection` node waits for the person: for a pick, or, its
+   *  Finder having found no usable source, for an ask for another search
+   *  (`sourceWait: "search"`). */
+  solveWaiting?: Array<{ nodeId: string; kind: string; sourceWait?: string }>;
   simulationActivity?: string;
 }
 
@@ -360,7 +363,8 @@ export interface PlanLive {
  * whose Solve runs on the server (the listing's `validating`), which reads
  * Building and holds the others; each node's run, the reason it failed (a
  * build's pause on it among them), the notice of one left pending or
- * skipped, and the nodes that wait for the person's pick of their source.
+ * skipped, and the nodes that wait for the person's pick of their source, or
+ * for the person's ask for another search, their Finder having found none.
  * Reasons and notices are the live batch's words, over those the plan's
  * ledger keeps of the last Solve (`nodeReasons`), which a reload and every
  * tab read, said only of a node still not built, and not while a batch runs,
@@ -417,8 +421,13 @@ export function planNodeStateFor(
     notices: { ...keptNotices, ...(live.solveNotices ?? {}) },
     waitsForPick: [
       ...(attachment.waitsForYou ?? []),
-      ...(live.solveWaiting ?? []).filter((w) => w.kind === "dataset-selection").map((w) => w.nodeId),
+      ...(live.solveWaiting ?? [])
+        .filter((w) => w.kind === "dataset-selection" && w.sourceWait !== "search")
+        .map((w) => w.nodeId),
     ],
+    waitsForSearch: (live.solveWaiting ?? [])
+      .filter((w) => w.kind === "dataset-selection" && w.sourceWait === "search")
+      .map((w) => w.nodeId),
   };
 }
 

@@ -13,7 +13,16 @@ import { agentsApi, bridgeLandedChangeEvent, notifyAgentCanvasMutation } from ".
 import type { AgentAttachment, AgentRemedy, AgentSolveResult, AgentSolveWave } from "../../services/agents/types";
 import { downloadLine } from "../../utils/downloadLine";
 
-export type AgentSolveWaiting = Array<{ nodeId: string; kind: string; reason?: string; attachmentId?: string | null }>;
+/** What a Solve waits on, per node: a `dataset-selection` node waits for the
+ *  person, for a pick, or, its Dataset Finder having found no usable source,
+ *  for an ask in its chat for another search (`sourceWait: "search"`). */
+export type AgentSolveWaiting = Array<{
+  nodeId: string;
+  kind: string;
+  reason?: string;
+  attachmentId?: string | null;
+  sourceWait?: string;
+}>;
 
 export interface AgentSolveSlice {
   solveAttachment: (attachmentId: string, nodeIds?: string[]) => Promise<AgentSolveResult>;
@@ -45,6 +54,7 @@ function readWaiting(raw: unknown): AgentSolveWaiting {
         kind: String(w.kind ?? "retry"),
         reason: typeof w.reason === "string" ? w.reason : undefined,
         attachmentId: typeof w.attachmentId === "string" ? w.attachmentId : null,
+        ...(typeof w.sourceWait === "string" ? { sourceWait: w.sourceWait } : {}),
       }))
     : [];
 }

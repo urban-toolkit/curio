@@ -94,11 +94,17 @@ export interface PlanNodeReviewState {
   notices?: Record<string, string>;
   /** The nodes that wait for the person's pick of their source. */
   waitsForPick?: string[];
+  /** The loaders whose Dataset Finder found no usable source, which wait
+   *  for the person's ask in its chat for another search. */
+  waitsForSearch?: string[];
 }
 
-/** What a row says of a node waiting for its source, by what it waits on. */
+/** What a row says of a node waiting for its source, by what it waits on. A
+ *  loader whose Finder found no usable source needs a source as one that
+ *  waits for a pick does; its row goes to that Finder's chat, to ask there. */
 export const ROW_WAIT_WORDS: Record<string, string> = {
   "awaiting-source": "Needs a source",
+  "awaiting-search": "Needs a source",
   "awaiting-download": "Downloading its source",
   "awaiting-install": "Needs its dataset installed",
 };
@@ -298,8 +304,11 @@ export type PlanRowView =
   | "building"
   /** Its code landed: the row's tick. */
   | "done"
-  /** Its source waits: for the person's pick, a download, an install. */
+  /** Its source waits: for the person's pick, for the person's ask for
+   *  another search (its Finder found no usable source), a download, an
+   *  install. */
   | "pick"
+  | "search"
   | "download"
   | "install"
   | "failed"
@@ -316,7 +325,9 @@ export type PlanRowView =
  * or a Solve runs over the plan no row's Solve starts, and a row the run is
  * not at says nothing of what it waits for: the line says what runs. A loader whose
  * source waits says what for; one that waits for the person's pick goes on
- * by itself once the pick is made, so its row offers no Solve. */
+ * by itself once the pick is made, so its row offers no Solve, and so does one
+ * that waits for the person's ask for another search, whose card's pick goes
+ * on the same way. */
 export function planNodeRowState(
   part: PlanDisplay,
   node: { ref: string; nodeType?: string },
@@ -349,6 +360,8 @@ export function planNodeRowState(
     solving || (buildRunning && planNodeState?.buildRef === node.ref) || AT_WORK_RUN.has(run ?? "");
   const waitsForPick =
     state === "awaiting-source" || Boolean(nodeId && planNodeState?.waitsForPick?.includes(nodeId));
+  const waitsForSearch =
+    state === "awaiting-search" || Boolean(nodeId && planNodeState?.waitsForSearch?.includes(nodeId));
   const view: PlanRowView = !applied
     ? "not-placed"
     : building
@@ -357,7 +370,9 @@ export function planNodeRowState(
         ? "done"
         : waitsForPick
           ? "pick"
-          : state === "awaiting-download"
+          : waitsForSearch
+            ? "search"
+            : state === "awaiting-download"
             ? "download"
             : state === "awaiting-install"
               ? "install"

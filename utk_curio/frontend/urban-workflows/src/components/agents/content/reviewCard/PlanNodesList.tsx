@@ -27,8 +27,10 @@ export const PlanNodesList: React.FC<{
   /** The node's own agent that writes its code, from the live list. */
   nodeChatOf?: (nodeId: string) => NodeChat | null;
   /** Where a node that waits for the person's pick finds its sources: this
-   *  chat or its Dataset Finder's, and the tooltip that says which. */
-  sourcesOf?: (nodeId: string) => RowSources | null;
+   *  chat or its Dataset Finder's, and the tooltip that says which. For a
+   *  node that waits for another search (*wait* `search`), its Finder's chat,
+   *  where the search is asked for. */
+  sourcesOf?: (nodeId: string, wait?: "pick" | "search") => RowSources | null;
 }> = ({
   part,
   planNodeState,
@@ -66,7 +68,15 @@ export const PlanNodesList: React.FC<{
           onRun={onRunPlanNode ? (onLine) => onRunPlanNode(node.ref, onLine) : undefined}
           onOpenChat={home && onOpenAgentChat ? () => onOpenAgentChat(home.attachmentId) : undefined}
           chatAgentName={home?.name ?? null}
-          sources={row.view === "pick" && row.nodeId ? sourcesOf?.(row.nodeId) ?? null : null}
+          sources={
+            !row.nodeId
+              ? null
+              : row.view === "pick"
+                ? sourcesOf?.(row.nodeId) ?? null
+                : row.view === "search"
+                  ? sourcesOf?.(row.nodeId, "search") ?? null
+                  : null
+          }
         />
       );
     })}

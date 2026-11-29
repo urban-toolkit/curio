@@ -17,7 +17,7 @@ import {
 } from "../../../services/agents";
 import { buildRunningOn, holdsSourceCardFor } from "../../../services/agents/planBuild";
 import { agentCategoryKey } from "../../menus/nodes/agentsPalette/agentCategoryStyle";
-import { AgentBuilderStrip, SHOW_SOURCES_HINT, showSourcesInFinderHint } from "./AgentBuilderStrip";
+import { AgentBuilderStrip, SHOW_SOURCES_HINT, searchInFinderHint, showSourcesInFinderHint } from "./AgentBuilderStrip";
 import type { RowSources } from "../content/reviewCard/PlanNodeRow";
 import { workingText } from "./AgentAvatarBadge";
 import { NodeSolveRow } from "./NodeSolveRow";
@@ -168,7 +168,7 @@ export const AgentChatPanel: React.FC<{
   /** dev/116: the live batch's per-node remedies (a missing connection key). */
   solveRemedies?: Record<string, import("../../../services/agents").AgentRemedy>;
   /** dev/131: the session's live pass / waiting summary / ending. */
-  solveWaiting?: Array<{ nodeId: string; kind: string; reason?: string; attachmentId?: string | null }>;
+  solveWaiting?: Array<{ nodeId: string; kind: string; reason?: string; attachmentId?: string | null; sourceWait?: string }>;
   solveEndedBy?: string | null;
   solvePass?: number | null;
   /** dev/118: the live batch's current topological wave. */
@@ -525,9 +525,15 @@ export const AgentChatPanel: React.FC<{
   // The plan line's Show its sources, and a waiting row's: the card of the
   // node's candidates this chat holds, the one its Finder's record offers now,
   // else the newest; with none here, the chat of the node's Finder, which
-  // holds its own.
-  const showSourcesOf = (nodeId: string) => {
+  // holds its own. A node whose Finder found no usable source (*wait*
+  // `search`) goes to that Finder's chat, where the search is asked for, never
+  // to an older card here.
+  const showSourcesOf = (nodeId: string, wait?: "pick" | "search") => {
     const finder = finderOf(nodeId);
+    if (wait === "search") {
+      if (finder) onOpenAgentChat?.(finder.attachmentId);
+      return;
+    }
     const cards = sourceCardsOf(nodeId);
     const offered = finder?.sourceRecord?.discoveryId
       ? cards.find((card) => card.getAttribute("data-curio-discovery") === finder.sourceRecord?.discoveryId)
@@ -540,17 +546,31 @@ export const AgentChatPanel: React.FC<{
   // asked for them holds, or a Finder's own, on its node.
   const findsFor = ownNode && declaresCapability(attachment, DATASET_SELECT_CAPABILITY) ? ownNode : null;
   const drawsSourcesOf = (nodeId: string) => holdsSourceCardFor(shownTurns, nodeId, findsFor);
+  // The name of a node's Finder, as the live list names it.
+  const finderNameOf = (nodeId: string): string | null => {
+    const finder = finderOf(nodeId);
+    return finder ? agentNameOf?.(finder.attachmentId) ?? finder.name : null;
+  };
   // Where Show its sources goes for a node, on its tooltip: this chat, or
-  // the chat of its Finder, named as the live list names it.
-  const sourcesHintOf = (nodeId: string): string => {
+  // the chat of its Finder, named as the live list names it. For a node that
+  // waits for another search, its Finder's chat, which holds none yet.
+  const sourcesHintOf = (nodeId: string, wait?: "pick" | "search"): string => {
+    if (wait === "search") return searchInFinderHint(finderNameOf(nodeId) ?? "Dataset Finder");
     const finder = drawsSourcesOf(nodeId) ? undefined : finderOf(nodeId);
     return finder ? showSourcesInFinderHint(agentNameOf?.(finder.attachmentId) ?? finder.name) : SHOW_SOURCES_HINT;
   };
-  // A waiting row's way to its sources, when it has one to go to.
-  const sourcesOf = (nodeId: string): RowSources | null =>
-    drawsSourcesOf(nodeId) || (finderOf(nodeId) && onOpenAgentChat)
+  // A waiting row's way to its sources, when it has one to go to; for a
+  // node that waits for another search, to its Finder's chat.
+  const sourcesOf = (nodeId: string, wait?: "pick" | "search"): RowSources | null => {
+    if (wait === "search") {
+      return finderOf(nodeId) && onOpenAgentChat
+        ? { show: () => showSourcesOf(nodeId, "search"), hint: sourcesHintOf(nodeId, "search") }
+        : null;
+    }
+    return drawsSourcesOf(nodeId) || (finderOf(nodeId) && onOpenAgentChat)
       ? { show: () => showSourcesOf(nodeId), hint: sourcesHintOf(nodeId) }
       : null;
+  };
   const turnActions = {
     onComposePrompt: composePrompt,
     onInternalLink: (to: string) => leave(() => navigate(to)),
@@ -665,6 +685,7 @@ export const AgentChatPanel: React.FC<{
             onCancelSolve={onCancelSolve}
             onShowSources={showSourcesOf}
             sourcesHintOf={sourcesHintOf}
+            finderNameOf={finderNameOf}
             runDetails={runDetails}
             onApplyProposal={onApplyProposal}
             onDismissProposal={onDismissProposal}
