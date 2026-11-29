@@ -100,20 +100,23 @@ def get_run(run_id: str):
     except RunError as exc:
         return _error(exc)
     current = service.current_code_hashes(run.project_id)
-    return jsonify(service.run_payload(run, steps=True, current=current))
+    # What a step printed, for its starter, or for the owner when she may read
+    # every dataset it read (``execution/run_text.py``).
+    return jsonify(service.run_payload(run, steps=True, current=current, reader=g.user))
 
 
 @runs_bp.route("/api/runs/<run_id>/stream", methods=["GET"])
 @require_auth
 def stream_run(run_id: str):
     """SSE: a ``run`` event with the run as it stands, then its events, replayed
-    and then followed while it goes. Closing the stream only stops following."""
+    and then followed while it goes. Closing the stream only stops following.
+    A step's printed text reaches the caller as the run's record does."""
     try:
         run = service.get_run(g.user, run_id)
     except RunError as exc:
         return _error(exc)
-    head = service.run_payload(run, steps=True)
-    events = service.follow(run)
+    head = service.run_payload(run, steps=True, reader=g.user)
+    events = service.follow(run, reader=g.user)
 
     def _sse():
         yield f"event: run\ndata: {json.dumps(head)}\n\n"
