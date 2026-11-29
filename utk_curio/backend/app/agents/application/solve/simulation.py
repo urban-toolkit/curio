@@ -380,15 +380,17 @@ def follow_the_sources(user_key: str, spec: dict, *, keeps_the_pause: bool = Fal
     return moved
 
 
-def follow_ended_searches(user_key: str, project_id: str) -> None:
-    """A dataset was added to the dataflow while no run went on (Add to
-    project): each plan loader whose Dataset Finder found no usable source,
-    and which waited for another search, waits for nothing now, a dataset of
-    its dataflow being tied to it (``dataset_resolution.search_ended``). The
-    plan's waits follow (:func:`follow_the_sources`), and a pause that named
-    such a loader stands, saying its source was added: the add starts no
-    run, and its Resume builds it. Written on the dataflow as it is now,
-    under its spec lock; a dataflow with no such loader costs one read of its
+def follow_ended_searches(user_key: str, project_id: str, *, keeps_the_pause: bool = True) -> None:
+    """A dataset was added to the dataflow: each plan loader whose Dataset
+    Finder found no usable source, and which waited for another search,
+    waits for nothing now, a dataset of its dataflow being tied to it
+    (``dataset_resolution.search_ended``). The plan's waits follow
+    (:func:`follow_the_sources`). An add that starts no run (Add to
+    project, Add to all projects, the owner's Apply of an editor's request:
+    *keeps_the_pause*) leaves a pause that named such a loader standing,
+    saying its source was added, and its Resume builds it. Needs no request:
+    the dataflow is read by its owner's key *user_key*, under its spec lock,
+    as it is now; a dataflow with no such loader costs one read of its
     spec."""
     if not agents_dataset_resolution.searches_ended(projects_storage.read_spec(user_key, project_id)):
         return
@@ -396,7 +398,7 @@ def follow_ended_searches(user_key: str, project_id: str) -> None:
         spec = dataflow_docs.live(user_key, project_id)
         if spec is None or not agents_dataset_resolution.searches_ended(spec):
             return
-        if follow_the_sources(user_key, spec, keeps_the_pause=True):
+        if follow_the_sources(user_key, spec, keeps_the_pause=keeps_the_pause):
             dataflow_docs.write(user_key, project_id, spec, dataflow_docs.by_curio(user_key, "dataset"))
 
 

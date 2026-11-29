@@ -13,10 +13,42 @@ whose id it is sent with.
 
 from __future__ import annotations
 
+import logging
 from typing import Any, Optional
 
 from utk_curio.backend.app.collaboration import owner_calls
 from utk_curio.backend.app.datasets.domain.errors import DatasetCatalogError
+
+logger = logging.getLogger(__name__)
+
+#: What is told of a dataset added to a dataflow by a request that starts no
+#: run: Add to project (``routes.install_dataset``) and Add to all projects
+#: (:func:`install`), each called with the key of the dataflow's owner's store
+#: and the dataflow's id, which need no request. The agents register theirs
+#: (``agents/routes/attachments.py``): a loader whose Dataset Finder found no
+#: usable source waits for another search no more, a dataset of its dataflow
+#: being tied to it.
+_added_hooks: list = []
+
+
+def when_added_to_a_dataflow(hook) -> None:
+    """Call *hook* with ``(owner_key, dataflow_id)`` each time a dataset is
+    added to a dataflow (:func:`tell_added_to_a_dataflow`), once however
+    often it is registered."""
+    if hook not in _added_hooks:
+        _added_hooks.append(hook)
+
+
+def tell_added_to_a_dataflow(owner_key: str, dataflow_id: str) -> None:
+    """Tell :func:`when_added_to_a_dataflow`'s hooks that a dataset was added
+    to the dataflow *dataflow_id* of the store *owner_key*. A hook that fails
+    never fails the add, which stands: the next Solve or Resume finds what it
+    would have found."""
+    for hook in list(_added_hooks):
+        try:
+            hook(owner_key, dataflow_id)
+        except Exception:  # noqa: BLE001 - the add stands whether or not it was told
+            logger.exception("what was added to dataflow %s could not be told", dataflow_id)
 
 
 def _service(user_id: Optional[int]):
@@ -33,8 +65,11 @@ def _service(user_id: Optional[int]):
 
 @owner_calls.operation("datasets.install", error=DatasetCatalogError)
 def install(user_key: str, dataflow_id: str, *, user_id: int, dataset_id: str) -> Any:
-    """Install *dataset_id* into the dataflow: the item installed."""
-    return _service(user_id).install_dataset(dataflow_id, dataset_id)
+    """Install *dataset_id* into the dataflow: the item installed. What
+    waited for a dataset of the dataflow is told (:func:`tell_added_to_a_dataflow`)."""
+    item = _service(user_id).install_dataset(dataflow_id, dataset_id)
+    tell_added_to_a_dataflow(user_key, dataflow_id)
+    return item
 
 
 @owner_calls.operation("datasets.uninstall", error=DatasetCatalogError)

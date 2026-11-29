@@ -1354,6 +1354,16 @@ def _shown_value(value: object, line: int | None = None) -> str:
     return f"{shown} (line {line})" if line is not None else shown
 
 
+def typed_values(ctx: "GroundingContext", engine: str | None = None) -> set[Decimal]:
+    """The numbers a data-loading node's inline data may add as the user's
+    own (:func:`added_values`): every number the user's own messages in this
+    conversation write (:func:`typed_numbers`), in Python code; none where
+    no conversation is read."""
+    if (engine or "python") != "python" or not ctx.user_messages:
+        return set()
+    return typed_numbers(ctx.user_messages)
+
+
 def added_values(code: object, engine: str | None, ctx: "GroundingContext") -> tuple[list, list]:
     """``(typed, made up)``: the values data-loading node *code* adds to those
     the node holds now (``ctx.current_content``, the user's own), each with
@@ -1376,7 +1386,7 @@ def added_values(code: object, engine: str | None, ctx: "GroundingContext") -> t
             held_numbers[number] += 1
         else:
             held_texts.add(value if isinstance(value, str) else repr(value))
-    numbers = typed_numbers(ctx.user_messages)
+    numbers = typed_values(ctx, engine)
     typed: list[tuple[object, int]] = []
     made_up: list[tuple[object, int]] = []
     for value, line in values:

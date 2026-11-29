@@ -1178,10 +1178,15 @@ class VerifiedRounds:
             # builder's own decline) rather than a promise of candidates.
             if source_state.get("discovery") == "no-candidates":
                 # The Finder ran and found nothing to pick. One that could not
-                # run ("unavailable") is asked again after the rounds.
+                # run ("unavailable") is asked again after the rounds. With no
+                # dataset tied to the node, only another source the check
+                # accepts, the rounds are few (``budgets.FOUND_NOTHING_MAX_ATTEMPTS``).
                 self.found_no_source = str(source_state.get("detail") or "")
                 self.finder_offer = source_state.get("offer")
                 self._tie_to_the_node()
+                at_most = source_state.get("roundsAtMost")
+                if isinstance(at_most, int) and not isinstance(at_most, bool) and at_most > 0:
+                    self.max_rounds = min(self.max_rounds, at_most)
             self.rounds_trace.append(
                 f"discovery found no source: {str(source_state.get('detail'))[:160]}"
             )

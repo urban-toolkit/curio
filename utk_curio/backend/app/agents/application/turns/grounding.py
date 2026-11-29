@@ -643,68 +643,81 @@ def datasets_tied_to(node: dict | None, ctx, *, texts=()):
     return tied
 
 
-def _nothing_tied_to(node: dict | None, ctx, *, texts=()) -> bool:
-    """Whether no round of *node*, a loader whose Dataset Finder, asked
-    before its first round, found nothing usable, could pass the round's
-    source check (``source_grounding.check_grounding``): no dataset of the
-    Data Catalog listing in *ctx* is tied to it (:func:`datasets_tied_to`, as
-    ``VerifiedRounds._tie_to_the_node`` ties them, the dataflow's task among
-    *texts*), the one dataset such a loader may load, and *ctx* holds no
-    other source the check accepts (:func:`_another_source_in`). Then it
-    spends no round (``dataset_resolution.wait_for_another_search``). False
-    with no grounding context, which ties nothing: its rounds run."""
-    if ctx is None or _another_source_in(ctx):
-        return False
+def _tied_to(node: dict | None, ctx, *, texts=()) -> bool:
+    """Whether a dataset of the Data Catalog listing in *ctx* is tied to
+    *node* (:func:`datasets_tied_to`, as ``VerifiedRounds._tie_to_the_node``
+    ties them, the dataflow's task among *texts*): the one dataset a loader
+    whose Dataset Finder found nothing usable may load."""
     tied = datasets_tied_to(node, ctx, texts=texts)
-    return not any(tied(ref) for ref in (getattr(ctx, "catalog_ids", None) or {}).values())
+    return any(tied(ref) for ref in (getattr(ctx, "catalog_ids", None) or {}).values())
 
 
 def _another_source_in(ctx) -> bool:
     """Whether the round's grounding context *ctx* holds a source the round's
-    source check accepts beside a dataset of the Data Catalog: made-up data
-    the user asked for (``synthetic_requested``, in the chat that asked
-    among the user's texts), a path the user typed (``user_paths``), a URL
-    verified in that chat or by this run (``verified_urls``), values the
-    user typed in the chat that asked, which the check lets inline data
-    write (:func:`_values_typed_as_data`), or a saved connection key, whose
-    host its code may fetch from (``secrets``). A goal that names a dataset
-    no listing holds is none of them: the check refuses a read of it."""
+    source check accepts beside a dataset of the Data Catalog, by the check's
+    own reading: made-up data the user asked for (``synthetic_requested``,
+    in the chat that asked among the user's texts), a path the user typed
+    (``user_paths``), a URL verified in that chat or by this run
+    (``verified_urls``), a number the user typed in the chat that asked,
+    which inline data may write as the user's own
+    (``source_grounding.typed_values``, the rule of ``added_values``), or a
+    saved connection key (``secrets``). A goal that names a dataset no
+    listing holds is none of them: the check refuses a read of it."""
     return bool(
         getattr(ctx, "synthetic_requested", False)
         or getattr(ctx, "user_paths", None)
         or getattr(ctx, "verified_urls", None)
-        or _values_typed_as_data(getattr(ctx, "user_messages", None) or ())
-        or any(getattr(ref, "host", "") for ref in (getattr(ctx, "secrets", None) or {}).values())
+        or source_grounding.typed_values(ctx, getattr(ctx, "code_engine", None))
+        or getattr(ctx, "secrets", None)
     )
 
 
-def _a_source_came_since(spec: dict | None, node: dict, ctx, *, user_key: str, texts=()) -> bool:
-    """Whether a source the rounds of *node*, a loader that waits for another
-    search since its Dataset Finder found nothing usable, may pass with came
-    since, which no literal of it names: a dataset the dataflow holds that it
-    did not hold then (``dataset_resolution.search_ended``), one tied to the
-    node (the dataflow's task names its title, or the chat asked for it by
-    its id), or another the round's check accepts, such as made-up data asked
-    for in the chat (:func:`_nothing_tied_to`, the dataflow's task among
-    *texts*)."""
+def _nothing_tied_to(node: dict | None, ctx, *, texts=()) -> bool:
+    """Whether no round of *node*, a loader whose Dataset Finder, asked
+    before its first round, found nothing usable, could pass the round's
+    source check (``source_grounding.check_grounding``): no dataset is tied
+    to it (:func:`_tied_to`) and *ctx* holds no other source the check
+    accepts (:func:`_another_source_in`). Then it spends no round
+    (``dataset_resolution.wait_for_another_search``). False with no
+    grounding context, which ties nothing: its rounds run."""
+    return _rounds_at_most(node, ctx, texts=texts) == 0
+
+
+def _rounds_at_most(node: dict | None, ctx, *, texts=()) -> int | None:
+    """How many rounds *node*, a loader whose Dataset Finder, asked before
+    its first round, found nothing usable, may spend: its whole budget
+    (None) when a dataset is tied to it, or with no grounding context; a
+    few, ``budgets.FOUND_NOTHING_MAX_ATTEMPTS``, when only another source
+    the check accepts is in reach (:func:`_another_source_in`), which is
+    often none of this loader's; none (0) when nothing is, and it waits for
+    another search."""
+    if ctx is None or _tied_to(node, ctx, texts=texts):
+        return None
+    return agents_budgets.FOUND_NOTHING_MAX_ATTEMPTS if _another_source_in(ctx) else 0
+
+
+def _rounds_since_found_nothing(spec: dict | None, node: dict, ctx, *, user_key: str, texts=()) -> int | None:
+    """:func:`_rounds_at_most` of *node*, a loader that waits for another
+    search since its Dataset Finder found nothing usable, as what came since
+    gives it: its whole budget for a dataset the dataflow holds that it did
+    not hold then (``dataset_resolution.search_ended``), which is tied to it,
+    or one tied to it since (the dataflow's task names its title, or the chat
+    asked for it by its id); a few for another source the check accepts, such
+    as made-up data asked for in the chat; none while nothing came."""
     finder = agents_dataset_resolution.finder_attachment(spec, str(node.get("id") or ""), user_key=user_key)
-    return agents_dataset_resolution.search_ended(spec, finder) or not _nothing_tied_to(node, ctx, texts=texts)
+    if agents_dataset_resolution.search_ended(spec, finder):
+        return None
+    return _rounds_at_most(node, ctx, texts=texts)
 
 
-def _values_typed_as_data(messages) -> list[Decimal]:
-    """The values the user typed in *messages* as data, least first, or
-    none, as :func:`_typed_data` reads them with no goal to give them: two or
-    more numbers, each written after a label of its own that labels no other
-    ("Loop 2450, Pilsen 1500"). A year, a count or a setting is no data
-    ("the 2023 crimes", "the top 10 parks", "ward 1 and ward 2")."""
-    said: set[tuple[str, Decimal]] = set()
-    for message in messages or ():
-        said |= _labeled_numbers(message)
-    values_of: dict[str, set[Decimal]] = {}
-    for label, number in said:
-        values_of.setdefault(label, set()).add(number)
-    values = sorted(number for label, number in said if len(values_of[label]) == 1)
-    return values if len(values) >= 2 else []
+def _found_nothing_rounds(state: dict, offer: str | None, at_most: int | None) -> dict:
+    """The resolver's answer for a loader whose Finder found nothing usable
+    and whose rounds run: no card to wait on, the card its record named
+    (*offer*), and at most *at_most* rounds when only another source than a
+    tied dataset is in reach (``roundsAtMost``, ``VerifiedRounds``)."""
+    return {"state": "unresolved", "detail": state["detail"], "attachmentId": state.get("attachmentId"),
+            "discovery": "no-candidates", "offer": offer,
+            **({"roundsAtMost": at_most} if at_most else {})}
 
 
 def _holds_in_order(said: list[str], words: list[str]) -> bool:
@@ -775,10 +788,9 @@ def _source_resolver(
     grounded proceeds and the skip is recorded; an unresolved one gets ONE
     ``dataset.discover`` delegation whose candidates await the user in that
     node's own Dataset Finder chat; one whose Finder, asked before the first
-    round, found nothing usable, with no dataset tied to it
-    (:func:`_nothing_tied_to`), waits for another search in that chat, as no
-    round of it could pass; a node already awaiting the user spends nothing
-    at all.
+    round, found nothing usable waits for another search in that chat when no
+    round of it could pass, else gets the rounds :func:`_rounds_at_most`
+    gives it; a node already awaiting the user spends nothing at all.
 
     *asker* is whoever the Solve runs for (its ``acting_user``): its job's
     thread holds no request, so the Dataset Finder's run is handed it, and an
@@ -828,13 +840,12 @@ def _source_resolver(
                     spec, node_id, user_key=user_key,
                 ),
             }
-        if (state["state"] == agents_dataset_resolution.STATE_FOUND_NOTHING and stage == "pre"
-                and _a_source_came_since(spec, node, grounding_ctx, user_key=user_key, texts=extra_texts)):
+        since = (_rounds_since_found_nothing(spec, node, grounding_ctx, user_key=user_key, texts=extra_texts)
+                 if state["state"] == agents_dataset_resolution.STATE_FOUND_NOTHING and stage == "pre" else 0)
+        if since != 0:
             # Its Finder found nothing usable, and its rounds may pass since:
             # they run, as after a first ask with that source, and no one is asked.
-            return {"state": "unresolved", "detail": state["detail"],
-                    "attachmentId": state["attachmentId"], "discovery": "no-candidates",
-                    "offer": _card_on_offer(spec, node_id, user_key=user_key)}
+            return _found_nothing_rounds(state, _card_on_offer(spec, node_id, user_key=user_key), since)
         if state["state"] != agents_dataset_resolution.STATE_UNRESOLVED:
             # Candidates (or a reviewed install) already await the user: say so
             # without spending a model call on a second identical card. What
@@ -877,11 +888,11 @@ def _source_resolver(
             return {"state": "awaiting", "detail": started["detail"],
                     "attachmentId": started.get("attachmentId"),
                     "wait": agents_dataset_resolution.WAITS_FOR_PICK}
-        if (stage == "pre" and started["status"] == "no-candidates"
-                and _nothing_tied_to(node, grounding_ctx, texts=extra_texts)):
-            # Nothing usable before the first round, and no dataset is tied to
-            # the node, which its rounds may only load: none could pass, so it
-            # spends none, and waits for another search in its Finder's chat.
+        at_most = (_rounds_at_most(node, grounding_ctx, texts=extra_texts)
+                   if stage == "pre" and started["status"] == "no-candidates" else None)
+        if at_most == 0:
+            # Nothing usable before the first round, and nothing its rounds may
+            # pass with: none runs, and it waits for another search.
             waiting = agents_dataset_resolution.wait_for_another_search(
                 user_key, project_id, node, asked_by=attachment_id,
             )
@@ -895,7 +906,8 @@ def _source_resolver(
         # ask that found nothing leaves as it was.
         return {"state": "unresolved", "detail": started["detail"],
                 "attachmentId": started.get("attachmentId"),
-                "discovery": started["status"], "offer": _card_on_offer(spec, node_id, user_key=user_key)}
+                "discovery": started["status"], "offer": _card_on_offer(spec, node_id, user_key=user_key),
+                **({"roundsAtMost": at_most} if at_most else {})}
 
     return _resolve
 

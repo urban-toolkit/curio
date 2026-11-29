@@ -215,8 +215,6 @@ function lineWordsBesidePicks(opts: {
         return { phase: "Paused", subject, predicate: several ? "need their datasets installed" : "needs its dataset installed", tone: "warn" };
       case "pick":
         return { phase: "Paused", subject, predicate: several ? "need a source" : "needs a source", tone: "warn" };
-      case "search":
-        return { phase: "Paused", ...searchWords(pause.names, "Dataset Finder"), tone: "warn" };
       default:
         return { phase: "Paused", predicate: pause.message ?? "", tone: "warn" };
     }

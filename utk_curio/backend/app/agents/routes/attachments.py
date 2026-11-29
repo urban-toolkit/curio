@@ -14,7 +14,6 @@ from flask import stream_with_context
 
 from utk_curio.backend.app.agents import service as agents_services
 from utk_curio.backend.app.agents.routes.common import _dataflow
-from utk_curio.backend.app.agents.routes.common import _driven_dataflow
 from utk_curio.backend.app.agents.routes.common import _error
 from utk_curio.backend.app.agents.routes.common import _svc_error
 from utk_curio.backend.app.agents.routes.common import agents_bp
@@ -151,20 +150,18 @@ def record_dataset_selection(project_id: str, attachment_id: str):
     return jsonify(payload), 200
 
 
-def _what_an_add_ended(dataflow_id: str) -> None:
-    """Add to project added a dataset to the dataflow *dataflow_id*, as the
-    request's account drives its agents (``_driven_dataflow``): each of its
-    loaders whose Dataset Finder found no usable source waits for another
-    search no more, and the plan's pause says its source was added
-    (``simulation.follow_ended_searches``). Told by the datasets' route, in
-    its request (``datasets.service.when_added_to_a_dataflow``)."""
-    flow = _driven_dataflow(dataflow_id)
-    if flow is not None and flow.writable:
-        agents_services.follow_ended_searches(flow.key, flow.project_id)
+def _what_an_add_ended(owner_key: str, dataflow_id: str) -> None:
+    """A dataset was added to the dataflow *dataflow_id* of the store
+    *owner_key*, by Add to project or Add to all projects, which start no
+    run: each of its loaders whose Dataset Finder found no usable source
+    waits for another search no more, and the plan's pause says its source
+    was added (``simulation.follow_ended_searches``). Told by the datasets
+    (``datasets.service.when_added_to_a_dataflow``), with no request needed:
+    Add to all projects writes each dataflow from the process that owns it."""
+    agents_services.follow_ended_searches(owner_key, dataflow_id)
 
 
-# The datasets' Add to project tells what it added, and imports nothing of the
-# agents.
+# The datasets tell what they added, and import nothing of the agents.
 datasets_service.when_added_to_a_dataflow(_what_an_add_ended)
 
 
