@@ -270,13 +270,16 @@ def release_source_waits(user_key: str, project_id: str, request: dict) -> None:
     on it waits no longer, its pick a source of her store as it is
     (``dataset_resolution.release_awaited``), since her runs read her store.
     A plan that waited for such a node goes on from a click: its pause
-    stands, and its Resume builds it. Registered with the editor requests
-    (``when_withdrawn``), which call it with the dataflow's owner key."""
+    stands, and its Resume builds it. Of an editor's request her own ask
+    joined, only her nodes' waits end (``herNodesOnly``). Registered with the
+    editor requests (``when_withdrawn``), which call it with the dataflow's
+    owner key."""
     if not request.get("datasetId"):
         return
+    nodes = set(request.get("nodeIds") or []) if request.get("herNodesOnly") else None
     with projects_storage.spec_write_lock(user_key, project_id):
         fresh = dataflow_docs.live(user_key, project_id)
-        if fresh is None or not agents_dataset_resolution.release_awaited(fresh, request):
+        if fresh is None or not agents_dataset_resolution.release_awaited(fresh, request, nodes=nodes):
             return
         agents_simulation.follow_the_sources(user_key, fresh, keeps_the_pause=True)
         dataflow_docs.write(user_key, project_id, fresh, dataflow_docs.person(user_key, "dataset"))

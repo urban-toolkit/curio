@@ -321,8 +321,9 @@ def ask(user, project_id: str, kind_name: str, item: object, *, node_id: object 
                      and ((r.get("by") or {}).get("account") == str(user.id)
                           or (r.get("store") is None and copies_from is None))), None)
         if mine is not None:
-            changed = bool(node) and node not in mine.setdefault("nodeIds", [])
-            if changed:
+            anew = bool(node) and node not in mine.setdefault("nodeIds", [])
+            changed = anew
+            if anew:
                 mine["nodeIds"].append(node)
             if flow.owner:
                 if not mine.get("herBuild") and not mine.get("ownerAsked"):
@@ -330,6 +331,10 @@ def ask(user, project_id: str, kind_name: str, item: object, *, node_id: object 
                     # she owns the dataflow, whoever asked first.
                     mine["ownerAsked"] = True
                     changed = True
+                if anew and not mine.get("herBuild"):
+                    # Her node, which waits on it no more once no editor is
+                    # left (:func:`drop_her_builds`).
+                    mine.setdefault("ownerNodes", []).append(node)
             elif str(user.id) != (mine.get("by") or {}).get("account") and str(user.id) not in mine.setdefault(
                     "askers", []):
                 # Every editor who asks for it is kept: it stands while any of
@@ -548,7 +553,9 @@ _withdrawn_hooks: list = []
 def when_withdrawn(hook) -> None:
     """Call *hook* with ``(owner_key, project_id, request)`` each time a
     request a build of the owner's made leaves her review because no editor
-    is left (:func:`drop_her_builds`), once however often it is registered."""
+    is left (:func:`drop_her_builds`), or her nodes leave an editor's request
+    her own ask joined (the request naming them alone, ``herNodesOnly``),
+    once however often it is registered."""
     if hook not in _withdrawn_hooks:
         _withdrawn_hooks.append(hook)
 
@@ -557,9 +564,10 @@ def drop_her_builds(user, project_id: str) -> int:
     """The owner took the last editor off her dataflow: what her builds asked
     her for (``herBuild``) needs her review no more, since no one but her
     reads its runs and her runs read her store, as on main. Each such request
-    leaves her review, and what registered for it is told
-    (:func:`when_withdrawn`). Nothing while an editor is left, nor for anyone
-    but the owner. Returns how many requests left."""
+    leaves her review, her own ask that joined an editor's request leaves
+    that request (:func:`_without_her_ask`), and what registered for each is
+    told (:func:`when_withdrawn`). Nothing while an editor is left, nor for
+    anyone but the owner. Returns how many requests left."""
     from utk_curio.backend.app.projects import repositories as projects_repo
     from utk_curio.backend.app.projects.repositories import NotFoundError
 
@@ -573,17 +581,35 @@ def drop_her_builds(user, project_id: str) -> int:
     with _lock(flow.project_id):
         requests = _read(flow.owner_key, flow.project_id)
         dropped = [r for r in requests if r.get("status") == "pending" and r.get("herBuild")]
-        if not dropped:
+        joined = [r for r in requests if r.get("status") == "pending" and not r.get("herBuild") and r.get("ownerAsked")]
+        if not dropped and not joined:
             return 0
+        told = [_shown(request) for request in dropped] + [_without_her_ask(request) for request in joined]
         _write(flow.owner_key, flow.project_id, [r for r in requests if all(r is not d for d in dropped)])
-    for request in dropped:
+    for request in told:
         for hook in list(_withdrawn_hooks):
             try:
-                hook(flow.owner_key, flow.project_id, _shown(request))
+                hook(flow.owner_key, flow.project_id, request)
             except Exception:  # noqa: BLE001 - the request is gone whether or not it was told
                 logger.exception("what left the review of dataflow %s could not be told", flow.project_id)
     _tell_the_room(flow.project_id, "datasets")
     return len(dropped)
+
+
+def _without_her_ask(request: dict[str, Any]) -> dict[str, Any]:
+    """*request*, an editor's that the owner's own ask joined (``ownerAsked``),
+    once no editor is left: her nodes (``ownerNodes``) leave it, and it stands
+    for the editor's ask alone, as on main. Returns what of it was hers, for
+    :func:`when_withdrawn`: the request naming her nodes alone
+    (``herNodesOnly``), whose waits on it end."""
+    hers = [node for node in request.pop("ownerNodes", None) or [] if isinstance(node, str)]
+    request.pop("ownerAsked", None)
+    request["nodeIds"] = [node for node in request.get("nodeIds") or [] if node not in hers]
+    names = request.get("nodeNames")
+    if isinstance(names, dict):
+        for node in hers:
+            names.pop(node, None)
+    return {**_shown(request), "nodeIds": hers, "herNodesOnly": True}
 
 
 def _put_back(flow: Dataflow, request: dict[str, Any]) -> None:

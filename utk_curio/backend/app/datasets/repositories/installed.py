@@ -19,20 +19,25 @@ from utk_curio.backend.app.datasets.infrastructure.data_size import data_size_by
 from utk_curio.backend.app.datasets.domain.errors import DatasetCatalogError
 
 
-def listed_by_the_owner(owner_key: str, project_id: str) -> set[str]:
+def listed_by_the_owner(owner_key: str, project_id: str, *, spec: dict | None = None) -> set[str]:
     """The ids of the datasets the dataflow *project_id*, which the store
     *owner_key* holds, lists by its owner's own record
     (``collaboration.owner_uses``): each folder of her store she put in its
-    refs herself, read as the id her store gives the folder, by its index or,
+    refs herself that its refs still name (:func:`_folders_named`, of *spec*
+    when given), read as the id her store gives the folder, by its index or,
     for a copy of a dataset Curio ships, which the index leaves out
     (``index.origin_for_dir``), by the copy's manifest. Never the refs of the
-    dataflow's doc, which an editor's tab writes too, nor the id a ref pairs
-    a folder with."""
+    dataflow's doc alone, which an editor's tab writes too, nor the id a ref
+    pairs a folder with. An editor's Remove from project writes as him and
+    leaves her record as it was, so a folder no ref names any more lists
+    nothing."""
     from utk_curio.backend.app.collaboration import owner_uses
     from utk_curio.backend.app.datasets.repositories import index as index_repo
 
     record = owner_uses.recorded(owner_key, project_id)
     folders = {item for kind, item in record.items if kind == owner_uses.DATASETS}
+    if folders:
+        folders &= _folders_named(owner_key, project_id, spec)
     if not folders:
         return set()
     rows = index_repo.safe_sync_rows_by_dir(owner_key)
@@ -43,6 +48,26 @@ def listed_by_the_owner(owner_key: str, project_id: str) -> set[str]:
         if dataset_id:
             listed.add(str(dataset_id))
     return listed
+
+
+def _folders_named(owner_key: str, project_id: str, spec: dict | None) -> set[str]:
+    """The folders the refs of the dataflow *project_id* name now: those of
+    *spec*, else of its spec as the store *owner_key* holds it."""
+    if spec is None:
+        from utk_curio.backend.app.projects import storage
+
+        try:
+            spec = storage.read_spec(owner_key, project_id)
+        except (OSError, ValueError):
+            spec = None
+    dataflow = spec.get("dataflow") if isinstance(spec, dict) else None
+    refs = dataflow.get("datasets") if isinstance(dataflow, dict) else None
+    if not isinstance(refs, list):
+        return set()
+    return {
+        ref["dirName"] for ref in refs
+        if isinstance(ref, dict) and isinstance(ref.get("dirName"), str) and ref["dirName"]
+    }
 
 
 def _manifest_id(store_key: str, folder: str) -> str | None:

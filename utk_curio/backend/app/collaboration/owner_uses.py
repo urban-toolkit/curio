@@ -153,6 +153,34 @@ def _items(named: Iterable) -> frozenset:
     return frozenset((kind, item) for kind, item, _entry in named)
 
 
+def _an_add(entry: tuple, before: Counter, after: Counter) -> bool:
+    """Whether *entry*, a ``datasets`` ref an owner's change wrote that
+    *before* did not hold, adds its folder to her record: more refs name the
+    folder than before, or it is an install's ref, stamped anew
+    (``installedAt``), which takes the place of the refs of its dataset
+    (``mutations.install_dataset``). A ref written again in place keeps its
+    stamp, as her Unpublish keeps it (``mutations.clearing_published``)."""
+    folder = entry[1]
+    if _refs_naming(folder, after) > _refs_naming(folder, before):
+        return True
+    return _installed_at(entry) not in {_installed_at(held) for held in before
+                                        if held[0] == DATASETS and held[1] == folder}
+
+
+def _refs_naming(folder: str, named: Counter) -> int:
+    """How many ``datasets`` refs of the entries *named* name *folder*."""
+    return sum(count for (kind, item, _entry), count in named.items() if kind == DATASETS and item == folder)
+
+
+def _installed_at(entry: tuple) -> object:
+    """When the ``datasets`` ref of *entry* says it was installed, if it says."""
+    try:
+        ref = json.loads(entry[2])
+    except (TypeError, ValueError):
+        return None
+    return ref.get("installedAt") if isinstance(ref, dict) else None
+
+
 def _dataflow_of(spec) -> dict:
     dataflow = spec.get("dataflow") if isinstance(spec, dict) else None
     return dataflow if isinstance(dataflow, dict) else {}
@@ -238,8 +266,12 @@ def changed(user_key: str, project_id: str, before: Counter, after: Counter, *, 
     item it named anew and takes off it each item the dataflow names nowhere
     now; anyone else's leaves it as it is. *backfilled*: the packages the
     change named in a lockfile that named none, which read as them already,
-    from the dataflow's nodes; their lockfile entries name nothing anew. A
-    dataflow with no record yet is first recorded with *before*."""
+    from the dataflow's nodes; their lockfile entries name nothing anew. Only
+    her adds name a dataset's folder anew (:func:`_an_add`): a ref she writes
+    again in place, as her Unpublish rewrites one
+    (``mutations.clearing_published``), names nothing anew, so the folder of a
+    ref an editor wrote stays off the record. A dataflow with no record yet
+    is first recorded with *before*."""
     try:
         path = _path(user_key, project_id)
     except (OSError, ValueError):
@@ -251,6 +283,8 @@ def changed(user_key: str, project_id: str, before: Counter, after: Counter, *, 
             anew = after - before
             for package in backfilled:
                 anew.pop((PACKAGES, package, _LOCKFILE), None)
+            for entry in [entry for entry in anew if entry[0] == DATASETS and not _an_add(entry, before, after)]:
+                anew.pop(entry)
             record = Record((record.items | _items(anew)) - (_items(before) - _items(after)))
         if record != held:
             _write(path, record)

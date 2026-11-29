@@ -95,19 +95,32 @@ def shared_item(dataset_id: str) -> dict[str, Any] | None:
     return None
 
 
-def shared_ids() -> set[str]:
-    """The ids of every dataset the shared catalog holds, read in one pass:
-    the datasets Curio ships (:func:`shared_item` reads one)."""
+def _shared_items() -> list[dict[str, Any]]:
+    """Every dataset the shared catalog holds, read in one pass: the datasets
+    Curio ships."""
     from utk_curio.backend.app.datasets.repositories.local import LocalDatasetRepository
     from utk_curio.backend.app.datasets.repositories.registry import DatasetRegistryRepository
 
-    ids: set[str] = set()
+    items: list[dict[str, Any]] = []
     for repository in (DatasetRegistryRepository(), LocalDatasetRepository()):
         try:
-            ids |= {str(item.get("id")) for item in repository.list_items() if item.get("id")}
+            items.extend(item for item in repository.list_items() if item.get("id"))
         except Exception:  # noqa: BLE001 - an unreadable catalog holds nothing Curio ships
             logger.warning("the shared catalog could not be read", exc_info=True)
-    return ids
+    return items
+
+
+def shared_ids() -> set[str]:
+    """The ids of every dataset the shared catalog holds (:func:`shared_item`
+    reads one), and of each layer group of them (``groupId``), whose layers
+    every account's runs read: what Curio ships."""
+    items = _shared_items()
+    return {str(item["id"]) for item in items} | {str(item["groupId"]) for item in items if item.get("groupId")}
+
+
+def shared_layers(group_id: str) -> set[str]:
+    """The ids of the layers of the group *group_id* Curio ships."""
+    return {str(item["id"]) for item in _shared_items() if item.get("groupId") == group_id}
 
 
 def _listed(flow, dataset_ids: list[str]) -> bool:

@@ -881,18 +881,20 @@ def declined_of(record: dict | None, node: dict | None) -> dict | None:
     return declined if declined.get("goal") == goal_digest(node) else None
 
 
-def release_awaited(spec: dict, request: dict) -> list[str]:
+def release_awaited(spec: dict, request: dict, *, nodes: set | None = None) -> list[str]:
     """What a build of the owner's asked her for (*request*, ``herBuild``)
     needs her review no more: the dataflow has no editors left, and her runs
     read her store, as on main. Each pick waiting on that request is a source
     as it is, held in her store (``imported``), and a record none of whose
     picks waits any more is resolved, as an install resolves it
-    (:func:`mark_dataset_installed`). Returns the attachment ids whose record
-    changed."""
+    (:func:`mark_dataset_installed`): with *nodes*, only the records of those
+    nodes, hers. Returns the attachment ids whose record changed."""
     changed: list[str] = []
     for record in attachments.list_attachments(spec):
         state = record.get(RECORD_KEY)
         if not isinstance(state, dict) or state.get("status") != STATE_AWAITING_INSTALL:
+            continue
+        if nodes is not None and str((_node_of(spec, record) or {}).get("id") or "") not in nodes:
             continue
         picks = [pick for pick in state.get("picks") or [] if isinstance(pick, dict)]
         waiting = [pick for pick in picks if _waits_on(pick, request)]
@@ -941,7 +943,8 @@ def listed_of(user_key: str, project_id: str, spec: dict | None = None) -> set[s
     """What the dataflow *project_id*, which the store *user_key*, its
     owner's, holds, lists: the one rule every reader of it reads. While the
     dataflow has editors (``repo.editors_of``), its owner's own record
-    (``installed.listed_by_the_owner``), never the refs of its doc, which an
+    (``installed.listed_by_the_owner``), of the folders its refs still name
+    (those of *spec* when given), never a ref of its doc alone, which an
     editor's tab writes too. With none, its doc's refs (:func:`held_datasets`,
     of *spec* when given, else of the dataflow as it is now), which only she
     and agents working for her write: a legacy ref with no folder counts, as
@@ -951,7 +954,7 @@ def listed_of(user_key: str, project_id: str, spec: dict | None = None) -> set[s
     if projects_repo.editors_of(project_id):
         from utk_curio.backend.app.datasets.repositories.installed import listed_by_the_owner
 
-        return listed_by_the_owner(user_key, project_id)
+        return listed_by_the_owner(user_key, project_id, spec=spec)
     if spec is None:
         from utk_curio.backend.app.collaboration import dataflow_docs
 
