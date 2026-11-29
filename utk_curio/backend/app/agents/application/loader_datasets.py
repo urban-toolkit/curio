@@ -399,12 +399,13 @@ def before_the_run(loop, *, asker, parent_coord: str) -> dict | None:
     if not has_editors(loop.project_id):
         return None
     read = _read_by_the_run(loop)
-    outside = _outside_the_allowlist(loop.user_key, loop.project_id, list(read))
+    owner = owner_reviewing(loop.project_id, asker) if asker is not None else None
+    outside = _outside_the_allowlist(loop.user_key, loop.project_id, list(read),
+                                     store_key=_store_of(asker) if owner is not None else None)
     if not outside:
         return None
     if asker is None:
         return _not_run(loop, outside)
-    owner = owner_reviewing(loop.project_id, asker)
     if owner is None:
         rows = _her_rows(_in_store(loop.user_key, outside))
     else:
@@ -427,11 +428,14 @@ def _read_by_the_run(loop) -> dict[str, dict]:
     return read
 
 
-def _outside_the_allowlist(user_key: str, project_id: str, ids: list[str]) -> list[str]:
+def _outside_the_allowlist(user_key: str, project_id: str, ids: list[str], *,
+                           store_key: str | None = None) -> list[str]:
     """Those of *ids* a build's run may not read while the dataflow
     *project_id* has editors: all but what it lists by her own record
-    (:func:`not_listed`) and what Curio ships (:func:`_shipped`)."""
-    unlisted = not_listed(user_key, project_id, ids)
+    (:func:`not_listed`, a layer group by its layers in the store
+    *store_key*, an editor's own, else hers) and what Curio ships
+    (:func:`_shipped`)."""
+    unlisted = not_listed(user_key, project_id, ids, store_key=store_key)
     shipped = set(_shipped(unlisted))
     return [dataset_id for dataset_id in unlisted if dataset_id not in shipped]
 
