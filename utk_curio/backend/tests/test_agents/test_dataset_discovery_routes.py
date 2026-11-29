@@ -1371,9 +1371,12 @@ class TestAPickIsNeverLost:
     ):
         """The pick of parks lands as the row's Solve of schools marks itself.
         It is kept, and since a build would be refused over that row's Solve,
-        nothing goes on: the pause stands, naming parks as added, which its
-        Resume builds, beside schools, which still needs a pick (review of
-        #1664's round 6, finding C)."""
+        nothing goes on: the pause stands, naming parks as added, beside
+        schools, which still needs a pick (review of #1664's round 6, finding
+        C). While schools needs a pick the line holds no Resume, so the pick
+        says parks' row's Solve builds it, once the Solve running on the plan
+        ends: a row's Solve of parks waits for the plan's one validation
+        (review of #1664's round 7, N1)."""
         user, token = user_and_token
         h = _Harness(client, user, token, monkeypatch, plan=TWO_LOADERS)
         ids = h.ref_ids()
@@ -1385,6 +1388,10 @@ class TestAPickIsNeverLost:
         assert inside.answer.get("status") == 200, inside.answer
         delegated = (inside.answer.get("body") or {}).get("delegated") or {}
         assert (delegated.get("status"), delegated.get("continueWith")) == ("plan-waiting", None), inside.answer
+        assert delegated.get("reason") == (
+            "its row's Solve in the Dataflow Builder's chat builds Load parks from it once the Solve running on the "
+            "plan ends"
+        ), delegated
         session = h.cards()[h.att]["builderSession"]
         assert (session["nodeStates"]["parks"], session["nodeStates"]["schools"]) == (
             "created", "awaiting-source",
@@ -2641,28 +2648,112 @@ class TestNoTwoStartsRunTogether:
         assert not marked, marked
         assert running is not None and running.kind == "solve-node", running
 
+    @pytest.mark.parametrize("kind", ["solve-batch", "solve-node"])
+    def test_two_starts_of_one_kind_at_once_run_one(
+        self, client, user_and_token, tmp_curio, monkeypatch, kind
+    ):
+        """Two tabs start the same work at once: two Solves of the whole plan,
+        or two Solve this node from the loader's Node Builder. The second
+        registers its job after the registry checked the first's and before
+        it held the first's place (``job_registry.Job``, made in between).
+        Only one runs: the first is refused with 409, a job is already
+        running for this attachment, and the second's job is the one the
+        attachment runs. On 6244ac3f3d both answered 200, and the first's job
+        took the second's place. Review of #1664's round 7, N2."""
+        user, token = user_and_token
+        h = _Harness(client, user, token, monkeypatch)
+        if kind == "solve-batch":
+            attachment, path, body = h.att, "solve/stream", {}
+        else:
+            attachment, path, body = h.node_builder_attachment_id(), "solve-node", {"nodeId": h.load}
+
+        def _start():
+            return h.client.post(f"/api/agents/projects/{h.pid}/attachments/{attachment}/{path}", json=body,
+                                 headers=_auth(token))
+
+        other = _inside_the_registrys_window(monkeypatch, kind, attachment, _start)
+        try:
+            first = _answered(_start())
+            live = [job for job in agent_jobs.live_jobs() if job.key == attachment and job.kind == kind]
+        finally:
+            _leave(other)
+        assert first == (409, "a job is already running for this attachment"), (first, other)
+        assert other.get("other") == (200, ""), other
+        assert len(live) == 1 and agent_jobs.live_job(h.ukey, attachment) is live[0], live
+
+
+def _inside_the_registrys_window(monkeypatch, kind: str, key: str, post):
+    """Run *post*, another tab's start, once, while this start registers its
+    job of *kind* for *key*: after the registry checked that the key runs no
+    job and before it holds the key, as it makes the job
+    (``job_registry.Job``). The jobs run nothing. Returns ``{"other": (status,
+    error), "leave": ...}`` once that start answered (:func:`_starts_first`)."""
+    from utk_curio.backend.app.common import job_registry
+
+    made = job_registry.Job
+    asked: list = []
+    answer: dict = {}
+
+    class _Job(made):
+        def __init__(self, *args, **kwargs):
+            if not asked and kwargs.get("kind") == kind and kwargs.get("key") == key:
+                asked.append(True)
+                answer.update(_starts_first("other", post))
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(job_registry, "Job", _Job)
+    monkeypatch.setattr(agent_jobs, "run_job", lambda job, events, app_context=None: job)
+    monkeypatch.setattr(agent_jobs, "subscribe", lambda job: iter(()))
+    return answer
+
+
+def _the_stats_solve_held_open(h):
+    """Solve this node of Stats, another node of the plan, claimed and running:
+    its Node Builder's live ``solve-node`` job, held until its gate opens."""
+    gate = threading.Event()
+
+    def _its_solve():
+        gate.wait(timeout=10)
+        yield "done", {}
+
+    job = _START_A_JOB(
+        user_key=h.ukey, project_id=h.pid, attachment_id=h.node_builder_attachment_id(h.stats),
+        kind="solve-node", job_id="the-stats-solve", events=_its_solve(),
+    )
+    return job, gate
+
+
+def _a_rows_solve_of_stats(h, *, drop: bool = False) -> None:
+    """Stats' row's Solve running on the plan, as its record names it, or,
+    with *drop*, ended."""
+    fields = ("validatingSince", "validatingRef", "validatingNodeId", "validatingBy", "validatingBootId")
+    if drop:
+        _left_on_the_plan(h, drop=fields)
+        return
+    _left_on_the_plan(
+        h, validatingSince=time.time(), validatingRef="stats", validatingNodeId=h.stats,
+        validatingBy="node", validatingBootId=shared_budgets.BOOT_ID,
+    )
+
 
 class TestAPickWhileAnotherNodeOfThePlanIsSolved:
-    """Build & validate paused on the loader's pick, while another node of the
-    plan is solved on its own: Solve this node runs on it, or its row's
-    Solve. The pick lands, and the plan cannot go on now: a build would be
-    refused over that node's Solve. So the pick starts nothing (no
-    ``continueWith``, so the tab that picked asks for no build and shows no
-    refusal), the pause stands with the loader's source recorded, and the
-    line's Resume builds the loader once that Solve ended. Review of #1664's
-    round 6, finding C."""
+    """A loader waits for its pick while another node of the plan is solved on
+    its own: Solve this node runs on it, or its row's Solve. The pick lands.
+    A build would be refused now, over that node's Solve. A pick that would go
+    on with a build or a Step starts nothing (no ``continueWith``, so the tab
+    that picked asks for no build and shows no refusal), and the pause stands
+    with the loader's source recorded. One that would go on with the loader's
+    row's Solve goes on with it, unless that Solve would be refused too. What
+    the pick says names the control that builds the loader: the line's
+    Resume while a pause stands and no loader of the plan waits for a pick,
+    else the loader's row's Solve, never one no line holds. Review of #1664's
+    round 6, finding C, and of its round 7, N1."""
 
     @pytest.fixture(autouse=True)
     def _six_actions(self, monkeypatch):
         monkeypatch.setattr(budgets, "SIMULATE_MAX_ACTIONS", 6)
 
-    @pytest.mark.parametrize("held_by", ["solve this node", "a row's solve"])
-    def test_the_pick_keeps_the_pause_and_resume_builds_the_loader_after(
-        self, client, user_and_token, tmp_curio, monkeypatch, held_by
-    ):
-        """On f6ea67af92 the pick ended the pause and went on with Build &
-        validate, which the tab asked for and the server refused (409): the
-        plan was left neither paused nor running."""
+    def _a_harness(self, client, user_and_token, monkeypatch):
         user, token = user_and_token
         h = _Harness(client, user, token, monkeypatch, dl_replies=[f'import pandas as pd\nreturn pd.read_json("{URL}")'])
         monkeypatch.setattr(
@@ -2672,24 +2763,26 @@ class TestAPickWhileAnotherNodeOfThePlanIsSolved:
         monkeypatch.setattr(
             "utk_curio.backend.app.agents.application.solve.node_solve.solve_node_stream", lambda *a, **k: None,
         )
+        return h
+
+    @pytest.mark.parametrize("held_by", ["solve this node", "a row's solve"])
+    def test_the_pick_keeps_the_pause_and_resume_builds_the_loader_after(
+        self, client, user_and_token, tmp_curio, monkeypatch, held_by
+    ):
+        """Build & validate paused on the loader's pick. On f6ea67af92 the
+        pick ended the pause and went on with Build & validate, which the tab
+        asked for and the server refused (409): the plan was left neither
+        paused nor running. The pause stands, and the line holds its Resume,
+        which the pick names."""
+        h = self._a_harness(client, user_and_token, monkeypatch)
         paused = h.simulate("auto")[-1][1]
         assert (paused.get("reason") or {}).get("kind") == "awaiting-source", paused
         gate = threading.Event()
         held = None
         if held_by == "solve this node":
-            def _its_solve():
-                gate.wait(timeout=10)
-                yield "done", {}
-
-            held = agent_jobs.start_job(
-                user_key=h.ukey, project_id=h.pid, attachment_id=h.node_builder_attachment_id(h.stats),
-                kind="solve-node", job_id="the-stats-solve", events=_its_solve(),
-            )
+            held, gate = _the_stats_solve_held_open(h)
         else:
-            _left_on_the_plan(
-                h, validatingSince=time.time(), validatingRef="stats", validatingNodeId=h.stats,
-                validatingBy="node", validatingBootId=shared_budgets.BOOT_ID,
-            )
+            _a_rows_solve_of_stats(h)
         try:
             delegated = h.select(URL).get("delegated") or {}
             reason = _builder_session(h).get("pauseReason") or {}
@@ -2698,15 +2791,85 @@ class TestAPickWhileAnotherNodeOfThePlanIsSolved:
             if held is not None:
                 held.thread.join(timeout=5)
         assert (delegated.get("status"), delegated.get("continueWith")) == ("plan-waiting", None), delegated
+        assert delegated.get("reason") == "Resume builds Load boundaries from it once the Solve running on the plan ends", (
+            delegated
+        )
         assert reason.get("kind") == "awaiting-source", reason
         assert [entry.get("ref") for entry in reason.get("nodes") or [] if entry.get("added")] == ["load"], reason
         if held is None:
-            _left_on_the_plan(h, drop=("validatingSince", "validatingRef", "validatingNodeId", "validatingBy",
-                                       "validatingBootId"))
+            _a_rows_solve_of_stats(h, drop=True)
         done = h.simulate("auto")[-1][1]
         assert done.get("status") == "completed", done
         assert set(done["builderSession"]["nodeStates"].values()) == {"approved"}, done
         assert URL in h.node_content(h.load)
+
+    def test_a_pick_a_rows_solve_left_waiting_goes_on_with_that_rows_solve(
+        self, client, user_and_token, tmp_curio, monkeypatch
+    ):
+        """The loader's row's Solve left it waiting for its pick, and no pause
+        stands. Solve this node runs on Stats, and the person picks the
+        loader's source. A build would be refused, but nothing refuses the
+        loader's row's Solve, so the pick goes on with it as the person was
+        going (``continueWith`` node), and that Solve builds the loader while
+        Stats' Solve still runs. On 6244ac3f3d the pick started nothing and
+        promised a Resume no line held. Review of #1664's round 7, N1."""
+        h = self._a_harness(client, user_and_token, monkeypatch)
+        waited = h.validate("load")[-1][1]
+        assert waited.get("verdict") == "awaiting-source", waited
+        assert not _builder_session(h).get("pauseReason"), _builder_session(h)
+        held, gate = _the_stats_solve_held_open(h)
+        try:
+            delegated = h.select(URL).get("delegated") or {}
+            done = h.validate("load")[-1][1] if delegated.get("continueWith") == "node" else None
+        finally:
+            gate.set()
+            held.thread.join(timeout=5)
+        assert (delegated.get("status"), delegated.get("continueWith"), delegated.get("ref")) == (
+            "plan-waiting", "node", "load",
+        ), delegated
+        assert delegated.get("reason") == "the Dataflow Builder builds Load boundaries from it", delegated
+        assert (done or {}).get("verdict") == "pass", done
+        assert URL in h.node_content(h.load)
+
+    @pytest.mark.parametrize("held_by", ["a row's solve", "solve this node"])
+    def test_a_pick_that_waits_with_no_resume_on_the_line_names_its_rows_solve(
+        self, client, user_and_token, tmp_curio, monkeypatch, held_by
+    ):
+        """No pause stands on the plan, so its line holds no Resume, and the
+        pick cannot go on now. Either the loader's row's Solve left it
+        waiting, and Stats' row's Solve runs, which takes the plan's one
+        validation; or a build left it waiting, its pause gone, and Solve
+        this node runs on Stats, so a build would be refused. The pick starts
+        nothing, and says the loader's row's Solve builds it: once the Solve
+        running on the plan ends, or now, which nothing refuses. On
+        6244ac3f3d it said "Resume builds Load boundaries from it once the
+        Solve on another node of the plan ends". Review of #1664's round 7,
+        N1."""
+        h = self._a_harness(client, user_and_token, monkeypatch)
+        held = None
+        gate = threading.Event()
+        if held_by == "a row's solve":
+            assert h.validate("load")[-1][1].get("verdict") == "awaiting-source"
+            _a_rows_solve_of_stats(h)
+        else:
+            paused = h.simulate("auto")[-1][1]
+            assert (paused.get("reason") or {}).get("kind") == "awaiting-source", paused
+            _left_on_the_plan(h, drop=("pauseReason",))
+            held, gate = _the_stats_solve_held_open(h)
+        try:
+            delegated = h.select(URL).get("delegated") or {}
+            session = _builder_session(h)
+        finally:
+            gate.set()
+            if held is not None:
+                held.thread.join(timeout=5)
+        assert (delegated.get("status"), delegated.get("continueWith")) == ("plan-waiting", None), delegated
+        said = "its row's Solve in the Dataflow Builder's chat builds Load boundaries from it"
+        if held_by == "a row's solve":
+            said += " once the Solve running on the plan ends"
+        assert delegated.get("reason") == said, delegated
+        assert not session.get("pauseReason"), session
+        assert session["nodeStates"]["load"] == "created", session
 
 
 class TestAPickGoesOnAsTheUserWasGoing:
