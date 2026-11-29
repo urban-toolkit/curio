@@ -521,10 +521,13 @@ def _her_review_waits(asker, project_id: str, record: dict | None) -> bool:
 
 def _requested(asker, project_id: str) -> list[dict]:
     """The dataflow's requests for datasets the owner has not reviewed,
-    whoever asked."""
+    whoever asked; none for a dataflow with no row, such as a hosted guest's
+    own copy, which no editor shares."""
+    from utk_curio.backend.app.projects.repositories import NotFoundError
+
     try:
         return projects_editor_requests.pending(asker, project_id, _DATASETS, everyone=True)
-    except projects_editor_requests.RequestError:
+    except (projects_editor_requests.RequestError, NotFoundError):
         return []
 
 

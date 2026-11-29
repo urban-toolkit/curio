@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -22,9 +23,11 @@ def listed_by_the_owner(owner_key: str, project_id: str) -> set[str]:
     """The ids of the datasets the dataflow *project_id*, which the store
     *owner_key* holds, lists by its owner's own record
     (``collaboration.owner_uses``): each folder of her store she put in its
-    refs herself, read as the id her store's index gives the folder. Never
-    the refs of the dataflow's doc, which an editor's tab writes too, nor the
-    id a ref pairs a folder with."""
+    refs herself, read as the id her store gives the folder, by its index or,
+    for a copy of a dataset Curio ships, which the index leaves out
+    (``index.origin_for_dir``), by the copy's manifest. Never the refs of the
+    dataflow's doc, which an editor's tab writes too, nor the id a ref pairs
+    a folder with."""
     from utk_curio.backend.app.collaboration import owner_uses
     from utk_curio.backend.app.datasets.repositories import index as index_repo
 
@@ -33,7 +36,26 @@ def listed_by_the_owner(owner_key: str, project_id: str) -> set[str]:
     if not folders:
         return set()
     rows = index_repo.safe_sync_rows_by_dir(owner_key)
-    return {str(rows[folder].dataset_id) for folder in folders if folder in rows and rows[folder].dataset_id}
+    listed: set[str] = set()
+    for folder in folders:
+        row = rows.get(folder)
+        dataset_id = row.dataset_id if row is not None else _manifest_id(owner_key, folder)
+        if dataset_id:
+            listed.add(str(dataset_id))
+    return listed
+
+
+def _manifest_id(store_key: str, folder: str) -> str | None:
+    """The id the manifest in the folder *folder* of the store *store_key*
+    gives its dataset; None when the folder holds no dataset of the store."""
+    from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
+
+    try:
+        manifest = json.loads((dataset_dir(store_key, folder) / "manifest.json").read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001 - a folder that holds no readable dataset of hers lists nothing
+        return None
+    dataset_id = manifest.get("id") if isinstance(manifest, dict) else None
+    return str(dataset_id) if dataset_id else None
 
 
 class InstalledDatasetRepository:
