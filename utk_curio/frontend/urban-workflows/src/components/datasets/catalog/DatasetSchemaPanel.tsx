@@ -70,14 +70,15 @@ export const DatasetSchemaPanel: React.FC<DatasetSchemaPanelProps> = ({ schema }
                 <span className={`${styles.typeIcon} ${ICON_CLASS[kind]}`}>
                   {fieldIconGlyph(kind)}
                 </span>
-                <span className={styles.fieldName} data-tooltip={field.name}>{field.name}</span>
+                <span className={styles.fieldName} data-curio-code="true" data-tooltip={field.name}>{field.name}</span>
                 {isPrimaryKeyField(field, sourceIndex >= 0 ? sourceIndex : index, fields) ? (
                   <span className={styles.pkBadge}>PK</span>
                 ) : null}
               </div>
-              <span className={styles.typeCell}>{normalizeFieldType(field.type)}</span>
+              <span className={styles.typeCell} data-curio-code="true">{normalizeFieldType(field.type)}</span>
               <span
                 className={styles.nullCell}
+                data-curio-code="true"
                 data-tooltip={field.nullable === undefined ? "Not known: no nulls in the rows read" : undefined}
               >
                 {field.nullable ? "null" : ""}

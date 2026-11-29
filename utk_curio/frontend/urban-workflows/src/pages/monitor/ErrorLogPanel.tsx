@@ -111,7 +111,7 @@ export const ErrorLogPanel: React.FC<{
                   onClick={() => toggleRow(key)}
                   aria-expanded={isOpen}
                 >
-                  <span className={styles.time}>{entry.at}</span>
+                  <span className={styles.time} data-curio-code="true">{entry.at}</span>
                   <span
                     className={[styles.source, SOURCE_TONE[entry.source]]
                       .filter(Boolean)

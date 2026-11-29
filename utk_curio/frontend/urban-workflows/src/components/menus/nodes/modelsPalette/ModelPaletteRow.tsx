@@ -81,7 +81,7 @@ export const ModelPaletteRow = memo(function ModelPaletteRow({
         data-tooltip-side="right"
       >
         <span className={packageStyles.packageKindRowLabel}>{model.name}</span>
-        <span className={rowStyles.modelId}>{model.dirName}</span>
+        <span className={rowStyles.modelId} data-curio-code="true">{model.dirName}</span>
         <span className={rowStyles.pills}>
           <span className={`${packageStyles.packageKindCategoryChip} ${rowStyles.chip_model}`}>
             {modelRuntimeLabel(model)}

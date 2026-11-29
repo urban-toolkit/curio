@@ -93,7 +93,7 @@ function Item({ id, byId, currentId, open, toggle, details }: ItemSharedProps & 
         onClick={() => toggle(id)}
       >
         <span className={styles.dot} aria-hidden="true" />
-        <span className={styles.tag}>{item.tag}</span>
+        <span className={styles.tag} data-curio-code="true">{item.tag}</span>
         <span className={styles.title}>{item.title}</span>
         <span className={styles.when}>{item.when}</span>
       </button>

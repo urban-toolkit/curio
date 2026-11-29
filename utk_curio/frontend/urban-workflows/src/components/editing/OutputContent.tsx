@@ -80,7 +80,7 @@ function OutputContent({ output }: { output: any; }) {
           }}>
             <div style={{ flex: 1, display: "flex", flexDirection: "column", minHeight: 0 }}>
               {(tabData[1]?.content?.friendly || tabData[1]?.content?.traceback) ? (
-                <div className="error-traceback-scroll" style={{ flex: 1, display: "flex", flexDirection: "column", padding: 0 }}>
+                <div className="error-traceback-scroll" data-curio-code="true" style={{ flex: 1, display: "flex", flexDirection: "column", padding: 0 }}>
                   {/* Error message */}
                   {/* {tabData[1]?.content?.friendly && (
                     <div
@@ -101,6 +101,7 @@ function OutputContent({ output }: { output: any; }) {
                   {/* Traceback */}
                   {tabData[1]?.content?.traceback && (
                     <div
+                      data-curio-code="true"
                       style={{
                         background: "#ffebee",
                         color: "#b71c1c",

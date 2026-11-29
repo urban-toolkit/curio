@@ -17,7 +17,7 @@ export const CodePreview: React.FC<{ text: string }> = ({ text }) => {
   const shown = long && !whole ? lines.slice(0, PREVIEW_LINES).join("\n") : text;
   return (
     <>
-      <div id={id} className={`${styles.preview} ${whole ? styles.previewWhole : ""}`}>
+      <div id={id} className={`${styles.preview} ${whole ? styles.previewWhole : ""}`} data-curio-code="true">
         {shown}
       </div>
       {long ? (

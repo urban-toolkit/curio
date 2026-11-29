@@ -588,7 +588,7 @@ export const AgentDatasetCandidatesCard: React.FC<{
         ) : null}
         {open ? (
           <div className={styles.download} role="region" aria-label={`How to get ${row.name}`}>
-            {plainUrl ? <span className={styles.url}>{plainUrl}</span> : null}
+            {plainUrl ? <span className={styles.url} data-curio-code="true">{plainUrl}</span> : null}
             {steps.length ? (
               <ol className={styles.steps}>
                 {steps.map((step, si) => (
