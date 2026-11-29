@@ -670,7 +670,11 @@ nodes has {count} entries (max {max_nodes})
 
 ## plan.title-reused
 
-{where}.title {title} reads as the title of {first}: give each node a title of its own, so the plan's card and the canvas tell them apart
+{where}.title {title} reads as the title of {first}: give each node a title of its own, so the plan's card and the canvas tell them apart; two nodes in different scenarios may share one
+
+## plan.title-taken
+
+{where}.title {title} reads as the title of the dataflow's node {node}: give this node a title of its own, or name that node in removeNodes when this one replaces it
 
 ## plan.node-content-not-string
 
@@ -1315,6 +1319,26 @@ the agent asked for datasets
 ## dataset.candidates-block-unparsed
 
 your previous reply's datasetCandidates block does not parse ({error}). Reply again with the whole block, as valid JSON with every object and list closed, and a one-line summary; nothing else
+
+## dataset.finder-could-not-read
+
+I offered no candidates{for_node}: Curio could not read a list of candidates in my reply.
+
+## dataset.finder-found-nothing
+
+I found no usable source{for_node}.
+
+## dataset.finder-none-offered
+
+I found {named} candidate{s}{for_node}, and none can be offered{why}.
+
+## dataset.finder-not-in-the-catalog
+
+{count} {verb} not in the Data Catalog
+
+## dataset.finder-under-the-fit
+
+{count} {verb} rated under a fit of {min_fit}
 
 ## dataset.candidates-none-usable-dropped
 

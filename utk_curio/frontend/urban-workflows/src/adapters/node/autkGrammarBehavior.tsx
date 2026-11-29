@@ -775,6 +775,10 @@ export const useAutkGrammarBehavior = (
                 runReachedRef.current = null;
             }
         }
+        // The node settled from outside: its run ended without the drawing it
+        // asked for, as when the widgets pass refused its document, so no
+        // later drawing is that run.
+        if (output?.code === 'success' || output?.code === 'error') runReachedRef.current = null;
         const code = isEmptySpecBuffer(nodeState.code) ? data.defaultCode : nodeState.code;
         const loadsData = classifyAutkSpecString(code) === 'data';
         const ran = output?.code === 'exec' || output?.code === 'success' || output?.code === 'error';

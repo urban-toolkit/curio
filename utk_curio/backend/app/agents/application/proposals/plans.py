@@ -369,6 +369,14 @@ def _mint_dataflow_plan(
     if revision_errors:
         return "refused", "\n- ".join([agent_text.message("plan.revision-targets-invalid")] + revision_errors), None
     remove_node_set = set(remove_nodes)
+    # A new node titled as a node the dataflow keeps reads alike on the card
+    # and the canvas; one the plan removes leaves its title to its successor.
+    taken = content.titles_taken(plan, {
+        node_id: node_names.saved_node_title(node) for node_id, node in existing_nodes.items()
+        if node_id not in remove_node_set
+    }, scenario_names(dataflow))
+    if taken:
+        return "refused", "\n".join(taken), None
     # #662: widgets and scenarios against the saved dataflow; each scenario
     # takes its color here, so the plan's card shows it.
     scenarios = plan_scenarios.existing_scenarios(spec)

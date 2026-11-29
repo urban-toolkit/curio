@@ -81,12 +81,10 @@ export function AgentCatalogBrowseCard({
         <p className={styles.cardDescription} {...(!agent.purpose ? { "aria-hidden": true } : {})}>
           {agent.purpose || " "}
         </p>
-        {/* See DataCatalogBrowseCard: aims the #333 baseline at the claim.
-            The tags are the agent's category and the kinds it attaches to,
-            as its manifest names them: code, as its id is. */}
+        {/* See DataCatalogBrowseCard: aims the #333 baseline at the claim. */}
         <div className={styles.tagRow} data-curio-tag-row="true">
           {tags.map((tag) => (
-            <span key={tag} className={`${styles.tag} ${styles.codeText}`} data-curio-tag-chip="true" data-curio-code="true">
+            <span key={tag} className={styles.tag} data-curio-tag-chip="true">
               {tag}
             </span>
           ))}
@@ -97,7 +95,16 @@ export function AgentCatalogBrowseCard({
         <span className={styles.metaLeft}>
           {agent.capabilities.length} capabilit{agent.capabilities.length === 1 ? "y" : "ies"}
         </span>
-        <span className={`${styles.metaRight} ${styles.codeText}`} data-curio-code="true">{agent.id}</span>
+        {/* The agent's id is code. It gives way before the card's edge, the
+            whole of it in the tooltip: in the code font, a shipped id runs
+            past a card at its narrowest. */}
+        <span
+          className={`${styles.metaRight} ${styles.metaClipped} ${styles.codeText}`}
+          data-curio-code="true"
+          data-tooltip={agent.id}
+        >
+          {agent.id}
+        </span>
       </div>
 
       <div className={styles.cardActions}>
