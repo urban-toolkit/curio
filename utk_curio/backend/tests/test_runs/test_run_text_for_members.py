@@ -162,6 +162,16 @@ def _stream(client, token, run_id) -> str:
     return resp.get_data(as_text=True)
 
 
+def _events(stream: str, kind: str) -> list[dict]:
+    """The payloads of the *kind* events of the run's *stream*."""
+    events = []
+    for block in stream.split("\n\n"):
+        lines = block.strip().splitlines()
+        if len(lines) >= 2 and lines[0] == f"event: {kind}" and lines[1].startswith("data: "):
+            events.append(json.loads(lines[1][len("data: "):]))
+    return events
+
+
 def _on_his_own_bus_stops(client, people) -> str:
     """bob's run of ``bus``, on his own bus stops, and ``bus-printed`` after it."""
     bobs = _import(client, people.tokens["bob"], "bus_stops.csv", BUS_STOPS)
@@ -181,6 +191,30 @@ def test_the_owner_reads_none_of_what_an_editors_run_on_his_own_dataset_printed(
     for node_id in ("bus", "bus-printed"):
         assert PRINTED[node_id] not in record, f"alice read what bob's {node_id} printed: {record}"
         assert PRINTED[node_id] not in stream, f"alice's stream of bob's run held what {node_id} printed: {stream}"
+
+
+def test_the_owner_reads_none_of_it_from_a_stream_rebuilt_from_the_runs_record(client, people, sandbox):
+    """Once this process no longer holds the run, after a restart or on
+    another of the backend's processes, its stream is rebuilt from its
+    record (``service.replay_from_steps``): alice's still holds none of what
+    bob's steps printed of his bus stops, and still says how each went,
+    while bob's holds all of it."""
+    from utk_curio.backend.app.runs import jobs
+
+    run_id = _on_his_own_bus_stops(client, people)
+    jobs.REGISTRY.reset()
+
+    stream = _stream(client, people.tokens["alice"], run_id)
+    finished = {event["nodeId"]: event for event in _events(stream, "step_finished")}
+    assert set(finished) == {"bus", "bus-printed"}, stream
+    for node_id, event in finished.items():
+        assert PRINTED[node_id] not in stream, (
+            f"alice's stream of bob's run, rebuilt from its record, held what {node_id} printed: {stream}"
+        )
+        assert event["status"] == "ok", event
+    stream = _stream(client, people.tokens["bob"], run_id)
+    for node_id in ("bus", "bus-printed"):
+        assert PRINTED[node_id] in stream, f"bob's rebuilt stream did not hold what his {node_id} printed"
 
 
 def test_the_owner_reads_how_each_step_of_an_editors_run_went(client, people, sandbox):

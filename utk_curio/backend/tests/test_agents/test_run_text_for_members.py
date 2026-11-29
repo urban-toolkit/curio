@@ -22,6 +22,13 @@ how long, and none of its text. The member who ran it sees all of it, and
 every member sees the text of a run on a dataset the dataflow lists or one
 Curio ships.
 
+A run handed a saved Node code key of its runner's read what only they may,
+whatever datasets it read. A read that names no one, on a job's thread that
+holds no request, reads as no one, so it hands no run's text: whoever the job
+is for is not known to have run it or to read what it read. A build is told when a
+run's text was withheld from it (``textWithheld``), and a failure withheld
+from a Solve does not take the place of the error its own last attempt left.
+
 The sandbox is a fake behind ``node_exec.sandbox_request`` (Play) and the
 runner's ``exec_fn`` (validation), answering each node by the line its code
 starts with. Names main lacks are imported inside the tests, so the module
@@ -61,7 +68,17 @@ PRINTED = {
     "bus": "BUS-ROWS Clark,22",
     "coll": "COLLECTION-ROWS rec-1.wav",
     "group": "GROUP-ROWS Clark,22",
+    "keyed": "KEYED-ROWS tract,people",
 }
+
+#: The saved Node code key alice's ``keyed`` node reads its rows with; a
+#: made-up value no service takes.
+KEY_VALUE = "made-up-value-for-run-text"
+KEYED = {"id": "keyed", "type": CODE, "goal": "show the census rows", "content": (
+    "# node keyed\nimport requests\n"
+    'rows = requests.get("https://api.census.gov/data", params={"key": curio_secret("census")}).text\n'
+    "print(rows)\nreturn rows"
+)}
 
 
 def _node_of(code: str) -> str:
@@ -189,9 +206,10 @@ def _play(client, flow, who: str, node_id: str, input_ref: dict | None = None) -
     return resp.get_json()
 
 
-def _validate(flow, who: str, node_id: str) -> dict:
+def _validate(flow, who: str, node_id: str, secrets: dict | None = None) -> dict:
     """A validation of *node_id* by *who*, as a Solve's round runs one: the
-    datasets resolved as that account, the run journaled in the dataflow."""
+    datasets resolved as that account, the run journaled in the dataflow,
+    handed *secrets*, the saved keys its code names, as a round hands them."""
     from utk_curio.backend.app.agents.domain import validation
     from utk_curio.backend.app.execution import node_exec
     from utk_curio.backend.app.projects import storage as projects_storage
@@ -203,7 +221,7 @@ def _validate(flow, who: str, node_id: str) -> dict:
         flow.key, flow.pid, spec, node_id, content,
         exec_fn=_exec, exec_user_key=flow.key, acting_user=user,
         dataset_paths=node_exec.resolve_dataset_paths(content, flow.pid, user) or None,
-        collections={}, media_dir=None,
+        collections={}, media_dir=None, **({"secrets": secrets} if secrets else {}),
     )
     assert result["verdict"] == "pass", result
     return result
@@ -387,6 +405,120 @@ def test_a_node_that_printed_her_unlisted_dataset_from_its_input_prints_nothing_
     )
 
 
+def test_an_editor_reads_none_of_what_the_owners_run_with_her_saved_key_printed(app, client, flow):
+    """``keyed`` loads no dataset: it reads census rows with a Node code key
+    alice saved, which only her runs are handed. What it printed of them is
+    hers alone, from her Play and from a validation of her build."""
+    resp = client.put("/api/users/me/connection-keys/census",
+                      json={"host": "api.census.gov", "value": KEY_VALUE},
+                      headers=auth_headers(flow.tokens["alice"]))
+    assert resp.status_code == 201, resp.get_data(as_text=True)
+    other = _another_dataflow(client, flow, [KEYED])
+
+    _play(client, other, "alice", "keyed")
+    read = _agent_reads(app, other, "bob", "keyed")
+    assert PRINTED["keyed"] not in read, f"bob's agent read what alice's Play with her key printed: {read}"
+
+    _validate(other, "alice", "keyed", secrets={"census": KEY_VALUE})
+    read = _agent_reads(app, other, "bob", "keyed")
+    assert PRINTED["keyed"] not in read, f"bob's agent read what alice's validation with her key printed: {read}"
+
+
+def test_an_editors_build_is_told_that_a_runs_text_was_withheld_from_it(client, flow):
+    """The node context bob's build is handed says when a run's text was
+    withheld from him (``textWithheld``), so the build knows the run printed
+    what it may not read, and does not guess at it; a run whose text he
+    reads says nothing of the kind."""
+    _play(client, flow, "alice", "failed")
+    _play(client, flow, "alice", "trees")
+
+    withheld = _build_context(flow, "bob", "failed")["runtime"]
+    assert withheld.get("textWithheld") is True, (
+        f"bob's build was not told the text of alice's failed run was withheld: {withheld}"
+    )
+    assert withheld["status"] == "error" and "message" not in withheld, withheld
+    shown = _build_context(flow, "bob", "trees")["runtime"]
+    assert "textWithheld" not in shown and PRINTED["trees"] in shown["message"], shown
+
+
+def test_a_failure_withheld_from_an_editor_leaves_his_solve_its_own_last_error(client, flow, monkeypatch):
+    """bob's Solve tried ``failed`` and failed on an error of its own; then
+    alice played it, and it failed on her salaries. On his Solve's next pass
+    her failure, whose text he may not read, says that the node's code
+    failed and not why: it does not take the place of the error his own
+    last attempt left, which the pass still carries, and the pass still
+    starts from the node's code."""
+    from utk_curio.backend.app.agents.application.solve import rounds
+
+    _play(client, flow, "alice", "failed")
+    batch, spec, nodes = _batch(flow, "bob")
+    own = "NameError: name 'stops' is not defined"
+    batch.results["failed"] = {"status": "failed", "attempts": [
+        {"verdict": "fail", "kind": "execution-error", "stderrTail": own, "code": "# node failed\nreturn stops"},
+    ]}
+    handed: dict = {}
+
+    def _rounds(*_args, **kwargs):
+        handed.update(kwargs)
+        return iter(())
+
+    monkeypatch.setattr(rounds, "_verified_content_rounds", _rounds)
+    batch._run_verified_worker("failed", nodes["failed"], spec, None)
+
+    carried = handed.get("carry_forward") or {}
+    assert carried.get("error") == own, (
+        f"alice's withheld failure took the place of the error bob's own last attempt left: {handed}"
+    )
+    assert handed["start_from_current"] is True, handed
+    assert PRINTED["failed"] not in json.dumps(handed.get("recorded_failure")), handed
+
+
+# ---------------------------------------------------------------------------
+# A read that names no one
+# ---------------------------------------------------------------------------
+
+def test_a_read_on_a_jobs_thread_that_names_no_one_reads_no_ones_text(app, client, flow):
+    """A job's thread holds no request. A read of a run's text there that
+    names no one is for whoever the job is for, who may be any member: it
+    reads as no one, and hands neither alice's text nor bob's, though it
+    still says how each run went."""
+    from utk_curio.backend.app.agents.application import tools
+    from utk_curio.backend.app.agents.domain import node_context
+    from utk_curio.backend.app.projects import storage as projects_storage
+
+    _salaries_and_what_printed_them(client, flow)
+    _validate(flow, "bob", "bus")
+    spec = projects_storage.read_spec(flow.key, flow.pid)
+    seen: dict = {}
+
+    def job():
+        try:
+            with app.app_context():
+                seen["reads"] = {node_id: tools.execute_read_tool(
+                    "node.runtime.read", user_key=flow.key, project_id=flow.pid,
+                    target={"kind": "node", "targetId": node_id}, params={},
+                ) for node_id in ("salaries", "bus")}
+                seen["context"] = node_context.compose_node_context(flow.key, flow.pid, spec, "printed")
+        except Exception as error:  # noqa: BLE001 - the test reports it
+            seen["error"] = repr(error)
+
+    thread = threading.Thread(target=job)
+    thread.start()
+    thread.join(timeout=60)
+    assert not thread.is_alive() and "error" not in seen, seen
+
+    for node_id, (status, text) in seen["reads"].items():
+        assert status == "ok", text
+        assert PRINTED[node_id] not in text, f"a read that names no one handed what {node_id} printed: {text}"
+        assert json.loads(text)["status"] == "ok", text
+    context = json.dumps(seen["context"])
+    for node_id in ("salaries", "printed"):
+        assert PRINTED[node_id] not in context, (
+            f"a node context composed for no one holds what alice's {node_id} printed: {context}"
+        )
+    assert seen["context"]["runtime"]["status"] == "ok", seen["context"]["runtime"]
+
+
 # ---------------------------------------------------------------------------
 # What an editor printed from a dataset only he can read
 # ---------------------------------------------------------------------------
@@ -500,14 +632,24 @@ def test_an_editor_reads_what_his_own_validation_printed(app, client, flow):
     assert PRINTED["bus"] in str(_build_context(flow, "bob", "bus")["runtime"].get("message") or "")
 
 
+def test_the_owner_reads_what_an_editors_validation_on_her_listed_dataset_printed(app, client, flow):
+    """bob's build validates ``trees``, on the street trees alice's dataflow
+    lists, and the run is journaled in her dataflow: her agent and her node
+    read what it printed, since the trees resolve for her own runs too."""
+    _validate(flow, "bob", "trees")
+
+    assert PRINTED["trees"] in _agent_reads(app, flow, "alice", "trees")
+    assert PRINTED["trees"] in json.dumps(_node_runtime(client, flow, "alice", "trees"))
+
+
 # ---------------------------------------------------------------------------
 # Every reader names who reads
 # ---------------------------------------------------------------------------
 
 #: The app's readers of a run's text, and the keyword each call names its
 #: reader with. A call that names no one reads as the request's account, else
-#: the dataflow's owner: on a job's thread, which holds no request, that is
-#: not who asked.
+#: as no one, who reads no run's text: on a job's thread, which holds no
+#: request, the person the job is for reads only what a call names them for.
 READERS = {"compose_node_context": "reader", "execute_read_tool": "reader", "last_failure": "seen"}
 
 
