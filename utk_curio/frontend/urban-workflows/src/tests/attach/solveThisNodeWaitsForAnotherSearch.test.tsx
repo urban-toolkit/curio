@@ -42,6 +42,26 @@ it("a Solve that ended waiting for another search says the Finder found no usabl
   expect(onOpenChat).toHaveBeenCalledWith("finder-1");
 });
 
+it("with no name for the Finder, the button that asks for another search opens the Dataset Finder, not candidates", async () => {
+  // Review of #1660: a nameless Finder read "Open the candidates", which the
+  // search has none of yet.
+  render(
+    <NodeSolveRow
+      onSolveNode={jest.fn().mockResolvedValue({
+        verdict: "awaiting-source", rounds: 0, sourceWait: "search", remedy: REMEDY,
+      })}
+      onOpenChat={jest.fn()}
+      agentNameOf={() => null}
+    />,
+  );
+  const row = screen.getByRole("group", { name: "Solve this node" });
+  fireEvent.click(within(row).getByRole("button", { name: "Solve this node" }));
+  await within(row).findByRole("status");
+  const open = within(row).getByRole("button", { name: /^Open the Dataset Finder/ });
+  expect(open).toHaveTextContent(/^Open the Dataset Finder$/);
+  expect(within(row).queryByText(/the candidates/)).toBeNull();
+});
+
 it("a Solve that ended waiting for a pick still points at the candidates to pick", async () => {
   render(
     <NodeSolveRow

@@ -19,6 +19,20 @@ and nothing was written", and the other loaders were never reached.
   this node and a Solve.
 - No other loader is held back by it.
 
+The review of #1660 (11-28):
+
+- The hold sees every source the round's check accepts beside a dataset
+  tied to the loader: synthetic data the user asked for in the chat that
+  asked, a path the user typed, a URL a card there verified, values the user
+  typed there, a saved connection key's host. With any of them the rounds
+  run, as on main. A goal that names a dataset no listing holds names none.
+- The plan's ledger keeps such a loader ``awaiting-search``, and its pause
+  follows the wait: a card its Finder's chat offers turns it into a wait for
+  the pick, a dataset added to the dataflow ends it, and the user's own code
+  on the loader ends it when that code is built.
+- A reply in the Finder's own chat whose block does not parse is asked once
+  more too, and every chat that reaches the loader gets the next card.
+
 Names main lacks are read inside each test, so the module imports on main and
 each test fails at its own check.
 """
@@ -29,7 +43,10 @@ import json
 
 import pytest
 
+from utk_curio.backend.app.agents.application import attachments
 from utk_curio.backend.app.agents.application import dataset_resolution as dr
+from utk_curio.backend.app.agents.infrastructure import providers
+from utk_curio.backend.app.agents.repositories import sessions
 from utk_curio.backend.tests._support.agent_routes import _auth
 from utk_curio.backend.tests.test_agents.test_dataset_discovery_routes import (
     _a_dataset,
@@ -55,9 +72,11 @@ EMPTY = json.dumps({"datasetCandidates": {"lanes": {"external": [], "catalog": [
 #: a new table each round, which no source gives.
 INVENTED = [
     "import pandas as pd\n"
-    f"return pd.DataFrame({{'gauge': ['river'], 'peak_depth_m': [{1 + round / 10:.1f}]}})"
-    for round in range(40)
+    f"return pd.DataFrame({{'gauge': ['river'], 'peak_depth_m': [{1 + attempt / 10:.1f}]}})"
+    for attempt in range(40)
 ]
+#: The plan's ledger state of a loader that waits for another search.
+SEARCH = "awaiting-search"
 
 
 def _a_block_that_does_not_parse(dataset_id: str, name: str) -> str:
@@ -119,7 +138,7 @@ class TestABlockThatDoesNotParseIsAskedForOnceMore:
         assert (done.get("status"), reason.get("kind")) == ("paused", "awaiting-source"), done
         assert [entry.get("ref") for entry in reason.get("nodes") or []] == ["load"], reason
         assert reason.get("message") == f"Load boundaries needs a source: {FOUND_NOTHING}", reason
-        assert _plan_session(h)["nodeStates"]["load"] == "awaiting-source"
+        assert _plan_session(h)["nodeStates"]["load"] == SEARCH
         assert h.node_content(h.load) == ""
         # The chat that asked says it once, in the same words.
         assert _said_in(h, h.att, "found no usable source") == [f"**Load boundaries** needs a source: {FOUND_NOTHING}."]
@@ -174,6 +193,19 @@ class TestWhatTheSecondAskNames:
         why = delegates._candidates_block_error("Found one.\n```curio.v1\n" + EMPTY[:30])
         assert why, why
 
+    def test_the_error_named_is_the_answers_not_an_example_block_before_it(self):
+        """The reply shows a broken example of the block, then its own
+        answer, which does not parse either: the second ask names the
+        answer's error, that of the reply's last block that names
+        ``datasetCandidates``. Review of #1660."""
+        from utk_curio.backend.app.agents.application.turns import delegates
+
+        example = '```json\n{datasetCandidates: {"lanes": {}}}\n```'
+        reply = f"A block reads like this:\n{example}\n\n" + _a_block_that_does_not_parse("data.peaks", "Peak depths")
+        why = delegates._candidates_block_error(reply)
+        assert why and "Expecting ',' delimiter" in why, why
+        assert "property name" not in why, why
+
     @pytest.mark.parametrize("reply", [
         "No source covers that.",
         EMPTY,
@@ -227,7 +259,7 @@ class TestNothingUsableAndNothingTiedSpendsNoRound:
         reason = done.get("reason") or {}
         assert (done.get("status"), reason.get("kind")) == ("paused", "awaiting-source"), done
         assert reason.get("message") == f"Load boundaries needs a source: {FOUND_NOTHING}", reason
-        assert _plan_session(h)["nodeStates"] == {"load": "awaiting-source", "stats": "created"}
+        assert _plan_session(h)["nodeStates"] == {"load": SEARCH, "stats": "created"}
         assert _said_in(h, h.att, "found no usable source") == [f"**Load boundaries** needs a source: {FOUND_NOTHING}."]
 
     @pytest.mark.parametrize("said", list(NOTHING_USABLE))
@@ -242,7 +274,7 @@ class TestNothingUsableAndNothingTiedSpendsNoRound:
         assert (done.get("verdict"), done.get("rounds"), done.get("attempts")) == ("awaiting-source", 0, []), done
         assert (evidence.get("sourceWait"), evidence.get("detail")) == ("search", FOUND_NOTHING), evidence
         assert (evidence.get("remedy") or {}).get("attachmentId") == h.finder_attachment_id(), evidence
-        assert _plan_session(h)["nodeStates"]["load"] == "awaiting-source"
+        assert _plan_session(h)["nodeStates"]["load"] == SEARCH
         assert _said_in(h, h.att, "found no usable source") == [f"**Load boundaries** needs a source: {FOUND_NOTHING}."]
 
     @pytest.mark.parametrize("said", list(NOTHING_USABLE))
@@ -322,7 +354,7 @@ class TestNoOtherLoaderIsHeldBack:
             f"10-year storm needs a source: {FOUND_NOTHING}"
         ), reason
         assert _plan_session(h)["nodeStates"] == {
-            "load_10": "awaiting-source", "load_50": "awaiting-source", "both": "created",
+            "load_10": SEARCH, "load_50": "awaiting-source", "both": "created",
         }
 
     def test_the_other_loaders_pick_builds_it_while_the_first_still_waits(
@@ -352,7 +384,7 @@ class TestNoOtherLoaderIsHeldBack:
         assert [entry.get("ref") for entry in reason.get("nodes") or []] == ["load_10"], reason
         assert reason.get("message") == f"10-year storm needs a source: {FOUND_NOTHING}", reason
         states = _plan_session(h)["nodeStates"]
-        assert (states["load_10"], states["load_50"]) == ("awaiting-source", "approved"), states
+        assert (states["load_10"], states["load_50"]) == (SEARCH, "approved"), states
 
     def test_a_dataset_the_other_loaders_pick_adds_to_the_dataflow_ends_the_first_ones_wait(
         self, client, user_and_token, tmp_curio, monkeypatch
@@ -382,6 +414,26 @@ class TestNoOtherLoaderIsHeldBack:
         assert _asked(h, before) == (3, 2, 2 + len(dependents)) and len(dependents) == 1, (_asked(h, before), done)
         assert done.get("status") == "completed", done
         assert h.node_content(load_10) == h.node_content(load_50) == _reads(dataset_id)
+
+    def test_two_loaders_whose_finders_found_nothing_are_each_named_with_their_own_finder(
+        self, client, user_and_token, tmp_curio, monkeypatch
+    ):
+        """Both storms' Finders find nothing usable: the build pauses once,
+        naming both, and says to ask each loader's own Finder in its chat,
+        never "ask it" of two. Review of #1660, a nit of
+        ``simulation._waits_said``."""
+        user, token = user_and_token
+        h = _Harness(client, user, token, monkeypatch, plan=TWO_STORMS, discover_replies=[EMPTY], dl_replies=INVENTED)
+        before = len(h.model_calls)
+        done = h.simulate("auto")[-1][1]
+        assert _asked(h, before) == (2, 0, 2), (_asked(h, before), done.get("reason"))
+        reason = done.get("reason") or {}
+        assert [entry.get("ref") for entry in reason.get("nodes") or []] == ["load_10", "load_50"], reason
+        assert reason.get("message") == (
+            "10-year storm and 50-year storm need a source: the Dataset Finder of each found no usable "
+            "source, so ask each one in its chat for another search, then pick a source on its card"
+        ), reason
+        assert _plan_session(h)["nodeStates"] == {"load_10": SEARCH, "load_50": SEARCH, "both": "created"}
 
 
 # ── 4. The way on the reason names ───────────────────────────────────────────
@@ -477,6 +529,119 @@ class TestTheWayOnTheReasonNames:
         assert (done.get("reason") or {}).get("message") == f"Load boundaries needs a source: {FOUND_NOTHING}", done
 
 
+class TestThePauseFollowsTheWait:
+    """The plan's ledger keeps a loader that waits for another search in a
+    state of its own, ``awaiting-search``, which its line and its row say,
+    and its pause follows that wait as it does a pick's: a card the Finder's
+    chat offers turns it into a wait for the card's pick, a dataset added to
+    the dataflow ends it, and so does the user's own code on the loader,
+    once that code is built. Review of #1660."""
+
+    def test_a_card_another_search_offers_turns_the_pause_into_a_wait_for_its_pick(
+        self, client, user_and_token, tmp_curio, monkeypatch
+    ):
+        """The card comes from the Finder's chat, where no run of the plan
+        goes on: the loader's row waits for its pick now, and the pause says
+        so, with no Resume asked for."""
+        user, token = user_and_token
+        dataset_id = _a_dataset(user, "Peak depths")
+        h = _Harness(client, user, token, monkeypatch, discover_replies=[EMPTY], dl_replies=[_reads(dataset_id)])
+        h.simulate("auto")
+        assert _plan_session(h)["nodeStates"]["load"] == SEARCH
+        _another_search_offers(h, "another-search", dataset_id)
+        session = _plan_session(h)
+        assert session["nodeStates"]["load"] == "awaiting-source", session
+        reason = session.get("pauseReason") or {}
+        assert reason.get("message") == "Load boundaries needs a source: pick one on its card in this chat", reason
+        assert [entry.get("ref") for entry in reason.get("nodes") or []] == ["load"], reason
+
+    def test_a_dataset_added_to_the_dataflow_ends_the_wait_and_its_resume_builds_the_loader(
+        self, client, user_and_token, tmp_curio, monkeypatch
+    ):
+        """Add to project puts a dataset in the dataflow, which is tied to
+        every loader of it: the loader waits for nothing, and the pause stands
+        for it, saying its source was added, as an applied install's does.
+        Its Resume builds it from that dataset in one round, and asks its
+        Finder nothing."""
+        from utk_curio.backend.tests.test_agents.test_dataset_discovery_routes import _in_the_dataflow
+
+        user, token = user_and_token
+        dataset_id = _a_dataset(user, "Peak depths")
+        h = _Harness(client, user, token, monkeypatch, discover_replies=[EMPTY], dl_replies=[_reads(dataset_id)])
+        h.simulate("auto")
+        _in_the_dataflow(h, dataset_id)
+        session = _plan_session(h)
+        assert session["nodeStates"]["load"] == "created", session
+        reason = session.get("pauseReason") or {}
+        assert reason.get("message") == "the source of Load boundaries was added: press Resume to build it", reason
+        assert [(entry.get("ref"), entry.get("added")) for entry in reason.get("nodes") or []] == [("load", True)]
+        done = h.simulate("auto")[-1][1]
+        assert (len(h.discover_calls), len(h.dl_calls)) == (1, 1)
+        assert done.get("status") == "completed", done
+        assert h.node_content(h.load) == _reads(dataset_id)
+
+    def test_the_users_own_code_on_the_loader_ends_the_wait_once_solve_this_node_builds_it(
+        self, client, user_and_token, tmp_curio, monkeypatch
+    ):
+        """The user writes the loader's code, which reads a dataset of the
+        Data Catalog, and Solve this node runs it as it is: the plan counts
+        the loader built, and its pause, which named it alone, ends. No model
+        is asked."""
+        from utk_curio.backend.tests.test_agents.test_dataset_discovery_routes import _the_loader_holds
+
+        user, token = user_and_token
+        dataset_id = _a_dataset(user, "Peak depths")
+        h = _Harness(client, user, token, monkeypatch, discover_replies=[EMPTY], dl_replies=INVENTED)
+        h.simulate("auto")
+        _the_loader_holds(h, content=_reads(dataset_id))
+        before = len(h.model_calls)
+        done = _solve_this_node(h, h.node_builder_attachment_id())
+        assert done.get("verdict") == "pass", done
+        assert len(h.model_calls) == before, h.model_calls[before:]
+        session = _plan_session(h)
+        assert session["nodeStates"]["load"] == "validated", session
+        assert session.get("pauseReason") is None, session
+        assert h.node_content(h.load) == _reads(dataset_id)
+
+    def test_the_users_own_code_on_the_loader_ends_the_wait_once_a_resume_builds_it(
+        self, client, user_and_token, tmp_curio, monkeypatch
+    ):
+        """The same code, then Build & validate again: the loader's source is
+        its own code's, so its rounds run, with no new ask of its Finder, and
+        the plan completes."""
+        from utk_curio.backend.tests.test_agents.test_dataset_discovery_routes import _the_loader_holds
+
+        user, token = user_and_token
+        dataset_id = _a_dataset(user, "Peak depths")
+        h = _Harness(client, user, token, monkeypatch, discover_replies=[EMPTY], dl_replies=[_reads(dataset_id)])
+        h.simulate("auto")
+        _the_loader_holds(h, content=_reads(dataset_id))
+        done = h.simulate("auto")[-1][1]
+        assert (len(h.discover_calls), len(h.dl_calls)) == (1, 1)
+        assert done.get("status") == "completed", done
+        assert _plan_session(h)["nodeStates"]["load"] == "approved"
+
+    def test_every_chat_that_reaches_the_waiting_loader_gets_the_next_card(
+        self, client, user_and_token, tmp_curio, monkeypatch
+    ):
+        """Build & validate left the loader waiting for another search, and
+        Solve this node, from the loader's Node Builder chat, reached it
+        since: that chat joins the chats that asked, so the card the next
+        search offers reaches both, and its pick builds the loader."""
+        user, token = user_and_token
+        dataset_id = _a_dataset(user, "Peak depths")
+        h = _Harness(client, user, token, monkeypatch, discover_replies=[EMPTY], dl_replies=[_reads(dataset_id)])
+        h.simulate("auto")
+        builder = h.node_builder_attachment_id()
+        done = _solve_this_node(h, builder)
+        assert (done.get("verdict"), done.get("sourceWait")) == ("awaiting-source", "search"), done
+        assert len(h.discover_calls) == 1
+        assert dr.askers_of(dr.source_record(h.spec(), h.load)) == [h.att, builder]
+        _another_search_offers(h, "another-search", dataset_id)
+        for chat in (h.att, builder):
+            assert [part.get("discoveryId") for part in _source_picks(h, chat)] == ["another-search"], chat
+
+
 # ── 5. A chat's own delegation asks once more too ────────────────────────────
 
 
@@ -533,3 +698,218 @@ class TestAChatsDelegationAsksOnceMoreToo:
         assert "discoveryReplyContract" in again and "Expecting ',' delimiter" in again, again[-1500:]
         part = next(p for p in body["content"] if p["type"] == "datasetCandidates")
         assert [row["datasetId"] for row in part["lanes"]["catalog"]] == [dataset_id]
+
+
+# ── 6. A reply in the Finder's own chat is asked once more too ──────────────
+
+
+#: What the user asks the loader's Dataset Finder in its own chat.
+ANOTHER_SEARCH = "please search again for the peak depths of the storms"
+
+
+def _the_finders_chat_answers(h, monkeypatch, replies: list) -> list:
+    """The model answers each call of a turn that holds the user's ask in the
+    loader's Dataset Finder's chat (:data:`ANOTHER_SEARCH`) with *replies*,
+    in turn; any other call is the harness's. Returns the last message of
+    each of those calls, as it was sent."""
+    from utk_curio.backend.app.agents.application.turns import titles
+
+    ask = providers.run_chat_turn
+    asked: list = []
+
+    def _answer(config, messages, **kwargs):
+        title = bool(messages) and messages[0].get("content") == titles.title_prompt()
+        if title or not any(ANOTHER_SEARCH in str(m.get("content") or "") for m in messages or []):
+            return ask(config, messages, **kwargs)
+        asked.append(str(messages[-1].get("content") or ""))
+        h.model_calls.append(asked[-1])
+        return replies[min(len(asked) - 1, len(replies) - 1)]
+
+    monkeypatch.setattr(providers, "run_chat_turn", _answer)
+    return asked
+
+
+class TestTheFindersOwnChatAsksOnceMoreToo:
+    def test_a_reply_whose_block_does_not_parse_is_asked_again_and_its_card_offered(
+        self, client, user_and_token, tmp_curio, monkeypatch
+    ):
+        """A build left the loader waiting for another search, and the user
+        asks its Dataset Finder for one in its chat. The reply names the
+        dataset, but its candidates block does not parse: the same turn asks
+        once more, naming the parse error, and the reply that parses is the
+        turn's card, which the loader waits on now. On the head this review
+        read, the turn ended on the broken block, with no card. Review of
+        #1660."""
+        user, token = user_and_token
+        dataset_id = _a_dataset(user, "Peak depths")
+        h = _Harness(client, user, token, monkeypatch, discover_replies=[EMPTY], dl_replies=[_reads(dataset_id)])
+        h.simulate("auto")
+        finder = h.finder_attachment_id()
+        asked = _the_finders_chat_answers(h, monkeypatch, [
+            _a_block_that_does_not_parse(dataset_id, "Peak depths"),
+            "Found it.\n\n```curio.v1\n"
+            + _catalog_reply((dataset_id, "Peak depths", 95, "the storms' peak depths")) + "\n```",
+        ])
+        r = client.post(f"/api/agents/projects/{h.pid}/attachments/{finder}/run",
+                        json={"message": ANOTHER_SEARCH}, headers=_auth(token))
+        assert r.status_code == 200, r.get_data(as_text=True)
+        assert len(asked) == 2, asked
+        assert "Expecting ',' delimiter" in asked[1] and "does not parse" in asked[1], asked[1][-1500:]
+        cards = [part for part in r.get_json().get("content") or [] if part.get("type") == "datasetCandidates"]
+        assert [[row["datasetId"] for row in card["lanes"]["catalog"]] for card in cards] == [[dataset_id]], cards
+        record = dr.source_record(h.spec(), h.load) or {}
+        assert (record.get("status"), record.get("discoveryId")) == (
+            dr.STATE_CANDIDATES_PENDING, cards[0].get("discoveryId"),
+        ), record
+
+
+# ── 7. Every source the round's check accepts gives the loader its rounds ───
+
+
+#: What the user says in the Dataflow Builder's chat to have made-up data.
+SYNTHETIC = "use synthetic data if none exists"
+#: A dataset id in the form the Data Catalog gives an import, which no
+#: listing holds: an editor's goal naming the owner's dataset she never
+#: listed reads it so once 5.7 lands (the review of #1659).
+NOWHERE = "imported.x0a1b2c3d4e5f"
+
+#: Each source a round's grounding context may hold beside a dataset tied to
+#: the loader, by the fields that hold it, and whether the hold stands with it.
+SOURCES = {
+    "nothing": ({}, True),
+    "a-chat-asking-for-no-data": ({"user_messages": ("plan it",)}, True),
+    "a-year-and-a-count-in-the-chat": ({"user_messages": ("Compare the 2023 crimes with the top 10 parks",)}, True),
+    "synthetic-data-asked-for": ({"synthetic_requested": True}, False),
+    "a-path-the-user-typed": ({"user_paths": {"/data/street_poles.csv"}}, False),
+    "a-url-a-card-verified": ({"verified_urls": {"https://data.example.org/poles.csv": {"status": "verified"}}}, False),
+    "values-the-user-typed": ({"user_messages": ("Use these: Loop 2450, Pilsen 1500, Hyde Park 1700",)}, False),
+    "a-saved-keys-host": ({"secrets": "city"}, False),
+}
+
+
+def _the_user_says(h, words: str) -> None:
+    """The user says *words* in the Dataflow Builder's chat, which answers,
+    as a chat turn keeps them: the plan's chat, whose messages a build's
+    rounds read. That turn's own model call is not this test's."""
+    session_id = (attachments.get_attachment(h.spec(), h.att) or {}).get("sessionId")
+    sessions.append_turns(h.ukey, h.pid, session_id, h.att, [
+        sessions.make_turn("user", words), sessions.make_turn("agent", "I will use made-up data where none exists."),
+    ])
+
+
+class TestEverySourceTheCheckAcceptsGivesTheRounds:
+    """The hold sees every source the round's check accepts beside a dataset
+    tied to the loader: made-up data the user asked for in the chat that
+    asked, a path the user typed, a URL a card there verified, values the
+    user typed there, a saved connection key's host. With any of them the
+    rounds may pass, so they run, as on main; with none they could not, so
+    none runs. A goal naming a dataset no listing holds is none of them.
+    Review of #1660, and of #1659 for the last."""
+
+    @pytest.mark.parametrize("source", list(SOURCES))
+    def test_the_hold_stands_only_when_the_context_holds_no_source_the_check_accepts(self, source):
+        from utk_curio.backend.app.agents.application import source_grounding
+        from utk_curio.backend.app.agents.application.turns import grounding
+
+        fields, holds = SOURCES[source]
+        if "secrets" in fields:
+            fields = {"secrets": {"city": source_grounding.SecretRef("city", "data.cityofchicago.org")}}
+        ctx = source_grounding.GroundingContext(**fields)
+        node = {"id": "n1", "goal": "load the street poles"}
+        assert grounding._nothing_tied_to(node, ctx, texts=("map the street poles",)) is holds
+
+    def test_a_goal_naming_a_dataset_that_exists_nowhere_runs_no_round_and_pauses(
+        self, client, user_and_token, tmp_curio, monkeypatch
+    ):
+        """The loader's goal names a dataset id no Data Catalog listing
+        holds: it grounds nothing, and the round's check refuses a read of
+        it, so once the Finder finds nothing no round could pass. None runs,
+        and the build pauses on the loader."""
+        user, token = user_and_token
+        h = _Harness(client, user, token, monkeypatch, goal=f"load the community area boundaries, dataset {NOWHERE}",
+                     discover_replies=[EMPTY], dl_replies=INVENTED)
+        before = len(h.model_calls)
+        done = h.simulate("auto")[-1][1]
+        assert _asked(h, before) == (1, 0, 1), (_asked(h, before), done.get("reason"))
+        assert h.exec_payloads == []
+        reason = done.get("reason") or {}
+        assert (done.get("status"), reason.get("kind")) == ("paused", "awaiting-source"), done
+        assert reason.get("message") == f"Load boundaries needs a source: {FOUND_NOTHING}", reason
+
+    def test_synthetic_data_asked_for_in_the_builders_chat_gives_the_loader_its_rounds(
+        self, client, user_and_token, tmp_curio, monkeypatch
+    ):
+        """The user asked the Dataflow Builder for the plan and for made-up
+        data where none exists. The loader's Finder finds nothing usable, and
+        its rounds build it inline, as on main: the check accepts made-up
+        data the user asked for. On the head this review read, no round ran,
+        and the build paused."""
+        user, token = user_and_token
+        h = _Harness(client, user, token, monkeypatch, message=f"plan it, and {SYNTHETIC}",
+                     discover_replies=[EMPTY], dl_replies=INVENTED)
+        before = len(h.model_calls)
+        done = h.simulate("auto")[-1][1]
+        assert _asked(h, before) == (1, 1, 3), (_asked(h, before), done.get("reason"))
+        assert done.get("status") == "completed", done
+        assert h.node_content(h.load) == INVENTED[0]
+
+    def test_synthetic_data_asked_for_after_the_pause_gives_the_next_build_its_rounds(
+        self, client, user_and_token, tmp_curio, monkeypatch
+    ):
+        """The build paused on the loader, whose Finder found nothing usable,
+        and the user then asks for made-up data in the Dataflow Builder's
+        chat. The next build gives the loader its rounds, which build it
+        inline, with no new ask of its Finder and no pause: the wait is no
+        dead end that asks no model."""
+        user, token = user_and_token
+        h = _Harness(client, user, token, monkeypatch, discover_replies=[EMPTY], dl_replies=INVENTED)
+        first = h.simulate("auto")[-1][1]
+        assert (first.get("reason") or {}).get("message") == f"Load boundaries needs a source: {FOUND_NOTHING}", first
+        _the_user_says(h, SYNTHETIC)
+        before = len(h.model_calls)
+        done = h.simulate("auto")[-1][1]
+        assert _asked(h, before) == (1, 1, 2), (_asked(h, before), done.get("reason"))
+        assert done.get("status") == "completed", done
+        assert h.node_content(h.load) == INVENTED[0]
+        assert _plan_session(h).get("pauseReason") is None
+
+
+# ── 8. The record a Finder that found nothing leaves ─────────────────────────
+
+
+def _a_finder_holding(record: dict | None) -> dict:
+    """A dataflow of one loader, ``n1``, and its Dataset Finder, ``finder``,
+    whose record is *record*."""
+    finder = {"attachmentId": "finder", "coord": DF, "target": {"kind": "node", "targetId": "n1"}, "revision": 1}
+    if record is not None:
+        finder[dr.RECORD_KEY] = record
+    return {"dataflow": {"nodes": [{"id": "n1", "type": "curio.builtin/data-loading", "content": ""}],
+                         "edges": [], "agentAttachments": [finder]}}
+
+
+class TestTheRecordOfAFinderThatFoundNothing:
+    """``dataset_resolution.mark_found_nothing``, as a Solve's write runs it
+    on the dataflow as it is now, after the Finder's run: what came while the
+    Finder ran stands, and every chat that asked stays an asker."""
+
+    @pytest.mark.parametrize("status", [dr.STATE_RESOLVED, dr.STATE_CANDIDATES_PENDING, dr.STATE_AWAITING_INSTALL])
+    def test_a_pick_or_candidates_that_came_while_the_finder_ran_are_never_written_over(self, status):
+        record = {"status": status, "discoveryId": "card-1", "askers": ["chat-a"], "askedBy": "chat-a"}
+        spec = _a_finder_holding(json.loads(json.dumps(record)))
+        assert dr.mark_found_nothing(spec, "finder", detail="nothing usable", asked_by="chat-b") is None
+        finder = attachments.get_attachment(spec, "finder")
+        assert (finder[dr.RECORD_KEY], finder["revision"]) == (record, 1)
+
+    def test_a_card_the_record_named_before_the_ask_stays_named(self):
+        spec = _a_finder_holding({"status": dr.STATE_NOT_NEEDED, "skippedBecause": "a path", "discoveryId": "older-card"})
+        state = dr.mark_found_nothing(spec, "finder", detail="nothing usable", asked_by="chat-b")
+        assert (state["status"], state["discoveryId"]) == (dr.STATE_FOUND_NOTHING, "older-card"), state
+
+    def test_a_chat_that_asked_before_stays_an_asker_beside_the_one_that_asks_now(self):
+        """Two chats' Solves reach the loader at once, and each Finder run
+        finds nothing: the second write keeps the first chat among the
+        askers, so the next card reaches both."""
+        spec = _a_finder_holding({"status": dr.STATE_FOUND_NOTHING, "detail": "nothing usable",
+                                  "askers": ["chat-a"], "askedBy": "chat-a"})
+        state = dr.mark_found_nothing(spec, "finder", detail="nothing usable", asked_by="chat-b")
+        assert dr.askers_of(state) == ["chat-a", "chat-b"], state

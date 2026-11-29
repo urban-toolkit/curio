@@ -1100,7 +1100,10 @@ class TestOnlyTheDataIsOffered:
         load = body["results"][h.load]
         if tie == "nothing":
             assert (load["status"], len(h.discover_calls), h.dl_calls) == ("pending", 1, []), load
-            assert "its Dataset Finder found no usable source" in load["reason"], load
+            assert load["reason"] == (
+                "awaiting a source: its Dataset Finder found no usable source, so ask it in its chat for "
+                "another search, then pick a source on its card"
+            ), load
             return
         assert load["status"] == "failed" and "ungrounded-source" in load["error"], load
         assert len(h.discover_calls) >= 1
