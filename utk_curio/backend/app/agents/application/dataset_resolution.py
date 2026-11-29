@@ -346,6 +346,41 @@ def source_wait(record: dict | None) -> str | None:
     return None
 
 
+#: What Solve this node tells its row of a source whose install waits for the
+#: dataflow owner's review of an invited editor's request (:func:`reviewer_of`),
+#: which only she applies: the plan's ledger reads such a loader as waiting
+#: for its install.
+WAITS_FOR_REVIEW = "review"
+
+
+def reviewer_of(record: dict | None) -> str | None:
+    """Whom a node's source waits for when its install waits for the review
+    of the dataflow's owner, by its Dataset Finder's *record*: the picks an
+    invited editor asked her to add (``awaitsOwner``: his pick's, or his
+    build's, ``loader_datasets.py``) that she has not added, by her name as
+    the ask kept it (``reviewer``), else an empty name. None when its source
+    waits for no such review."""
+    if source_wait(record) != WAITS_FOR_INSTALL:
+        return None
+    asked = [
+        pick for pick in (record or {}).get("picks") or []
+        if isinstance(pick, dict) and pick.get("awaitsOwner") and not pick.get("installed")
+    ]
+    if not asked:
+        return None
+    return next((str(pick["reviewer"]) for pick in asked if pick.get("reviewer")), "")
+
+
+def owners_review(owner: str | None, what: str) -> str:
+    """Whom a wait for the dataflow owner's review waits for, and where she
+    reviews it, after its verb: "for Alice, who owns this dataflow, to add
+    *what* from the requests in the Data Catalog's drawer". The one phrase of
+    a pick's answer, a plan's pause, Solve this node, a plan's Solve and the
+    chat that asked for a loader's build."""
+    who = f"{owner}, who owns this dataflow," if owner else "the owner of this dataflow"
+    return f"for {who} to add {what} from the requests in the Data Catalog's drawer"
+
+
 def waiting_on_user(spec: dict | None) -> dict[str, list[str]]:
     """Who waits for the user to pick a node's source, by attachment id: the
     ids of the nodes it waits on. A node's Dataset Finder waits while its
@@ -711,6 +746,88 @@ def record_selection(spec: dict, attachment_id: str, rows: list[dict], *,
     record[RECORD_KEY] = state
     record["revision"] = int(record.get("revision", 1)) + 1
     return record[RECORD_KEY]
+
+
+def record_asked(spec: dict, attachment_id: str, rows: list[dict]) -> dict | None:
+    """Record on the node's Dataset Finder attachment that its source waits
+    for the dataflow owner's review of *rows*, the datasets a loader built for
+    it reads that its dataflow does not list, each a pick that awaits her
+    (``awaitsOwner``): the picks it holds already stay, as do the card it
+    offers, the card a pick was made on and the chats that asked, each of
+    *rows* joining them once. What the node holds now is kept (``held``), so
+    only what it holds since ends the wait (:func:`held_while_waiting`)."""
+    record = attachments.get_attachment(spec, attachment_id)
+    if record is None:
+        return None
+    previous = record.get(RECORD_KEY)
+    previous = previous if isinstance(previous, dict) else {}
+    picks = [pick for pick in previous.get("picks") or [] if isinstance(pick, dict)]
+    asked = {str(row.get("datasetId")) for row in rows}
+    picks = [pick for pick in picks if str(pick.get("datasetId") or "") not in asked] + list(rows)
+    state = {key: value for key, value in previous.items() if key not in ("next", "declined")}
+    state.update({
+        "status": STATE_AWAITING_INSTALL,
+        "picks": picks,
+        "recordedAt": _now(),
+        "held": held_by(_node_of(spec, record)),
+    })
+    _set_askers(state, askers_of(previous))
+    record[RECORD_KEY] = state
+    record["revision"] = int(record.get("revision", 1)) + 1
+    return state
+
+
+def goal_digest(node: dict | None) -> str:
+    """A digest of *node*'s goal, which a declined dataset is kept against:
+    a changed goal asks again."""
+    words = " ".join(str((node or {}).get("goal") or "").split())
+    return hashlib.sha256(words.encode("utf-8")).hexdigest()
+
+
+def mark_declined(spec: dict, dataset_id: str, *, owner: str) -> list[str]:
+    """The dataflow's owner, *owner* by name, dismissed the request for
+    *dataset_id*: each node whose source waited for her review of it waits
+    no longer. Its record keeps what she declined, against the node's goal
+    (``declined``, :func:`declined_of`), and says so to every tab (``next``):
+    nothing asks her for it again until a new pick, or a changed goal. The
+    picks waiting for it are no source (``confirmed_source`` reads none).
+    Returns the attachment ids whose record changed."""
+    changed: list[str] = []
+    for record in attachments.list_attachments(spec):
+        state = record.get(RECORD_KEY)
+        if not isinstance(state, dict) or state.get("status") != STATE_AWAITING_INSTALL:
+            continue
+        picks = [pick for pick in state.get("picks") or [] if isinstance(pick, dict)]
+        waiting = [pick for pick in picks if str(pick.get("datasetId") or "") == str(dataset_id)
+                   and pick.get("awaitsOwner") and not pick.get("installed")]
+        if not waiting:
+            continue
+        state["status"] = STATE_UNRESOLVED
+        state["declined"] = {"datasetId": str(dataset_id), "name": str(waiting[0].get("name") or dataset_id),
+                             "by": owner, "goal": goal_digest(_node_of(spec, record))}
+        state["next"] = declined_said(state["declined"])
+        state["recordedAt"] = _now()
+        record["revision"] = int(record.get("revision", 1)) + 1
+        changed.append(record.get("attachmentId"))
+    return changed
+
+
+def declined_said(declined: dict) -> str:
+    """What every place that says a dataset was declined says of it: who
+    declined adding which, and what the user may do instead."""
+    return (f"{declined.get('by') or 'The owner'} declined adding {declined.get('name') or declined.get('datasetId')} "
+            "to this dataflow: pick another source, or change the loader's goal")
+
+
+def declined_of(record: dict | None, node: dict | None) -> dict | None:
+    """What the dataflow's owner declined to add for *node*, by its Dataset
+    Finder's *record* (:func:`mark_declined`), while the node's goal is the
+    one it was declined against; None once a pick or a changed goal asks
+    anew."""
+    declined = (record or {}).get("declined") if isinstance(record, dict) else None
+    if not isinstance(declined, dict) or record.get("status") != STATE_UNRESOLVED:
+        return None
+    return declined if declined.get("goal") == goal_digest(node) else None
 
 
 def mark_dataset_installed(spec: dict, dataset_id: str) -> list[str]:

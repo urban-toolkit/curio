@@ -701,8 +701,9 @@ def _mint_node_content_write(
     unpublishable = dashboards.refusal(user_key, project_id, node, proposed)
     if unpublishable:
         return agents_tool_rounds._refuse_params(unpublishable)
-    # The datasets a loader's code reads that its dataflow does not list join
-    # it, as a pick's do; an editor's write waits for the owner's review.
+    # An editor's write of a loader whose code reads a dataset the dataflow
+    # does not list waits for the owner's review; hers asks or adds once it
+    # landed.
     held = agents_loader_datasets.before_a_write(user_key, project_id, loop_ctx, node, proposed)
     if held is not None:
         return held
@@ -720,7 +721,10 @@ def _mint_node_content_write(
     }
     if verdict.source:
         part["source"] = verdict.source
-    return agents_changes.land(user_key, project_id, loop_ctx, spec, change, part)
+    landed = agents_changes.land(user_key, project_id, loop_ctx, spec, change, part)
+    if landed[0] == agents_changes.LANDED:
+        agents_loader_datasets.after_a_write(user_key, project_id, loop_ctx, node, proposed)
+    return landed
 
 
 #: What node.settings.write changes, in the order its schema lists them: the
@@ -964,8 +968,8 @@ def _mint_node_create(
     unreadable = None if starter is not None else map_edits.refusal(user_key, project_id, entry["id"], proposed)
     if unreadable:
         return agents_tool_rounds._refuse_params(unreadable)
-    held = agents_loader_datasets.before_a_write(user_key, project_id, loop_ctx, {
-        "type": entry["id"], "metadata": {"widgets": widgets}}, proposed, created=True)
+    loader = {"type": entry["id"], "metadata": {"widgets": widgets}}
+    held = agents_loader_datasets.before_a_write(user_key, project_id, loop_ctx, loader, proposed, created=True)
     if held is not None:
         return held
     goal = params.get("goal")
@@ -1032,6 +1036,7 @@ def _mint_node_create(
     outcome = agents_changes.land(user_key, project_id, loop_ctx, spec, landing, part)
     if outcome[0] == agents_changes.LANDED:
         loop_ctx["_note_creates"] = loop_ctx.get("_note_creates", 0) + 1  # A13 index
+        agents_loader_datasets.after_a_write(user_key, project_id, loop_ctx, loader, proposed)
     return outcome
 
 

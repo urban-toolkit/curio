@@ -9,6 +9,7 @@ and import order between siblings cannot matter.
 from __future__ import annotations
 
 import ast
+import contextlib
 import logging
 import hashlib
 import io
@@ -587,6 +588,7 @@ def _verified_content_rounds(
     download_failures: dict | None = None,
     start_source: str = "current content",
     joins_the_dataflow: bool = False,
+    lookups=None,
 ):
     """dev/115 (DEC-073): the ONE generate → gate → execute → correct loop.
 
@@ -633,13 +635,17 @@ def _verified_content_rounds(
     ``attempts`` is the bounded trail the cards render: one row per round
     with the content digest, verdict, kind, detail, stderr tail, and output.
 
-    *joins_the_dataflow* (Build & validate, a plan row's Solve and Solve this
-    node, which build a loader as *acting_user*): each dataset the code a
-    round generated for a loader reads that its dataflow does not list joins
-    it, as a pick's dataset does (``loader_datasets``). The owner's build
-    adds it once the code passes; an editor's asks her for it and the loader
-    waits for her review, ``awaiting-source`` with nothing written, and while
-    her review waits the loader's rounds do not run.
+    *joins_the_dataflow* (Build & validate, a plan row's Solve, Solve this node
+    and a plan's Solve, which build a loader as *acting_user*): what a
+    loader's code reads that its dataflow does not list joins it or is asked
+    for (``loader_datasets``). Her build adds a dataset Curio ships once the
+    code passes, and, while the dataflow has editors, runs no code that reads
+    one of her own store the dataflow does not list: she is asked for it and
+    the loader waits for her answer, ``awaiting-source`` with nothing run. An
+    editor's build asks her for each of his own and each Curio ships once the
+    code passes, and the loader waits for her review. While her review
+    waits, the loader's rounds do not run. *lookups*, a plan's Solve's lock
+    over the database reads of its pool's threads, is held around them.
     """
     loop = verified_loop.VerifiedRounds(
         user_key, project_id,
@@ -659,8 +665,18 @@ def _verified_content_rounds(
     )
     if not joins_the_dataflow:
         return (yield from loop.run())
-    waits = agents_loader_datasets.wait_before_the_rounds(loop, asker=acting_user, parent_coord=parent_coord)
+    held = lookups if lookups is not None else contextlib.nullcontext()
+    with held:
+        waits = agents_loader_datasets.wait_before_the_rounds(loop, asker=acting_user, parent_coord=parent_coord)
     if waits is not None:
         return waits
+
+    def before_run(current):
+        with held:
+            return agents_loader_datasets.before_the_run(current, asker=acting_user, parent_coord=parent_coord)
+
+    loop.before_run = before_run
     outcome = yield from loop.run()
-    return agents_loader_datasets.join_after_the_rounds(loop, outcome, asker=acting_user, parent_coord=parent_coord)
+    with held:
+        return agents_loader_datasets.join_after_the_rounds(loop, outcome, asker=acting_user,
+                                                            parent_coord=parent_coord)
