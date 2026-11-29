@@ -46,7 +46,7 @@
 /* Shown only when two projects share a name, to tell the rows apart. */
 .disambiguator {
   margin-left: 6px;
-  font-family: var(--curio-font-mono, ui-monospace, monospace);
+  font-family: var(--curio-font-mono);
   font-size: 11px;
   color: var(--curio-text-secondary);
 }

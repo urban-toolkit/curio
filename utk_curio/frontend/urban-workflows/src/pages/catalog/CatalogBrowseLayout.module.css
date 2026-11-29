@@ -628,6 +628,24 @@
   font-size: 11px;
 }
 
+/* A meta row's right side that may not fit the card, such as an agent's id:
+ * it gives way before the card's edge, cut with an ellipsis, and the element
+ * carries the whole of it in its tooltip. */
+.metaRight.metaClipped {
+  display: block;
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Code a card or a drawer shows, such as an agent's id or its capability
+ * ids, marked `data-curio-code`: set in the code font, as code is. */
+.codeText {
+  font-family: var(--curio-font-mono);
+}
+
 .liveDot {
   width: 8px;
   height: 8px;

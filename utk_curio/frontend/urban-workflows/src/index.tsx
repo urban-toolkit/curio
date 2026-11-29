@@ -1,9 +1,13 @@
 import "./styles/fonts.css";
 import "./styles/curioTokens.css";
+import "./styles/base.css";
 import React from "react";
 import ReactDOM from "react-dom/client";
 import * as monaco from "monaco-editor";
 import { loader } from "@monaco-editor/react";
+import { ThemeProvider } from "@mui/material/styles";
+import { curioMuiTheme } from "./styles/muiTheme";
+import { remeasureWhenTheCodeFontLoads } from "./styles/fontTokens";
 import {
   BrowserRouter,
   Routes,
@@ -42,6 +46,8 @@ import {
 
 loader.config({ monaco });
 (window as unknown as { monaco: typeof monaco }).monaco = monaco;
+// An editor started before the code font loaded measures it once it lands.
+remeasureWhenTheCodeFontLoads(() => monaco.editor.remeasureFonts());
 
 import "./registry";
 import { refreshPackageRegistry } from "./registry/packageRegistryBootstrap";
@@ -284,4 +290,8 @@ installClientErrorReporter();
 
 const root = ReactDOM.createRoot(document.getElementById("root")!);
 
-root.render(<App />);
+root.render(
+  <ThemeProvider theme={curioMuiTheme}>
+    <App />
+  </ThemeProvider>
+);

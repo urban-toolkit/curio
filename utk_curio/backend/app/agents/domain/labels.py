@@ -7,7 +7,9 @@ cut on a word with an ellipsis when it runs past :data:`GOAL_NAME_CHARS`, and
 one with no goal by its id. A text that must fit a bound is cut the same way,
 so no word shown is cut in half. Where several nodes are named at once, a
 node in a scenario says its scenario, and names that still read alike end
-with a short id (:func:`told_apart`).
+with a short id (:func:`told_apart`). The checks that two of a plan's nodes,
+or two scenarios, read apart compare titles and scenario names case and runs
+of spaces aside (:func:`title_key`, :func:`scenario_key`).
 
 A plan gives a node it lands its title and its intent as its goal, joined so
 that the goal holds no second colon (:func:`planned_goal`).
@@ -88,6 +90,22 @@ def node_label(node: Mapping | None, *, templates: Mapping[str, str]) -> str:
         if named:
             return named
     return on_a_word(node.get("goal"), GOAL_NAME_CHARS) or str(node.get("id") or "")
+
+
+def title_key(text: object) -> str:
+    """A node's title, or a scenario's name, as a reader reads it, case and
+    runs of spaces aside: two nodes whose titles read alike, in scenarios
+    whose names read alike or in none, cannot be told apart on a plan's card
+    or on the canvas, nor can two scenarios whose names read alike."""
+    return " ".join(str(text or "").split()).casefold()
+
+
+def scenario_key(name: object) -> str | None:
+    """The scenario named *name* as a reader reads its name
+    (:func:`title_key`), or None for no scenario: the card names a
+    scenario's node with its scenario, and every check of a plan's
+    scenarios reads their names so."""
+    return title_key(name) or None
 
 
 def scenario_names(dataflow: Mapping | None) -> dict[str, str]:

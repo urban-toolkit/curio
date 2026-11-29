@@ -104,7 +104,7 @@
 
 .packageName {
   font-size: 13px;
-  font-family: monospace;
+  font-family: var(--curio-font-mono);
 }
 
 /* A trash icon named "Remove", not a bare ×: the row's other × only dismissed
@@ -176,7 +176,7 @@
 .logOutput {
   margin: 4px 0 0;
   white-space: pre-wrap;
-  font-family: monospace;
+  font-family: var(--curio-font-mono);
   font-size: 11px;
   background: #f4f4f4;
   padding: 4px 6px;
@@ -205,8 +205,8 @@
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
-.cellName { font-family: monospace; }
-.cellSpec { font-family: monospace; color: #64748b; }
+.cellName { font-family: var(--curio-font-mono); }
+.cellSpec { font-family: var(--curio-font-mono); color: #64748b; }
 /* The column that gives way: a long package id (model.curio.ddrnet23-slim@1) wraps
    at its dots, or anywhere when that is not enough, so the table never grows
    wider than the dialog and the remove button stays in view. */
@@ -224,7 +224,7 @@
   border-radius: 3px;
   padding: 1px 6px;
   font-size: 11px;
-  font-family: monospace;
+  font-family: var(--curio-font-mono);
 }
 /* A package declares this dep but it isn't actually present in the
    interpreter (never installed, or pip-uninstalled later). */

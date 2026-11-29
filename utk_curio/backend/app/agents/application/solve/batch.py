@@ -70,6 +70,7 @@ from utk_curio.backend.app.agents.application.turns import policy as agents_poli
 from utk_curio.backend.app.agents.application.turns import roster as agents_roster
 from utk_curio.backend.app.agents.domain import upstream_schema as agents_upstream_schema
 from utk_curio.backend.app.execution import node_names
+from utk_curio.backend.app.execution import run_text
 from utk_curio.backend.app.execution import workflow_spec
 from utk_curio.backend.app.packages import service as _pkg_services
 from utk_curio.backend.app.projects import storage as projects_storage
@@ -227,7 +228,12 @@ class SolveBatch:
         # (``_downloads_here``): an attempt's trail cuts its code.
         self.download_codes: dict[str, str] = {}
         self.download_again: dict[str, str] = {}
-        self.dataset_lookups = threading.Lock()
+        # Re-entrant: what its pool's threads look up of who may read a run's
+        # text takes it too (``run_text.carrying``), inside another hold or not.
+        self.dataset_lookups = threading.RLock()
+        # What those lookups found, kept for the batch's other reads of a
+        # run's text, as the paths of its datasets are.
+        self.text_lookups: dict = {}
         # The Data Catalog's collections: each looked up when a round's code
         # reads it, on its pool's thread (``grounding._session_collections``).
         self.solve_collections = (
@@ -1345,7 +1351,7 @@ class SolveBatch:
         # the job serves, both taken here on the job's thread, so what its run
         # looks up in the database (the Data Catalog datasets its code names)
         # answers as on the job's thread.
-        solve_one = job_registry.in_app_context(visitor_copies.carrying(self.solve_one))
+        solve_one = self._on_a_pool_thread(self.solve_one)
         # dev/131 (owner correction): the waves are this PASS's targets
         # — a node parked on the user (or already solved) is not
         # re-dispatched, so its trail and its reason survive the pass
@@ -1429,6 +1435,16 @@ class SolveBatch:
                 yield "node_result", event
 
     # ── the worker (runs on the pool) ───────────────────────────────────────
+
+    def _on_a_pool_thread(self, work):
+        """*work* as a thread of the batch's pool runs it: in a context of
+        the job's app, for the visitor the job serves, both taken now, on the
+        job's thread. What it looks up of who may read a run's text reads the
+        database one pool thread at a time, as its other lookups do, and is
+        kept for the batch's other reads (``run_text.carrying``)."""
+        return job_registry.in_app_context(visitor_copies.carrying(
+            run_text.carrying(work, self.dataset_lookups, self.text_lookups),
+        ))
 
     def solve_one(self, node_id: str) -> None:
         queue = self.outcome_queue
@@ -1517,7 +1533,7 @@ class SolveBatch:
             "intent": node.get("goal"),
             "planSiblings": self.goals[:20],
             "nodeContext": node_context.compose_node_context(
-                self.user_key, self.project_id, wave_spec, node_id
+                self.user_key, self.project_id, wave_spec, node_id, reader=self.acting_user,
             ),
         }
         if upstream_outputs:
@@ -1564,8 +1580,11 @@ class SolveBatch:
         try:
             from utk_curio.backend.app.execution import runtime_journal
 
+            # The failure as the person the Solve is for reads it: its text
+            # only when they may read every dataset its run read.
+            seen = run_text.RunText(self.acting_user, store_key=self.user_key, dataflow_id=self.project_id)
             candidate_failure = runtime_journal.last_failure(
-                self.user_key, self.project_id, node_id
+                self.user_key, self.project_id, node_id, seen=seen.shown,
             )
             if runtime_journal.failure_matches(
                 candidate_failure, node.get("content")
@@ -1634,9 +1653,12 @@ class SolveBatch:
         # this node's last attempt produced is the input this
         # one starts from — never the same blank inputs again.
         # A recorded on-disk failure is the stronger evidence
-        # (it is the code actually ON the node), so it wins.
+        # (it is the code actually ON the node), so it wins, but
+        # only with its text: one withheld from the person the Solve
+        # is for (step 5.11) says the code failed, not why.
+        told = recorded is not None and not recorded.get(run_text.WITHHELD)
         carry = (
-            None if recorded or again
+            None if told or again
             else agents_rounds._carry_forward_error(self.results.get(node_id))
         )
         gen = agents_rounds._verified_content_rounds(

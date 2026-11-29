@@ -460,7 +460,7 @@ def process_python_code():
         # asks while it waits (``/processPythonCode/progress``), under the id
         # it gave the Play.
         with play_progress.kept(get_current_token(), (body or {}).get('progressId')):
-            return node_exec.execute_python_node(g.user, get_current_token(), run)
+            return node_exec.for_the_page(node_exec.execute_python_node(g.user, get_current_token(), run))
     except SandboxTransportError as e:
         return jsonify(e.payload), e.status
 
@@ -602,9 +602,11 @@ def read_node_runtime():
     when the node has no record: "nothing recorded" is a normal state, and the
     node body must not render an error because of it. A hosted guest reads
     their own copy's records, once they have a copy (``projects/visitor_copies.py``),
-    and their own new dataflow's; another guest's are no record.
+    and their own new dataflow's; another guest's are no record. A run an
+    editor she invited made in her journal shows her what it printed only
+    when she can read every dataset it read (``execution/run_text.py``).
     """
-    from utk_curio.backend.app.execution import runtime_journal
+    from utk_curio.backend.app.execution import run_text, runtime_journal
     from utk_curio.backend.app.projects import visitor_copies
     from utk_curio.backend.app.projects.services import _user_dir_key
 
@@ -620,10 +622,11 @@ def read_node_runtime():
         dataflow_id = visitor_copies.for_request(user, dataflow_id, make=False)
     except NotFoundError:
         return jsonify({'nodeId': node_id, 'run': None, 'render': None}), 200
+    text = run_text.RunText(user, store_key=user_key, dataflow_id=dataflow_id)
     return jsonify({
         'nodeId': node_id,
-        'run': runtime_journal.read_record(user_key, dataflow_id, node_id),
-        'render': runtime_journal.read_render_record(user_key, dataflow_id, node_id),
+        'run': text.shown(runtime_journal.read_record(user_key, dataflow_id, node_id)),
+        'render': text.shown(runtime_journal.read_render_record(user_key, dataflow_id, node_id)),
     }), 200
 
 
@@ -632,7 +635,7 @@ def read_node_runtime():
 def process_javascript_code():
     run = node_exec.NodeRun.from_request_json(request.json)
     try:
-        return node_exec.execute_js_node(g.user, get_current_token(), run)
+        return node_exec.for_the_page(node_exec.execute_js_node(g.user, get_current_token(), run))
     except SandboxTransportError as e:
         return jsonify(e.payload), e.status
 

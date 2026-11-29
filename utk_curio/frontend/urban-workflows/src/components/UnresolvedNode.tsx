@@ -86,7 +86,7 @@ const SHELL: React.CSSProperties = {
   minHeight: 50,
   borderRadius: 6,
   fontSize: 11,
-  fontFamily: '"Roboto","Helvetica","Arial",sans-serif',
+  fontFamily: "var(--curio-font-family)",
 };
 
 /** The pending request of a package the node of *nodeType* comes from, or one

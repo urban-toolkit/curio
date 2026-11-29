@@ -135,7 +135,7 @@
 }
 
 .url {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--curio-font-mono);
 }
 
 /* dev/126: the pick of a node's source, Use this source: the card's main

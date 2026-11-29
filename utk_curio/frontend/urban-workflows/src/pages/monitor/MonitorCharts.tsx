@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef } from "react";
 import type { DurationBucket, SizeBucket } from "../../api/monitorApi";
 import { formatBytes } from "../../utils/diagnosticsBundle";
 import { reachVegaTooltips, vegaTooltipHandler } from "../../components/tooltip/vegaTooltip";
+import { fontToken } from "../../styles/fontTokens";
 import { CATEGORICAL } from "./chartColors";
 
 const vega = require("vega");
@@ -65,7 +66,7 @@ function baseSpec(values: any[], xTitle: string, yTitle: string, xField: string)
     config: {
       background: null,
       view: { stroke: null },
-      font: "Rubik, sans-serif",
+      font: fontToken("--curio-font-family"),
       bar: { discreteBandSize: { band: 0.85 } },
     },
   };
@@ -388,7 +389,7 @@ export function linesOverTimeSpec({
     },
     encoding,
   };
-  const config = { background: null, view: { stroke: null }, font: "Rubik, sans-serif" };
+  const config = { background: null, view: { stroke: null }, font: fontToken("--curio-font-family") };
   if (shownMarks.length === 0) {
     return { $schema: "https://vega.github.io/schema/vega-lite/v5.json", ...lines, config };
   }

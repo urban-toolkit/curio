@@ -214,6 +214,7 @@ export function PackageMetadataModal({ dirName, onClose, onSaved }: PackageMetad
                     <textarea
                         id="pkg-meta-readme"
                         className={`${styles.textarea} ${styles.readme}`}
+                        data-curio-code="true"
                         value={readme}
                         disabled={busy}
                         onChange={(e) => setReadme(e.target.value)}
@@ -228,12 +229,12 @@ export function PackageMetadataModal({ dirName, onClose, onSaved }: PackageMetad
                     ) : (
                         <>
                             {pythonEntries.map(([dep, range]) => (
-                                <div key={`py-${dep}`} className={styles.depsRow}>
+                                <div key={`py-${dep}`} className={styles.depsRow} data-curio-code="true">
                                     python: {dep} {range}
                                 </div>
                             ))}
                             {jsEntries.map(([dep, range]) => (
-                                <div key={`js-${dep}`} className={styles.depsRow}>
+                                <div key={`js-${dep}`} className={styles.depsRow} data-curio-code="true">
                                     js: {dep} {range}
                                 </div>
                             ))}

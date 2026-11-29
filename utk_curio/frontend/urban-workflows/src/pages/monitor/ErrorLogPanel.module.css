@@ -80,7 +80,7 @@
 }
 
 .time {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--curio-font-mono);
   font-size: 11px;
   color: var(--curio-text-muted);
   white-space: nowrap;
@@ -137,7 +137,7 @@
   margin: 0;
   padding: 10px 14px 14px;
   background: var(--curio-surface-alt);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--curio-font-mono);
   font-size: 11.5px;
   line-height: 1.45;
   color: var(--curio-text-primary);

@@ -32,7 +32,7 @@ Search the web for factual verification. Params: {"q": "<query>"}. Returns bound
 
 ## node.runtime.read
 
-Read one node's LAST execution outcome: status, error traceback tail, stdout tail, output metadata, and whether the node's content changed since that run. Params: {"nodeId": "..."} (defaults to the node this agent is attached to). A node that never ran reports status "never-executed".
+Read one node's LAST execution outcome: status, error traceback tail, stdout tail, output metadata, and whether the node's content changed since that run. Params: {"nodeId": "..."} (defaults to the node this agent is attached to). A node that never ran reports status "never-executed". A run of another member's that read a dataset the person you work for cannot read, or used that member's saved key, gives its status and times, empty tails and "textWithheld": true: never guess what it printed.
 
 ## node.read
 
@@ -152,7 +152,7 @@ Change the dataflow graph: the arguments are the plan, which lands step by step;
 - goal: What the plan achieves, in one line.
 - nodes.ref: A short id, unique in this plan, that edges name.
 - nodes.nodeType: A <packageId>/<templateId> id from the Available node templates list.
-- nodes.title: The node's name, a short one, shown in its header.
+- nodes.title: The node's name, a short one, shown in its header; no two of the plan's nodes share one, nor one of them and a node the dataflow keeps, unless they sit in different scenarios, the kept node both in the one it is in now and in the one the plan moves it into.
 - nodes.intent: One line: what this step does and produces.
 - nodes.expects: The input or output this step expects, in one line.
 - edges.from: A ref from this plan, or an existing node's id.

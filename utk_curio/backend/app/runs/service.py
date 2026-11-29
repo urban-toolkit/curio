@@ -15,6 +15,13 @@ which run as the editor's Play does, their outputs kept as his
 (``execution/node_exec._kept_run``). Only the owner's run records its
 outputs in the dataflow. The owner sees every run of her dataflow, whoever
 started it, and stops any of them; an editor sees and stops his own.
+
+What a step printed reaches someone other than the run's starter only when
+they can read every dataset the step read (step 5.11, ``execution/run_text.py``):
+each step keeps what its run read (``dataflow_run_step.reads``), its own
+datasets and collections with what the steps it read from had read, and the
+record, the stream and its replay read through that rule. Otherwise they read
+how the step went, and none of its text.
 """
 from __future__ import annotations
 
@@ -81,14 +88,51 @@ def current_code_hashes(project_id: str) -> dict:
     }
 
 
-def step_payload(step: DataflowRunStep, current: Optional[dict] = None) -> dict:
+def _reads_of(step: DataflowRunStep):
+    """What *step*'s run read, as its record keeps it, or None: not known."""
+    try:
+        reads = json.loads(step.reads) if step.reads else None
+    except (TypeError, ValueError):
+        return None
+    return reads if isinstance(reads, dict) else None
+
+
+def _readers_of(run: DataflowRun, reader=None):
+    """``(how *reader* reads *run*'s text, the starter's storage key)``: the
+    reader the caller names, else the request's account
+    (``run_text.RunText``)."""
+    from utk_curio.backend.app.execution import run_text
+    from utk_curio.backend.app.projects.models import Project
+    from utk_curio.backend.app.projects.services import _owner_user_dir_key
+    from utk_curio.backend.app.users.models import User
+
+    project = db.session.get(Project, run.project_id)
+    store_key = _owner_user_dir_key(project) if project is not None else ""
+    text = run_text.RunText(reader, store_key=store_key, dataflow_id=run.project_id)
+    return text, run_text.key_of(db.session.get(User, run.user_id))
+
+
+def _step_text(step: DataflowRunStep, text, ran_by) -> dict:
+    """What *step* printed as the reader reads it (``run_text.RunText.shown``)."""
+    return text.shown(
+        {"stdoutTail": step.stdout_tail, "stderrTail": step.stderr_tail, "reads": _reads_of(step)},
+        ran_by=ran_by or "",
+    )
+
+
+def step_payload(step: DataflowRunStep, current: Optional[dict] = None, *, text=None, ran_by=None) -> dict:
     """*current* (:func:`current_code_hashes`) adds ``codeCurrent``: whether the
     node still holds the code this step ran, so a canvas opened later can show
     the step's output as the node's own.
 
     A run's record stays longer than its outputs: the store keeps an output
     ``kept.KEPT_DAYS`` (``kept.sweep_store``), so a step that finished before
-    that names no ``outputPath``, and no canvas shows an output that is gone."""
+    that names no ``outputPath``, and no canvas shows an output that is gone.
+
+    *text*, how the reader reads the run (:func:`_readers_of`), with *ran_by*
+    the run's starter, says whether the step's printed text is theirs to
+    read: otherwise it is withheld (``textWithheld``)."""
+    from utk_curio.backend.app.execution import run_text
     from utk_curio.backend.app.runs.kept import KEPT_DAYS
 
     kept = step.finished_at is None or step.finished_at >= naive_utc_now() - timedelta(days=KEPT_DAYS)
@@ -114,6 +158,11 @@ def step_payload(step: DataflowRunStep, current: Optional[dict] = None) -> dict:
         # When the output the step reused was made, for a step that ran nothing.
         "reusedMadeAt": _iso(step.reused_made_at),
     }
+    if text is not None and (step.stdout_tail or step.stderr_tail):
+        shown = _step_text(step, text, ran_by)
+        payload["stdoutTail"], payload["stderrTail"] = shown.get("stdoutTail"), shown.get("stderrTail")
+        if shown.get(run_text.WITHHELD):
+            payload[run_text.WITHHELD] = True
     if current is not None:
         payload["codeCurrent"] = bool(step.code_sha256) and current.get(step.node_id) == step.code_sha256
     return payload
@@ -130,7 +179,9 @@ def _started_by(run: DataflowRun) -> Optional[dict]:
     return {"username": user.username, "name": user.name}
 
 
-def run_payload(run: DataflowRun, *, steps: bool = False, current: Optional[dict] = None) -> dict:
+def run_payload(run: DataflowRun, *, steps: bool = False, current: Optional[dict] = None, reader=None) -> dict:
+    """*run* as *reader* reads it, else the request's account: each step's
+    printed text only when theirs to read (:func:`step_payload`)."""
     payload = {
         "id": run.id,
         "projectId": run.project_id,
@@ -154,7 +205,9 @@ def run_payload(run: DataflowRun, *, steps: bool = False, current: Optional[dict
         "live": jobs.REGISTRY.is_live(run.id),
     }
     if steps:
-        payload["steps"] = [step_payload(step, current) for step in run.steps]
+        text, ran_by = _readers_of(run, reader)
+        text.prepare([{"reads": _reads_of(step)} for step in run.steps], ran_by=ran_by or "")
+        payload["steps"] = [step_payload(step, current, text=text, ran_by=ran_by) for step in run.steps]
     return payload
 
 
@@ -258,20 +311,29 @@ def list_user_runs(user, *, status=None, whole_dataflow=None, limit=50, offset=0
         raise RunError(str(exc), 400) from exc
 
 
-def replay_from_steps(run: DataflowRun) -> Iterator[tuple[str, dict]]:
-    """The events of a run nobody holds any more, rebuilt from its record."""
+def replay_from_steps(run: DataflowRun, *, reader=None) -> Iterator[tuple[str, dict]]:
+    """The events of a run nobody holds any more, rebuilt from its record, as
+    *reader* reads it, else the request's account (:func:`step_payload`)."""
+    from utk_curio.backend.app.execution import run_text
+
+    text, ran_by = _readers_of(run, reader)
     yield "run_started", {"nodeIds": [step.node_id for step in run.steps]}
     for step in run.steps:
         if step.status in ("pending", "running"):
             continue
         payload = {"nodeId": step.node_id, "status": step.status}
+        shown = (
+            _step_text(step, text, ran_by) if step.stdout_tail or step.stderr_tail
+            else {"stdoutTail": step.stdout_tail, "stderrTail": step.stderr_tail}
+        )
         for key, value in (
             ("output", {"path": step.output_path, "dataType": step.output_type}
              if step.output_path else None),
-            ("stdoutTail", step.stdout_tail), ("stderrTail", step.stderr_tail),
+            ("stdoutTail", shown.get("stdoutTail")), ("stderrTail", shown.get("stderrTail")),
             ("skipReason", step.skip_reason), ("durationMs", step.duration_ms),
             ("installWarnings", json.loads(step.install_warnings) if step.install_warnings else None),
             ("reusedMadeAt", _iso(step.reused_made_at)),
+            (run_text.WITHHELD, True if shown.get(run_text.WITHHELD) else None),
         ):
             if value is not None:
                 payload[key] = value
@@ -283,14 +345,43 @@ def replay_from_steps(run: DataflowRun) -> Iterator[tuple[str, dict]]:
         }
 
 
-def follow(run: DataflowRun) -> Iterator[tuple[str, dict]]:
+def _event_for(kind: str, payload: dict, text, ran_by) -> dict:
+    """A run's event as the reader of its stream reads it: a finished step's
+    printed text, its tails and its reply's, only when theirs to read
+    (``run_text.RunText``); what the step read, never."""
+    from utk_curio.backend.app.execution import run_text
+
+    if kind != "step_finished" or not isinstance(payload, dict):
+        return payload
+    reply = payload.get("reply") if isinstance(payload.get("reply"), dict) else None
+    out = dict(payload)
+    if reply is not None:
+        out["reply"] = {key: value for key, value in reply.items() if key != "reads"}
+    printed = any(payload.get(key) for key in run_text.TEXT_FIELDS) or (
+        reply is not None and any(reply.get(key) for key in ("stdout", "stderr"))
+    )
+    if not printed or text.may_read({"reads": (reply or {}).get("reads")}, ran_by=ran_by or ""):
+        return out
+    for key in run_text.TEXT_FIELDS:
+        if key in out:
+            out[key] = ""
+    if reply is not None:
+        out["reply"] = {**out["reply"], "stdout": [], "stderr": ""}
+    out[run_text.WITHHELD] = True
+    return out
+
+
+def follow(run: DataflowRun, *, reader=None) -> Iterator[tuple[str, dict]]:
     """The run's events: replayed and then tailed while this process holds it,
-    rebuilt from its record once it does not."""
+    rebuilt from its record once it does not; as *reader* reads them, else
+    the request's account (:func:`_event_for`)."""
     job = jobs.REGISTRY.get_job(run.id)
     if job is not None:
-        yield from jobs.REGISTRY.subscribe(job)
+        text, ran_by = _readers_of(run, reader)
+        for kind, payload in jobs.REGISTRY.subscribe(job):
+            yield kind, _event_for(kind, payload, text, ran_by)
     else:
-        yield from replay_from_steps(run)
+        yield from replay_from_steps(run, reader=reader)
 
 
 # ---------------------------------------------------------------------------
@@ -437,6 +528,11 @@ def _run_thread(
     # editor who started it, kept an output of its node under its key.
     maker = kept.MADE_BY_OWNER if records_outputs else kept.MADE_BY_EDITOR
     reuse_packages: dict = {}
+    # What each step's run read, by the output it made (step 5.11): a step
+    # reads what the steps before it made, which an editor's run journals
+    # nowhere, so the run hands it on (``NodeRun.input_reads``). A level's
+    # steps start once the run's thread has recorded every step before them.
+    reads_by_output: dict = {}
 
     def kept_answer(user, step, code, input_ref, node_run):
         """The step's answer from what its maker's runs kept under its key,
@@ -480,6 +576,7 @@ def _run_thread(
                 dataflow_id=project_id,
                 node_name=step.label,
                 save_output_dataset=False,
+                input_reads=dict(reads_by_output),
             )
             run_node = node_exec.execute_js_node
         else:
@@ -495,6 +592,7 @@ def _run_thread(
                 ),
                 # Which input_k each value of the input is, as Play sends it.
                 input_slots=tuple(plan.spec.input_slots(step.node_id)) or None,
+                input_reads=dict(reads_by_output),
             )
             run_node = (
                 node_exec.execute_js_node if step.engine == "javascript"
@@ -536,6 +634,9 @@ def _run_thread(
                 _record_step(run_id, plan.steps[payload["nodeId"]], payload, runtime_journal)
                 output = payload.get("output") or {}
                 step = plan.steps[payload["nodeId"]]
+                step_reads = (payload.get("reply") or {}).get("reads")
+                if output.get("path") and isinstance(step_reads, dict):
+                    reads_by_output[str(output["path"])] = step_reads
                 if records_outputs and payload["status"] == "ok" and records_output_on_save(
                     step.node, default_save, sources, packages,
                 ):
@@ -625,6 +726,9 @@ def _record_step(run_id, step, payload, runtime_journal) -> None:
             stderr_tail=payload.get("stderrTail"),
             missing_module=json.dumps(reply["missingModule"]) if reply.get("missingModule") else None,
             reused_made_at=_moment(reused.get("madeAt")),
+            # What its run read (``node_exec._what_it_read``), which decides
+            # who but its starter reads what it printed; null when not known.
+            reads=json.dumps(reply["reads"]) if isinstance(reply.get("reads"), dict) else None,
         )
     elif step.role == "missing":
         # What the run says of it: no installed package provides its type.

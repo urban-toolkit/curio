@@ -169,7 +169,7 @@ function ModulesSection({ dirName, modules }: { dirName: string; modules: string
                   <ul className={moduleStyles.functions} data-module-functions={row.module}>
                     {row.functions.map((fn) => (
                       <li key={fn.name} data-module-function={fn.name}>
-                        <span className={moduleStyles.call}>{fn.call}</span>
+                        <span className={moduleStyles.call} data-curio-code="true">{fn.call}</span>
                         {fn.doc ? (
                           <span className={moduleStyles.doc}>
                             <DocText doc={fn.doc} />

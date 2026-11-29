@@ -29,7 +29,7 @@
 }
 
 .modelId {
-  font-family: "SFMono-Regular", ui-monospace, Menlo, Consolas, monospace;
+  font-family: var(--curio-font-mono);
   font-size: 9px;
   color: color-mix(in srgb, var(--curio-text-on-dark) 55%, transparent);
   line-height: 1.2;

@@ -105,7 +105,7 @@
 .textarea {
     min-height: 160px;
     resize: vertical;
-    font-family: "JetBrains Mono", "SF Mono", Menlo, monospace;
+    font-family: var(--curio-font-mono);
     font-size: var(--curio-font-size-sm);
     line-height: 1.45;
 }

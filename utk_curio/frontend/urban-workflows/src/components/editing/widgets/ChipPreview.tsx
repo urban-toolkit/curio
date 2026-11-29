@@ -216,7 +216,7 @@ function Text({ children, muted = false }: { children: React.ReactNode; muted?: 
 function Head({ chip, chipClass, children }: { chip: string; chipClass: string; children?: React.ReactNode }) {
   return (
     <div className={styles.head} data-preview-head="true">
-      <span className={`${styles.chip} ${chipClass}`} data-preview-chip="true">
+      <span className={`${styles.chip} ${chipClass}`} data-preview-chip="true" data-curio-code="true">
         {chip}
       </span>
       {children}
@@ -228,7 +228,11 @@ type Tone = "muted" | "mono" | "problem";
 
 function Line({ children, tone }: { children: React.ReactNode; tone?: Tone }) {
   return (
-    <div className={tone ? `${styles.line} ${styles[tone]}` : styles.line} data-preview-line="true">
+    <div
+      className={tone ? `${styles.line} ${styles[tone]}` : styles.line}
+      data-preview-line="true"
+      data-curio-code={tone === "mono" ? "true" : undefined}
+    >
       {children}
     </div>
   );
@@ -273,7 +277,7 @@ function Table({
                 {cut(column, CELL_CHARS)}
               </span>
               {dtypes[column] ? (
-                <span className={styles.columnDtype} style={width} data-column-dtype="true">
+                <span className={styles.columnDtype} style={width} data-column-dtype="true" data-curio-code="true">
                   {dtypes[column]}
                 </span>
               ) : null}
@@ -287,7 +291,7 @@ function Table({
             {shownColumns.map((column) => {
               const color = swatchOf?.(column, row[column]);
               return (
-                <td key={column} className={numeric.has(column) ? styles.number : undefined}>
+                <td key={column} className={numeric.has(column) ? styles.number : undefined} data-curio-code="true">
                   <span className={styles.cell} style={width} data-cell="true">
                     {color ? <Swatch color={color} /> : null}
                     <Cell value={row[column]} />
@@ -527,7 +531,7 @@ function holdingOf(name: string, preview: InputPreview, language: CodeLanguage):
       body: (
         <Line>
           {VALUE_WORDS[preview.dataType] ?? "A value"}:{" "}
-          <span className={styles.mono}>
+          <span className={styles.mono} data-curio-code="true">
             <Cell value={preview.value} limit={VALUE_CHARS} />
           </span>
         </Line>
@@ -1066,7 +1070,7 @@ function scenarioParts(
       {color && hex ? (
         <>
           {" "}
-          <span className={styles.mono}>{color}</span>
+          <span className={styles.mono} data-curio-code="true">{color}</span>
         </>
       ) : null}
     </Line>

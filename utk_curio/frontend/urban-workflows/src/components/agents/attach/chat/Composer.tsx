@@ -153,7 +153,7 @@ export const Composer: React.FC<{
                 onMouseEnter={() => setActive(index)}
               >
                 <span className={styles.skillOptionName}>
-                  /{skill.name}
+                  <span data-curio-code="true">/{skill.name}</span>
                   {skill.held ? <span className={styles.skillOptionHeld}> · in this chat</span> : null}
                 </span>
                 <span className={styles.skillOptionText}>{skill.description}</span>

@@ -1042,7 +1042,7 @@ def initiate(
             log.warning("Catalog listing unavailable for the candidates of node %s",
                         node_id, exc_info=True)
             catalog_rows = []
-    composed = node_context.compose_node_context(user_key, project_id, spec, node_id)
+    composed = node_context.compose_node_context(user_key, project_id, spec, node_id, reader=asker)
     if composed is not None:
         inputs["nodeContext"] = composed
     inputs = delegates._enriched_delegate_inputs(

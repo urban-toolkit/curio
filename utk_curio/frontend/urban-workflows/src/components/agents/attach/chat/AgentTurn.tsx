@@ -412,7 +412,7 @@ export const AgentTurn: React.FC<{
                   {toolsCalled.map((tool, j) => (
                     <React.Fragment key={tool}>
                       {j > 0 ? ", " : null}
-                      <span className={styles.turnTool}>{tool}</span>
+                      <span className={styles.turnTool} data-curio-code="true">{tool}</span>
                     </React.Fragment>
                   ))}
                 </span>

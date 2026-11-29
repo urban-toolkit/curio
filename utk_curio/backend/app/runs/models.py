@@ -131,6 +131,12 @@ class DataflowRunStep(db.Model):
     # with what its maker's runs kept under its key and ran nothing
     # (``kept.kept_reply``); null for a step that ran.
     reused_made_at = db.Column(db.DateTime, nullable=True)
+    # What the step's run read (JSON, ``execution/run_text.reads``): the
+    # datasets and collections it was handed, with what the steps it read
+    # from had read. Someone other than the run's starter reads what the
+    # step printed only when they can read all of it; null, not known, keeps
+    # it the starter's.
+    reads = db.Column(db.Text, nullable=True)
 
     __table_args__ = (
         db.UniqueConstraint("run_id", "node_id", name="uq_dataflow_run_step_node"),
