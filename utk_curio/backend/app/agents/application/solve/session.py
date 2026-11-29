@@ -197,12 +197,17 @@ def stop_agent_jobs() -> list:
 def _refuse_while_held(user_key: str, spec: dict, attachment_id: str, session: dict) -> None:
     """Refuse a Solve of the whole plan of *attachment_id* before it persists
     any in-flight state: while the attachment runs another job, and while
-    work on a node of the plan holds it back (``node_work``), Solve this node
-    running on one of its nodes, which the batch would solve beside it."""
+    work on the plan holds it back (``node_work``): a Build & validate of it,
+    or a row's Solve or Solve this node running on one of its nodes, which
+    the batch would solve beside it."""
     try:
         agent_jobs.check_can_start(user_key, attachment_id)
     except agent_jobs.JobRefused as exc:
         raise AgentServiceError(str(exc), exc.status)
+    if agents_node_work.build_running(session):
+        raise AgentServiceError(agents_node_work.BUILD_RUNNING, 409)
+    if agents_node_work.row_solve_running(session):
+        raise AgentServiceError(agents_node_work.ROW_SOLVING, 409)
     if agents_node_work.solve_this_node_over_plan(user_key, spec, session):
         raise AgentServiceError(agents_node_work.ROW_SOLVING, 409)
 
