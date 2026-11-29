@@ -1,0 +1,254 @@
+"""Who reads what a run printed (step 5.11 of the agent chat plan).
+
+Every run keeps the end of what it printed: a run's record in the runtime
+journal (``runtime_journal``: ``stdoutTail``, ``stderrTail``), and each step of
+a run on the server (``runs/models.DataflowRunStep``: ``stdout_tail``,
+``stderr_tail``). That text can hold the rows of the datasets the run read,
+and other members of its dataflow read it: an editor's agents read the owner's
+journal, and the owner reads her editors' runs.
+
+The rule: what a run printed reaches a member of its dataflow other than the
+one who ran it only when every dataset the run read is one that member can
+read, as their own runs read datasets: each id resolves for them through
+``DatasetCatalogService.resolve_execution_paths``, which gives an editor, of
+the owner's datasets, those her dataflow lists, and each collection is one
+``DiscoveryService.collection`` finds for them. Otherwise they read the run's
+status, when it ran and for how long, and none of its text
+(:func:`withheld`). The member who ran it reads all of it.
+
+What a run read (its ``reads``) is what it was handed, the datasets its run
+resolved (``dataset_paths``) and its collections, with what the runs whose
+outputs it read had read (:func:`reads`): a node that prints its input prints
+the rows the run before it loaded. A record that says nothing of what it read,
+such as one written before this, a browser's report, or the run of an output
+no record names, is read by its runner alone.
+
+Who reads is the account the caller names, else the request's, else the
+dataflow's owner, as ``agents/application/askers.py`` names who asked.
+"""
+
+from __future__ import annotations
+
+import contextlib
+from contextvars import ContextVar
+
+#: The fields of a record that hold what its run printed.
+TEXT_FIELDS = ("stdoutTail", "stderrTail")
+#: What a record whose text is withheld from its reader says so with.
+WITHHELD = "textWithheld"
+#: What a record keeps of who ran it and what its run read, which is the
+#: rule's and no reader's (:meth:`RunText.shown` leaves them out).
+FACTS = ("ranBy", "reads")
+
+#: The lock the reads of :class:`RunText` hold on a thread of a plan's
+#: Solve's pool: its batch's lock over the database reads of those threads
+#: (``SolveBatch.dataset_lookups``, :func:`carrying`).
+_LOOKUPS: ContextVar = ContextVar("run_text_lookups", default=None)
+
+
+def reads(dataset_ids=(), collection_ids=(), *, upstream=()) -> dict | None:
+    """What a run read: the dataset and collection ids it was handed, with
+    what each of *upstream*, the ``reads`` of a run whose output it read,
+    holds; None, unknown, when any of *upstream* is unknown."""
+    datasets = {str(i) for i in dataset_ids or () if i}
+    collections = {str(i) for i in collection_ids or () if i}
+    for each in upstream:
+        if not isinstance(each, dict):
+            return None
+        datasets.update(str(i) for i in each.get("datasets") or () if i)
+        collections.update(str(i) for i in each.get("collections") or () if i)
+    return {"datasets": sorted(datasets), "collections": sorted(collections)}
+
+
+def reader_of(given=None):
+    """The account a read is for: *given*, else the request's, else None,
+    which reads as the dataflow's owner."""
+    if given is not None:
+        return given
+    try:
+        from flask import g, has_request_context
+
+        return getattr(g, "user", None) if has_request_context() else None
+    except Exception:  # noqa: BLE001 - not under Flask: no one
+        return None
+
+
+def key_of(user) -> str | None:
+    """*user*'s storage key, the one a run's record names its runner by."""
+    if user is None:
+        return None
+    try:
+        from utk_curio.backend.app.projects.services import _user_dir_key
+
+        return _user_dir_key(user)
+    except Exception:  # noqa: BLE001 - an account with no key reads as no one
+        return None
+
+
+def withheld(record: dict) -> dict:
+    """*record* as a member who may not read its text reads it: its status,
+    origin, kind, times and output's type, none of what its run printed."""
+    out = {key: value for key, value in record.items() if key not in FACTS}
+    for field in TEXT_FIELDS:
+        if field in out:
+            out[field] = ""
+    out[WITHHELD] = True
+    return out
+
+
+def carrying(target, lookups):
+    """*target*, a thread's work in a plan's Solve's pool, whose reads of who
+    may read a run's text hold *lookups*, the batch's lock, around those reads
+    alone, as its other reads of the database do."""
+
+    def run(*args, **kwargs):
+        token = _LOOKUPS.set(lookups)
+        try:
+            return target(*args, **kwargs)
+        finally:
+            _LOOKUPS.reset(token)
+
+    return run
+
+
+class RunText:
+    """What *reader* reads of the runs of the dataflow *dataflow_id*, whose
+    owner's store is *store_key*: each run's record whole, or with its text
+    withheld (:meth:`shown`). A dataset or a collection is looked up once."""
+
+    def __init__(self, reader=None, *, store_key: str, dataflow_id: str):
+        self.reader = reader_of(reader)
+        self.store_key = str(store_key or "")
+        self.dataflow_id = dataflow_id
+        # No one named: the dataflow's owner, by her store's key.
+        self.reader_key = key_of(self.reader) if self.reader is not None else self.store_key
+        self._datasets: dict[str, bool] = {}
+        self._collections: dict[str, bool] = {}
+
+    # -- the rule ----------------------------------------------------------
+
+    def _runner(self, record: dict, ran_by) -> str:
+        """Who ran *record*'s run: *ran_by* when the caller knows it, else the
+        record's, else the dataflow's owner, whose store holds it."""
+        if ran_by is not None:
+            return str(ran_by)
+        return str(record.get("ranBy") or self.store_key)
+
+    @staticmethod
+    def _ids(record: dict) -> tuple[list[str], list[str]] | None:
+        """The datasets and collections *record*'s run read, or None when it
+        says nothing of them."""
+        read = record.get("reads")
+        if not isinstance(read, dict):
+            return None
+        datasets, collections = read.get("datasets"), read.get("collections")
+        if not isinstance(datasets, list) or not isinstance(collections, list):
+            return None
+        return [str(i) for i in datasets if i], [str(i) for i in collections if i]
+
+    def _needs_a_look(self, record, ran_by) -> tuple[list[str], list[str]] | None:
+        """The ids the reader must be able to read for *record*'s text, or
+        None when nothing is to be looked up: the reader ran it, its run read
+        nothing, or what it read is not known."""
+        if not isinstance(record, dict) or (self.reader_key and self._runner(record, ran_by) == self.reader_key):
+            return None
+        return self._ids(record)
+
+    def may_read(self, record, *, ran_by=None) -> bool:
+        """Whether the reader reads what *record*'s run printed."""
+        if not isinstance(record, dict):
+            return True
+        if self.reader_key and self._runner(record, ran_by) == self.reader_key:
+            return True
+        ids = self._ids(record)
+        if ids is None:
+            return False
+        datasets, collections = ids
+        if not datasets and not collections:
+            return True
+        self._look_up(datasets, collections)
+        return all(self._datasets.get(i) for i in datasets) and all(self._collections.get(i) for i in collections)
+
+    def prepare(self, records, *, ran_by=None) -> None:
+        """Look up at once what the reader must read of each of *records*, so
+        :meth:`may_read` asks nothing more for them."""
+        datasets: list[str] = []
+        collections: list[str] = []
+        for record in records:
+            ids = self._needs_a_look(record, ran_by)
+            if ids is not None:
+                datasets.extend(i for i in ids[0] if i not in datasets)
+                collections.extend(i for i in ids[1] if i not in collections)
+        if datasets or collections:
+            self._look_up(datasets, collections)
+
+    def shown(self, record, *, ran_by=None):
+        """*record* as the reader reads it: whole, or with what its run
+        printed withheld (:func:`withheld`); never who ran it or what it read."""
+        if not isinstance(record, dict):
+            return record
+        if self.may_read(record, ran_by=ran_by):
+            return {key: value for key, value in record.items() if key not in FACTS}
+        return withheld(record)
+
+    # -- the lookups, as the reader's own runs make them ---------------------
+
+    def _account(self):
+        """The reader's account, the dataflow's owner's when no one is named."""
+        if self.reader is not None:
+            return self.reader
+        try:
+            from utk_curio.backend.app.projects.models import Project
+            from utk_curio.backend.extensions import db
+
+            project = db.session.get(Project, self.dataflow_id)
+            return project.owner if project is not None else None
+        except Exception:  # noqa: BLE001 - no owner to read as: nothing resolves
+            return None
+
+    def _look_up(self, datasets: list[str], collections: list[str]) -> None:
+        datasets = [i for i in datasets if i not in self._datasets]
+        collections = [i for i in collections if i not in self._collections]
+        if not datasets and not collections:
+            return
+        account = self._account()
+        lock = _LOOKUPS.get()
+        with lock if lock is not None else contextlib.nullcontext():
+            resolved = self._resolved_datasets(account, datasets) if datasets else set()
+            found = self._found_collections(account, collections) if collections else set()
+        for dataset_id in datasets:
+            self._datasets[dataset_id] = dataset_id in resolved
+        for dataset_id in collections:
+            self._collections[dataset_id] = dataset_id in found
+
+    def _resolved_datasets(self, account, ids: list[str]) -> set[str]:
+        """The ids of *ids* that resolve for *account* on this dataflow, as
+        its own runs resolve them; none when the lookup fails."""
+        if account is None:
+            return set()
+        try:
+            from utk_curio.backend.app.datasets.service import DatasetCatalogService
+
+            return set(DatasetCatalogService(account).resolve_execution_paths(ids, dataflow_id=self.dataflow_id))
+        except Exception:  # noqa: BLE001 - what cannot be looked up is not read
+            return set()
+
+    def _found_collections(self, account, ids: list[str]) -> set[str]:
+        """The ids of *ids* that are collections *account* finds on this
+        dataflow, as its own runs find them before they read their files."""
+        if account is None:
+            return set()
+        try:
+            from utk_curio.backend.app.discovery.service import DiscoveryService
+
+            service = DiscoveryService(key_of(account), user=account, dataflow_id=self.dataflow_id)
+        except Exception:  # noqa: BLE001 - what cannot be looked up is not read
+            return set()
+        found = set()
+        for dataset_id in ids:
+            try:
+                service.collection(dataset_id)
+            except Exception:  # noqa: BLE001 - one the account does not find
+                continue
+            found.add(dataset_id)
+        return found

@@ -482,6 +482,9 @@ def _execute_tool_request(
                 project_id=project_id,
                 target=loop_ctx.get("target"),
                 params=req.get("params") or {},
+                # Who the run is for, which a Solve's thread names where no
+                # request does: what a run printed is theirs to read or not.
+                reader=loop_ctx.get("asker"),
             )
             if status == "refused" and tool_id in _WEB_READS:
                 # A web read with no URL or no query, which the model can

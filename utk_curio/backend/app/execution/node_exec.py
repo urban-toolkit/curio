@@ -66,6 +66,10 @@ class NodeRun:
     # runs nothing, as a dashboard viewer's step does (:func:`_reused`). A
     # Play's request never says so, and always runs.
     reuse_kept: bool = False
+    # Step 5.11: what the runs that made the outputs this run reads had read,
+    # by output name, as a run on the server knows them of its own steps,
+    # which no journal may hold (:func:`_what_it_read`).
+    input_reads: dict | None = None
 
     @classmethod
     def from_request_json(cls, body: dict) -> "NodeRun":
@@ -540,12 +544,14 @@ def exec_user_key(user):
         return None
 
 
-def record_runtime_outcome(user, *, node_id, dataflow_id, code, stdout, stderr, output, duration_ms):
+def record_runtime_outcome(user, *, node_id, dataflow_id, code, stdout, stderr, output, duration_ms, reads=None):
     """Per-node runtime journal write (memo dev/67-2, DEC-052).
 
     Best-effort and observational: agents read this to answer "what ran, what
     failed, and why"; an execution response is never delayed or failed over
-    it. Skipped when the run has no node/project identity (unsaved canvas)."""
+    it. Skipped when the run has no node/project identity (unsaved canvas).
+    The record is *user*'s run, and *reads* is what it read
+    (:func:`_what_it_read`), which decide who else reads what it printed."""
     from utk_curio.backend.app.execution import runtime_journal
     from utk_curio.backend.app.projects.services import _user_dir_key
 
@@ -556,8 +562,34 @@ def record_runtime_outcome(user, *, node_id, dataflow_id, code, stdout, stderr, 
             _user_dir_key(user), dataflow_id, node_id,
             code=code, stdout=stdout, stderr=stderr, output=output,
             started_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-            duration_ms=duration_ms,
+            duration_ms=duration_ms, reads=reads,
         )
+
+
+def _what_it_read(user, run: NodeRun, names, *, owners, journal_on, dataset_ids=(), collection_ids=()):
+    """What *run* read (step 5.11, ``run_text.reads``): the datasets and the
+    collections it was handed, with what the runs that made the outputs it
+    reads (*names*) had read, as the run on the server it is a step of knows
+    them (``NodeRun.input_reads``), else as the dataflow's journal records
+    them: its owner's store's (*owners*' for an editor she invited), on the
+    dataflow or a hosted guest's copy of it (*journal_on*). None, not known,
+    when an output it reads was made by a run that says nothing of it."""
+    from utk_curio.backend.app.execution import run_text, runtime_journal
+
+    store = owners.store_key if owners is not None else exec_user_key(user)
+    upstream = runtime_journal.reads_of_outputs(
+        store, journal_on or run.dataflow_id, names, given=run.input_reads,
+    ) if names else []
+    return run_text.reads(dataset_ids, collection_ids, upstream=upstream)
+
+
+def for_the_page(answer: tuple[dict, int]) -> tuple[dict, int]:
+    """A Play's reply as its page reads it: what the run read stays on the
+    server, which keeps it with the run's record and its step (step 5.11)."""
+    reply, status = answer
+    if isinstance(reply, dict) and "reads" in reply:
+        reply = {key: value for key, value in reply.items() if key != "reads"}
+    return reply, status
 
 
 def execute_python_node(user, session_token: str | None, run: NodeRun) -> tuple[dict, int]:
@@ -1112,9 +1144,13 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
     if saved_inputs:
         body["saved_paths"] = saved_inputs
     dataset_paths = None
+    collections = None
     exec_secrets = None
     user_key = None
     media_dir = None
+    # The dataflow whose runtime journal the run's outcome is recorded in,
+    # whose records also say what the outputs it reads were made of.
+    journal_on = _journal_on(user, run, visitor)
     if language == "python":
         from utk_curio.backend.app.datasets.infrastructure import left_out_files
 
@@ -1133,7 +1169,9 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
             exec_model_weights = resolve_fetched_weights(run.code, user, run.dataflow_id) if exec_models else {}
         if unavailable:
             return _unavailable_reply(
-                user, run, input_ref, unavailable, started=t0, journal_on=_journal_on(user, run, visitor),
+                user, run, input_ref, unavailable, started=t0, journal_on=journal_on,
+                reads=_what_it_read(user, run, access.names, owners=owners, journal_on=journal_on,
+                                    dataset_ids=list(dataset_paths or {})),
             ), 200
         # Under isolation the sandbox gives each user a persistent work directory,
         # so a node's relative reads and writes land somewhere that belongs to
@@ -1243,12 +1281,18 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
 
     installed_dataset, dataset_diagnostic = _install_output(user, run, visitor, output, tag=tag)
 
+    # What the run read, which decides who else reads what it printed.
+    run_reads = _what_it_read(
+        user, run, access.names, owners=owners, journal_on=journal_on,
+        dataset_ids=list(dataset_paths or {}), collection_ids=list(collections or {}),
+    )
     record_runtime_outcome(
         user,
         node_id=run.node_id,
-        dataflow_id=_journal_on(user, run, visitor),
+        dataflow_id=journal_on,
         code=run.code, stdout=stdout, stderr=stderr, output=output,
         duration_ms=(time.perf_counter() - t0) * 1000.0,
+        reads=run_reads,
     )
 
     # Deliberately a SIBLING of the journal call, not a line inside it:
@@ -1283,6 +1327,9 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
         'output': output,
         'installedDataset': installed_dataset,
         'datasetDiagnostic': dataset_diagnostic,
+        # For a step of a run on the server, which keeps it with the step
+        # (``runs/service.py``); a Play's page is never sent it (:func:`for_the_page`).
+        'reads': run_reads,
     }
     if language == "python":
         reply['missingModule'] = _missing_module(
@@ -1293,20 +1340,22 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
 
 def _unavailable_reply(
     user, run: NodeRun, input_ref: dict, unavailable: dict, *, started: float, journal_on: str | None,
+    reads=None,
 ) -> dict:
     """The reply of a Python run whose code reads a file Curio downloads on
     first use that could not be downloaded (*unavailable*, ``{key:
     message}``): a file the pip package leaves out, or the weights a model
     package's ``fetch`` names. A failed run whose error is the download's
     own, recorded as a failed run is, in the runtime journal of *journal_on*
-    (:func:`_journal_on`). The sandbox is not asked to run code that would
-    fail at that read."""
+    (:func:`_journal_on`), with what it read (*reads*). The sandbox is not
+    asked to run code that would fail at that read."""
     stderr = "\n\n".join(unavailable.values())
     output = {'path': '', 'dataType': 'str'}
     duration_ms = (time.perf_counter() - started) * 1000.0
     record_runtime_outcome(
         user, node_id=run.node_id, dataflow_id=journal_on,
         code=run.code, stdout=[], stderr=stderr, output=output, duration_ms=duration_ms,
+        reads=reads,
     )
     _monitor_counters.record_execution(
         language="python", node_type=run.node_type, ok=False, duration_ms=duration_ms,
@@ -1326,6 +1375,7 @@ def _unavailable_reply(
         'installedDataset': None,
         'datasetDiagnostic': None,
         'missingModule': None,
+        'reads': reads,
     }
 
 

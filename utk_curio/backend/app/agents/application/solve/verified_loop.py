@@ -407,7 +407,7 @@ class VerifiedRounds:
             "nodeType": self.node_type,
             "intent": self.node.get("goal"),
             "nodeContext": node_context.compose_node_context(
-                self.user_key, self.project_id, self.spec, self.node_id
+                self.user_key, self.project_id, self.spec, self.node_id, reader=self.acting_user,
             ),
         }
         if self.is_data_loading and self.grounding_ctx is not None:

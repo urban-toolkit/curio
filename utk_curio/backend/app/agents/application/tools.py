@@ -1633,7 +1633,7 @@ def discovery_sources_contacted(params: dict) -> int:
 
 
 def execute_read_tool(
-    tool_id: str, *, user_key: str, project_id: str, target: dict | None, params: dict
+    tool_id: str, *, user_key: str, project_id: str, target: dict | None, params: dict, reader=None,
 ) -> tuple[str, str]:
     """Execute one granted read contract; returns ``(status, text)``, never
     raises (a tool failure is data the model recovers from, not a run error).
@@ -1643,6 +1643,11 @@ def execute_read_tool(
     is untrusted context data — bounded, and the dataflow read passes
     ``strip_agent_state`` so agent-private sections never enter model context
     (the rule-9 posture applies to tool output too).
+
+    *reader* is the account the run asks for, which a job's thread names
+    (its asker); else the request's account. ``node.runtime.read`` hands it
+    what a run printed only when it may read every dataset the run read
+    (``execution/run_text.py``).
     """
     from utk_curio.backend.app.agents.repositories import project_agents
     from utk_curio.backend.app.projects import storage as projects_storage
@@ -1704,7 +1709,7 @@ def execute_read_tool(
                 return "error", agent_text.message("tools.node-not-in-spec", node_id=repr(node_id))
             return "ok", _truncate(json.dumps(node, ensure_ascii=False))
         if tool_id == "node.runtime.read":
-            from utk_curio.backend.app.execution import runtime_journal
+            from utk_curio.backend.app.execution import run_text, runtime_journal
 
             node_id = _resolve_node_id(target, params)
             if not node_id:
@@ -1717,17 +1722,19 @@ def execute_read_tool(
             # — what its CODE did and what its RENDER drew. The run leads when
             # there is one; a grammar node has only its render; and a code node
             # that also rendered carries both, because a run that passed can
-            # still have drawn nothing (dev/136).
-            record = runtime_journal.read_record(user_key, project_id, node_id)
+            # still have drawn nothing (dev/136). Step 5.11: each as the asker
+            # reads it, what it printed withheld when they may not read it.
+            text = run_text.RunText(reader, store_key=user_key, dataflow_id=project_id)
+            ran = runtime_journal.read_record(user_key, project_id, node_id)
             render = runtime_journal.read_render_record(user_key, project_id, node_id)
-            if record is None and render is None:
+            if ran is None and render is None:
                 return "ok", json.dumps(
                     {"nodeId": node_id, "status": "never-executed"}, ensure_ascii=False
                 )
-            record = dict(record or render or {})
-            if record is not None and render is not None and (
-                runtime_journal.read_record(user_key, project_id, node_id) is not None
-            ):
+            text.prepare([ran, render])
+            ran, render = text.shown(ran), text.shown(render)
+            record = dict(ran or render or {})
+            if ran is not None and render is not None:
                 record["render"] = render
             executed_sha = record.get("executedCodeSha256")
             current_sha = runtime_journal.normalized_code_sha256(str(node.get("content") or ""))

@@ -469,7 +469,14 @@ def run_through_node(
     # uses, read from the owner's store as the editor's Play reads them.
     acting_key, owners = _acting_store(user_key, project_id, acting_user)
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
+    from utk_curio.backend.app.execution import run_text
     from utk_curio.backend.app.execution.node_exec import library_keys_of
+
+    # Step 5.11: each record is the run of the account it is for, and its run
+    # was handed every dataset and collection of the slice, whose nodes it
+    # reads from, which decide who else reads what it printed.
+    ran_by = acting_key or exec_user_key or user_key
+    slice_reads = run_text.reads(list(dataset_paths or {}), list(collections or {}))
 
     for index, node in enumerate(ordered):
         if progress is not None:
@@ -685,6 +692,7 @@ def run_through_node(
             code=content_text, stdout=stdout_raw, stderr=stderr_text, output=out,
             started_at=started_at,
             duration_ms=duration_ms, validation=as_validation,
+            ran_by=ran_by, reads=slice_reads,
         )
         if not ok:
             report["blocker"] = node.id
