@@ -1825,8 +1825,10 @@ class TestARowsSolveIsWorkOnItsNode:
     work on its node: while it runs, no Solve this node of that node and no
     Build & validate of its plan starts, and the listing names it
     (``validating``), so every tab shows its row running. While a build runs
-    on the plan, no row's Solve and no Solve this node of its nodes starts.
-    The server refuses each with 409 and says why. Review of #1635, B4."""
+    on the plan, no row's Solve and no Solve this node of its nodes starts,
+    and while a Solve of the whole plan runs on it, no Solve this node of
+    its nodes. The server refuses each with 409 and says why. Review of
+    #1635, B4, and of #1664's round 2, finding 3."""
 
     def test_while_a_rows_solve_runs_its_node_takes_no_other_solve_and_its_plan_no_build(
         self, client, user_and_token, tmp_curio, monkeypatch
@@ -1889,6 +1891,39 @@ class TestARowsSolveIsWorkOnItsNode:
         ))
         assert row[0] == 409 and "the plan is being built" in row[1], row
         assert solve[0] == 409 and "the plan is being built" in solve[1], (solve, started)
+        assert started == [], started
+
+    def test_while_the_whole_plan_is_solved_no_solve_this_node_of_its_nodes_starts(
+        self, client, user_and_token, tmp_curio, monkeypatch
+    ):
+        """A Solve of the whole plan runs on it: the Dataflow Builder's live
+        ``solve-batch`` job in this process, which writes and runs the plan's
+        nodes. Solve this node from the loader's Node Builder is refused with
+        409: the plan is being solved. On 581f253b36 it started beside the
+        batch (200). Review of #1664's round 2, finding 3."""
+        user, token = user_and_token
+        h = _Harness(client, user, token, monkeypatch)
+        node_builder = h.node_builder_attachment_id()
+        gate = threading.Event()
+
+        def _the_batch():
+            gate.wait(timeout=10)
+            yield "done", {}
+
+        batch = agent_jobs.start_job(
+            user_key=h.ukey, project_id=h.pid, attachment_id=h.att,
+            kind="solve-batch", job_id="a-whole-plan-solve", events=_the_batch(),
+        )
+        started = _no_solve_job(monkeypatch)
+        try:
+            solve = _answered(client.post(
+                f"/api/agents/projects/{h.pid}/attachments/{node_builder}/solve-node",
+                json={"nodeId": h.load}, headers=_auth(token),
+            ))
+        finally:
+            gate.set()
+            batch.thread.join(timeout=5)
+        assert solve[0] == 409 and "the plan is being solved" in solve[1], (solve, started)
         assert started == [], started
 
 
