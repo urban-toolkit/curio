@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
 import { useReactFlow, useStore } from "reactflow";
 import { downloadLines } from "../../../utils/downloadLine";
-import { resolveNodeDisplayLabel } from "../../../utils/palettePackageFactoryDraft";
 import { AgentDock } from "./AgentDock";
 import { AgentChatPanel } from "./AgentChatPanel";
 import { workingText } from "./AgentAvatarBadge";
@@ -12,26 +11,14 @@ import type { AgentAttachment } from "../../../services/agents";
 import { useAgentAttachmentsContext } from "../../../providers/agents";
 import { usePeopleHere } from "../../../providers/collab/usePeopleHere";
 import { composeAgentRunContext, skillsApi } from "../../../services/agents";
-import { solveNodeBlockerFor } from "../../../services/agents/planBuild";
+import { solveNodeHoldFor } from "../../../services/agents/planBuild";
 import { useAgentCanvasMutations } from "./useAgentCanvasMutations";
+import { canvasReading, nodeNameIn, upstreamGraphOf } from "./upstreamGraph";
 import { useFlowContext } from "../../../providers/FlowProvider";
 import { useUserContext } from "../../../providers/userContext";
 import { useSlideDrawerPresentation } from "../../../hook/useSlideDrawerPresentation";
 
 const NO_ATTACHMENTS: AgentAttachment[] = [];
-
-/** The name a node's header shows, from the store's node; null when it is not
- *  on the canvas. */
-function nodeNameIn(state: any, nodeId: string): string | null {
-  const node = state.nodeInternals?.get(nodeId);
-  if (!node?.data) return null;
-  try {
-    return resolveNodeDisplayLabel(node.data) || null;
-  } catch {
-    // An unregistered node type is not worth blanking a name over.
-    return null;
-  }
-}
 
 /**
  * What each node and connection agent is attached to, as the canvas names it:
@@ -120,6 +107,17 @@ export const AgentDockOverlay: React.FC = () => {
   );
   const nodeNames = useMemo(() => JSON.parse(nodeNamesOnCanvas) as Record<string, string>, [nodeNamesOnCanvas]);
   const nodeNameOf = useCallback((nodeId: string) => nodeNames[nodeId] ?? null, [nodeNames]);
+  // What the upstream rule reads (`upstreamWaitOf`), read once: the canvas
+  // off React Flow's store as one string, so only a change the rule sees
+  // draws the chat again, and the nodes whose source waits off the agents'
+  // list. Solve this node and the chat's plan cards wait on the same reading.
+  const canvasRead = useStore(useCallback((state: any) => canvasReading(state), []));
+  const agentsNow = ctx?.attachments ?? NO_ATTACHMENTS;
+  const solveWaitingNow = ctx?.solveWaiting;
+  const upstream = useMemo(
+    () => upstreamGraphOf(canvasRead, agentsNow, solveWaitingNow),
+    [canvasRead, agentsNow, solveWaitingNow],
+  );
   // Who is at work in the dataflow's room, for the rail's running dots, as
   // their chips in the dock say it.
   const here = usePeopleHere();
@@ -191,6 +189,13 @@ export const AgentDockOverlay: React.FC = () => {
   const shown = selected ?? lastShownRef.current?.attachment ?? null;
   const shownAttachments = selected ? ctx.attachments : lastShownRef.current?.attachments ?? NO_ATTACHMENTS;
   const shownNames = selected ? targetNames : lastShownRef.current?.targetNames ?? {};
+  // No Solve of a node starts while a build runs on its plan, while its
+  // plan's row Solves it, or while a node upstream of it is not ready: its
+  // line says why, and after which node, as the node's row says it.
+  const solveNodeHold =
+    shown?.target.kind === "node" && shown.target.targetId
+      ? solveNodeHoldFor(shown.target.targetId, ctx.attachments, ctx.simulating, upstream)
+      : null;
 
   const onDetach = (attachmentId: string) => {
     if (ctx.selectedId === attachmentId) ctx.closeChat();
@@ -288,13 +293,10 @@ export const AgentDockOverlay: React.FC = () => {
                   : undefined
               }
               solveNodeActivity={ctx.solveNodeActivity[shown.attachmentId] ?? null}
-              // No Solve of a node starts while a build runs on its plan, or
-              // while its plan's row Solves it.
-              solveNodeBlocker={
-                shown.target.kind === "node" && shown.target.targetId
-                  ? solveNodeBlockerFor(shown.target.targetId, ctx.attachments, ctx.simulating)
-                  : null
-              }
+              solveNodeBlocker={solveNodeHold?.hint ?? null}
+              solveNodeWaitsFor={solveNodeHold?.words ?? null}
+              // The same reading, for the chat's plan cards: each row waits on it.
+              upstream={upstream}
               onDismissProposal={(proposalId) =>
                 ctx.dismissProposal(shown.attachmentId, proposalId)
               }

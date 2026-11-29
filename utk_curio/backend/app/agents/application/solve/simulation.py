@@ -28,6 +28,7 @@ from utk_curio.backend.app.agents.application.solve import run_node as agents_ru
 from utk_curio.backend.app.agents.application.solve import session as agents_session
 from utk_curio.backend.app.agents.application.solve import validate as agents_validate
 from utk_curio.backend.app.agents.domain import document_validation
+from utk_curio.backend.app.agents.domain import plan_topology
 from utk_curio.backend.app.agents.domain.counts import count_label
 from utk_curio.backend.app.agents.repositories import sessions
 from utk_curio.backend.app.collaboration import dataflow_docs
@@ -109,8 +110,9 @@ def built_sentence(nodes: list[tuple], agent: str | None) -> str:
 
 
 def _ordered_plan_refs(plan: dict) -> list[str]:
-    """Plan refs in topological order (mint's depth math), stable within a
-    level by plan order — upstream validates before downstream generates."""
+    """Plan refs in topological order over the plan's data connections
+    (mint's depth math), stable within a level by plan order — upstream
+    validates before downstream generates."""
     depths = agents_plans._plan_depths(plan.get("nodes", []), plan.get("edges", []))
     return [
         n["ref"]
@@ -123,8 +125,12 @@ def _ordered_plan_refs(plan: dict) -> list[str]:
 
 def _reading_from(plan: dict, refs) -> set[str]:
     """*refs* and every node of *plan* that reads from one of them, through
-    the plan's connections."""
-    edges = [(e.get("from"), e.get("to")) for e in plan.get("edges") or [] if isinstance(e, dict)]
+    the plan's data connections: an interaction link carries a selection and
+    runs nothing (``run_plan.ancestors``)."""
+    edges = [
+        (e.get("from"), e.get("to")) for e in plan.get("edges") or []
+        if isinstance(e, dict) and not plan_topology.is_interaction_edge(e)
+    ]
     reached = set(refs)
     frontier = list(reached)
     while frontier:

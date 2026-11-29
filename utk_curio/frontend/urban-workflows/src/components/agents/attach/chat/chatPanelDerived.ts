@@ -20,7 +20,7 @@ import {
   type AgentRunStatus,
   type RunStatusDisplay,
 } from "../../../../services/agents";
-import { isBuiltNode } from "../../../../services/agents/planBuild";
+import { isBuiltNode, type UpstreamGraph } from "../../../../services/agents/planBuild";
 import type { PlanNodeReviewState } from "../../content/AgentReviewCard";
 
 /** Whether the chat draws *turn*: a turn the runtime keeps for the agents
@@ -344,7 +344,8 @@ export function canvasUnchangedFor(attachment: AgentAttachment, turns: AgentSess
 
 /** What runs on a plan now, as the chat streams it: the live batch's runs,
  * its reasons and notices, the nodes it waits on the person for, and the
- * running build's narration. */
+ * running build's narration; and the canvas the plan's nodes are on, as the
+ * upstream rule reads it. */
 export interface PlanLive {
   solveProgress?: Record<string, string>;
   solveErrors?: Record<string, string>;
@@ -354,6 +355,9 @@ export interface PlanLive {
    *  (`sourceWait: "search"`). */
   solveWaiting?: Array<{ nodeId: string; kind: string; sourceWait?: string }>;
   simulationActivity?: string;
+  /** The dock's reading of the canvas (`upstreamWaitOf`), which its rows
+   *  wait on, as Solve this node does. */
+  upstream?: UpstreamGraph;
 }
 
 /** A landed plan's card gets the plan's per-node state: the attachment's
@@ -368,7 +372,8 @@ export interface PlanLive {
  * Reasons and notices are the live batch's words, over those the plan's
  * ledger keeps of the last Solve (`nodeReasons`), which a reload and every
  * tab read, said only of a node still not built, and not while a batch runs,
- * whose stream says its own. */
+ * whose stream says its own. The canvas the dock reads (*live*'s `upstream`)
+ * rides along: each row waits on it. */
 export function planNodeStateFor(
   attachment: AgentAttachment,
   part: AgentChangePart,
@@ -428,6 +433,7 @@ export function planNodeStateFor(
     waitsForSearch: (live.solveWaiting ?? [])
       .filter((w) => w.kind === "dataset-selection" && w.sourceWait === "search")
       .map((w) => w.nodeId),
+    upstream: live.upstream,
   };
 }
 

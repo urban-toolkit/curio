@@ -18,23 +18,28 @@ export interface RowSources {
  * opens the chat of its node's own agent; its state in one word, or a tick
  * once its code landed and a check ran on it ("Not checked" when none did);
  * its Solve while it can run and its Run once built, which waits, saying why,
- * while a build runs on the plan; then what it does, and why it failed when it
- * did. A row whose node waits for the person's pick goes to its own sources,
- * and one whose Finder found no usable source to that Finder's chat, to ask
- * for another search. */
+ * while a run goes on over the plan or a node upstream of it is not ready;
+ * then what it does, and why it failed when it did. A row that waits on a
+ * node upstream says after which, a built one in the place of Not checked. A
+ * row whose node waits for the person's pick goes to its own sources, and one
+ * whose Finder found no usable source to that Finder's chat, to ask for
+ * another search. */
 export const PlanNodeRow: React.FC<{
   node: { ref: string; nodeType: string; title: string; intent: string; expects?: string; scenario?: string };
   view: PlanRowView;
   /** Its Solve may start now. */
   solvable: boolean;
-  /** Why its Run may not start now: a build runs on the plan. */
+  /** Why its Run may not start now: a run over the plan, or a node upstream
+   *  of it that is not ready. */
   runBlocker?: string | null;
   /** How its code was checked, once built: ran, valid, written. */
   check: string | null;
   /** What a build or a Solve does on it now. */
   atWork: string | null;
-  /** The node upstream of it it waits for, by name. */
+  /** The node upstream of it it waits for, by name, and why, on the tooltip
+   *  of its "after". */
   afterLabel: string | null;
+  afterHint?: string | null;
   /** Why it failed, and a notice that is no failure. */
   reason: string | null;
   notice: string | null;
@@ -56,6 +61,7 @@ export const PlanNodeRow: React.FC<{
   check,
   atWork,
   afterLabel,
+  afterHint = null,
   reason,
   notice,
   onSolve,
@@ -122,6 +128,13 @@ export const PlanNodeRow: React.FC<{
           <span className={styles.planRowBuilding} data-tooltip={atWork ?? undefined}>
             Building…
           </span>
+        ) : (view === "after" || view === "done") && afterLabel ? (
+          // It waits on a node upstream of it, its Solve or, built, its Run:
+          // its word says after which, in the place of Not checked, and why
+          // on its tooltip.
+          <span className={styles.planRowAfter} data-tooltip={afterHint ?? undefined}>
+            after {afterLabel}
+          </span>
         ) : view === "done" && !ticked ? (
           <span className={styles.planRowAfter} data-tooltip={ROW_UNCHECKED.says}>
             {ROW_UNCHECKED.word}
@@ -159,8 +172,6 @@ export const PlanNodeRow: React.FC<{
           <span className={styles.planRowWaits}>{ROW_WAIT_WORDS["awaiting-install"]}</span>
         ) : view === "failed" ? (
           <span className={styles.planRowFailed}>Failed</span>
-        ) : view === "after" && afterLabel ? (
-          <span className={styles.planRowAfter}>after {afterLabel}</span>
         ) : null}
         {onSolve && solvable && !building ? (
           <button
