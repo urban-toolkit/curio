@@ -19,7 +19,7 @@ import {
   STOP_SOLVE_HINT,
 } from "../../components/agents/attach/AgentBuilderStrip";
 import { modalStackDepth } from "../../components/ModalShell";
-import type { AgentAttachment } from "../../services/agents";
+import type { AgentAttachment, AgentRemedy } from "../../services/agents";
 
 const attachment = (session: AgentAttachment["builderSession"]): AgentAttachment =>
   ({
@@ -840,6 +840,71 @@ describe("AgentBuilderStrip — dev/131 the session, and nodes that depend on yo
     expect(screen.getByRole("button", { name: "Show its sources" })).toBeEnabled();
     // Only a is named as needing a source: b waits on it.
     expect(words()).toHaveTextContent(/^Paused · a needs a source$/);
+  });
+
+  /** The plan a and b landed as, refs `ra` and `rb`, its ledger at
+   *  *nodeStates*. */
+  const planned = (nodeStates: Record<string, string>): AgentAttachment =>
+    ({
+      ...attachment({ phase: "applied", nodeStates, nodeIds: { ra: "a", rb: "b" } }),
+      planProposal: {
+        proposalId: "pp1",
+        tool: "dataflow.plan.write",
+        nodeId: "",
+        summary: "Plan · 2 nodes",
+        status: "applied",
+        appliedRefs: ["ra", "rb"],
+        nodeIds: { ra: "a", rb: "b" },
+      },
+    }) as AgentAttachment;
+
+  // After a Solve the person stopped, or one that ran out of time, the client
+  // keeps nothing of what it waited for; the line reads the waits the server
+  // keeps, and still goes to them, as while every node left waited on them.
+  // Review of #1664's round 3.
+  it.each([
+    ["stopped", "Stopped", "this chat's card of its candidates (waitsForYou)"],
+    ["budget", "Out of time", "this chat's card of its candidates (waitsForYou)"],
+    ["stopped", "Stopped", "its ledger (awaiting-source)"],
+  ])("after a Solve that ended %s, a loader whose pick waits keeps Show its sources, read off %s", (endedBy, phaseWords, how) => {
+    const agent = how.startsWith("its ledger")
+      ? planned({ ra: "awaiting-source", rb: "created" })
+      : ({ ...attachment({ phase: "applied", nodeRuns: { a: "pending", b: "pending" } }), waitsForYou: ["a"] } as AgentAttachment);
+    render(<AgentBuilderStrip attachment={agent} onSolve={jest.fn()} solveEndedBy={endedBy} onShowSources={jest.fn()} />);
+    expect(words()).toHaveTextContent(new RegExp(`^${phaseWords} · 2 left · a needs a source$`));
+    expect(screen.getByRole("button", { name: "Show its sources" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: /^(Solve|Retry)/ })).toBeNull();
+  });
+
+  it("after a Solve that ended stopped, a loader whose ledger waits for another search keeps Open its Dataset Finder", () => {
+    render(
+      <AgentBuilderStrip
+        attachment={planned({ ra: "awaiting-search", rb: "created" })}
+        onSolve={jest.fn()}
+        solveEndedBy="stopped"
+        onShowSources={jest.fn()}
+      />,
+    );
+    expect(words()).toHaveTextContent(/^Stopped · 2 left · a needs a source: ask its Dataset Finder for another search$/);
+    expect(screen.getByRole("button", { name: "Open its Dataset Finder" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: /^(Solve|Retry)/ })).toBeNull();
+  });
+
+  // The last whole-plan Solve said the loader waited for the person's pick
+  // (its remedy); the pick and the loader's row's Solve built it since.
+  it("a loader its plan's ledger built waits for no pick, whatever the last Solve's remedy said", () => {
+    render(
+      <AgentBuilderStrip
+        attachment={planned({ ra: "validated", rb: "created" })}
+        onSolve={jest.fn()}
+        solveEndedBy="stopped"
+        solveRemedies={{ a: { kind: "dataset-selection", attachmentId: "att-df", nodeId: "a" } as AgentRemedy }}
+        onShowSources={jest.fn()}
+      />,
+    );
+    expect(words()).toHaveTextContent(/^Stopped · 1 left$/);
+    expect(screen.queryByRole("button", { name: "Show its sources" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Solve" })).toBeEnabled();
   });
 });
 
