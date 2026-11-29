@@ -195,6 +195,45 @@ def _her_add_to_project(client, h, alice_token: str, dataset_id: str) -> None:
     assert added.status_code == 200, added.get_data(as_text=True)
 
 
+def _her_add_to_all_projects(client, h, alice_token: str, dataset_id: str) -> None:
+    """Alice's Add to all projects of *dataset_id*: each dataflow of hers,
+    the harness's among them, gets it through its owner's install
+    (``datasets/application/owner_operations.py``'s ``install``)."""
+    added = client.post("/api/datasets/defaults", json={"datasetId": dataset_id}, headers=_auth(alice_token))
+    assert added.status_code == 200, added.get_data(as_text=True)
+    projects = {project["id"]: project for project in added.get_json().get("projects") or []}
+    assert projects.get(h.pid, {}).get("ok"), added.get_json()
+
+
+def _her_install_card_applied(client, h, alice_token: str, dataset_id: str) -> None:
+    """Alice's Apply of an install card for *dataset_id* in the loader's
+    Dataset Finder chat, the card stored as a mint stores one
+    (``proposals/apply._apply_dataset_install``)."""
+    from utk_curio.backend.app.agents.application import attachments, spec_reads
+    from utk_curio.backend.app.agents.application.proposals import store
+    from utk_curio.backend.app.agents.domain import content
+
+    finder_id = h.finder_attachment_id()
+    assert finder_id, "the loader's wait is held by its Dataset Finder"
+    spec = spec_reads._live_spec_or_404(h.ukey, h.pid)
+    session_id = (attachments.get_attachment(spec, finder_id) or {}).get("sessionId")
+    proposal_id = "her-install-card"
+    summary = f"Add {dataset_id} to the dataflow"
+    part = content.make_proposal_part(
+        proposal_id=proposal_id, tool="dataset.install", summary=summary, preview=dataset_id,
+        pins={"datasetId": dataset_id},
+    )
+    store._store_proposal(
+        h.ukey, h.pid, spec, {"attachment_id": finder_id, "session_id": session_id},
+        {"proposalId": proposal_id, "tool": "dataset.install", "datasetId": dataset_id,
+         "summary": summary, "status": "pending"},
+        part,
+    )
+    applied = client.post(f"/api/agents/projects/{h.pid}/attachments/{finder_id}/proposals/{proposal_id}/apply",
+                          headers=_auth(alice_token))
+    assert applied.status_code == 200, applied.get_data(as_text=True)
+
+
 def _her_card_on_his_pick(client, db, user_and_token, monkeypatch, *, plan=None):
     """Alice's build, before she invited Bob, asked each loader's Dataset
     Finder, whose card offers a dataset of her own; Bob, invited then, picks
@@ -424,6 +463,38 @@ class TestSharedTextAddsNothingOfHers:
         assert hers not in _held_by_the_dataflow(h)
         [request] = _requests_of(client, h, alice_token)
         assert (request["datasetId"], sorted(request["nodeIds"])) == (hers, sorted([parks, schools])), request
+        assert not _ran(h, hers), h.exec_payloads
+
+    def test_her_builds_request_then_his_pick_of_her_row_make_one_card_his_drawer_lists(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        """The other order: her build asks for her dataset first, which no
+        editor's drawer lists, then Bob picks her row on her Dataset Finder's
+        card (#1652's F2b). His pick joins her build's request, one card
+        naming both loaders, and his drawer lists it, as it lists every
+        request he asked for."""
+        from utk_curio.backend.app.projects import access
+
+        alice, alice_token = user_and_token
+        bob = _account(db, "bob", "Bob", BOB_TOKEN)
+        hers = _a_dataset(alice, "Library branches")
+        h = _Harness(client, alice, alice_token, monkeypatch, plan=TWO_LOADERS,
+                     discover_replies=[_catalog_candidates((hers, "Library branches", 90))], dl_replies=[_reads(hers)])
+        h.simulate("auto")
+        access.add_editor(alice, h.pid, "bob")
+        parks, schools = h.ref_ids()["parks"], h.ref_ids()["schools"]
+        _bob_changes(h, bob, schools, goal=f"load the schools from {hers}")
+        h.simulate("auto")
+        [request] = _requests_of(client, h, alice_token)
+        assert (request["datasetId"], request["nodeIds"], request.get("herBuild")) == (hers, [schools], True), request
+        assert _requests_of(client, h, BOB_TOKEN) == []
+        h.token = BOB_TOKEN
+        picked = _select(h, h.finder_attachment_id(parks), [{"lane": "catalog", "key": hers}])
+        assert picked.status_code == 200, picked.get_data(as_text=True)
+        [request] = _requests_of(client, h, alice_token)
+        assert (request["datasetId"], sorted(request["nodeIds"])) == (hers, sorted([parks, schools])), request
+        assert [r["datasetId"] for r in _requests_of(client, h, BOB_TOKEN)] == [hers]
+        assert hers not in _held_by_the_dataflow(h)
         assert not _ran(h, hers), h.exec_payloads
 
 
@@ -827,10 +898,12 @@ class TestAnEditorsWaitSaysWhoseReviewItIs:
 # ── A request that outlives its need ─────────────────────────────────────────
 
 
-class TestHerOwnAddToProjectSettlesHisRequest:
-    """When the owner adds the dataset herself, with Add to project, an
-    editor's request for it asks for what the dataflow lists: it leaves her
-    review, as her Apply of it would. A build of hers never settles one."""
+class TestHerOwnAddSettlesHisRequest:
+    """When the owner adds the dataset herself, with Add to project, Add to
+    all projects or her Apply of an install card, an editor's request for it
+    asks for what the dataflow lists: it leaves her review, as her Apply of
+    it would. A build of hers never settles one, its add of a dataset Curio
+    ships included."""
 
     def test_her_add_to_project_settles_his_request_and_ends_the_loaders_wait(
         self, client, db, user_and_token, tmp_curio, monkeypatch
@@ -849,6 +922,54 @@ class TestHerOwnAddToProjectSettlesHisRequest:
         assert _plan_session(h)["nodeStates"]["load"] == "created"
         said = _resume_said(_listed(h, BOB_TOKEN)[h.att])
         assert said == "the source of Load boundaries was added: press Resume to build it", said
+
+    @pytest.mark.parametrize("add", ["all projects", "install card"])
+    def test_her_add_to_all_projects_or_her_install_cards_apply_settles_his_request_too(
+        self, client, db, user_and_token, tmp_curio, monkeypatch, add
+    ):
+        """Both are adds of her own, as Add to project is
+        (``owner_operations.install``, ``apply._apply_dataset_install``)."""
+        h, _alice, alice_token, _bob, _dataset_id = _a_loader_on(
+            client, db, user_and_token, monkeypatch, whose="shipped", dataset=SHIPPED,
+        )
+        h.token = BOB_TOKEN
+        assert _paused_on(h.simulate("auto")[-1][1]) == ("paused", ["load"])
+        assert [request["datasetId"] for request in _requests_of(client, h, alice_token)] == [SHIPPED]
+        her_add = _her_add_to_all_projects if add == "all projects" else _her_install_card_applied
+        her_add(client, h, alice_token, SHIPPED)
+        assert SHIPPED in _held_by_the_dataflow(h)
+        assert _requests_of(client, h, alice_token) == []
+        assert _requests_of(client, h, BOB_TOKEN) == []
+        assert _plan_session(h)["nodeStates"]["load"] == "created"
+        said = _resume_said(_listed(h, BOB_TOKEN)[h.att])
+        assert said == "the source of Load boundaries was added: press Resume to build it", said
+
+    def test_her_builds_add_of_a_shipped_dataset_settles_no_request(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        """Her build adds a dataset Curio ships that its loader reads, but a
+        build is no add of hers: his request for the same dataset stays in
+        her review."""
+        from utk_curio.backend.app.projects import access
+
+        alice, alice_token = user_and_token
+        bob = _account(db, "bob", "Bob", BOB_TOKEN)
+        h = _Harness(client, alice, alice_token, monkeypatch, plan=TWO_LOADERS, discover_replies=[NOTHING_FOUND],
+                     dl_replies=[_reads(SHIPPED)])
+        access.add_editor(alice, h.pid, "bob")
+        ids = h.ref_ids()
+        _bob_changes(h, bob, ids["parks"], goal=f"load the parks from {SHIPPED}")
+        _bob_changes(h, bob, ids["schools"], goal=f"load the schools from {SHIPPED}")
+        h.token = BOB_TOKEN
+        h.validate("parks")
+        [request] = _requests_of(client, h, alice_token)
+        assert (request["datasetId"], request["nodeIds"]) == (SHIPPED, [ids["parks"]]), request
+        h.token = alice_token
+        h.validate("schools")
+        assert _read_by_the_loader(h, ids["schools"]) == [SHIPPED], h.node_content(ids["schools"])
+        assert SHIPPED in _held_by_the_dataflow(h)
+        assert [(r["datasetId"], r["nodeIds"]) for r in _requests_of(client, h, alice_token)] == [
+            (SHIPPED, [ids["parks"]])]
 
 
 # ── A plan's Solve ───────────────────────────────────────────────────────────
