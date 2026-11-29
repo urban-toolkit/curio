@@ -108,16 +108,18 @@ def _intent_for(
     # apply, and the goal is what a per-node content request carries: it is how
     # a scripted responder knows WHICH node it is being asked to fill.
     hints = [str(h) for h in sources]
-    tail = f" — reads {', '.join(hints)}" if hints else ""
+    reads = f"reads {', '.join(hints)}" if hints else ""
     if synthetic and not hints:
         # DEC-072: inline data in a data-loading node is grounded only when
         # synthetic data was ASKED for, and Solve reads the node's goal rather
         # than the chat -- so the word has to be here or the node cannot be
         # filled. ``source_grounding.SYNTHETIC_MARKERS`` owns the vocabulary.
-        tail = " — builds sample data inline (synthetic)"
+        reads = "builds sample data inline (synthetic)"
+    # Curio's text holds no en or em dash: a colon, then a semicolon, join
+    # the intent's parts.
     if mentions:
-        return f"{verb} for {ref} — covers {', '.join(mentions)}{tail}"
-    return f"{verb} step for {ref}{tail}"
+        return f"{verb} for {ref}: covers {', '.join(mentions)}" + (f"; {reads}" if reads else "")
+    return f"{verb} step for {ref}" + (f": {reads}" if reads else "")
 
 
 def plan_for(

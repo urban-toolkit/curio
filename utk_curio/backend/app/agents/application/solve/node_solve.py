@@ -29,6 +29,7 @@ from utk_curio.backend.app.agents.application.solve import node_work as agents_n
 from utk_curio.backend.app.agents.application.solve import rounds as agents_rounds
 from utk_curio.backend.app.agents.application.solve import session as agents_session
 from utk_curio.backend.app.agents.application.solve import simulation as agents_simulation
+from utk_curio.backend.app.agents.application.solve import validate as agents_validate
 from utk_curio.backend.app.agents.application.turns import delegates as agents_delegates
 from utk_curio.backend.app.agents.application.turns import grounding as agents_grounding
 from utk_curio.backend.app.agents.application.turns import policy as agents_policy
@@ -251,11 +252,14 @@ def _solved_node(
     )
     if _built(done):
         # Built outside a plan that holds the node: the plan counts it as
-        # built, so its Build & validate never builds it again.
+        # built, so its Build & validate never builds it again, and keeps the
+        # check this Solve made, which the node's row says.
         agents_simulation.built_outside_the_plan(
             user_key, project_id, node_id,
             change=({"changeId": done["changeId"], "attachmentId": done.get("changeAttachmentId") or attachment_id}
                     if done.get("changeId") else None),
+            check=agents_validate.check_of(done),
+            checked_code=_checked_code(node, outcome, done),
             actor=agents_spec_reads._agent_actor(user_key, spec, attachment_id, "solve", acting_user),
         )
     card = {
@@ -275,10 +279,29 @@ def _solved_node(
         )
         if trail_part is not None:
             parts.append(trail_part)
+    if any(part.get("type") == "solveAttempts" or (part.get("type") == "change" and part.get("validation"))
+           for part in parts):
+        # Its rounds are in view already, under the change card's
+        # Verification or on the attempts card: the trail is a run detail.
+        card["runDetails"] = True
     if isinstance(session_id, str):
         _append_solve_turn(user_key, project_id, attachment_id, session_id, coord, config, execution_id,
                            started, text, card_kind, card, parts, outcome, verdict)
     return done
+
+
+def _checked_code(node: dict, outcome: dict, done: dict) -> str:
+    """The code this Solve's check ran on, which the plan's ledger keeps the
+    digest of: the code its change wrote into the node, as the canvas was
+    told it, the code it wrote into an empty node, else the code the node
+    held when the Solve began, which its first round ran."""
+    for landed in done.get("landed") or []:
+        wrote = agents_validate.written_code(landed, node.get("id"))
+        if wrote is not None:
+            return wrote
+    if done.get("written"):
+        return str(outcome.get("candidate") or "")
+    return str(node.get("content") or "")
 
 
 def _built(done: dict) -> bool:
@@ -607,9 +630,12 @@ def _awaiting_source_text(user_key, project_id, attachment_id, node_id, label, o
                           done: dict) -> str:
     """What the per-node Solve says while the node's source is not here yet: the
     wait its Dataset Finder's record names, a download into the Data Catalog,
-    the install of the dataset picked, or the user's pick, on the card above
-    when this chat asked for the candidates. Writes the wait (``sourceWait``)
-    and, when the outcome carries one, the remedy into *done*."""
+    the install of the dataset picked, the user's pick, on the card above
+    when this chat asked for the candidates, or, when the Finder found no
+    usable source, why and what to do (the evidence's detail,
+    ``dataset_resolution.found_nothing_said``). Writes the wait
+    (``sourceWait``) and, when the outcome carries one, the remedy into
+    *done*."""
     evidence = outcome.get("evidence") or {}
     remedy_payload = evidence.get("remedy")
     if isinstance(remedy_payload, dict):
@@ -634,6 +660,12 @@ def _awaiting_source_text(user_key, project_id, attachment_id, node_id, label, o
             f"Awaiting the source of {label!r}: {picked}, picked for it, is not installed yet. "
             "Install it from the Data Catalog, then Solve this node again. Nothing was generated or written."
         )
+    elif wait == agents_dataset_resolution.WAITS_FOR_SEARCH:
+        # Once the few rounds another source gave it failed, their code was
+        # generated, and none of it was written.
+        said = evidence.get("detail") or agents_dataset_resolution.found_nothing_said(None)
+        unwritten = "Nothing was written." if outcome.get("rounds") else "Nothing was generated or written."
+        text = f"Awaiting a source for {label!r}: {said}. {unwritten}"
     else:
         finder = (
             agents_spec_reads._attachment_agent_name(

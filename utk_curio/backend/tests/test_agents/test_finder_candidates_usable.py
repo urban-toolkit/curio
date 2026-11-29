@@ -64,6 +64,7 @@ from utk_curio.backend.tests._support.agent_routes import _auth
 from utk_curio.backend.tests.test_agents.test_dataset_discovery_routes import (
     _a_dataset,
     _a_pick_that_waits_for_its_install,
+    _a_task_naming,
     _Harness,
     _in_the_dataflow,
     _reads,
@@ -1074,21 +1075,36 @@ class TestOnlyTheDataIsOffered:
             "external": ["CPL branches"], "catalog": [],
         }, card["lanes"]
 
-    def test_a_card_the_floor_empties_leaves_the_loader_its_rounds_and_its_finder_asked_once_a_pass(
-        self, client, user_and_token, tmp_curio, monkeypatch
+    @pytest.mark.parametrize("tie", ["nothing", "the-task-names-one"])
+    def test_a_card_the_floor_empties_leaves_the_loader_rounds_only_on_a_tie_and_its_finder_asked_once_a_pass(
+        self, client, user_and_token, tmp_curio, monkeypatch, tie
     ):
         """When every row is rated under the floor there is nothing to pick:
-        no card, and the loader keeps its own rounds and failure, as when the
-        Finder found nothing. Its Finder is asked once each Solve pass, before
-        the rounds, never after each of them."""
+        no card, as when the Finder found nothing. With a dataset tied to the
+        loader, the loader keeps its own rounds and failure, and its Finder is
+        asked once each Solve pass, before the rounds, never after each of
+        them. With nothing tied no round could pass, so none runs: the loader
+        waits for another search, and its Finder is asked once in all. On main
+        that case ran its rounds too, and failed (step 5.9)."""
         user, token = user_and_token
         districts = _a_dataset(user, "Police districts")
+        prepare = None
+        if tie != "nothing":
+            _a_dataset(user, "Ward offices")
+            prepare = _a_task_naming("Ward offices")
         h = _Harness(client, user, token, monkeypatch,
                      discover_replies=[_catalog_candidates((districts, "Police districts", 20))],
-                     dl_replies=['import pandas as pd\nreturn pd.read_csv("invented.csv")'])
+                     dl_replies=['import pandas as pd\nreturn pd.read_csv("invented.csv")'], prepare=prepare)
         body = h.solve()
         assert _cards(h, h.finder_attachment_id()) == []
         load = body["results"][h.load]
+        if tie == "nothing":
+            assert (load["status"], len(h.discover_calls), h.dl_calls) == ("pending", 1, []), load
+            assert load["reason"] == (
+                "awaiting a source: its Dataset Finder found no usable source, so ask it in its chat for "
+                "another search, then pick a source on its card"
+            ), load
+            return
         assert load["status"] == "failed" and "ungrounded-source" in load["error"], load
         assert len(h.discover_calls) >= 1
         assert len(h.discover_calls) * 3 == len(h.dl_calls), (len(h.discover_calls), len(h.dl_calls))

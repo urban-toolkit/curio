@@ -61,7 +61,14 @@ from .capture_waits import (  # noqa: F401
     _wait_for_no_node_running,
 )
 from .images import _compare_images  # noqa: F401
-from .dialogs import accept_confirm_dialog, leave_agent_badge, open_plan_more, wait_for_drawer_closed  # noqa: F401
+from .dialogs import (  # noqa: F401
+    accept_confirm_dialog,
+    leave_agent_badge,
+    open_plan_actions,
+    open_plan_details,
+    show_run_details,
+    wait_for_drawer_closed,
+)
 from .scenario_drawer import (  # noqa: F401
     SCENARIO_DRAWER,
     close_scenario_details,
@@ -241,6 +248,8 @@ from .canvas_authoring import (  # noqa: F401
     wait_for_node_run_to_end,
     wait_for_node_done,
     run_node_and_wait,
+    run_node_and_wait_for_the_maps_it_feeds,
+    play_node_and_wait_for_its_run,
     set_canvas_zoom,
 )
 from .run_all import (  # noqa: F401

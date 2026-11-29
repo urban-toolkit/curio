@@ -13,7 +13,16 @@ import { agentsApi, bridgeLandedChangeEvent, notifyAgentCanvasMutation } from ".
 import type { AgentAttachment, AgentRemedy, AgentSolveResult, AgentSolveWave } from "../../services/agents/types";
 import { downloadLine } from "../../utils/downloadLine";
 
-export type AgentSolveWaiting = Array<{ nodeId: string; kind: string; reason?: string; attachmentId?: string | null }>;
+/** What a Solve waits on, per node: a `dataset-selection` node waits for the
+ *  person, for a pick, or, its Dataset Finder having found no usable source,
+ *  for an ask in its chat for another search (`sourceWait: "search"`). */
+export type AgentSolveWaiting = Array<{
+  nodeId: string;
+  kind: string;
+  reason?: string;
+  attachmentId?: string | null;
+  sourceWait?: string;
+}>;
 
 export interface AgentSolveSlice {
   solveAttachment: (attachmentId: string, nodeIds?: string[]) => Promise<AgentSolveResult>;
@@ -45,6 +54,7 @@ function readWaiting(raw: unknown): AgentSolveWaiting {
         kind: String(w.kind ?? "retry"),
         reason: typeof w.reason === "string" ? w.reason : undefined,
         attachmentId: typeof w.attachmentId === "string" ? w.attachmentId : null,
+        ...(typeof w.sourceWait === "string" ? { sourceWait: w.sourceWait } : {}),
       }))
     : [];
 }
@@ -126,8 +136,8 @@ export function useAgentSolve(opts: {
       const nodeId = typeof payload.nodeId === "string" ? payload.nodeId : null;
       if (!nodeId) return;
       if (name === "node_download") {
-        // How far what the node reads has downloaded on its first use, under
-        // the pills while it does; nothing once that is over.
+        // How far what the node reads has downloaded on its first use, on its
+        // row of the plan's card while it does; nothing once that is over.
         const message = downloadLine(payload);
         setSolveNotices((prev) => {
           const forAttachment = prev[attachmentId] ?? {};
@@ -145,16 +155,31 @@ export function useAgentSolve(opts: {
         const status = typeof payload.status === "string" ? payload.status : "failed";
         const verification = payload.verification as { status?: unknown; reason?: unknown } | undefined;
         const notExecutable = status === "solved" && verification?.status === "not-executable";
+        // A chart's or a map's document its grammar validated is VALID.
+        const documentValid = status === "solved" && verification?.status === "document-valid";
         // dev/118: a browser-rendered kind is WRITTEN, never "verified".
-        mark(nodeId, notExecutable ? "written" : status === "solved" && payload.verdict === "pass" ? "verified" : status);
+        mark(
+          nodeId,
+          notExecutable
+            ? "written"
+            : documentValid
+              ? "valid"
+              : status === "solved" && payload.verdict === "pass"
+                ? "verified"
+                : status,
+        );
         // dev/137: this result is the node's current truth — whatever an
         // earlier pass said about it is gone before the new state is written.
         forget(nodeId);
+        // Why a node is left pending or skipped, in the words its row says
+        // after a reload too (the plan's ledger keeps the same reason): its
+        // reason, or the error a sandbox outage leaves it pending with.
+        const left = typeof payload.reason === "string" ? payload.reason : typeof payload.error === "string" ? payload.error : null;
         const notice =
           notExecutable && typeof verification?.reason === "string"
             ? verification.reason
-            : (status === "pending" || status === "skipped") && typeof payload.reason === "string"
-              ? `${status}: ${payload.reason}`
+            : (status === "pending" || status === "skipped") && left
+              ? `${status}: ${left}`
               : null;
         if (notice) {
           setSolveNotices((prev) => ({ ...prev, [attachmentId]: { ...(prev[attachmentId] ?? {}), [nodeId]: notice } }));

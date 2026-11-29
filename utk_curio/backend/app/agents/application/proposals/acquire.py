@@ -12,8 +12,10 @@ import logging
 import time
 import uuid
 
+from utk_curio.backend.app.agents.application import attachments
 from utk_curio.backend.app.agents.application import verify
 from utk_curio.backend.app.agents.domain import content
+from utk_curio.backend.app.agents.repositories import sessions
 from utk_curio.backend.app.agents.application import dataset_resolution as agents_dataset_resolution
 from utk_curio.backend.app.agents.application import spec_reads as agents_spec_reads
 from utk_curio.backend.app.agents.application.proposals import store as agents_store
@@ -61,23 +63,50 @@ def _link_names_its_resource(row: dict) -> bool:
     )
 
 
-def _acquire_confirmed_picks(rows: list[dict]) -> list[dict]:
+def _picked_from(service, row: dict) -> str | None:
+    """Where a downloaded row's data comes from, which the card's Recorded line
+    names: its Discovery Catalog source by the name the catalog gives it, such
+    as City of Chicago Data Portal; for a link downloaded as it is (Direct URL),
+    the row's provider, else the link's host. None when none can be read."""
+    from urllib.parse import urlparse
+
+    source_name, direct = "", False
+    try:
+        manifest = service.get_manifest(row["sourceId"])
+        source_name = str(getattr(manifest, "name", "") or "").strip()
+        direct = getattr(getattr(manifest, "provider", None), "type", None) == "direct"
+    except Exception:  # noqa: BLE001 - a source it cannot read leaves the row's own words
+        source_name = ""
+    if source_name and not direct:
+        return source_name[:120]
+    provider = str(row.get("provider") or "").strip()
+    if provider:
+        return provider[:120]
+    return urlparse(str(row.get("url") or row.get("resourceId") or "")).hostname or None
+
+
+def _acquire_confirmed_picks(rows: list[dict], roster: "_LazyRoster | None" = None) -> list[dict]:
     """Download every confirmed acquirable row through the Discovery Catalog, and record
     each as the catalog pick it becomes.
 
     The download is ``DiscoveryService.start_acquire``, the one the Discovery Catalog page
     uses, so the dataset carries its ``discoverySource`` and a resource the account
-    already holds is not fetched again. It is not handed to a builder: the
+    already holds is not fetched again. It is named as the page's Download
+    names it, after the portal's own title (:func:`_portal_title`, from the
+    describe *roster* asked when the row was confirmed), not after its file.
+    It is not handed to a builder: the
     builder writes fetch code, and here Curio fetches. Every download shares one
-    wait. One that lands inside it becomes an imported catalog pick; one still
+    wait. One that lands inside it becomes an imported catalog pick, which the
+    pick then adds to the dataflow, as it adds a Data Catalog row; one still
     running becomes a pick that is ``acquiring``, settled by
-    ``_settle_discovery_acquisitions`` once the dataset is held. Returns one summary
-    per download.
+    ``_settle_discovery_acquisitions`` once the dataset is held. Each pick keeps
+    where its data comes from (:func:`_picked_from`). Returns one summary per
+    download.
     """
     from utk_curio.backend.app.discovery.domain.errors import DiscoveryError
 
     summaries: list[dict] = []
-    running: list[tuple[int, dict, str]] = []
+    running: list[tuple[int, dict, str, str | None]] = []
     service = None
     for index, row in enumerate(rows):
         if row.get("lane") != "external" or not row.get("acquirable"):
@@ -87,35 +116,72 @@ def _acquire_confirmed_picks(rows: list[dict]) -> list[dict]:
                    "resourceId": row["resourceId"]}
         try:
             started = service.start_acquire(
-                row["sourceId"], row["resourceId"], fmt=_acquire_format(row),
+                row["sourceId"], row["resourceId"], fmt=_acquire_format(row), title=_portal_title(row, roster),
             )
         except DiscoveryError as exc:
             row["acquireError"] = str(exc)[:200]
             summaries.append({**summary, "status": "failed", "error": row["acquireError"]})
             continue
+        origin = _picked_from(service, row)
         if started.get("alreadyPresent"):
             dataset_id = (started.get("dataset") or {}).get("id")
-            rows[index] = agents_dataset_resolution.acquired_pick(row, dataset_id)
+            rows[index] = agents_dataset_resolution.acquired_pick(row, dataset_id, origin=origin)
             summaries.append({**summary, "status": "acquired", "datasetId": dataset_id,
                               "alreadyPresent": True})
         else:
-            running.append((index, summary, str(started.get("jobId") or "")))
+            running.append((index, summary, str(started.get("jobId") or ""), origin))
     deadline = time.monotonic() + _DISCOVERY_APPLY_WAIT_S
-    for index, summary, job_id in running:
+    for index, summary, job_id, origin in running:
         row = rows[index]
         outcome = _await_discovery_job(service, job_id, deadline=deadline) or {}
         status = outcome.get("status")
         dataset_id = outcome.get("datasetId") or (outcome.get("dataset") or {}).get("id")
         if status == "completed" and dataset_id:
-            rows[index] = agents_dataset_resolution.acquired_pick(row, dataset_id)
+            rows[index] = agents_dataset_resolution.acquired_pick(row, dataset_id, origin=origin)
             summaries.append({**summary, "status": "acquired", "datasetId": dataset_id})
         elif status in ("failed", "refused", "cancelled"):
             row["acquireError"] = str(outcome.get("error") or f"the download was {status}")[:200]
             summaries.append({**summary, "status": "failed", "error": row["acquireError"]})
         else:
-            rows[index] = agents_dataset_resolution.acquiring_pick(row, job_id)
+            rows[index] = agents_dataset_resolution.acquiring_pick(row, job_id, origin=origin)
             summaries.append({**summary, "status": "acquiring", "jobId": job_id})
     return summaries
+
+
+def _portal_title(row: dict, roster: "_LazyRoster | None" = None) -> str | None:
+    """What a confirmed row's download is titled in the Data Catalog: the
+    title its portal gives the resource, which the describe that confirmed
+    the row answered (``_LazyRoster.described_name``), as the Discovery
+    Catalog page's Download names a portal's dataset after the row it shows,
+    the portal's own, not after the remote file ("x8fc-8rcq.geojson"). None
+    when no portal described it, as for a link Direct URL downloads: the
+    download names itself after its file, as the page's pasted link does.
+    The row's own name, which the model wrote, never titles a dataset."""
+    named = roster.described_name(row.get("sourceId"), row.get("resourceId")) if roster is not None else None
+    return str(named or "").strip() or None
+
+
+def _add_to_the_dataflow(user, project_id: str, rows: list[dict]) -> list[tuple[dict, Exception]]:
+    """Add the dataset of each of *rows*, a pick's Data Catalog rows, to the
+    dataflow, as Add to project adds it (the Data Catalog's install), as
+    *user*, marking each row ``installed``: the one way a picked dataset
+    joins the dataflow, a Data Catalog row's (``dataset_selection._add_catalog_picks``)
+    and a pick's download's, whenever it lands. Each is added on its own, so
+    a dataset the Data Catalog refuses keeps none of the others out. Returns
+    each row it refused, with why; empty once every one is added."""
+    from utk_curio.backend.app.datasets.application.catalog_service import DatasetCatalogService
+
+    refused: list[tuple[dict, Exception]] = []
+    for row in rows:
+        try:
+            DatasetCatalogService(user).install_dataset(project_id, str(row["datasetId"]))
+        except Exception as exc:  # noqa: BLE001 - the pick waits for its install, and says why
+            log.warning("Could not add the picked dataset %s to dataflow %s", row.get("datasetId"), project_id,
+                        exc_info=True)
+            refused.append((row, exc))
+            continue
+        row["installed"] = True
+    return refused
 
 
 def _acquisition_outcome(acquisitions: list[dict], *,
@@ -144,11 +210,13 @@ def _acquisition_outcome(acquisitions: list[dict], *,
     return None
 
 
-def _settle_discovery_acquisitions(user_key: str, project_id: str) -> None:
+def _settle_discovery_acquisitions(user_key: str, project_id: str, *, keeps_the_pause: bool = False) -> None:
     """Resolve nodes whose confirmed pick has come since it was confirmed: a
     download that landed, or a dataset the dataflow holds now that a pick
     waited for the install of, however it was added (Add to project, the
-    owner's Apply of an editor's request).
+    owner's Apply of an editor's request). A download that landed joins the
+    dataflow first, as a pick's dataset does (:func:`_add_to_the_dataflow`),
+    before the spec lock, which the add's own write takes.
 
     Called at the entry of a Solve, Solve this node and each validation of a
     plan's node (Build & validate, Resume, a row's Solve), while the request's
@@ -156,24 +224,125 @@ def _settle_discovery_acquisitions(user_key: str, project_id: str) -> None:
     needs only the dataflow. Reads the spec first, so a project with nothing
     to settle costs one read. A plan that waited for such a node goes on with
     it (``simulation.follow_the_sources``): a running Build & validate builds
-    it, or the next one does.
+    it, or the next one does. So does a node whose Dataset Finder found no
+    usable source, once the dataflow holds a dataset it did not hold then,
+    however it was added (``dataset_resolution.search_ended``).
+    *keeps_the_pause*: this settle starts no run, as the owner's Apply's, so
+    a pause that waited for such a node stands, and its Resume builds it.
     """
 
     spec = projects_storage.read_spec(user_key, project_id)
     downloading = agents_dataset_resolution.has_acquiring_picks(spec)
     installed = bool(agents_dataset_resolution.installs_awaited(spec) & agents_dataset_resolution.held_datasets(spec))
     if not downloading and not installed:
+        if agents_dataset_resolution.searches_ended(spec):
+            agents_simulation.follow_ended_searches(user_key, project_id, keeps_the_pause=keeps_the_pause)
         return
     held = _held_discovery_resources(project_id) if downloading else {}
+    landed = _landed_downloads(spec, held)
+    refused = _add_to_the_dataflow(agents_spec_reads._acting_user(), project_id, landed) if landed else []
+    told: list[tuple[str, list]] = []
     with projects_storage.spec_write_lock(user_key, project_id):
         fresh = dataflow_docs.live(user_key, project_id)
         if fresh is None:
             return
-        changed = agents_dataset_resolution.settle_acquisitions(fresh, held) if held else []
-        changed += agents_dataset_resolution.settle_installs(fresh)
-        if changed:
-            agents_simulation.follow_the_sources(user_key, fresh)
+        # The picks whose download this settle lands, decided on the dataflow
+        # as it is now: a settle that ran meanwhile landed its own, and said so.
+        landed_here = agents_dataset_resolution.settle_acquisitions(fresh, held) if held else []
+        _say_which_joined(fresh, {row["datasetId"] for row in landed if row.get("installed")})
+        told = _say_it_could_not_join(fresh, refused, landed_here=landed_here)
+        changed = landed_here + agents_dataset_resolution.settle_installs(fresh)
+        moved = (agents_simulation.follow_the_sources(user_key, fresh, keeps_the_pause=keeps_the_pause)
+                 if changed or agents_dataset_resolution.searches_ended(fresh) else [])
+        if changed or told or moved:
             dataflow_docs.write(user_key, project_id, fresh, dataflow_docs.by_curio(user_key, "dataset"))
+    for said, chats in told:
+        _tell_the_chats(user_key, project_id, said, chats)
+
+
+def _landed_downloads(spec: dict | None, held: dict) -> list[dict]:
+    """A Data Catalog row for each dataset a pick's download landed as, which
+    the account holds now (*held*, by its Discovery coordinate) and the
+    dataflow of *spec* does not: what joins the dataflow."""
+    in_the_dataflow = agents_dataset_resolution.held_datasets(spec)
+    rows: list[dict] = []
+    for record in attachments.list_attachments(spec or {}):
+        state = record.get(agents_dataset_resolution.RECORD_KEY)
+        for pick in (state.get("picks") or []) if isinstance(state, dict) else []:
+            if not isinstance(pick, dict) or not pick.get("acquiring"):
+                continue
+            coordinate = pick.get("discoverySource") or {}
+            dataset_id = held.get((coordinate.get("sourceId"), coordinate.get("resourceId")))
+            if dataset_id and str(dataset_id) not in in_the_dataflow | {row["datasetId"] for row in rows}:
+                rows.append({"lane": "catalog", "datasetId": str(dataset_id), "name": pick.get("name")})
+    return rows
+
+
+def _say_which_joined(spec: dict, joined: set) -> None:
+    """Each landed download's pick whose dataset joined the dataflow
+    (*joined*) says so (``installed``), as a pick's add does."""
+    for record in attachments.list_attachments(spec) if joined else []:
+        state = record.get(agents_dataset_resolution.RECORD_KEY)
+        for pick in (state.get("picks") or []) if isinstance(state, dict) else []:
+            if isinstance(pick, dict) and pick.get("imported") and str(pick.get("datasetId") or "") in joined:
+                pick["installed"] = True
+
+
+def _say_it_could_not_join(spec: dict, refused: list[tuple[dict, Exception]], *,
+                           landed_here: list) -> list[tuple[str, list[tuple[str, str]]]]:
+    """Each pick whose download landed as the dataset of a row the Data
+    Catalog would not add to the dataflow (*refused*, each row with why)
+    says so where what comes of it shows (``next``), in Curio's words first,
+    so the name keeps its case; a pick two of whose downloads were refused
+    says both. The dataset is the account's, so its loader still reads it.
+    Only the Dataset Finders whose download this settle landed say it
+    (*landed_here*, ``dataset_resolution.settle_acquisitions``' answer under
+    the spec lock), and none once the dataflow holds the dataset: a settle
+    that ran meanwhile landed it and said what came of it, and another pick
+    of the dataset says its own. Returns, for each refusal a pick says, the
+    sentence and the chats that say it in a turn, as they said the pick
+    (:func:`_tell_the_chats`): each such pick's Finder's, and every chat that
+    asked for its card, by attachment and session."""
+    told: list[tuple[str, list[tuple[str, str]]]] = []
+    said_on: set[str] = set()
+    for row, exc in refused:
+        if str(row["datasetId"]) in agents_dataset_resolution.held_datasets(spec):
+            continue
+        name = row.get("name") or row["datasetId"]
+        said = f"The downloaded dataset {name} could not be added to the dataflow: {str(exc)[:200].rstrip('.')}."
+        finders: list[str] = []
+        chats: list[tuple[str, str]] = []
+        for record in attachments.list_attachments(spec):
+            state = record.get(agents_dataset_resolution.RECORD_KEY)
+            picks = state.get("picks") if isinstance(state, dict) else None
+            finder = str(record.get("attachmentId") or "")
+            if finder not in landed_here or not any(
+                isinstance(pick, dict) and str(pick.get("datasetId") or "") == row["datasetId"] for pick in picks or []
+            ):
+                continue
+            state["next"] = f"{state.get('next') or ''} {said}".strip() if finder in said_on else said
+            said_on.add(finder)
+            finders.append(finder)
+            record["revision"] = int(record.get("revision", 1)) + 1
+            for chat in [finder, *agents_dataset_resolution.askers_of(state)]:
+                session = (attachments.get_attachment(spec, chat) or {}).get("sessionId")
+                if chat and isinstance(session, str) and (chat, session) not in chats:
+                    chats.append((chat, session))
+        if finders:
+            told.append((said, chats))
+    return told
+
+
+def _tell_the_chats(user_key: str, project_id: str, said: str, chats: list[tuple[str, str]]) -> None:
+    """Each of *chats* (attachment, session) says *said* in an agent turn,
+    as a pick's chats say what comes of it: once a download lands, its add
+    to the dataflow is what comes of the pick. A chat that cannot be
+    written is logged; the record's ``next`` says it all the same."""
+    for chat, session in chats:
+        try:
+            sessions.append_turns(user_key, project_id, session, chat, [sessions.make_turn("agent", said)])
+        except Exception:  # noqa: BLE001 - the record says it either way
+            log.warning("Could not say in %s that a download could not join the dataflow", chat, exc_info=True)
 
 
 def _held_discovery_resources(project_id: str) -> dict:
@@ -523,7 +692,7 @@ def _unconfirmed(rows: list) -> int:
     )
 
 
-def _source_describes(dir_name: str, resource_id: str, asker=None, lookups=None) -> bool | None:
+def _source_describes(dir_name: str, resource_id: str, asker=None, lookups=None) -> dict | bool | None:
     """Whether the Discovery Catalog describes *resource_id* of the source
     *dir_name*: the call a ``discovery.acquire`` proposal is grounded in,
     asked as *asker* when given, the person a Solve's thread runs for, else
@@ -531,6 +700,8 @@ def _source_describes(dir_name: str, resource_id: str, asker=None, lookups=None)
     limit per portal with every other and send no token. Its read of what
     that account holds of the resource is made under *lookups* when given,
     the Solve batch's lock on such reads (``SolveBatch.dataset_lookups``).
+    A yes is what the source described, the resource's own ``name`` among
+    it, which titles its download (:func:`_portal_title`).
 
     A describe that fails is a no, but one that got no answer is None
     (the failure's ``unanswered``: Curio's rate limit for the account refused
@@ -541,7 +712,7 @@ def _source_describes(dir_name: str, resource_id: str, asker=None, lookups=None)
     try:
         service = (_discovery_service_for(asker, store_reads=lookups) if asker is not None
                    else _discovery_service(store_reads=lookups))
-        service.describe_resource(dir_name, resource_id)
+        described = service.describe_resource(dir_name, resource_id)
     except Exception as exc:  # noqa: BLE001 - an unconfirmed resource is not offered, never a run error
         if getattr(exc, "unanswered", False):
             log.info("%s gave no answer for %s (%s): the row keeps its coordinate, unconfirmed",
@@ -550,7 +721,7 @@ def _source_describes(dir_name: str, resource_id: str, asker=None, lookups=None)
         log.info("%s did not describe %s (%s): the row is not offered for download",
                  dir_name, resource_id, exc)
         return False
-    return True
+    return described if isinstance(described, dict) and described else True
 
 
 def _acquirable(row: dict, roster: "_LazyRoster", budget=None) -> bool | None:

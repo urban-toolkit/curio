@@ -247,7 +247,7 @@ def solve_attachment_stream(
     if not session.get("appliedPlanId"):
         raise AgentServiceError("nothing to solve: apply a plan first", 409)
     now = _time.time()
-    if session.get("phase") == "solving" and now - float(session.get("solvingSince") or 0) < agents_budgets.SOLVE_STALE_SECONDS:
+    if session.get("phase") == "solving" and now - agents_budgets.solve_last_seen(session) < agents_budgets.SOLVE_STALE_SECONDS:
         raise AgentServiceError("a solve is already running for this plan", 409)
     try:
         # dev/115: refuse BEFORE persisting any in-flight state.
@@ -297,6 +297,8 @@ def solve_attachment_stream(
         # work; the cancel endpoint finds the run through ``solveExecutionId``.
         session["phase"] = "solving"
         session["solvingSince"] = now
+        # A heartbeat a batch before this one left says nothing of this one.
+        session.pop(agents_budgets.SOLVE_HEARTBEAT, None)
         session["solveExecutionId"] = solve_execution_id
         session.pop("cancelRequested", None)
         dataflow_docs.write(user_key, project_id, spec, agents_spec_reads._agent_actor(user_key, spec, attachment_id, "solve"))
@@ -581,7 +583,9 @@ def _session_waiting_summary(results: dict, targets: list) -> list[dict]:
 
     dev/131: a node awaiting the USER (dev/126's dataset selection) is the case
     that used to end a run; naming it is how the user learns the session is
-    waiting for them rather than stuck.
+    waiting for them rather than stuck. What its source waits for rides along
+    (``sourceWait``, the remedy's): a pick, or the user's ask for another
+    search when its Dataset Finder found no usable source.
     """
     out: list[dict] = []
     for node_id in targets:
@@ -597,6 +601,7 @@ def _session_waiting_summary(results: dict, targets: list) -> list[dict]:
             "kind": kind,
             "reason": str(result.get("reason") or result.get("error") or "")[:200],
             **({"attachmentId": (remedy or {}).get("attachmentId")} if remedy else {}),
+            **({"sourceWait": remedy["sourceWait"]} if kind == "dataset-selection" and remedy.get("sourceWait") else {}),
         })
     return out[:12]
 

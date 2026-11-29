@@ -2,12 +2,13 @@ import React from "react";
 import { act, render, renderHook, screen } from "@testing-library/react";
 
 /**
- * Each chat reply lists the skills its run used, in a quiet line under it:
- * the skills its run was handed for its node, those its message named with
- * `/<name>`, those earlier turns took in, then those it loaded with
- * skill.read, each once, from the run's record. Each name says on hover how
- * the run came to hold it. A reply that just streamed in lists them as the
- * saved one will, so the line needs no reload.
+ * With the viewer's Show run details, each chat reply lists the skills its run
+ * used, in a quiet line under it: the skills its run was handed for its node,
+ * those its message named with `/<name>`, those earlier turns took in, then
+ * those it loaded with skill.read, each once, from the run's record. Each name
+ * says on hover how the run came to hold it. A reply that just streamed in
+ * lists them as the saved one will, so the line needs no reload. Without Show
+ * run details, no reply has the line.
  */
 
 const mockRunAttachmentStream = jest.fn();
@@ -51,10 +52,10 @@ const attachment: AgentAttachment = {
 
 const actions = { onComposePrompt: jest.fn(), beginPackageReview: jest.fn() };
 
-function renderTurn(turn: AgentSessionTurn) {
+function renderTurn(turn: AgentSessionTurn, runDetails = true) {
   return render(
     <MemoryRouter>
-      <AgentTurn turn={turn} attachment={attachment} tint="" meta={null} actions={actions} />
+      <AgentTurn turn={turn} attachment={attachment} tint="" meta={null} actions={actions} runDetails={runDetails} />
     </MemoryRouter>,
   );
 }
@@ -81,7 +82,7 @@ describe("the line under a reply", () => {
         skillsLoaded: ["provenance", "widgets"],
       },
     });
-    expect(line()).toHaveTextContent("Skills: widgets, map-edits, scenarios, provenance");
+    expect(line()?.textContent).toBe("skills widgets, map-edits, scenarios, provenance");
     // How each came to be held, on hover of its name.
     expect(getByTooltip(document.body, "Handed for this chat's node or instruction")).toHaveTextContent("widgets");
     expect(getByTooltip(document.body, "Named with / in the message")).toHaveTextContent("map-edits");
@@ -98,7 +99,7 @@ describe("the line under a reply", () => {
       text: "Done.",
       execution: { executionId: "e1", usage: null, status: "ok", pins: { skills } },
     });
-    expect(line()).toHaveTextContent("Skills: widgets, map-edits, scenarios");
+    expect(line()?.textContent).toBe("skills widgets, map-edits, scenarios");
     expect(getByTooltip(document.body, "Handed for words in the message")).toHaveTextContent("scenarios");
   });
 
@@ -127,7 +128,20 @@ describe("the line under a reply", () => {
       text: "Hello.",
       execution: { executionId: "e1", usage: null, status: "ok", pins: { skills: { handed: ["widgets"] } } },
     });
-    expect(line()).toHaveTextContent("Skills: widgets");
+    expect(line()?.textContent).toBe("skills widgets");
+  });
+
+  it("is absent while the viewer does not show run details", () => {
+    renderTurn(
+      {
+        role: "agent",
+        text: "Hello.",
+        execution: { executionId: "e1", usage: null, status: "ok", pins: { skills: { handed: ["widgets"] } } },
+      },
+      false,
+    );
+    expect(screen.getByText("Hello.")).toBeInTheDocument();
+    expect(line()).toBeNull();
   });
 });
 
@@ -167,6 +181,6 @@ describe("a reply that just streamed in", () => {
     expect(reply.execution?.skillsLoaded).toEqual(["provenance"]);
     renderTurn(reply);
     expect(screen.getByText("Done.")).toBeInTheDocument();
-    expect(line()).toHaveTextContent("Skills: widgets, map-edits, provenance");
+    expect(line()?.textContent).toBe("skills widgets, map-edits, provenance");
   });
 });

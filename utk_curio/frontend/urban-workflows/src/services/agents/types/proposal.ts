@@ -95,9 +95,10 @@ export interface AgentBuilderSession {
   nodeRuns?: Record<string, "pending" | "solving" | "solved" | "failed" | "skipped">;
   /** dev/67-5: plan ref → its per-node lifecycle state. A loader waiting for
    * its source is `awaiting-source` (the user's pick in its Dataset Finder's
-   * chat), `awaiting-download` (the source picked downloads into the Data
-   * Catalog) or `awaiting-install` (the dataset picked waits for its
-   * install). */
+   * chat), `awaiting-search` (its Finder found no usable source: the user's
+   * ask in that chat for another search, whose card it then waits on),
+   * `awaiting-download` (the source picked downloads into the Data Catalog)
+   * or `awaiting-install` (the dataset picked waits for its install). */
   nodeStates?: Record<string, string>;
   /** dev/67-5: plan ref → the created node's real id. */
   nodeIds?: Record<string, string>;
@@ -109,20 +110,39 @@ export interface AgentBuilderSession {
   /** When that Build & validate started, in epoch seconds, by the server's
    * clock. */
   simulatingSince?: number;
+  /** When the running Solve of the plan began, or last finished a wave, in
+   * epoch seconds, by the server's clock. */
+  solvingSince?: number;
   /** dev/67-9: why the sequence paused: a plain reason with a next action.
    * `awaiting-source`: no node can go on but loaders that wait for their
    * source, each as its `nodeStates` entry says; `nodes` names each by its
    * plan ref, its node and its Dataset Finder's attachment, whose chat holds
-   * the candidates. */
+   * the candidates, or, for a loader that waits for another search, where
+   * that search is asked for. */
   pauseReason?: {
     kind: string;
     ref?: string;
     message: string;
-    nodes?: Array<{ ref: string; nodeId: string | null; attachmentId: string | null }>;
+    /** Each loader the pause is about. `added`: its source came while no
+     * run went on (an owner's Apply of an editor's pick, an applied
+     * install), so the pause stands for it and its Resume, or, while another
+     * loader still waits for a pick, its row's Solve, builds it. */
+    nodes?: Array<{ ref: string; nodeId: string | null; attachmentId: string | null; added?: boolean }>;
   };
   /** ref → the change its validated code landed as, and the attachment
    * whose chat holds it (dev/72: the node's own agent). */
   nodeChanges?: Record<string, { changeId: string; attachmentId?: string | null }>;
+  /** ref → how the code that landed was checked: `ran` in the sandbox,
+   * `valid` against its grammar, `written` with no code to run. The listing
+   * holds only the checks made on the code each node holds now: a code
+   * written with no check, or changed after its check, has none. */
+  nodeChecks?: Record<string, string>;
+  /** node id → why the last Solve left it pending, skipped or failed, which
+   * its row says after a reload and in every tab, as the stream says it live. */
+  nodeReasons?: Record<string, string>;
+  /** The last Solve's own reason, for the whole batch: its time spent, no
+   * agent that writes nodes, a specialist to install. */
+  batchReason?: string;
 }
 
 /** dev/114: the proposal's source block — bounded plain data. */
@@ -317,10 +337,29 @@ export interface AgentChangePart
   planId?: string;
   /** The dataflow's goal, which the plan gave a dataflow that had none. */
   goalSet?: string;
+  /** A plan's checks and the agents it put on its nodes, worded for a
+   *  person: its card's Details. Its `lines` say the same for the agents. */
+  checks?: string[];
+  /** What a plan left undone, when a node it joins went while it landed. */
+  leftUndone?: string;
+  /** A plan undone anyway: the plan's nodes people had typed into after it
+   *  landed, and who, which its Undone line says are kept in Provenance. */
+  typed?: AgentPlanTypedNode[];
   /** A new node's kind, and the roster's answer to whether the sandbox can
    * run it (dev/119, DEC-076): display only. */
   nodeType?: string;
   executable?: boolean;
+}
+
+/** One of a plan's nodes people typed into after the plan landed, and still
+ * hold what they typed (`plans._undo_plan`'s `typed`): what the plan's Undo
+ * asks about first, and what its Undone line says is kept. */
+export interface AgentPlanTypedNode {
+  nodeId: string;
+  /** The node's name as its header shows it, whole. */
+  name: string;
+  /** Who typed into it, each once, in the order they first typed there. */
+  by: Array<{ account: string; name?: string | null }>;
 }
 
 /** A change that landed, as a run's `change` event and a blocking run's
@@ -333,12 +372,16 @@ export interface AgentLandedChange {
 }
 
 /** The Undo endpoint's answer: the change's new status and the canvas
- * mutations a canvas no doc binds takes. */
+ * mutations a canvas no doc binds takes. A plan whose nodes people typed
+ * into after it landed is not undone until asked again to undo it anyway:
+ * the answer is then still `applied`, with no mutation, and names who typed
+ * where (`typed`), which an Undo anyway names too. */
 export interface AgentUndoResult {
   attachmentId: string;
   changeId: string;
   status: AgentChangeStatus;
   canvas: AgentCanvasMutation[];
+  typed?: AgentPlanTypedNode[];
 }
 
 /** dev/52 DR-1: the model-emitted typed plan part (informational until the

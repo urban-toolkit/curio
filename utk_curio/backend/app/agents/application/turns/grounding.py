@@ -587,22 +587,159 @@ def _dataset_widget_ids(node: dict) -> list[str]:
 
 
 def _named_by_title(goal: str, catalog_ids: dict):
-    """The first dataset of *catalog_ids*, by id, whose title *goal* names:
-    the title's words together and in order, each in the singular
-    (:func:`_title_words`). Only a dataset the user or Curio put in the Data
-    Catalog is named: the listing also holds every saved node output of the
-    account, of any dataflow, titled after its node, which says nothing of
-    this goal (``CatalogRef.computed``). A title of generic words alone, such
-    as "Data" or "Load", names nothing. None when it names none."""
+    """The first dataset of *catalog_ids*, by id, whose title *goal* names
+    (:func:`_title_named`). None when it names none."""
     said = _title_words(goal)
     for dataset_id in sorted(catalog_ids or {}):
         ref = catalog_ids[dataset_id]
-        if getattr(ref, "computed", False):
-            continue
-        words = _title_words(getattr(ref, "title", "") or "")
-        if words and not set(words) <= _GENERIC_TITLE_WORDS and _holds_in_order(said, words):
+        if _title_named(said, ref):
             return ref
     return None
+
+
+def _title_named(said: list[str], ref) -> bool:
+    """Whether *said*, the title words of a text (:func:`_title_words`),
+    name the title of *ref*, a dataset of the Data Catalog: the title's words
+    together and in order, each in the singular. Only a dataset the user or
+    Curio put in the Data Catalog is named: the listing also holds every
+    saved node output of the account, of any dataflow, titled after its node,
+    which says nothing of this text (``CatalogRef.computed``). A title of
+    generic words alone, such as "Data" or "Load", names nothing."""
+    if getattr(ref, "computed", False):
+        return False
+    words = _title_words(getattr(ref, "title", "") or "")
+    return bool(words) and not set(words) <= _GENERIC_TITLE_WORDS and _holds_in_order(said, words)
+
+
+def datasets_tied_to(node: dict | None, ctx, *, texts=()):
+    """For a data-loading node whose Dataset Finder, asked before its first
+    round, found nothing to pick, whether a dataset of the Data Catalog
+    listing (a ``CatalogRef``) is tied to it, so that its rounds may build it
+    from that dataset (``GroundingContext.tied``), by the ties its first
+    attempt reads (:func:`_first_attempt_literals`): a dataset of its
+    dataflow (Add to project); one its goal or *texts* (the dataflow's task)
+    name by its id or by its title (:func:`_title_named`); one the user
+    picked for it or asked for (*ctx*'s ``requested_dataset_ids``, which a
+    confirmed pick joins as the rounds start); or one its dataset widget or
+    the code it holds names. The listing holds every dataset Curio ships,
+    which says nothing about the node: on dev, the 100-year loader's Finder
+    found nothing (its card was voided) and its Node Builder, handed the
+    whole listing, built it from a shipped dataset nobody picked."""
+    node = node if isinstance(node, dict) else {}
+    named_in = " ".join([str(node.get("goal") or ""), *(str(text or "") for text in texts)])
+    said = _title_words(named_in)
+    held = set(_dataset_widget_ids(node)) | set(dataset_ids_in_code(str(node.get("content") or "")))
+
+    def tied(ref) -> bool:
+        dataset_id = str(getattr(ref, "dataset_id", "") or "")
+        return bool(
+            getattr(ref, "installed", False)
+            or dataset_id in held
+            or dataset_id in (getattr(ctx, "requested_dataset_ids", None) or set())
+            or (dataset_id and dataset_id in named_in)
+            or _title_named(said, ref)
+        )
+
+    return tied
+
+
+def _tied_to(node: dict | None, ctx, *, texts=()) -> bool:
+    """Whether a dataset of the Data Catalog listing in *ctx* is tied to
+    *node* (:func:`datasets_tied_to`, as ``VerifiedRounds._tie_to_the_node``
+    ties them, the dataflow's task among *texts*): the one dataset a loader
+    whose Dataset Finder found nothing usable may load."""
+    tied = datasets_tied_to(node, ctx, texts=texts)
+    return any(tied(ref) for ref in (getattr(ctx, "catalog_ids", None) or {}).values())
+
+
+def _another_source_in(ctx) -> bool:
+    """Whether the round's grounding context *ctx* holds a source the round's
+    source check accepts beside a dataset of the Data Catalog, by the check's
+    own reading: made-up data the user asked for (``synthetic_requested``,
+    in the chat that asked among the user's texts), a path the user typed
+    (``user_paths``), a URL verified in that chat or by this run
+    (``verified_urls``), a number the user typed in the chat that asked,
+    which inline data may write as the user's own
+    (``source_grounding.typed_values``, the rule of ``added_values``), or a
+    saved connection key (``secrets``). A goal that names a dataset no
+    listing holds is none of them: the check refuses a read of it."""
+    return bool(
+        getattr(ctx, "synthetic_requested", False)
+        or getattr(ctx, "user_paths", None)
+        or getattr(ctx, "verified_urls", None)
+        or source_grounding.typed_values(ctx, getattr(ctx, "code_engine", None))
+        or getattr(ctx, "secrets", None)
+    )
+
+
+def _nothing_tied_to(node: dict | None, ctx, *, texts=()) -> bool:
+    """Whether no round of *node*, a loader whose Dataset Finder, asked
+    before its first round, found nothing usable, could pass the round's
+    source check (``source_grounding.check_grounding``): no dataset is tied
+    to it (:func:`_tied_to`) and *ctx* holds no other source the check
+    accepts (:func:`_another_source_in`). Then it spends no round
+    (``dataset_resolution.wait_for_another_search``). False with no
+    grounding context, which ties nothing: its rounds run."""
+    return _rounds_at_most(node, ctx, texts=texts) == 0
+
+
+def _rounds_at_most(node: dict | None, ctx, *, texts=()) -> int | None:
+    """How many rounds *node*, a loader whose Dataset Finder, asked before
+    its first round, found nothing usable, may spend: its whole budget
+    (None) when a dataset is tied to it, or with no grounding context; a
+    few, ``budgets.FOUND_NOTHING_MAX_ATTEMPTS``, when only another source
+    the check accepts is in reach (:func:`_another_source_in`), which is
+    often none of this loader's; none (0) when nothing is, and it waits for
+    another search."""
+    if ctx is None or _tied_to(node, ctx, texts=texts):
+        return None
+    return agents_budgets.FOUND_NOTHING_MAX_ATTEMPTS if _another_source_in(ctx) else 0
+
+
+def _rounds_since_found_nothing(spec: dict | None, node: dict, ctx, *, user_key: str, texts=()) -> int | None:
+    """:func:`_rounds_at_most` of *node*, a loader that waits for another
+    search since its Dataset Finder found nothing usable, as what came since
+    gives it: its whole budget for a dataset the dataflow holds that it did
+    not hold then (``dataset_resolution.search_ended``), which is tied to it,
+    or one tied to it since (the dataflow's task names its title, or the chat
+    asked for it by its id); a few for another source the check accepts, such
+    as made-up data asked for in the chat; none while nothing came."""
+    finder = agents_dataset_resolution.finder_attachment(spec, str(node.get("id") or ""), user_key=user_key)
+    if agents_dataset_resolution.search_ended(spec, finder):
+        return None
+    return _rounds_at_most(node, ctx, texts=texts)
+
+
+def _found_nothing_rounds(state: dict, offer: str | None, at_most: int | None) -> dict:
+    """The resolver's answer for a loader whose Finder found nothing usable
+    and whose rounds run: no card to wait on, the card its record named
+    (*offer*), and at most *at_most* rounds when only another source than a
+    tied dataset is in reach (``roundsAtMost``, ``VerifiedRounds``)."""
+    return {"state": "unresolved", "detail": state["detail"], "attachmentId": state.get("attachmentId"),
+            "discovery": "no-candidates", "offer": offer,
+            **({"roundsAtMost": at_most} if at_most else {})}
+
+
+def _waits_on_the_user(user_key: str, project_id: str, spec: dict | None, node: dict, state: dict,
+                       asker_id: str | None) -> dict:
+    """The resolver's answer for *node*, whose candidates (or a reviewed
+    install) already await the user (*state*): say so without spending a
+    model call on a second identical card. What the source waits on is the
+    record's (``source_wait``). Candidates another chat asked for come to
+    the chat of *asker_id* too, the same card, so it waits for the pick as
+    well (``dataset_resolution.ask_again``), and a chat that reaches a node
+    waiting for another search gets its next card too (``join_the_search``)."""
+    record = agents_dataset_resolution.source_record(spec, str(node.get("id") or ""), user_key=user_key)
+    wait = agents_dataset_resolution.source_wait(record) or (
+        agents_dataset_resolution.WAITS_FOR_PICK
+        if state["state"] == agents_dataset_resolution.STATE_CANDIDATES_PENDING
+        else agents_dataset_resolution.WAITS_FOR_INSTALL
+    )
+    if wait == agents_dataset_resolution.WAITS_FOR_PICK and asker_id:
+        agents_dataset_resolution.ask_again(user_key, project_id, node, asker_id)
+    elif wait == agents_dataset_resolution.WAITS_FOR_SEARCH and asker_id:
+        agents_dataset_resolution.join_the_search(user_key, project_id, node, asker_id)
+    return {"state": "awaiting", "detail": state["detail"], "attachmentId": state["attachmentId"], "wait": wait}
 
 
 def _holds_in_order(said: list[str], words: list[str]) -> bool:
@@ -672,8 +809,11 @@ def _source_resolver(
     Solve, Simulation Mode's validate): a node whose source is already
     grounded proceeds and the skip is recorded; an unresolved one gets ONE
     ``dataset.discover`` delegation whose candidates await the user in that
-    node's own Dataset Finder chat; a node already awaiting the user spends
-    nothing at all.
+    node's own Dataset Finder chat; one whose Finder, asked before the first
+    round, found nothing usable waits for another search in that chat when no
+    round of it could pass, else gets the rounds :func:`_rounds_at_most`
+    gives it, and waits so once the few it gives fail; a node already
+    awaiting the user spends nothing at all.
 
     *asker* is whoever the Solve runs for (its ``acting_user``): its job's
     thread holds no request, so the Dataset Finder's run is handed it, and an
@@ -682,16 +822,22 @@ def _source_resolver(
     """
     parent_manifest = manifest if manifest is not None else agents_catalog._resolve_definition(user_key, coord)
 
-    def _resolve(node: dict, grounding_ctx, *, stage: str = "pre", ask: bool = True) -> dict:
+    def _resolve(node: dict, grounding_ctx, *, stage: str = "pre", ask: bool = True, rounds_failed: int = 0) -> dict:
         """``stage="pre"``: before round 0, when nothing in the project could
         ground this node's source. ``stage="post"``: after a round failed FOR
         its source (the gate refused the literal the builder wrote, or the
         builder declined), which is evidence no heuristic can override.
         ``ask=False`` asks no one and writes nothing: it says whether the node
         waits on a card (``awaiting``) and which card its Dataset Finder's
-        record names now (``offer``, :func:`_card_on_offer`)."""
+        record names now (``offer``, :func:`_card_on_offer`). *rounds_failed*:
+        that many of the few rounds :func:`_rounds_at_most` gave failed, so
+        the node waits for another search, saying both, and no one is asked."""
         from utk_curio.backend.app.projects import storage as projects_storage
 
+        if rounds_failed > 0:
+            return agents_dataset_resolution.wait_for_another_search(
+                user_key, project_id, node, asked_by=attachment_id, rounds=rounds_failed,
+            ) or {}
         node_id = str(node.get("id") or "")
         spec = projects_storage.read_spec(user_key, project_id)
         literal, project_literal = (
@@ -723,23 +869,14 @@ def _source_resolver(
                     spec, node_id, user_key=user_key,
                 ),
             }
+        since = (_rounds_since_found_nothing(spec, node, grounding_ctx, user_key=user_key, texts=extra_texts)
+                 if state["state"] == agents_dataset_resolution.STATE_FOUND_NOTHING and stage == "pre" else 0)
+        if since != 0:
+            # Its Finder found nothing usable, and its rounds may pass since:
+            # they run, as after a first ask with that source, and no one is asked.
+            return _found_nothing_rounds(state, _card_on_offer(spec, node_id, user_key=user_key), since)
         if state["state"] != agents_dataset_resolution.STATE_UNRESOLVED:
-            # Candidates (or a reviewed install) already await the user: say so
-            # without spending a model call on a second identical card. What
-            # the source waits on is the record's (``source_wait``). Candidates
-            # another chat asked for come to this one too, the same card, so
-            # this chat waits for the pick as well
-            # (``dataset_resolution.ask_again``).
-            record = agents_dataset_resolution.source_record(spec, node_id, user_key=user_key)
-            wait = agents_dataset_resolution.source_wait(record) or (
-                agents_dataset_resolution.WAITS_FOR_PICK
-                if state["state"] == agents_dataset_resolution.STATE_CANDIDATES_PENDING
-                else agents_dataset_resolution.WAITS_FOR_INSTALL
-            )
-            if wait == agents_dataset_resolution.WAITS_FOR_PICK and attachment_id:
-                agents_dataset_resolution.ask_again(user_key, project_id, node, attachment_id)
-            return {"state": "awaiting", "detail": state["detail"],
-                    "attachmentId": state["attachmentId"], "wait": wait}
+            return _waits_on_the_user(user_key, project_id, spec, node, state, attachment_id)
         started = agents_dataset_resolution.initiate(
             user_key, project_id, node,
             config=config,
@@ -761,6 +898,16 @@ def _source_resolver(
             return {"state": "awaiting", "detail": started["detail"],
                     "attachmentId": started.get("attachmentId"),
                     "wait": agents_dataset_resolution.WAITS_FOR_PICK}
+        at_most = (_rounds_at_most(node, grounding_ctx, texts=extra_texts)
+                   if stage == "pre" and started["status"] == "no-candidates" else None)
+        if at_most == 0:
+            # Nothing usable before the first round, and nothing its rounds may
+            # pass with: none runs, and it waits for another search.
+            waiting = agents_dataset_resolution.wait_for_another_search(
+                user_key, project_id, node, asked_by=attachment_id,
+            )
+            if waiting is not None:
+                return waiting
         # Discovery ran and found nothing usable, or the specialist could not
         # run at all. "Awaiting your selection" would be a lie (there is
         # nothing to select), so the node keeps its own honest outcome and the
@@ -769,7 +916,8 @@ def _source_resolver(
         # ask that found nothing leaves as it was.
         return {"state": "unresolved", "detail": started["detail"],
                 "attachmentId": started.get("attachmentId"),
-                "discovery": started["status"], "offer": _card_on_offer(spec, node_id, user_key=user_key)}
+                "discovery": started["status"], "offer": _card_on_offer(spec, node_id, user_key=user_key),
+                **({"roundsAtMost": at_most} if at_most else {})}
 
     return _resolve
 
@@ -811,6 +959,9 @@ def _verify_candidate_parts(parts: list, loop_ctx: dict | None = None) -> None:
         if loop_ctx is not None
         else egress.CallBudget(agents_budgets.RUN_EGRESS_CALLS)
     )
+    # The checks of the rows' pages spend an allowance of their own, never
+    # the budget the rows' describes need after the probes.
+    pages = _run_page_budget(loop_ctx)
     roster = agents_roster._LazyRoster().asked_by(
         (loop_ctx or {}).get("asker"), lookups=(loop_ctx or {}).get("lookups"),
     )
@@ -830,7 +981,7 @@ def _verify_candidate_parts(parts: list, loop_ctx: dict | None = None) -> None:
                     "detail": "the egress budget was spent before this row, so it was not checked",
                 }
             else:
-                row["verification"] = verify.verify_external_source(url, budget=budget)
+                row["verification"] = verify.verify_external_source(url, budget=budget, page_budget=pages)
                 if loop_ctx is not None and row["verification"].get("status") == "verified":
                     loop_ctx.setdefault("_verified_urls", {})[url] = row["verification"]
             agents_mint._mint_row_access(row)
@@ -922,6 +1073,20 @@ def _run_egress_budget(loop_ctx: dict) -> "egress.CallBudget":
         budget = egress.CallBudget(int(loop_ctx.get("_egress_limit") or agents_budgets.RUN_EGRESS_CALLS))
         loop_ctx["_egress_budget"] = budget
     return budget
+
+
+def _run_page_budget(loop_ctx: dict | None) -> "egress.CallBudget":
+    """The run's allowance for the checks of its rows' pages
+    (``budgets.RUN_PAGE_PROBE_CALLS``), beside its egress budget and never
+    from it, created lazily on the loop context as that budget is; one of
+    its own for a pass with no loop context."""
+    if loop_ctx is None:
+        return egress.CallBudget(agents_budgets.RUN_PAGE_PROBE_CALLS)
+    pages = loop_ctx.get("_page_budget")
+    if pages is None:
+        pages = egress.CallBudget(agents_budgets.RUN_PAGE_PROBE_CALLS)
+        loop_ctx["_page_budget"] = pages
+    return pages
 
 
 def _catalog_listing_items(project_id: str, user=None) -> list | None:
@@ -1124,6 +1289,7 @@ def _grounding_context(
         reachable = _reachable_modules(user_key, node_type, project_id, keys)
     texts.extend(t for t in extra_texts if isinstance(t, str) and t.strip())
     budget = _run_egress_budget(loop_ctx)
+    pages = _run_page_budget(loop_ctx)
     cache: dict = loop_ctx.setdefault("_probe_cache", {})
 
     def _probe(url: str, *, headers=None, params=None) -> dict:
@@ -1139,8 +1305,10 @@ def _grounding_context(
             # dev/116: a probe carrying a connection key is evidence for ONE
             # correction — never cached under the bare URL, never a verified
             # source (the caller redacts the outcome).
-            return verify.verify_external_source(url, budget=budget, headers=headers, params=params)
-        result = verify.verify_external_source(url, budget=budget)
+            return verify.verify_external_source(
+                url, budget=budget, page_budget=pages, headers=headers, params=params,
+            )
+        result = verify.verify_external_source(url, budget=budget, page_budget=pages)
         cache[url] = result
         if result.get("status") == "verified":
             loop_ctx.setdefault("_verified_urls", {})[url] = result
@@ -1404,7 +1572,9 @@ def _source_grounding_inputs(ctx: "source_grounding.GroundingContext") -> dict:
     """dev/114: the grounding a tool-less content delegate is HANDED (the
     DEC-063 pattern — evidence as inputs): the catalog datasets with their
     real paths, the paths the user typed, the URLs already verified, and the
-    rule. Bounded; plain data."""
+    rule. Bounded; plain data. A loader whose Dataset Finder found nothing to
+    pick is handed only the datasets tied to it (``ctx.tied``), the ones the
+    gate lets it load."""
     datasets = [
         {
             "datasetId": ref.dataset_id,
@@ -1413,7 +1583,7 @@ def _source_grounding_inputs(ctx: "source_grounding.GroundingContext") -> dict:
             "use": f'dataset_path = curio_data_path("{ref.dataset_id}")',
             **({"path": ref.path} if ref.path else {}),
         }
-        for ref in list(ctx.catalog_ids.values())[:24]
+        for ref in [ref for ref in ctx.catalog_ids.values() if not source_grounding._not_tied(ref, ctx)][:24]
     ]
     secrets = [
         {

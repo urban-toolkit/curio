@@ -40,6 +40,10 @@ NODE_BUILDER = "agent.curio.node-builder@1"
 FINDER = "agent.curio.dataset-finder@1"
 ATTACHMENT = "att-street-lamps"
 BOB_TOKEN = "bob-token-for-tests"
+#: The one dataset the Data Catalog a Solve reads lists: no goal of the
+#: node's names it, and the dataflow's task names its title (:data:`TASK`).
+LAMP_POSTS = {"id": "imported.xlampposts0001", "title": "Lamp posts", "format": "csv", "path": "", "installed": False}
+TASK = "Map the street lamps beside the lamp posts."
 
 
 def _auth(token: str) -> dict:
@@ -142,6 +146,7 @@ def flow(client, db, user_and_token):
     assert resp.status_code == 201, resp.get_data(as_text=True)
     pid = resp.get_json()["id"]
     spec = projects_storage.read_spec(key, pid)
+    spec["dataflow"]["task"] = TASK
     spec["dataflow"]["agents"] = [NODE_BUILDER, FINDER]
     spec["dataflow"]["agentAttachments"] = [{
         "attachmentId": ATTACHMENT, "coord": NODE_BUILDER, "target": {"kind": "node", "targetId": "lights"},
@@ -197,11 +202,15 @@ def _finder_asked(flow) -> bool:
 def _solve_told(client, flow, monkeypatch, who: str) -> str:
     """*who*'s Solve of the node ``lights``, to its end: what the runs it made
     were told, every text of each call's messages and options, the Dataset
-    Finder's first. The Data Catalog the Solve grounds sources in lists
-    nothing, so nothing grounds the node's source before the Finder is asked."""
+    Finder's first, then the rounds of the node's Node Builder. The Data
+    Catalog the Solve grounds sources in lists one dataset, which nothing of
+    the node names, so nothing grounds the node's source before the Finder
+    is asked; the dataflow's task names its title, which ties it to the node
+    (``grounding.datasets_tied_to``), so the rounds run once the Finder found
+    nothing usable."""
     from utk_curio.backend.app.agents.application.turns import grounding
 
-    monkeypatch.setattr(grounding, "_catalog_listing_items", lambda project_id: [])
+    monkeypatch.setattr(grounding, "_catalog_listing_items", lambda project_id, user=None: [dict(LAMP_POSTS)])
     calls: list = []
 
     def _model(config, messages, **kwargs):
@@ -227,6 +236,7 @@ def _solve_told(client, flow, monkeypatch, who: str) -> str:
             events.append((lines["event"], json.loads(lines.get("data") or "null")))
     assert events and events[-1][0] == "done", events
     assert calls, f"the Solve asked no model, so the Dataset Finder was not asked: {events}"
+    assert any("discoveryReplyContract" not in call for call in calls), f"no round ran after the Finder: {events}"
     return "\n".join(calls)
 
 

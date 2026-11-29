@@ -82,6 +82,12 @@ STATE_RESOLVED = "resolved"
 STATE_UNRESOLVED = "unresolved"
 STATE_CANDIDATES_PENDING = "candidates-pending"
 STATE_AWAITING_INSTALL = "awaiting-install"
+#: Recorded when the node's Dataset Finder, asked before the node's first
+#: round, found no usable source and no dataset is tied to the node
+#: (``grounding._nothing_tied_to``): no round could pass, so none runs, and
+#: the node waits for the user to ask that Finder in its chat for another
+#: search (:func:`source_wait`'s ``search``, :func:`wait_for_another_search`).
+STATE_FOUND_NOTHING = "found-nothing"
 
 #: Recorded when discovery was NOT needed, with the literal that grounded the
 #: node instead. Informational only — it never suppresses a later discovery,
@@ -152,7 +158,9 @@ def node_source_state(
       holds N datasets". It grounds a first attempt (the content child is
       handed those rows and the ``DEC-072`` gate enforces them), but it loses
       to a pending card: once candidates are waiting, re-generating against
-      the whole catalog is not progress.
+      the whole catalog is not progress. It wins over a Finder that found
+      nothing (``found-nothing``): a source that came since, such as a
+      dataset added to the dataflow, may be the node's, so its rounds run.
 
     Returns ``{state, attachmentId, detail}``.
     """
@@ -173,6 +181,9 @@ def node_source_state(
     if project_literal:
         return {"state": STATE_RESOLVED, "attachmentId": attachment_id,
                 "detail": f"{project_literal} may cover this node"}
+    if status == STATE_FOUND_NOTHING:
+        return {"state": STATE_FOUND_NOTHING, "attachmentId": attachment_id,
+                "detail": str(record.get("detail") or "")}
     return {"state": STATE_UNRESOLVED, "attachmentId": attachment_id, "detail": ""}
 
 
@@ -288,15 +299,21 @@ def note_offer(spec: dict, attachment_id: str, discovery_id: str, *, count: int)
     offer now, keeping its status. While the record waits for the user's pick
     (:func:`source_wait`), the chats that asked hold the new card too, and
     their ids are returned to put it there; otherwise no other chat holds it,
-    and the record names no asker. None when *attachment_id* is no
-    attachment of *spec*."""
+    and the record names no asker. A record that waits for another search
+    (``search``) is answered by the card: the node waits for its pick, its
+    candidates pending, with the chats that asked. None when *attachment_id*
+    is no attachment of *spec*."""
     record = attachments.get_attachment(spec, attachment_id)
     if record is None:
         return None
     current = record.get(RECORD_KEY)
     state = dict(current) if isinstance(current, dict) else {}
+    searched = source_wait(current) == WAITS_FOR_SEARCH
+    if searched:
+        state = {"status": STATE_CANDIDATES_PENDING, "candidates": int(count), "proposedAt": _now()}
+        _set_askers(state, askers_of(current))
     state["discoveryId"] = discovery_id
-    if source_wait(current) == WAITS_FOR_PICK:
+    if searched or source_wait(current) == WAITS_FOR_PICK:
         if state.get("status") == STATE_CANDIDATES_PENDING:
             state["candidates"] = int(count)
         askers = askers_of(state)
@@ -312,10 +329,12 @@ def note_offer(spec: dict, attachment_id: str, discovery_id: str, *, count: int)
 
 #: What a node's source waits for, as its Dataset Finder's record says
 #: (:func:`source_wait`): the user, a download into the Data Catalog, or the
-#: install of the dataset picked.
+#: install of the dataset picked; or, with no card to pick from, the user's
+#: ask in the Finder's chat for another search.
 WAITS_FOR_PICK = "pick"
 WAITS_FOR_DOWNLOAD = "download"
 WAITS_FOR_INSTALL = "install"
+WAITS_FOR_SEARCH = "search"
 
 
 def _portal_download(pick: dict) -> bool:
@@ -329,16 +348,20 @@ def source_wait(record: dict | None) -> str | None:
     """What a node's source waits for, by its Dataset Finder's *record*: the
     user (``pick``) while its candidates await a pick, or while every pick
     is a portal download, which the user downloads and imports from the card
-    and then picks; a download into the Data Catalog (``download``); or the
-    install of the dataset picked (``install``). None when it waits for
-    nothing: the pick resolved the node, discovery was skipped, or there is
-    no record."""
+    and then picks; a download into the Data Catalog (``download``); the
+    install of the dataset picked (``install``); or, when its Finder found no
+    usable source and nothing is tied to the node, the user's ask in the
+    Finder's chat for another search (``search``), whose card the node then
+    waits on. None when it waits for nothing: the pick resolved the node,
+    discovery was skipped, or there is no record."""
     if not isinstance(record, dict):
         return None
     status = record.get("status")
     picks = [pick for pick in record.get("picks") or [] if isinstance(pick, dict)]
     if status == STATE_CANDIDATES_PENDING:
         return WAITS_FOR_PICK
+    if status == STATE_FOUND_NOTHING:
+        return WAITS_FOR_SEARCH
     if status == STATE_AWAITING_INSTALL:
         return WAITS_FOR_DOWNLOAD if any(pick.get("acquiring") for pick in picks) else WAITS_FOR_INSTALL
     if status == STATE_RESOLVED and picks and all(_portal_download(pick) for pick in picks):
@@ -391,14 +414,15 @@ def forget_asker(spec: dict, attachment_id: str) -> list[str]:
 def forget_candidates(spec: dict, attachment_id: str) -> bool:
     """The Dataset Finder chat of *attachment_id* was cleared while its
     source waited for the user (:func:`source_wait`): the card went with it,
-    so nothing is left to pick or import from. The record goes, the node is
-    unresolved again, and the next Solve or Build & validate asks its Finder
-    for candidates again. A pick that resolved the node, one that waits for
-    its download or install, and a skip are kept. Returns whether the record
-    went."""
+    so nothing is left to pick or import from, or, while it waited for
+    another search, the Finder's answer that found nothing went. The record
+    goes, the node is unresolved again, and the next Solve or Build &
+    validate asks its Finder for candidates again. A pick that resolved the
+    node, one that waits for its download or install, and a skip are kept.
+    Returns whether the record went."""
     record = attachments.get_attachment(spec, attachment_id)
     state = (record or {}).get(RECORD_KEY)
-    if source_wait(state) != WAITS_FOR_PICK:
+    if source_wait(state) not in (WAITS_FOR_PICK, WAITS_FOR_SEARCH):
         return False
     record.pop(RECORD_KEY)
     record["revision"] = int(record.get("revision", 1)) + 1
@@ -544,13 +568,27 @@ def row_key(lane: str, row: dict) -> str:
 
 def _needs_install(pick: dict) -> bool:
     """A catalog pick whose file is not readable yet: neither installed into the
-    dataflow nor held in the account store (a download still running counts)."""
-    return pick.get("lane") == "catalog" and not pick.get("installed") and not pick.get("imported")
+    dataflow nor held in the account store (a download still running counts);
+    or one an invited editor's pick asked the dataflow's owner to add
+    (``awaitsOwner``), which waits for her review though his own store holds
+    it, as every pick of his of a dataset the dataflow does not hold does."""
+    return pick.get("lane") == "catalog" and not pick.get("installed") and (
+        not pick.get("imported") or bool(pick.get("awaitsOwner"))
+    )
 
 
-def acquired_pick(row: dict, dataset_id: str) -> dict:
+def _from(origin: str | None) -> dict:
+    """A downloaded pick's ``provider``: where its data comes from (*origin*,
+    ``acquire._picked_from``), which the card's Recorded line names in place of
+    the Data Catalog it lands in."""
+    origin = str(origin or "").strip()[:120]
+    return {"provider": origin} if origin else {}
+
+
+def acquired_pick(row: dict, dataset_id: str, *, origin: str | None = None) -> dict:
     """The catalog pick a downloaded external row becomes. The file is in the
-    account store, so ``curio_data_path("<id>")`` resolves it like an import."""
+    account store, so ``curio_data_path("<id>")`` resolves it like an import.
+    *origin* is where its data comes from (:func:`_from`)."""
     return {
         "lane": "catalog",
         "name": str(row.get("name") or dataset_id)[:120],
@@ -559,12 +597,14 @@ def acquired_pick(row: dict, dataset_id: str) -> dict:
         "installed": False,
         "imported": True,
         "discoverySource": {"sourceId": row.get("sourceId"), "resourceId": row.get("resourceId")},
+        **_from(origin),
     }
 
 
-def acquiring_pick(row: dict, job_id: object) -> dict:
+def acquiring_pick(row: dict, job_id: object, *, origin: str | None = None) -> dict:
     """The catalog pick for a download still running. It waits like an
-    uninstalled dataset until ``settle_acquisitions`` sees the file held."""
+    uninstalled dataset until ``settle_acquisitions`` sees the file held.
+    *origin* is where its data comes from (:func:`_from`)."""
     return {
         "lane": "catalog",
         "name": str(row.get("name") or row.get("resourceId") or "")[:120],
@@ -572,6 +612,7 @@ def acquiring_pick(row: dict, job_id: object) -> dict:
         "installed": False,
         "discoverySource": {"sourceId": row.get("sourceId"), "resourceId": row.get("resourceId")},
         "acquiring": {"jobId": str(job_id or "")},
+        **_from(origin),
     }
 
 
@@ -607,7 +648,9 @@ def settle_acquisitions(spec: dict, held: dict) -> list[str]:
             discovered = pick.get("discoverySource") or {}
             dataset_id = held.get((discovered.get("sourceId"), discovered.get("resourceId")))
             if dataset_id:
-                picks[index] = acquired_pick({**discovered, "name": pick.get("name")}, dataset_id)
+                picks[index] = acquired_pick(
+                    {**discovered, "name": pick.get("name")}, dataset_id, origin=pick.get("provider"),
+                )
                 settled = True
         if not settled:
             continue
@@ -729,6 +772,46 @@ def held_datasets(spec: dict | None) -> set[str]:
         str(ref.get("datasetId") or ref.get("id"))
         for ref in refs if isinstance(ref, dict) and (ref.get("datasetId") or ref.get("id"))
     }
+
+
+#: The parts that hold a candidates card: the Finder's own, and its copy in a
+#: chat that asked for it.
+_CARD_PARTS = ("datasetCandidates", "sourcePick")
+
+
+def cards_as_held(turns: list, spec: dict | None) -> list:
+    """*turns* of a chat with each candidates card in them saying, of each
+    Data Catalog row, whether the dataflow of *spec* holds its dataset now
+    (``installed``, :func:`held_datasets`), not as the listing said when the
+    card was offered. Once a pick for one loader adds a dataset, the card of
+    another loader that offers it says so, as does a copy a chat that asked
+    holds. The pick reads the listing again either way
+    (:func:`resolve_picks`); the rows keep the order they were offered in.
+    The turns are copied where a card changes; the stored ones stay."""
+    held = held_datasets(spec)
+    out = []
+    for turn in turns or []:
+        content = turn.get("content") if isinstance(turn, dict) else None
+        if isinstance(content, list) and any(isinstance(p, dict) and p.get("type") in _CARD_PARTS for p in content):
+            turn = {**turn, "content": [
+                card_as_held(part, held) if isinstance(part, dict) and part.get("type") in _CARD_PARTS else part
+                for part in content
+            ]}
+        out.append(turn)
+    return out
+
+
+def card_as_held(part: dict, held: set[str]) -> dict:
+    """The candidates card *part* with each Data Catalog row ``installed`` as
+    the dataflow holds its dataset (*held*, :func:`held_datasets`); a copy."""
+    lanes = part.get("lanes") if isinstance(part.get("lanes"), dict) else {}
+    rows = lanes.get("catalog")
+    if not isinstance(rows, list):
+        return part
+    return {**part, "lanes": {**lanes, "catalog": [
+        {**row, "installed": str(row["datasetId"]) in held} if isinstance(row, dict) and row.get("datasetId") else row
+        for row in rows
+    ]}}
 
 
 def installs_awaited(spec: dict | None) -> set[str]:
@@ -888,10 +971,21 @@ def initiate(
     if status != "ok":
         return {"status": "unavailable", "attachmentId": attachment_id,
                 "detail": f"the {finder_name} run failed: {(text or '')[:200]}"}
+    # A reply whose candidates block does not parse: the same Finder, with
+    # the same inputs, is asked once more for the block, the parse error named.
+    text = delegates._asked_again_for_the_block(text, lambda extra: delegates._run_delegate_traced(
+        user_key, project_id, resolution.coord, DISCOVER, {**inputs, **extra}, config,
+        parent_execution_id=parent_execution_id, parent_coord=parent_coord, attachment_id=parent_attachment_id,
+        parent_name=getattr(parent_manifest, "name", None), node_id=node_id, asker=asker,
+    )[:2])
     part, model_text, outcome = delegates._mint_candidates_from_delegate(
         loop_ctx, text, catalog_rows, name=finder_name,
     )
     if part is None:
+        # No card shows its candidates: its chat says what it found and why
+        # none is offered, below its reply.
+        delegates.say_no_card(user_key, project_id, _home or attachment_id, loop_ctx.get(delegates.NO_CARD),
+                              label=node_label(user_key, project_id, node))
         return {"status": "no-candidates", "attachmentId": attachment_id,
                 "detail": model_text[:300]}
     total = _offer_the_card(user_key, project_id, node, part, attachment_id, parent_attachment_id,
@@ -1010,9 +1104,11 @@ def _mirror_candidates_turn(
 ) -> None:
     """The same candidates in the chat that asked for them (*asker_id*, the
     agent whose Solve or Build & validate reached the node): one line that
-    names the node and its Dataset Finder, which the asking agent's next runs
-    read in their context, and the card, a ``sourcePick`` part. The card is
-    no text, so no run reads it (``sessions.context_messages``), and its pick
+    asks for the node's source and counts what its Dataset Finder found
+    ("Pick a source for **CPL branches**. Its Dataset Finder found 4."),
+    which the asking agent's next runs read in their context, and the card, a
+    ``sourcePick`` part, its rows in the Finder's card's order. The card is no
+    text, so no run reads it (``sessions.context_messages``), and its pick
     posts on the route of the Finder (*finder_id*), which records it. Read
     outside the spec lock: a node with no title is named by its template's
     label, from the package store."""
@@ -1029,7 +1125,7 @@ def _mirror_candidates_turn(
             user_key, project_id, session_id, asker_id,
             [sessions.make_turn(
                 "agent",
-                f"**{label}** needs a source. Its {finder_name} found {_counted(total)}: pick one with Use this source.",
+                f"Pick a source for **{label}**. Its {finder_name} found {total}.",
                 content=[{
                     "type": "sourcePick",
                     "finderAttachmentId": finder_id,
@@ -1037,8 +1133,10 @@ def _mirror_candidates_turn(
                     "nodeLabel": label,
                     **({"discoveryId": part["discoveryId"]} if part.get("discoveryId") else {}),
                     "lanes": part.get("lanes") or {},
-                    # Its lanes as the Finder's card draws them, best first.
+                    # Its lanes and its rows as the Finder's card draws them,
+                    # best first.
                     **({"laneOrder": part["laneOrder"]} if part.get("laneOrder") else {}),
+                    **({"rowOrder": part["rowOrder"]} if part.get("rowOrder") else {}),
                 }],
             )],
         )
@@ -1102,6 +1200,8 @@ def ask_again(user_key: str, project_id: str, node: dict, asker_id: str) -> bool
         part = _offered_part(user_key, project_id, finder)
         if part is None:
             return False
+        # Its rows say what the dataflow holds now, not when it was offered.
+        part = card_as_held(part, held_datasets(spec))
         # The card first, then the record: a tab that sees the record name this
         # chat among the askers finds the card in it.
         _mirror_candidates_turn(
@@ -1125,13 +1225,35 @@ def ask_again(user_key: str, project_id: str, node: dict, asker_id: str) -> bool
         return False
 
 
-def offer_from_chat(user_key: str, project_id: str, attachment_id: str, part: dict) -> None:
+def finds_for_its_node(user_key: str, project_id: str, attachment_id: str) -> bool:
+    """Whether the agent of *attachment_id* is the Dataset Finder of the node
+    it is on, whose chat's card that node's source waits on
+    (:func:`offer_from_chat`). False when the dataflow cannot be read."""
+    from utk_curio.backend.app.projects import storage as projects_storage
+
+    try:
+        spec = projects_storage.read_spec(user_key, project_id)
+    except Exception:  # noqa: BLE001 - a dataflow that cannot be read finds for no node
+        log.warning("Could not read dataflow %s", project_id, exc_info=True)
+        return False
+    target = (attachments.get_attachment(spec or {}, attachment_id) or {}).get("target") or {}
+    if target.get("kind") != "node" or not target.get("targetId"):
+        return False
+    return (finder_attachment(spec, target["targetId"], user_key=user_key) or {}).get("attachmentId") == attachment_id
+
+
+def offer_from_chat(user_key: str, project_id: str, attachment_id: str, part: dict, *, follow=None) -> None:
     """The chat reply of *attachment_id* offered the candidates card *part*,
     which carries its id (``discoveryId``). When that agent is its node's
     Dataset Finder, the record names the card as the one on offer now
-    (:func:`note_offer`); while the node waits for the user's pick, the chats
-    that asked get the same card first. Any other chat's card changes
-    nothing. Never raises: the card is in the Finder's chat either way."""
+    (:func:`note_offer`); while the node waits for the user's pick, or for
+    the user's ask for another search, which this card answers, the chats
+    that asked get the same card first. *follow* ``(user_key, spec)``, the
+    plans' waits (``simulation.follow_the_sources``, which the chat's turn
+    hands it), runs in the same write: a plan that waited for the search
+    waits for the card's pick now, and its pause says so. Any other chat's
+    card changes nothing. Never raises: the card is in the Finder's chat
+    either way."""
     from utk_curio.backend.app.collaboration import dataflow_docs
     from utk_curio.backend.app.projects import storage as projects_storage
 
@@ -1153,7 +1275,7 @@ def offer_from_chat(user_key: str, project_id: str, attachment_id: str, part: di
             {"id": node_id},
         )
         state = record.get(RECORD_KEY) if isinstance(record.get(RECORD_KEY), dict) else None
-        if source_wait(state) == WAITS_FOR_PICK:
+        if source_wait(state) in (WAITS_FOR_PICK, WAITS_FOR_SEARCH):
             for asker in askers_of(state):
                 if asker != attachment_id:
                     _mirror_candidates_turn(
@@ -1163,6 +1285,191 @@ def offer_from_chat(user_key: str, project_id: str, attachment_id: str, part: di
         with projects_storage.spec_write_lock(user_key, project_id):
             fresh = dataflow_docs.live(user_key, project_id)
             if fresh is not None and note_offer(fresh, attachment_id, discovery_id, count=_rows_in(part)) is not None:
+                if follow is not None:
+                    follow(user_key, fresh)
                 dataflow_docs.write(user_key, project_id, fresh, dataflow_docs.by_curio(user_key, "dataset"))
     except Exception:  # noqa: BLE001
         log.warning("Could not record the candidates card of attachment %s", attachment_id, exc_info=True)
+
+
+# ── a Finder that found no usable source ─────────────────────────────────────
+
+
+def found_nothing_said(finder_name: str | None, *, rounds: int = 0) -> str:
+    """Why a loader waits when its Dataset Finder found no usable source and
+    nothing is tied to it, and what the user does with the controls on
+    screen: ask that Finder in its chat for another search, then pick a
+    source on the card it offers. The record's ``detail``, which a plan's
+    pause, a row's Solve, Solve this node and a Solve all say. When the few
+    rounds another source the check accepts gave it failed (*rounds* of
+    them, ``grounding._rounds_at_most``), it says that too, and that a
+    dataset added to the dataflow ends the wait as well (:func:`search_ended`)."""
+    name = (finder_name or "").strip() or "Dataset Finder"
+    if rounds > 0:
+        built = "its round" if rounds == 1 else f"its {rounds} rounds"
+        return (f"its {name} found no usable source, and {built} built from the other sources at hand failed, "
+                "so ask it in its chat for another search, then pick a source on its card, "
+                "or add a dataset to the dataflow")
+    return (f"its {name} found no usable source, so ask it in its chat for another search, "
+            "then pick a source on its card")
+
+
+def mark_found_nothing(spec: dict, attachment_id: str, *, detail: str, asked_by: str | None = None,
+                       rounds: int = 0) -> dict | None:
+    """Record that the node's Dataset Finder *attachment_id*, asked before
+    the node's first round, found no usable source while nothing is tied to
+    the node: the node waits for another search (``found-nothing``, which
+    :func:`source_wait` reads as ``search``), with why (*detail*), the chat
+    that asked (*asked_by*) beside the chats that asked before, which the
+    card a search in the Finder's chat offers next reaches (:func:`offer_from_chat`),
+    and the datasets the dataflow holds now, so that one it holds since ends
+    the wait (:func:`search_ended`). The few rounds another source gave the
+    node, when they failed first (*rounds*), are kept as ``roundsFailed``,
+    which a plan's pause says. A card the record named, offered while nothing
+    waited, stays named, so a pick on it is read against it. A pick, or
+    candidates that wait, that came while the Finder ran is never written
+    over: None then, as when *attachment_id* is no attachment of *spec*."""
+    record = attachments.get_attachment(spec, attachment_id)
+    if record is None:
+        return None
+    current = record.get(RECORD_KEY)
+    if isinstance(current, dict) and current.get("status") in (
+        STATE_RESOLVED, STATE_CANDIDATES_PENDING, STATE_AWAITING_INSTALL,
+    ):
+        return None
+    state: dict = {
+        "status": STATE_FOUND_NOTHING, "detail": str(detail or "")[:300], "recordedAt": _now(),
+        "dataflowDatasets": sorted(held_datasets(spec)),
+    }
+    offered = current.get("discoveryId") if isinstance(current, dict) else None
+    if isinstance(offered, str) and offered:
+        state["discoveryId"] = offered
+    if rounds > 0:
+        state["roundsFailed"] = int(rounds)
+    _set_askers(state, [asker for asker in (*askers_of(current), asked_by) if asker and asker != attachment_id])
+    record[RECORD_KEY] = state
+    record["revision"] = int(record.get("revision", 1)) + 1
+    return state
+
+
+def search_ended(spec: dict | None, finder: dict | None) -> bool:
+    """Whether the wait of the node of the Dataset Finder *finder*, whose
+    search found no usable source, ended since, by what the dataflow holds:
+    a dataset it did not hold when the Finder found nothing (Add to project),
+    which is tied to every loader of it (``grounding.datasets_tied_to``), so
+    the node's rounds may load it. The plan's ledger and a Solve's resolver
+    read it alike: the node waits for nothing, and its rounds run. False for
+    any other record."""
+    state = (finder or {}).get(RECORD_KEY)
+    if not isinstance(state, dict) or state.get("status") != STATE_FOUND_NOTHING:
+        return False
+    then = state.get("dataflowDatasets")
+    return isinstance(then, list) and bool(held_datasets(spec) - {str(dataset_id) for dataset_id in then})
+
+
+def rounds_failed(finder: dict | None) -> int:
+    """How many of the few rounds another source gave the node of the Dataset
+    Finder *finder* failed before it waited for another search
+    (:func:`mark_found_nothing`'s ``roundsFailed``): 0 when it waits with no
+    round run, or waits for nothing."""
+    state = (finder or {}).get(RECORD_KEY)
+    count = state.get("roundsFailed") if isinstance(state, dict) and state.get("status") == STATE_FOUND_NOTHING else None
+    return count if isinstance(count, int) and not isinstance(count, bool) and count > 0 else 0
+
+
+def searches_ended(spec: dict | None) -> bool:
+    """Whether the wait of any node of *spec* for another search ended
+    (:func:`search_ended`)."""
+    return any(search_ended(spec, record) for record in attachments.list_attachments(spec or {}))
+
+
+def wait_for_another_search(user_key: str, project_id: str, node: dict, *, asked_by: str | None = None,
+                            rounds: int = 0) -> dict | None:
+    """The node's Dataset Finder, asked before the node's first round, found
+    no usable source, and nothing is tied to the node, so no round could
+    pass, or the few rounds another source the check accepts gave it failed
+    (*rounds* of them): the node waits for another search
+    (:func:`mark_found_nothing`), and why says both (:func:`found_nothing_said`),
+    written on the dataflow as it is now, under its spec lock. The chat that
+    asked (*asked_by*) says so in one line, unless it is the node's own Node
+    Builder's, whose Solve this node says it in its own words. Returns the
+    source resolver's answer, the node ``awaiting`` its ``search``, or None
+    when nothing could be recorded: the node has no Finder any more, or a
+    pick or candidates that came while the Finder ran wait now, and the
+    caller goes on as for any Finder that found nothing."""
+    from utk_curio.backend.app.collaboration import dataflow_docs
+    from utk_curio.backend.app.projects import storage as projects_storage
+
+    node_id = str(node.get("id") or "")
+    with projects_storage.spec_write_lock(user_key, project_id):
+        spec = dataflow_docs.live(user_key, project_id)
+        finder = finder_attachment(spec, node_id, user_key=user_key) if spec is not None else None
+        if finder is None:
+            return None
+        detail = found_nothing_said(_finder_name(user_key, finder), rounds=rounds)
+        if mark_found_nothing(spec, finder["attachmentId"], detail=detail, asked_by=asked_by, rounds=rounds) is None:
+            return None
+        dataflow_docs.write(user_key, project_id, spec, dataflow_docs.by_curio(user_key, "dataset"))
+        builder = spec_reads._node_attachment_declaring(spec, "node.content.generate", node_id, user_key=user_key)
+    if asked_by and asked_by not in (finder["attachmentId"], (builder or {}).get("attachmentId")):
+        _say_found_nothing(user_key, project_id, asked_by, node, detail)
+    return {"state": "awaiting", "detail": detail, "attachmentId": finder["attachmentId"], "wait": WAITS_FOR_SEARCH}
+
+
+def join_the_search(user_key: str, project_id: str, node: dict, asker_id: str) -> bool:
+    """A Solve or Build & validate of the chat of *asker_id* reached *node*,
+    which waits for another search that another chat's run left it waiting
+    for: this chat joins the record's askers, so the card the next search
+    offers reaches it too (:func:`offer_from_chat`), and it says why once, as
+    the first chat did (:func:`_say_found_nothing`), unless it is the node's
+    own Node Builder's, whose Solve this node says it in its own words. The
+    node's Finder, and a chat among the askers already, get nothing. No
+    model is asked. Returns whether the chat joined."""
+    from utk_curio.backend.app.collaboration import dataflow_docs
+    from utk_curio.backend.app.projects import storage as projects_storage
+
+    node_id = str(node.get("id") or "")
+    try:
+        with projects_storage.spec_write_lock(user_key, project_id):
+            spec = dataflow_docs.live(user_key, project_id)
+            finder = finder_attachment(spec, node_id, user_key=user_key) if spec is not None else None
+            state = (finder or {}).get(RECORD_KEY)
+            if (finder is None or asker_id == finder.get("attachmentId") or source_wait(state) != WAITS_FOR_SEARCH
+                    or asker_id in askers_of(state)):
+                return False
+            if not isinstance((attachments.get_attachment(spec, asker_id) or {}).get("sessionId"), str):
+                return False
+            _set_askers(state, [*askers_of(state), asker_id])
+            finder["revision"] = int(finder.get("revision", 1)) + 1
+            dataflow_docs.write(user_key, project_id, spec, dataflow_docs.by_curio(user_key, "dataset"))
+            builder = spec_reads._node_attachment_declaring(spec, "node.content.generate", node_id, user_key=user_key)
+            detail = str(state.get("detail") or "")
+        if asker_id != (builder or {}).get("attachmentId"):
+            _say_found_nothing(user_key, project_id, asker_id, node, detail)
+        return True
+    except Exception:  # noqa: BLE001 - the node waits either way, as its pause or its row says
+        log.warning("Could not add the chat of %s to those that asked for node %s", asker_id, node_id, exc_info=True)
+        return False
+
+
+def _say_found_nothing(user_key: str, project_id: str, asker_id: str, node: dict, detail: str) -> None:
+    """One line in the chat that asked (*asker_id*), the agent whose Solve or
+    Build & validate reached the node: the node needs a source, and
+    *detail*, why its Finder offers no card and what to do. A card's chat
+    gets its line with the card (:func:`_mirror_candidates_turn`); this one
+    has none. Read outside the spec lock, as that line is."""
+    from utk_curio.backend.app.projects import storage as projects_storage
+
+    try:
+        spec = projects_storage.read_spec(user_key, project_id)
+        session_id = (attachments.get_attachment(spec or {}, asker_id) or {}).get("sessionId")
+        if not isinstance(session_id, str):
+            return
+        label = labels.on_a_word(node_label(user_key, project_id, node), 120)
+        sessions.append_turns(
+            user_key, project_id, session_id, asker_id,
+            [sessions.make_turn("agent", f"**{label}** needs a source: {detail}.")],
+        )
+    except Exception:  # noqa: BLE001 - the node waits either way, as its pause or its row says
+        log.warning("Could not say in the chat of %s that node %s has no source", asker_id, node.get("id"),
+                    exc_info=True)
