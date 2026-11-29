@@ -1,25 +1,35 @@
 """What a Yjs update carries, read from its own bytes
 (``collaboration/update_reads.py``), against pycrdt itself.
 
-``dataflow_docs`` credits a transaction with what its input carried by this
-read, so it must read every update pycrdt makes exactly: a tab's update, whose
-structs start at the tab's next clock (``pycrdt.get_state`` of such an update
-names no client), as the clocks its doc moved, and its deletions as the delete
-set pycrdt keeps of it. The edits are random but seeded, over text (accents,
-emoji, a combining mark), maps of every kind of value and nested types, and
-arrays. New names are imported inside each test, so the module imports on a
-checkout without them and each test fails on its own.
+``dataflow_docs`` refuses at the doc's door an update that would leave
+anything waiting in the doc, and credits a transaction with what its input
+carried, both by this read, so it must read every update a tab sends exactly
+as yrs does: a tab's update, whose structs start at the tab's next clock
+(``pycrdt.get_state`` of such an update names no client), as the clocks its
+doc moved, and its deletions as the delete set pycrdt keeps of it. The edits
+are random but seeded, over text (accents, emoji, a combining mark), maps of
+every kind of value and nested types, and arrays.
+
+An update yrs reads otherwise than this module would, or that holds what no
+tab of Curio sends, does not read at all: each such kind has its test below,
+which shows what yrs makes of it. So does each reason an update would wait
+(``update_reads.waits``). New names are imported inside each test, so the
+module imports on a checkout without them and each test fails on its own.
 """
 
 from __future__ import annotations
 
 import random
 
+import pytest
+
 #: A clock past every struct a test makes.
 HUGE = 2 ** 52
-WORDS = ["a", "bc", "été", "\U0001F600", "x\U0001F680y", "中文", "line\n", "é"]
+WORDS = ["a", "bc", "été", "\U0001F600", "x\U0001F680y", "中文", "line\n", "é"]
 VALUES = [1, -3, 2 ** 40, 0.5, -1e300, True, False, None, "text", "", ["a", 1, [2, {"k": None}]],
           {"a": {"b": [1, 2, {"c": "d"}]}}, b"\x00\x01bytes", 3.0]
+#: The client whose doc, :func:`_abcd`, holds the text "abcd" at its clocks 0 to 3.
+WRITER = 7
 
 
 def _clocks(doc) -> dict:
@@ -28,22 +38,103 @@ def _clocks(doc) -> dict:
     return dataflow_docs._clocks(doc)
 
 
+def _number(value: int) -> bytes:
+    """*value* as lib0's unsigned number, as an update writes one."""
+    out = bytearray()
+    while True:
+        byte, value = value & 0x7F, value >> 7
+        out.append(byte | 0x80 if value else byte)
+        if not value:
+            return bytes(out)
+
+
+def _string(value) -> bytes:
+    raw = value.encode("utf-8") if isinstance(value, str) else value
+    return _number(len(raw)) + raw
+
+
 def _state(clocks: dict) -> bytes:
     """*clocks* as an encoded state vector."""
-    out = bytearray()
+    return _number(len(clocks)) + b"".join(_number(client) + _number(clock) for client, clock in clocks.items())
 
-    def number(value: int) -> None:
-        while True:
-            byte, value = value & 0x7F, value >> 7
-            out.append(byte | 0x80 if value else byte)
-            if not value:
-                return
 
-    number(len(clocks))
-    for client, clock in clocks.items():
-        number(client)
-        number(clock)
-    return bytes(out)
+def _in_root(client: int, clock: int, kind: int, content: bytes, *, count: int = 1) -> bytes:
+    """A block of *client*'s structs from *clock*: one of the content *kind*,
+    under the key "k" of the root map "m" (*count* says how many follow)."""
+    return (_number(count) + _number(client) + _number(clock) + bytes([kind | 0x20]) + _number(1) + _string("m")
+            + _string("k") + content)
+
+
+def _after(client: int, clock: int, origin: tuple, text: str, *, info: int = 4 | 0x80) -> bytes:
+    """A block of one struct of *client* at *clock*: *text* right of the item
+    *origin* (or left of it, as its right origin, with *info* ``4 | 0x40``)."""
+    return (_number(1) + _number(client) + _number(clock) + bytes([info]) + _number(origin[0]) + _number(origin[1])
+            + _string(text))
+
+
+def _update(*blocks: bytes, deletes: bytes = b"\x00", count=None) -> bytes:
+    """An update of *blocks* and the delete set *deletes* (*count* says how
+    many blocks follow)."""
+    return _number(len(blocks) if count is None else count) + b"".join(blocks) + deletes
+
+
+def _deleting(*ranges) -> bytes:
+    """A delete set: one range ``(client, first clock, length)`` a client."""
+    return _number(len(ranges)) + b"".join(
+        _number(client) + _number(1) + _number(start) + _number(length) for client, start, length in ranges)
+
+
+def _abcd() -> bytes:
+    """The update of a doc of the client :data:`WRITER` that typed "abcd"."""
+    from pycrdt import Doc, Text
+
+    doc = Doc(client_id=WRITER)
+    doc.get("t", type=Text).insert(0, "abcd")
+    return doc.get_update()
+
+
+def _yrs_takes(update: bytes, *, on_abcd: bool = False):
+    """A doc that applied *update*, after :func:`_abcd`'s with *on_abcd*: yrs
+    reads it, or this raises."""
+    from pycrdt import Doc
+
+    doc = Doc()
+    if on_abcd:
+        doc.apply_update(_abcd())
+    doc.apply_update(update)
+    return doc
+
+
+def _text_of(doc) -> str:
+    from pycrdt import Text
+
+    return str(doc.get("t", type=Text))
+
+
+def _root_map(doc) -> dict:
+    from pycrdt import Map
+
+    return dict(doc.get("m", type=Map))
+
+
+def _root_keys(doc) -> list:
+    from pycrdt import Map
+
+    return list(doc.get("m", type=Map).keys())
+
+
+def _made(change) -> bytes:
+    """The update a doc makes in one transaction of *change*."""
+    from pycrdt import Doc
+
+    doc = Doc()
+    made: list = []
+    subscription = doc.observe(lambda event: made.append(event.update))
+    with doc.transaction():
+        change(doc)
+    doc.unobserve(subscription)
+    assert len(made) == 1, f"the change made {len(made)} updates"
+    return made[0]
 
 
 def _deletions(update: bytes, clients) -> dict:
@@ -184,3 +275,300 @@ def test_an_update_that_does_not_read_reads_as_none():
     for unread in (b"", b"\x01", b"\x01\x01\x05\x00\x1f", b"\xff" * 12, b"\x01\x01\x05\x00\x0b\x00"):
         assert update_reads.carried(unread) is None, unread
     assert update_reads.carried(b"\x00\x00") == update_reads.Carried({}, {})
+
+
+def test_bytes_read_as_yrs_applies_them():
+    """A struct of bytes, which Yjs writes for a ``Uint8Array``: one clock."""
+    from utk_curio.backend.app.collaboration import update_reads
+
+    update = _update(_in_root(77, 0, 3, _string(b"\x01\x02\x03")))
+    taken = _yrs_takes(update)
+    assert _clocks(taken) == {77: 1} and _root_map(taken) == {"k": b"\x01\x02\x03"}
+    assert update_reads.carried(update) == update_reads.Carried({77: [(0, 1)]}, {})
+
+
+def test_values_as_json_text_do_not_read_for_yrs_reads_one_more_than_their_count():
+    from utk_curio.backend.app.collaboration import update_reads
+
+    update = _update(_in_root(77, 0, 2, _number(1) + _string('"a"') + _string('"b"')))
+    assert _clocks(_yrs_takes(update)) == {77: 2}, "yrs read values as JSON text as Yjs writes them"
+    assert update_reads.read(update) is None
+    assert update_reads.read(_update(_in_root(77, 0, 2, _number(1) + _string('"a"')))) is None
+
+
+def test_a_format_does_not_read():
+    from pycrdt import Text
+
+    from utk_curio.backend.app.collaboration import update_reads
+
+    def formatted(doc):
+        text = doc.get("t", type=Text)
+        text.insert(0, "ab")
+        text.format(0, 1, {"bold": True})
+
+    update = _made(formatted)
+    assert _text_of(_yrs_takes(update)) == "ab"
+    assert update_reads.read(update) is None
+
+
+def test_an_embed_does_not_read():
+    from pycrdt import Text
+
+    from utk_curio.backend.app.collaboration import update_reads
+
+    update = _made(lambda doc: doc.get("t", type=Text).insert_embed(0, {"image": "x"}))
+    _yrs_takes(update)
+    assert update_reads.read(update) is None
+
+
+def test_an_xml_fragment_does_not_read():
+    from pycrdt import Map, XmlFragment
+
+    from utk_curio.backend.app.collaboration import update_reads
+
+    update = _made(lambda doc: doc.get("m", type=Map).__setitem__("k", XmlFragment()))
+    assert _root_keys(_yrs_takes(update)) == ["k"]
+    assert update_reads.read(update) is None
+
+
+def test_a_sub_document_does_not_read():
+    from pycrdt import Doc, Map
+
+    from utk_curio.backend.app.collaboration import update_reads
+
+    update = _made(lambda doc: doc.get("m", type=Map).__setitem__("k", Doc()))
+    assert _root_keys(_yrs_takes(update)) == ["k"]
+    assert update_reads.read(update) is None
+
+
+@pytest.mark.parametrize("ref", [3, 4, 5, 6, 9, 15], ids=[
+    "an XML element", "an XML fragment", "an XML hook", "an XML text", "a document", "an undefined type"])
+def test_a_shared_type_yrs_reads_and_no_tab_sends_does_not_read(ref):
+    """Shared types other than an array, a map and a text: yrs reads each
+    (an XML hook with no name, where Yjs writes one), and no tab sends one."""
+    from utk_curio.backend.app.collaboration import update_reads
+
+    update = _update(_in_root(77, 0, 7, _number(ref) + (_string("tag") if ref == 3 else b"")))
+    assert _clocks(_yrs_takes(update)) == {77: 1}
+    assert update_reads.read(update) is None
+
+
+_PAST_32_BITS = {
+    "the count of blocks": (_update(_in_root(77, 0, 4, _string("x")), count=2 ** 32 + 1), False,
+                            lambda doc: _root_map(doc) == {"k": "x"}),
+    "a block's count of structs": (_update(_in_root(77, 0, 4, _string("x"), count=2 ** 32 + 1)), False,
+                                   lambda doc: _root_map(doc) == {"k": "x"}),
+    "a string's length": (_update(_in_root(77, 0, 4, _number(2 ** 32 + 1) + b"x")), False,
+                          lambda doc: _root_map(doc) == {"k": "x"}),
+    "a deleted struct's length": (_update(_in_root(77, 0, 1, _number(2 ** 32 + 1))), False,
+                                  lambda doc: _clocks(doc) == {77: 1}),
+    "a collected struct's length": (_update(_number(1) + _number(77) + _number(0) + b"\x00" + _number(2 ** 32 + 1)),
+                                    False, lambda doc: _clocks(doc) == {77: 1}),
+    "a block's first clock": (_update(_after(WRITER, 2 ** 32 + 4, (WRITER, 3), "Z")), True,
+                              lambda doc: _text_of(doc) == "abcdZ" and _clocks(doc) == {WRITER: 5}),
+    "an origin's clock": (_update(_after(99, 0, (WRITER, 2 ** 32 + 3), "Z")), True,
+                          lambda doc: _text_of(doc) == "abcdZ"),
+    "a deletion's first clock": (_update(deletes=_deleting((WRITER, 2 ** 32 + 1, 1))), True,
+                                 lambda doc: _text_of(doc) == "acd"),
+    "a deletion's length": (_update(deletes=_deleting((WRITER, 2, 2 ** 32 + 1))), True,
+                            lambda doc: _text_of(doc) == "abd"),
+    "a parent's info": (_update(_number(1) + _number(77) + _number(0) + bytes([4 | 0x20]) + _number(2 ** 32 + 1)
+                                + _string("m") + _string("k") + _string("x")), False,
+                        lambda doc: _root_map(doc) == {"k": "x"}),
+}
+
+
+@pytest.mark.parametrize("where", list(_PAST_32_BITS))
+def test_a_number_of_2_32_or_more_which_yrs_reads_as_32_bits_does_not_read(where):
+    """yrs reads a clock, a length and a count as 32 bits: the number 2**32
+    past one it reads as that one."""
+    from utk_curio.backend.app.collaboration import update_reads
+
+    update, on_abcd, as_yrs_reads_it = _PAST_32_BITS[where]
+    assert as_yrs_reads_it(_yrs_takes(update, on_abcd=on_abcd)), f"yrs read {where} otherwise"
+    assert update_reads.read(update) is None
+
+
+_PAST_53_BITS = {
+    "a block's client": (_update(_in_root(2 ** 53 + WRITER, 0, 4, _string("x"))), False,
+                         lambda doc: _clocks(doc) == {WRITER: 1}),
+    "an origin's client": (_update(_after(99, 0, (2 ** 53 + WRITER, 3), "Z")), True,
+                           lambda doc: _text_of(doc) == "abcdZ"),
+    "a deletion's client": (_update(deletes=_deleting((2 ** 53 + WRITER, 1, 1))), True,
+                            lambda doc: _text_of(doc) == "acd"),
+}
+
+
+@pytest.mark.parametrize("where", list(_PAST_53_BITS))
+def test_a_client_id_of_2_53_or_more_which_yrs_reads_as_53_bits_does_not_read(where):
+    """yrs reads a client id as 53 bits: the id 2**53 past a client's it
+    reads as that client's, the server doc's own among them."""
+    from utk_curio.backend.app.collaboration import update_reads
+
+    update, on_abcd, as_yrs_reads_it = _PAST_53_BITS[where]
+    assert as_yrs_reads_it(_yrs_takes(update, on_abcd=on_abcd)), f"yrs read {where} otherwise"
+    assert update_reads.read(update) is None
+
+
+def test_one_clients_structs_in_two_blocks_do_not_read():
+    """yrs sorts the two blocks together, so the later clock may come first."""
+    from utk_curio.backend.app.collaboration import update_reads
+
+    def block(clock: int, key: str, text: str) -> bytes:
+        return (_number(1) + _number(77) + _number(clock) + bytes([4 | 0x20]) + _number(1) + _string("m")
+                + _string(key) + _string(text))
+
+    update = _update(block(1, "k2", "b"), block(0, "k1", "a"))
+    assert _clocks(_yrs_takes(update)) == {77: 2}
+    assert update_reads.read(update) is None
+
+
+def test_one_client_twice_in_the_delete_set_does_not_read():
+    """yrs keeps the client's last entry alone: here it deletes the "c" and
+    not the "a"."""
+    from utk_curio.backend.app.collaboration import update_reads
+
+    update = _update(deletes=_number(2) + _number(WRITER) + _number(1) + _number(0) + _number(1)
+                     + _number(WRITER) + _number(1) + _number(2) + _number(1))
+    assert _text_of(_yrs_takes(update, on_abcd=True)) == "abd"
+    assert update_reads.read(update) is None
+
+
+def test_a_struct_of_no_length_does_not_read():
+    from utk_curio.backend.app.collaboration import update_reads
+
+    for update in (_update(_in_root(77, 0, 4, _string(""))),
+                   _update(_number(1) + _number(77) + _number(0) + b"\x00" + _number(0))):
+        _yrs_takes(update)
+        assert update_reads.read(update) is None, update
+
+
+def test_an_update_that_does_not_read_carries_no_deletion_either():
+    """A struct this module does not read beside a deletion yrs applies: the
+    whole update does not read, its deletion with it, so the doc's door
+    refuses it whole."""
+    from utk_curio.backend.app.collaboration import update_reads
+
+    update = _update(_in_root(77, 0, 7, _number(15)), deletes=_deleting((WRITER, 0, 1)))
+    assert _text_of(_yrs_takes(update, on_abcd=True)) == "bcd"
+    assert update_reads.read(update) is None
+    assert update_reads.carried(update) is None
+
+
+def test_a_struct_past_a_gap_in_its_clients_clocks_waits():
+    """yrs lands the struct, but its client's clock does not move: what later
+    fills the gap would seem to have brought it."""
+    from utk_curio.backend.app.collaboration import update_reads
+
+    update = _update(_after(WRITER, 6, (WRITER, 3), "Z"))
+    taken = _yrs_takes(update, on_abcd=True)
+    assert _text_of(taken) == "abcdZ" and _clocks(taken) == {WRITER: 4}
+    why = update_reads.waits(update_reads.read(update), {WRITER: 4})
+    assert why is not None and "past the 4" in why, why
+
+
+@pytest.mark.parametrize("block", [
+    _after(99, 0, (WRITER, 4), "Z"),
+    _after(99, 0, (WRITER, 9), "Z", info=4 | 0x40),
+    _number(1) + _number(99) + _number(0) + b"\x04" + _number(0) + _number(5) + _number(0) + _string("Z"),
+], ids=["its origin", "its right origin", "the type it is in"])
+def test_a_struct_needing_what_the_doc_does_not_hold_waits(block):
+    """yrs holds such a struct until an update brings what it needs, and
+    lands it in that update's transaction."""
+    from utk_curio.backend.app.collaboration import update_reads
+
+    update = _update(block)
+    taken = _yrs_takes(update, on_abcd=True)
+    assert _text_of(taken) == "abcd" and 99 not in _clocks(taken), "yrs landed it"
+    why = update_reads.waits(update_reads.read(update), {WRITER: 4})
+    assert why is not None and "needs" in why, why
+
+
+def test_a_deletion_of_clocks_the_doc_does_not_hold_waits():
+    """yrs deletes what the doc holds of the range and holds the rest until
+    an update brings it."""
+    from utk_curio.backend.app.collaboration import update_reads
+
+    update = _update(deletes=_deleting((WRITER, 3, 2)))
+    assert _text_of(_yrs_takes(update, on_abcd=True)) == "abc"
+    why = update_reads.waits(update_reads.read(update), {WRITER: 4})
+    assert why is not None and "deletes" in why, why
+
+
+def test_a_struct_needing_one_of_another_client_later_in_its_update_lands_whole():
+    """A tab's sync answer carries bob's change, which the server never got,
+    and alice's made right after it: yrs writes the higher client's block
+    first, hers, and lands both whole all the same. So does the door."""
+    from pycrdt import Array, Doc
+
+    from utk_curio.backend.app.collaboration import update_reads
+
+    server = Doc(client_id=77)
+    server.get("order", type=Array).append("first")
+    alice, bob = Doc(client_id=2 ** 52 + 5), Doc(client_id=1001)
+    for tab in (alice, bob):
+        tab.apply_update(server.get_update())
+    bob.get("order", type=Array).append("bobs")
+    alice.apply_update(bob.get_update(alice.get_state()))
+    alice.get("order", type=Array).append("calc")
+    answer = alice.get_update(server.get_state())
+
+    its = update_reads.read(answer)
+    assert [struct.client for struct in its.structs] == [alice.client_id, bob.client_id]
+    assert any(client == bob.client_id for client, _clock in its.structs[0].needs), "hers does not need his"
+    assert update_reads.waits(its, _clocks(server)) is None
+    server.apply_update(answer)
+    assert list(server.get("order", type=Array)) == ["first", "bobs", "calc"]
+    assert _clocks(server) == {77: 1, alice.client_id: 1, bob.client_id: 1}
+
+
+def test_structs_that_need_each_other_wait():
+    """Each of two clients' structs needs the other's: yrs holds both."""
+    from utk_curio.backend.app.collaboration import update_reads
+
+    update = _update(_after(5, 0, (6, 0), "x"), _after(6, 0, (5, 0), "y"))
+    taken = _yrs_takes(update, on_abcd=True)
+    assert 5 not in _clocks(taken) and 6 not in _clocks(taken), "yrs landed them"
+    why = update_reads.waits(update_reads.read(update), {WRITER: 4})
+    assert why is not None and "needs" in why, why
+
+
+def test_honest_traffic_never_waits_and_lands_whole():
+    """Three tabs edit at random through a server's doc, each taking what the
+    server holds before it edits; each sends its update as it makes it, or
+    holds it while offline and later sends what it held merged. No update
+    waits on the server's doc, and each lands whole: the server's clocks
+    hold every struct it carried."""
+    from pycrdt import Doc, merge_updates
+
+    from utk_curio.backend.app.collaboration import update_reads
+
+    rng = random.Random(3)
+    server = Doc()
+    tabs = [Doc() for _ in range(3)]
+    held: dict = {id(tab): [] for tab in tabs}
+    sent = merged = 0
+    for _ in range(400):
+        tab = rng.choice(tabs)
+        tab.apply_update(server.get_update(tab.get_state()))
+        made: list = []
+        subscription = tab.observe(lambda event: made.append(event.update))
+        with tab.transaction():
+            for _ in range(rng.randint(1, 3)):
+                _edit(rng, tab)
+        tab.unobserve(subscription)
+        held[id(tab)] += made
+        if rng.random() < 0.3:
+            continue
+        waiting, held[id(tab)] = held[id(tab)], []
+        for update in ([merge_updates(*waiting)] if len(waiting) > 1 else waiting):
+            merged += len(waiting) > 1
+            its = update_reads.read(update)
+            assert its is not None, "an honest update does not read"
+            assert update_reads.waits(its, _clocks(server)) is None, update_reads.waits(its, _clocks(server))
+            server.apply_update(update)
+            sent += 1
+            now = _clocks(server)
+            for client, spans in update_reads.carried_by(its).structs.items():
+                assert now.get(client, 0) >= spans[-1][1], "a struct of an honest update waits"
+    assert sent > 200 and merged > 20, (sent, merged)
