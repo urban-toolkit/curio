@@ -99,7 +99,7 @@ class TestADatasetAddedSinceEndsTheSearchWait:
         assert _builder_session(h)["nodeStates"]["load"] == "created"
 
 
-class TestASourceGivenOnTheLoaderEndsItsWait:
+class TestASourceGivenOnTheLoaderKeepsItsWait:
     """Build & validate paused on the loader, which waits for the pick on its
     Finder's card. The Finder's record is what the listing reads, and only the
     build ends that wait: what the person gives the loader on the node keeps
