@@ -73,8 +73,8 @@ def solve_node_stream(
     ``node_executed`` / ``round_verdict``, a ``change`` when corrected code
     lands, and ``done {verdict, rounds, attempts, unchanged?, written?,
     changeId?, changeAttachmentId?, sourceWait?}``. It does not start while
-    a build runs on a plan that holds the node, or while a plan row's Solve
-    runs on it (409, ``node_work``).
+    a build or a Solve of the whole plan runs on a plan that holds the node,
+    or while a plan row's Solve runs on it (409, ``node_work``).
     """
     # Only the process that owns the dataflow runs its Solves, refused before
     # anything is read or repaired.
@@ -94,11 +94,13 @@ def solve_node_stream(
     node = next((n for n in nodes if isinstance(n, dict) and n.get("id") == node_id), None)
     if node is None:
         raise AgentServiceError(f"node {node_id!r} not found in the saved spec", 404)
-    # Work on the node holds this Solve back (``node_work``): a build of a
-    # plan that holds the node would build it beside this one, and so would a
-    # row's Solve of it.
+    # Work on the node holds this Solve back (``node_work``): a build or a
+    # Solve of the whole plan of a plan that holds the node would build it
+    # beside this one, and so would a row's Solve of it.
     if agents_node_work.build_over(spec, node_id):
         raise AgentServiceError(agents_node_work.BUILD_RUNNING, 409)
+    if agents_node_work.batch_over(user_key, spec, node_id):
+        raise AgentServiceError(agents_node_work.BATCH_RUNNING, 409)
     if agents_node_work.row_solve_over(spec, node_id):
         raise AgentServiceError(agents_node_work.NODE_SOLVING, 409)
     manifest = agents_catalog._resolve_definition(user_key, record.get("coord", ""))

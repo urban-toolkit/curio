@@ -20,7 +20,7 @@ import {
   type AgentRunStatus,
   type RunStatusDisplay,
 } from "../../../../services/agents";
-import { isBuiltNode, type UpstreamGraph } from "../../../../services/agents/planBuild";
+import { batchRunningOn, isBuiltNode, type UpstreamGraph } from "../../../../services/agents/planBuild";
 import type { PlanNodeReviewState } from "../../content/AgentReviewCard";
 
 /** Whether the chat draws *turn*: a turn the runtime keeps for the agents
@@ -385,9 +385,7 @@ export function planNodeStateFor(
   const session = attachment.builderSession;
   const nodeIds = { ...(session?.nodeIds ?? {}), ...(plan.nodeIds ?? {}) };
   const runs = { ...(session?.nodeRuns ?? {}), ...(live.solveProgress ?? {}) };
-  const batchRunning =
-    session?.phase === "solving" ||
-    (attachment.liveJob?.status === "running" && attachment.liveJob.kind === "solve-batch");
+  const batchRunning = batchRunningOn(attachment);
   // What the last Solve said of each node it left unbuilt, as its run says.
   const keptFailures: Record<string, string> = {};
   const keptNotices: Record<string, string> = {};

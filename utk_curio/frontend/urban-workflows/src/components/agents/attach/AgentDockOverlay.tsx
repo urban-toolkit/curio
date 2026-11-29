@@ -13,7 +13,7 @@ import { usePeopleHere } from "../../../providers/collab/usePeopleHere";
 import { composeAgentRunContext, skillsApi } from "../../../services/agents";
 import { solveNodeHoldFor } from "../../../services/agents/planBuild";
 import { useAgentCanvasMutations } from "./useAgentCanvasMutations";
-import { canvasReading, nodeNameIn, upstreamGraphOf } from "./upstreamGraph";
+import { nodeNameIn, upstreamGraphOf, useCanvasReading } from "./upstreamGraph";
 import { useFlowContext } from "../../../providers/FlowProvider";
 import { useUserContext } from "../../../providers/userContext";
 import { useSlideDrawerPresentation } from "../../../hook/useSlideDrawerPresentation";
@@ -108,10 +108,11 @@ export const AgentDockOverlay: React.FC = () => {
   const nodeNames = useMemo(() => JSON.parse(nodeNamesOnCanvas) as Record<string, string>, [nodeNamesOnCanvas]);
   const nodeNameOf = useCallback((nodeId: string) => nodeNames[nodeId] ?? null, [nodeNames]);
   // What the upstream rule reads (`upstreamWaitOf`), read once: the canvas
-  // off React Flow's store as one string, so only a change the rule sees
-  // draws the chat again, and the nodes whose source waits off the agents'
-  // list. Solve this node and the chat's plan cards wait on the same reading.
-  const canvasRead = useStore(useCallback((state: any) => canvasReading(state), []));
+  // off React Flow's store and the code typed into its nodes, as one string,
+  // so only a change the rule sees draws the chat again, and the nodes whose
+  // source waits off the agents' list. Solve this node and the chat's plan
+  // cards wait on the same reading.
+  const canvasRead = useCanvasReading();
   const agentsNow = ctx?.attachments ?? NO_ATTACHMENTS;
   const solveWaitingNow = ctx?.solveWaiting;
   const upstream = useMemo(

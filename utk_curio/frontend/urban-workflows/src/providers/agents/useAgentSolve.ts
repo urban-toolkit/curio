@@ -206,11 +206,16 @@ export function useAgentSolve(opts: {
     };
   }, []);
 
-  /** The live overlay is display-only: gone on the terminal event. */
+  /** The live overlay is display-only: gone on the terminal event. So is what
+   * the session waited for, however it ended (finished, stopped, out of time):
+   * what still waits once it ended is the plan's ledger's and the listing's
+   * to say (`waitsForYou`), which the refresh after it reads. A list kept
+   * past the end held back the nodes below a loader built since. */
   const clearLiveOverlay = useCallback((attachmentId: string) => {
     solveAbortRef.current.delete(attachmentId);
     setSolveProgress((prev) => without(prev, attachmentId));
     setSolveWave((prev) => without(prev, attachmentId));
+    setSolveWaiting((prev) => without(prev, attachmentId));
   }, []);
 
   const solveAttachment = useCallback(
@@ -232,14 +237,8 @@ export function useAgentSolve(opts: {
         if (typeof endedBy === "string" && endedBy) {
           setSolveEndedBy((prev) => ({ ...prev, [attachmentId]: endedBy }));
         }
-        const waiting = (result as { waiting?: unknown } | undefined)?.waiting;
-        if (endedBy === "complete") {
-          // dev/137: a session that finished everything waits for nothing.
-          setSolveWaiting((prev) => without(prev, attachmentId));
-        } else if (Array.isArray(waiting)) {
-          // Stopped, out of budget or blocked: those nodes DO still wait.
-          setSolveWaiting((prev) => ({ ...prev, [attachmentId]: readWaiting(waiting) }));
-        }
+        // dev/137: a session that ended waits for nothing, however it ended
+        // (`clearLiveOverlay`, below).
         return result;
       } finally {
         clearLiveOverlay(attachmentId);

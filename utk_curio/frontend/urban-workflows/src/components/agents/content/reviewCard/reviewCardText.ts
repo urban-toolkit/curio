@@ -10,6 +10,7 @@ import {
   BUILD_RUNNING_RUN_HINT,
   ROW_SOLVE_RUNNING_HINT,
   SOLVE_RUNNING_RUN_HINT,
+  builtNodeIds,
   isBuiltNode,
   upstreamWaitHint,
   upstreamWaitOf,
@@ -353,10 +354,11 @@ export type PlanRowView =
  * says nothing of what it waits for: the line says what runs. No built row's
  * Run starts either, its tooltip saying why: a build, a Solve of the whole
  * plan, a row's Solve of another node, then the node upstream it waits for. A
- * loader whose source waits says what for; one that waits for the person's
- * pick goes on by itself once the pick is made, so its row offers no Solve,
- * and so does one that waits for the person's ask for another search, whose
- * card's pick goes on the same way. */
+ * node the ledger built waits for no source, whatever the last whole-plan
+ * Solve said it waited for. A loader whose source waits says what for; one
+ * that waits for the person's pick goes on by itself once the pick is made,
+ * so its row offers no Solve, and so does one that waits for the person's ask
+ * for another search, whose card's pick goes on the same way. */
 export function planNodeRowState(
   part: PlanDisplay,
   node: { ref: string; nodeType?: string },
@@ -392,7 +394,9 @@ export function planNodeRowState(
     state === "awaiting-search" || Boolean(nodeId && planNodeState?.waitsForSearch?.includes(nodeId));
   // The node upstream of it that is not ready, the nearest: on the canvas the
   // chat hands its cards, with the nodes this plan's own ledger keeps waiting
-  // for their source.
+  // for their source. A node the ledger built waits for none, whatever the
+  // last whole-plan Solve said it waited for (`builtNodeIds`).
+  const built = builtNodeIds(nodeStates, planNodeState?.nodeIds ?? {}, planNodeState?.runs ?? {});
   const ownWaits = [
     ...Object.entries(nodeStates)
       .filter(([, waiting]) => ROW_WAIT_WORDS[waiting] !== undefined)
@@ -400,7 +404,7 @@ export function planNodeRowState(
       .filter((id): id is string => id !== null),
     ...(planNodeState?.waitsForPick ?? []),
     ...(planNodeState?.waitsForSearch ?? []),
-  ];
+  ].filter((id) => !built.has(id));
   const wait = nodeId && planNodeState?.upstream ? upstreamWaitOf(nodeId, planNodeState.upstream, ownWaits) : null;
   const failed = state === "failed" || run === "failed";
   const view: PlanRowView = !applied

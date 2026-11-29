@@ -8,7 +8,9 @@ import { incomingSourceIds } from "../../utils/nodeEmptyState";
  * is a stream over the plan, not an agent job, so a Solve started meanwhile
  * would build the same node beside it. The server says whether one runs (the
  * listing's `buildRunning` and `validating`): the browser's clock is never
- * held against the server's.
+ * held against the server's. A Solve of the whole plan holds the plan's nodes
+ * the same way (`batchRunningOn`): no row's Solve or Run, and no Solve this
+ * node of one of them, starts beside it.
  *
  * And whether a node's upstream is ready (`upstreamWaitOf`), one rule for the
  * plan card's rows, their Run and Solve this node.
@@ -24,6 +26,10 @@ export const BUILD_RUNNING_RUN_HINT = "The plan is being built: Stop the build t
 /** Why no plan row's Run starts while a Solve of the whole plan runs on it,
  * which writes and runs its nodes, as the build's hint says of a build. */
 export const SOLVE_RUNNING_RUN_HINT = "The plan is being solved: Stop its Solve to Run";
+
+/** Why Solve this node does not start on a node of a plan a Solve of the
+ * whole plan runs on, which would solve the node beside it. */
+export const SOLVE_RUNNING_HINT = "The plan is being solved: Stop its Solve to Solve this node";
 
 /** Why no build, Step or other row's Solve starts while a row's Solve of the
  * plan runs, nor another row's Run. */
@@ -138,6 +144,33 @@ export function isBuiltNode(state: string | null | undefined, run: string | null
   return BUILT_STATES.has(state ?? "") || BUILT_RUNS.has(run ?? "");
 }
 
+/** The nodes of a plan its ledger built (`isBuiltNode`), by id: by its state
+ * (*nodeStates*, by ref) or by its run (*runs*, by id), each placed as
+ * *nodeIds* says. A node built is never a source wait, whatever the last
+ * whole-plan Solve said it waited for: one rule for the dock's reading and the
+ * plan card's rows. */
+export function builtNodeIds(
+  nodeStates: Record<string, string>,
+  nodeIds: Record<string, string>,
+  runs: Record<string, string> = {},
+): Set<string> {
+  const built = new Set<string>();
+  for (const [ref, nodeId] of Object.entries(nodeIds)) {
+    if (nodeId && isBuiltNode(nodeStates[ref], runs[nodeId])) built.add(nodeId);
+  }
+  return built;
+}
+
+/** Whether a Solve of the whole plan runs on *attachment*'s plan: its ledger
+ * says it solves, or the listing names its running batch job. One rule for the
+ * plan card's rows, their Run and Solve this node. */
+export function batchRunningOn(attachment: AgentAttachment): boolean {
+  return (
+    attachment.builderSession?.phase === "solving" ||
+    (attachment.liveJob?.status === "running" && attachment.liveJob.kind === "solve-batch")
+  );
+}
+
 /** The build running on *attachment*'s plan: the one this tab runs for it
  * (*simulating*), else the one the server says runs (`buildRunning`, another
  * tab's among them); null when none runs. */
@@ -166,9 +199,10 @@ export function buildRunningOver(
 /** What holds Solve this node back on the node *nodeId* now: its tooltip
  * (*hint*), and, for a node upstream that is not ready, the words its line
  * says, as the plan card's row says them (*words*). A build that runs on a
- * plan that holds it comes first, then a plan row's Solve of it (the
- * listing's `validating`), then the upstream rule over *upstream*
- * (`upstreamWaitOf`); null when nothing holds it. */
+ * plan that holds it comes first, then a Solve of the whole plan
+ * (`batchRunningOn`), then a plan row's Solve of it (the listing's
+ * `validating`), as a plan row's Run says them, then the upstream rule over
+ * *upstream* (`upstreamWaitOf`); null when nothing holds it. */
 export function solveNodeHoldFor(
   nodeId: string,
   attachments: AgentAttachment[],
@@ -176,6 +210,8 @@ export function solveNodeHoldFor(
   upstream?: UpstreamGraph | null,
 ): { hint: string; words: string | null } | null {
   if (buildRunningOver(nodeId, attachments, simulating)) return { hint: BUILD_RUNNING_HINT, words: null };
+  const onItsPlan = (a: AgentAttachment) => Object.values(a.builderSession?.nodeIds ?? {}).includes(nodeId);
+  if (attachments.some((a) => onItsPlan(a) && batchRunningOn(a))) return { hint: SOLVE_RUNNING_HINT, words: null };
   if (attachments.some((a) => a.validating?.nodeId === nodeId)) return { hint: NODE_ROW_SOLVE_HINT, words: null };
   const wait = upstream ? upstreamWaitOf(nodeId, upstream) : null;
   return wait ? { hint: upstreamWaitHint(wait), words: upstreamWaitWords(wait) } : null;

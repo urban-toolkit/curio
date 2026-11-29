@@ -10,10 +10,11 @@ holds nothing. A tab never weighs its own clock against the server's: it reads
 the listing's ``buildRunning`` and ``validating``.
 
 While a build runs on a plan, no row's Solve and no Solve this node of one of
-its nodes starts; while a row's Solve runs on a node, no Build & validate of
-its plan and no Solve this node of that node starts; while Solve this node
-runs on a node, no row's Solve of it starts. Each refusal is a 409 that says
-why.
+its nodes starts; while a Solve of the whole plan runs on it, which writes and
+runs its nodes, no Solve this node of one of them starts; while a row's Solve
+runs on a node, no Build & validate of its plan and no Solve this node of that
+node starts; while Solve this node runs on a node, no row's Solve of it
+starts. Each refusal is a 409 that says why.
 """
 
 from __future__ import annotations
@@ -27,6 +28,8 @@ from utk_curio.backend.app.common import shared_budgets
 
 #: Why a row's Solve or Solve this node does not start while a build runs.
 BUILD_RUNNING = "the plan is being built: Stop the build to Solve"
+#: Why Solve this node does not start while a Solve of the whole plan runs.
+BATCH_RUNNING = "the plan is being solved: Stop its Solve to Solve this node"
 #: Why a Build & validate does not start while a row's Solve runs on its plan.
 ROW_SOLVING = "a node of this plan is being solved: wait for its Solve to end"
 #: Why a second Solve of a node does not start while one runs on it.
@@ -91,6 +94,19 @@ def build_over(spec: dict | None, node_id: str) -> bool:
         node_id in (session.get("nodeIds") or {}).values() and build_running(session)
         for _record, session in _plan_sessions(spec)
     )
+
+
+def batch_over(user_key: str, spec: dict | None, node_id: str) -> bool:
+    """Whether a Solve of the whole plan runs on a plan that holds the node
+    *node_id*: the plan agent's live ``solve-batch`` job in this process,
+    which runs the dataflow's Solves."""
+    for record, session in _plan_sessions(spec):
+        if node_id not in (session.get("nodeIds") or {}).values():
+            continue
+        job = agent_jobs.live_job(user_key, str(record.get("attachmentId") or ""))
+        if job is not None and getattr(job, "kind", None) == "solve-batch":
+            return True
+    return False
 
 
 def row_solve_over(spec: dict | None, node_id: str) -> bool:
