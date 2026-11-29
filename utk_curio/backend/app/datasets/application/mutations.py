@@ -101,6 +101,14 @@ def _computed_producers(user_key: str, dataset_id: str) -> list[tuple[str, str]]
     return found
 
 
+def _ref_folder(ref: dict[str, Any]) -> str | None:
+    """The folder a dataflow's ref names: its ``dirName`` when that is text.
+    A ref an editor's tab wrote whose folder is no text names none, as a
+    legacy ref does."""
+    folder = ref.get("dirName")
+    return folder if isinstance(folder, str) and folder else None
+
+
 def stamping_published(dataset_id: str, catalog_id: str, dir_name: str, publish_is_computed: bool,
                        prior_producer_node_id) -> Any:
     """What publishing *dataset_id* as *catalog_id*, kept in *dir_name*,
@@ -152,10 +160,11 @@ def clearing_published(dataset_id: str) -> Any:
         changed = False
         for ref in refs:
             ref_id = ref.get("datasetId") or ref.get("id")
-            # ``dirName`` can be a present-but-null legacy field; ``or ""``
-            # guards ``None.split`` so one bad ref doesn't abort the whole
+            # ``dirName`` can be a present-but-null legacy field, or no text
+            # at all in a ref an editor's tab wrote: read only as text
+            # (:func:`_ref_folder`), so one bad ref doesn't abort the whole
             # spec reconciliation.
-            if ref_id == dataset_id or (ref.get("dirName") or "").split("@")[0] == dataset_id:
+            if ref_id == dataset_id or (_ref_folder(ref) or "").split("@")[0] == dataset_id:
                 # Computed datasets keep origin="computed"; only clear the publishedToHub flag.
                 # Non-computed datasets revert to "imported".
                 if ref.get("origin") == "computed" or ref.get("producerNodeId"):
@@ -169,14 +178,6 @@ def clearing_published(dataset_id: str) -> Any:
         return refs if changed else None
 
     return _clear_published
-
-
-def _ref_folder(ref: dict[str, Any]) -> str | None:
-    """The folder a dataflow's ref names: its ``dirName`` when that is text.
-    A ref an editor's tab wrote whose folder is no text names none, as a
-    legacy ref does."""
-    folder = ref.get("dirName")
-    return folder if isinstance(folder, str) and folder else None
 
 
 class CatalogMutations:

@@ -427,20 +427,21 @@ def _node_own_source(node: dict, ctx, *, since: dict | None = None) -> str | Non
     card was offered or the pick that waits was made
     (``dataset_resolution.held_while_waiting``), and only what came after
     it counts: code that changed since, or a dataset its widgets did not
-    hold then. What the node held before is what its rounds were refused
-    with, so it answers no card: counted, it would close the card and run
-    the same rounds again on every Resume. A record that kept nothing counts
-    nothing."""
+    hold then, as every wait compares them (``dataset_resolution.held_since``:
+    a comment typed into its code is no change). What the node held before
+    is what its rounds were refused with, so it answers no card: counted, it
+    would close the card and run the same rounds again on every Resume. A
+    record that kept nothing counts nothing."""
     if ctx is None:
         return None
-    now = agents_dataset_resolution.held_by(node)
+    changed = None if since is None else agents_dataset_resolution.held_since(since, node)
     content = str(node.get("content") or "")
-    if content.strip() and ctx.code_engine and (since is None or since.get("code") not in (None, now["code"])):
+    if content.strip() and ctx.code_engine and (changed is None or changed.code):
         verdict = source_grounding.check_grounding(content, ctx.code_engine, ctx)
         if verdict.ok and verdict.source:
             return f"the source its code reads ({verdict.source.get('label') or 'grounded'})"
     catalog = getattr(ctx, "catalog_ids", None) or {}
-    newer = None if since is None else set(now["datasets"]) - set(since.get("datasets", now["datasets"]) or ())
+    newer = None if changed is None else changed.datasets
     held = next((dataset_id for dataset_id in _dataset_widget_ids(node)
                  if dataset_id in catalog and (newer is None or dataset_id in newer)), None)
     return f'curio_data_path("{held}") in its dataset widget' if held is not None else None

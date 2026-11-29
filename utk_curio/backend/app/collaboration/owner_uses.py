@@ -125,7 +125,12 @@ def entries(dataflow) -> Counter:
     the folder it names, each lockfile entry, the package of each node's type,
     and each model a node binds (``spec_packages.named_package``,
     ``named_model_package``). An entry written anew is another entry: a ref
-    written again, a node added, a model bound to another node."""
+    written again, one more node of a type, one more node binding a model.
+    A node is counted by its type and its bindings alone, never by its id or
+    its place among the nodes: an editor's tab writes a node's id, and an
+    owner's write of the nodes, which the doc holds whole when their ids
+    cannot each key them, may move a node or drop its key, which named
+    nothing anew."""
     from utk_curio.backend.app.packages.domain.spec_packages import named_model_package, named_package
 
     out: Counter = Counter()
@@ -141,19 +146,18 @@ def entries(dataflow) -> Counter:
         if isinstance(entry, str) and entry:
             out[(PACKAGES, entry, _LOCKFILE)] += 1
     nodes = dataflow.get("nodes")
-    for index, node in enumerate(nodes if isinstance(nodes, list) else ()):
+    for node in nodes if isinstance(nodes, list) else ():
         if not isinstance(node, dict):
             continue
-        node_id = node.get("id") if isinstance(node.get("id"), str) else f"#{index}"
         package = named_package(node.get("type"))
         if package:
-            out[(PACKAGES, package, f"node {node_id} {node.get('type')}")] += 1
+            out[(PACKAGES, package, f"node {node.get('type')}")] += 1
         metadata = node.get("metadata")
         bound = metadata.get(_MODEL_REFS) if isinstance(metadata, dict) else None
         for ref in bound if isinstance(bound, list) else ():
             model = named_model_package(ref.get("id") if isinstance(ref, dict) else None)
             if model:
-                out[(PACKAGES, model, f"node {node_id} model {_text(ref)}")] += 1
+                out[(PACKAGES, model, f"node model {_text(ref)}")] += 1
     return out
 
 

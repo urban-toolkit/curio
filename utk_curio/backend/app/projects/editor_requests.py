@@ -67,6 +67,10 @@ logger = logging.getLogger(__name__)
 REQUESTS_FILE = "dataset-requests.json"
 #: What the dataflow's room is told after a request is made, applied or dismissed.
 CHANGED_EVENT = "editor_requests_changed"
+#: Why a request ended that her Apply refused because the editor who asked
+#: for it left the dataflow: what :func:`when_dismissed`'s hooks are told it
+#: ended by (``ended``), in place of her Dismiss.
+ASKER_LEFT = "asker-left"
 
 #: Each kind of request, by the name its routes give it, and the module that
 #: says what is asked and what the owner's Apply does.
@@ -276,7 +280,7 @@ def asked_for(user, project_id: str, kind_name: str, item: object, *, add: bool 
 
 def ask(user, project_id: str, kind_name: str, item: object, *, node_id: object = None,
         node_name: object = None, add: bool = False, owners_own: bool = False,
-        her_build: bool = False, node_code: object = None) -> dict[str, Any]:
+        her_build: bool = False, node_held: object = None) -> dict[str, Any]:
     """An editor's request that the owner add *item*, of the kind *kind_name*,
     to her dataflow: dropped on the node *node_id*, or onto the canvas, which
     made that node, or added with Add to project (*add*). The answer says when
@@ -298,9 +302,10 @@ def ask(user, project_id: str, kind_name: str, item: object, *, node_id: object 
     dataflow does not list (``agents/application/loader_datasets.py``): her
     Apply adds it, and nothing else does for that build.
 
-    *node_code*: a build's ask, the digest of the node's code as the dataflow
-    held it then, kept by node (``nodeCodes``), the latest ask's: a build of
-    the node waits on the request while its code is that code.
+    *node_held*: a build's ask, what the node held as the dataflow held it
+    then, its code's digest and its widgets' datasets, kept by node
+    (``nodeHeld``), the latest ask's: a build of the node waits on the
+    request while the node holds that.
 
     Writes the request beside the dataflow's spec and nothing else: not the
     owner's store, not the dataflow."""
@@ -310,7 +315,7 @@ def ask(user, project_id: str, kind_name: str, item: object, *, node_id: object 
         return {"requested": False, "reason": asked.reason}
     node = str(node_id).strip() if isinstance(node_id, str) and node_id.strip() else None
     named = str(node_name).strip() if node and isinstance(node_name, str) and node_name.strip() else None
-    code = node_code if node and isinstance(node_code, str) and node_code else None
+    held = node_held if node and isinstance(node_held, dict) and node_held else None
 
     from utk_curio.backend.app.common.record_clock import utc_now
     from utk_curio.backend.app.projects.services import _history_person
@@ -349,8 +354,8 @@ def ask(user, project_id: str, kind_name: str, item: object, *, node_id: object 
             if named and (mine.get("nodeNames") or {}).get(node) != named:
                 mine.setdefault("nodeNames", {})[node] = named
                 changed = True
-            if code and (mine.get("nodeCodes") or {}).get(node) != code:
-                mine.setdefault("nodeCodes", {})[node] = code
+            if held and (mine.get("nodeHeld") or {}).get(node) != held:
+                mine.setdefault("nodeHeld", {})[node] = held
                 changed = True
             if changed:
                 _write(flow.owner_key, flow.project_id, requests)
@@ -366,7 +371,7 @@ def ask(user, project_id: str, kind_name: str, item: object, *, node_id: object 
                 "by": _history_person(user),
                 "nodeIds": [node] if node else [],
                 **({"nodeNames": {node: named}} if named else {}),
-                **({"nodeCodes": {node: code}} if code else {}),
+                **({"nodeHeld": {node: held}} if held else {}),
                 **({"herBuild": True} if her_build else {}),
                 "requestedAt": utc_now().strftime("%Y-%m-%dT%H:%M:%SZ"),
             }
@@ -479,8 +484,9 @@ def apply(user, project_id: str, kind_name: str, request_id: str) -> dict[str, A
 
     A request whose asker no longer edits the dataflow, or whose store is no
     longer his, goes with a 409 that says why, and what her Dismiss tells is
-    told (:func:`when_dismissed`): a node whose source waited for it waits no
-    longer, as no one can answer it now. One the kind cannot apply
+    told (:func:`when_dismissed`), saying it ended because he left
+    (:data:`ASKER_LEFT`): a node whose source waited for it waits no longer,
+    as no one can answer it now. One the kind cannot apply
     (``kind.refusal`` names why) comes back to her review with a 409 that says
     why, and the kind takes back what this Apply did."""
     kind = kind_of(kind_name)
@@ -491,7 +497,7 @@ def apply(user, project_id: str, kind_name: str, request_id: str) -> dict[str, A
     name = request.get(kind.NAME) or request.get(kind.ITEM)
     asker = (request.get("by") or {}).get("name") or "the editor"
     if not _still_editing(flow, request):
-        _tell_what_was_dismissed(flow, request)
+        _tell_what_was_dismissed(flow, request, ended=ASKER_LEFT)
         _tell_the_room(flow.project_id, kind_name)
         raise RequestError(f"{name} could not be added: {asker} no longer edits this dataflow.", 409)
     try:
@@ -549,12 +555,14 @@ def when_dismissed(hook) -> None:
         _dismissed_hooks.append(hook)
 
 
-def _tell_what_was_dismissed(flow: Dataflow, request: dict[str, Any]) -> None:
+def _tell_what_was_dismissed(flow: Dataflow, request: dict[str, Any], *, ended: str | None = None) -> None:
     """Tell :func:`when_dismissed`'s hooks of the request dismissed on
-    *flow*. A hook that fails never fails the Dismiss, which stands."""
+    *flow*: by her Dismiss, or why else it *ended* (:data:`ASKER_LEFT`). A
+    hook that fails never fails the Dismiss, which stands."""
+    shown = {**_shown(request), **({"ended": ended} if ended else {})}
     for hook in list(_dismissed_hooks):
         try:
-            hook(flow.owner_key, flow.project_id, _shown(request))
+            hook(flow.owner_key, flow.project_id, dict(shown))
         except Exception:  # noqa: BLE001 - the Dismiss stands whether or not it was told
             logger.exception("what the owner dismissed in dataflow %s could not be told", flow.project_id)
 
@@ -622,7 +630,7 @@ def _without_her_ask(request: dict[str, Any]) -> dict[str, Any]:
     hers = [node for node in request.pop("ownerNodes", None) or [] if isinstance(node, str)]
     request.pop("ownerAsked", None)
     request["nodeIds"] = [node for node in request.get("nodeIds") or [] if node not in hers]
-    for by_node in (request.get("nodeNames"), request.get("nodeCodes")):
+    for by_node in (request.get("nodeNames"), request.get("nodeHeld")):
         if isinstance(by_node, dict):
             for node in hers:
                 by_node.pop(node, None)

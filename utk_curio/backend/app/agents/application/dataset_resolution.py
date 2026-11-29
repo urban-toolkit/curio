@@ -53,9 +53,12 @@ made (``held``): only what the node holds since may end a wait on it.
 from __future__ import annotations
 
 import hashlib
+import io
 import logging
+import tokenize
 import uuid
 from datetime import datetime, timezone
+from typing import NamedTuple
 from utk_curio.backend.app.agents.application import attachments
 from utk_curio.backend.app.agents.application.proposals import plans
 from utk_curio.backend.app.agents.application.turns import delegates
@@ -237,14 +240,71 @@ def _set_askers(record: dict, askers: list[str]) -> None:
 
 
 def held_by(node: dict | None) -> dict:
-    """What *node* holds that may be its source: a digest of its code, read
-    without the spaces that end its lines, and the Data Catalog ids its
-    dataset widgets hold (``code_refs.dataset_widget_ids``). The record of a
-    card offered for the node keeps it (``held``), so that only what the node
-    holds since may end the wait on the card (``grounding._node_own_source``)."""
+    """What *node* holds that may be its source: a digest of its code
+    (:func:`code_digest`) and the Data Catalog ids its dataset widgets hold
+    (``code_refs.dataset_widget_ids``). The record of a card offered for the
+    node keeps it (``held``), and so does a request a build of the node filed
+    (``nodeHeld``), so that only what the node holds since may end a wait on
+    either (:func:`held_since`)."""
     node = node if isinstance(node, dict) else {}
-    code = "\n".join(line.rstrip() for line in str(node.get("content") or "").splitlines()).strip()
-    return {"code": hashlib.sha256(code.encode("utf-8")).hexdigest(), "datasets": dataset_widget_ids(node)}
+    return {"code": code_digest(str(node.get("content") or "")), "datasets": dataset_widget_ids(node)}
+
+
+#: The tokens a code's digest leaves out (:func:`code_digest`): its comments,
+#: the ends of lines that hold no statement, and the stream's own marks.
+_UNREAD_TOKENS = frozenset({tokenize.COMMENT, tokenize.NL, tokenize.ENCODING, tokenize.ENDMARKER})
+#: The tokens a code's digest reads by their kind alone: a statement's end
+#: and its indents.
+_KIND_TOKENS = frozenset({tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT})
+
+
+def code_digest(code: str) -> str:
+    """A digest of *code* as every wait compares it (:func:`held_since`): by
+    its Python tokens, its comments and blank lines left out and its indents
+    kept, so a comment typed into it changes nothing. Code the tokenizer does
+    not read, such as code cut short, by its lines (:func:`_line_digest`)."""
+    try:
+        words = [tokenize.tok_name[token.type] if token.type in _KIND_TOKENS else token.string
+                 for token in tokenize.generate_tokens(io.StringIO(code).readline)
+                 if token.type not in _UNREAD_TOKENS]
+    except (tokenize.TokenError, SyntaxError):
+        return _line_digest(code)
+    return hashlib.sha256("\n".join(words).encode("utf-8")).hexdigest()
+
+
+def _line_digest(code: str) -> str:
+    """A digest of *code* by its lines, without the spaces that end them: a
+    wait kept one so before its comments were left out (:func:`held_since`)."""
+    text = "\n".join(line.rstrip() for line in code.splitlines()).strip()
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+class Since(NamedTuple):
+    """What a node holds now that it did not when a wait kept what it held
+    (:func:`held_since`)."""
+
+    #: Whether its code changed: a comment typed into it is no change.
+    code: bool
+    #: The Data Catalog ids its dataset widgets hold that they did not.
+    datasets: frozenset
+
+
+def held_since(kept: dict | None, node: dict | None) -> Since:
+    """What *node* holds that it did not when *kept*, what a wait kept of it
+    (:func:`held_by`), was kept: the one comparison of every wait, a Dataset
+    Finder's (``grounding._node_own_source``) and a request's of a node no
+    Finder holds (``loader_datasets._asked_for``). A digest kept before
+    comments were left out of it reads as kept then; a wait that kept no
+    code, or no datasets, finds none of them newer."""
+    kept = kept if isinstance(kept, dict) else {}
+    node = node if isinstance(node, dict) else {}
+    code = str(node.get("content") or "")
+    was = kept.get("code")
+    changed = was is not None and was not in (code_digest(code), _line_digest(code))
+    now = dataset_widget_ids(node)
+    then = kept.get("datasets", now)
+    then = then if isinstance(then, list) else ([] if not then else now)
+    return Since(changed, frozenset(now) - frozenset(item for item in then if isinstance(item, str)))
 
 
 def _node_of(spec: dict | None, record: dict | None) -> dict | None:
@@ -842,7 +902,7 @@ def _waits_on(pick: object, request: dict) -> bool:
             and str(pick.get("requestId") or request_id) == request_id)
 
 
-def mark_declined(spec: dict, request: dict, *, owner: str) -> list[str]:
+def mark_declined(spec: dict, request: dict, *, owner: str, left: str | None = None) -> list[str]:
     """The dataflow's owner, *owner* by name, dismissed *request*, the
     request for a dataset: each node whose source waited for her review of it
     waits no longer. Its record keeps what she declined, against the node's
@@ -850,8 +910,10 @@ def mark_declined(spec: dict, request: dict, *, owner: str) -> list[str]:
     (``next``): nothing asks her for it again until a new pick, or a changed
     goal. The picks waiting for it are no source (``confirmed_source`` reads
     none). A pick that waits on another request for the dataset, another
-    editor's copy of it, waits on (:func:`_waits_on`). Returns the attachment
-    ids whose record changed."""
+    editor's copy of it, waits on (:func:`_waits_on`). *left*, the name of
+    the editor who asked for it, when the request ended because he left the
+    dataflow, which her Apply then refused: the record says so in place of
+    her decline. Returns the attachment ids whose record changed."""
     dataset_id = str(request.get("datasetId") or "")
     changed: list[str] = []
     for record in attachments.list_attachments(spec):
@@ -864,7 +926,8 @@ def mark_declined(spec: dict, request: dict, *, owner: str) -> list[str]:
             continue
         state["status"] = STATE_UNRESOLVED
         state["declined"] = {"datasetId": dataset_id, "name": str(waiting[0].get("name") or dataset_id),
-                             "by": owner, "goal": goal_digest(_node_of(spec, record))}
+                             "by": owner, "goal": goal_digest(_node_of(spec, record)),
+                             **({"left": left} if left else {})}
         state["next"] = declined_said(state["declined"])
         state["recordedAt"] = _now()
         record["revision"] = int(record.get("revision", 1)) + 1
@@ -874,8 +937,14 @@ def mark_declined(spec: dict, request: dict, *, owner: str) -> list[str]:
 
 def declined_said(declined: dict) -> str:
     """What every place that says a dataset was declined says of it: who
-    declined adding which, and what the user may do instead."""
-    return (f"{declined.get('by') or 'The owner'} declined adding {declined.get('name') or declined.get('datasetId')} "
+    declined adding which, or, for a request that ended because the editor
+    who asked for it left the dataflow (``left``), that he left, and what the
+    user may do instead."""
+    name = declined.get("name") or declined.get("datasetId")
+    if declined.get("left"):
+        return (f"{declined['left']}, who asked for {name}, left this dataflow, so it was not added: "
+                "pick another source, or change the loader's goal")
+    return (f"{declined.get('by') or 'The owner'} declined adding {name} "
             "to this dataflow: pick another source, or change the loader's goal")
 
 

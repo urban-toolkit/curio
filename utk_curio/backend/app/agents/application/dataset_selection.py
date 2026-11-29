@@ -246,7 +246,9 @@ def decline_source_waits(user_key: str, project_id: str, request: dict) -> None:
     she declined against the node's goal (``dataset_resolution.mark_declined``),
     which every tab's card says. A plan that waited for such a node places it
     again; its next build says she declined, and asks her nothing, until a
-    new pick or a changed goal. Registered with the editor requests
+    new pick or a changed goal. A request her Apply refused because the
+    editor who asked left the dataflow (``editor_requests.ASKER_LEFT``) ends
+    so too, its words saying he left. Registered with the editor requests
     (``when_dismissed``), which call it with the dataflow's owner key."""
     from utk_curio.backend.app.projects.models import Project
     from utk_curio.backend.extensions import db
@@ -256,9 +258,12 @@ def decline_source_waits(user_key: str, project_id: str, request: dict) -> None:
     name = (owner.name or owner.username) if owner is not None else "the owner"
     if not request.get("datasetId"):
         return
+    left = None
+    if request.get("ended") == projects_editor_requests.ASKER_LEFT:
+        left = str((request.get("by") or {}).get("name") or "") or "The editor"
     with projects_storage.spec_write_lock(user_key, project_id):
         fresh = dataflow_docs.live(user_key, project_id)
-        if fresh is None or not agents_dataset_resolution.mark_declined(fresh, request, owner=name):
+        if fresh is None or not agents_dataset_resolution.mark_declined(fresh, request, owner=name, left=left):
             return
         agents_simulation.follow_the_sources(user_key, fresh)
         dataflow_docs.write(user_key, project_id, fresh, dataflow_docs.person(user_key, "dataset"))
@@ -360,7 +365,7 @@ def _node_name(user_key: str, project_id: str, spec: dict | None, node_id: str) 
 
 def _ask_the_owner(user, project_id: str, rows: list[dict], *, node_id: str, owner: str,
                    node_name: str | None = None, her_build: bool = False,
-                   node_code: str | None = None) -> dict | None:
+                   node_held: dict | None = None) -> dict | None:
     """An editor's request that the dataflow's *owner* add each of *rows*,
     naming the node *node_id* and its name (*node_name*), which her card
     shows: a dataset of his, which her Apply copies into her store, one of
@@ -368,8 +373,9 @@ def _ask_the_owner(user, project_id: str, rows: list[dict], *, node_id: str, own
     offered (``owners_own``: the listing he picked from vouched for each row,
     :func:`_resolved_picks`). A dataset the dataflow holds already needs no
     request. *her_build*: the owner's own ask, for a build of hers
-    (``loader_datasets``), the same request on the same card. *node_code*:
-    a build's, the digest of the node's code as the dataflow holds it.
+    (``loader_datasets``), the same request on the same card. *node_held*:
+    a build's, what the node holds as the dataflow holds it
+    (``dataset_resolution.held_by``).
 
     Every row is checked before any is asked for, so a row the requests
     refuse, one no Data Catalog holds any more, refuses the pick (422) and
@@ -379,7 +385,7 @@ def _ask_the_owner(user, project_id: str, rows: list[dict], *, node_id: str, own
     waiting = []
     for row in rows:
         answer = _asked_of_the_owner(user, project_id, row, node_id=node_id, node_name=node_name,
-                                     her_build=her_build, node_code=node_code)
+                                     her_build=her_build, node_held=node_held)
         if answer.get("requested"):
             waiting.append(str(row.get("name") or row["datasetId"]))
             # The pick waits for her review, a dataset he imported into his
@@ -398,7 +404,7 @@ def _ask_the_owner(user, project_id: str, rows: list[dict], *, node_id: str, own
 
 
 def _asked_of_the_owner(user, project_id: str, row: dict, *, node_id: str, node_name: str | None = None,
-                        check: bool = False, her_build: bool = False, node_code: str | None = None) -> dict:
+                        check: bool = False, her_build: bool = False, node_held: dict | None = None) -> dict:
     """The editor's request for the dataset of *row* (:func:`_ask_the_owner`),
     or with *check* the request's checks alone, which ask for nothing. A
     refusal is the pick's: the request's own status, or a 422 for a dataset
@@ -413,7 +419,7 @@ def _asked_of_the_owner(user, project_id: str, row: dict, *, node_id: str, node_
             return {}
         return projects_editor_requests.ask(user, project_id, "datasets", dataset_id, node_id=node_id,
                                             node_name=node_name, add=True, owners_own=True, her_build=her_build,
-                                            node_code=node_code)
+                                            node_held=node_held)
     except projects_editor_requests.RequestError as exc:
         raise AgentServiceError(str(exc), exc.status) from exc
     except DatasetCatalogError as exc:

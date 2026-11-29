@@ -392,17 +392,18 @@ def _she_is_asked(user_key: str, project_id: str, spec: dict | None, node: dict,
     *node* as its header does, as an editor's pick of each would
     (``dataset_selection._ask_the_owner``), or, with *her_build*, her own
     build's, on the same card: one request stands for a dataset, whoever
-    asked. Each keeps what the node's code was as the dataflow holds it
-    (*code*, else *node*'s), by its digest (``nodeCodes``), so a wait it
-    holds ends once that code changes (:func:`_asked_for`). Marks each row it
-    asked for ``awaitsOwner``. Whether one waits for her review."""
+    asked. Each keeps what the node held as the dataflow holds it, its code
+    (*code*, else *node*'s) and its widgets' datasets
+    (``dataset_resolution.held_by``, ``nodeHeld``), so a wait it holds ends
+    once the node holds something else (:func:`_asked_for`). Marks each row
+    it asked for ``awaitsOwner``. Whether one waits for her review."""
     node_id = str(node.get("id") or "") or None
     name = agents_dataset_selection._node_name(user_key, project_id, spec, node_id) if node_id else None
-    held = agents_dataset_resolution.held_by(node if code is None else {**node, "content": code})["code"]
+    held = agents_dataset_resolution.held_by(node if code is None else {**node, "content": code})
     try:
         asked = agents_dataset_selection._ask_the_owner(
             asker, project_id, rows, node_id=node_id, owner=owner, node_name=name, her_build=her_build,
-            node_code=held if node_id else None,
+            node_held=held if node_id else None,
         )
     except AgentServiceError:
         log.warning("The datasets of loader %s could not be asked of the owner of %s", node_id, project_id,
@@ -486,8 +487,9 @@ def wait_before_the_rounds(loop, *, asker, parent_coord: str) -> dict | None:
     of its own (:func:`_newer_own_source`), as a pick that waits is ended.
     Any other node waits while a request names it for what its code reads,
     or, when no Finder holds its wait, a loader whose Finder is gone or a node
-    of any other kind, while its code is what it was when the request named
-    it (:func:`_asked_for`); and while the dataflow has editors, so does a
+    of any other kind, while it holds what it held when the request named it,
+    its code and its widgets' datasets (:func:`_asked_for`); and while the
+    dataflow has editors, so does a
     node a node of whose slice reads what a request names that node for
     (:func:`_asked_upstream`)."""
     if asker is None:
@@ -731,9 +733,11 @@ def _asked_for(asker, loop, node: dict, *, finder: bool) -> list[dict]:
     *loop* for, which no Dataset Finder of the node holds the wait of: those
     its code, as *node* holds it now, reads (a Finder attached after her ask,
     as a later build's search attaches one, holds no wait), and on a node no
-    Finder holds (*finder*), any while its code is what it was when the
-    request named it (``nodeCodes``; for a request that kept none, while its
-    code reads nothing): a build would ask the same again. Only those its run
+    Finder holds (*finder*), any while it holds what it held when the request
+    named it, its code and its widgets' datasets compared as every wait
+    compares them (``nodeHeld``, ``dataset_resolution.held_since``; for a
+    request that kept none, while its code reads nothing): a build would ask
+    the same again. Only those its run
     may still not read (:func:`_outside_the_allowlist`), as a dataset the
     dataflow came to list by a change that settled no request, but for an
     editor's own ask of one Curio ships, which his build asks her for while
@@ -743,13 +747,17 @@ def _asked_for(asker, loop, node: dict, *, finder: bool) -> list[dict]:
     its title, or by its id alone for what her build asked for
     (``herBuild``), as the build that asked named it."""
     reading = set(reads(node, str(node.get("content") or "")))
-    code = agents_dataset_resolution.held_by(node)["code"]
 
     def holds(request: dict) -> bool:
         if str(request.get("datasetId") or "") in reading:
             return True
-        asked_on = (request.get("nodeCodes") or {}).get(loop.node_id)
-        return not finder and (asked_on == code if asked_on else not reading)
+        kept = (request.get("nodeHeld") or {}).get(loop.node_id)
+        if finder:
+            return False
+        if not isinstance(kept, dict):
+            return not reading
+        since = agents_dataset_resolution.held_since(kept, node)
+        return not since.code and not since.datasets
 
     requests = [request for request in _requested(asker, loop.project_id)
                 if loop.node_id in (request.get("nodeIds") or []) and holds(request)]
