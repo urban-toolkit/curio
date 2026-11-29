@@ -700,17 +700,15 @@ def _rounds_since_found_nothing(spec: dict | None, node: dict, ctx, *, user_key:
                                 texts=()) -> int | None:
     """:func:`_rounds_at_most` of *node*, a loader that waits for another
     search since its Dataset Finder found nothing usable, as what came since
-    gives it: its whole budget for a dataset the dataflow lists by its
-    owner's own record (``installed.listed_by_the_owner``) that it did not
-    list then (``dataset_resolution.search_ended``), which is tied to it, or
-    one tied to it since (the dataflow's task names its title, or the chat
-    asked for it by its id); a few for another source the check accepts, such
-    as made-up data asked for in the chat; none while nothing came. A ref an
-    editor's tab wrote into the dataflow's doc is nothing that came."""
-    from utk_curio.backend.app.datasets.repositories.installed import listed_by_the_owner
-
+    gives it: its whole budget for a dataset the dataflow lists
+    (``dataset_resolution.listed_of``) that it did not list then
+    (``dataset_resolution.search_ended``), which is tied to it, or one tied to
+    it since (the dataflow's task names its title, or the chat asked for it by
+    its id); a few for another source the check accepts, such as made-up data
+    asked for in the chat; none while nothing came. While the dataflow has
+    editors, a ref an editor's tab wrote into its doc is nothing that came."""
     finder = agents_dataset_resolution.finder_attachment(spec, str(node.get("id") or ""), user_key=user_key)
-    if agents_dataset_resolution.search_ended(finder, listed_by_the_owner(user_key, project_id)):
+    if agents_dataset_resolution.search_ended(finder, agents_dataset_resolution.listed_of(user_key, project_id, spec)):
         return None
     return _rounds_at_most(node, ctx, texts=texts)
 
@@ -1099,9 +1097,10 @@ def _catalog_listing_items(project_id: str, user=None) -> list | None:
     """The datasets the datasets domain lists for this project, the SAME
     listing ``catalog.search`` serves, read as *user*, else as the request's
     account; None, logged, when the catalog cannot be read. A row is of the
-    dataflow (``installed``) only when its owner's own record lists it
-    (``dataflow_block.listed_of``): a ref an editor's tab wrote into the
-    dataflow's doc ties nothing to a loader and reaches no builder."""
+    dataflow (``installed``) only when the dataflow lists it
+    (``dataflow_block.listed_of``): while it has editors, by its owner's own
+    record, so that a ref an editor's tab wrote into its doc ties nothing to
+    a loader and reaches no builder."""
     try:
         from flask import g, has_request_context
 

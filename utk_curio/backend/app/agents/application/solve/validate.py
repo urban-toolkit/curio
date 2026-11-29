@@ -64,10 +64,11 @@ def plan_wait_state(spec: dict, node_id: str | None, user_key: str, *, listed=fr
     no card, until the card that search offers), for a download or for an
     install, or, when its source waits for nothing more, it is placed again
     (``created``): the pick resolved it, the download landed, the install was
-    applied, the dataflow lists a dataset by its owner's own record (*listed*)
-    since its Finder found nothing (``dataset_resolution.search_ended``), or
-    the record went and the next validation asks the Finder again. With no
-    *listed*, a wait for another search stands."""
+    applied, the dataflow lists a dataset (*listed*,
+    ``dataset_resolution.listed_of``) since its Finder found nothing
+    (``dataset_resolution.search_ended``), or the record went and the next
+    validation asks the Finder again. With no *listed*, a wait for another
+    search stands."""
     finder = agents_dataset_resolution.finder_attachment(spec, node_id, user_key=user_key) if node_id else None
     record = (finder or {}).get(agents_dataset_resolution.RECORD_KEY)
     record = record if isinstance(record, dict) else None
@@ -739,11 +740,10 @@ def _settle_node_state(user_key, project_id, attachment_id, ref, verdict: str, *
                 # on past it with every node that does not read from it. A
                 # source picked while it was checked places it again, so the
                 # run builds it.
-                from utk_curio.backend.app.datasets.repositories.installed import listed_by_the_owner
-
                 node_id = (fresh_session.get("nodeIds") or {}).get(ref)
                 fresh_session["nodeStates"][ref] = plan_wait_state(
-                    fresh, node_id, user_key, listed=listed_by_the_owner(user_key, project_id),
+                    fresh, node_id, user_key,
+                    listed=agents_dataset_resolution.listed_of(user_key, project_id, fresh),
                 )
             if fresh_session["nodeStates"].get(ref) in SOURCE_WAITS:
                 fresh_session.setdefault("sourceWaitBy", {})[ref] = by

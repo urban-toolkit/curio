@@ -937,10 +937,33 @@ def mark_dataset_installed(spec: dict, dataset_id: str) -> list[str]:
     return changed
 
 
+def listed_of(user_key: str, project_id: str, spec: dict | None = None) -> set[str]:
+    """What the dataflow *project_id*, which the store *user_key*, its
+    owner's, holds, lists: the one rule every reader of it reads. While the
+    dataflow has editors (``repo.editors_of``), its owner's own record
+    (``installed.listed_by_the_owner``), never the refs of its doc, which an
+    editor's tab writes too. With none, its doc's refs (:func:`held_datasets`,
+    of *spec* when given, else of the dataflow as it is now), which only she
+    and agents working for her write: a legacy ref with no folder counts, as
+    on main."""
+    from utk_curio.backend.app.projects import repositories as projects_repo
+
+    if projects_repo.editors_of(project_id):
+        from utk_curio.backend.app.datasets.repositories.installed import listed_by_the_owner
+
+        return listed_by_the_owner(user_key, project_id)
+    if spec is None:
+        from utk_curio.backend.app.collaboration import dataflow_docs
+
+        spec = dataflow_docs.read(user_key, project_id)
+    return held_datasets(spec)
+
+
 def held_datasets(spec: dict | None) -> set[str]:
-    """The ids of the datasets the dataflow of *spec* holds: the refs Add to
-    project, an applied install and an owner's Apply of an editor's request
-    write."""
+    """The ids of the datasets the dataflow of *spec*'s doc holds: the refs
+    Add to project, an applied install and an owner's Apply of an editor's
+    request write, and any ref a tab wrote. What the dataflow lists is
+    :func:`listed_of`."""
     refs = ((spec or {}).get("dataflow") or {}).get("datasets") or []
     return {
         str(ref.get("datasetId") or ref.get("id"))
@@ -1004,11 +1027,11 @@ def installs_awaited(spec: dict | None) -> set[str]:
 
 def settle_installs(spec: dict, listed: set[str]) -> list[str]:
     """Resolve every pick that waits for the install of a dataset the
-    dataflow of *spec* lists now by its owner's own record (*listed*,
-    ``installed.listed_by_the_owner``), however she added it: Add to
-    project from the Data Catalog, her Apply of an editor's request, or an
-    applied ``dataset.install``. A ref an editor's tab wrote settles nothing.
-    Returns the attachment ids whose record resolved."""
+    dataflow of *spec* lists now (*listed*, :func:`listed_of`), however she
+    added it: Add to project from the Data Catalog, her Apply of an editor's
+    request, or an applied ``dataset.install``. While the dataflow has
+    editors, a ref an editor's tab wrote settles nothing. Returns the
+    attachment ids whose record resolved."""
     changed: list[str] = []
     for dataset_id in sorted(installs_awaited(spec) & set(listed)):
         changed += mark_dataset_installed(spec, dataset_id)
@@ -1498,9 +1521,9 @@ def mark_found_nothing(spec: dict, attachment_id: str, *, detail: str, listed, a
     :func:`source_wait` reads as ``search``), with why (*detail*), the chat
     that asked (*asked_by*) beside the chats that asked before, which the
     card a search in the Finder's chat offers next reaches (:func:`offer_from_chat`),
-    and the datasets the dataflow lists now by its owner's own record
-    (*listed*, ``installed.listed_by_the_owner``), so that one it lists since
-    ends the wait (:func:`search_ended`). The few rounds another source gave the
+    and the datasets the dataflow lists now (*listed*, :func:`listed_of`), so
+    that one it lists since ends the wait (:func:`search_ended`). The few
+    rounds another source gave the
     node, when they failed first (*rounds*), are kept as ``roundsFailed``,
     which a plan's pause says. A card the record named, offered while nothing
     waited, stays named, so a pick on it is read against it. A pick, or
@@ -1531,14 +1554,13 @@ def mark_found_nothing(spec: dict, attachment_id: str, *, detail: str, listed, a
 
 def search_ended(finder: dict | None, listed) -> bool:
     """Whether the wait of the node of the Dataset Finder *finder*, whose
-    search found no usable source, ended since, by what the dataflow lists by
-    its owner's own record (*listed*, ``installed.listed_by_the_owner``): a
-    dataset it did not list when the Finder found nothing (her Add to
-    project), which is tied to every loader of it
-    (``grounding.datasets_tied_to``), so the node's rounds may load it. A ref
-    an editor's tab wrote into the dataflow's doc ends no wait. The plan's
-    ledger and a Solve's resolver read it alike: the node waits for nothing,
-    and its rounds run. False for any other record."""
+    search found no usable source, ended since, by what the dataflow lists
+    (*listed*, :func:`listed_of`): a dataset it did not list when the Finder
+    found nothing (her Add to project), which is tied to every loader of it
+    (``grounding.datasets_tied_to``), so the node's rounds may load it. While
+    the dataflow has editors, a ref an editor's tab wrote into its doc ends
+    no wait. The plan's ledger and a Solve's resolver read it alike: the node
+    waits for nothing, and its rounds run. False for any other record."""
     state = (finder or {}).get(RECORD_KEY)
     if not isinstance(state, dict) or state.get("status") != STATE_FOUND_NOTHING:
         return False
@@ -1560,8 +1582,7 @@ def rounds_failed(finder: dict | None) -> int:
 
 def searches_ended(spec: dict | None, listed) -> bool:
     """Whether the wait of any node of *spec* for another search ended, by
-    what the dataflow lists by its owner's own record (*listed*,
-    :func:`search_ended`)."""
+    what the dataflow lists (*listed*, :func:`listed_of`; :func:`search_ended`)."""
     return any(search_ended(record, listed) for record in attachments.list_attachments(spec or {}))
 
 
@@ -1580,18 +1601,17 @@ def wait_for_another_search(user_key: str, project_id: str, node: dict, *, asked
     pick or candidates that came while the Finder ran wait now, and the
     caller goes on as for any Finder that found nothing."""
     from utk_curio.backend.app.collaboration import dataflow_docs
-    from utk_curio.backend.app.datasets.repositories.installed import listed_by_the_owner
     from utk_curio.backend.app.projects import storage as projects_storage
 
     node_id = str(node.get("id") or "")
-    listed = listed_by_the_owner(user_key, project_id)
     with projects_storage.spec_write_lock(user_key, project_id):
         spec = dataflow_docs.live(user_key, project_id)
         finder = finder_attachment(spec, node_id, user_key=user_key) if spec is not None else None
         if finder is None:
             return None
         detail = found_nothing_said(_finder_name(user_key, finder), rounds=rounds)
-        if mark_found_nothing(spec, finder["attachmentId"], detail=detail, listed=listed, asked_by=asked_by,
+        if mark_found_nothing(spec, finder["attachmentId"], detail=detail,
+                              listed=listed_of(user_key, project_id, spec), asked_by=asked_by,
                               rounds=rounds) is None:
             return None
         dataflow_docs.write(user_key, project_id, spec, dataflow_docs.by_curio(user_key, "dataset"))

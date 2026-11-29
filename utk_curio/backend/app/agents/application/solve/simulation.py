@@ -367,9 +367,9 @@ def follow_the_sources(user_key: str, spec: dict, *, keeps_the_pause: bool = Fal
     validate or a Step, ``node`` for a row's Solve, as ``sourceWaitBy``
     recorded it, else None), whether a pause still stands (``paused``) and
     the mode of a Build & validate running on it (``running``, else None).
-    *listed*: what the dataflow lists by its owner's own record, which alone
-    ends a wait for another search (``validate.plan_wait_state``); with none,
-    such a wait stands."""
+    *listed*: what the dataflow lists (``dataset_resolution.listed_of``),
+    which alone ends a wait for another search (``validate.plan_wait_state``);
+    with none, such a wait stands."""
     moved: list[dict] = []
     for record in attachments.list_attachments(spec):
         session = record.get("builderSession")
@@ -420,16 +420,15 @@ def follow_ended_searches(user_key: str, project_id: str, *, keeps_the_pause: bo
     saying its source was added, and its Resume builds it. Needs no request:
     the dataflow is read by its owner's key *user_key*, under its spec lock,
     as it is now; a dataflow with no such loader costs a read of its spec
-    and of her record. What the dataflow lists is its owner's own record
-    (``installed.listed_by_the_owner``): a ref an editor's tab wrote into its
-    doc ends no wait."""
-    from utk_curio.backend.app.datasets.repositories.installed import listed_by_the_owner
-
-    listed = listed_by_the_owner(user_key, project_id)
-    if not agents_dataset_resolution.searches_ended(projects_storage.read_spec(user_key, project_id), listed):
+    and of what it lists (``dataset_resolution.listed_of``): while it has
+    editors her own record, so that a ref an editor's tab wrote into its doc
+    ends no wait."""
+    read = projects_storage.read_spec(user_key, project_id)
+    if not agents_dataset_resolution.searches_ended(read, agents_dataset_resolution.listed_of(user_key, project_id, read)):
         return
     with projects_storage.spec_write_lock(user_key, project_id):
         spec = dataflow_docs.live(user_key, project_id)
+        listed = agents_dataset_resolution.listed_of(user_key, project_id, spec) if spec is not None else set()
         if spec is None or not agents_dataset_resolution.searches_ended(spec, listed):
             return
         if follow_the_sources(user_key, spec, keeps_the_pause=keeps_the_pause, listed=listed):

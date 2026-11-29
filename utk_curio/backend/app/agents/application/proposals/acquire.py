@@ -231,8 +231,6 @@ def _settle_discovery_acquisitions(user_key: str, project_id: str, *, keeps_the_
     a pause that waited for such a node stands, and its Resume builds it.
     """
 
-    from utk_curio.backend.app.datasets.repositories.installed import listed_by_the_owner
-
     spec = projects_storage.read_spec(user_key, project_id)
     downloading = agents_dataset_resolution.has_acquiring_picks(spec)
     awaited = agents_dataset_resolution.installs_awaited(spec)
@@ -241,9 +239,10 @@ def _settle_discovery_acquisitions(user_key: str, project_id: str, *, keeps_the_
         == agents_dataset_resolution.WAITS_FOR_SEARCH
         for record in attachments.list_attachments(spec or {})
     )
-    # What the dataflow lists by her own record: a ref an editor's tab wrote
-    # into its doc settles no pick and ends no search.
-    listed = listed_by_the_owner(user_key, project_id) if awaited or searching else set()
+    # What the dataflow lists (``dataset_resolution.listed_of``): while it has
+    # editors, her own record, so that a ref an editor's tab wrote into its
+    # doc settles no pick and ends no search.
+    listed = agents_dataset_resolution.listed_of(user_key, project_id, spec) if awaited or searching else set()
     if not downloading and not awaited & listed:
         if agents_dataset_resolution.searches_ended(spec, listed):
             agents_simulation.follow_ended_searches(user_key, project_id, keeps_the_pause=keeps_the_pause)
@@ -261,7 +260,7 @@ def _settle_discovery_acquisitions(user_key: str, project_id: str, *, keeps_the_
         landed_here = agents_dataset_resolution.settle_acquisitions(fresh, held) if held else []
         _say_which_joined(fresh, {row["datasetId"] for row in landed if row.get("installed")})
         told = _say_it_could_not_join(fresh, refused, landed_here=landed_here)
-        listed = listed_by_the_owner(user_key, project_id)
+        listed = agents_dataset_resolution.listed_of(user_key, project_id, fresh)
         changed = landed_here + agents_dataset_resolution.settle_installs(fresh, listed)
         moved = (agents_simulation.follow_the_sources(user_key, fresh, keeps_the_pause=keeps_the_pause, listed=listed)
                  if changed or agents_dataset_resolution.searches_ended(fresh, listed) else [])

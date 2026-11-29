@@ -28,6 +28,7 @@ from __future__ import annotations
 import logging
 
 from utk_curio.backend.app.agents.application import askers as agents_askers
+from utk_curio.backend.app.agents.application import dataset_resolution as agents_dataset_resolution
 from utk_curio.backend.app.agents.application import source_grounding
 from utk_curio.backend.app.agents.domain import content
 from utk_curio.backend.app.agents.domain import dataflow_block as block
@@ -67,26 +68,26 @@ def message(text: str) -> dict:
 
 
 def listed_of(project_id: str, user=None) -> set[str]:
-    """What the dataflow *project_id* lists by its owner's own record
-    (``installed.listed_by_the_owner``), read in her store: the dataflow's
-    owner's, or, for a hosted guest's own copy, which has no row, the store of
-    *user*, the guest. Never the refs of the dataflow's doc, which an editor's
-    tab writes too."""
-    from utk_curio.backend.app.datasets.repositories.installed import listed_by_the_owner
+    """What the dataflow *project_id* lists (``dataset_resolution.listed_of``,
+    the one rule: while it has editors, its owner's own record, else its
+    doc's refs), read in its owner's store: the dataflow's owner's, or, for a
+    hosted guest's own copy, which has no row, the store of *user*, the
+    guest."""
     from utk_curio.backend.app.projects.models import Project
     from utk_curio.backend.app.projects.services import _owner_user_dir_key, _user_dir_key
     from utk_curio.backend.extensions import db
 
     project = db.session.get(Project, project_id)
     if project is not None:
-        return listed_by_the_owner(_owner_user_dir_key(project), project_id)
-    return listed_by_the_owner(_user_dir_key(user), project_id) if user is not None else set()
+        return agents_dataset_resolution.listed_of(_owner_user_dir_key(project), project_id)
+    return agents_dataset_resolution.listed_of(_user_dir_key(user), project_id) if user is not None else set()
 
 
 def datasets_in(items, listed=None) -> tuple[block.Dataset, ...]:
     """The rows of a Data Catalog listing read for a dataflow that the
     dataflow has installed, each with the line the catalog gives it: with
-    *listed* (:func:`listed_of`), only those its owner's own record lists."""
+    *listed* (:func:`listed_of`), only those the dataflow lists by the one
+    rule."""
     from utk_curio.backend.app.datasets.domain.catalog_item import loader_snippet
 
     rows = []
