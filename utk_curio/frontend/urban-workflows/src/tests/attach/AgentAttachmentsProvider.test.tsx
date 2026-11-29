@@ -314,8 +314,9 @@ const planLine = () => planWords()!.closest<HTMLElement>('[role="group"]')!;
 /** The Dataflow Builder's chat as the dock draws it: the real panel with its
  *  plan line and plan A's card, the canvas's reading and the waits the Solve
  *  said (`upstreamGraphOf`), and the hold of Solve this node on Branches per
- *  ZIP (`solveNodeHoldFor`); with buttons for the plan's Solve, its Stop and
- *  a pick. *withCode* says which nodes hold code now. */
+ *  ZIP (`solveNodeHoldFor`); with buttons to open the chat (which re-attaches
+ *  to a Solve the listing says runs), for the plan's Solve, its Stop and a
+ *  pick. *withCode* says which nodes hold code now. */
 const PlanAChat: React.FC<{ withCode: () => string[] }> = ({ withCode }) => {
   const ctx = useAgentAttachmentsContext();
   const builder = ctx?.attachments.find((a) => a.attachmentId === "a1");
@@ -324,6 +325,7 @@ const PlanAChat: React.FC<{ withCode: () => string[] }> = ({ withCode }) => {
   const hold = solveNodeHoldFor("n-perZip", ctx.attachments, ctx.simulating, upstream);
   return (
     <>
+      <button onClick={() => ctx.openChat("a1")}>open-plan-chat</button>
       <button onClick={() => void ctx.solveAttachment("a1").catch(() => undefined)}>solve-plan</button>
       <button onClick={() => void ctx.cancelSolve("a1")}>stop</button>
       <button
@@ -1655,6 +1657,101 @@ describe("AgentAttachmentsProvider: a whole-plan Solve stopped on a pick holds n
     expect(within(planRow("join")).getByRole("button", { name: "Run through node Branch in ZIP" })).toBeEnabled();
     expect(screen.getByTestId("solve-this-node")).toHaveTextContent("∅");
     expect(planWords()).toHaveTextContent(/^Stopped · 2 left$/);
+    // Nor does the loader's own row, built, say the Solve's notice of its
+    // wait for the pick. Review of #1664's final round, finding 3.
+    expect(within(planRow("zips")).queryByText(/awaiting your dataset selection/)).toBeNull();
+  });
+
+  // A tab that re-attached to the whole-plan Solve, after a reload or as a
+  // second tab, learns how it ended from its stream's end, as the tab that
+  // started it does: the line reads the waits the server keeps in the words
+  // of that end. Review of #1664's final round, finding 1.
+  it("a whole-plan Solve this tab re-attached to, stopped on a pick, leaves the line on Show its sources, in the words of how it ended", async () => {
+    api.listAttachments.mockResolvedValue({
+      attachments: [
+        { ...planABuilder(PLAN_A_AT_THE_PAUSE), liveJob: { executionId: "e7", kind: "solve-batch", status: "running", startedAt: 1 } },
+      ],
+    } as never);
+    let emit: (name: string, payload: Record<string, unknown>) => void = () => undefined;
+    let finish: (r: Record<string, unknown> | null) => void = () => undefined;
+    api.attachJobStream.mockImplementationOnce(
+      (_p: string, _a: string, onEvent: (n: string, pl: Record<string, unknown>) => void) => {
+        emit = onEvent;
+        return new Promise((res) => {
+          finish = res;
+        });
+      },
+    );
+    renderPlanAChat(() => ["branches", "points", "join"]);
+    await waitFor(() => expect(planRow("perZip")).toBeInTheDocument());
+    fireEvent.click(screen.getByText("open-plan-chat"));
+    await waitFor(() => expect(api.attachJobStream).toHaveBeenCalledTimes(1));
+    const waiting = [{ nodeId: "n-zips", kind: "dataset-selection", reason: "awaiting your dataset selection" }];
+    act(() => {
+      emit("solve_waiting", { pass: 2, waiting });
+    });
+    // Stopped from the tab that started it: the listing names no job any
+    // more, and the Builder's chat holds the loader's candidates.
+    api.listAttachments.mockResolvedValue({ attachments: [planABuilder(PLAN_A_AT_THE_PAUSE, ["n-zips"])] } as never);
+    await act(async () => {
+      finish({
+        attachmentId: "a1", executionId: "e7", results: {}, appliedContents: [],
+        builderSession: { phase: "applied" }, endedBy: "stopped", waiting,
+      });
+    });
+    await waitFor(() =>
+      expect(planWords()).toHaveTextContent(/^Stopped · 3 left · Chicago ZIP boundaries needs a source$/),
+    );
+    expect(within(planLine()).getByRole("button", { name: "Show its sources" })).toBeEnabled();
+    expect(within(planLine()).queryByRole("button", { name: /^(Solve|Retry)/ })).toBeNull();
+  });
+
+  // A whole-plan Solve that waits for another search, the loader's Dataset
+  // Finder having found no usable source: once it ended, the server's listing
+  // names that wait (`waitsForSearch`), as it names a pick's (`waitsForYou`),
+  // and the line and the loader's row go to it. No whole-plan Solve writes
+  // the ledger's `awaiting-search`. Review of #1664's final round, finding 2.
+  it("a whole-plan Solve stopped on a loader whose Finder found nothing leaves the line on Open its Dataset Finder, read off the listing", async () => {
+    api.listAttachments.mockResolvedValue({ attachments: [planABuilder(PLAN_A_AT_THE_PAUSE)] } as never);
+    let emit: (name: string, payload: Record<string, unknown>) => void = () => undefined;
+    let finish: (r: Awaited<ReturnType<typeof api.solveAttachmentStream>>) => void = () => undefined;
+    api.solveAttachmentStream.mockImplementationOnce(
+      (_p: string, _a: string, onEvent: (n: string, pl: Record<string, unknown>) => void) => {
+        emit = onEvent;
+        return new Promise((res) => {
+          finish = res as (r: unknown) => void;
+        }) as ReturnType<typeof api.solveAttachmentStream>;
+      },
+    );
+    renderPlanAChat(() => ["branches", "points", "join"]);
+    await waitFor(() => expect(planRow("perZip")).toBeInTheDocument());
+    fireEvent.click(screen.getByText("solve-plan"));
+    await waitFor(() => expect(api.solveAttachmentStream).toHaveBeenCalled());
+    const waiting = [{
+      nodeId: "n-zips", kind: "dataset-selection", sourceWait: "search",
+      reason: "awaiting a source: its Dataset Finder found no usable source",
+    }];
+    act(() => {
+      emit("solve_waiting", { pass: 1, waiting });
+    });
+    // Stopped: the listing names the loader's wait for another search.
+    api.listAttachments.mockResolvedValue({
+      attachments: [{ ...planABuilder(PLAN_A_AT_THE_PAUSE), waitsForSearch: ["n-zips"] }],
+    } as never);
+    await act(async () => {
+      finish({
+        attachmentId: "a1", executionId: "e1", results: {}, appliedContents: [],
+        builderSession: { phase: "applied" }, endedBy: "stopped", waiting,
+      } as never);
+    });
+    await waitFor(() =>
+      expect(planWords()).toHaveTextContent(
+        /^Stopped · 3 left · Chicago ZIP boundaries needs a source: ask its Dataset Finder for another search$/,
+      ),
+    );
+    expect(within(planLine()).getByRole("button", { name: "Open its Dataset Finder" })).toBeEnabled();
+    expect(within(planLine()).queryByRole("button", { name: /^(Solve|Retry)/ })).toBeNull();
+    expect(planRow("zips")).toHaveAttribute("data-curio-row-view", "search");
   });
 });
 

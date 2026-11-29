@@ -858,10 +858,45 @@ describe("AgentBuilderStrip — dev/131 the session, and nodes that depend on yo
       },
     }) as AgentAttachment;
 
+  /** The plan a, b and c landed as, refs `ra`, `rb` and `rc`, its ledger at
+   *  *nodeStates* and its runs *nodeRuns*. */
+  const threeNodes = (nodeStates: Record<string, string>, nodeRuns: Record<string, string>): AgentAttachment =>
+    ({
+      ...attachment({
+        phase: "applied",
+        nodeStates,
+        nodeRuns: nodeRuns as NonNullable<AgentAttachment["builderSession"]>["nodeRuns"],
+        nodeIds: { ra: "a", rb: "b", rc: "c" },
+      }),
+      planProposal: {
+        proposalId: "pp1",
+        tool: "dataflow.plan.write",
+        nodeId: "",
+        summary: "Plan · 3 nodes",
+        status: "applied",
+        appliedRefs: ["ra", "rb", "rc"],
+        nodeIds: { ra: "a", rb: "b", rc: "c" },
+      },
+    }) as AgentAttachment;
+
+  /** The dock's reading of the canvas the chat hands the line (`upstream`):
+   *  a, b and c, each holding code, joined by *links*, each from a node to
+   *  the one it feeds. Spread as a prop, so it reads the same whatever props
+   *  the line names. */
+  const withCanvas = (links: Array<[string, string]>) =>
+    ({
+      upstream: {
+        nodes: ["a", "b", "c"].map((id) => ({ id, name: id, runsCode: true, hasCode: true })),
+        edges: links.map(([from, to]) => ({ id: `${from}-${to}`, source: from, target: to, sourceHandle: "out", targetHandle: "in" })),
+        waitingForSource: [],
+      },
+    }) as {};
+
   // After a Solve the person stopped, or one that ran out of time, the client
   // keeps nothing of what it waited for; the line reads the waits the server
-  // keeps, and still goes to them, as while every node left waited on them.
-  // Review of #1664's round 3.
+  // keeps, and still goes to them while they hold back every node left: b
+  // reads from a, on the canvas. Review of #1664's round 3, and of its final
+  // round (finding 4), which gave the canvas.
   it.each([
     ["stopped", "this chat's card of its candidates (waitsForYou)", "Stopped"],
     ["budget", "this chat's card of its candidates (waitsForYou)", "Out of time"],
@@ -870,7 +905,15 @@ describe("AgentBuilderStrip — dev/131 the session, and nodes that depend on yo
     const agent = how.startsWith("its ledger")
       ? planned({ ra: "awaiting-source", rb: "created" })
       : ({ ...attachment({ phase: "applied", nodeRuns: { a: "pending", b: "pending" } }), waitsForYou: ["a"] } as AgentAttachment);
-    render(<AgentBuilderStrip attachment={agent} onSolve={jest.fn()} solveEndedBy={endedBy} onShowSources={jest.fn()} />);
+    render(
+      <AgentBuilderStrip
+        attachment={agent}
+        onSolve={jest.fn()}
+        solveEndedBy={endedBy}
+        onShowSources={jest.fn()}
+        {...withCanvas([["a", "b"]])}
+      />,
+    );
     expect(words()).toHaveTextContent(new RegExp(`^${phaseWords} · 2 left · a needs a source$`));
     expect(screen.getByRole("button", { name: "Show its sources" })).toBeEnabled();
     expect(screen.queryByRole("button", { name: /^(Solve|Retry)/ })).toBeNull();
@@ -883,11 +926,64 @@ describe("AgentBuilderStrip — dev/131 the session, and nodes that depend on yo
         onSolve={jest.fn()}
         solveEndedBy="stopped"
         onShowSources={jest.fn()}
+        {...withCanvas([["a", "b"]])}
       />,
     );
     expect(words()).toHaveTextContent(/^Stopped · 2 left · a needs a source: ask its Dataset Finder for another search$/);
     expect(screen.getByRole("button", { name: "Open its Dataset Finder" })).toBeEnabled();
     expect(screen.queryByRole("button", { name: /^(Solve|Retry)/ })).toBeNull();
+  });
+
+  // No whole-plan Solve writes the ledger's `awaiting-search`: once one ended,
+  // the server's listing names the wait (`waitsForSearch`), as it names a
+  // pick's. Review of #1664's final round, finding 2.
+  it("after a Solve that ended stopped, a loader the listing says waits for another search keeps Open its Dataset Finder", () => {
+    render(
+      <AgentBuilderStrip
+        attachment={{ ...planned({ ra: "created", rb: "created" }), waitsForSearch: ["a"] } as AgentAttachment}
+        onSolve={jest.fn()}
+        solveEndedBy="stopped"
+        onShowSources={jest.fn()}
+        {...withCanvas([["a", "b"]])}
+      />,
+    );
+    expect(words()).toHaveTextContent(/^Stopped · 2 left · a needs a source: ask its Dataset Finder for another search$/);
+    expect(screen.getByRole("button", { name: "Open its Dataset Finder" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: /^(Solve|Retry)/ })).toBeNull();
+  });
+
+  // c reads from nothing that waits, and failed: its Retry can go on, so the
+  // line keeps it, as while the Solve ran. Review of #1664's final round,
+  // finding 4.
+  it("after a Solve that ended stopped, a failed node no wait holds back keeps Retry on the line", () => {
+    render(
+      <AgentBuilderStrip
+        attachment={{ ...threeNodes({ ra: "created", rb: "created", rc: "created" }, { c: "failed" }), waitsForYou: ["a"] } as AgentAttachment}
+        onSolve={jest.fn()}
+        solveEndedBy="stopped"
+        onShowSources={jest.fn()}
+        {...withCanvas([["a", "b"]])}
+      />,
+    );
+    expect(words()).toHaveTextContent(/^Failed · c · a needs a source$/);
+    expect(screen.getByRole("button", { name: "Retry 1 failed" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Show its sources" })).toBeNull();
+  });
+
+  // Solve this node on a node of the plan, or the node's row's Solve: the
+  // chat says the line's Solve waits for it (`solveHold`), as the server
+  // refuses it then. Review of #1664's final round, finding 6.
+  it("holds its Solve while a node of the plan is solved on its own, saying why", () => {
+    render(
+      <AgentBuilderStrip
+        attachment={planned({ ra: "created", rb: "created" })}
+        onSolve={jest.fn()}
+        {...({ solveHold: "A node of this plan is being solved: wait for its Solve to end" } as {})}
+      />,
+    );
+    const solve = screen.getByRole("button", { name: "Solve" });
+    expect(solve).toBeDisabled();
+    expect(solve).toHaveAttribute("data-tooltip", "A node of this plan is being solved: wait for its Solve to end");
   });
 
   // The last whole-plan Solve said the loader waited for the person's pick

@@ -9,10 +9,13 @@
  * alone kept the old code until a pan or a click.
  *
  * And the reading is built again only when what it reads changed: a pan, a
- * zoom or a drag builds nothing, which the reads of the kind's `hasCode` count
- * (only a build of the reading asks it).
+ * zoom or a drag builds nothing, which the reads of the kind's `hasCode` and
+ * `label` count (only a build of the reading asks them, the names the dock
+ * gives each node among it). A kind registered after the dock first read the
+ * canvas, before it listened, still counts.
  *
- * Step 7.4 of the agent chat plan, the review of #1664's round 2 (finding 1).
+ * Step 7.4 of the agent chat plan, the review of #1664's round 2 (finding 1)
+ * and of its final round (findings 5 and 7).
  * React Flow's store, the dock, the chat panel and its plan card are real;
  * the flow, the agents' context, the dock's tiles and the packages API are
  * doubles.
@@ -53,31 +56,33 @@ import type { AgentAttachment, AgentSessionTurn } from "../../services/agents";
 import { noteCodeEdit } from "../../utils/references/codeEdits";
 
 /** Two node kinds: a Python node runs code, a chart's spec runs none. The
- *  Python kind counts each read of its `hasCode`. */
+ *  Python kind counts each read of its `hasCode` and of its `label`. And a
+ *  third Python kind, which one case registers late. */
 const PYTHON = "test.typed-code/python@1";
 const CHART = "test.typed-code/chart@1";
-let hasCodeReads = 0;
+const LATE = "test.typed-code/late-python@1";
+let kindReads = 0;
+const kind = (id: string, label: string, hasCode: boolean) =>
+  ({
+    id,
+    category: "computation",
+    label,
+    icon: faCircle,
+    inputPorts: [],
+    outputPorts: [],
+    editor: hasCode ? "code" : "grammar",
+    inPalette: true,
+    description: "",
+    hasCode,
+    hasWidgets: false,
+    hasGrammar: !hasCode,
+    adapter: { handles: [], editor: null, container: {}, useNodeBehavior: () => ({}) },
+  }) as unknown as NodeDescriptor;
 beforeAll(() => {
-  const kind = (id: string, label: string, hasCode: boolean) =>
-    ({
-      id,
-      category: "computation",
-      label,
-      icon: faCircle,
-      inputPorts: [],
-      outputPorts: [],
-      editor: hasCode ? "code" : "grammar",
-      inPalette: true,
-      description: "",
-      hasCode,
-      hasWidgets: false,
-      hasGrammar: !hasCode,
-      adapter: { handles: [], editor: null, container: {}, useNodeBehavior: () => ({}) },
-    }) as unknown as NodeDescriptor;
   registerNode(
     new Proxy(kind(PYTHON, "Python", true), {
       get(target, key) {
-        if (key === "hasCode") hasCodeReads += 1;
+        if (key === "hasCode" || key === "label") kindReads += 1;
         return Reflect.get(target, key);
       },
     }),
@@ -293,23 +298,60 @@ describe("The dock's reading of the canvas follows code typed into a node", () =
 
   it("builds nothing on a pan, a zoom or a drag, and builds again when a node's code comes or goes", async () => {
     const nodes = await mount();
-    const afterMount = hasCodeReads;
+    const afterMount = kindReads;
     act(() => {
       flowStore!.setState({ transform: [120, -40, 1.5] });
     });
-    expect(hasCodeReads - afterMount).toBe(0);
+    expect(kindReads - afterMount).toBe(0);
     act(() => {
       flowStore!.getState().setNodes(
         nodes.map((node) => ({ ...node, position: { x: node.position.x + 40, y: node.position.y + 25 } })) as any,
       );
     });
-    expect(hasCodeReads - afterMount).toBe(0);
+    expect(kindReads - afterMount).toBe(0);
     // A key typed into a node already holding code changes nothing it reads.
     typeInto(nodes, "branches", "load() ");
-    expect(hasCodeReads - afterMount).toBe(0);
+    expect(kindReads - afterMount).toBe(0);
     // Code that comes into an empty node is read.
     typeInto(nodes, "points", "points()");
-    expect(hasCodeReads - afterMount).toBeGreaterThan(0);
+    expect(kindReads - afterMount).toBeGreaterThan(0);
     expect(row("perZip")).toHaveAttribute("data-curio-row-view", "solve");
+  });
+
+  // Branches as points is of a kind no package had registered when the dock
+  // first read the canvas, so the reading took it for a node that runs no
+  // code. The kind lands after that read and before the dock listens for
+  // the registry: the reading still counts it, and the node, which holds no
+  // code, holds the row below back. Review of #1664's final round, finding 5.
+  it("a kind registered after the dock read the canvas, before it listened, still counts", async () => {
+    const nodes = canvasNodes().map((node) =>
+      node.id === "n-points" ? { ...node, data: { ...node.data, nodeType: LATE } } : node,
+    );
+    mockCtx.mockReturnValue(ctx());
+    // Registers the late kind in the commit that draws the dock, before the
+    // dock's effects subscribe.
+    const RegistersTheLateKind: React.FC = () => {
+      React.useLayoutEffect(() => {
+        registerNode(kind(LATE, "Late Python", true));
+      }, []);
+      return null;
+    };
+    const view = (withTheDock: boolean) => (
+      <ReactFlowProvider>
+        <Seed nodes={nodes} />
+        {withTheDock ? (
+          <>
+            <AgentDockOverlay />
+            <RegistersTheLateKind />
+          </>
+        ) : null}
+      </ReactFlowProvider>
+    );
+    // The canvas is on the store before the dock first reads it.
+    const { rerender } = render(view(false), { wrapper: MemoryRouter });
+    rerender(view(true));
+    await settleFrames();
+    expect(row("perZip")).toHaveAttribute("data-curio-row-view", "after");
+    expect(within(row("perZip")).getByText("after Branches as points")).toBeInTheDocument();
   });
 });

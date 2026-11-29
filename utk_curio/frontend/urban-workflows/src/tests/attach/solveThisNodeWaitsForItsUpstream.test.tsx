@@ -348,6 +348,35 @@ describe("Solve this node waits by the plan card's rule, and the dock hands the 
     expect(latest().solveNodeWaitsFor).toBeNull();
   });
 
+  // The other way round: no Solve of the whole plan starts while a node of
+  // it is solved on its own, by Solve this node (its job, as the listing or
+  // this tab says it) or by its row's Solve (the listing's `validating`). The
+  // dock hands the plan's chat the hold of its line's Solve. Review of
+  // #1664's final round, finding 6.
+  it.each([
+    ["Solve this node on Branches per ZIP, its job as the listing names it", "listing"],
+    ["Solve this node on Branches per ZIP, as this tab runs it", "this tab"],
+    ["the row's Solve of Branches per ZIP", "row"],
+  ])("holds the plan line's Solve while a node of the plan is solved on its own: %s", (_what, how) => {
+    onTheStore({ branches: "load()", zips: "load_zips()", points: "points()", join: "join()" });
+    const plan = how === "row" ? builder(AT_THE_PAUSE, { validating: { ref: "perZip", nodeId: "n-perZip" } }) : builder(AT_THE_PAUSE);
+    const nodeBuilder =
+      how === "listing" ? { ...NODE_BUILDER, liveJob: { executionId: "e2", status: "running", kind: "solve-node" } } : NODE_BUILDER;
+    mockCtx.mockReturnValue({
+      ...ctx([plan, nodeBuilder as AgentAttachment], "dfb"),
+      solveNodeActivity: how === "this tab" ? { "nb-perZip": "Round 1: running the current code…" } : {},
+    });
+    render(<AgentDockOverlay />);
+    expect(latest().planSolveHold).toBe("A node of this plan is being solved: wait for its Solve to end");
+  });
+
+  it("holds nothing of the plan line's Solve while no node of the plan is solved on its own", () => {
+    onTheStore({ branches: "load()", zips: "load_zips()", points: "points()", join: "join()" });
+    mockCtx.mockReturnValue(ctx([builder(AT_THE_PAUSE), NODE_BUILDER], "dfb"));
+    render(<AgentDockOverlay />);
+    expect(latest().planSolveHold ?? null).toBeNull();
+  });
+
   // The last whole-plan Solve said Chicago ZIP boundaries waited for the
   // person's pick; the person picked and the loader's row's Solve built it
   // since. Review of #1664's round 2, finding 2.
