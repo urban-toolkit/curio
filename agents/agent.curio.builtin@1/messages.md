@@ -672,9 +672,13 @@ nodes has {count} entries (max {max_nodes})
 
 {where}.title {title} reads as the title of {first}: give each node a title of its own, so the plan's card and the canvas tell them apart; two nodes in different scenarios may share one
 
+## plan.titles-taken
+
+the plan's new nodes read as nodes of the dataflow:
+
 ## plan.title-taken
 
-{where}.title {title} reads as the title of the dataflow's node {node}: give this node a title of its own, or name that node in removeNodes when this one replaces it
+{where}.title {title} reads as the name of the dataflow's node {node}: rename this new node; name that node in removeNodes only when this plan replaces it
 
 ## plan.node-content-not-string
 
