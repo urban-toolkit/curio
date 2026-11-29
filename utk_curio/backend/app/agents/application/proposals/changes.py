@@ -415,17 +415,24 @@ def undo(user_key: str, project_id: str, attachment_id: str, change_id: str, use
         canvas = undo_kind(user_key, project_id, attachment_id, change, by, label)
     fresh = agents_spec_reads._live_spec_or_404(user_key, project_id)
     fresh_record = agents_spec_reads._record_or_404(fresh, attachment_id)
-    for kept in fresh_record.get("changes") or []:
-        if isinstance(kept, dict) and kept.get("changeId") == change_id:
-            kept["status"] = UNDONE
-            if typed:
-                kept["typed"] = copy.deepcopy(typed)
+    # Any other kind's change is marked undone here; a plan's Undo marked its own under the spec lock it undid it in.
+    marked_undone(fresh_record, change_id, typed)
     dataflow_docs.write(user_key, project_id, fresh, agents_spec_reads._person(user_key, "undo"))
     if isinstance(fresh_record.get("sessionId"), str):
         sessions.update_change_status(user_key, project_id, fresh_record["sessionId"], change_id, UNDONE,
                                       also={"typed": copy.deepcopy(typed)} if typed else None)
     return {"attachmentId": attachment_id, "changeId": change_id, "status": UNDONE, "canvas": canvas,
             **({"typed": typed} if typed else {})}
+
+
+def marked_undone(record: dict, change_id: str, typed: list[dict]) -> None:
+    """Mark the attachment *record*'s change *change_id* undone, keeping who
+    typed where (*typed*) when someone did, for its card's Undone line."""
+    for kept in record.get("changes") or []:
+        if isinstance(kept, dict) and kept.get("changeId") == change_id:
+            kept["status"] = UNDONE
+            if typed:
+                kept["typed"] = copy.deepcopy(typed)
 
 
 def _undo_content(user_key, project_id, attachment_id, change, by, label) -> list[dict]:

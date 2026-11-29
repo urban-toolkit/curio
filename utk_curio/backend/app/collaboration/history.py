@@ -1431,63 +1431,86 @@ def typed_since(user_key: str, project_id: str, point: dict, node_ids: Iterable[
     the code its records left that the code they found lacked, compared as
     text, blank lines left out: a point's, the code at its records' end and
     at their start; under way, at its last change's end and its first's
-    start, as its point would be (:func:`_close`). The plan's own writes and
-    an agent's, and a code put back, are no typing; what they leave is the
-    node's code now. So a person's lines that an agent's code or a code put
-    back replaced count no more, and those an agent's code kept, or a code
-    put back brought back, count again. By node, each person once, in the
-    order of their first typing that added such a line; a node no one typed
-    such a line into, and one the doc no longer holds, is left out. Read
-    under the doc's lock, so typing under way counts as it stands."""
+    start, as its point would be (:func:`_close`). A line the plan or an
+    agent wrote into the node, one an agent's point added there since
+    *point*, is no person's, though their typing took it in: deleted and
+    pasted back by hand, or written while their typing went on. The plan's
+    own writes and an agent's, and a code put back, are no typing; what they
+    leave is the node's code now. So a person's lines that an agent's code
+    or a code put back replaced count no more, and those an agent's code
+    kept, or a code put back brought back, count again. By node, each person
+    once, in the order of their first typing that added such a line; a node
+    no one typed such a line into, and one the doc no longer holds, is left
+    out. The points, the typing under way and the dataflow now are read
+    under the doc's lock, so typing under way counts as it stands; the log
+    is replayed with the lock let go, so no tab waits for that."""
     wanted = [str(node) for node in node_ids]
     with _held(user_key, project_id) as entry:
         folder = entry.folder()
         points_ = _read_points(folder)
-        at = next((i for i, p in enumerate(points_) if p.get("id") == point.get("id")), None)
-        if at is None:
-            return {}
-        # Each doc's log in the order it began, the open doc's last.
-        rank: dict[str, int] = {}
-        for p in points_:
-            if "doc" in p:
-                rank.setdefault(p["doc"], len(rank))
-        rank.setdefault(entry.doc_id, len(rank))
-        # Each person's typing in a wanted node: its node, where the log has
-        # it, who, and where its records start and end (doc, day, start, end).
-        typings: list[tuple] = []
-        for order, p in enumerate(points_[at:]):
-            by = p.get("by") or {}
-            if "doc" not in p or p.get("kind") not in (TYPING, EDIT) or by.get("kind") != "person":
-                continue
-            span = (p["doc"], p.get("day") or "", p.get("start", 0), p.get("end", 0))
+        open_doc = entry.doc_id
+        state = _kept(entry)
+        under_way = [(typing.node, typing.by, (typing.doc, typing.day or "", typing.start, typing.end))
+                     for typing in (state.typing.values() if state is not None else ())]
+        now = doc_mapping.doc_to_dataflow(entry.doc)
+    at = next((i for i, p in enumerate(points_) if p.get("id") == point.get("id")), None)
+    if at is None:
+        return {}
+    # Each doc's log in the order it began, the open doc's last.
+    rank: dict[str, int] = {}
+    for p in points_:
+        if "doc" in p:
+            rank.setdefault(p["doc"], len(rank))
+    rank.setdefault(open_doc, len(rank))
+    # Each person's typing in a wanted node: its node, where the log has it,
+    # who, and where its records start and end (doc, day, start, end); and
+    # where each write of the plan or an agent is.
+    typings: list[tuple] = []
+    agents: list[tuple] = []
+    for order, p in enumerate(points_[at:]):
+        if "doc" not in p:
+            continue
+        by = p.get("by") or {}
+        span = (p["doc"], p.get("day") or "", p.get("start", 0), p.get("end", 0))
+        if p.get("kind") == AGENT or by.get("kind") == dataflow_docs.AGENT:
+            agents.append(span)
+        elif p.get("kind") in (TYPING, EDIT) and by.get("kind") == "person":
             for note in p.get("notes") or []:
                 if str(note.get("node")) in wanted and note.get("kind") == _NOTE_EDIT:
                     typings.append((str(note.get("node")), (rank[p["doc"]], span[1], span[3], order), by, span))
-        state = _kept(entry)
-        for typing in state.typing.values() if state is not None else ():
-            if typing.node in wanted:
-                span = (typing.doc, typing.day or "", typing.start, typing.end)
-                typings.append((typing.node, (rank.get(typing.doc, len(rank)), span[1], span[3], len(points_)),
-                                typing.by, span))
-        flows = _dataflows_at(folder, {(doc, day, offset) for _node, _where, _by, (doc, day, start, end) in typings
-                                       for offset in (start, end)})
-        now = doc_mapping.doc_to_dataflow(entry.doc)
-        out: dict[str, list[dict]] = {}
-        for node in wanted:
-            held = _node_code(now, node)
-            if held is None:
-                continue
-            holds = _lines(held)
-            people: list[dict] = []
-            for _node, _where, by, (doc, day, start, end) in sorted((t for t in typings if t[0] == node),
-                                                                     key=lambda typing: typing[1]):
-                added = (_lines(_node_code(flows.get((doc, day, end)), node))
-                         - _lines(_node_code(flows.get((doc, day, start)), node)))
-                if added & holds and all(_account(by) != _account(seen) for seen in people):
-                    people.append(dict(by))
-            if people:
-                out[node] = people
-        return out
+    for node, by, span in under_way:
+        if node in wanted:
+            typings.append((node, (rank.get(span[0], len(rank)), span[1], span[3], len(points_)), by, span))
+    spans = [typing[3] for typing in typings] + agents
+    flows = _dataflows_at(folder, {(doc, day, offset) for doc, day, start, end in spans for offset in (start, end)})
+
+    def added(node: str, span: tuple) -> set[str]:
+        doc, day, start, end = span
+        return (_lines(_node_code(flows.get((doc, day, end)), node))
+                - _lines(_node_code(flows.get((doc, day, start)), node)))
+
+    out: dict[str, list[dict]] = {}
+    for node in wanted:
+        held = _node_code(now, node)
+        if held is None:
+            continue
+        holds = _lines(held) - {line for span in agents for line in added(node, span)}
+        people: list[dict] = []
+        for _node, _where, by, span in sorted((t for t in typings if t[0] == node), key=lambda typing: typing[1]):
+            if added(node, span) & holds and all(_account(by) != _account(seen) for seen in people):
+                people.append(dict(by))
+        if people:
+            out[node] = people
+    return out
+
+
+def log_place(user_key: str, project_id: str) -> tuple[str, str, int]:
+    """Where the dataflow's log ends now (``dataflow_docs.log_end``): what a
+    change that reads with no doc lock, then writes holding it, compares
+    before it writes, as a plan's Undo does. A tab's change in between moved
+    it."""
+    with _held(user_key, project_id) as entry:
+        return dataflow_docs.log_end(entry)
 
 
 def as_it_is(user_key: str, project_id: str, by: dict, what: str) -> Optional[dict]:
@@ -1537,9 +1560,10 @@ def _held(user_key: str, project_id: str):
 def holding(user_key: str, project_id: str):
     """The dataflow's open doc's lock, held through the block, so no tab's
     change comes between the reads and writes the block makes, each of which
-    takes the lock again (an RLock): a plan's Undo reads, ends the typing,
-    reads who typed and writes in one hold. A block that writes takes the
-    spec lock first, as a write takes them."""
+    takes the lock again (an RLock): a plan's Undo ends the typing and writes
+    in one hold, and reads again in it first when the log moved since its
+    reads (:func:`log_place`). A block that writes takes the spec lock first,
+    as a write takes them."""
     with _held(user_key, project_id):
         yield
 
