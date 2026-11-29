@@ -622,8 +622,11 @@ bolt while it is on.
 **View > Provenance** opens the dataflow's version history in a drawer on the
 right. Each node or connection added or removed makes a version, and so do
 each person's typing in a node once they pause or leave its editor ("Ana
-edited"), an agent's change ("Node Builder, asked by Ana"), each
-**File > Save** and each version put back.
+edited"), an agent's change ("Node Builder, asked by Ana") and its **Undo**
+("Undid Dataflow Builder's change"), each **File > Save** and each version
+put back. A plan's **Undo anyway** that takes away lines someone typed first
+keeps the dataflow as it is ("Kept before the Undo") when no version holds it
+yet.
 
 - The versions are listed in the order they were made, on a line that leads to
   the newest. Versions made from an earlier one you went back to fold under the
@@ -2598,7 +2601,11 @@ The **Dataflow Builder** is the composite agent that plans a whole dataflow. Its
 plan lands as one change you can undo: first the nodes and connections it
 removes, then its nodes, dragged in from their tiles one after another, then its
 connections. When someone removes a node the plan connects while it lands, the
-plan stops there, and its card says what was left undone. The plan's card
+plan stops there, and its card says what was left undone. When the plan's
+nodes hold lines someone typed into them after it landed, its **Undo** asks
+first, naming those nodes and who typed: **Keep** changes nothing, and **Undo
+anyway** takes the plan away with what was typed, which stays in
+[Provenance](#provenance), in the version before the Undo. The plan's card
 lists its nodes, one row each, with where the node stands (a tick once a check
 ran on the code it holds, *Not checked* when none did, *Building…*, *Needs a
 source*, which goes to that node's sources, *Failed* and why, or *after* the

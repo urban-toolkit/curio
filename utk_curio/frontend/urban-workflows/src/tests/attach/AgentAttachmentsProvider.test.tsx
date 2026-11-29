@@ -117,6 +117,7 @@ const Harness: React.FC = () => {
       </button>
       <button onClick={() => void ctx.solveAttachment("a1").catch(() => undefined)}>solve</button>
       <button onClick={() => void ctx.undoChange("a1", "c1").catch(() => undefined)}>undo-change</button>
+      <button onClick={() => void ctx.undoChange("a1", "c1", true).catch(() => undefined)}>undo-change-anyway</button>
       <button onClick={() => void ctx.validateNode("a1", { ref: "ra" }).catch(() => undefined)}>
         validate-node
       </button>
@@ -618,6 +619,39 @@ describe("AgentAttachmentsProvider apply→canvas bridge (memo dev/48 §3.3)", (
     await act(async () => {
       fireEvent.click(screen.getByText("undo-change"));
     });
+    expect(mockNoteRemoval).toHaveBeenCalledWith(["n2"]);
+    expect(events).toEqual([{ ...gone, landed: true }]);
+  });
+
+  it("an Undo that asks first (people typed into the plan's nodes) changes nothing on the canvas, tells no tab of a removal, and still refreshes", async () => {
+    const typed = [{ nodeId: "n2", name: "Count", by: [{ account: "1", name: "Ana" }] }];
+    api.undoChange.mockResolvedValue({ attachmentId: "a1", changeId: "c1", status: "applied", canvas: [], typed });
+    mockNoteRemoval.mockClear();
+    renderProvider();
+    fireEvent.click(screen.getByText("open"));
+    await waitFor(() => expect(screen.getByTestId("turns")).toHaveTextContent("old-q"));
+    api.getSession.mockClear();
+    await act(async () => {
+      fireEvent.click(screen.getByText("undo-change"));
+    });
+    expect(api.undoChange).toHaveBeenCalledWith("p1", "a1", "c1");
+    expect(events).toEqual([]);
+    expect(mockNoteRemoval).not.toHaveBeenCalled();
+    expect(api.getSession).toHaveBeenCalledWith("p1", "a1");
+  });
+
+  it("an Undo anyway asks the server to undo the plan all the same, and hands its canvas mutations on", async () => {
+    const gone = { kind: "graph-created" as const, planId: "undo:c1", nodes: [], edges: [], removedNodeIds: ["n2"], removedEdgeIds: [] };
+    const typed = [{ nodeId: "n2", name: "Count", by: [{ account: "1", name: "Ana" }] }];
+    api.undoChange.mockResolvedValue({ attachmentId: "a1", changeId: "c1", status: "undone", canvas: [gone], typed });
+    mockNoteRemoval.mockClear();
+    renderProvider();
+    fireEvent.click(screen.getByText("open"));
+    await waitFor(() => expect(screen.getByTestId("turns")).toHaveTextContent("old-q"));
+    await act(async () => {
+      fireEvent.click(screen.getByText("undo-change-anyway"));
+    });
+    expect(api.undoChange).toHaveBeenCalledWith("p1", "a1", "c1", true);
     expect(mockNoteRemoval).toHaveBeenCalledWith(["n2"]);
     expect(events).toEqual([{ ...gone, landed: true }]);
   });

@@ -142,8 +142,9 @@ export const AgentChatPanel: React.FC<{
   /** An install's review actions (memo dev/41); omitted → its cards render inert. */
   onApplyProposal?: (proposalId: string) => Promise<unknown>;
   onDismissProposal?: (proposalId: string) => Promise<void>;
-  /** Undo a change this agent made; omitted → its change cards offer none. */
-  onUndoChange?: (changeId: string) => Promise<unknown>;
+  /** Undo a change this agent made; omitted → its change cards offer none.
+   * With *anyway*, a plan people typed into is undone all the same. */
+  onUndoChange?: (changeId: string, anyway?: boolean) => Promise<unknown>;
   /** Why the server refused the last Undo, Apply or Dismiss of a card of this
    * chat, by the card's change or proposal id: the card says it until the
    * user acts on it again, though a read of the chat draws it anew. */
@@ -607,6 +608,8 @@ export const AgentChatPanel: React.FC<{
     beginPackageReview: packageReview.beginReview,
     onDismissProposal,
     onUndoChange,
+    // A plan's card names the viewer "you" among who typed into its nodes.
+    viewerAccount,
     refusalOf: (cardId: string) => refusals?.[cardId] ?? null,
     onSolvePlanNode,
     onRunPlanNode,
