@@ -44,6 +44,11 @@ Its second review (11-28):
 - Both readers of a Finder's reply take its last candidates block as its
   answer.
 
+The answer to the hand-back of that review (11-29): once those three rounds
+fail, the loader waits for another search, and the plan pauses there, saying
+both, not on the loader's failure. A later build runs the three again while
+that source is still there. Rounds that build the loader mark no wait.
+
 Names main lacks are read inside each test, so the module imports on main and
 each test fails at its own check.
 """
@@ -76,6 +81,13 @@ from utk_curio.backend.tests.test_agents.test_finder_follow_ups import TWO_STORM
 FOUND_NOTHING = (
     "its Dataset Finder found no usable source, so ask it in its chat for another search, "
     "then pick a source on its card"
+)
+#: What the same places say of such a loader once the three rounds that
+#: another source the check accepts gave it failed: both, and that a dataset
+#: added to the dataflow ends the wait too.
+FOUND_NOTHING_AFTER_ROUNDS = (
+    "its Dataset Finder found no usable source, and its 3 rounds built from what the chat gives failed, "
+    "so ask it in its chat for another search, then pick a source on its card, or add a dataset to the dataflow"
 )
 #: A valid candidates block with no candidate in it.
 EMPTY = json.dumps({"datasetCandidates": {"lanes": {"external": [], "catalog": []}}})
@@ -872,6 +884,9 @@ PASTED_CSV_LOADER = (
     "import pandas as pd\n"
     "return pd.DataFrame({'name': ['Loop', 'Pilsen', 'Hyde Park'], 'count': [2450, 1500, 1700]})"
 )
+#: The loader's code its Node Builder writes from the years the user typed,
+#: every value typed, as the check lets inline data write them.
+YEARS_LOADER = "import pandas as pd\nreturn pd.DataFrame([2019, 2023])"
 
 #: Each source a round's grounding context may hold beside a dataset tied to
 #: the loader, by the fields that hold it, and whether the hold stands with it.
@@ -919,10 +934,11 @@ class TestEverySourceTheCheckAcceptsGivesTheRounds:
     own rule (``source_grounding.added_values``), or a saved connection key.
     With any of them the rounds may pass, so they run, at most
     ``budgets.FOUND_NOTHING_MAX_ATTEMPTS`` of them, since such a source is
-    often none of this loader's: then the plan pauses on its failure, as it
-    did before. With none they could not, so none runs. A goal naming a
-    dataset no listing holds is none of them. Review of #1660, its second
-    review, and of #1659 for the last."""
+    often none of this loader's: when they fail, the loader waits for another
+    search, as with no source, and the plan pauses there, saying both. With
+    none they could not, so none runs. A goal naming a dataset no listing
+    holds is none of them. Review of #1660, its second review and its answer,
+    and of #1659 for the last."""
 
     @pytest.mark.parametrize("source", list(SOURCES))
     def test_the_hold_stands_only_when_the_context_holds_no_source_the_check_accepts(self, source):
@@ -970,15 +986,19 @@ class TestEverySourceTheCheckAcceptsGivesTheRounds:
         assert h.node_content(h.load) == PASTED_CSV_LOADER
 
     @pytest.mark.parametrize("source", ["years-in-the-chat", "a-saved-key"])
-    def test_another_source_that_is_not_the_loaders_costs_three_rounds_then_the_pause(
+    def test_another_source_that_is_not_the_loaders_costs_three_rounds_then_the_search_pause(
         self, client, user_and_token, tmp_curio, monkeypatch, source
     ):
         """Years the user wrote in the Dataflow Builder's chat ("Compare 2019
         with 2023"), or a saved connection key and nothing else, are sources
         the check accepts, so the loader gets its rounds; none of them is its
-        data, so each is refused. After three of them the plan pauses on the
-        loader's failure, at the shipped budget of 40 attempts: 4 model calls
-        where the head the second review read made 41."""
+        data, so each is refused. After three of them, at the shipped budget
+        of 40 attempts, the loader waits for another search, and the plan
+        pauses there, saying both: 4 model calls where the head the second
+        review read made 41. The next build, that source still there, runs the
+        three again, asks the Finder nothing, and pauses so again. On the head
+        the answer to that review read, the plan paused on the loader's
+        failure ("validation failed")."""
         from utk_curio.backend.app.users.connection_keys import default_store
 
         _the_shipped_cap(monkeypatch)
@@ -991,7 +1011,58 @@ class TestEverySourceTheCheckAcceptsGivesTheRounds:
         done = h.simulate("auto")[-1][1]
         assert _asked(h, before) == (1, 3, 4), (_asked(h, before), done.get("reason"))
         reason = done.get("reason") or {}
-        assert (done.get("status"), reason.get("kind"), reason.get("ref")) == ("paused", "validation-failed", "load"), done
+        assert (done.get("status"), reason.get("kind")) == ("paused", "awaiting-source"), done
+        assert reason.get("message") == f"Load boundaries needs a source: {FOUND_NOTHING_AFTER_ROUNDS}", reason
+        assert _plan_session(h)["nodeStates"] == {"load": SEARCH, "stats": "created"}
+        assert _said_in(h, h.att, "found no usable source") == [
+            f"**Load boundaries** needs a source: {FOUND_NOTHING_AFTER_ROUNDS}."
+        ]
+        assert h.node_content(h.load) == ""
+        before = len(h.model_calls)
+        again = h.simulate("auto")[-1][1]
+        assert _asked(h, before) == (1, 6, 3), (_asked(h, before), again.get("reason"))
+        assert (again.get("reason") or {}).get("message") == reason.get("message"), again
+        assert _plan_session(h)["nodeStates"]["load"] == SEARCH
+        assert h.node_content(h.load) == ""
+
+    def test_three_rounds_that_build_the_loader_mark_no_wait(self, client, user_and_token, tmp_curio, monkeypatch):
+        """The same years, and the loader's third round, the last of the
+        three, builds it inline from them, which the check accepts: the
+        loader is built, its Finder's record marks no wait, and the plan
+        goes on to its end."""
+        _the_shipped_cap(monkeypatch)
+        user, token = user_and_token
+        h = _Harness(client, user, token, monkeypatch, message="Compare 2019 with 2023", discover_replies=[EMPTY],
+                     dl_replies=[*INVENTED[:2], YEARS_LOADER])
+        before = len(h.model_calls)
+        done = h.simulate("auto")[-1][1]
+        assert _asked(h, before) == (1, 3, 5), (_asked(h, before), done.get("reason"))
+        assert done.get("status") == "completed", done
+        assert h.node_content(h.load) == YEARS_LOADER
+        assert _plan_session(h)["nodeStates"]["load"] == "approved"
+        assert dr.source_wait(dr.source_record(h.spec(), h.load)) is None
+
+    def test_solve_this_node_after_its_three_rounds_failed_says_both(
+        self, client, user_and_token, tmp_curio, monkeypatch
+    ):
+        """Solve this node of the loader, with a saved connection key and
+        nothing else in reach: its three rounds are refused, and it waits for
+        another search, its chat saying both. Its rounds were generated, so
+        it says that nothing was written."""
+        from utk_curio.backend.app.users.connection_keys import default_store
+
+        _the_shipped_cap(monkeypatch)
+        user, token = user_and_token
+        default_store().put(str(user.id), "city", "data.cityofchicago.org", "not-a-real-key", "query:key")
+        h = _Harness(client, user, token, monkeypatch, discover_replies=[EMPTY], dl_replies=INVENTED)
+        builder = h.node_builder_attachment_id()
+        before = len(h.model_calls)
+        done = _solve_this_node(h, builder)
+        assert _asked(h, before) == (1, 3, 4), (_asked(h, before), done.get("evidence"))
+        assert (done.get("verdict"), done.get("rounds"), done.get("sourceWait")) == ("awaiting-source", 3, "search"), done
+        assert _said_in(h, builder, "found no usable source") == [
+            f"Awaiting a source for 'Load boundaries': {FOUND_NOTHING_AFTER_ROUNDS}. Nothing was written."
+        ]
         assert h.node_content(h.load) == ""
 
     def test_a_goal_naming_a_dataset_that_exists_nowhere_runs_no_round_and_pauses(

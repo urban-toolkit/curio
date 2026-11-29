@@ -42,6 +42,31 @@ it("a Solve that ended waiting for another search says the Finder found no usabl
   expect(onOpenChat).toHaveBeenCalledWith("finder-1");
 });
 
+it("a Solve whose few rounds failed before it waited says both, and that nothing was written", async () => {
+  // The answer to the second review of #1660: a loader whose Finder found no
+  // usable source got three rounds from another source the check accepts, and
+  // they failed, so it waits for another search. Its rounds were generated.
+  render(
+    <NodeSolveRow
+      onSolveNode={jest.fn().mockResolvedValue({
+        verdict: "awaiting-source", rounds: 3, sourceWait: "search", remedy: REMEDY,
+      })}
+      onOpenChat={jest.fn()}
+      agentNameOf={(id) => (id === "finder-1" ? "Dataset Finder" : null)}
+    />,
+  );
+  const row = screen.getByRole("group", { name: "Solve this node" });
+  fireEvent.click(within(row).getByRole("button", { name: "Solve this node" }));
+  const status = await within(row).findByRole("status");
+  expect(status).toHaveTextContent(
+    "Awaiting a source: this node's Dataset Finder found no usable source, and its 3 rounds built from what the " +
+      "chat gives failed. Ask it in its chat for another search, then pick a source on its card, or add a dataset " +
+      "to the dataflow. Nothing was written.",
+  );
+  expect(status).not.toHaveTextContent(/generated/);
+  expect(within(row).getByRole("button", { name: /^Open Dataset Finder/ })).toBeInTheDocument();
+});
+
 it("with no name for the Finder, the button that asks for another search opens the Dataset Finder, not candidates", async () => {
   // Review of #1660: a nameless Finder read "Open the candidates", which the
   // search has none of yet.
