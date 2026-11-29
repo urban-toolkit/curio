@@ -93,7 +93,9 @@ const VersionBadge: React.FC = () => {
   const mode = ISOLATION_LABELS[resolveIsolationKey(isolation, isolationActive)];
 
   return (
+    // In the code font, so marked as code (test_one_font_e2e.py reads it so).
     <div
+      data-curio-code="true"
       style={{
         position: "fixed",
         bottom: 8,
@@ -109,7 +111,7 @@ const VersionBadge: React.FC = () => {
         // page background. The full-page shells reserve
         // --curio-version-badge-reserve so nothing reaches under it (#236).
         zIndex: "var(--curio-z-version-badge)" as unknown as number,
-        fontFamily: "monospace",
+        fontFamily: "var(--curio-font-mono)",
       }}
     >
       {version}

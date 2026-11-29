@@ -128,6 +128,7 @@ function ReferenceTag({
       tabIndex={onInsert ? 0 : undefined}
       aria-label={label}
       data-tooltip={title ? `${title}. ${how}` : how}
+      data-curio-code="true"
       {...preview}
       {...dataAttributes}
       onDragStart={(event) => {
@@ -708,6 +709,7 @@ function FunctionTag({
       tabIndex={onInsert ? 0 : undefined}
       aria-disabled={onInsert && disabled ? true : undefined}
       data-tooltip={`${fn.call}. ${how}`}
+      data-curio-code="true"
       {...preview}
       data-function-tag={fn.name}
       data-function-module={module ?? ""}
@@ -747,7 +749,7 @@ function FunctionsChips({
         return (
           // No module is named "": Curio's line.
           <div key={group.module ?? ""} className={styles.functionGroup} data-function-group={group.module ?? "curio"}>
-            <span className={styles.functionModule} data-tooltip={group.module ? `Imported from ${group.module}` : "Curio's functions, which need no import"}>
+            <span className={styles.functionModule} data-curio-code="true" data-tooltip={group.module ? `Imported from ${group.module}` : "Curio's functions, which need no import"}>
               {title}
             </span>
             <span className={styles.functionTags}>

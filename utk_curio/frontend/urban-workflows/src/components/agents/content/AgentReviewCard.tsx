@@ -89,7 +89,7 @@ export const AgentReviewCard: React.FC<{
       <JustificationBlock part={part} />
       {part.tool === "package.draft.apply" && part.draft ? <PackageDraftDetails draft={part.draft} /> : null}
       {part.tool === "package.draft.apply" && part.backend ? <BackendTrustBlock backend={part.backend} /> : null}
-      <div className={styles.preview}>{part.preview}</div>
+      <div className={styles.preview} data-curio-code="true">{part.preview}</div>
       <EffectLine part={part} text={effect} />
       <ReviewActions
         part={part}

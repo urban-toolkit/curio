@@ -17,7 +17,7 @@
 }
 
 .coord {
-  font-family: "SFMono-Regular", ui-monospace, Menlo, Consolas, monospace;
+  font-family: var(--curio-font-mono);
   font-size: 9px;
   color: rgba(251, 252, 246, 0.55);
   line-height: 1.2;

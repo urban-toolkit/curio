@@ -1,0 +1,45 @@
+/*
+ * The page's own fonts: Rubik, the words token, for every surface that names
+ * no font of its own (a node's card, a widget, a table, the agent chat, a
+ * dashboard's page), and Source Code Pro, the code token, for code tags.
+ *
+ * Bootstrap's stylesheet, which components import, gives `body` its own
+ * system font and its code tags a monospace stack of its own, through its
+ * variables. Here those variables are the two tokens, under `html:root`,
+ * which outranks Bootstrap's `:root` whichever of the two stylesheets the page
+ * loads last. The body and the code tags take the tokens themselves too,
+ * under `html`, which outranks Bootstrap's `body` and `code` the same way, so
+ * the page keeps its fonts with or without Bootstrap's sheet. Form controls
+ * take their parent's font, as Bootstrap's do, where the browser's own style
+ * gives them the system's. A component's own class still outranks all four.
+ *
+ * Monaco's stylesheet gives a code editor's root its own system font, for its
+ * text around the code (the find box, a hover's words), and its own monospace
+ * stack for code it shows outside the editor's lines (a hover's code, a
+ * suggestion's details). Under `html` both are the tokens, over Monaco's
+ * `.monaco-editor` whichever loads last. The editor's lines take the code font
+ * Curio hands Monaco (CodeEditor's `fontFamily`).
+ */
+
+html:root {
+  --bs-font-sans-serif: var(--curio-font-family);
+  --bs-body-font-family: var(--curio-font-family);
+  --bs-font-monospace: var(--curio-font-mono);
+}
+
+html body {
+  font-family: var(--curio-font-family);
+}
+
+html :is(code, kbd, pre, samp) {
+  font-family: var(--curio-font-mono);
+}
+
+html :is(button, input, optgroup, select, textarea) {
+  font-family: inherit;
+}
+
+html .monaco-editor {
+  font-family: var(--curio-font-family);
+  --monaco-monospace-font: var(--curio-font-mono);
+}

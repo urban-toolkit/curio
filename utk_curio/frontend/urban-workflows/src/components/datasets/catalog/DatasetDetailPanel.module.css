@@ -14,7 +14,7 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
-  font-family: var(--curio-font-family, Rubik, Inter, system-ui, sans-serif);
+  font-family: var(--curio-font-family);
   color: #1e1f23;
 }
 
@@ -639,7 +639,7 @@
     padding: 6px 8px;
     border-radius: var(--curio-radius-sm);
     background: var(--curio-page-bg);
-    font-family: 'Source Code Pro', Consolas, 'Courier New', monospace;
+    font-family: var(--curio-font-mono);
     font-size: var(--curio-font-size-sm);
     color: var(--curio-text-primary);
 }

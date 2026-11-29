@@ -324,7 +324,7 @@ export function NodeFromFunctionModal({
                     return (
                       <li key={p.name} className={own.parameter} data-function-parameter={p.name}>
                         <div className={own.parameterHead}>
-                          <span className={own.parameterName}>{p.name}</span>
+                          <span className={own.parameterName} data-curio-code="true">{p.name}</span>
                           <span className={own.parameterHint}>
                             {p.annotation ? `: ${p.annotation}` : ""}
                             {p.hasDefault ? ` = ${p.defaultText}` : ""}

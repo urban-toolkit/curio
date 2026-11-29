@@ -689,7 +689,7 @@
 
 .packageForkFamilySubtitle {
     font-size: 9px;
-    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-family: var(--curio-font-mono);
     color: rgba(255, 255, 255, 0.5);
 }
 
