@@ -27,18 +27,24 @@ from __future__ import annotations
 import pytest
 
 from utk_curio.backend.app.agents.application import dataset_resolution as dr
+from utk_curio.backend.app.agents.application.solve import batch as solve_batch
 from utk_curio.backend.app.agents.application.solve import validate
+from utk_curio.backend.app.collaboration import dataflow_docs
+from utk_curio.backend.tests._support.agent_routes import _auth
 from utk_curio.backend.tests.test_agents.test_dataset_discovery_routes import (
+    URL,
     _a_dataset,
     _a_task_naming,
     _builder_session,
     _Harness,
     _in_the_dataflow,
     _left_on_the_plan,
+    _pick_on,
     _reads,
     _solve_this_node,
     _the_loader_holds,
 )
+from utk_curio.backend.tests.test_agents.test_fetch_delegation import PORTAL_OBSERVATION
 from utk_curio.backend.tests.test_agents.test_finder_found_nothing import EMPTY, INVENTED, NOTHING_USABLE, _finder_says
 
 
@@ -269,3 +275,119 @@ class TestALoaderItsRoundsBuiltWaitsForNothing:
         cards = h.cards()
         waits = {who: (cards[who].get("waitsForYou"), cards[who].get("waitsForSearch")) for who in (h.att, finder)}
         assert waits == {h.att: ([], []), finder: ([], [])}, waits
+
+    def test_a_loader_whose_code_changed_as_the_solve_wrote_it_keeps_its_wait(
+        self, client, user_and_token, tmp_curio, monkeypatch
+    ):
+        """The case above, with a whole-plan Solve, and as the Solve writes the
+        loader its rounds built, the person types into the loader. The
+        dataflow keeps her code, and the Solve skips the loader: its code
+        changed while Solve worked on it. Nothing built the loader, so its
+        Finder's record still waits for another search, and the listing names
+        it. On 6244ac3f3d the Solve ended the record before its write, and the
+        record said the loader needed nothing. Review of #1664's round 7,
+        N3."""
+        user, token = user_and_token
+        dataset_id = _a_dataset(user, "Ward offices")
+        h = _Harness(client, user, token, monkeypatch, discover_replies=[EMPTY], dl_replies=[_reads(dataset_id)])
+        h.solve()
+        finder = h.finder_attachment_id()
+        _a_task_naming("Ward offices")(h)
+        typed = 'data = curio_load_data("data.typed-by-hand")\nreturn data'
+        keep = solve_batch.SolveBatch._keep_checks
+        typing: list = []
+
+        def _keep_checks(batch, session, node_ids):
+            # Under the Solve's spec lock, after it read the dataflow and
+            # before it writes: a person's change through the one writer, on
+            # the Solve's own thread, which holds the lock.
+            if h.load in node_ids and not typing:
+                typing.append(True)
+                live = dataflow_docs.live(h.ukey, h.pid)
+                next(n for n in live["dataflow"]["nodes"] if n["id"] == h.load)["content"] = typed
+                dataflow_docs.write(h.ukey, h.pid, live, dataflow_docs.person(h.ukey, "edit"))
+            return keep(batch, session, node_ids)
+
+        monkeypatch.setattr(solve_batch.SolveBatch, "_keep_checks", _keep_checks)
+        result = h.solve()["results"][h.load]
+        assert typing, "the person typed as the Solve wrote the loader"
+        assert (result.get("status"), result.get("reason")) == ("skipped", solve_batch.CHANGED_MEANWHILE), result
+        assert h.node_content(h.load) == typed
+        record = dr.source_record(h.spec(), h.load)
+        assert dr.source_wait(record) == dr.WAITS_FOR_SEARCH, record
+        cards = h.cards()
+        assert (cards[h.att].get("waitsForSearch"), cards[finder].get("waitsForSearch")) == ([h.load], [h.load]), cards
+
+
+class TestALoaderInNoPlan:
+    """A loader no landed plan holds: the person took the plan's agent, the
+    Dataflow Builder, off the dataflow. The loader's Dataset Finder's record
+    alone says what the loader waits for, and the listing reads it. A round
+    of the loader that passes ends the wait, whatever it waited for: a pick,
+    the import of a portal file picked, or another search. Review of #1664's
+    round 7, N3."""
+
+    def _no_plan(self, h):
+        r = h.client.delete(f"/api/agents/projects/{h.pid}/attachments/{h.att}", headers=_auth(h.token))
+        assert r.status_code == 200, r.get_data(as_text=True)
+
+    def test_a_portal_pick_a_passing_round_built_past_waits_for_nothing_and_its_pick_changes_nothing(
+        self, client, user_and_token, tmp_curio, monkeypatch
+    ):
+        """The person picks a portal row, whose file she downloads and imports
+        from the card: the loader waits for that, and the listing names it
+        for its Finder. She fills the loader by hand instead, with code that
+        reads a dataset of her Data Catalog, and Solve this node builds it.
+        The Finder's record waits for nothing, and the listing names the
+        loader for no one. When she then imports the portal file and picks it
+        on the card, as the card posts it, the pick is refused (409): the
+        card is closed, the built loader keeps its code, and the record does
+        not change. On 6244ac3f3d the record still waited for the import, so
+        the listing named the built loader."""
+        user, token = user_and_token
+        dataset_id = _a_dataset(user, "Ward offices")
+        h = _Harness(client, user, token, monkeypatch)
+        h.solve()
+        finder = h.finder_attachment_id()
+        self._no_plan(h)
+        monkeypatch.setattr(
+            'utk_curio.backend.app.agents.application.verify.verify_external_source',
+            lambda url, **k: dict(PORTAL_OBSERVATION),
+        )
+        picked = h.select(URL)
+        assert (picked.get("delegated") or {}).get("status") == "manual-download", picked
+        assert h.cards()[finder].get("waitsForYou") == [h.load]
+        _the_loader_holds(h, content=_reads(dataset_id))
+        assert _solve_this_node(h, h.node_builder_attachment_id()).get("verdict") == "pass"
+        assert h.cards()[finder].get("waitsForYou") == [], h.cards()[finder]
+        record = dr.source_record(h.spec(), h.load)
+        assert dr.source_wait(record) is None, record
+        card = next(
+            part for turn in h.session_turns(finder) for part in (turn.get("content") or [])
+            if part.get("type") == "datasetCandidates"
+        )
+        imported = _a_dataset(user, "Chicago community areas")
+        r = _pick_on(h, finder, card.get("discoveryId"), [{"lane": "catalog", "key": imported}])
+        assert r.status_code == 409, r.get_data(as_text=True)
+        assert h.node_content(h.load) == _reads(dataset_id)
+        assert dr.source_record(h.spec(), h.load) == record
+
+    def test_a_loader_whose_finder_found_nothing_built_on_a_dataset_the_task_ties_waits_for_nothing(
+        self, client, user_and_token, tmp_curio, monkeypatch
+    ):
+        """The case of the class above, on a loader in no plan, through the
+        listing: its Finder found nothing usable, then Solve this node builds
+        it on a dataset the dataflow's task ties to it. The listing names it
+        for no one. The guard of a passing round's record on a loader in no
+        plan, which 6244ac3f3d already wrote."""
+        user, token = user_and_token
+        dataset_id = _a_dataset(user, "Ward offices")
+        h = _Harness(client, user, token, monkeypatch, discover_replies=[EMPTY], dl_replies=[_reads(dataset_id)])
+        h.solve()
+        finder = h.finder_attachment_id()
+        self._no_plan(h)
+        assert h.cards()[finder].get("waitsForSearch") == [h.load]
+        _a_task_naming("Ward offices")(h)
+        assert _solve_this_node(h, h.node_builder_attachment_id()).get("verdict") == "pass"
+        listed = h.cards()[finder]
+        assert (listed.get("waitsForYou"), listed.get("waitsForSearch")) == ([], []), listed
