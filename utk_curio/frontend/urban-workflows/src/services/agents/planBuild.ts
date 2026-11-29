@@ -239,12 +239,13 @@ export function solveNodeHoldFor(
   return wait ? { hint: upstreamWaitHint(wait), words: upstreamWaitWords(wait) } : null;
 }
 
-/** Why the plan line's Solve of the whole plan of *attachment* may not start
- * now: a node of the plan is being solved on its own, by its row's Solve (the
- * listing's `validating`), or by Solve this node, from an agent on it whose
- * job the listing names (`solve-node`) or this tab runs (*solvingNodes*, by
- * attachment, the narration of its Solve). The server refuses the same
- * Solve while Solve this node runs. Null when nothing holds it. */
+/** Why the plan line's Solve of the whole plan of *attachment*, its builds
+ * and its Resume may not start now: a node of the plan is being solved on its
+ * own, by its row's Solve (the listing's `validating`), or by Solve this
+ * node, from an agent on it whose job the listing names (`solve-node`) or
+ * this tab runs (*solvingNodes*, by attachment, the narration of its Solve).
+ * The server refuses the same Solve and build then. Null when nothing holds
+ * them. */
 export function planSolveHoldFor(
   attachment: AgentAttachment,
   attachments: AgentAttachment[],

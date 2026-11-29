@@ -193,8 +193,9 @@ export const AgentChatPanel: React.FC<{
    * this chat's plan cards wait on, as Solve this node does, and which the
    * plan line reads to say whether the waits left hold back every node. */
   upstream?: UpstreamGraph | null;
-  /** Why the plan line's Solve of the whole plan may not start now: a node of
-   * the plan is being solved on its own (`planSolveHoldFor`). */
+  /** Why the plan line's Solve of the whole plan, its builds and its Resume
+   * may not start now: a node of the plan is being solved on its own
+   * (`planSolveHoldFor`). */
   planSolveHold?: string | null;
   /** dev/115: the running per-node Solve's narration. */
   solveNodeActivity?: string | null;

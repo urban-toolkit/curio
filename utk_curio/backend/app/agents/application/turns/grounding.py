@@ -426,21 +426,21 @@ def _node_own_source(node: dict, ctx, *, since: dict | None = None) -> str | Non
     While the node waits on a card, *since* is what the node held when the
     card was offered or the pick that waits was made
     (``dataset_resolution.held_while_waiting``), and only what came after
-    it counts: code that changed since, or a dataset its widgets did not
-    hold then. What the node held before is what its rounds were refused
-    with, so it answers no card: counted, it would close the card and run
-    the same rounds again on every Resume. A record that kept nothing counts
-    nothing."""
+    it counts (``dataset_resolution.newer_on_the_node``, which the agents'
+    listing reads as well): code that changed since, or a dataset its
+    widgets did not hold then. What the node held before is what its rounds
+    were refused with, so it answers no card: counted, it would close the
+    card and run the same rounds again on every Resume. A record that kept
+    nothing counts nothing."""
     if ctx is None:
         return None
-    now = agents_dataset_resolution.held_by(node)
+    code_newer, newer = agents_dataset_resolution.newer_on_the_node(node, since)
     content = str(node.get("content") or "")
-    if content.strip() and ctx.code_engine and (since is None or since.get("code") not in (None, now["code"])):
+    if content.strip() and ctx.code_engine and code_newer:
         verdict = source_grounding.check_grounding(content, ctx.code_engine, ctx)
         if verdict.ok and verdict.source:
             return f"the source its code reads ({verdict.source.get('label') or 'grounded'})"
     catalog = getattr(ctx, "catalog_ids", None) or {}
-    newer = None if since is None else set(now["datasets"]) - set(since.get("datasets", now["datasets"]) or ())
     held = next((dataset_id for dataset_id in _dataset_widget_ids(node)
                  if dataset_id in catalog and (newer is None or dataset_id in newer)), None)
     return f'curio_data_path("{held}") in its dataset widget' if held is not None else None

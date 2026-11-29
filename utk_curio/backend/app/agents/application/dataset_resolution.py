@@ -268,6 +268,37 @@ def held_while_waiting(record: dict | None) -> dict | None:
     return dict(held) if isinstance(held, dict) else {}
 
 
+def newer_on_the_node(node: dict | None, since: dict | None) -> tuple[bool, set[str] | None]:
+    """What *node* holds that came after *since*, what it held when the card
+    its source waits on was offered (:func:`held_while_waiting`): whether its
+    code changed since, and the ids its dataset widgets hold that they did
+    not hold then. With *since* None nothing waits on a card, and all of it
+    counts (``True, None``); a record that kept nothing (an empty *since*)
+    counts nothing. A build's grounding counts it once the gate grounds it
+    (``grounding._node_own_source``)."""
+    now = held_by(node)
+    if since is None:
+        return True, None
+    return (since.get("code") not in (None, now["code"]),
+            set(now["datasets"]) - set(since.get("datasets", now["datasets"]) or ()))
+
+
+def answered_on_the_node(spec: dict | None, finder: dict | None) -> bool:
+    """Whether the person answered the card the node of the Dataset Finder
+    *finder* waits on by giving the node a source on the node itself since
+    the card was offered: code that changed since, or a dataset its widgets
+    did not hold then (:func:`newer_on_the_node`). That ends the wait for a
+    build, whose grounding reads it as the node's own source. False while
+    nothing waits on a card, as for a Finder that found nothing, whose record
+    keeps nothing of what the node held."""
+    since = held_while_waiting((finder or {}).get(RECORD_KEY))
+    if since is None:
+        return False
+    node = _node_of(spec, finder)
+    code, datasets = newer_on_the_node(node, since)
+    return (code and bool(str((node or {}).get("content") or "").strip())) or bool(datasets)
+
+
 def mark_candidates_pending(spec: dict, attachment_id: str, *, count: int,
                             asked_by: str | None = None, discovery_id: str | None = None) -> dict | None:
     """Record that candidates were minted for this node's Dataset Finder, the
@@ -376,9 +407,10 @@ def waiting_on_user(spec: dict | None) -> dict[str, list[str]]:
     pick, or the portal file picked awaits its import. So does each
     attachment whose chat asked for them and holds their card (the record's
     askers, :func:`askers_of`) while it is on the dataflow. A pick that
-    resolves the node, a skip, the node's removal or its Finder taken off
-    ends every wait; an asker's chat cleared ends its own
-    (:func:`forget_asker`)."""
+    resolves the node, a skip, the node's removal, its Finder taken off or a
+    source the person gives the node on the node since its card
+    (:func:`answered_on_the_node`) ends every wait, as it ends it for a
+    build; an asker's chat cleared ends its own (:func:`forget_asker`)."""
     return _waiting_for(spec, WAITS_FOR_PICK)
 
 
@@ -387,17 +419,21 @@ def waiting_for_search(spec: dict | None) -> dict[str, list[str]]:
     ids of the nodes it waits on, as :func:`waiting_on_user` says who waits
     for a pick. A node's Dataset Finder waits while its source waits for
     another search (:func:`source_wait` ``search``: it found no usable
-    source, and nothing is tied to the node), and so does each chat that
-    asked for the node's source, while it is on the dataflow. No ledger state
-    of a whole-plan Solve says it: the listing does."""
+    source), until the dataflow holds a dataset it did not hold then
+    (:func:`search_ended`), which ends the wait for a build too; and so does
+    each chat that asked for the node's source, while it is on the dataflow.
+    No ledger state of a whole-plan Solve says it: the listing does."""
     return _waiting_for(spec, WAITS_FOR_SEARCH)
 
 
 def _waiting_for(spec: dict | None, wait: str) -> dict[str, list[str]]:
     """Who waits for the user on a node's source, by attachment id, while the
-    source waits for *wait* (:func:`source_wait`): the node's Dataset Finder
-    and every chat that asked for the source (the record's askers,
-    :func:`askers_of`) on the dataflow."""
+    source waits for *wait* (:func:`source_wait`) and nothing ended that wait
+    by the rules a build ends it with: a dataset added since a search found
+    nothing (:func:`search_ended`), a source given on the node since its card
+    (:func:`answered_on_the_node`). The node's Dataset Finder and every chat
+    that asked for the source (the record's askers, :func:`askers_of`) on the
+    dataflow wait."""
     records = attachments.list_attachments(spec or {})
     present = {record.get("attachmentId") for record in records}
     waits: dict[str, list[str]] = {}
@@ -405,6 +441,8 @@ def _waiting_for(spec: dict | None, wait: str) -> dict[str, list[str]]:
         target = record.get("target") or {}
         node_id = target.get("targetId")
         if source_wait(record.get(RECORD_KEY)) != wait:
+            continue
+        if search_ended(spec, record) or answered_on_the_node(spec, record):
             continue
         if target.get("kind") != "node" or not node_id:
             continue

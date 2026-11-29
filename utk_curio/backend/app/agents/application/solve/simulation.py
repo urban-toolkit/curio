@@ -576,7 +576,7 @@ def simulate_stream(
         raise AgentServiceError(
             "the plan is complete: nothing to build", 409
         )
-    _refuse_over_work(user_key, attachment_id, session)
+    _refuse_over_work(user_key, spec, attachment_id, session)
     now = _time.time()
     agents_session._check_delegate_llms(
         user_key, project_id, agents_catalog._resolve_definition(user_key, record.get("coord", "")), config,
@@ -599,15 +599,17 @@ def simulate_stream(
     )
 
 
-def _refuse_over_work(user_key: str, attachment_id: str, session: dict) -> None:
+def _refuse_over_work(user_key: str, spec: dict, attachment_id: str, session: dict) -> None:
     """Refuse a Build & validate over work on the plan of *session*, the
-    record of the agent *attachment_id* (409): a build already running on
-    it, a row's Solve of one of its nodes, or a Solve of the whole plan
-    (``node_work``). A build an earlier start left, or one older than its
-    bound, holds nothing."""
+    record of the agent *attachment_id* in *spec* (409): a build already
+    running on it, a row's Solve or Solve this node of one of its nodes, or
+    a Solve of the whole plan (``node_work``). A build an earlier start
+    left, or one older than its bound, holds nothing."""
     if agents_node_work.build_running(session):
         raise AgentServiceError("a simulation is already running for this attachment", 409)
     if agents_node_work.row_solve_running(session):
+        raise AgentServiceError(agents_node_work.ROW_SOLVING, 409)
+    if agents_node_work.solve_this_node_over_plan(user_key, spec, session):
         raise AgentServiceError(agents_node_work.ROW_SOLVING, 409)
     if agents_node_work.batch_running(user_key, attachment_id):
         raise AgentServiceError(agents_node_work.BATCH_RUNNING_BUILD, 409)
@@ -619,13 +621,13 @@ def _start_the_run(user_key: str, project_id: str, attachment_id: str, simulate_
     (``simulateBootId``), and drop the pause it resumes from, on the plan's
     record as the dataflow holds it now, under its spec lock: a pick that
     moved the plan's ledger since the run's checks read it keeps its move. A
-    run already in flight, a row's Solve running on the plan or a Solve of the
-    whole plan refuses this one (409)."""
+    run already in flight, a row's Solve or Solve this node running on the
+    plan, or a Solve of the whole plan refuses this one (409)."""
     with projects_storage.spec_write_lock(user_key, project_id):
         spec = agents_spec_reads._live_spec_or_404(user_key, project_id)
         record = agents_spec_reads._record_or_404(spec, attachment_id)
         session = record.get("builderSession") or {}
-        _refuse_over_work(user_key, attachment_id, session)
+        _refuse_over_work(user_key, spec, attachment_id, session)
         session["simulatingSince"] = now
         session["simulateExecutionId"] = simulate_execution_id
         session["simulateMode"] = mode

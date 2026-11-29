@@ -20,7 +20,7 @@ import {
   type AgentRunStatus,
   type RunStatusDisplay,
 } from "../../../../services/agents";
-import { BUILT_STATES, batchRunningOn, isBuiltNode, type UpstreamGraph } from "../../../../services/agents/planBuild";
+import { batchRunningOn, isBuiltNode, type UpstreamGraph } from "../../../../services/agents/planBuild";
 import type { PlanNodeReviewState } from "../../content/AgentReviewCard";
 
 /** Whether the chat draws *turn*: a turn the runtime keeps for the agents
@@ -360,6 +360,14 @@ export interface PlanLive {
   upstream?: UpstreamGraph;
 }
 
+/** Whether a batch's *notice* of a node says the node waits: why the batch
+ * left it pending or skipped (`pending: …`, `skipped: …`), in the words the
+ * stream and the plan's ledger give it. A download line and the reason of a
+ * node written and not run say something else. */
+function saysItWaits(notice: string): boolean {
+  return notice.startsWith("pending: ") || notice.startsWith("skipped: ");
+}
+
 /** A landed plan's card gets the plan's per-node state: the attachment's
  * plan (`planProposal`) and builder session, while they are this plan's,
  * with what runs on it now (*live*): whether a build runs on it
@@ -401,12 +409,16 @@ export function planNodeStateFor(
     }
   }
   const failures = { ...keptFailures, ...(live.solveErrors ?? {}) };
-  // The live batch's notices of a node the ledger built since (a row's Solve,
-  // a build) say nothing of it any more: a loader's wait for its pick, once a
-  // pick and its row's Solve built it. A notice of a node the batch built
-  // itself (written, not executed) stays: the ledger's state is not built.
+  // The live batch's notice that a node waits (pending, skipped) says nothing
+  // of a node built since, by its ledger (a row's Solve, a build) or by its
+  // run (another tab's batch): a loader's wait for its pick, once a pick and
+  // its row's Solve built it. A download line stays, on the row of the
+  // upstream node that downloads, often one the plan landed approved; so does
+  // the reason of a node the batch wrote and did not run.
   const liveNotices = Object.fromEntries(
-    Object.entries(live.solveNotices ?? {}).filter(([id]) => !BUILT_STATES.has(stateOf[id] ?? "")),
+    Object.entries(live.solveNotices ?? {}).filter(
+      ([id, notice]) => !(saysItWaits(notice) && isBuiltNode(stateOf[id], runs[id])),
+    ),
   );
   // A build that paused on a node whose check failed says why on its row.
   const pause = session?.pauseReason;

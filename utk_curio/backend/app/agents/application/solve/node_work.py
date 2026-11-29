@@ -15,8 +15,8 @@ runs on it, which writes and runs its nodes, no build of it, no row's Solve
 and no Solve this node of one of them starts; while a row's Solve runs on a
 node, no Build & validate or Solve of its whole plan and no Solve this node of
 that node starts; while Solve this node runs on a node, no row's Solve of it
-and no Solve of the whole plan that holds it starts. Each refusal is a 409
-that says why.
+and no Build & validate or Solve of the whole plan that holds it starts. Each
+refusal is a 409 that says why.
 """
 
 from __future__ import annotations
@@ -37,9 +37,8 @@ BATCH_RUNNING = "the plan is being solved: Stop its Solve to Solve this node"
 BATCH_RUNNING_ROW = "the plan is being solved: Stop its Solve to Solve its nodes"
 #: Why a Build & validate does not start while a Solve of the whole plan runs.
 BATCH_RUNNING_BUILD = "the plan is being solved: Stop its Solve to build it"
-#: Why a Build & validate does not start while a row's Solve runs on its plan,
-#: and a Solve of the whole plan while a row's Solve or Solve this node runs on
-#: one of its nodes.
+#: Why a Build & validate or a Solve of the whole plan does not start while a
+#: row's Solve or Solve this node runs on one of the plan's nodes.
 ROW_SOLVING = "a node of this plan is being solved: wait for its Solve to end"
 #: Why a second Solve of a node does not start while one runs on it.
 NODE_SOLVING = "this node is being solved: wait for its Solve to end"

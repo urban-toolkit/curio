@@ -193,8 +193,10 @@ export const AgentBuilderStrip: React.FC<{
    *  to the waits the server keeps only while they hold back every node left.
    *  Omitted, no node waits behind another. */
   upstream?: UpstreamGraph;
-  /** Why the line's Solve waits now: a node of the plan is being solved on
-   *  its own (`planSolveHoldFor`). Omitted or null, nothing holds it. */
+  /** Why the line's Solve, its builds and its Resume wait now: a node of the
+   *  plan is being solved on its own (`planSolveHoldFor`). Omitted or null,
+   *  a row's Solve the listing names (`validating`) still holds the builds
+   *  and Resume. */
   solveHold?: string | null;
 }> = ({
   attachment,
@@ -234,9 +236,11 @@ export const AgentBuilderStrip: React.FC<{
   // A build this line started, one the chat still runs for this agent, or one
   // the server says runs (another tab's among them).
   const building = simBusy ?? buildRunningOn(attachment, simulating);
-  // A row's Solve of the plan runs on the server, the one a pick goes on with
-  // among them: no build or Step starts over it.
-  const rowSolveRunning = Boolean(attachment.validating);
+  // A node of the plan is solved on its own, by its row's Solve (the one a
+  // pick goes on with among them) or by Solve this node, as the chat says
+  // (`solveHold`): no build or Step starts over it, and the server refuses
+  // one then. Why, for the line's Resume.
+  const nodeWorkHold = solveHold ?? (attachment.validating ? ROW_SOLVE_RUNNING_HINT : null);
   // Its Stop was asked for: the build stops after its current step.
   const [buildStopping, setBuildStopping] = useState(false);
   // This line's build was stopped: the line says so until a build runs again.
@@ -486,7 +490,7 @@ export const AgentBuilderStrip: React.FC<{
   };
 
   const simulate = async (mode: "step" | "auto") => {
-    if (!onSimulate || building || rowSolveRunning) return;
+    if (!onSimulate || building || nodeWorkHold !== null) return;
     setSimBusy(mode);
     setError(null);
     setErrorRemedy(null);
@@ -550,7 +554,7 @@ export const AgentBuilderStrip: React.FC<{
   // The line's menu: the builds that can run now, never while one runs. A
   // menu the line stops drawing closes, layer and all (`useMenuPopup`).
   const menuItems: Array<{ mode: "auto" | "step"; name: string; says: string }> =
-    landedPlan && onSimulate && !running && !rowSolveRunning
+    landedPlan && onSimulate && !running && nodeWorkHold === null
       ? [
           ...(main === "resume" ? [] : [{ mode: "auto" as const, name: "Build & validate plan", says: BUILD_PLAN_SAYS }]),
           { mode: "step" as const, name: "Step", says: STEP_SAYS },
@@ -741,8 +745,8 @@ export const AgentBuilderStrip: React.FC<{
           <button
             type="button"
             className={styles.solve}
-            disabled={rowSolveRunning}
-            data-tooltip={rowSolveRunning ? ROW_SOLVE_RUNNING_HINT : RESUME_HINT}
+            disabled={nodeWorkHold !== null}
+            data-tooltip={nodeWorkHold ?? RESUME_HINT}
             onClick={() => void simulate("auto")}
           >
             Resume
