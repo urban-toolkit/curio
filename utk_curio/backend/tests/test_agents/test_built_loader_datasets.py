@@ -2809,7 +2809,7 @@ class TestARequestThatStandsNoMoreSaysForWhom:
         assert _paused_on(h.simulate("auto")[-1][1]) == ("paused", ["load"])
         joined = client.post(f"/api/dataflows/{h.pid}/datasets/requests", json={"datasetId": SHIPPED, "add": True},
                              headers=_auth(CAROL_TOKEN))
-        assert joined.status_code == 200, joined.get_data(as_text=True)
+        assert joined.status_code == 201, joined.get_data(as_text=True)
         [request] = _requests_of(client, h, alice_token)
         assert request.get("askers") == [str(carol.id)], request
         access.remove_editor(alice, h.pid, bob.id)
