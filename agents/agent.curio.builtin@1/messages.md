@@ -538,7 +538,7 @@ plan node {ref} ({label}) holds only its template's widgets ({widgets}), which i
 
 ## plan.scenario-name-taken
 
-scenarios[{index}] {name}: the dataflow already has a scenario named {name}: each scenario needs its own name
+scenarios[{index}] {name}: the dataflow already has a scenario named {held}: each scenario needs its own name
 
 ## plan.scenario-member-unknown
 
@@ -667,6 +667,18 @@ nodes has {count} entries (max {max_nodes})
 ## plan.ref-reused
 
 {where}.ref {ref} is used by an earlier node: refs must be unique
+
+## plan.title-reused
+
+{where}.title {title} reads as the title of {first}: give each node a title of its own, so the plan's card and the canvas tell them apart; two nodes in different scenarios may share one
+
+## plan.titles-taken
+
+the plan's new nodes read as nodes of the dataflow:
+
+## plan.title-taken
+
+{where}.title {title} reads as the name of the dataflow's node {node}: rename this new node; name that node in removeNodes only when this plan replaces it
 
 ## plan.node-content-not-string
 
@@ -1311,6 +1323,26 @@ the agent asked for datasets
 ## dataset.candidates-block-unparsed
 
 your previous reply's datasetCandidates block does not parse ({error}). Reply again with the whole block, as valid JSON with every object and list closed, and a one-line summary; nothing else
+
+## dataset.finder-could-not-read
+
+I offered no candidates{for_node}: Curio could not read a list of candidates in my reply.
+
+## dataset.finder-found-nothing
+
+I found no usable source{for_node}.
+
+## dataset.finder-none-offered
+
+I found {named} candidate{s}{for_node}, and none can be offered{why}.
+
+## dataset.finder-not-in-the-catalog
+
+{count} {verb} not in the Data Catalog
+
+## dataset.finder-under-the-fit
+
+{count} {verb} rated under a fit of {min_fit}
 
 ## dataset.candidates-none-usable-dropped
 

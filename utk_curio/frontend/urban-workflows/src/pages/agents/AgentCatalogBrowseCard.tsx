@@ -95,7 +95,16 @@ export function AgentCatalogBrowseCard({
         <span className={styles.metaLeft}>
           {agent.capabilities.length} capabilit{agent.capabilities.length === 1 ? "y" : "ies"}
         </span>
-        <span className={styles.metaRight}>{agent.id}</span>
+        {/* The agent's id is code. It gives way before the card's edge, the
+            whole of it in the tooltip: in the code font, a shipped id runs
+            past a card at its narrowest. */}
+        <span
+          className={`${styles.metaRight} ${styles.metaClipped} ${styles.codeText}`}
+          data-curio-code="true"
+          data-tooltip={agent.id}
+        >
+          {agent.id}
+        </span>
       </div>
 
       <div className={styles.cardActions}>
