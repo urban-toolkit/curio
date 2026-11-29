@@ -33,6 +33,7 @@ each test fails at its own check.
 
 from __future__ import annotations
 
+import hashlib
 import json
 
 import pytest
@@ -2714,3 +2715,134 @@ class TestEveryWaitComparesWhatTheNodeHeldAndTheRecordCountsNodes:
         _bob_changes(h, h.user, nodes=[n for n in h.spec()["dataflow"]["nodes"] if n.get("id") != h.load])
         assert not owner_uses.recorded(h.ukey, h.pid).package("alice.private@1"), (
             "her removal of a node of hers put his node's package on her record")
+
+
+# ── Round 10: code compared by its language, and who a request ended for ────
+
+
+def _held_by_lines(code: str) -> str:
+    """The digest main's ``held_by`` kept a node's code by, which a wait kept
+    before this step holds: its lines, without the spaces that end them."""
+    text = "\n".join(line.rstrip() for line in code.splitlines()).strip()
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+class TestEveryWaitComparesCodeByItsLanguage:
+    """Round 10, from the round 9 review: Python's tokens read a JavaScript
+    "#" as a comment, so an edit after one was no change (R9-1); a Data
+    widget cleared kept a wait no Finder holds (R9-2); nothing tested the
+    one comparison or a wait kept before it (R9-4); and a lone surrogate in a
+    node's code made the digest raise, as on main."""
+
+    LOADER = 'data = curio_load_data("imported.y")\nreturn data\n'
+
+    def test_a_python_comment_is_no_change_and_a_python_edit_is_one(self):
+        kept = dr.held_by({"content": self.LOADER})
+        for same in (f"# what it reads\n{self.LOADER}", self.LOADER.replace("\n", "  \n"),
+                     self.LOADER.replace("data =", "data=")):
+            assert not dr.held_since(kept, {"content": same}, engine="python").code, same
+        assert dr.held_since(kept, {"content": self.LOADER.replace("return data", "return 1")}, engine="python").code
+
+    @pytest.mark.parametrize("old, new", [
+        ("const s = `#${a}`; f(1);\n", "const s = `#${a}`; f(2);\n"),
+        ("const r = /#/; f(1);\n", "const r = /#/; f(2);\n"),
+        ("this.#n = 1;\n", "this.#n = 2;\n"),
+    ], ids=["a template literal", "a regex", "a private field"])
+    def test_a_javascript_edit_after_a_hash_is_a_change(self, old, new):
+        """A node whose language is not Python is compared by its lines."""
+        kept = dr.held_by({"content": old})
+        assert dr.held_since(kept, {"content": new}).code, "an edit after a # was no change"
+        assert dr.held_since(kept, {"content": new}, engine="javascript").code
+
+    def test_a_wait_kept_by_its_lines_before_reads_as_kept_then(self):
+        kept = {"code": _held_by_lines(self.LOADER), "datasets": []}
+        assert not dr.held_since(kept, {"content": self.LOADER}).code
+        assert not dr.held_since(kept, {"content": self.LOADER.replace("\n", "  \n")}).code
+        assert dr.held_since(kept, {"content": self.LOADER.replace("return data", "return 1")}).code
+
+    def test_a_lone_surrogate_in_its_code_is_held_and_released_like_any_other(self):
+        code = "x = '\ud800'\nreturn x\n"
+        kept = dr.held_by({"content": code})
+        assert not dr.held_since(kept, {"content": code}).code
+        assert dr.held_since(kept, {"content": code.replace("return x", "return 1")}).code
+
+    def test_a_dataset_its_widgets_no_longer_hold_is_one_it_dropped(self):
+        def node(value: str) -> dict:
+            return {"content": CHIP, "metadata": {"widgets": [
+                {"type": "dataset", "name": "data", "default": "", "value": value}]}}
+
+        since = dr.held_since(dr.held_by(node("imported.y")), node(""))
+        assert (since.code, since.datasets, since.dropped) == (False, frozenset(), frozenset({"imported.y"})), since
+
+    def test_a_node_whose_data_widget_is_cleared_is_held_no_more(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        """R9-2 on the real path: Stats read her dataset through its Data
+        widget, and her Solve's code read it too, which asked her. Once its
+        widget holds no dataset, the request holds it no more."""
+        def through_its_widget(h, hers):
+            _bob_changes(h, h.user, h.stats, content=CHIP, metadata=_with_its_widget(h, h.stats, hers))
+
+        h, _token, _hers, asked = _her_stats_build_asked_her(client, db, user_and_token, monkeypatch,
+                                                             setup=through_its_widget)
+        _bob_changes(h, h.user, h.stats, metadata=_with_its_widget(h, h.stats, ""))
+        before = len(asked)
+        h.validate("stats")
+        assert len(asked) == before + 1, "the request held a node whose widget holds no dataset now"
+
+
+class TestARequestThatStandsNoMoreSaysForWhom:
+    """Round 10, the round 9 review's R9-3: the line of a request her Apply
+    refused named only the editor who asked first, and said he left even
+    when the store it copies from was no longer his."""
+
+    def test_her_apply_refused_for_editors_who_all_left_names_each(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        from utk_curio.backend.app.projects import access
+
+        h, alice, alice_token, bob, _shipped = _a_loader_on(client, db, user_and_token, monkeypatch,
+                                                            whose="shipped", dataset=SHIPPED)
+        carol = _account(db, "carol", "Carol", CAROL_TOKEN)
+        access.add_editor(alice, h.pid, "carol")
+        h.token = BOB_TOKEN
+        assert _paused_on(h.simulate("auto")[-1][1]) == ("paused", ["load"])
+        joined = client.post(f"/api/dataflows/{h.pid}/datasets/requests", json={"datasetId": SHIPPED, "add": True},
+                             headers=_auth(CAROL_TOKEN))
+        assert joined.status_code == 201, joined.get_data(as_text=True)
+        [request] = _requests_of(client, h, alice_token)
+        assert request.get("askers") == [str(carol.id)], request
+        access.remove_editor(alice, h.pid, bob.id)
+        access.remove_editor(alice, h.pid, carol.id)
+        applied = client.post(f"/api/dataflows/{h.pid}/datasets/requests/{request['proposalId']}/apply",
+                              headers=_auth(alice_token))
+        assert applied.status_code == 409, applied.get_data(as_text=True)
+        name = request["datasetName"]
+        assert applied.get_json()["error"] == f"{name} could not be added: Bob and Carol no longer edit this dataflow."
+        said = (f"Bob and Carol, who asked for {name}, left this dataflow, so it was not added: "
+                "pick another source, or change the loader's goal")
+        assert dr.source_record(h.spec(), h.load).get("next") == said
+
+    def test_her_apply_refused_for_a_store_no_longer_his_says_so(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        """His request copies from his own store, which only his account
+        holds: one that copies from a store no longer his stands no more,
+        though he still edits the dataflow."""
+        from utk_curio.backend.app.projects import editor_requests as projects_editor_requests
+
+        h, _alice, alice_token, bob, _his, done = _his_build_waits(client, db, user_and_token, monkeypatch)
+        assert _paused_on(done) == ("paused", ["load"]), done
+        [request] = _requests_of(client, h, alice_token)
+        held = projects_editor_requests._read(h.ukey, h.pid)
+        assert [r.get("store") for r in held] == [str(bob.id)], held
+        projects_editor_requests._write(h.ukey, h.pid, [{**r, "store": "a-store-no-longer-his"} for r in held])
+        applied = client.post(f"/api/dataflows/{h.pid}/datasets/requests/{request['proposalId']}/apply",
+                              headers=_auth(alice_token))
+        assert applied.status_code == 409, applied.get_data(as_text=True)
+        name = request["datasetName"]
+        assert applied.get_json()["error"] == (
+            f"{name} could not be added: the Data Catalog Bob asked for it from is no longer Bob's.")
+        said = (f"{name} was not added to this dataflow, since the Data Catalog Bob asked for it from is no "
+                "longer Bob's: pick another source, or change the loader's goal")
+        assert dr.source_record(h.spec(), h.load).get("next") == said
