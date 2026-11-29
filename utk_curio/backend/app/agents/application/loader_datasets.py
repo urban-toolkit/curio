@@ -21,11 +21,16 @@ dataflow does not list (:func:`not_listed`) joins it as a pick's dataset does.
   record holds each dataset as a pick that awaits her (``awaitsOwner``), so a
   plan's ledger reads the loader as ``awaiting-install``. Nothing is written,
   and while her review waits no round of the loader asks a model
-  (:func:`wait_before_the_rounds`). Her Apply ends the wait
-  (``dataset_selection.settle_source_waits``): a plan's pause keeps the loader
-  as ``added``, and its Resume, the row's Solve or Solve this node builds it.
-  A goal that names a dataset only her store holds, which no run of his
-  reads, asks her for it before any round.
+  (:func:`wait_before_the_rounds`). The chat that asked for the build says
+  once that Curio asked her (:func:`asked_said`), and the plan's pause, Solve
+  this node and a plan's Solve say whose review the loader waits for
+  (``dataset_resolution.reviewer_of``). Her Apply ends the wait
+  (``dataset_selection.settle_source_waits``), and so does her own change
+  that lists the dataset, her Add to project or a build of hers that reads
+  it (``projects/editor_requests.settle_listed``): a plan's pause keeps the
+  loader as ``added``, and its Resume, the row's Solve or Solve this node
+  builds it. A goal that names a dataset only her store holds, which no run
+  of his reads, asks her for it before any round.
 
 The resolver's boundary stays as it is: an editor's run reads, of the owner's
 datasets, only those the dataflow lists.
@@ -281,7 +286,7 @@ def wait_before_the_rounds(loop, *, asker, parent_coord: str) -> dict | None:
     state = _the_loader_waits(loop.user_key, loop.project_id, node, rows, parent_coord=parent_coord)
     if state is None:
         return _left_unbuilt(loop, rows, owner, rounds=0)
-    return loop._awaiting_source(state, rounds=0, after=None, stopped_by=None)
+    return _asked_now(loop._awaiting_source(state, rounds=0, after=None, stopped_by=None), owner, rows)
 
 
 def join_after_the_rounds(loop, outcome: dict, *, asker, parent_coord: str) -> dict:
@@ -311,7 +316,8 @@ def join_after_the_rounds(loop, outcome: dict, *, asker, parent_coord: str) -> d
     if state is None:
         return _left_unbuilt(loop, rows, owner, rounds=outcome.get("rounds") or 0)
     loop.rounds_trace.append(f"awaiting its install: {str(state.get('detail') or '')[:160]}")
-    return loop._awaiting_source(state, rounds=outcome.get("rounds") or 0, after=None, stopped_by="source")
+    waits = loop._awaiting_source(state, rounds=outcome.get("rounds") or 0, after=None, stopped_by="source")
+    return _asked_now(waits, owner, rows)
 
 
 def _her_review_waits(asker, project_id: str, record: dict | None) -> bool:
@@ -349,15 +355,39 @@ def _left_unbuilt(loop, rows: list[dict], owner: str, *, rounds: int) -> dict:
     """The outcome of a loader whose datasets wait for the owner's review
     but which has no Dataset Finder to hold the wait: nothing is written, and
     the loader fails, saying it waits for her."""
-    names = ", ".join(str(row.get("name") or row["datasetId"]) for row in rows)
-    detail = (f"{names} waits for {owner}, who owns this dataflow, to add it from the requests in the "
-              "Data Catalog's drawer")
+    names = ", ".join(_names_of(rows))
+    detail = f"{names} waits {agents_dataset_resolution.owners_review(owner, 'it')}"
     loop.rounds_trace.append(f"awaiting {owner}'s review: {names[:160]}")
-    return {
+    return _asked_now({
         "verdict": "fail", "evidence": {"kind": "awaiting-owner", "detail": detail},
         "rounds": rounds, "candidate": "", "delegations": loop.delegations,
         "roundsTrace": loop.rounds_trace, "attempts": loop.attempts, "stoppedBy": "source",
-    }
+    }, owner, rows)
+
+
+def _names_of(rows: list[dict]) -> list[str]:
+    """The datasets of *rows* by the names an ask of them gives."""
+    return [str(row.get("name") or row["datasetId"]) for row in rows]
+
+
+def _asked_now(outcome: dict, owner: str, rows: list[dict]) -> dict:
+    """*outcome*, a loader's, whose build asked *owner*, the dataflow's owner,
+    to add the datasets of *rows* now: its evidence says so (``askedOwner``),
+    so the chat that asked tells its person once (:func:`asked_said`)."""
+    outcome["evidence"]["askedOwner"] = {"owner": owner, "names": _names_of(rows)}
+    return outcome
+
+
+def asked_said(subject: str, asked: dict) -> str:
+    """What the chat that asked for a loader's build is told when the build
+    asked the dataflow's owner to add the datasets the loader needs, the ones
+    its code reads or its goal names (*asked*, an outcome's ``askedOwner``):
+    that Curio asked for them, and whom the loader waits for and where she
+    reviews it. *subject* names the loader: its name, or "it"."""
+    names = [str(name) for name in asked.get("names") or []]
+    them = "it" if len(names) <= 1 else "them"
+    return (f"{subject} needs {', '.join(names)}, which this dataflow does not hold, so Curio asked for {them}: "
+            f"the loader waits {agents_dataset_resolution.owners_review(str(asked.get('owner') or ''), them)}")
 
 
 def _node_in(spec: dict | None, node_id: object) -> dict | None:
@@ -400,7 +430,7 @@ def before_a_write(user_key: str, project_id: str, loop_ctx: dict, node: dict, c
     if not rows or not _she_is_asked(user_key, project_id, spec, {} if created else node, rows, asker=asker,
                                      owner=owner):
         return None
-    names = ", ".join(str(row.get("name") or row["datasetId"]) for row in rows)
+    names = ", ".join(_names_of(rows))
     if created:
         return "proposed", agent_text.message("mint.loader-create-waits-for-the-owner", datasets=names, owner=owner), None
     _the_loader_waits(user_key, project_id, node, rows, parent_manifest=loop_ctx.get("manifest"))

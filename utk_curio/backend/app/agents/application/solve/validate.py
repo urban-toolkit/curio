@@ -22,6 +22,7 @@ from utk_curio.backend.app.agents.repositories import sessions
 from utk_curio.backend.app.agents.application import catalog as agents_catalog
 from utk_curio.backend.app.agents.application import dataset_resolution as agents_dataset_resolution
 from utk_curio.backend.app.agents.application import in_the_room as agents_room
+from utk_curio.backend.app.agents.application import loader_datasets as agents_loader_datasets
 from utk_curio.backend.app.agents.application import spec_reads as agents_spec_reads
 from utk_curio.backend.app.agents.application.proposals import acquire as agents_acquire
 from utk_curio.backend.app.agents.application.proposals import changes as agents_changes
@@ -265,6 +266,7 @@ def _validate_events(
                 user_key, project_id, home_attachment_id, home_session_id, label,
                 parent_name=agents_spec_reads._agent_name(user_key, coord) or coord,
             ))
+            _say_she_was_asked(user_key, project_id, attachment_id, session_id, label, outcome)
             rounds_used = outcome["rounds"]
             candidate = outcome["candidate"]
             rounds_trace = outcome["roundsTrace"]
@@ -328,6 +330,20 @@ def _handed_to_the_builder(rounds, announce):
             yield event
     finally:
         rounds.close()
+
+
+def _say_she_was_asked(user_key, project_id, attachment_id, session_id, label, outcome: dict) -> None:
+    """When this build asked the dataflow's owner to add the datasets its
+    loader reads (the outcome's ``askedOwner``, ``loader_datasets``), the chat
+    that asked says so once, in a turn people see: whom the loader waits for,
+    and where she reviews it. Nothing else there says the loader waits: the
+    plan's line does."""
+    asked = (outcome.get("evidence") or {}).get("askedOwner")
+    if isinstance(asked, dict) and isinstance(session_id, str):
+        sessions.append_turns(
+            user_key, project_id, session_id, attachment_id,
+            [sessions.make_turn("agent", f"{agents_loader_datasets.asked_said(label, asked)}.")],
+        )
 
 
 def _announce_delegated_solve(user_key, project_id, home_attachment_id, home_session_id, label,

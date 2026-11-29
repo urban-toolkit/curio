@@ -14,8 +14,13 @@ export const SOLVE_NODE_HINT =
 export const SOLVE_NODE_RUNNING_HINT = "Solve keeps running if you close this panel.";
 
 /** What a node's source waits on, once a Solve ended waiting for it: the
- * user's pick, a download into the Data Catalog, or an install. */
-type SourceWait = "pick" | "download" | "install";
+ * user's pick, a download into the Data Catalog, an install, or the
+ * dataflow owner's review of the request an invited editor's pick or build
+ * filed, which only she applies. */
+type SourceWait = "pick" | "download" | "install" | "review";
+
+/** The waits a Solve's done payload names (`sourceWait`) that ask for no pick. */
+const NAMED_WAITS: ReadonlySet<string> = new Set(["download", "install", "review"]);
 
 /**
  * dev/115 (DEC-073, Amendment A2): Solve this node, one line under the Goal
@@ -30,7 +35,9 @@ type SourceWait = "pick" | "download" | "install";
  * waiting for the node's source says what the source waits on (the done
  * payload's `sourceWait`): the user's pick, on the card this chat holds
  * because its Solve asked for it (*onShowCard*) or in its Finder's chat, a
- * download into the Data Catalog, or an install. Only a pick is asked for.
+ * download into the Data Catalog, an install, or the dataflow owner's review
+ * of an invited editor's request, by her name (the payload's `reviewer`).
+ * Only a pick is asked for.
  */
 export const NodeSolveRow: React.FC<{
   onSolveNode: () => Promise<unknown>;
@@ -52,8 +59,10 @@ export const NodeSolveRow: React.FC<{
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  // What the node's source waits on, once a Solve ended waiting for it.
+  // What the node's source waits on, once a Solve ended waiting for it, and
+  // for a review, the name of the dataflow's owner who gives it.
   const [awaitingSource, setAwaitingSource] = useState<SourceWait | null>(null);
+  const [reviewer, setReviewer] = useState<string>("");
   const [remedy, setRemedy] = useState<AgentRemedy | null>(null);
   const running = busy || live;
 
@@ -89,6 +98,7 @@ export const NodeSolveRow: React.FC<{
             remedy?: AgentRemedy;
             stoppedBy?: string;
             sourceWait?: string;
+            reviewer?: string;
           }
         | undefined;
       if (done?.remedy) setRemedy(done.remedy);
@@ -98,7 +108,8 @@ export const NodeSolveRow: React.FC<{
       else if (done?.verdict === "infrastructure") setNotice("Not verified: the sandbox was unreachable; nothing was changed.");
       else if (done?.verdict === "awaiting-source") {
         // A server from before the wait was named asked for a pick.
-        setAwaitingSource(done.sourceWait === "download" || done.sourceWait === "install" ? done.sourceWait : "pick");
+        setAwaitingSource(done.sourceWait && NAMED_WAITS.has(done.sourceWait) ? (done.sourceWait as SourceWait) : "pick");
+        setReviewer(done.reviewer ?? "");
       }
       else if (done?.verdict === "fail")
         setNotice(
@@ -124,12 +135,18 @@ export const NodeSolveRow: React.FC<{
       : null;
   // The candidates are on a card in this chat: the row points at it.
   const showCard = awaitingSource === "pick" && onShowCard ? onShowCard : null;
+  // Only the dataflow's owner applies an invited editor's request: the row
+  // names her and where she reviews it.
+  const whoReviews = reviewer ? `${reviewer}, who owns this dataflow,` : "the owner of this dataflow";
   const shownNotice =
     awaitingSource === "download"
       ? "Awaiting its source: it is downloading into the Data Catalog. Solve this node again once it lands."
       : awaitingSource === "install"
         ? "Awaiting its source: the dataset picked for it is not installed yet. Install it from the Data Catalog, " +
           "then Solve this node again."
+        : awaitingSource === "review"
+          ? `Awaiting its source: it waits for ${whoReviews} to add it from the requests in the Data Catalog's ` +
+            "drawer. Solve this node again once it is added."
         : awaitingSource === "pick"
           ? showCard
             ? "Awaiting a source: pick one on its card below with Use this source. Nothing was generated or written."

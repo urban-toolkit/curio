@@ -346,6 +346,41 @@ def source_wait(record: dict | None) -> str | None:
     return None
 
 
+#: What Solve this node tells its row of a source whose install waits for the
+#: dataflow owner's review of an invited editor's request (:func:`reviewer_of`),
+#: which only she applies: the plan's ledger reads such a loader as waiting
+#: for its install.
+WAITS_FOR_REVIEW = "review"
+
+
+def reviewer_of(record: dict | None) -> str | None:
+    """Whom a node's source waits for when its install waits for the review
+    of the dataflow's owner, by its Dataset Finder's *record*: the picks an
+    invited editor asked her to add (``awaitsOwner``: his pick's, or his
+    build's, ``loader_datasets.py``) that she has not added, by her name as
+    the ask kept it (``reviewer``), else an empty name. None when its source
+    waits for no such review."""
+    if source_wait(record) != WAITS_FOR_INSTALL:
+        return None
+    asked = [
+        pick for pick in (record or {}).get("picks") or []
+        if isinstance(pick, dict) and pick.get("awaitsOwner") and not pick.get("installed")
+    ]
+    if not asked:
+        return None
+    return next((str(pick["reviewer"]) for pick in asked if pick.get("reviewer")), "")
+
+
+def owners_review(owner: str | None, what: str) -> str:
+    """Whom a wait for the dataflow owner's review waits for, and where she
+    reviews it, after its verb: "for Alice, who owns this dataflow, to add
+    *what* from the requests in the Data Catalog's drawer". The one phrase of
+    a pick's answer, a plan's pause, Solve this node, a plan's Solve and the
+    chat that asked for a loader's build."""
+    who = f"{owner}, who owns this dataflow," if owner else "the owner of this dataflow"
+    return f"for {who} to add {what} from the requests in the Data Catalog's drawer"
+
+
 def waiting_on_user(spec: dict | None) -> dict[str, list[str]]:
     """Who waits for the user to pick a node's source, by attachment id: the
     ids of the nodes it waits on. A node's Dataset Finder waits while its

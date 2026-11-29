@@ -9,6 +9,7 @@ public method surface stays explicit and overridable.
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from utk_curio.backend.app.datasets.application.listing import CatalogListing
@@ -20,6 +21,9 @@ from utk_curio.backend.app.datasets.repositories.installed import InstalledDatas
 from utk_curio.backend.app.datasets.repositories.local import LocalDatasetRepository
 from utk_curio.backend.app.datasets.repositories.registry import DatasetRegistryRepository
 from utk_curio.backend.app.datasets.repositories.user_store import UserDatasetRepository
+from utk_curio.backend.app.projects import editor_requests as projects_editor_requests
+
+logger = logging.getLogger(__name__)
 
 
 class DatasetCatalogService:
@@ -108,8 +112,17 @@ class DatasetCatalogService:
     def publish_dataset(self, *args: Any, **kwargs: Any) -> Any:
         return self._mutations.publish_dataset(*args, **kwargs)
 
-    def install_dataset(self, *args: Any, **kwargs: Any) -> Any:
-        return self._mutations.install_dataset(*args, **kwargs)
+    def install_dataset(self, dataflow_id: str, dataset_id: str, **kwargs: Any) -> Any:
+        """Add the dataset *dataset_id* to the dataflow *dataflow_id*, as Add
+        to project does. An invited editor's request for it, which asks the
+        owner for what the dataflow lists then, leaves her review
+        (``projects/editor_requests.settle_listed``)."""
+        installed = self._mutations.install_dataset(dataflow_id, dataset_id, **kwargs)
+        try:
+            projects_editor_requests.settle_listed(self.user, dataflow_id, "datasets", dataset_id)
+        except Exception:  # noqa: BLE001 - the dataset is in the dataflow whether or not a request was settled
+            logger.exception("the requests for %s in dataflow %s could not be settled", dataset_id, dataflow_id)
+        return installed
 
     def uninstall_dataset(self, *args: Any, **kwargs: Any) -> Any:
         return self._mutations.uninstall_dataset(*args, **kwargs)

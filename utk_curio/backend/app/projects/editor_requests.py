@@ -26,6 +26,9 @@ says what is asked and what her Apply does (:data:`KINDS`):
   review, with the reason.
 * :func:`dismiss`, the owner's alone, drops the request and leaves nothing
   behind.
+* :func:`settle_listed`: when the owner's own change lists an item a request
+  asks for, as her Add to project of the dataset, the request leaves her
+  review, and what an Apply tells is told.
 
 Each change is told to the dataflow's room (:data:`CHANGED_EVENT`), so every
 tab reads the requests again.
@@ -353,6 +356,36 @@ def review(user, project_id: str, kind_name: str, request_id: str) -> dict[str, 
     return kind.review(flow, request)
 
 
+def settle_listed(user, project_id: str, kind_name: str, item: object) -> int:
+    """The owner's own change listed *item* in her dataflow, as her Add to
+    project lists a dataset, or a build of hers that reads it: each editor's
+    request of the kind *kind_name* for it asks for what the dataflow lists
+    now, so it leaves her review, settled, and what an Apply tells is told
+    (:func:`when_applied`), as her Apply of it would tell it: the wait of a
+    node whose source it is ends. Nothing for a change that is not hers.
+    Returns how many requests were settled."""
+    from utk_curio.backend.app.projects.repositories import NotFoundError
+
+    kind = kind_of(kind_name)
+    try:
+        flow = Dataflow(user, project_id, kind.ITEMS)
+    except (RequestError, NotFoundError):
+        return 0
+    item_id = str(item or "").strip()
+    if not flow.owner or not item_id:
+        return 0
+    with _lock(flow.project_id):
+        requests = _read(flow.owner_key, flow.project_id)
+        settled = [r for r in requests if r.get("status") == "pending" and _kind_name(r) == kind_name
+                   and str(r.get(kind.ITEM) or "") == item_id]
+        if not settled:
+            return 0
+        _write(flow.owner_key, flow.project_id, [r for r in requests if all(r is not s for s in settled)])
+    _tell_what_was_applied(flow)
+    _tell_the_room(flow.project_id, kind_name)
+    return len(settled)
+
+
 def dismiss(user, project_id: str, kind_name: str, request_id: str) -> dict[str, Any]:
     """The owner's Dismiss of a request: it goes, and nothing else changes."""
     kind = kind_of(kind_name)
@@ -413,15 +446,27 @@ def when_applied(hook) -> None:
         _applied_hooks.append(hook)
 
 
+#: Set on a thread while it tells :func:`when_applied`'s hooks.
+_telling = threading.local()
+
+
 def _tell_what_was_applied(flow: Dataflow) -> None:
     """Tell :func:`when_applied`'s hooks that an Apply landed on *flow*. A
     hook that fails never fails the Apply, which stands: the next Solve or
-    Resume ends the wait it would have ended."""
-    for hook in list(_applied_hooks):
-        try:
-            hook(flow.owner_key, flow.project_id)
-        except Exception:  # noqa: BLE001 - the Apply stands whether or not it was told
-            logger.exception("what the owner added to dataflow %s could not be told", flow.project_id)
+    Resume ends the wait it would have ended. A hook's own work that lists
+    an item (:func:`settle_listed`) tells no hook again: the hook that runs
+    reads the dataflow as it is when it settles."""
+    if getattr(_telling, "now", False):
+        return
+    _telling.now = True
+    try:
+        for hook in list(_applied_hooks):
+            try:
+                hook(flow.owner_key, flow.project_id)
+            except Exception:  # noqa: BLE001 - the Apply stands whether or not it was told
+                logger.exception("what the owner added to dataflow %s could not be told", flow.project_id)
+    finally:
+        _telling.now = False
 
 
 def _put_back(flow: Dataflow, request: dict[str, Any]) -> None:

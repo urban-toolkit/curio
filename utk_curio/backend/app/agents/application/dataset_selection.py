@@ -330,7 +330,9 @@ def _ask_the_owner(user, project_id: str, rows: list[dict], *, node_id: str, own
             waiting.append(str(row.get("name") or row["datasetId"]))
             # The pick waits for her review, a dataset he imported into his
             # own store among them: the dataflow holds it once she adds it.
+            # Her name says whose review it waits for, wherever the wait is said.
             row["awaitsOwner"] = True
+            row["reviewer"] = owner
         else:
             row["installed"] = True
     return {"status": OWNER_REVIEW, "names": waiting, "owner": owner} if waiting else None
@@ -372,8 +374,7 @@ def _add_outcome(user_key: str, spec: dict, added: dict | None, waiting_plan: di
     then = _once_it_is_added(user_key, spec, node_id, waiting_plan)
     return {
         "status": OWNER_REVIEW,
-        "reason": f"the pick waits for {added['owner']}, who owns this dataflow, to add {names} from the "
-                  f"requests in the Data Catalog's drawer; {then}",
+        "reason": f"the pick waits {agents_dataset_resolution.owners_review(added['owner'], names)}; {then}",
     }
 
 

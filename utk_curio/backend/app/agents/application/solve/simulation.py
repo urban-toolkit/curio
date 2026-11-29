@@ -169,17 +169,23 @@ def _names(labels: list[str]) -> str:
     return labels[0] if len(labels) == 1 else ", ".join(labels[:-1]) + " and " + labels[-1]
 
 
-def _waits_said(wait: str, labels: list[str]) -> str:
+def _waits_said(wait: str, labels: list[str], *, owner: str | None = None) -> str:
     """How a pause says that the loaders *labels* wait for their source, for
     *wait* (a state of ``validate.SOURCE_WAITS``): the user's pick on each
     one's candidates card, which the chat of the plan's agent holds (the chat
     that asks for a loader's candidates gets their card), a download into the
-    Data Catalog, or the install of the dataset picked."""
+    Data Catalog, or the install of the dataset picked. An install that waits
+    for the review of the dataflow's owner, *owner*, of an invited editor's
+    request (``dataset_resolution.WAITS_FOR_REVIEW``) says whose review, and
+    where she gives it."""
     one = len(labels) == 1
     names = labels[0] if one else _names(labels)
     if wait == agents_validate.AWAITING_DOWNLOAD:
         return (f"{names} waits for its source to download into the Data Catalog" if one
                 else f"{names} wait for their sources to download into the Data Catalog")
+    if wait == agents_dataset_resolution.WAITS_FOR_REVIEW:
+        return (f"{names} waits {agents_dataset_resolution.owners_review(owner, 'its dataset')}" if one
+                else f"{names} wait {agents_dataset_resolution.owners_review(owner, 'their datasets')}")
     if wait == agents_validate.AWAITING_INSTALL:
         return (f"{names} waits for the install of the dataset picked for it" if one
                 else f"{names} wait for the install of the datasets picked for them")
@@ -213,7 +219,9 @@ def awaiting_source_reason(user_key: str, spec: dict, session: dict, plan: dict,
     """Why Build & validate paused: every node of *refs* waits for its source,
     and no other node can go on. Each waits for what the plan's ledger says
     (``validate.SOURCE_WAITS``): the user's pick on its candidates card, a
-    download into the Data Catalog, or an install. Each is named by its ref,
+    download into the Data Catalog, or an install, which for a dataset an
+    invited editor asked the dataflow's owner to add the message says as her
+    review (``dataset_resolution.reviewer_of``). Each is named by its ref,
     its node and its Finder's attachment, and the message names them by what
     they wait for; the strip ends it with how to go on. A node of *added* has
     its source now, which came while no run went on: its entry says so
@@ -225,6 +233,7 @@ def awaiting_source_reason(user_key: str, spec: dict, session: dict, plan: dict,
     states = session.get("nodeStates") or {}
     nodes = []
     waiting: dict[str, list[str]] = {}
+    reviewer = None
     for ref in refs:
         node_id = node_ids.get(ref)
         finder = agents_dataset_resolution.finder_attachment(spec, node_id, user_key=user_key) if node_id else None
@@ -235,6 +244,13 @@ def awaiting_source_reason(user_key: str, spec: dict, session: dict, plan: dict,
             wait = ADDED
         else:
             wait = state if state in agents_validate.SOURCE_WAITS else agents_validate.AWAITING_SOURCE
+            # An install the owner's review of an editor's request waits for
+            # is said as hers.
+            owner = agents_dataset_resolution.reviewer_of(
+                (finder or {}).get(agents_dataset_resolution.RECORD_KEY),
+            ) if wait == agents_validate.AWAITING_INSTALL else None
+            if owner is not None:
+                wait, reviewer = agents_dataset_resolution.WAITS_FOR_REVIEW, reviewer or owner
         nodes.append(entry)
         waiting.setdefault(wait, []).append(agents_plans._plan_endpoint_label(ref, plan, {}))
     picks = waiting.get(agents_validate.AWAITING_SOURCE, [])
@@ -243,10 +259,10 @@ def awaiting_source_reason(user_key: str, spec: dict, session: dict, plan: dict,
     # reads it.
     picks_wait = bool(picks) or agents_validate.AWAITING_SOURCE in states.values()
     said = [_added_said(waiting[ADDED], picks_wait=picks_wait)] if ADDED in waiting else []
-    for wait in agents_validate.SOURCE_WAITS:
+    for wait in (*agents_validate.SOURCE_WAITS, agents_dataset_resolution.WAITS_FOR_REVIEW):
         if wait not in waiting:
             continue
-        part = _waits_said(wait, waiting[wait])
+        part = _waits_said(wait, waiting[wait], owner=reviewer)
         if wait == agents_validate.AWAITING_SOURCE and ADDED in waiting:
             part += f", and the plan goes on with {'both' if len(picks) + len(waiting[ADDED]) == 2 else 'them all'}"
         said.append(part)

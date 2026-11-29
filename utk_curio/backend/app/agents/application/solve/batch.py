@@ -521,8 +521,10 @@ class SolveBatch:
         """Why a node waits for its source, by what it waits on (the loop's
         ``sourceWait``), in the words Solve this node says it with: the user's
         selection of its candidates, the source picked for it downloading into
-        the Data Catalog, or that source not installed yet. A pick the user
-        already made is never asked for again."""
+        the Data Catalog, or that source not installed yet, which for a dataset
+        an invited editor asked the dataflow's owner to add waits for her review
+        (``dataset_resolution.reviewer_of``). A pick the user already made is
+        never asked for again."""
         wait = evidence.get("sourceWait") or agents_dataset_resolution.WAITS_FOR_PICK
         if wait not in (agents_dataset_resolution.WAITS_FOR_DOWNLOAD, agents_dataset_resolution.WAITS_FOR_INSTALL):
             return "awaiting your dataset selection: " + str(evidence.get("detail") or "")[:240]
@@ -536,6 +538,11 @@ class SolveBatch:
         picked = agents_dataset_resolution._picks_detail(record) or "the source picked for it"
         if wait == agents_dataset_resolution.WAITS_FOR_DOWNLOAD:
             return f"awaiting its source: {picked} is downloading into the Data Catalog; Solve again once it lands"
+        reviewer = agents_dataset_resolution.reviewer_of(record)
+        if reviewer is not None:
+            # Only the owner applies an invited editor's request.
+            return (f"awaiting its source: {picked} waits {agents_dataset_resolution.owners_review(reviewer, 'it')}; "
+                    "Solve again once it is added")
         return (f"awaiting its source: {picked}, picked for it, is not installed yet; "
                 "install it from the Data Catalog, then Solve again")
 
