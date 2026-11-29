@@ -59,9 +59,9 @@ it("a Solve whose few rounds failed before it waited says both, and that nothing
   fireEvent.click(within(row).getByRole("button", { name: "Solve this node" }));
   const status = await within(row).findByRole("status");
   expect(status).toHaveTextContent(
-    "Awaiting a source: this node's Dataset Finder found no usable source, and its 3 rounds built from what the " +
-      "chat gives failed. Ask it in its chat for another search, then pick a source on its card, or add a dataset " +
-      "to the dataflow. Nothing was written.",
+    "Awaiting a source: this node's Dataset Finder found no usable source, and its 3 rounds built from the other " +
+      "sources at hand failed. Ask it in its chat for another search, then pick a source on its card, or add a " +
+      "dataset to the dataflow. Nothing was written.",
   );
   expect(status).not.toHaveTextContent(/generated/);
   expect(within(row).getByRole("button", { name: /^Open Dataset Finder/ })).toBeInTheDocument();

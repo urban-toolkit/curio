@@ -83,10 +83,11 @@ FOUND_NOTHING = (
     "then pick a source on its card"
 )
 #: What the same places say of such a loader once the three rounds that
-#: another source the check accepts gave it failed: both, and that a dataset
-#: added to the dataflow ends the wait too.
+#: another source the check accepts gave it failed: both, in words true of
+#: every such source, a saved key's among them, and that a dataset added to
+#: the dataflow ends the wait too.
 FOUND_NOTHING_AFTER_ROUNDS = (
-    "its Dataset Finder found no usable source, and its 3 rounds built from what the chat gives failed, "
+    "its Dataset Finder found no usable source, and its 3 rounds built from the other sources at hand failed, "
     "so ask it in its chat for another search, then pick a source on its card, or add a dataset to the dataflow"
 )
 #: A valid candidates block with no candidate in it.
@@ -472,6 +473,33 @@ class TestNoOtherLoaderIsHeldBack:
         assert reason.get("message") == (
             "10-year storm and 50-year storm need a source: the Dataset Finder of each found no usable "
             "source, so ask each one in its chat for another search, then pick a source on its card"
+        ), reason
+        assert _plan_session(h)["nodeStates"] == {"load_10": SEARCH, "load_50": SEARCH, "both": "created"}
+
+    def test_two_waiting_loaders_one_of_whose_rounds_failed_are_each_said_in_a_clause_of_its_own(
+        self, client, user_and_token, tmp_curio, monkeypatch
+    ):
+        """Both storms' loaders wait for another search, and the 10-year
+        storm's few rounds failed first, as the end of those rounds records it
+        (``dataset_resolution.wait_for_another_search`` with its rounds). The
+        Resume asks no model and pauses again, saying each loader in a clause
+        of its own, joined with "; ", each naming its own Finder, and only the
+        10-year storm's says its rounds failed. The answer to the second
+        review of #1660."""
+        user, token = user_and_token
+        h = _Harness(client, user, token, monkeypatch, plan=TWO_STORMS, discover_replies=[EMPTY], dl_replies=INVENTED)
+        h.simulate("auto")
+        node_10 = h.ref_ids()["load_10"]
+        node = next(n for n in h.spec()["dataflow"]["nodes"] if n.get("id") == node_10)
+        assert dr.wait_for_another_search(h.ukey, h.pid, node, asked_by=h.att, rounds=3) is not None
+        before = len(h.model_calls)
+        done = h.simulate("auto")[-1][1]
+        assert len(h.model_calls) == before, h.model_calls[before:]
+        reason = done.get("reason") or {}
+        assert (done.get("status"), reason.get("kind")) == ("paused", "awaiting-source"), done
+        assert [entry.get("ref") for entry in reason.get("nodes") or []] == ["load_10", "load_50"], reason
+        assert reason.get("message") == (
+            f"10-year storm needs a source: {FOUND_NOTHING_AFTER_ROUNDS}; 50-year storm needs a source: {FOUND_NOTHING}"
         ), reason
         assert _plan_session(h)["nodeStates"] == {"load_10": SEARCH, "load_50": SEARCH, "both": "created"}
 
