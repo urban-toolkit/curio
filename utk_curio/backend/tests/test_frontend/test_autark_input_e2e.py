@@ -13,8 +13,8 @@ first, would clip the one it draws, so only the tables it names are loaded (#886
 
 The first test needs no WebGPU. The others run the Autark node, which does: they
 skip without an adapter unless ``CURIO_REQUIRE_HARDWARE_WEBGPU=1`` (CI's GPU job),
-except the flat polygon, several-inputs, layer chip and two-city tests, which fail
-without one.
+except the flat polygon, overtaken drawing, several-inputs, layer chip and
+two-city tests, which fail without one.
 
 The two refusal tests also run ``held``: the map is still drawing the loader's
 rows on its own when its Play is clicked, and the Play's run reaches the map
@@ -53,6 +53,7 @@ from .utils import (
     run_all_and_wait,
     run_node_and_wait,
     run_node_and_wait_for_the_maps_it_feeds,
+    set_node_code,
     stub_login_and_enter_workflow,
     wait_for_node_settled,
     webgpu_adapter,
@@ -72,6 +73,18 @@ GDF_LOADER = (
     "return gpd.GeoDataFrame(\n"
     '    {"pop": [1, 2, 3]},\n'
     "    geometry=[Point(-87.63, 41.88), Point(-87.62, 41.89), Point(-87.61, 41.87)],\n"
+    '    crs="EPSG:4326",\n'
+    ")\n"
+)
+# The same loader with other points: the overtaken case changes the loader's
+# code to this, so the map's Play runs the loader again.
+GDF_LOADER_EDITED = (
+    "import geopandas as gpd\n"
+    "from shapely.geometry import Point\n"
+    "\n"
+    "return gpd.GeoDataFrame(\n"
+    '    {"pop": [4, 5, 6]},\n'
+    "    geometry=[Point(-87.64, 41.88), Point(-87.63, 41.89), Point(-87.62, 41.87)],\n"
     '    crs="EPSG:4326",\n'
     ")\n"
 )
@@ -377,27 +390,33 @@ def _assert_the_map_drew_first(page) -> None:
 #: that drawing.
 OVERTAKEN_RELEASE_MS = 500
 
+#: The longest the overtaken case holds the map's own drawing waiting for the
+#: Play's run to reach the map. Past it the held reads answer, and the test
+#: fails at once, naming a Play that never reached the map.
+OVERTAKEN_HOLD_MS = 30000
+
 # Before the app's own scripts, for the overtaken case: the order dev 0.17.448
 # showed when #1662 was checked there, made to happen every time. Running the
 # loader hands the map its rows, and once that run ends the map draws them on
 # its own, outside any run. A Play of the map is a second run.
 #
 # 1. Once a run has ended, every read of an output made while no run holds the
-#    run guard is held: the map's own drawing of the loader's rows waits for
-#    its input, under way.
+#    run guard is held, for OVERTAKEN_HOLD_MS at most: the map's own drawing of
+#    the loader's rows waits for its input, under way.
 # 2. The test plays the map. Once the Play's run reaches the map, its
 #    `triggerExec` goes up (read through window.__curio_reactFlow), and
 #    OVERTAKEN_RELEASE_MS later the held reads answer: the drawing under way
 #    ends while the Play's own drawing waits behind it.
-# 3. Each time the run guard comes down, what the map shows then is recorded,
-#    and so is each status the map shows.
+# 3. Each read of an output is recorded, with the file it reads, when it was
+#    asked and when it was answered. Each time the run guard comes down, what
+#    the map shows then is recorded, and so is each status the map shows.
 #
 # window.__curioTestOvertaken records it all, for the checks below.
-_OVERTAKEN_DRAWING_JS = r"""(map, releaseMs) => {
+_OVERTAKEN_DRAWING_JS = r"""(map, releaseMs, holdMs) => {
     if (window.top !== window) return;
     const state = window.__curioTestOvertaken = {
         heldReads: 0, triggerAtHold: null, triggerSeenAt: null, releasedAt: null,
-        guardDowns: [], statuses: [],
+        holdTimedOut: false, reads: [], guardDowns: [], statuses: [],
     };
     const realFetch = window.fetch.bind(window);
     const mapNode = `.react-flow__node[data-id="${map}"]`;
@@ -415,6 +434,7 @@ _OVERTAKEN_DRAWING_JS = r"""(map, releaseMs) => {
     let phase = 'before';
     const held = [];
     const release = () => {
+        if (phase === 'released') return;
         phase = 'released';
         state.releasedAt = Date.now();
         held.splice(0).forEach((answer) => answer());
@@ -427,6 +447,12 @@ _OVERTAKEN_DRAWING_JS = r"""(map, releaseMs) => {
             state.triggerSeenAt = Date.now();
             setTimeout(release, releaseMs);
         }, 20);
+        setTimeout(() => {
+            if (phase === 'released' || state.triggerSeenAt !== null) return;
+            clearInterval(poll);
+            state.holdTimedOut = true;
+            release();
+        }, holdMs);
     };
     new MutationObserver((records) => {
         for (const record of records) {
@@ -446,7 +472,16 @@ _OVERTAKEN_DRAWING_JS = r"""(map, releaseMs) => {
     });
     window.fetch = (input, init) => {
         const url = typeof input === 'string' ? input : String((input && input.url) || input || '');
-        if (phase !== 'released' && runsEnded > 0 && !runActive() && /\/outputs\/get\?/.test(url)) {
+        if (!/\/outputs\/get\?/.test(url)) return realFetch(input, init);
+        const file = new URL(url, window.location.href).searchParams.get('fileName');
+        const read = { file, askedAt: Date.now(), answeredAt: null, held: false };
+        state.reads.push(read);
+        const answer = () => realFetch(input, init).then((response) => {
+            read.answeredAt = Date.now();
+            return response;
+        });
+        if (phase !== 'released' && runsEnded > 0 && !runActive()) {
+            read.held = true;
             state.heldReads += 1;
             if (phase === 'before') {
                 phase = 'holding';
@@ -454,10 +489,10 @@ _OVERTAKEN_DRAWING_JS = r"""(map, releaseMs) => {
                 waitForThePlay();
             }
             return new Promise((resolve, reject) => {
-                held.push(() => realFetch(input, init).then(resolve, reject));
+                held.push(() => answer().then(resolve, reject));
             });
         }
-        return realFetch(input, init);
+        return answer();
     };
 }"""
 
@@ -470,17 +505,23 @@ _OWN_DRAWING_WAITS_JS = """(map) => {
         && !!el && el.getAttribute('data-curio-node-status') === 'running';
 }"""
 
-# True once the run guard has come down after the Play's run reached the map.
+# True once the run guard has come down after the Play's run reached the map,
+# or the hold ran out with no Play reaching the map.
 _PLAY_RUN_ENDED_JS = """() => {
     const state = window.__curioTestOvertaken;
-    return !!state && state.triggerSeenAt !== null
+    if (!state) return false;
+    if (state.holdTimedOut) return true;
+    return state.triggerSeenAt !== null
         && state.guardDowns.some((down) => down.at >= state.triggerSeenAt);
 }"""
 
 
 def _overtaken_drawing_script(map_id: str) -> str:
     """``_OVERTAKEN_DRAWING_JS`` as an init script for the map node *map_id*."""
-    return f"({_OVERTAKEN_DRAWING_JS})({json.dumps(map_id)}, {OVERTAKEN_RELEASE_MS});"
+    return (
+        f"({_OVERTAKEN_DRAWING_JS})({json.dumps(map_id)}, {OVERTAKEN_RELEASE_MS}, "
+        f"{OVERTAKEN_HOLD_MS});"
+    )
 
 
 def _overtaken_record(page) -> dict:
@@ -581,9 +622,12 @@ def test_a_play_that_reaches_the_map_while_it_draws_its_input_ends_once_its_own_
 ):
     """The map's own drawing of the loader's rows is under way when its
     Play's run reaches it (``_OVERTAKEN_DRAWING_JS``), the order dev 0.17.448
-    showed. That drawing still hands on what it drew, but the run ends once the
-    Play's own drawing has handed on: when the run's guard comes down, the map
-    already shows Done. Dev ended the run on the overtaken drawing's hand-on,
+    showed. The loader's code changes while the map draws, so the Play's run
+    runs the loader again and hands the map new rows, which the Play's own
+    drawing reads. The drawing under way still hands on what it drew, but the
+    run ends once the Play's own drawing has handed on: the run's guard comes
+    down after that drawing's read of the new rows was answered, with the map
+    already showing Done. Dev ended the run on the overtaken drawing's hand-on,
     while the map still showed it runs."""
     page.add_init_script(_overtaken_drawing_script(AUTK_ID))
     _open(page, app_frontend, current_server, username="autark_input_overtaken",
@@ -601,7 +645,9 @@ def test_a_play_that_reaches_the_map_while_it_draws_its_input_ends_once_its_own_
             f"the map's own drawing of the loader's rows never waited for its input: {_overtaken_record(page)!r}"
         ) from None
 
-    # The map's Play, while that drawing is under way.
+    # The loader's code changes, which runs nothing, and the map is played
+    # while its own drawing is under way: the Play's run runs the loader again.
+    set_node_code(page, LOADER_ID, GDF_LOADER_EDITED)
     play_node(page, AUTK_ID)
     try:
         page.wait_for_function(_PLAY_RUN_ENDED_JS, timeout=120000, polling=100)
@@ -609,6 +655,11 @@ def test_a_play_that_reaches_the_map_while_it_draws_its_input_ends_once_its_own_
         raise AssertionError(
             f"the Play's run did not end after it reached the map: {_overtaken_record(page)!r}"
         ) from None
+    record = _overtaken_record(page)
+    assert not record["holdTimedOut"], (
+        f"the Play's run did not reach the map within {OVERTAKEN_HOLD_MS} ms of the map's own drawing waiting "
+        f"for its input: the click on the map's Play was dropped, or its run never got to the map: {record!r}"
+    )
     status = wait_for_node_settled(page, AUTK_ID, node_type="autk-grammar", timeout_ms=120000)
 
     record = _overtaken_record(page)
@@ -617,14 +668,33 @@ def test_a_play_that_reaches_the_map_while_it_draws_its_input_ends_once_its_own_
     assert record["heldReads"] >= 1 and record["triggerSeenAt"] is not None and record["releasedAt"] is not None, (
         f"the map's own drawing was not under way when its Play's run reached it: {record!r}"
     )
+    # The map read two files: the loader's first rows, in its own drawing,
+    # held until the Play's run reached it, then the rows the Play's run made,
+    # in the Play's own drawing.
+    files = list(dict.fromkeys(read["file"] for read in record["reads"]))
+    assert len(files) == 2 and any(read["held"] for read in record["reads"] if read["file"] == files[0]), (
+        f"the map did not read the loader's first rows in its own drawing and the Play's rows in the Play's: "
+        f"{record!r}"
+    )
+    # The Play's own drawing starts once the drawing under way has ended, so it
+    # reads the Play's rows after the hold let that drawing read its own.
+    played_reads = [
+        read for read in record["reads"]
+        if read["file"] == files[1] and read["askedAt"] >= record["releasedAt"] and read["answeredAt"]
+    ]
+    assert played_reads, f"the Play's own drawing never read the rows the Play's run handed the map: {record!r}"
     ends = [down for down in record["guardDowns"] if down["at"] >= record["triggerSeenAt"]]
     assert len(ends) == 1, f"the run guard came down {len(ends)} times after the Play reached the map: {record!r}"
+    assert ends[0]["at"] >= min(read["answeredAt"] for read in played_reads), (
+        "the Play's run ended before the Play's own drawing had read the rows the run handed the map: "
+        f"it ended on the drawing it overtook: {record!r}"
+    )
     assert ends[0]["map"] == "done", (
-        f"the Play's run ended while the map showed {ends[0]['map']!r}, on the drawing it overtook, "
-        f"before its own drawing had handed on: {record!r}"
+        f"the Play's run ended while the map showed {ends[0]['map']!r}, before its own drawing had handed on: "
+        f"{record!r}"
     )
     detail = read_node_error_text(node_locator(page, AUTK_ID)) if status == "error" else ""
-    assert status == "done", f"the Play's drawing did not draw the loader's rows: {detail}"
+    assert status == "done", f"the Play's drawing did not draw the loader's new rows: {detail}"
 
 
 def test_a_dataframe_with_a_geometry_column_is_drawn(
