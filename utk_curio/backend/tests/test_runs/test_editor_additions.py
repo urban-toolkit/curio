@@ -1394,16 +1394,21 @@ def _with_her_rasterization(node_id: str):
 
 
 def test_her_sync_after_a_reconnect_that_carries_his_change_with_hers_is_hers_as_before(app, client, flow, sandbox):
-    """alice's tab holds a change of bob's tab that the server's doc does not
-    (as when the server lost the last change it relayed), and makes one of
-    its own while its connection is down: a node of her Rasterization, which
-    her lockfile names. Its sync, once the connection is back, carries both
-    in one transaction that took in only what her tab sent: hers, as before.
-    Her record gains Rasterization, the point is named after her, and bob's
-    play of her node gets her Rasterization's modules."""
+    """Both tabs have typed. alice's tab then holds a change of bob's tab that
+    the server's doc does not (as when the server lost the last change it
+    relayed), and makes one of its own while its connection is down: a node
+    of her Rasterization, which her lockfile names. Its sync, once the
+    connection is back, carries both, neither from its tab's first clock, in
+    one transaction that took in only what her tab sent: hers, as before. Her
+    record gains Rasterization, the point is named after her, and bob's play
+    of her node gets her Rasterization's modules."""
     from utk_curio.backend.app.collaboration import dataflow_docs, history, owner_uses
 
     alice, bob = _tab(app, flow, "alice"), _tab(app, flow, "bob")
+    assert alice.edit(_typed("helpers", "# hers\n"))[0].get("ok") is True
+    assert bob.edit(_typed("flood", "# his\n"))[0].get("ok") is True
+    alice.pump()
+    bob.pump()
     count = len(history.points(flow.key, flow.pid))
     alice.take(bob.hold(_in_trill(_with_node(_node("bobs")))))
     alice.hold(_in_trill(_with_her_rasterization("calc")))
@@ -1433,7 +1438,7 @@ def test_an_agents_write_for_her_among_tabs_that_type_is_hers_and_their_typing_t
     only what it made, so the agent's write is hers, as before, and each
     typing is its tab's. Her record gains Rasterization, bob's play of the
     agent's node gets its modules, and the history names each change after
-    who made it."""
+    who made it: her one typing point holds both her keys."""
     from utk_curio.backend.app.collaboration import dataflow_docs, history, owner_uses
 
     alice, bob = _tab(app, flow, "alice"), _tab(app, flow, "bob")
@@ -1462,3 +1467,7 @@ def test_an_agents_write_for_her_among_tabs_that_type_is_hers_and_their_typing_t
     typed = {(note["node"], str(point["by"]["account"])) for point in made if point.get("kind") == "typing"
              for note in point.get("notes") or []}
     assert typed == {("helpers", str(flow.alice.id)), ("calc", str(flow.bob.id))}, made
+    (hers,) = [point for point in made if point.get("kind") == "typing"
+               and str(point["by"]["account"]) == str(flow.alice.id)]
+    code = _code_in(history.dataflow_at(flow.key, flow.pid, hers["id"]), "helpers")
+    assert "# hers\n" in code and "# hers again\n" in code, f"her typing point holds {code!r}, not both her keys"
