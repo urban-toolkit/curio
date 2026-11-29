@@ -444,3 +444,33 @@ def test_an_editor_reads_what_his_own_validation_printed(app, client, flow):
 
     assert PRINTED["bus"] in _agent_reads(app, flow, "bob", "bus")
     assert PRINTED["bus"] in str(_build_context(flow, "bob", "bus")["runtime"].get("message") or "")
+
+
+# ---------------------------------------------------------------------------
+# Every reader names who reads
+# ---------------------------------------------------------------------------
+
+#: The app's readers of a run's text, and the keyword each call names its
+#: reader with. A call that names no one reads as the request's account, else
+#: the dataflow's owner: on a job's thread, which holds no request, that is
+#: not who asked.
+READERS = {"compose_node_context": "reader", "execute_read_tool": "reader", "last_failure": "seen"}
+
+
+def test_every_call_in_the_app_of_a_reader_of_a_runs_text_names_who_reads():
+    """Each call of a reader of a run's text in the backend's app names the
+    person it reads for, wherever it runs: a Solve's pool thread, the round of
+    a build, a Finder's or a delegated run's context, a chat's tool rounds."""
+    import ast
+    from pathlib import Path
+
+    app = Path(__file__).resolve().parents[2] / "app"
+    unnamed = []
+    for path in sorted(app.rglob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if not isinstance(node, ast.Call):
+                continue
+            name = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", None)
+            if name in READERS and READERS[name] not in {keyword.arg for keyword in node.keywords}:
+                unnamed.append(f"{path.relative_to(app)}:{node.lineno} {name}")
+    assert unnamed == [], f"calls that read a run's text for no one named: {unnamed}"
