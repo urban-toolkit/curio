@@ -491,12 +491,12 @@ def rows_or_manifests(user_key: str | None) -> Optional[dict[str, DatasetIndexEn
         return {}
     try:
         return reconcile_and_rows(user_key)
-    except Exception:  # noqa: BLE001 — read the manifests instead
+    except Exception:  # noqa: BLE001 - read the manifests instead
         _rollback()
         logger.debug("Dataset index unavailable for %s; reading manifests from disk", user_key, exc_info=True)
     try:
         return _rows_from_manifests(user_key)
-    except Exception:  # noqa: BLE001 — neither reads: the caller fails closed
+    except Exception:  # noqa: BLE001 - neither reads: the caller fails closed
         logger.warning("Neither the dataset index nor the manifests of %s read", user_key, exc_info=True)
         return None
 
