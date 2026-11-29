@@ -2050,8 +2050,11 @@ class TestHerRecordHoldsOnlyWhatHerOwnChangesNamed:
         assert _resolves(bob, h.pid, [hers, "imported.decoy"]) == {}
         listing = client.get(f"/api/datasets/catalog?dataflowId={h.pid}", headers=_auth(alice_token))
         assert listing.status_code == 200, listing.get_data(as_text=True)[:300]
-        # Her own upload no other dataflow uses leaves her store with her Remove, as on main.
-        assert ({i["id"]: i for i in listing.get_json()["items"]}.get(hers) or {}).get("installed") is not True
+        # Her own upload, which no other dataflow uses, leaves her drawer and her store with her Remove, as on main.
+        assert hers not in {i["id"] for i in listing.get_json()["items"]}, listing.get_json()["items"]
+        from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
+
+        assert not dataset_dir(h.ukey, folder).exists()
 
     def test_a_ref_pairing_her_folder_with_another_id_lists_nothing_of_hers(
         self, client, db, user_and_token, tmp_curio, monkeypatch
@@ -2186,3 +2189,216 @@ class TestTheWaitsOfAJoinedRequestAndAMissingFinder:
         h.validate("load")
         assert len(h.dl_calls) == built, h.dl_calls[built:]
         assert not _ran(h, hers), h.exec_payloads
+
+
+# ── The review of round 6 ────────────────────────────────────────────────────
+
+
+def _the_stats_builder_reads(h, monkeypatch, dataset_id: str) -> list:
+    """The Stats node's builder writes code reading *dataset_id*: the frames
+    it was asked, filled as it is asked."""
+    from utk_curio.backend.app.agents.infrastructure import providers
+
+    scripted = providers.run_chat_turn
+    asked: list = []
+
+    def _run(config, messages, **kwargs):
+        frame = (messages[-1].get("content") if messages else "") or ""
+        if "[delegated task" in frame and "discoveryReplyContract" not in frame and f'"nodeId": "{h.stats}"' in frame:
+            asked.append(frame)
+            return _reads(dataset_id)
+        return scripted(config, messages, **kwargs)
+
+    monkeypatch.setattr("utk_curio.backend.app.agents.infrastructure.providers.run_chat_turn", _run)
+    return asked
+
+
+def _her_stats_build_asked_her(client, db, user_and_token, monkeypatch):
+    """Her plan built a loader of a dataset Curio ships and its Stats node;
+    with Bob invited, her row's Solve of Stats wrote code reading a dataset of
+    hers the dataflow does not list, which asked her for it, the request
+    naming Stats. Returns the harness, acting as Alice, her token, her
+    dataset and the frames Stats' builder was asked."""
+    from utk_curio.backend.app.projects import access
+
+    alice, alice_token = user_and_token
+    _account(db, "bob", "Bob", BOB_TOKEN)
+    hers = _a_dataset(alice, "Library branches")
+    h = _Harness(client, alice, alice_token, monkeypatch, goal=f"load the pedestrians from {SHIPPED}",
+                 dl_replies=[_reads(SHIPPED)])
+    assert h.simulate("auto")[-1][1].get("status") == "completed"
+    access.add_editor(alice, h.pid, "bob")
+    asked = _the_stats_builder_reads(h, monkeypatch, hers)
+    h.validate("stats")
+    assert [(r["datasetId"], r["nodeIds"]) for r in _requests_of(client, h, alice_token)] == [(hers, [h.stats])]
+    return h, alice_token, hers, asked
+
+
+class TestARemoveAndAWaitHoldOnlyWhatTheyName:
+    """The round 6 review's F2, F3 and F5. Her Remove of a dataset took a
+    ref of his naming its id with another folder as the one removed: it
+    deleted that folder, though another dataflow of hers used it, and took
+    her ref to it off the dataflow. A node map's "id" key he set changed
+    what the node names unnoted, so her next change put his package and
+    model on her record. And a wait for her review held a node whatever its
+    code read now, on a dataset the dataflow came to list, and on a request
+    her Apply refuses."""
+
+    @pytest.mark.parametrize("his_first", [True, False], ids=["his ref first", "hers first"])
+    def test_her_remove_of_a_dataset_takes_off_only_its_own_folder(
+        self, client, db, user_and_token, tmp_curio, monkeypatch, his_first
+    ):
+        from utk_curio.backend.app.collaboration import owner_uses
+        from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
+        from utk_curio.backend.app.projects import access
+
+        alice, alice_token = user_and_token
+        bob = _account(db, "bob", "Bob", BOB_TOKEN)
+        hers, kept = _a_dataset(alice, "Library branches"), _a_dataset(alice, "Ward offices")
+        h = _Harness(client, alice, alice_token, monkeypatch)
+        for dataset_id in (hers, kept):
+            _her_add_to_project(client, h, alice_token, dataset_id)
+        body = {"name": "q", "spec": {"dataflow": {"nodes": [], "edges": [], "packages": []}}, "outputs": []}
+        other = client.post("/api/projects", json=body, headers=_auth(alice_token)).get_json()["id"]
+        added = client.post(f"/api/dataflows/{other}/datasets/install", json={"datasetId": kept},
+                            headers=_auth(alice_token))
+        assert added.status_code == 200, added.get_data(as_text=True)
+        access.add_editor(alice, h.pid, "bob")
+        hers_folder, kept_folder = _folder_of(alice, hers), _folder_of(alice, kept)
+        refs = list(h.spec()["dataflow"].get("datasets") or [])
+        forged = {"datasetId": hers, "dirName": kept_folder}
+        _bob_changes(h, bob, datasets=[forged, *refs] if his_first else [*refs, forged])
+        removed = client.delete(f"/api/dataflows/{h.pid}/datasets/{hers}", headers=_auth(alice_token))
+        assert removed.status_code == 200, removed.get_data(as_text=True)
+        left = [(r.get("datasetId"), r.get("dirName")) for r in h.spec()["dataflow"].get("datasets") or []]
+        assert (kept, kept_folder) in left, left
+        assert owner_uses.recorded(h.ukey, h.pid).dataset(kept_folder)
+        assert dataset_dir(h.ukey, kept_folder).exists(), "the folder another dataflow of hers uses went"
+        assert not dataset_dir(h.ukey, hers_folder).exists(), "her upload nothing uses stayed"
+
+    def test_a_nodes_id_his_tab_sets_puts_nothing_of_hers_on_her_record(self, tmp_curio, monkeypatch):
+        """A node map's "id" key is read as the node's id (``doc_mapping``'s
+        ``_node_out``), by which a node names its package and models."""
+        from types import SimpleNamespace
+
+        from pycrdt import Doc, Map, Text
+
+        from utk_curio.backend.app.collaboration import doc_mapping, owner_uses
+
+        flow = {"name": "t", "edges": [], "datasets": [], "packages": [],
+                "nodes": [{"id": "n1", "type": "PYTHON", "content": "x = 1"}]}
+        server = doc_mapping.new_doc()
+        doc_mapping.dataflow_to_doc(flow, server, doc_id="d")
+        entry = SimpleNamespace(doc=server, project_id="p", user_key="alice")
+        owner_uses.watch(entry)
+        held = {"record": owner_uses.Record(owner_uses._items(owner_uses.entries(flow)))}
+
+        def kept(user_key, project_id, before, after, *, by_owner, backfilled=()):
+            held["record"] = owner_uses._recorded_after(held["record"], before, after, by_owner=by_owner,
+                                                        backfilled=backfilled)
+
+        monkeypatch.setattr(owner_uses, "changed", kept)
+
+        def lands(tab, change, *, by_owner):
+            with tab.transaction():
+                change(tab)
+            with server.transaction():
+                server.apply_update(tab.get_update(server.get_state()))
+            owner_uses.noted(entry, by_owner=by_owner)
+
+        bob, alice = Doc(), Doc()
+        bob.apply_update(server.get_update())
+        lands(bob, lambda doc: doc.get("nodes", type=Map).__setitem__("his", Map({
+            "type": doc_mapping.encode("alice.private/tool@1"), "content": Text(""),
+            "metadata": Map({"modelRefs": doc_mapping.encode([{"id": "model.alice.weights"}])}),
+        })), by_owner=False)
+        lands(bob, lambda doc: doc.get("nodes", type=Map)["his"].__setitem__("id", doc_mapping.encode("renamed")),
+              by_owner=False)
+        alice.apply_update(server.get_update())
+        lands(alice, lambda doc: doc.get("nodes", type=Map).__setitem__("n2", Map({
+            "type": doc_mapping.encode("PYTHON"), "content": Text("y")})), by_owner=True)
+        packages = {item for kind, item in held["record"].items if kind == owner_uses.PACKAGES}
+        assert not {"alice.private@1", "model.alice.weights"} & packages, packages
+
+    def test_a_node_whose_code_reads_another_dataset_now_is_held_no_more(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        h, _alice_token, _hers, asked = _her_stats_build_asked_her(client, db, user_and_token, monkeypatch)
+        _bob_changes(h, h.user, h.stats, content=_reads(SHIPPED))
+        before = len(asked)
+        h.validate("stats")
+        assert len(asked) == before + 1, "the request held a node whose code reads another dataset now"
+
+    def test_her_own_ref_write_of_the_dataset_ends_the_hold(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        """Her tab's write of a ref to her dataset lists it, which settles no
+        request: the node waits on what the dataflow lists no more."""
+        h, alice_token, hers, asked = _her_stats_build_asked_her(client, db, user_and_token, monkeypatch)
+        refs = list(h.spec()["dataflow"].get("datasets") or [])
+        _bob_changes(h, h.user, datasets=[*refs, {"datasetId": hers, "dirName": _folder_of(h.user, hers),
+                                                  "origin": "imported", "installedAt": "2026-11-29T00:00:00Z"}])
+        assert [r["datasetId"] for r in _requests_of(client, h, alice_token)] == [hers]
+        before = len(asked)
+        h.validate("stats")
+        assert len(asked) == before + 1, "the request held a node on a dataset the dataflow lists"
+
+    def test_a_request_her_apply_refuses_holds_no_build(self, client, db, user_and_token, tmp_curio, monkeypatch):
+        """His build of Stats read a dataset of his own, which asked her for
+        it, the request naming Stats. Once she takes him off the dataflow his
+        request stands no more: her Apply of it refuses (409), and it holds
+        no build of hers."""
+        from utk_curio.backend.app.projects import access
+
+        alice, alice_token = user_and_token
+        bob = _account(db, "bob", "Bob", BOB_TOKEN)
+        his = _a_dataset(bob, "Ward offices")
+        h = _Harness(client, alice, alice_token, monkeypatch, goal=f"load the pedestrians from {SHIPPED}",
+                     dl_replies=[_reads(SHIPPED)])
+        assert h.simulate("auto")[-1][1].get("status") == "completed"
+        access.add_editor(alice, h.pid, "bob")
+        asked = _the_stats_builder_reads(h, monkeypatch, his)
+        h.token = BOB_TOKEN
+        h.validate("stats")
+        [request] = _requests_of(client, h, alice_token)
+        assert (request["datasetId"], request["nodeIds"]) == (his, [h.stats]), request
+        access.remove_editor(alice, h.pid, bob.id)
+        h.token = alice_token
+        before = len(asked)
+        h.validate("stats")
+        assert len(asked) == before + 1, "a request her Apply refuses held her build"
+        applied = client.post(f"/api/dataflows/{h.pid}/datasets/requests/{request['proposalId']}/apply",
+                              headers=_auth(alice_token))
+        assert applied.status_code == 409, applied.get_data(as_text=True)
+
+    @pytest.mark.parametrize("hers_is", ["a dataset she published", "a group with a layer published"])
+    def test_a_store_whose_index_does_not_read_is_hers_all_the_same(
+        self, client, db, user_and_token, tmp_curio, monkeypatch, hers_is
+    ):
+        """The round 6 review's F4: the index read answers nothing on any
+        failure, as it answers an empty store, and her published dataset, or
+        her group with a layer published, counted as Curio's. Her store is
+        read from its manifests then, and her build asks her."""
+        from utk_curio.backend.app.datasets.repositories import index as index_repo
+        from utk_curio.backend.app.projects import access
+
+        alice, alice_token = user_and_token
+        bob = _account(db, "bob", "Bob", BOB_TOKEN)
+        if hers_is == "a dataset she published":
+            named = _a_dataset(alice, "Library branches")
+            layers = [named]
+        else:
+            named = "gpkg.transitlayers"
+            layers = _a_layer_group(alice, named)
+        _publishes(alice, monkeypatch, tmp_curio, layers[0])
+        h = _Harness(client, alice, alice_token, monkeypatch, dl_replies=[_reads(named)])
+        access.add_editor(alice, h.pid, "bob")
+        _bob_changes(h, bob, h.load, goal=f"load the rows of {named}")
+
+        def unreadable(user_key):
+            raise RuntimeError("database is locked")
+
+        monkeypatch.setattr(index_repo, "reconcile_and_rows", unreadable)
+        h.simulate("auto")
+        assert not any(_ran(h, layer) for layer in layers), h.exec_payloads
+        assert [r["datasetId"] for r in _requests_of(client, h, alice_token)] == [named]
