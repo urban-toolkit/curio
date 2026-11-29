@@ -340,7 +340,7 @@ def _pause_follows(user_key: str, spec: dict, record: dict, session: dict, added
     )
 
 
-def follow_the_sources(user_key: str, spec: dict, *, keeps_the_pause: bool = False) -> list[dict]:
+def follow_the_sources(user_key: str, spec: dict, *, keeps_the_pause: bool = False, listed=frozenset()) -> list[dict]:
     """Each landed plan's waits follow its loaders' sources, in *spec*, the
     dataflow a writer holds under its spec lock after it changed a Dataset
     Finder's record. A plan node that waits for its source
@@ -366,7 +366,10 @@ def follow_the_sources(user_key: str, spec: dict, *, keeps_the_pause: bool = Fal
     what left it waiting (``waitedBy``: ``auto`` or ``step`` for Build &
     validate or a Step, ``node`` for a row's Solve, as ``sourceWaitBy``
     recorded it, else None), whether a pause still stands (``paused``) and
-    the mode of a Build & validate running on it (``running``, else None)."""
+    the mode of a Build & validate running on it (``running``, else None).
+    *listed*: what the dataflow lists by its owner's own record, which alone
+    ends a wait for another search (``validate.plan_wait_state``); with none,
+    such a wait stands."""
     moved: list[dict] = []
     for record in attachments.list_attachments(spec):
         session = record.get("builderSession")
@@ -379,7 +382,7 @@ def follow_the_sources(user_key: str, spec: dict, *, keeps_the_pause: bool = Fal
         for ref, state in states.items():
             if state not in agents_validate.SOURCE_WAITS:
                 continue
-            now = agents_validate.plan_wait_state(spec, node_ids.get(ref), user_key)
+            now = agents_validate.plan_wait_state(spec, node_ids.get(ref), user_key, listed=listed)
             if now != state:
                 states[ref] = now
                 refs.append(ref)
@@ -416,15 +419,20 @@ def follow_ended_searches(user_key: str, project_id: str, *, keeps_the_pause: bo
     *keeps_the_pause*) leaves a pause that named such a loader standing,
     saying its source was added, and its Resume builds it. Needs no request:
     the dataflow is read by its owner's key *user_key*, under its spec lock,
-    as it is now; a dataflow with no such loader costs one read of its
-    spec."""
-    if not agents_dataset_resolution.searches_ended(projects_storage.read_spec(user_key, project_id)):
+    as it is now; a dataflow with no such loader costs a read of its spec
+    and of her record. What the dataflow lists is its owner's own record
+    (``installed.listed_by_the_owner``): a ref an editor's tab wrote into its
+    doc ends no wait."""
+    from utk_curio.backend.app.datasets.repositories.installed import listed_by_the_owner
+
+    listed = listed_by_the_owner(user_key, project_id)
+    if not agents_dataset_resolution.searches_ended(projects_storage.read_spec(user_key, project_id), listed):
         return
     with projects_storage.spec_write_lock(user_key, project_id):
         spec = dataflow_docs.live(user_key, project_id)
-        if spec is None or not agents_dataset_resolution.searches_ended(spec):
+        if spec is None or not agents_dataset_resolution.searches_ended(spec, listed):
             return
-        if follow_the_sources(user_key, spec, keeps_the_pause=keeps_the_pause):
+        if follow_the_sources(user_key, spec, keeps_the_pause=keeps_the_pause, listed=listed):
             dataflow_docs.write(user_key, project_id, spec, dataflow_docs.by_curio(user_key, "dataset"))
 
 
@@ -996,11 +1004,14 @@ class SimulationDriver:
                 or "the sandbox is unreachable: retry when it is back",
             })
         if verdict == "fail":
-            return self._pause({
-                "kind": agents_validate.PAUSED_ON_A_FAILURE, "ref": ref,
-                "message": "validation failed and nothing was written: each attempt's code is in the "
-                "node's agent chat; edit the node or its inputs, then continue",
-            })
+            evidence = (validate_done or {}).get("evidence") or {}
+            # A run stopped before the sandbox for what it would read ran no
+            # attempt: the pause says why, not where each attempt's code is.
+            message = (f"{evidence.get('detail')}, so nothing ran or was written: edit the code that reads it, "
+                       "then continue") if evidence.get("kind") == agents_dataset_resolution.UNLISTED else (
+                "validation failed and nothing was written: each attempt's code is in the "
+                "node's agent chat; edit the node or its inputs, then continue")
+            return self._pause({"kind": agents_validate.PAUSED_ON_A_FAILURE, "ref": ref, "message": message})
         return None
 
     def _approve(self, ref):

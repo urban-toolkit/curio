@@ -107,6 +107,7 @@ export const NodeSolveRow: React.FC<{
             stoppedBy?: string;
             sourceWait?: string;
             reviewer?: string;
+            notRun?: string;
           }
         | undefined;
       if (done?.remedy) setRemedy(done.remedy);
@@ -121,6 +122,10 @@ export const NodeSolveRow: React.FC<{
         setReviewer(done.reviewer ?? "");
         setRoundsFailed(wait === "search" ? done.rounds ?? 0 : 0);
       }
+      else if (done?.verdict === "fail" && done.notRun)
+        // A run that would read a dataset the dataflow does not list while it
+        // has editors ran nothing: no attempt is listed with code it ran.
+        setNotice(`Not run: ${done.notRun}. Nothing was written.`);
       else if (done?.verdict === "fail")
         setNotice(
           // dev/127: the trail is a card in this chat now, with the code each

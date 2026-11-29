@@ -95,7 +95,7 @@ DECLINED = "declined"
 #: The evidence kind of a build whose run would read, while the dataflow has
 #: editors, a dataset the dataflow does not list and no request asks her for:
 #: nothing runs (:func:`before_the_run`).
-UNLISTED = "unlisted-dataset"
+UNLISTED = agents_dataset_resolution.UNLISTED
 
 
 # ── what a loader reads, and whose it is ────────────────────────────────────
@@ -470,8 +470,9 @@ def _not_run(loop, ids: list[str]) -> dict:
     """The outcome of a build whose run would read *ids*, which the dataflow
     does not list by its owner's own record, while it has editors, and which
     no request asks her for: nothing runs, and the build fails saying so,
-    the same for every dataset, whoever's store holds it."""
-    detail = f"Its run reads {', '.join(ids)}, which this dataflow does not list: nothing was run"
+    the same for every dataset, whoever's store holds it
+    (``dataset_resolution.unlisted_said``)."""
+    detail = agents_dataset_resolution.unlisted_said(ids)
     loop.rounds_trace.append(detail[:200])
     return {
         "verdict": "fail", "evidence": {"kind": UNLISTED, "detail": detail},

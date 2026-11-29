@@ -57,21 +57,22 @@ AWAITING_INSTALL = "awaiting-install"
 SOURCE_WAITS = (AWAITING_SOURCE, AWAITING_SEARCH, AWAITING_DOWNLOAD, AWAITING_INSTALL)
 
 
-def plan_wait_state(spec: dict, node_id: str | None, user_key: str) -> str:
+def plan_wait_state(spec: dict, node_id: str | None, user_key: str, *, listed=frozenset()) -> str:
     """The state a plan node whose source waited is in now, as its Dataset
     Finder's record in *spec* says (``dataset_resolution.source_wait``): it
     waits for the user's pick, for the user's ask for another search (with
     no card, until the card that search offers), for a download or for an
     install, or, when its source waits for nothing more, it is placed again
     (``created``): the pick resolved it, the download landed, the install was
-    applied, the dataflow holds a dataset since its Finder found nothing
-    (``dataset_resolution.search_ended``), or the record went and the next
-    validation asks the Finder again."""
+    applied, the dataflow lists a dataset by its owner's own record (*listed*)
+    since its Finder found nothing (``dataset_resolution.search_ended``), or
+    the record went and the next validation asks the Finder again. With no
+    *listed*, a wait for another search stands."""
     finder = agents_dataset_resolution.finder_attachment(spec, node_id, user_key=user_key) if node_id else None
     record = (finder or {}).get(agents_dataset_resolution.RECORD_KEY)
     record = record if isinstance(record, dict) else None
     wait = agents_dataset_resolution.source_wait(record)
-    if wait == agents_dataset_resolution.WAITS_FOR_SEARCH and agents_dataset_resolution.search_ended(spec, finder):
+    if wait == agents_dataset_resolution.WAITS_FOR_SEARCH and agents_dataset_resolution.search_ended(finder, listed):
         return "created"
     return {
         agents_dataset_resolution.WAITS_FOR_PICK: AWAITING_SOURCE,
@@ -355,8 +356,11 @@ def _say_she_was_asked(user_key, project_id, attachment_id, session_id, label, o
     line does."""
     evidence = outcome.get("evidence") or {}
     asked = evidence.get("askedOwner")
+    kind = evidence.get("kind")
     said = (f"{agents_loader_datasets.asked_said(label, asked)}." if isinstance(asked, dict)
-            else f"{evidence.get('detail')}." if evidence.get("kind") == agents_loader_datasets.DECLINED else None)
+            else f"{evidence.get('detail')}." if kind == agents_loader_datasets.DECLINED
+            else f"{label}: {evidence.get('detail')}, so nothing ran." if kind == agents_loader_datasets.UNLISTED
+            else None)
     if said and isinstance(session_id, str):
         sessions.append_turns(user_key, project_id, session_id, attachment_id, [sessions.make_turn("agent", said)])
 
@@ -735,8 +739,12 @@ def _settle_node_state(user_key, project_id, attachment_id, ref, verdict: str, *
                 # on past it with every node that does not read from it. A
                 # source picked while it was checked places it again, so the
                 # run builds it.
+                from utk_curio.backend.app.datasets.repositories.installed import listed_by_the_owner
+
                 node_id = (fresh_session.get("nodeIds") or {}).get(ref)
-                fresh_session["nodeStates"][ref] = plan_wait_state(fresh, node_id, user_key)
+                fresh_session["nodeStates"][ref] = plan_wait_state(
+                    fresh, node_id, user_key, listed=listed_by_the_owner(user_key, project_id),
+                )
             if fresh_session["nodeStates"].get(ref) in SOURCE_WAITS:
                 fresh_session.setdefault("sourceWaitBy", {})[ref] = by
             elif verdict != "infrastructure":

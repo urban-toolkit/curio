@@ -404,6 +404,20 @@ def owners_review(owner: str | None, what: str) -> str:
     return f"for {who} to add {what} from the requests in the Data Catalog's drawer"
 
 
+#: The evidence kind of a build whose run would read, while the dataflow has
+#: editors, a dataset the dataflow does not list by its owner's own record and
+#: that no request asks her for: nothing runs (``loader_datasets.before_the_run``).
+UNLISTED = "unlisted-dataset"
+
+
+def unlisted_said(dataset_ids) -> str:
+    """What every place that says such a build was stopped says of it, the
+    one phrase of its evidence, Solve this node, a plan's pause and the chat
+    that asked: "its run reads *dataset_ids*, which this dataflow does not
+    list"."""
+    return f"its run reads {', '.join(str(dataset_id) for dataset_id in dataset_ids)}, which this dataflow does not list"
+
+
 def waiting_on_user(spec: dict | None) -> dict[str, list[str]]:
     """Who waits for the user to pick a node's source, by attachment id: the
     ids of the nodes it waits on. A node's Dataset Finder waits while its
@@ -1476,7 +1490,7 @@ def found_nothing_said(finder_name: str | None, *, rounds: int = 0) -> str:
             "then pick a source on its card")
 
 
-def mark_found_nothing(spec: dict, attachment_id: str, *, detail: str, asked_by: str | None = None,
+def mark_found_nothing(spec: dict, attachment_id: str, *, detail: str, listed, asked_by: str | None = None,
                        rounds: int = 0) -> dict | None:
     """Record that the node's Dataset Finder *attachment_id*, asked before
     the node's first round, found no usable source while nothing is tied to
@@ -1484,8 +1498,9 @@ def mark_found_nothing(spec: dict, attachment_id: str, *, detail: str, asked_by:
     :func:`source_wait` reads as ``search``), with why (*detail*), the chat
     that asked (*asked_by*) beside the chats that asked before, which the
     card a search in the Finder's chat offers next reaches (:func:`offer_from_chat`),
-    and the datasets the dataflow holds now, so that one it holds since ends
-    the wait (:func:`search_ended`). The few rounds another source gave the
+    and the datasets the dataflow lists now by its owner's own record
+    (*listed*, ``installed.listed_by_the_owner``), so that one it lists since
+    ends the wait (:func:`search_ended`). The few rounds another source gave the
     node, when they failed first (*rounds*), are kept as ``roundsFailed``,
     which a plan's pause says. A card the record named, offered while nothing
     waited, stays named, so a pick on it is read against it. A pick, or
@@ -1501,7 +1516,7 @@ def mark_found_nothing(spec: dict, attachment_id: str, *, detail: str, asked_by:
         return None
     state: dict = {
         "status": STATE_FOUND_NOTHING, "detail": str(detail or "")[:300], "recordedAt": _now(),
-        "dataflowDatasets": sorted(held_datasets(spec)),
+        "dataflowDatasets": sorted(str(dataset_id) for dataset_id in listed or ()),
     }
     offered = current.get("discoveryId") if isinstance(current, dict) else None
     if isinstance(offered, str) and offered:
@@ -1514,19 +1529,23 @@ def mark_found_nothing(spec: dict, attachment_id: str, *, detail: str, asked_by:
     return state
 
 
-def search_ended(spec: dict | None, finder: dict | None) -> bool:
+def search_ended(finder: dict | None, listed) -> bool:
     """Whether the wait of the node of the Dataset Finder *finder*, whose
-    search found no usable source, ended since, by what the dataflow holds:
-    a dataset it did not hold when the Finder found nothing (Add to project),
-    which is tied to every loader of it (``grounding.datasets_tied_to``), so
-    the node's rounds may load it. The plan's ledger and a Solve's resolver
-    read it alike: the node waits for nothing, and its rounds run. False for
-    any other record."""
+    search found no usable source, ended since, by what the dataflow lists by
+    its owner's own record (*listed*, ``installed.listed_by_the_owner``): a
+    dataset it did not list when the Finder found nothing (her Add to
+    project), which is tied to every loader of it
+    (``grounding.datasets_tied_to``), so the node's rounds may load it. A ref
+    an editor's tab wrote into the dataflow's doc ends no wait. The plan's
+    ledger and a Solve's resolver read it alike: the node waits for nothing,
+    and its rounds run. False for any other record."""
     state = (finder or {}).get(RECORD_KEY)
     if not isinstance(state, dict) or state.get("status") != STATE_FOUND_NOTHING:
         return False
     then = state.get("dataflowDatasets")
-    return isinstance(then, list) and bool(held_datasets(spec) - {str(dataset_id) for dataset_id in then})
+    return isinstance(then, list) and bool(
+        {str(dataset_id) for dataset_id in listed or ()} - {str(dataset_id) for dataset_id in then}
+    )
 
 
 def rounds_failed(finder: dict | None) -> int:
@@ -1539,10 +1558,11 @@ def rounds_failed(finder: dict | None) -> int:
     return count if isinstance(count, int) and not isinstance(count, bool) and count > 0 else 0
 
 
-def searches_ended(spec: dict | None) -> bool:
-    """Whether the wait of any node of *spec* for another search ended
-    (:func:`search_ended`)."""
-    return any(search_ended(spec, record) for record in attachments.list_attachments(spec or {}))
+def searches_ended(spec: dict | None, listed) -> bool:
+    """Whether the wait of any node of *spec* for another search ended, by
+    what the dataflow lists by its owner's own record (*listed*,
+    :func:`search_ended`)."""
+    return any(search_ended(record, listed) for record in attachments.list_attachments(spec or {}))
 
 
 def wait_for_another_search(user_key: str, project_id: str, node: dict, *, asked_by: str | None = None,
@@ -1560,16 +1580,19 @@ def wait_for_another_search(user_key: str, project_id: str, node: dict, *, asked
     pick or candidates that came while the Finder ran wait now, and the
     caller goes on as for any Finder that found nothing."""
     from utk_curio.backend.app.collaboration import dataflow_docs
+    from utk_curio.backend.app.datasets.repositories.installed import listed_by_the_owner
     from utk_curio.backend.app.projects import storage as projects_storage
 
     node_id = str(node.get("id") or "")
+    listed = listed_by_the_owner(user_key, project_id)
     with projects_storage.spec_write_lock(user_key, project_id):
         spec = dataflow_docs.live(user_key, project_id)
         finder = finder_attachment(spec, node_id, user_key=user_key) if spec is not None else None
         if finder is None:
             return None
         detail = found_nothing_said(_finder_name(user_key, finder), rounds=rounds)
-        if mark_found_nothing(spec, finder["attachmentId"], detail=detail, asked_by=asked_by, rounds=rounds) is None:
+        if mark_found_nothing(spec, finder["attachmentId"], detail=detail, listed=listed, asked_by=asked_by,
+                              rounds=rounds) is None:
             return None
         dataflow_docs.write(user_key, project_id, spec, dataflow_docs.by_curio(user_key, "dataset"))
         builder = spec_reads._node_attachment_declaring(spec, "node.content.generate", node_id, user_key=user_key)

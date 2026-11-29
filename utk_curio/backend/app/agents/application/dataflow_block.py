@@ -66,14 +66,34 @@ def message(text: str) -> dict:
 # --- The parts ---------------------------------------------------------------------
 
 
-def datasets_in(items) -> tuple[block.Dataset, ...]:
+def listed_of(project_id: str, user=None) -> set[str]:
+    """What the dataflow *project_id* lists by its owner's own record
+    (``installed.listed_by_the_owner``), read in her store: the dataflow's
+    owner's, or, for a hosted guest's own copy, which has no row, the store of
+    *user*, the guest. Never the refs of the dataflow's doc, which an editor's
+    tab writes too."""
+    from utk_curio.backend.app.datasets.repositories.installed import listed_by_the_owner
+    from utk_curio.backend.app.projects.models import Project
+    from utk_curio.backend.app.projects.services import _owner_user_dir_key, _user_dir_key
+    from utk_curio.backend.extensions import db
+
+    project = db.session.get(Project, project_id)
+    if project is not None:
+        return listed_by_the_owner(_owner_user_dir_key(project), project_id)
+    return listed_by_the_owner(_user_dir_key(user), project_id) if user is not None else set()
+
+
+def datasets_in(items, listed=None) -> tuple[block.Dataset, ...]:
     """The rows of a Data Catalog listing read for a dataflow that the
-    dataflow has installed, each with the line the catalog gives it."""
+    dataflow has installed, each with the line the catalog gives it: with
+    *listed* (:func:`listed_of`), only those its owner's own record lists."""
     from utk_curio.backend.app.datasets.domain.catalog_item import loader_snippet
 
     rows = []
     for item in items or ():
         if not isinstance(item, dict) or not item.get("installed") or not item.get("id"):
+            continue
+        if listed is not None and str(item["id"]) not in listed:
             continue
         snippet = item.get("loaderSnippet")
         if not (isinstance(snippet, dict) and isinstance(snippet.get("code"), str) and snippet["code"].strip()):
@@ -85,8 +105,9 @@ def datasets_in(items) -> tuple[block.Dataset, ...]:
 
 def read_datasets(project_id: str, user=None) -> tuple[block.Dataset, ...]:
     """The dataflow's datasets (:func:`datasets_in`), from the Data Catalog as
-    *user* reads it, the request's account when None. A catalog that cannot
-    be read is no rows, logged."""
+    *user* reads it, the request's account when None, those its owner's own
+    record lists (:func:`listed_of`). A catalog that cannot be read is no
+    rows, logged."""
     try:
         from flask import g, has_request_context
 
@@ -97,10 +118,11 @@ def read_datasets(project_id: str, user=None) -> tuple[block.Dataset, ...]:
         # No usage counts: the block shows none, and counting reads every
         # dataflow of the account.
         listing = DatasetCatalogService(user).list_catalog(dataflow_id=project_id, consumer_counts=False)
+        listed = listed_of(project_id, user)
     except Exception:  # noqa: BLE001 - a broken catalog leaves the block without datasets
         log.warning("Could not read the Data Catalog for project %s's dataflow block", project_id, exc_info=True)
         return ()
-    return datasets_in((listing or {}).get("items"))
+    return datasets_in((listing or {}).get("items"), listed)
 
 
 def _models(user_key: str, project_id: str) -> tuple[block.Model, ...]:

@@ -696,16 +696,21 @@ def _rounds_at_most(node: dict | None, ctx, *, texts=()) -> int | None:
     return agents_budgets.FOUND_NOTHING_MAX_ATTEMPTS if _another_source_in(ctx) else 0
 
 
-def _rounds_since_found_nothing(spec: dict | None, node: dict, ctx, *, user_key: str, texts=()) -> int | None:
+def _rounds_since_found_nothing(spec: dict | None, node: dict, ctx, *, user_key: str, project_id: str,
+                                texts=()) -> int | None:
     """:func:`_rounds_at_most` of *node*, a loader that waits for another
     search since its Dataset Finder found nothing usable, as what came since
-    gives it: its whole budget for a dataset the dataflow holds that it did
-    not hold then (``dataset_resolution.search_ended``), which is tied to it,
-    or one tied to it since (the dataflow's task names its title, or the chat
+    gives it: its whole budget for a dataset the dataflow lists by its
+    owner's own record (``installed.listed_by_the_owner``) that it did not
+    list then (``dataset_resolution.search_ended``), which is tied to it, or
+    one tied to it since (the dataflow's task names its title, or the chat
     asked for it by its id); a few for another source the check accepts, such
-    as made-up data asked for in the chat; none while nothing came."""
+    as made-up data asked for in the chat; none while nothing came. A ref an
+    editor's tab wrote into the dataflow's doc is nothing that came."""
+    from utk_curio.backend.app.datasets.repositories.installed import listed_by_the_owner
+
     finder = agents_dataset_resolution.finder_attachment(spec, str(node.get("id") or ""), user_key=user_key)
-    if agents_dataset_resolution.search_ended(spec, finder):
+    if agents_dataset_resolution.search_ended(finder, listed_by_the_owner(user_key, project_id)):
         return None
     return _rounds_at_most(node, ctx, texts=texts)
 
@@ -869,7 +874,8 @@ def _source_resolver(
                     spec, node_id, user_key=user_key,
                 ),
             }
-        since = (_rounds_since_found_nothing(spec, node, grounding_ctx, user_key=user_key, texts=extra_texts)
+        since = (_rounds_since_found_nothing(spec, node, grounding_ctx, user_key=user_key,
+                                             project_id=project_id, texts=extra_texts)
                  if state["state"] == agents_dataset_resolution.STATE_FOUND_NOTHING and stage == "pre" else 0)
         if since != 0:
             # Its Finder found nothing usable, and its rounds may pass since:
@@ -1092,7 +1098,10 @@ def _run_page_budget(loop_ctx: dict | None) -> "egress.CallBudget":
 def _catalog_listing_items(project_id: str, user=None) -> list | None:
     """The datasets the datasets domain lists for this project, the SAME
     listing ``catalog.search`` serves, read as *user*, else as the request's
-    account; None, logged, when the catalog cannot be read."""
+    account; None, logged, when the catalog cannot be read. A row is of the
+    dataflow (``installed``) only when its owner's own record lists it
+    (``dataflow_block.listed_of``): a ref an editor's tab wrote into the
+    dataflow's doc ties nothing to a loader and reaches no builder."""
     try:
         from flask import g, has_request_context
 
@@ -1105,13 +1114,16 @@ def _catalog_listing_items(project_id: str, user=None) -> list | None:
         # No usage counts: the gate grounds no count, and counting reads every
         # dataflow of the account.
         listing = DatasetCatalogService(user).list_catalog(dataflow_id=project_id, consumer_counts=False)
+        listed = agents_dataflow_block.listed_of(project_id, user)
     except Exception:  # a broken catalog is data, never a run error
         log.warning(
             "Could not read the Data Catalog for source grounding (project %s): "
             "catalog paths are treated as unknown this run", project_id, exc_info=True,
         )
         return None
-    return [item for item in (listing or {}).get("items") or [] if isinstance(item, dict)]
+    items = [item for item in (listing or {}).get("items") or [] if isinstance(item, dict)]
+    return [{**item, "installed": False} if item.get("installed") and str(item.get("id")) not in listed else item
+            for item in items]
 
 
 def _catalog_grounding_refs(project_id: str, items: list | None = None) -> tuple[dict, dict]:

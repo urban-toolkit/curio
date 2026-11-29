@@ -725,6 +725,12 @@ def _not_fixed(label: str, outcome: dict, done: dict) -> str:
     if evidence.get("kind") == agents_loader_datasets.DECLINED:
         # The owner declined the dataset it was to read: nothing ran.
         return f"Not built: {evidence.get('detail')}. Nothing was generated or written."
+    if evidence.get("kind") == agents_loader_datasets.UNLISTED:
+        # Its run would read what the dataflow does not list while it has
+        # editors: nothing ran, so no attempt is listed with code it ran. Its
+        # row says the same (``notRun``).
+        done["notRun"] = str(evidence.get("detail") or "")
+        return f"Not run: {done['notRun']}. Nothing was written."
     text = (
         f"{head}: {label!r} still fails. Every attempt is listed below with the code it ran; "
         "nothing was written."
