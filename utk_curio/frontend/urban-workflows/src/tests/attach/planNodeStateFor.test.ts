@@ -128,6 +128,42 @@ describe("a landed plan's rows read their state from the plan's agent", () => {
     });
   });
 
+  // A batch's download line names the upstream node that downloads, often a
+  // package's node the plan landed approved: Track Objects, whose SAM 3
+  // weights download for the Python node below it. Its row is the only place
+  // the line shows. A notice that a node waits (pending, skipped) says nothing
+  // of a node built since, by its ledger or by its run: another tab's batch
+  // built it while this tab's chat was closed. Review of #1664's round 5,
+  // findings 2 and 4.
+  describe("the live batch's notices of a node built since", () => {
+    const DOWNLOADING = "Downloading model.safetensors, a file of the weights of model.curio.sam3: 1.21 of 3.44 GB (35%)";
+    const WAITING = "pending: awaiting your dataset selection: 4 candidates awaiting your selection";
+    const tracked = (nodeStates: Record<string, string>, nodeRuns: Record<string, string>, phase = "solving") =>
+      agent({
+        planProposal: {
+          ...agent().planProposal!, appliedRefs: ["track", "py"], nodeIds: { track: "nt", py: "np" },
+        },
+        builderSession: {
+          phase, planProposalId: "pp1", nodeStates, nodeIds: { track: "nt", py: "np" }, nodeRuns,
+        } as never,
+      });
+
+    it("an approved Track Objects keeps the batch's download line on its row", () => {
+      const state = planNodeStateFor(tracked({ track: "approved", py: "created" }, { np: "pending" }), card(), false, {
+        solveProgress: { np: "verifying" },
+        solveNotices: { nt: DOWNLOADING },
+      })!;
+      expect(state.notices).toEqual({ nt: DOWNLOADING });
+    });
+
+    it("a node another tab's batch built says no wait of this tab's batch", () => {
+      const state = planNodeStateFor(tracked({ track: "approved", py: "created" }, { np: "solved" }, "ready"), card(), false, {
+        solveNotices: { np: WAITING },
+      })!;
+      expect(state.notices).toEqual({});
+    });
+  });
+
   it("the nodes that wait for the person's pick: the agent's, and the batch's, not a wait upstream", () => {
     const state = planNodeStateFor(agent({ waitsForYou: ["na"] }), card(), false, {
       solveWaiting: [

@@ -1856,10 +1856,11 @@ class TestARowsSolveIsWorkOnItsNode:
     row's Solve and no Solve this node of its nodes starts, and while a Solve
     of the whole plan runs on it, no build of it, no row's Solve and no Solve
     this node of its nodes does. While Solve this node runs on one of its
-    nodes, no Solve of the whole plan starts. The server refuses each with
-    409 and says why, and each hold ends with the work that held it. Review
-    of #1635, B4, and of #1664's round 2 (finding 3), its round 5 (finding 6)
-    and the server's holds round 5 left to the tabs."""
+    nodes, no Solve of the whole plan and no build of it starts. The server
+    refuses each with 409 and says why, and each hold ends with the work that
+    held it. Review of #1635, B4, of #1664's round 2 (finding 3) and its
+    round 5 (finding 6), and of the server's holds round 5 left to the tabs
+    (the review of round 5, finding 3)."""
 
     def test_while_a_rows_solve_runs_its_node_takes_no_other_solve_and_its_plan_no_build(
         self, client, user_and_token, tmp_curio, monkeypatch
@@ -2104,17 +2105,52 @@ class TestARowsSolveIsWorkOnItsNode:
         assert build[0] == 409 and "the plan is being solved: Stop its Solve to build it" in build[1], build
         assert in_flight is None, in_flight
 
+    def test_while_solve_this_node_runs_on_a_node_of_the_plan_no_build_starts(
+        self, client, user_and_token, tmp_curio, monkeypatch
+    ):
+        """Solve this node runs on the loader: its Node Builder's live
+        ``solve-node`` job in this process. Another tab's Build & validate of
+        the plan, as the plan line's menu posts it, is refused with 409, in
+        words the line shows: a node of this plan is being solved, which the
+        build would validate beside it. It marks no build in flight. On
+        76f1ad6c41 it started (200). Review of #1664's round 5, finding 3."""
+        user, token = user_and_token
+        h = _Harness(client, user, token, monkeypatch)
+        node_builder = h.node_builder_attachment_id()
+        gate = threading.Event()
+
+        def _the_node_solve():
+            gate.wait(timeout=10)
+            yield "done", {}
+
+        node_solve = agent_jobs.start_job(
+            user_key=h.ukey, project_id=h.pid, attachment_id=node_builder,
+            kind="solve-node", job_id="a-node-solve", events=_the_node_solve(),
+        )
+        try:
+            build = _answered(client.post(
+                f"/api/agents/projects/{h.pid}/attachments/{h.att}/simulate",
+                json={"mode": "auto"}, headers=_auth(token),
+            ))
+            in_flight = _builder_session(h).get("simulatingSince")
+        finally:
+            gate.set()
+            node_solve.thread.join(timeout=5)
+        assert build[0] == 409 and "a node of this plan is being solved: wait for its Solve to end" in build[1], build
+        assert in_flight is None, in_flight
+
     @pytest.mark.parametrize("first, then", [
-        ("build", "solve"), ("row", "solve"), ("solve", "build"), ("solve", "row"),
+        ("build", "solve"), ("row", "solve"), ("solve", "build"), ("solve", "row"), ("node", "build"),
     ])
     def test_each_hold_ends_with_the_work_that_held_it(
         self, first, then, client, user_and_token, tmp_curio, monkeypatch
     ):
-        """Once a Build & validate, a row's Solve or a Solve of the whole plan
-        ran to its end, the work it held back starts (200): a Solve of the
-        whole plan after a build or a row's Solve, and a build or a row's
-        Solve after a Solve of the whole plan. The guard of the refusals
-        above: no hold outlives the work that held it. It passes on
+        """Once a Build & validate, a row's Solve, a Solve of the whole plan or
+        Solve this node ran to its end, the work it held back starts (200): a
+        Solve of the whole plan after a build or a row's Solve, a build or a
+        row's Solve after a Solve of the whole plan, and a build after Solve
+        this node on a node of the plan. The guard of the refusals above: no
+        hold outlives the work that held it. Its first four pairs pass on
         242487a5c4 too, which holds none of them."""
         user, token = user_and_token
         h = _Harness(client, user, token, monkeypatch)
@@ -2122,6 +2158,8 @@ class TestARowsSolveIsWorkOnItsNode:
             h.simulate("auto")
         elif first == "row":
             h.validate("load")
+        elif first == "node":
+            _solve_this_node(h, h.node_builder_attachment_id())
         else:
             ended = h.solve()
             assert ended.get("results"), ended
