@@ -409,7 +409,7 @@
 .planUndoKept {
   padding-top: 4px;
   font-size: 12px;
-  color: var(--curio-text-secondary);
+  color: var(--curio-text-body);
 }
 
 /* The plan's Details, under its foot. */

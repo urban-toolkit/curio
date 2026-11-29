@@ -58,12 +58,14 @@ function askedAbout(answer: unknown): AgentPlanTypedNode[] | null {
  * node's kind and what it reads and writes, its connections and its
  * scenarios.
  *
- * When people typed into a plan's nodes after it landed, its Undo asks
- * first: the server undoes nothing and names who typed where, and the card
- * asks in its Undo's place, naming them (`PlanUndoQuestion`). Undo anyway
- * asks the server again to undo it all the same; Keep, the default, closes
- * the question. Undone so, the card says what was typed is kept in
- * Provenance, in the version before the Undo.
+ * When a plan's nodes hold lines people typed into them after it landed,
+ * its Undo asks first: the server undoes nothing and names who typed where,
+ * and the card asks in its Undo's place, naming them (`PlanUndoQuestion`).
+ * Undo anyway asks the server again to undo it all the same; Keep, the
+ * default, closes the question. Undone so, the card says what was typed is
+ * kept in Provenance, in the version before the Undo. A plan's card that
+ * holds no plan of its own (`part.plan`) draws its lines and its Undo, and
+ * asks and says so the same, under its Undo.
  */
 export const AgentChangeCard: React.FC<{
   part: AgentChangePart;
@@ -186,6 +188,25 @@ export const AgentChangeCard: React.FC<{
         .filter((_, index) => planNodeState?.scenarioStates?.[String(index)] === "refused")
         .map((scenario) => scenario.name)
     : [];
+  // A plan's Undo that asks, in the Undo's place, and what its Undo anyway
+  // kept: on a plan's card that holds no plan of its own too.
+  const question =
+    asking && !undone ? (
+      <PlanUndoQuestion
+        typed={asking}
+        viewerAccount={viewerAccount}
+        busy={busy}
+        onUndoAnyway={() => void undo(true)}
+        onKeep={() => {
+          setAsking(null);
+          setKept(true);
+        }}
+      />
+    ) : null;
+  const keptLine =
+    undone && part.typed?.length ? (
+      <div className={styles.planUndoKept}>{planUndoKeptLine(part.typed, viewerAccount)}</div>
+    ) : null;
   return (
     <div className={styles.card} role="group" aria-label={`Change: ${part.summary}`} data-change-status={part.status}>
       <div className={`${styles.header} ${tintClassName ?? ""}`}>
@@ -224,21 +245,8 @@ export const AgentChangeCard: React.FC<{
             <span className={styles.planNodeSpacer} />
             {undoControl}
           </div>
-          {asking && !undone ? (
-            <PlanUndoQuestion
-              typed={asking}
-              viewerAccount={viewerAccount}
-              busy={busy}
-              onUndoAnyway={() => void undo(true)}
-              onKeep={() => {
-                setAsking(null);
-                setKept(true);
-              }}
-            />
-          ) : null}
-          {undone && part.typed?.length ? (
-            <div className={styles.planUndoKept}>{planUndoKeptLine(part.typed, viewerAccount)}</div>
-          ) : null}
+          {question}
+          {keptLine}
           {detailsOpen ? <PlanDetails id={detailsId} part={part} planNodeState={planNodeState} /> : null}
         </>
       ) : (
@@ -259,6 +267,8 @@ export const AgentChangeCard: React.FC<{
               ))
             : null}
           {undoControl ? <div className={styles.changeFoot}>{undoControl}</div> : null}
+          {question}
+          {keptLine}
         </>
       )}
       {said ? (

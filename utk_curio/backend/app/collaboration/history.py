@@ -88,6 +88,10 @@ AGENT = "agent"
 TYPING = "typing"
 EDIT = "edit"
 SAVED = "saved"
+#: The dataflow as it is, at the log's end, kept first by a change that
+#: takes typing away when the version on the canvas does not hold it
+#: (:func:`as_it_is`): a plan's Undo anyway.
+KEPT = "kept"
 PUT_BACK = "putBack"
 CODE = "code"
 RUN = "run"
@@ -1414,19 +1418,31 @@ def entry_in_use(records: list[dict], code: Optional[str]) -> Optional[int]:
     return max(ids, default=None)
 
 
+def _lines(code: Optional[str]) -> set[str]:
+    """The lines of *code* that are not blank, each as its text."""
+    return {line for line in (code or "").splitlines() if line.strip()}
+
+
 def typed_since(user_key: str, project_id: str, point: dict, node_ids: Iterable[str]) -> dict[str, list[dict]]:
-    """Who typed into each of *node_ids* since the point *point*, while the
-    node holds what they typed: each person (``by``, as a point names them)
-    whose typing in the node, or edit in its body, is a point made since or
-    is under way, after the last change an agent made to the node's code, in
-    the order the log has them. By node, each person once, in the order they
-    first typed there; a node no one typed into so, and one the doc no longer
-    holds, is left out. Typing under way that left the code as it began is
-    none, as it makes no point (:func:`_close`). Read under the doc's lock,
-    so typing under way counts as it stands."""
+    """Who typed into each of *node_ids*, since the point *point*, a line the
+    node still holds: each person (``by``, as a point names them) whose
+    typing in the node, or edit in its body, a point made since or under
+    way, added a line its code holds now. A typing's lines are the lines of
+    the code its records left that the code they found lacked, compared as
+    text, blank lines left out: a point's, the code at its records' end and
+    at their start; under way, at its last change's end and its first's
+    start, as its point would be (:func:`_close`). The plan's own writes and
+    an agent's, and a code put back, are no typing; what they leave is the
+    node's code now. So a person's lines that an agent's code or a code put
+    back replaced count no more, and those an agent's code kept, or a code
+    put back brought back, count again. By node, each person once, in the
+    order of their first typing that added such a line; a node no one typed
+    such a line into, and one the doc no longer holds, is left out. Read
+    under the doc's lock, so typing under way counts as it stands."""
     wanted = [str(node) for node in node_ids]
     with _held(user_key, project_id) as entry:
-        points_ = _read_points(entry.folder())
+        folder = entry.folder()
+        points_ = _read_points(folder)
         at = next((i for i, p in enumerate(points_) if p.get("id") == point.get("id")), None)
         if at is None:
             return {}
@@ -1436,37 +1452,71 @@ def typed_since(user_key: str, project_id: str, point: dict, node_ids: Iterable[
             if "doc" in p:
                 rank.setdefault(p["doc"], len(rank))
         rank.setdefault(entry.doc_id, len(rank))
-        # Each change to a wanted node's code: where the log has it, who made it, and whether a person typed it.
-        changes: dict[str, list[tuple]] = {node: [] for node in wanted}
+        # Each person's typing in a wanted node: its node, where the log has
+        # it, who, and where its records start and end (doc, day, start, end).
+        typings: list[tuple] = []
         for order, p in enumerate(points_[at:]):
-            if "doc" not in p:
-                continue
             by = p.get("by") or {}
-            typed = p.get("kind") in (TYPING, EDIT) and by.get("kind") == "person"
+            if "doc" not in p or p.get("kind") not in (TYPING, EDIT) or by.get("kind") != "person":
+                continue
+            span = (p["doc"], p.get("day") or "", p.get("start", 0), p.get("end", 0))
             for note in p.get("notes") or []:
-                node = str(note.get("node"))
-                if node in changes and note.get("kind") == _NOTE_EDIT:
-                    changes[node].append(((rank[p["doc"]], p.get("day") or "", p.get("end", 0), order), by, typed))
+                if str(note.get("node")) in wanted and note.get("kind") == _NOTE_EDIT:
+                    typings.append((str(note.get("node")), (rank[p["doc"]], span[1], span[3], order), by, span))
         state = _kept(entry)
         for typing in state.typing.values() if state is not None else ():
-            if typing.node in changes and (typing.parent is None
-                                           or _sha(_code_in(entry.doc, typing.node)) != typing.parent):
-                place = (rank.get(typing.doc, len(rank)), typing.day or "", typing.end, len(points_))
-                changes[typing.node].append((place, typing.by, True))
+            if typing.node in wanted:
+                span = (typing.doc, typing.day or "", typing.start, typing.end)
+                typings.append((typing.node, (rank.get(typing.doc, len(rank)), span[1], span[3], len(points_)),
+                                typing.by, span))
+        flows = _dataflows_at(folder, {(doc, day, offset) for _node, _where, _by, (doc, day, start, end) in typings
+                                       for offset in (start, end)})
+        now = doc_mapping.doc_to_dataflow(entry.doc)
         out: dict[str, list[dict]] = {}
         for node in wanted:
-            if _code_in(entry.doc, node) is None:
+            held = _node_code(now, node)
+            if held is None:
                 continue
+            holds = _lines(held)
             people: list[dict] = []
-            for _place, by, typed in sorted(changes[node], key=lambda change: change[0]):
-                if not typed:
-                    # An agent's code replaced what anyone typed before it.
-                    people = []
-                elif all(_account(by) != _account(seen) for seen in people):
+            for _node, _where, by, (doc, day, start, end) in sorted((t for t in typings if t[0] == node),
+                                                                     key=lambda typing: typing[1]):
+                added = (_lines(_node_code(flows.get((doc, day, end)), node))
+                         - _lines(_node_code(flows.get((doc, day, start)), node)))
+                if added & holds and all(_account(by) != _account(seen) for seen in people):
                     people.append(dict(by))
             if people:
                 out[node] = people
         return out
+
+
+def as_it_is(user_key: str, project_id: str, by: dict, what: str) -> Optional[dict]:
+    """A version of the dataflow as the doc holds it now, at the log's end,
+    named *what* (:data:`KEPT`), made only when the version on the canvas
+    does not hold it: a typing that ended late is listed after points made
+    since it, or a change that made no version of its own came after it.
+    The version made next, from this one, then has the dataflow it found for
+    its parent. The point, or ``None`` when the version on the canvas holds
+    the dataflow as it is, or the history is off."""
+    with _held(user_key, project_id) as entry:
+        if _first_made(entry):
+            # Its first points, made just now, hold the dataflow as it is.
+            return None
+        folder = entry.folder()
+        here = dataflow_docs.log_end(entry)
+        points_ = _read_points(folder)
+        head_id = head_of(points_)
+        head = next((p for p in points_ if p.get("id") == head_id), None)
+        if head is not None and "doc" in head:
+            place = (head["doc"], head.get("day"), head.get("end"))
+            if place == here:
+                return None
+            flow = _dataflows_at(folder, [place]).get(place)
+            if flow is not None and doc_mapping.same(flow, doc_mapping.doc_to_dataflow(entry.doc)):
+                return None
+        doc_id, day, end = here
+        return _add(entry, {"kind": KEPT, "what": what, "by": by, "doc": doc_id, "day": day, "start": end,
+                            "end": end})
 
 
 # ---------------------------------------------------------------------------
@@ -1481,6 +1531,17 @@ def _held(user_key: str, project_id: str):
             yield entry
     except dataflow_docs._NoDataflow as exc:
         raise HistoryError("This dataflow has no saved spec.", 404) from exc
+
+
+@contextmanager
+def holding(user_key: str, project_id: str):
+    """The dataflow's open doc's lock, held through the block, so no tab's
+    change comes between the reads and writes the block makes, each of which
+    takes the lock again (an RLock): a plan's Undo reads, ends the typing,
+    reads who typed and writes in one hold. A block that writes takes the
+    spec lock first, as a write takes them."""
+    with _held(user_key, project_id):
+        yield
 
 
 def note_run(user_key: str, project_id: str, by: dict, node_id: str, *, inputs: list, outputs: list,

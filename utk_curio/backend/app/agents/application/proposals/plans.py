@@ -924,10 +924,15 @@ def _only_the_plan_between(user_key: str, project_id: str, earlier: dict, later:
     return _outside_the_plan(left, change, fields) == _outside_the_plan(found, change, fields)
 
 
+#: The version of the dataflow as it is that a plan's Undo anyway makes first,
+#: when the version on the canvas does not hold it (``history.as_it_is``).
+KEPT_BEFORE_THE_UNDO = "Kept before the Undo"
+
+
 class AsksFirst(Exception):
-    """A plan's Undo that asks before it takes the plan away: people typed
-    into the plan's nodes since it landed (``typed``, :func:`_typed_into`).
-    Nothing was undone."""
+    """A plan's Undo that asks before it takes the plan away: the plan's
+    nodes hold lines people typed into them since it landed (``typed``,
+    :func:`_typed_into`). Nothing was undone."""
 
     def __init__(self, typed: list[dict]):
         super().__init__("Someone typed into this plan's nodes after it landed; nothing was undone.")
@@ -935,11 +940,12 @@ class AsksFirst(Exception):
 
 
 def _typed_into(user_key: str, project_id: str, first: dict, own: list, dataflow: dict) -> list[dict]:
-    """The plan's nodes *own* people typed into since its first write
-    (*first*) and still hold what they typed (``history.typed_since``), in
-    the plan's order: each named as its header names it, told apart from the
-    others named with it (``told_apart``), with who typed into it, by account
-    and name. What the plan's Undo asks about first."""
+    """The plan's nodes *own* that still hold a line a person typed into them
+    since its first write (*first*), with the people whose lines they hold
+    (``history.typed_since``), in the plan's order: each named as its header
+    names it, told apart from the others named with it (``told_apart``),
+    with those people by account and name. What the plan's Undo asks about
+    first."""
     typed = history.typed_since(user_key, project_id, first, own)
     if not typed:
         return []
@@ -977,17 +983,23 @@ def _undo_plan(user_key: str, project_id: str, attachment_id: str, change: dict,
     change"), since what it leaves is the dataflow now without what the plan
     wrote, not the version before the plan, which it names (``restores``).
 
-    When people typed into the plan's nodes since it landed and still hold
-    what they typed (:func:`_typed_into`), it asks first, once nothing refuses
-    it: :class:`AsksFirst`, with nothing changed and no typing ended. *anyway*
+    When the plan's nodes still hold lines people typed into them since it
+    landed (:func:`_typed_into`), it asks first, once nothing refuses it:
+    :class:`AsksFirst`, with nothing changed and no typing ended. *anyway*
     goes ahead. Before the put-back, the typing under way in the plan's nodes
-    ends, each its own version (``history.end_typing_in``), so the version
-    before the Undo holds what was typed. Answers the canvas mutations a tab
-    no doc binds takes, and who typed where (none when no one did)."""
+    ends, each its own version (``history.end_typing_in``), and when the
+    version on the canvas then does not hold the dataflow as it is, as when a
+    typing it ended ends before one listed above it, a version of the
+    dataflow as it is comes first (``history.as_it_is``,
+    :data:`KEPT_BEFORE_THE_UNDO`): so the version before the Undo holds what
+    was typed. It reads the dataflow, asks, ends the typing and writes in one
+    hold of the doc's lock (``history.holding``), taken after the spec lock,
+    so no tab's change comes between. Answers the canvas mutations a tab no
+    doc binds takes, and who typed where (none when no one did)."""
     from utk_curio.backend.app.projects import storage as projects_storage
 
     change_id = change["changeId"]
-    with projects_storage.spec_write_lock(user_key, project_id):
+    with projects_storage.spec_write_lock(user_key, project_id), history.holding(user_key, project_id):
         points = history.points(user_key, project_id)
         steps = [i for i, p in enumerate(points) if p.get("change") == change_id]
         if not steps or not points[steps[0]].get("parent"):
@@ -1031,6 +1043,9 @@ def _undo_plan(user_key: str, project_id: str, attachment_id: str, change: dict,
             # What anyone typed in the plan's nodes is a version before the Undo takes them away.
             history.end_typing_in(user_key, project_id, own)
             typed = _typed_into(user_key, project_id, first, own, current)
+            if typed:
+                # The version before the Undo is the dataflow as the Undo found it, what was typed in it.
+                history.as_it_is(user_key, project_id, by, KEPT_BEFORE_THE_UNDO)
             put = put_back()
         except history.KeptWouldChange as exc:
             # A field it keeps names what it takes away: a scenario made after the plan holding its node.
