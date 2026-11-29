@@ -23,7 +23,9 @@ every member sees the text of a run on a dataset the dataflow lists or one
 Curio ships.
 
 A run handed a saved Node code key of its runner's read what only they may,
-whatever datasets it read. A read that names no one, on a job's thread that
+whatever datasets it read, and so did every run that read its output, a
+validation of a plan's Solve that reuses it in place of running it again
+among them. A read that names no one, on a job's thread that
 holds no request, reads as no one, so it hands no run's text: whoever the job
 is for is not known to have run it or to read what it read. A build is told when a
 run's text was withheld from it (``textWithheld``), and a failure withheld
@@ -69,6 +71,8 @@ PRINTED = {
     "coll": "COLLECTION-ROWS rec-1.wav",
     "group": "GROUP-ROWS Clark,22",
     "keyed": "KEYED-ROWS tract,people",
+    "fromkey": "FROM-KEY tract,people",
+    "fromkey2": "FROM-KEY-AGAIN tract,people",
 }
 
 #: The saved Node code key alice's ``keyed`` node reads its rows with; a
@@ -79,6 +83,18 @@ KEYED = {"id": "keyed", "type": CODE, "goal": "show the census rows", "content":
     'rows = requests.get("https://api.census.gov/data", params={"key": curio_secret("census")}).text\n'
     "print(rows)\nreturn rows"
 )}
+#: ``fromkey`` prints its input, what ``keyed`` returns, and ``fromkey2``
+#: prints what ``fromkey`` returns: neither names a key or a dataset.
+FROM_KEY = [
+    {"id": "fromkey", "type": CODE, "goal": "show what the census rows hold",
+     "content": "# node fromkey\nprint(input_0)\nreturn input_0"},
+    {"id": "fromkey2", "type": CODE, "goal": "show them again",
+     "content": "# node fromkey2\nprint(input_0)\nreturn input_0"},
+]
+KEY_EDGES = [
+    {"id": "keyed-fromkey", "source": "keyed", "target": "fromkey"},
+    {"id": "fromkey-fromkey2", "source": "fromkey", "target": "fromkey2"},
+]
 
 
 def _node_of(code: str) -> str:
@@ -176,13 +192,13 @@ def flow(client, db, user_and_token, sandbox, tmp_path, monkeypatch):
     )
 
 
-def _another_dataflow(client, flow, nodes: list) -> SimpleNamespace:
-    """A second dataflow of alice's, of *nodes*, with bob invited to edit it."""
+def _another_dataflow(client, flow, nodes: list, edges: list | None = None) -> SimpleNamespace:
+    """A second dataflow of alice's, of *nodes* and *edges*, with bob invited to edit it."""
     from utk_curio.backend.app.projects import access
 
     resp = client.post("/api/projects", data=json.dumps({
         "name": "Recordings and transit",
-        "spec": {"dataflow": {"name": "Recordings and transit", "nodes": nodes, "edges": []}},
+        "spec": {"dataflow": {"name": "Recordings and transit", "nodes": nodes, "edges": list(edges or [])}},
         "outputs": [],
     }), headers=auth_headers(flow.tokens["alice"]))
     assert resp.status_code == 201, resp.get_data(as_text=True)
@@ -206,10 +222,12 @@ def _play(client, flow, who: str, node_id: str, input_ref: dict | None = None) -
     return resp.get_json()
 
 
-def _validate(flow, who: str, node_id: str, secrets: dict | None = None) -> dict:
+def _validate(flow, who: str, node_id: str, secrets: dict | None = None, prior_outputs: dict | None = None) -> dict:
     """A validation of *node_id* by *who*, as a Solve's round runs one: the
     datasets resolved as that account, the run journaled in the dataflow,
-    handed *secrets*, the saved keys its code names, as a round hands them."""
+    handed *secrets*, the saved keys its code names, as a round hands them,
+    and *prior_outputs*, the outputs of the nodes a plan's Solve passed in
+    its earlier waves, which the run reuses in place of running them."""
     from utk_curio.backend.app.agents.domain import validation
     from utk_curio.backend.app.execution import node_exec
     from utk_curio.backend.app.projects import storage as projects_storage
@@ -222,6 +240,7 @@ def _validate(flow, who: str, node_id: str, secrets: dict | None = None) -> dict
         exec_fn=_exec, exec_user_key=flow.key, acting_user=user,
         dataset_paths=node_exec.resolve_dataset_paths(content, flow.pid, user) or None,
         collections={}, media_dir=None, **({"secrets": secrets} if secrets else {}),
+        **({"prior_outputs": prior_outputs} if prior_outputs else {}),
     )
     assert result["verdict"] == "pass", result
     return result
@@ -422,6 +441,76 @@ def test_an_editor_reads_none_of_what_the_owners_run_with_her_saved_key_printed(
     _validate(other, "alice", "keyed", secrets={"census": KEY_VALUE})
     read = _agent_reads(app, other, "bob", "keyed")
     assert PRINTED["keyed"] not in read, f"bob's agent read what alice's validation with her key printed: {read}"
+
+
+def _keyed_flow(client, flow) -> SimpleNamespace:
+    """A dataflow of alice's, bob invited: ``keyed`` reads census rows with a
+    saved key, ``fromkey`` prints what ``keyed`` returns, and ``fromkey2``
+    what ``fromkey`` returns."""
+    return _another_dataflow(client, flow, [KEYED, *FROM_KEY], edges=KEY_EDGES)
+
+
+def _plan_solve_with_a_key(other, who: str) -> None:
+    """What a plan Solve of *who*'s validates of ``keyed`` and ``fromkey``,
+    wave by wave: ``keyed``, handed *who*'s saved key, then ``fromkey``,
+    which reuses the output ``keyed`` passed with (the batch's
+    ``prior_outputs``) and is handed no key, since its own code names none
+    (``VerifiedRounds._round_secrets``)."""
+    _validate(other, who, "keyed", secrets={"census": KEY_VALUE})
+    _validate(other, who, "fromkey", prior_outputs={"keyed": {"path": "art-keyed", "dataType": "dataframe"}})
+
+
+def test_an_editor_reads_none_of_what_a_node_printed_of_the_owners_keyed_run_in_her_plan_solve(
+    app, client, flow,
+):
+    """alice's plan Solve passes ``keyed`` with her key, then validates
+    ``fromkey``, which prints the rows ``keyed`` read, reusing its output
+    rather than running it again. What ``fromkey`` printed read what her key
+    read: bob's agent and his build's node context hold none of it."""
+    other = _keyed_flow(client, flow)
+    _plan_solve_with_a_key(other, "alice")
+
+    read = _agent_reads(app, other, "bob", "fromkey")
+    assert PRINTED["fromkey"] not in read, (
+        f"bob's agent read what fromkey printed of alice's keyed rows in her plan Solve: {read}"
+    )
+    context = json.dumps(_build_context(other, "bob", "fromkey"))
+    for node_id in ("keyed", "fromkey"):
+        assert PRINTED[node_id] not in context, (
+            f"bob's build was handed what {node_id} printed of alice's keyed rows: {context}"
+        )
+
+
+def test_the_owner_reads_none_of_what_a_node_printed_of_an_editors_keyed_run_in_his_plan_solve(
+    app, client, flow,
+):
+    """The other way round: bob's plan Solve passes ``keyed`` with a key of
+    his, then ``fromkey`` reusing its output, both journaled in alice's
+    dataflow. Neither her agent nor her node reads what ``fromkey`` printed
+    of his rows."""
+    other = _keyed_flow(client, flow)
+    _plan_solve_with_a_key(other, "bob")
+
+    read = _agent_reads(app, other, "alice", "fromkey")
+    assert PRINTED["fromkey"] not in read, (
+        f"alice's agent read what fromkey printed of bob's keyed rows in his plan Solve: {read}"
+    )
+    shown = json.dumps(_node_runtime(client, other, "alice", "fromkey"))
+    assert PRINTED["fromkey"] not in shown, f"alice's node read what fromkey printed of bob's keyed rows: {shown}"
+
+
+def test_a_play_downstream_of_a_reused_keyed_run_prints_nothing_to_an_editor(app, client, flow):
+    """After alice's plan Solve, she plays ``fromkey2`` on what ``fromkey``
+    returned: it read what ``fromkey``'s run read, her key's rows, which is
+    not known to anyone but her, so bob's agent reads none of what it printed."""
+    other = _keyed_flow(client, flow)
+    _plan_solve_with_a_key(other, "alice")
+    _play(client, other, "alice", "fromkey2", {"path": "art-fromkey", "dataType": "dataframe"})
+
+    read = _agent_reads(app, other, "bob", "fromkey2")
+    assert PRINTED["fromkey2"] not in read, (
+        f"bob's agent read what alice's Play of fromkey2 printed of her keyed rows: {read}"
+    )
 
 
 def test_an_editors_build_is_told_that_a_runs_text_was_withheld_from_it(client, flow):
@@ -642,6 +731,46 @@ def test_the_owner_reads_what_an_editors_validation_on_her_listed_dataset_printe
     assert PRINTED["trees"] in json.dumps(_node_runtime(client, flow, "alice", "trees"))
 
 
+def test_the_owners_chat_turn_reads_what_her_own_run_printed(client, flow, monkeypatch):
+    """alice asks her Researcher, attached to ``salaries``, what it printed.
+    The turn runs as a job, on a thread of its own, in her request taken on
+    again (``turn_jobs``, ``askers.as_asked``), and its tool round names no
+    reader, so its ``node.runtime.read`` reads as that request's account,
+    hers: the model is handed what her own run printed. A read for no one
+    hands no run's text, so this is the path a chat turn's reads hang on."""
+    _play(client, flow, "alice", "salaries")
+    calls: list = []
+
+    def _fake_stream(config, messages, usage_out=None, **kwargs):
+        calls.append(messages)
+        if len(calls) == 1:
+            yield '```curio.v1\n{"toolRequest": {"tool": "node.runtime.read", "params": {}}}\n```'
+        else:
+            yield "It printed her salaries."
+
+    monkeypatch.setattr("utk_curio.backend.app.agents.infrastructure.providers.stream_chat_turn", _fake_stream)
+    monkeypatch.setattr("utk_curio.backend.app.agents.infrastructure.providers.run_chat_turn",
+                        lambda config, messages, **kwargs: "Her salaries")
+    headers = auth_headers(flow.tokens["alice"])
+    coord = "agent.curio.researcher@1"
+    client.post(f"/api/agents/projects/{flow.pid}/install", data=json.dumps({"coord": coord}), headers=headers)
+    attached = client.post(f"/api/agents/projects/{flow.pid}/attachments", data=json.dumps({
+        "coord": coord, "target": {"kind": "node", "targetId": "salaries"},
+    }), headers=headers)
+    assert attached.status_code == 201, attached.get_data(as_text=True)
+    resp = client.post(
+        f"/api/agents/projects/{flow.pid}/attachments/{attached.get_json()['attachmentId']}/run/stream",
+        data=json.dumps({"message": "What did salaries print?"}), headers=headers,
+    )
+    assert resp.status_code == 200, resp.get_data(as_text=True)
+    resp.get_data(as_text=True)  # followed to the turn's end
+
+    assert len(calls) == 2, calls
+    handed = calls[1][-1]["content"]
+    assert handed.startswith("[tool result] node.runtime.read: ok"), handed
+    assert PRINTED["salaries"] in handed, f"alice's own chat turn was not handed what her own run printed: {handed}"
+
+
 # ---------------------------------------------------------------------------
 # What a read costs
 # ---------------------------------------------------------------------------
@@ -649,9 +778,9 @@ def test_the_owner_reads_what_an_editors_validation_on_her_listed_dataset_printe
 def test_a_plan_solve_looks_up_a_dataset_once_for_all_its_reads_of_a_runs_text(client, flow, monkeypatch):
     """The builds of bob's plan Solve each read alice's runs on her salaries:
     the batch's pool looks her salaries up for him once, as it looks up the
-    paths its rounds read, and its later reads use what that lookup found."""
+    paths its rounds read, and its later reads use what that lookup found.
+    The builds run as the pool's threads run them (``_on_a_pool_thread``)."""
     from utk_curio.backend.app.datasets.service import DatasetCatalogService
-    from utk_curio.backend.app.execution import run_text
 
     _salaries_and_what_printed_them(client, flow)
     batch, spec, nodes = _batch(flow, "bob")
@@ -663,16 +792,49 @@ def test_a_plan_solve_looks_up_a_dataset_once_for_all_its_reads_of_a_runs_text(c
         return resolve(self, ids, *args, **kwargs)
 
     monkeypatch.setattr(DatasetCatalogService, "resolve_execution_paths", counted)
-    builds = run_text.carrying(
+    builds = batch._on_a_pool_thread(
         lambda: [batch._worker_inputs(node_id, nodes[node_id], spec, None)["nodeContext"]
                  for node_id in ("salaries", "printed")],
-        batch.dataset_lookups, batch.text_lookups,
     )
     contexts = builds()
 
     assert len(asked) == 1, f"the batch looked alice's salaries up for bob more than once: {asked}"
     for context in contexts:
         assert PRINTED["salaries"] not in json.dumps(context), context
+
+
+def test_a_lookup_that_fails_is_not_kept_for_the_rest_of_a_plan_solve(client, flow, monkeypatch):
+    """On bob's plan Solve, the lookup of whether he may read alice's street
+    trees fails: the build it was for reads none of what her run on them
+    printed, failing closed. The batch keeps nothing of a lookup that
+    failed, so once the database answers again the next build looks again,
+    and reads it: the trees her dataflow lists are his to read."""
+    from utk_curio.backend.app.datasets.service import DatasetCatalogService
+    from utk_curio.backend.app.execution import run_text
+
+    _play(client, flow, "alice", "trees")
+    batch, spec, nodes = _batch(flow, "bob")
+    failing = {"now": True}
+    resolve = DatasetCatalogService.resolve_execution_paths
+
+    def flaky(self, ids, *args, **kwargs):
+        if failing["now"]:
+            raise RuntimeError("the database went away")
+        return resolve(self, ids, *args, **kwargs)
+
+    monkeypatch.setattr(DatasetCatalogService, "resolve_execution_paths", flaky)
+    build = run_text.carrying(
+        lambda: batch._worker_inputs("trees", nodes["trees"], spec, None)["nodeContext"]["runtime"],
+        batch.dataset_lookups, batch.text_lookups,
+    )
+    first = build()
+    failing["now"] = False
+    second = build()
+
+    assert first.get("textWithheld") is True and "message" not in first, first
+    assert PRINTED["trees"] in str(second.get("message") or ""), (
+        f"the batch kept a lookup that failed, so bob's next build reads no text of the listed trees' run: {second}"
+    )
 
 
 # ---------------------------------------------------------------------------
