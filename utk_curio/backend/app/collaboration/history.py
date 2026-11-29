@@ -15,7 +15,10 @@ point a transaction whoever made it; an agent's change; a person's typing in a
 node, once they pause :data:`TYPING_PAUSE_S` or leave its editor; a Map Editor
 edit; File > Save; a version put back; a node's code put back. A version's
 parent is the version on the canvas when it was made, so after a put-back the
-next change branches from the version put back.
+next change branches from the version put back. A transaction that took in
+what another input left waiting for it is no one's
+(``dataflow_docs.TAKEN_IN_ORIGIN``): its point names no one, and it ends the
+typing under way, so no person's typing point holds it.
 
 **Entries.** A node's run or edit is a note on a point: a run names the kinds of
 data it read and returned and its times, an edit its label. Its code is the
@@ -709,6 +712,10 @@ def _remember_codes(entry, touched: Touched) -> None:
 def _record_change(entry, change: Change, point: Optional[dict], touched: Touched,
                    before: dict[str, Optional[str]]) -> None:
     state = _state(entry)
+    if change.origin == dataflow_docs.TAKEN_IN_ORIGIN:
+        # No one's change (dataflow_docs._its_own): no person's typing spans
+        # it, so each typing under way is its point first, ending before it.
+        close_typing(entry)
     by = (point or {}).get("by") or _by(change.origin)
     for node in touched.contents:
         state.authors[node] = by
