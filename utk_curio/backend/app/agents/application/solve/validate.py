@@ -359,7 +359,7 @@ def _say_she_was_asked(user_key, project_id, attachment_id, session_id, label, o
     kind = evidence.get("kind")
     said = (f"{agents_loader_datasets.asked_said(label, asked)}." if isinstance(asked, dict)
             else f"{evidence.get('detail')}." if kind == agents_loader_datasets.DECLINED
-            else f"{label}: {evidence.get('detail')}, so nothing ran." if kind == agents_loader_datasets.UNLISTED
+            else f"{label}: {evidence.get('detail')}, so nothing ran." if kind == agents_dataset_resolution.UNLISTED
             else None)
     if said and isinstance(session_id, str):
         sessions.append_turns(user_key, project_id, session_id, attachment_id, [sessions.make_turn("agent", said)])

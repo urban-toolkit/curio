@@ -725,7 +725,7 @@ def _not_fixed(label: str, outcome: dict, done: dict) -> str:
     if evidence.get("kind") == agents_loader_datasets.DECLINED:
         # The owner declined the dataset it was to read: nothing ran.
         return f"Not built: {evidence.get('detail')}. Nothing was generated or written."
-    if evidence.get("kind") == agents_loader_datasets.UNLISTED:
+    if evidence.get("kind") == agents_dataset_resolution.UNLISTED:
         # Its run would read what the dataflow does not list while it has
         # editors: nothing ran, so no attempt is listed with code it ran. Its
         # row says the same (``notRun``).

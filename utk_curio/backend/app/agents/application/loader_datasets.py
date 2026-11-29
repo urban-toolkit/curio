@@ -92,10 +92,6 @@ _DATASETS = "datasets"
 #: to add (her Dismiss of the request), which ends before any round while its
 #: goal is the one she declined it for.
 DECLINED = "declined"
-#: The evidence kind of a build whose run would read, while the dataflow has
-#: editors, a dataset the dataflow does not list and no request asks her for:
-#: nothing runs (:func:`before_the_run`).
-UNLISTED = agents_dataset_resolution.UNLISTED
 
 
 # ── what a loader reads, and whose it is ────────────────────────────────────
@@ -475,7 +471,7 @@ def _not_run(loop, ids: list[str]) -> dict:
     detail = agents_dataset_resolution.unlisted_said(ids)
     loop.rounds_trace.append(detail[:200])
     return {
-        "verdict": "fail", "evidence": {"kind": UNLISTED, "detail": detail},
+        "verdict": "fail", "evidence": {"kind": agents_dataset_resolution.UNLISTED, "detail": detail},
         "rounds": loop.rounds_used, "candidate": "", "delegations": loop.delegations,
         "roundsTrace": loop.rounds_trace, "attempts": loop.attempts, "stoppedBy": "source",
     }
