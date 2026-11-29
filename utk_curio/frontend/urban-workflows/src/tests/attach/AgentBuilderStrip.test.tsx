@@ -1293,6 +1293,44 @@ describe("AgentBuilderStrip while a row's Solve runs on the plan", () => {
   });
 });
 
+// Solve this node on a node of the plan is work on that node as well: the
+// chat holds the line for it (`solveHold`, `planSolveHoldFor`), and no build
+// starts over it, as over a row's Solve; the server refuses one then. The same
+// tab gets there with no race: after a stopped Solve, a pick hands the loader
+// to its builder's Solve this node. Review of #1664's round 5, finding 3.
+describe("AgentBuilderStrip while Solve this node runs on a node of the plan", () => {
+  const HELD = "A node of this plan is being solved: wait for its Solve to end";
+
+  it("offers no build or Step: nothing in its menu can run", () => {
+    render(
+      <AgentBuilderStrip
+        attachment={withLandedPlan({ a: "created", b: "created" })}
+        onSolve={jest.fn()}
+        onSimulate={jest.fn()}
+        solveHold={HELD}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: PLAN_ACTIONS })).toBeNull();
+  });
+
+  it("Resume waits for it too, saying why", () => {
+    render(
+      <AgentBuilderStrip
+        attachment={withLandedPlan(
+          { a: "failed", b: "created" },
+          { pauseReason: { kind: "validation-failed", ref: "a", message: "validation failed" } },
+        )}
+        onSolve={jest.fn()}
+        onSimulate={jest.fn()}
+        solveHold={HELD}
+      />,
+    );
+    const resume = screen.getByRole("button", { name: "Resume" });
+    expect(resume).toBeDisabled();
+    expect(resume).toHaveAttribute("data-tooltip", HELD);
+  });
+});
+
 // A pause says so until the plan goes on: a pick's own continuation builds the
 // plan from the provider, not from this line, and the line no longer says the
 // plan is paused once it does.
