@@ -17,15 +17,24 @@ says what is asked and what her Apply does (:data:`KINDS`):
 
 * :func:`ask` keeps the request beside the dataflow's spec
   (:data:`REQUESTS_FILE`), which the doc does not carry and no tab writes. It
-  writes nothing in the owner's store and nothing in the dataflow.
+  writes nothing in the owner's store and nothing in the dataflow. One
+  request stands for an item, whoever asked: a later ask names its node on
+  it. A build of the owner's own that reads a dataset of hers the dataflow
+  does not list, while the dataflow has editors, asks her the same way
+  (*her_build*), so nothing of hers joins the dataflow without her Apply.
+* :func:`pending` lists the requests: all of them for the owner, and for an
+  editor his own alone, so no editor reads what another ask names of hers.
 * :func:`apply`, the owner's alone, does what the kind's Apply does, as her
   change, then tells what registered for it (:func:`when_applied`): the
   agents end the wait of a node whose source is the item (an editor's pick on
   a Dataset Finder's card). A request whose asker no longer edits the
   dataflow goes, with the reason. One the kind cannot apply stays in her
   review, with the reason.
-* :func:`dismiss`, the owner's alone, drops the request and leaves nothing
-  behind.
+* :func:`dismiss`, the owner's alone, drops the request, and tells what
+  registered for it (:func:`when_dismissed`): the agents end the wait of a
+  node whose source was the item, saying she declined it.
+* :func:`settle_listed`: when her own Add to project lists an item a request
+  asks for, the request leaves her review, and what an Apply tells is told.
 
 Each change is told to the dataflow's room (:data:`CHANGED_EVENT`), so every
 tab reads the requests again.
@@ -217,13 +226,17 @@ class Asked:
     reason: str | None = None
 
 
-def _checked(user, project_id: str, kind_name: str, item: object, *, add: bool, owners_own: bool):
+def _checked(user, project_id: str, kind_name: str, item: object, *, add: bool, owners_own: bool,
+             her_build: bool = False):
     """The kind, the dataflow and what the kind says an ask of *item* is for
-    (:func:`ask`), or the refusal the ask would answer."""
+    (:func:`ask`), or the refusal the ask would answer. The owner asks only
+    for a build of her own (*her_build*), which an editor never does."""
     kind = kind_of(kind_name)
     flow = Dataflow(user, project_id, kind.ITEMS)
-    if flow.owner:
+    if flow.owner and not her_build:
         raise RequestError(kind.OWNERS_OWN, 409)
+    if her_build and not flow.owner:
+        raise RequestError(f"only a build of the owner's own asks her for {kind.ITEMS} of hers", 400)
     item_id = str(item or "").strip()
     if not item_id:
         raise RequestError(f"{kind.ITEM} is required", 400)
@@ -235,11 +248,11 @@ def _checked(user, project_id: str, kind_name: str, item: object, *, add: bool, 
 
 
 def check(user, project_id: str, kind_name: str, item: object, *, add: bool = False,
-          owners_own: bool = False) -> None:
+          owners_own: bool = False, her_build: bool = False) -> None:
     """Refuse an ask :func:`ask` would refuse, asking nothing. A caller that
     asks for several items checks each first, so a refusal of one leaves no
     request of the others in the owner's review."""
-    _checked(user, project_id, kind_name, item, add=add, owners_own=owners_own)
+    _checked(user, project_id, kind_name, item, add=add, owners_own=owners_own, her_build=her_build)
 
 
 def asked_for(user, project_id: str, kind_name: str, item: object, *, add: bool = False,
@@ -253,12 +266,13 @@ def asked_for(user, project_id: str, kind_name: str, item: object, *, add: bool 
 
 
 def ask(user, project_id: str, kind_name: str, item: object, *, node_id: object = None,
-        node_name: object = None, add: bool = False, owners_own: bool = False) -> dict[str, Any]:
+        node_name: object = None, add: bool = False, owners_own: bool = False,
+        her_build: bool = False) -> dict[str, Any]:
     """An editor's request that the owner add *item*, of the kind *kind_name*,
     to her dataflow: dropped on the node *node_id*, or onto the canvas, which
     made that node, or added with Add to project (*add*). The answer says when
-    nothing was asked. One request stands for an item an editor asked for and
-    the owner has not reviewed: asking again names the new node too.
+    nothing was asked. One request stands for an item the owner has not
+    reviewed, whoever asked for it: asking again names the new node too.
 
     *node_name* is the node's name, which her card shows (``nodeNames``, by
     node id): the loader an editor's pick on a Dataset Finder's card asks the
@@ -267,14 +281,18 @@ def ask(user, project_id: str, kind_name: str, item: object, *, node_id: object 
     *owners_own* lets the kind name an item of the owner's own store, for a
     kind that has such requests (``ASKS_FOR_THE_OWNERS_OWN``): an editor's
     pick on a Dataset Finder's card of a dataset of hers, which the card
-    offered (``agents/application/dataset_selection.py``), and a loader an
-    editor's agent builds whose goal names one, or which reads one
-    (``agents/application/loader_datasets.py``). The routes never pass it,
-    so no ask a person makes by an id names what her store holds.
+    offered (``agents/application/dataset_selection.py``). The routes never
+    pass it, so no ask a person makes by an id names what her store holds.
+
+    *her_build*: the owner's own ask, which only a build of hers makes, while
+    the dataflow has editors, for a dataset of hers its loader reads that the
+    dataflow does not list (``agents/application/loader_datasets.py``): her
+    Apply adds it, and nothing else does for that build.
 
     Writes the request beside the dataflow's spec and nothing else: not the
     owner's store, not the dataflow."""
-    kind, flow, asked = _checked(user, project_id, kind_name, item, add=add, owners_own=owners_own)
+    kind, flow, asked = _checked(user, project_id, kind_name, item, add=add, owners_own=owners_own,
+                                 her_build=her_build)
     if asked.reason:
         return {"requested": False, "reason": asked.reason}
     node = str(node_id).strip() if isinstance(node_id, str) and node_id.strip() else None
@@ -283,11 +301,16 @@ def ask(user, project_id: str, kind_name: str, item: object, *, node_id: object 
     from utk_curio.backend.app.common.record_clock import utc_now
     from utk_curio.backend.app.projects.services import _history_person
 
+    # A request that copies from no one's store (a shared item, or one of
+    # hers) stands for every ask of it; one that copies from an editor's
+    # store, for his asks alone.
+    copies_from = (asked.fields or {}).get("store")
     with _lock(flow.project_id):
         requests = _read(flow.owner_key, flow.project_id)
         mine = next((r for r in requests if r.get("status") == "pending" and _kind_name(r) == kind_name
                      and r.get(kind.ITEM) == asked.item
-                     and (r.get("by") or {}).get("account") == str(user.id)), None)
+                     and ((r.get("by") or {}).get("account") == str(user.id)
+                          or (r.get("store") is None and copies_from is None))), None)
         if mine is not None:
             changed = bool(node) and node not in mine.setdefault("nodeIds", [])
             if changed:
@@ -309,6 +332,7 @@ def ask(user, project_id: str, kind_name: str, item: object, *, node_id: object 
                 "by": _history_person(user),
                 "nodeIds": [node] if node else [],
                 **({"nodeNames": {node: named}} if named else {}),
+                **({"herBuild": True} if her_build else {}),
                 "requestedAt": utc_now().strftime("%Y-%m-%dT%H:%M:%SZ"),
             }
             requests.append(request)
@@ -317,14 +341,20 @@ def ask(user, project_id: str, kind_name: str, item: object, *, node_id: object 
     return {"requested": True, "request": _shown(request)}
 
 
-def pending(user, project_id: str, kind_name: str) -> list[dict[str, Any]]:
+def pending(user, project_id: str, kind_name: str, *, everyone: bool = False) -> list[dict[str, Any]]:
     """The requests of the kind *kind_name* the owner has not reviewed, oldest
-    first: for its owner and her editors."""
+    first: all of them for the owner, and for an editor the ones he asked for,
+    so none shows him what another ask names of hers. *everyone*, for the
+    server's own reads of what waits (whether a node's source waits for her
+    review), lists them all for an editor too."""
     kind = kind_of(kind_name)
     flow = Dataflow(user, project_id, kind.ITEMS)
     with _lock(flow.project_id):
         requests = _read(flow.owner_key, flow.project_id)
-    return [_shown(r) for r in requests if r.get("status") == "pending" and _kind_name(r) == kind_name]
+    shown = [r for r in requests if r.get("status") == "pending" and _kind_name(r) == kind_name]
+    if not (flow.owner or everyone):
+        shown = [r for r in shown if (r.get("by") or {}).get("account") == str(user.id)]
+    return [_shown(r) for r in shown]
 
 
 def _held(flow: Dataflow, kind_name: str, request_id: str, *, take: bool) -> dict[str, Any]:
@@ -353,13 +383,46 @@ def review(user, project_id: str, kind_name: str, request_id: str) -> dict[str, 
     return kind.review(flow, request)
 
 
+def settle_listed(user, project_id: str, kind_name: str, item: object) -> int:
+    """Her own Add to project listed *item* in her dataflow: the request of
+    the kind *kind_name* for it asks for what the dataflow lists now, so it
+    leaves her review, settled, and what an Apply tells is told
+    (:func:`when_applied`), as her Apply of it would tell it: the wait of a
+    node whose source it is ends. Only her Apply and her own Add to project
+    settle a request: a build of hers never does. Nothing for a change that
+    is not hers. Returns how many requests were settled."""
+    from utk_curio.backend.app.projects.repositories import NotFoundError
+
+    kind = kind_of(kind_name)
+    try:
+        flow = Dataflow(user, project_id, kind.ITEMS)
+    except (RequestError, NotFoundError):
+        return 0
+    item_id = str(item or "").strip()
+    if not flow.owner or not item_id:
+        return 0
+    with _lock(flow.project_id):
+        requests = _read(flow.owner_key, flow.project_id)
+        settled = [r for r in requests if r.get("status") == "pending" and _kind_name(r) == kind_name
+                   and str(r.get(kind.ITEM) or "") == item_id]
+        if not settled:
+            return 0
+        _write(flow.owner_key, flow.project_id, [r for r in requests if all(r is not s for s in settled)])
+    _tell_what_was_applied(flow)
+    _tell_the_room(flow.project_id, kind_name)
+    return len(settled)
+
+
 def dismiss(user, project_id: str, kind_name: str, request_id: str) -> dict[str, Any]:
-    """The owner's Dismiss of a request: it goes, and nothing else changes."""
+    """The owner's Dismiss of a request: it goes, and what registered for it
+    is told (:func:`when_dismissed`), so a node whose source waited for it
+    waits no longer, saying she declined it."""
     kind = kind_of(kind_name)
     flow = Dataflow(user, project_id, kind.ITEMS)
     _owners_alone(flow)
     with _lock(flow.project_id):
-        _held(flow, kind_name, request_id, take=True)
+        request = _held(flow, kind_name, request_id, take=True)
+    _tell_what_was_dismissed(flow, request)
     _tell_the_room(flow.project_id, kind_name)
     return {"proposalId": request_id, "status": "dismissed"}
 
@@ -424,6 +487,31 @@ def _tell_what_was_applied(flow: Dataflow) -> None:
             logger.exception("what the owner added to dataflow %s could not be told", flow.project_id)
 
 
+#: What is told of a Dismiss: each called with the dataflow's owner key, its
+#: id and the request she dismissed. The agents register theirs
+#: (``agents/application/dataset_selection.py``): a node whose source waited
+#: for what she declined waits no longer, and says so.
+_dismissed_hooks: list = []
+
+
+def when_dismissed(hook) -> None:
+    """Call *hook* with ``(owner_key, project_id, request)`` each time the
+    owner dismisses a request (:func:`dismiss`), once however often it is
+    registered."""
+    if hook not in _dismissed_hooks:
+        _dismissed_hooks.append(hook)
+
+
+def _tell_what_was_dismissed(flow: Dataflow, request: dict[str, Any]) -> None:
+    """Tell :func:`when_dismissed`'s hooks of the request dismissed on
+    *flow*. A hook that fails never fails the Dismiss, which stands."""
+    for hook in list(_dismissed_hooks):
+        try:
+            hook(flow.owner_key, flow.project_id, _shown(request))
+        except Exception:  # noqa: BLE001 - the Dismiss stands whether or not it was told
+            logger.exception("what the owner dismissed in dataflow %s could not be told", flow.project_id)
+
+
 def _put_back(flow: Dataflow, request: dict[str, Any]) -> None:
     """Return *request* to the dataflow's requests, where it waited."""
     with _lock(flow.project_id):
@@ -437,7 +525,8 @@ def _put_back(flow: Dataflow, request: dict[str, Any]) -> None:
 def _still_editing(flow: Dataflow, request: dict[str, Any]) -> bool:
     """Whether the account that asked still edits the dataflow, and the store
     the request copies from is that account's: a request stands only while its
-    asker is an editor the owner invited."""
+    asker is an editor the owner invited, or the owner herself, for a build
+    of hers (``herBuild``)."""
     from utk_curio.backend.app.projects import access
     from utk_curio.backend.app.projects.services import _user_dir_key
     from utk_curio.backend.app.users.models import User
@@ -448,7 +537,8 @@ def _still_editing(flow: Dataflow, request: dict[str, Any]) -> bool:
         asker = db.session.get(User, int(account))
     except (TypeError, ValueError):
         return False
-    if asker is None or access.agents_role(asker, flow.project) != access.EDITOR:
+    role = access.OWNER if request.get("herBuild") else access.EDITOR
+    if asker is None or access.agents_role(asker, flow.project) != role:
         return False
     store = request.get("store")
     return store is None or store == _user_dir_key(asker)

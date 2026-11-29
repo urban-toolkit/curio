@@ -12,7 +12,9 @@ changed is that each stage has a name — :meth:`_generation_inputs`,
 as the loop it is.
 
 :meth:`_dashboard_gate`, after :meth:`_map_edits_gate`, ends the loop on a
-pinned tile's spec that loads its own data.
+pinned tile's spec that loads its own data. :meth:`_before_the_run`, just
+before :meth:`_validate`, is the caller's last check of the code, which may
+end the loop with nothing run.
 
 Stage methods are generators (they relay ``node_executed``,
 ``node_download`` and ``round_verdict`` events) and return a control token: ``None`` to proceed
@@ -141,6 +143,7 @@ class VerifiedRounds:
         self.recorded_failure = recorded_failure
         self.carry_forward = carry_forward
         self.result_summary_fn = result_summary_fn
+        self.before_run = None  # the caller's last check of a round's code (:meth:`_before_the_run`)
         self.grounding_base = grounding_base
         self.dataflow_block: str | None = None
         # A runner takes a round's inputs and, as ``refused``, the kind the
@@ -366,6 +369,7 @@ class VerifiedRounds:
                 self._map_edits_gate,
                 self._dashboard_gate,
                 self._repeat_check,
+                self._before_the_run,
                 self._validate,
                 self._skipped_edits_check,
                 self._document_check,
@@ -539,6 +543,14 @@ class VerifiedRounds:
         yield from self._record_failed_round(kind, refusal, trace_limit=160)
         self._carry(refusal)
         return CONTINUE
+
+    def _before_the_run(self):
+        """The caller's last check of the round's code before the sandbox
+        runs it (*before_run*): an outcome that ends the loop with nothing
+        run, such as a loader whose dataset waits for the dataflow owner's
+        answer (``loader_datasets.before_the_run``), or None."""
+        yield from ()
+        return self.before_run(self) if self.before_run is not None else None
 
     def _input_contract_gate(self):
         """dev/128: the shape gate, beside the DEC-072 source gate and before

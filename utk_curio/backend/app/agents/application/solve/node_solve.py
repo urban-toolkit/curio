@@ -23,6 +23,7 @@ from utk_curio.backend.app.agents.application import catalog as agents_catalog
 from utk_curio.backend.app.agents.application import dataset_resolution as agents_dataset_resolution
 from utk_curio.backend.app.agents.application import in_the_room as agents_room
 from utk_curio.backend.app.agents.application import lifecycle as agents_lifecycle
+from utk_curio.backend.app.agents.application import loader_datasets as agents_loader_datasets
 from utk_curio.backend.app.agents.application import spec_reads as agents_spec_reads
 from utk_curio.backend.app.agents.application.proposals import acquire as agents_acquire
 from utk_curio.backend.app.agents.application.solve import node_work as agents_node_work
@@ -649,11 +650,26 @@ def _awaiting_source_text(user_key, project_id, attachment_id, node_id, label, o
     )
     done["sourceWait"] = wait
     picked = agents_dataset_resolution._picks_detail(record) or "the source picked for it"
+    # The datasets this Solve asked the dataflow's owner for, which its loader
+    # needs (``loader_datasets``), and whose review an install waits for.
+    asked = evidence.get("askedOwner") if isinstance(evidence.get("askedOwner"), dict) else None
+    reviewer = agents_dataset_resolution.reviewer_of(record)
+    if reviewer is None and asked is not None:
+        reviewer = str(asked.get("owner") or "")
     if wait == agents_dataset_resolution.WAITS_FOR_DOWNLOAD:
         text = (
             f"Awaiting the source of {label!r}: {picked} is downloading into the Data Catalog. "
             "Solve this node again once it lands. Nothing was generated or written."
         )
+    elif wait == agents_dataset_resolution.WAITS_FOR_INSTALL and reviewer is not None:
+        # Only the owner applies an invited editor's request: the row says
+        # whose review it waits for, never to install it.
+        done["sourceWait"], done["reviewer"] = agents_dataset_resolution.WAITS_FOR_REVIEW, reviewer
+        # A Solve that asked her now generated the code it held back.
+        said, kept = ((agents_loader_datasets.asked_said("it", asked), "Nothing was written.") if asked is not None
+                      else (f"{picked} waits {agents_dataset_resolution.owners_review(reviewer, 'it')}",
+                            "Nothing was generated or written."))
+        text = f"Awaiting the source of {label!r}: {said}. Solve this node again once it is added. {kept}"
     elif wait == agents_dataset_resolution.WAITS_FOR_INSTALL:
         text = (
             f"Awaiting the source of {label!r}: {picked}, picked for it, is not installed yet. "
@@ -693,6 +709,13 @@ def _not_fixed(label: str, outcome: dict, done: dict) -> str:
     if evidence.get("kind") == agents_rounds.ONE_LINE_ANSWER_KIND:
         answer = str(outcome.get("candidate") or "").strip()
         return agents_grounding._then_sentence(f"{head}. Its answer for {label!r}: {answer}", "Nothing was written.")
+    if isinstance(evidence.get("askedOwner"), dict):
+        # Its code passed, and the datasets it reads wait for the owner's
+        # review, which no Dataset Finder of the loader holds.
+        return f"Not written: {agents_loader_datasets.asked_said(repr(label), evidence['askedOwner'])}."
+    if evidence.get("kind") == agents_loader_datasets.DECLINED:
+        # The owner declined the dataset it was to read: nothing ran.
+        return f"Not built: {evidence.get('detail')}. Nothing was generated or written."
     text = (
         f"{head}: {label!r} still fails. Every attempt is listed below with the code it ran; "
         "nothing was written."
