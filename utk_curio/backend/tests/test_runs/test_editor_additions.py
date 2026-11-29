@@ -1115,12 +1115,16 @@ def _code_in(dataflow: dict, node_id: str) -> str:
     return _node_in(dataflow, node_id).get("content") or ""
 
 
-def _waiting_for_her(app, flow, his):
+def _waiting_for_her(app, flow, his, *, typing_first: bool = False):
     """bob's tab sends *his*, a change of its doc, made right after alice's
     next key in her ``helpers`` node: a key typed there, then *his*, so each
-    struct of his waits for her key, which his tab names ahead. alice's tab,
-    bob's, and her key, which her tab holds back."""
+    struct of his waits for her key, which his tab names ahead. With
+    *typing_first*, alice's tab types there first, her typing under way.
+    alice's tab, bob's, and her key, which her tab holds back."""
     alice, bob = _tab(app, flow, "alice"), _tab(app, flow, "bob")
+    if typing_first:
+        assert alice.edit(_typed("helpers", "x"))[0].get("ok") is True
+        bob.pump()
     her_key = alice.hold(_typed("helpers", "#"))
     bob.take(her_key)
     acks = bob.edit(_then(_typed("helpers", " "), his))
@@ -1259,6 +1263,22 @@ def test_her_tab_gets_what_her_keys_transaction_took_in_of_his(app, flow):
 
     assert "calc" in _ids(alice.dataflow()), "her tab never got his node, which landed in her key's transaction"
     assert alice.dataflow() == _on_the_server(flow), "her tab holds another dataflow than the server's"
+
+
+def test_her_typing_around_the_key_his_tab_left_a_node_waiting_for_holds_none_of_it(app, flow):
+    """alice types in her ``helpers`` node, then her next key there lands the
+    node bob's tab left waiting for it, and she types on. That key's
+    transaction is no one's and ends her typing under way, so no point named
+    after her, her typing before it or after it, holds his node."""
+    alice, _bob, her_key = _waiting_for_her(app, flow, _in_trill(_with_node(_node("calc"))), typing_first=True)
+    assert alice.release(her_key).get("ok") is True
+    alice.pump()
+    assert alice.edit(_typed("helpers", "y"))[0].get("ok") is True
+    assert "calc" in _ids(_on_the_server(flow)), "his node did not land with her key"
+
+    assert _hers_holding(flow, lambda dataflow: "calc" in _ids(dataflow)) == [], (
+        "a point named after alice, her typing around her key among them, holds bob's node"
+    )
 
 
 def test_what_his_tab_leaves_waiting_for_an_agents_write_for_her_stays_out_of_his_runs(app, client, flow, sandbox):
