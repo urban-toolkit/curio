@@ -426,21 +426,47 @@ def waiting_for_search(spec: dict | None) -> dict[str, list[str]]:
     return _waiting_for(spec, WAITS_FOR_SEARCH)
 
 
+#: A plan node's ledger states once its code landed, and the run a Solve keeps
+#: of a node whose code passed its check (``validate.run_of_verdict``): what
+#: makes a node one its plan counts as built (:func:`built_by_a_plan`).
+PLAN_BUILT_STATES = ("validated", "approved")
+PLAN_BUILT_RUN = "solved"
+
+
+def built_by_a_plan(spec: dict | None) -> set[str]:
+    """The nodes a landed plan of *spec* counts as built: its ledger
+    validated or approved them, or its Solve's run of them passed, as the
+    plan card's rows and the dock read them (``planBuild.isBuiltNode``). Such
+    a node waits for no source, whatever its Finder's record says."""
+    built: set[str] = set()
+    for record in attachments.list_attachments(spec or {}):
+        session = record.get("builderSession")
+        if not isinstance(session, dict):
+            continue
+        states = session.get("nodeStates") or {}
+        built.update(node_id for ref, node_id in (session.get("nodeIds") or {}).items()
+                     if states.get(ref) in PLAN_BUILT_STATES)
+        built.update(node_id for node_id, run in (session.get("nodeRuns") or {}).items() if run == PLAN_BUILT_RUN)
+    return built
+
+
 def _waiting_for(spec: dict | None, wait: str) -> dict[str, list[str]]:
     """Who waits for the user on a node's source, by attachment id, while the
     source waits for *wait* (:func:`source_wait`) and nothing ended that wait
     by the rules a build ends it with: a dataset added since a search found
     nothing (:func:`search_ended`), a source given on the node since its card
-    (:func:`answered_on_the_node`). The node's Dataset Finder and every chat
-    that asked for the source (the record's askers, :func:`askers_of`) on the
+    (:func:`answered_on_the_node`), the node built by its plan
+    (:func:`built_by_a_plan`). The node's Dataset Finder and every chat that
+    asked for the source (the record's askers, :func:`askers_of`) on the
     dataflow wait."""
     records = attachments.list_attachments(spec or {})
     present = {record.get("attachmentId") for record in records}
+    built = built_by_a_plan(spec)
     waits: dict[str, list[str]] = {}
     for record in records:
         target = record.get("target") or {}
         node_id = target.get("targetId")
-        if source_wait(record.get(RECORD_KEY)) != wait:
+        if source_wait(record.get(RECORD_KEY)) != wait or node_id in built:
             continue
         if search_ended(spec, record) or answered_on_the_node(spec, record):
             continue

@@ -38,6 +38,7 @@ from utk_curio.backend.app.agents.application.solve import node_work as agents_n
 from utk_curio.backend.app.agents.application.turns import grounding as agents_grounding
 from utk_curio.backend.app.agents.application.turns import roster as agents_roster
 from utk_curio.backend.app.collaboration import dataflow_docs, owner_guard
+from utk_curio.backend.app.projects import storage as projects_storage
 
 log = logging.getLogger(__name__)
 
@@ -212,6 +213,29 @@ def _refuse_while_held(user_key: str, spec: dict, attachment_id: str, session: d
         raise AgentServiceError(agents_node_work.ROW_SOLVING, 409)
 
 
+def _verify_the_claim(user_key: str, project_id: str, attachment_id: str, job) -> None:
+    """Check again, once the Solve of the whole plan of *attachment_id*
+    claimed its *job*, that no build and no row's Solve marked itself in
+    flight on the plan before the claim, on the plan's record as the
+    dataflow holds it now, under its spec lock (409, with the job taken back:
+    nothing of it runs). A build and a row's Solve mark themselves under that
+    lock and refuse themselves over a claimed job (``node_work``), so the two
+    never both run, whichever started first. A read that fails takes the job
+    back too."""
+    try:
+        with projects_storage.spec_write_lock(user_key, project_id):
+            spec = agents_spec_reads._live_spec_or_404(user_key, project_id)
+            session = agents_spec_reads._record_or_404(spec, attachment_id).get("builderSession") or {}
+            held = (agents_node_work.BUILD_RUNNING if agents_node_work.build_running(session)
+                    else agents_node_work.ROW_SOLVING if agents_node_work.row_solve_running(session) else None)
+    except BaseException:
+        agent_jobs.release_job(job)
+        raise
+    if held is not None:
+        agent_jobs.release_job(job)
+        raise AgentServiceError(held, 409)
+
+
 def solve_attachment_stream(
     user_key: str,
     project_id: str,
@@ -308,6 +332,7 @@ def solve_attachment_stream(
         )
     except agent_jobs.JobRefused as exc:
         raise AgentServiceError(str(exc), exc.status)
+    _verify_the_claim(user_key, project_id, attachment_id, job)
     try:
         # The in-flight guard + cancellation identity persist before any provider
         # work; the cancel endpoint finds the run through ``solveExecutionId``.

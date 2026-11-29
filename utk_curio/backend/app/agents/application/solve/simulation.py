@@ -47,10 +47,6 @@ _IN_FLIGHT = (
 )
 
 
-#: A plan node's ledger states once its code landed.
-_BUILT_STATES = ("validated", "approved")
-
-
 def _listed(names: list[str]) -> str:
     """*names* in words: "A", "A and B", "A, B and C"."""
     return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
@@ -622,7 +618,10 @@ def _start_the_run(user_key: str, project_id: str, attachment_id: str, simulate_
     record as the dataflow holds it now, under its spec lock: a pick that
     moved the plan's ledger since the run's checks read it keeps its move. A
     run already in flight, a row's Solve or Solve this node running on the
-    plan, or a Solve of the whole plan refuses this one (409)."""
+    plan, or a Solve of the whole plan refuses this one (409): a Solve that
+    claimed its job since the run's checks among them, which checks again
+    under this lock once it claimed (``session._verify_the_claim``), so the
+    two never both run."""
     with projects_storage.spec_write_lock(user_key, project_id):
         spec = agents_spec_reads._live_spec_or_404(user_key, project_id)
         record = agents_spec_reads._record_or_404(spec, attachment_id)
@@ -821,7 +820,7 @@ class SimulationDriver:
         node_ids = session.get("nodeIds") or {}
         nodes = [n for n in plan.get("nodes") or [] if isinstance(n, dict) and n.get("ref") in node_ids]
         states = session.get("nodeStates") or {}
-        if not nodes or any(states.get(n["ref"]) not in _BUILT_STATES for n in nodes):
+        if not nodes or any(states.get(n["ref"]) not in agents_dataset_resolution.PLAN_BUILT_STATES for n in nodes):
             return
         # Only the checks that still hold: a node whose code changed after its
         # check, by anyone, is said with none.

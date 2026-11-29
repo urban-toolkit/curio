@@ -17,6 +17,12 @@ node, no Build & validate or Solve of its whole plan and no Solve this node of
 that node starts; while Solve this node runs on a node, no row's Solve of it
 and no Build & validate or Solve of the whole plan that holds it starts. Each
 refusal is a 409 that says why.
+
+Two starts on one plan at once never both run. A Solve of the whole plan
+claims its job, then checks again, under the dataflow's spec lock, that no
+build and no row's Solve marked itself in flight first, taking its job back
+when one did; a build and a row's Solve mark themselves under that lock, and
+refuse themselves there over a claimed job.
 """
 
 from __future__ import annotations

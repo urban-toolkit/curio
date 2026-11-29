@@ -292,6 +292,25 @@ class JobRegistry:
         self.publish(job, ("error", (redact(message, job.redact_values) or "")[:300]))
         self._end(job, "error")
 
+    def release(self, job: Job) -> None:
+        """Take back a registered *job* nothing ran, its caller having
+        refused to run it before :meth:`run`: no reader finds it again, the
+        key's latest finished job, when one is still kept, is its latest
+        again, and its place in its user's cap is given back."""
+        with self._lock:
+            self._jobs.pop(job.job_id, None)
+            key = (job.user_key, job.key)
+            if self._by_key.get(key) == job.job_id:
+                earlier = max(
+                    (other for other in self._jobs.values() if (other.user_key, other.key) == key),
+                    key=lambda other: other.started_at, default=None,
+                )
+                if earlier is None:
+                    self._by_key.pop(key, None)
+                else:
+                    self._by_key[key] = earlier.job_id
+        self._end(job, "error")
+
     def run(
         self,
         job: Job,

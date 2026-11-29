@@ -197,14 +197,19 @@ def _mark_validating(user_key: str, project_id: str, attachment_id: str, now: fl
     that moved the plan's ledger since this validation read it keeps its
     move. The guard names the node and who runs it, and the start it runs in,
     so the listing names a row's Solve while it runs (``validating``). A
-    validation already running refuses this one (409), and so does a build
-    running on the plan for a row's Solve."""
+    validation already running refuses this one (409), and so do, for a row's
+    Solve, a build running on the plan and a Solve of the whole plan that
+    claimed its job since this one's checks: that Solve checks again under
+    this lock once it claimed (``session._verify_the_claim``), so the two
+    never both run."""
     with projects_storage.spec_write_lock(user_key, project_id):
         spec = agents_spec_reads._live_spec_or_404(user_key, project_id)
         record = agents_spec_reads._record_or_404(spec, attachment_id)
         session = record.get("builderSession") or {}
         if by == agents_node_work.BY_ROW and agents_node_work.build_running(session):
             raise AgentServiceError(agents_node_work.BUILD_RUNNING, 409)
+        if by == agents_node_work.BY_ROW and agents_node_work.batch_over(user_key, spec, node_id):
+            raise AgentServiceError(agents_node_work.BATCH_RUNNING_ROW, 409)
         if agents_node_work.validation_running(session):
             raise AgentServiceError("a validation is already running for this attachment", 409)
         session["validatingSince"] = now
