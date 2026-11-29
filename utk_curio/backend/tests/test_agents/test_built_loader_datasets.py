@@ -1781,10 +1781,11 @@ class TestAWaitForHerReviewAsksNoModel:
     ):
         """Her chat wrote a loader that reads a dataset of hers the dataflow
         does not list, which asked her for it; the loader's Dataset Finder,
-        whose card waited for a pick, held no wait. Her next build asked its
-        builder again before the check stopped it; now the Finder holds the
-        wait, the build asks no model, and once she dismisses the request
-        the next build says she declined it, asking her nothing again."""
+        whose card waited for a pick, held no wait. Her row's Solve of the
+        loader asked its builder again before the check stopped it; now the
+        Finder holds the wait, the Solve asks no model, and once she
+        dismisses the request the next Solve ends saying she declined it,
+        asking her nothing again."""
         from utk_curio.backend.app.agents.infrastructure import providers
         from utk_curio.backend.app.projects import access
 
@@ -1802,13 +1803,14 @@ class TestAWaitForHerReviewAsksNoModel:
         assert _read_by_the_loader(h) == [hers], h.node_content(h.load)
         [request] = _requests_of(client, h, alice_token)
         built = len(h.dl_calls)
-        done = h.simulate("auto")[-1][1]
+        h.validate("load")
         assert len(h.dl_calls) == built, h.dl_calls[built:]
-        assert _paused_on(done) == ("paused", ["load"]), done
+        assert (dr.source_record(h.spec(), h.load) or {}).get("status") == dr.STATE_AWAITING_INSTALL
         dismissed = client.delete(f"/api/dataflows/{h.pid}/datasets/requests/{request['proposalId']}",
                                   headers=_auth(alice_token))
         assert dismissed.status_code == 200, dismissed.get_data(as_text=True)
-        done = h.simulate("auto")[-1][1]
+        h.validate("load")
         assert len(h.dl_calls) == built, h.dl_calls[built:]
+        assert ((dr.source_record(h.spec(), h.load) or {}).get("declined") or {}).get("datasetId") == hers
         assert _requests_of(client, h, alice_token) == []
         assert not _ran(h, hers), h.exec_payloads
