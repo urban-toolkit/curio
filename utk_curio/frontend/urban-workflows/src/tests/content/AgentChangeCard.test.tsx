@@ -759,14 +759,32 @@ describe("AgentChangeCard: dev/71 a landed plan's rows: Solve then Run", () => {
   /** A row of the card, by its node's ref. */
   const row = (ref: string) => document.querySelector<HTMLElement>(`[data-curio-plan-row="${ref}"]`)!;
 
+  /** *state* with the plan's two nodes on the canvas the chat hands its cards,
+   *  placed as `na` and `nb`, Load into Analyze, neither holding code yet: a
+   *  row waits on the canvas's nodes, not on the ledger alone
+   *  (planRowsWaitForUpstreamAndForTheBuild.test.tsx). */
+  const onCanvas = (state: PlanNodeReviewState): PlanNodeReviewState =>
+    ({
+      ...state,
+      nodeIds: { a: "na", b: "nb" },
+      upstream: {
+        nodes: [
+          { id: "na", name: "Load", runsCode: true, hasCode: false },
+          { id: "nb", name: "Analyze", runsCode: true, hasCode: false },
+        ],
+        edges: [{ id: "a-b", source: "na", target: "nb", sourceHandle: "out", targetHandle: "in" }],
+        waitingForSource: [],
+      },
+    }) as PlanNodeReviewState;
+
   it("a row that waits upstream says after which node, and no row lists what it needs", () => {
-    renderRows({ appliedRefs: ["a", "b"] });
+    renderRows(onCanvas({ appliedRefs: ["a", "b"] }));
     expect(within(row("b")).getByText("after Load")).toBeInTheDocument();
     expect(screen.queryByText("needs: Load")).toBeNull();
   });
 
   it("Solve shows only where it can run: the node after an unbuilt one waits, saying after which", () => {
-    renderRows({ appliedRefs: ["a", "b"], nodeStates: { a: "created", b: "created" } });
+    renderRows(onCanvas({ appliedRefs: ["a", "b"], nodeStates: { a: "created", b: "created" } }));
     expect(screen.queryByRole("button", { name: "Solve node Analyze" })).toBeNull();
     expect(within(row("b")).getByText("after Load")).toBeInTheDocument();
     // The first node has no upstream: it can be solved now.
@@ -875,7 +893,7 @@ describe("AgentChangeCard: dev/71 a landed plan's rows: Solve then Run", () => {
   });
 
   it("a row awaiting the person's pick says Needs a source, and offers no Solve: the pick goes on by itself", () => {
-    renderRows({ appliedRefs: ["a", "b"], nodeStates: { a: "awaiting-source", b: "created" } });
+    renderRows(onCanvas({ appliedRefs: ["a", "b"], nodeStates: { a: "awaiting-source", b: "created" } }));
     expect(within(row("a")).getByText("Needs a source")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Solve node Load" })).toBeNull();
     // The node it feeds waits for it, which is named.
