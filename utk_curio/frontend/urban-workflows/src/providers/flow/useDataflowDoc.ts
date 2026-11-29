@@ -81,9 +81,8 @@ import {
 } from "../collab/docMapping";
 import { isBound } from "../collab/boundTexts";
 import { editorsOf, noteRemoval, remoteDrags, removerOf, setDrag, type DragState } from "../collab/presence";
-import type { SelectionEchoOptions } from "../../utils/selectionEcho";
 import { widgetsChangeOutput } from "../../utils/nodeSettingsWriters";
-import type { IOutput, IPropagation } from "./flowTypes";
+import type { IOutput, IPropagation, OutputOptions } from "./flowTypes";
 
 type Fields = Record<string, any>;
 
@@ -570,7 +569,7 @@ export function useDataflowDoc(deps: DataflowDocDeps): DataflowDocBridge {
     const runtime = (): CodeNodeRuntime => ({
         pythonInterpreter,
         jsInterpreter,
-        outputCallback: (nodeId: string, output: unknown, options?: SelectionEchoOptions) =>
+        outputCallback: (nodeId: string, output: unknown, options?: OutputOptions) =>
             latest.current.applyNewOutput({ nodeId, output, ...options } as IOutput),
         interactionsCallback: latest.current.interactionsCallback,
         propagationCallback: latest.current.applyNewPropagation,
