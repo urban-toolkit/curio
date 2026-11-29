@@ -661,8 +661,11 @@ def _awaiting_source_text(user_key, project_id, attachment_id, node_id, label, o
             "Install it from the Data Catalog, then Solve this node again. Nothing was generated or written."
         )
     elif wait == agents_dataset_resolution.WAITS_FOR_SEARCH:
+        # Once the few rounds another source gave it failed, their code was
+        # generated, and none of it was written.
         said = evidence.get("detail") or agents_dataset_resolution.found_nothing_said(None)
-        text = f"Awaiting a source for {label!r}: {said}. Nothing was generated or written."
+        unwritten = "Nothing was written." if outcome.get("rounds") else "Nothing was generated or written."
+        text = f"Awaiting a source for {label!r}: {said}. {unwritten}"
     else:
         finder = (
             agents_spec_reads._attachment_agent_name(

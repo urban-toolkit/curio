@@ -1295,18 +1295,27 @@ def offer_from_chat(user_key: str, project_id: str, attachment_id: str, part: di
 # ── a Finder that found no usable source ─────────────────────────────────────
 
 
-def found_nothing_said(finder_name: str | None) -> str:
+def found_nothing_said(finder_name: str | None, *, rounds: int = 0) -> str:
     """Why a loader waits when its Dataset Finder found no usable source and
     nothing is tied to it, and what the user does with the controls on
     screen: ask that Finder in its chat for another search, then pick a
     source on the card it offers. The record's ``detail``, which a plan's
-    pause, a row's Solve, Solve this node and a Solve all say."""
+    pause, a row's Solve, Solve this node and a Solve all say. When the few
+    rounds another source the check accepts gave it failed (*rounds* of
+    them, ``grounding._rounds_at_most``), it says that too, and that a
+    dataset added to the dataflow ends the wait as well (:func:`search_ended`)."""
     name = (finder_name or "").strip() or "Dataset Finder"
+    if rounds > 0:
+        built = "its round" if rounds == 1 else f"its {rounds} rounds"
+        return (f"its {name} found no usable source, and {built} built from what the chat gives failed, "
+                "so ask it in its chat for another search, then pick a source on its card, "
+                "or add a dataset to the dataflow")
     return (f"its {name} found no usable source, so ask it in its chat for another search, "
             "then pick a source on its card")
 
 
-def mark_found_nothing(spec: dict, attachment_id: str, *, detail: str, asked_by: str | None = None) -> dict | None:
+def mark_found_nothing(spec: dict, attachment_id: str, *, detail: str, asked_by: str | None = None,
+                       rounds: int = 0) -> dict | None:
     """Record that the node's Dataset Finder *attachment_id*, asked before
     the node's first round, found no usable source while nothing is tied to
     the node: the node waits for another search (``found-nothing``, which
@@ -1314,9 +1323,11 @@ def mark_found_nothing(spec: dict, attachment_id: str, *, detail: str, asked_by:
     that asked (*asked_by*) beside the chats that asked before, which the
     card a search in the Finder's chat offers next reaches (:func:`offer_from_chat`),
     and the datasets the dataflow holds now, so that one it holds since ends
-    the wait (:func:`search_ended`). A card the record named, offered while
-    nothing waited, stays named, so a pick on it is read against it. A pick,
-    or candidates that wait, that came while the Finder ran is never written
+    the wait (:func:`search_ended`). The few rounds another source gave the
+    node, when they failed first (*rounds*), are kept as ``roundsFailed``,
+    which a plan's pause says. A card the record named, offered while nothing
+    waited, stays named, so a pick on it is read against it. A pick, or
+    candidates that wait, that came while the Finder ran is never written
     over: None then, as when *attachment_id* is no attachment of *spec*."""
     record = attachments.get_attachment(spec, attachment_id)
     if record is None:
@@ -1333,6 +1344,8 @@ def mark_found_nothing(spec: dict, attachment_id: str, *, detail: str, asked_by:
     offered = current.get("discoveryId") if isinstance(current, dict) else None
     if isinstance(offered, str) and offered:
         state["discoveryId"] = offered
+    if rounds > 0:
+        state["roundsFailed"] = int(rounds)
     _set_askers(state, [asker for asker in (*askers_of(current), asked_by) if asker and asker != attachment_id])
     record[RECORD_KEY] = state
     record["revision"] = int(record.get("revision", 1)) + 1
@@ -1354,16 +1367,29 @@ def search_ended(spec: dict | None, finder: dict | None) -> bool:
     return isinstance(then, list) and bool(held_datasets(spec) - {str(dataset_id) for dataset_id in then})
 
 
+def rounds_failed(finder: dict | None) -> int:
+    """How many of the few rounds another source gave the node of the Dataset
+    Finder *finder* failed before it waited for another search
+    (:func:`mark_found_nothing`'s ``roundsFailed``): 0 when it waits with no
+    round run, or waits for nothing."""
+    state = (finder or {}).get(RECORD_KEY)
+    count = state.get("roundsFailed") if isinstance(state, dict) and state.get("status") == STATE_FOUND_NOTHING else None
+    return count if isinstance(count, int) and not isinstance(count, bool) and count > 0 else 0
+
+
 def searches_ended(spec: dict | None) -> bool:
     """Whether the wait of any node of *spec* for another search ended
     (:func:`search_ended`)."""
     return any(search_ended(spec, record) for record in attachments.list_attachments(spec or {}))
 
 
-def wait_for_another_search(user_key: str, project_id: str, node: dict, *, asked_by: str | None = None) -> dict | None:
+def wait_for_another_search(user_key: str, project_id: str, node: dict, *, asked_by: str | None = None,
+                            rounds: int = 0) -> dict | None:
     """The node's Dataset Finder, asked before the node's first round, found
     no usable source, and nothing is tied to the node, so no round could
-    pass: the node waits for another search (:func:`mark_found_nothing`),
+    pass, or the few rounds another source the check accepts gave it failed
+    (*rounds* of them): the node waits for another search
+    (:func:`mark_found_nothing`), and why says both (:func:`found_nothing_said`),
     written on the dataflow as it is now, under its spec lock. The chat that
     asked (*asked_by*) says so in one line, unless it is the node's own Node
     Builder's, whose Solve this node says it in its own words. Returns the
@@ -1380,8 +1406,8 @@ def wait_for_another_search(user_key: str, project_id: str, node: dict, *, asked
         finder = finder_attachment(spec, node_id, user_key=user_key) if spec is not None else None
         if finder is None:
             return None
-        detail = found_nothing_said(_finder_name(user_key, finder))
-        if mark_found_nothing(spec, finder["attachmentId"], detail=detail, asked_by=asked_by) is None:
+        detail = found_nothing_said(_finder_name(user_key, finder), rounds=rounds)
+        if mark_found_nothing(spec, finder["attachmentId"], detail=detail, asked_by=asked_by, rounds=rounds) is None:
             return None
         dataflow_docs.write(user_key, project_id, spec, dataflow_docs.by_curio(user_key, "dataset"))
         builder = spec_reads._node_attachment_declaring(spec, "node.content.generate", node_id, user_key=user_key)

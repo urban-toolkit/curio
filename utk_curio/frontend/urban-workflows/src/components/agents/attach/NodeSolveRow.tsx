@@ -61,6 +61,9 @@ export const NodeSolveRow: React.FC<{
   const [notice, setNotice] = useState<string | null>(null);
   // What the node's source waits on, once a Solve ended waiting for it.
   const [awaitingSource, setAwaitingSource] = useState<SourceWait | null>(null);
+  // The rounds a Solve ran before it waited for another search: the few
+  // another source gave the node, which failed.
+  const [roundsFailed, setRoundsFailed] = useState(0);
   const [remedy, setRemedy] = useState<AgentRemedy | null>(null);
   const running = busy || live;
 
@@ -75,6 +78,7 @@ export const NodeSolveRow: React.FC<{
     setError(null);
     setNotice(null);
     setAwaitingSource(null);
+    setRoundsFailed(0);
     setRemedy(null);
   }, [live, busy]);
 
@@ -84,6 +88,7 @@ export const NodeSolveRow: React.FC<{
     setError(null);
     setNotice(null);
     setAwaitingSource(null);
+    setRoundsFailed(0);
     setRemedy(null);
     try {
       const done = (await onSolveNode()) as
@@ -107,6 +112,7 @@ export const NodeSolveRow: React.FC<{
         // A server from before the wait was named asked for a pick.
         const wait = done.sourceWait && OTHER_WAITS.has(done.sourceWait) ? (done.sourceWait as SourceWait) : "pick";
         setAwaitingSource(wait);
+        setRoundsFailed(wait === "search" ? done.rounds ?? 0 : 0);
       }
       else if (done?.verdict === "fail")
         setNotice(
@@ -138,6 +144,11 @@ export const NodeSolveRow: React.FC<{
       : awaitingSource === "install"
         ? "Awaiting its source: the dataset picked for it is not installed yet. Install it from the Data Catalog, " +
           "then Solve this node again."
+        : awaitingSource === "search" && roundsFailed > 0
+          ? `Awaiting a source: ${finder ? `this node's ${finder}` : "this node's Dataset Finder"} found no usable ` +
+            `source, and ${roundsFailed === 1 ? "its round" : `its ${roundsFailed} rounds`} built from what the chat ` +
+            "gives failed. Ask it in its chat for another search, then pick a source on its card, or add a dataset " +
+            "to the dataflow. Nothing was written."
         : awaitingSource === "search"
           ? `Awaiting a source: ${finder ? `this node's ${finder}` : "this node's Dataset Finder"} found no usable ` +
             "source. Ask it in its chat for another search, then pick a source on its card. Nothing was generated " +

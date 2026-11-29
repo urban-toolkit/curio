@@ -720,6 +720,28 @@ def _found_nothing_rounds(state: dict, offer: str | None, at_most: int | None) -
             **({"roundsAtMost": at_most} if at_most else {})}
 
 
+def _waits_on_the_user(user_key: str, project_id: str, spec: dict | None, node: dict, state: dict,
+                       asker_id: str | None) -> dict:
+    """The resolver's answer for *node*, whose candidates (or a reviewed
+    install) already await the user (*state*): say so without spending a
+    model call on a second identical card. What the source waits on is the
+    record's (``source_wait``). Candidates another chat asked for come to
+    the chat of *asker_id* too, the same card, so it waits for the pick as
+    well (``dataset_resolution.ask_again``), and a chat that reaches a node
+    waiting for another search gets its next card too (``join_the_search``)."""
+    record = agents_dataset_resolution.source_record(spec, str(node.get("id") or ""), user_key=user_key)
+    wait = agents_dataset_resolution.source_wait(record) or (
+        agents_dataset_resolution.WAITS_FOR_PICK
+        if state["state"] == agents_dataset_resolution.STATE_CANDIDATES_PENDING
+        else agents_dataset_resolution.WAITS_FOR_INSTALL
+    )
+    if wait == agents_dataset_resolution.WAITS_FOR_PICK and asker_id:
+        agents_dataset_resolution.ask_again(user_key, project_id, node, asker_id)
+    elif wait == agents_dataset_resolution.WAITS_FOR_SEARCH and asker_id:
+        agents_dataset_resolution.join_the_search(user_key, project_id, node, asker_id)
+    return {"state": "awaiting", "detail": state["detail"], "attachmentId": state["attachmentId"], "wait": wait}
+
+
 def _holds_in_order(said: list[str], words: list[str]) -> bool:
     """Whether *said* holds *words* together and in order."""
     return any(said[start:start + len(words)] == words for start in range(len(said) - len(words) + 1))
@@ -790,7 +812,8 @@ def _source_resolver(
     node's own Dataset Finder chat; one whose Finder, asked before the first
     round, found nothing usable waits for another search in that chat when no
     round of it could pass, else gets the rounds :func:`_rounds_at_most`
-    gives it; a node already awaiting the user spends nothing at all.
+    gives it, and waits so once the few it gives fail; a node already
+    awaiting the user spends nothing at all.
 
     *asker* is whoever the Solve runs for (its ``acting_user``): its job's
     thread holds no request, so the Dataset Finder's run is handed it, and an
@@ -799,16 +822,22 @@ def _source_resolver(
     """
     parent_manifest = manifest if manifest is not None else agents_catalog._resolve_definition(user_key, coord)
 
-    def _resolve(node: dict, grounding_ctx, *, stage: str = "pre", ask: bool = True) -> dict:
+    def _resolve(node: dict, grounding_ctx, *, stage: str = "pre", ask: bool = True, rounds_failed: int = 0) -> dict:
         """``stage="pre"``: before round 0, when nothing in the project could
         ground this node's source. ``stage="post"``: after a round failed FOR
         its source (the gate refused the literal the builder wrote, or the
         builder declined), which is evidence no heuristic can override.
         ``ask=False`` asks no one and writes nothing: it says whether the node
         waits on a card (``awaiting``) and which card its Dataset Finder's
-        record names now (``offer``, :func:`_card_on_offer`)."""
+        record names now (``offer``, :func:`_card_on_offer`). *rounds_failed*:
+        that many of the few rounds :func:`_rounds_at_most` gave failed, so
+        the node waits for another search, saying both, and no one is asked."""
         from utk_curio.backend.app.projects import storage as projects_storage
 
+        if rounds_failed > 0:
+            return agents_dataset_resolution.wait_for_another_search(
+                user_key, project_id, node, asked_by=attachment_id, rounds=rounds_failed,
+            ) or {}
         node_id = str(node.get("id") or "")
         spec = projects_storage.read_spec(user_key, project_id)
         literal, project_literal = (
@@ -847,26 +876,7 @@ def _source_resolver(
             # they run, as after a first ask with that source, and no one is asked.
             return _found_nothing_rounds(state, _card_on_offer(spec, node_id, user_key=user_key), since)
         if state["state"] != agents_dataset_resolution.STATE_UNRESOLVED:
-            # Candidates (or a reviewed install) already await the user: say so
-            # without spending a model call on a second identical card. What
-            # the source waits on is the record's (``source_wait``). Candidates
-            # another chat asked for come to this one too, the same card, so
-            # this chat waits for the pick as well
-            # (``dataset_resolution.ask_again``), and a chat that reaches a
-            # node waiting for another search gets its next card too
-            # (``join_the_search``).
-            record = agents_dataset_resolution.source_record(spec, node_id, user_key=user_key)
-            wait = agents_dataset_resolution.source_wait(record) or (
-                agents_dataset_resolution.WAITS_FOR_PICK
-                if state["state"] == agents_dataset_resolution.STATE_CANDIDATES_PENDING
-                else agents_dataset_resolution.WAITS_FOR_INSTALL
-            )
-            if wait == agents_dataset_resolution.WAITS_FOR_PICK and attachment_id:
-                agents_dataset_resolution.ask_again(user_key, project_id, node, attachment_id)
-            elif wait == agents_dataset_resolution.WAITS_FOR_SEARCH and attachment_id:
-                agents_dataset_resolution.join_the_search(user_key, project_id, node, attachment_id)
-            return {"state": "awaiting", "detail": state["detail"],
-                    "attachmentId": state["attachmentId"], "wait": wait}
+            return _waits_on_the_user(user_key, project_id, spec, node, state, attachment_id)
         started = agents_dataset_resolution.initiate(
             user_key, project_id, node,
             config=config,

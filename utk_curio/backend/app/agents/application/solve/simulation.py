@@ -169,7 +169,8 @@ def _names(labels: list[str]) -> str:
     return labels[0] if len(labels) == 1 else ", ".join(labels[:-1]) + " and " + labels[-1]
 
 
-def _waits_said(wait: str, labels: list[str], *, finders: list[str] | None = None) -> str:
+def _waits_said(wait: str, labels: list[str], *, finders: list[str] | None = None,
+                rounds: list[int] | None = None) -> str:
     """How a pause says that the loaders *labels* wait for their source, for
     *wait* (a state of ``validate.SOURCE_WAITS``): the user's pick on each
     one's candidates card, which the chat of the plan's agent holds (the chat
@@ -179,13 +180,19 @@ def _waits_said(wait: str, labels: list[str], *, finders: list[str] | None = Non
     (``validate.AWAITING_SEARCH``), and the pause says so, and what to do
     (``dataset_resolution.found_nothing_said``), naming each loader's own
     Finder, *finders*, by its name, in the order of *labels*: one name for
-    all of them when they share it."""
+    all of them when they share it. One whose few rounds failed first
+    (*rounds*, ``dataset_resolution.rounds_failed``) says that too, each
+    loader on its own then."""
     one = len(labels) == 1
     names = labels[0] if one else _names(labels)
     if wait == agents_validate.AWAITING_SEARCH:
         named = [finder or "Dataset Finder" for finder in (finders or [None] * len(labels))]
-        if one:
-            return f"{names} needs a source: {agents_dataset_resolution.found_nothing_said(named[0])}"
+        failed = list(rounds or [0] * len(labels))
+        if one or any(failed):
+            return "; ".join(
+                f"{label} needs a source: {agents_dataset_resolution.found_nothing_said(finder, rounds=count)}"
+                for label, finder, count in zip(labels, named, failed)
+            )
         finders_of = (f"the {named[0]} of each" if len(set(named)) == 1
                       else _names([f"{label}'s {finder}" for label, finder in zip(labels, named)]))
         return (f"{names} need a source: {finders_of} found no usable source, so ask each one in its chat for "
@@ -243,6 +250,7 @@ def awaiting_source_reason(user_key: str, spec: dict, session: dict, plan: dict,
     nodes = []
     waiting: dict[str, list[str]] = {}
     searched_by: list[str] = []
+    searched_rounds: list[int] = []
     for ref in refs:
         node_id = node_ids.get(ref)
         finder = agents_dataset_resolution.finder_attachment(spec, node_id, user_key=user_key) if node_id else None
@@ -255,6 +263,7 @@ def awaiting_source_reason(user_key: str, spec: dict, session: dict, plan: dict,
             wait = state if state in agents_validate.SOURCE_WAITS else agents_validate.AWAITING_SOURCE
             if wait == agents_validate.AWAITING_SEARCH:
                 searched_by.append(agents_dataset_resolution._finder_name(user_key, finder) if finder else "")
+                searched_rounds.append(agents_dataset_resolution.rounds_failed(finder))
         nodes.append(entry)
         waiting.setdefault(wait, []).append(agents_plans._plan_endpoint_label(ref, plan, {}))
     picks = waiting.get(agents_validate.AWAITING_SOURCE, [])
@@ -271,7 +280,7 @@ def awaiting_source_reason(user_key: str, spec: dict, session: dict, plan: dict,
                  agents_validate.AWAITING_DOWNLOAD, agents_validate.AWAITING_INSTALL):
         if wait not in waiting:
             continue
-        part = _waits_said(wait, waiting[wait], finders=searched_by)
+        part = _waits_said(wait, waiting[wait], finders=searched_by, rounds=searched_rounds)
         if wait == goes_on and ADDED in waiting:
             count = len(waiting[wait]) + len(waiting[ADDED])
             part += f", and the plan goes on with {'both' if count == 2 else 'them all'}"

@@ -76,7 +76,8 @@ DEFAULT_SOLVE_ATTEMPTS = 40
 #: the user asked for, a path or a number the user typed, a verified URL, a
 #: saved connection key (``grounding._rounds_at_most``). Such a source is
 #: often none of this node's, so its rounds stop after these few, below the
-#: whole budget, and the plan pauses on the node's failure (step 5.9).
+#: whole budget, and when they fail the node waits for another search, as
+#: one with no such source does before any round (step 5.9).
 FOUND_NOTHING_MAX_ATTEMPTS = 3
 
 
