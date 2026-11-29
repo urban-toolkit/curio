@@ -9,14 +9,27 @@
  * default, in focus). Keep closes the question and changes nothing. Undo
  * anyway asks the server again to undo it all the same, and the card,
  * undone, says "What you typed into Branch points and Library branch map is
- * kept in Provenance, in the version before this Undo.". The viewer is
- * "you"; everyone else is named.
+ * kept in Provenance, in the version before this Undo.", in the card's body
+ * text colour, #45454F, as the Undone board draws it. The viewer is "you";
+ * everyone else is named. A plan's card that holds no plan of its own, which
+ * draws its lines and its Undo in place of the plan's rows, asks the same.
+ *
+ * The colour is read from the source: Jest maps CSS modules to
+ * `identity-obj-proxy`, so a rendered assertion cannot see which rules apply.
  */
+import fs from "fs";
+import path from "path";
 import React from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 import { AgentChangeCard } from "../../components/agents/content/AgentChangeCard";
 import type { AgentChangePart, AgentPlanTypedNode } from "../../services/agents";
+import { declaredValue } from "../_support/cssRules";
+
+const SRC = path.resolve(__dirname, "../..");
+const CARD = fs.readFileSync(path.join(SRC, "components/agents/content/AgentReviewCard.module.css"), "utf8");
+const TOKENS = fs.readFileSync(path.join(SRC, "styles/curioTokens.css"), "utf8");
+const token = (name: string) => new RegExp(`\\n\\s*${name}:\\s*([^;]+);`).exec(TOKENS)?.[1].trim();
 
 const ALICE = { account: "1", name: "Alice" };
 const ANA = { account: "2", name: "Ana" };
@@ -187,6 +200,44 @@ describe("a plan's Undo asks first when people typed into its nodes", () => {
 
     expect(screen.queryByRole("group", { name: "Undo this plan?" })).toBeNull();
     expect(screen.getByText("Undone")).toBeInTheDocument();
+  });
+
+  it("a plan's card that holds no plan of its own asks in its Undo's place too, and says what was kept once undone", async () => {
+    const typed = typedInto(["Count", [ANA]]);
+    const onUndo = jest
+      .fn()
+      .mockResolvedValueOnce(asks(typed))
+      .mockResolvedValueOnce({ attachmentId: "a1", changeId: "c1", status: "undone", canvas: [], typed });
+    const { rerender } = render(
+      <AgentChangeCard part={plan({ plan: undefined })} onUndo={onUndo} viewerAccount={ALICE.account} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+
+    await waitFor(() =>
+      expect(question()).toHaveTextContent(
+        "Ana typed into Count after this plan landed. Undo removes it with what Ana typed.",
+      ),
+    );
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+    expect(within(question()).getByRole("button", { name: "Keep" })).toHaveFocus();
+    fireEvent.click(within(question()).getByRole("button", { name: "Undo anyway" }));
+    expect(onUndo).toHaveBeenLastCalledWith("c1", true);
+    rerender(
+      <AgentChangeCard part={plan({ plan: undefined, status: "undone", typed })} onUndo={onUndo} viewerAccount={ALICE.account} />,
+    );
+
+    await waitFor(() => expect(screen.queryByRole("group", { name: "Undo this plan?" })).toBeNull());
+    expect(screen.getByText("Undone")).toBeInTheDocument();
+    expect(
+      screen.getByText("What Ana typed into Count is kept in Provenance, in the version before this Undo."),
+    ).toBeInTheDocument();
+  });
+});
+
+describe("the Undone line, as the Undone board draws it", () => {
+  it("is in the card's body text colour, #45454F", () => {
+    expect(declaredValue(CARD, ".planUndoKept", "color")).toBe("var(--curio-text-body)");
+    expect(token("--curio-text-body")).toBe("#45454F");
   });
 });
 

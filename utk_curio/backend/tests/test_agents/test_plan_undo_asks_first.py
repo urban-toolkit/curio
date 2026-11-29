@@ -1,17 +1,26 @@
 """A Dataflow Builder plan's Undo asks first when someone typed into the plan's nodes after it landed.
 
 The plan's Undo (``proposals/plans.py``, ``_undo_plan``) takes the plan's
-nodes away with everything in them. When people typed into those nodes since
-the plan landed, a typing of the history or one still under way, and no
-agent's code replaced it since, the Undo asks first: it answers 200 with the
-change still applied and the facts its question names (``typed``: each such
-node, named as its header names it, with who typed into it, by account and
-name), and changes nothing. Called again with ``{"anyway": true}``, it ends
-the typing still under way in the plan's nodes, each a version of its own, so
-the version before the Undo holds what was typed, then takes the plan away as
-before; the change and its card keep the facts, which the card's Undone line
-names. With nobody's typing in the plan's nodes, it asks nothing. A change
-outside the plan's nodes still refuses it, with its reason, and never asks.
+nodes away with everything in them. When one of those nodes still holds a line
+a person typed into it since the plan landed, the Undo asks first: it answers
+200 with the change still applied and the facts its question names (``typed``:
+each such node, named as its header names it, with the people whose lines it
+holds, by account and name), and changes nothing. A person's typed lines are
+the lines their typing added, a version of the history or a typing still under
+way, a Map Editor's edit among them: the lines of the code it left that the
+code it found lacked, compared as text, blank lines left out. So typing that an
+agent's code or a code put back replaced since asks no more, and typing an
+agent's code kept, or a code put back brought back, asks again; the plan's own
+writes and an agent's are no typing. Called again with ``{"anyway": true}``,
+it ends the typing still under way in the plan's nodes, each a version of its
+own, and when the version on the canvas then does not hold the dataflow as it
+is, it first keeps the dataflow as it is, a version at the log's end ("Kept
+before the Undo"), so the version before the Undo holds what was typed; then it
+takes the plan away as before. It ends the typing, reads who typed and writes
+in one hold of the doc's lock, so a tab's change waits for it. The change and
+its card keep the facts, which the card's Undone line names. With no line of
+anyone's typing in the plan's nodes, it asks nothing. A change outside the
+plan's nodes still refuses it, with its reason, and never asks.
 
 The Undo is a version of its own made from the one on the canvas, as every
 other change is, named after the Undo ("Undid Dataflow Builder's change"):
@@ -34,7 +43,19 @@ before it takes the nodes away, so the version before its put-back is the
 plan's own, and that typing never becomes a version. The Undo as a version
 on top fails at its check of the Undo's parent: on main it is a put-back of
 the version before the plan, which leaves the plan and the typing on a
-branch the drawer folds. The other tests are guards, passing on main too.
+branch the drawer folds. The other tests of the PR's first round are guards,
+passing on main too.
+
+The tests of its review round fail on the PR's head before that round
+(3cc14d1efe), each at its own check. There an agent's change to a node's code
+dropped everyone who typed before it, and a code put back was no change to who
+typed: so a code put back that brought ana's typing back asked nothing, nor did
+an agent's code that kept her line, and the plan's own code put back over her
+typing, or a Map Editor's Undo of her edit, still asked, naming her. The version
+before an Undo anyway was the last typing it ended, which can end before a
+typing listed above it. And the Undo let go of the doc's lock between ending
+the typing and its write, so a tab's typing landed between, in a node the Undo
+took away, in no version.
 """
 from __future__ import annotations
 
@@ -58,6 +79,15 @@ from utk_curio.backend.tests.test_agents.test_agents_write_through_the_doc impor
 ANA = "ana-token-undo-asks"
 #: The agent whose code a plan's node can get after the plan landed, as Solve's.
 NODE_BUILDER = "agent.curio.node-builder@1"
+#: The code that agent writes.
+AGENTS_CODE = "return 'the agent wrote it'\n"
+#: What alice's Undo of the plan is named in the history.
+UNDID = "Undid Dataflow Builder's change"
+#: How long the Undo, holding the doc, waits for a tab's change that reached
+#: the server meanwhile: one that nothing holds back lands well within it.
+MEANWHILE_S = 2.0
+#: The longest any wait here takes before the test fails.
+WAIT_S = 20.0
 
 
 @pytest.fixture(autouse=True)
@@ -143,6 +173,30 @@ def _types(tab, node_id: str, text: str, *, leaves: bool = True) -> None:
 
 def _code(flow: dict, node_id: str):
     return next((node.get("content") for node in flow.get("nodes") or [] if node.get("id") == node_id), None)
+
+
+def _agent_writes(user, project, codes: dict) -> None:
+    """The Node Builder writes the code of each node *codes* names, as its
+    Solve does."""
+    from utk_curio.backend.app.collaboration import dataflow_docs
+    from utk_curio.backend.app.projects.services import _user_dir_key
+
+    key = _user_dir_key(user)
+    spec = dataflow_docs.live(key, project)
+    for node in spec["dataflow"]["nodes"]:
+        if node.get("id") in codes:
+            node["content"] = codes[node["id"]]
+    dataflow_docs.write(key, project, spec, dataflow_docs.by_agent(NODE_BUILDER, key, "solve"))
+
+
+def _code_put_back(client, token, project, node_id: str, *, held: str, code: str, label: str) -> None:
+    """*code* put back in *node_id*, which holds *held*, as node Provenance
+    puts an entry's code back and a Map Editor's Undo walks the node's
+    entries; an agent's card's Undo puts the code before its change back the
+    same way (``history.write_code``)."""
+    put = client.post(f"/api/projects/{project}/history/nodes/{node_id}/code", headers=_auth(token),
+                      json={"from": held, "code": code, "label": label})
+    assert put.status_code == 200, put.get_json()
 
 
 def _asks(client, token, project, att, change_id, *, anyway: bool = False):
@@ -426,3 +480,228 @@ def test_a_change_outside_the_plan_still_refuses_its_undo_when_its_nodes_were_ty
     assert "typed" not in refused.get_json()
     assert _as_it_is(alice, project) == held
     assert _card_in_the_chat(client, token, project, att, card["changeId"])["status"] == "applied"
+
+
+def test_undo_asks_first_when_a_code_put_back_brings_back_what_ana_typed(
+    app, client, db, user_and_token, tmp_curio, monkeypatch,
+):
+    """ana typed into Count; the Node Builder then replaced Count's code, as
+    Solve does, and alice undid its change, which puts back the code before
+    it, ana's (``changes._undo_content``, ``history.write_code``). Count holds
+    the line ana typed again, so the plan's Undo asks first, naming her alone:
+    a code put back is no typing of alice's. Red on the PR's head before its
+    review round, where the agent's code dropped ana for good."""
+    alice, token = user_and_token
+    project, att, card, _before, ids = _landed(client, alice, token, monkeypatch)
+    ana = _ana(db, alice, project)
+    _types(_tab(app, ANA, project), ids["Count"], "# ana's count\n")
+    anas = _code(_saved(client, token, project), ids["Count"])
+    _agent_writes(alice, project, {ids["Count"]: AGENTS_CODE})
+    _code_put_back(client, token, project, ids["Count"], held=AGENTS_CODE, code=anas,
+                   label="Undid Node Builder's change")
+    held = _as_it_is(alice, project)
+
+    asked = _asks(client, token, project, att, card["changeId"])
+
+    typed = _asked_and_nothing_changed(client, alice, token, project, att, card, asked)
+    assert typed == [{"nodeId": ids["Count"], "name": "Count", "by": [{"account": str(ana.id), "name": "Ana"}]}]
+    assert _as_it_is(alice, project) == held
+
+
+def test_undo_asks_nothing_once_the_plans_own_code_is_put_back_over_what_ana_typed(
+    app, client, db, user_and_token, tmp_curio, monkeypatch,
+):
+    """ana typed into Count, then put the plan's own code back from Count's
+    Provenance, a code put back: Count holds no line she typed, so the Undo
+    asks nothing and takes the plan away at once. Red on the PR's head before
+    its review round, where a code put back changed nothing of who typed, and
+    the Undo asked, naming her."""
+    alice, token = user_and_token
+    project, att, card, before, ids = _landed(client, alice, token, monkeypatch)
+    plans = _code(_saved(client, token, project), ids["Count"]) or ""
+    _ana(db, alice, project)
+    _types(_tab(app, ANA, project), ids["Count"], "# ana's count\n")
+    _code_put_back(client, ANA, project, ids["Count"], held=_code(_saved(client, token, project), ids["Count"]),
+                   code=plans, label="Code put back")
+
+    undone = _undo(client, token, project, att, card["changeId"])
+
+    assert undone.status_code == 200, undone.get_json()
+    assert undone.get_json()["status"] == "undone", (
+        f"the Undo asked about typing Count no longer holds: {undone.get_json()}")
+    assert not undone.get_json().get("typed"), undone.get_json()
+    flow = _saved(client, token, project)
+    assert _by_id(flow) == _by_id(before)
+    assert flow["edges"] == before["edges"]
+
+
+def test_undo_asks_first_when_an_agents_code_kept_the_line_ana_typed(
+    app, client, db, user_and_token, tmp_curio, monkeypatch,
+):
+    """ana typed into Count; an agent then wrote Count's code, as Solve does,
+    keeping her line and adding its own. Count still holds what she typed, so
+    the Undo asks first, naming her. Red on the PR's head before its review
+    round, where any agent's change to the node's code dropped everyone who
+    typed before it."""
+    alice, token = user_and_token
+    project, att, card, _before, ids = _landed(client, alice, token, monkeypatch)
+    ana = _ana(db, alice, project)
+    _types(_tab(app, ANA, project), ids["Count"], "# ana's count\n")
+    anas = _code(_saved(client, token, project), ids["Count"])
+    _agent_writes(alice, project, {ids["Count"]: anas.rstrip("\n") + "\n" + AGENTS_CODE})
+    held = _as_it_is(alice, project)
+
+    asked = _asks(client, token, project, att, card["changeId"])
+
+    typed = _asked_and_nothing_changed(client, alice, token, project, att, card, asked)
+    assert typed == [{"nodeId": ids["Count"], "name": "Count", "by": [{"account": str(ana.id), "name": "Ana"}]}]
+    assert _as_it_is(alice, project) == held
+
+
+def test_a_map_editor_edit_asks_until_the_map_editors_undo_takes_it_back(
+    app, client, db, user_and_token, tmp_curio, monkeypatch,
+):
+    """ana edited Count in its body, as a Map Editor does: her tab changed
+    its code from no code editor and noted the edit under its name
+    (``/history/nodes/<id>/edits``), a version of hers. alice's Undo asks
+    first, naming her. ana then took her edit back with the Map Editor's
+    Undo, a code put back: Count holds no line of hers, so the plan's Undo
+    asks nothing and takes the plan away. Red on the PR's head before its
+    review round at that last Undo, which asked, naming her; its first
+    question passes there."""
+    alice, token = user_and_token
+    project, att, card, before, ids = _landed(client, alice, token, monkeypatch)
+    plans = _code(_saved(client, token, project), ids["Count"]) or ""
+    ana = _ana(db, alice, project)
+    anas_tab = _tab(app, ANA, project)
+    anas_tab.edit(_typed(ids["Count"], "# ana moved point 4\n"))
+    edited = _code(_saved(client, token, project), ids["Count"])
+    noted = client.post(f"/api/projects/{project}/history/nodes/{ids['Count']}/edits", headers=_auth(ANA),
+                        json={"label": "Moved point 4", "code": edited})
+    assert noted.status_code == 201, noted.get_json()
+
+    asked = _asks(client, token, project, att, card["changeId"])
+
+    typed = _asked_and_nothing_changed(client, alice, token, project, att, card, asked)
+    assert typed == [{"nodeId": ids["Count"], "name": "Count", "by": [{"account": str(ana.id), "name": "Ana"}]}]
+
+    _code_put_back(client, ANA, project, ids["Count"], held=edited, code=plans, label="Undo")
+
+    undone = _undo(client, token, project, att, card["changeId"])
+
+    assert undone.status_code == 200, undone.get_json()
+    assert undone.get_json()["status"] == "undone", (
+        f"the Undo asked about an edit the Map Editor's Undo took back: {undone.get_json()}")
+    assert _by_id(_saved(client, token, project)) == _by_id(before)
+
+
+def test_putting_back_the_version_before_an_undo_anyway_gives_back_what_everyone_typed(
+    app, client, db, user_and_token, tmp_curio, monkeypatch,
+):
+    """The naming test's typing: ana typed into Count, alice into Parks, her
+    typing still under way, then ana into Parks too, after alice's last
+    change. Undo anyway ends alice's typing, a version that ends before ana's
+    typing in Parks though it is listed after it, so it does not hold that
+    typing. The Undo first keeps the dataflow as it is, a version at the
+    log's end, and is made from it: putting the version before the Undo back
+    gives Count and Parks back with what everyone typed. Red on the PR's head
+    before its review round, where the version before the Undo was alice's
+    typing, without ana's line in Parks."""
+    alice, token = user_and_token
+    project, att, card, _before, ids = _landed(client, alice, token, monkeypatch)
+    _ana(db, alice, project)
+    alices_tab, anas_tab = _tab(app, token, project), _tab(app, ANA, project)
+    _types(anas_tab, ids["Count"], "# ana's count\n")
+    _types(alices_tab, ids["Parks"], "# alice's parks\n", leaves=False)
+    anas_tab.pump()
+    _types(anas_tab, ids["Parks"], "# ana's parks\n")
+    flow = _saved(client, token, project)
+    typed_in = {title: _code(flow, node_id) for title, node_id in ids.items()}
+
+    undone = _asks(client, token, project, att, card["changeId"], anyway=True)
+
+    assert undone.status_code == 200, undone.get_json()
+    assert undone.get_json()["status"] == "undone", undone.get_json()
+    versions = _versions(client, token, project)
+    undo, before_it = versions[-1], versions[-2]
+    assert (undo["what"], undo.get("parent")) == (UNDID, before_it["id"]), versions[-4:]
+    put = client.post(f"/api/projects/{project}/history/{before_it['id']}/put-back", headers=_auth(token))
+    assert put.status_code == 200, put.get_json()
+    back = _saved(client, token, project)
+    held = {title: _code(back, node_id) for title, node_id in ids.items()}
+    assert held == typed_in, (
+        f"the version before the Undo, {before_it.get('kind')} {before_it.get('what')!r} by "
+        f"{(before_it.get('by') or {}).get('name')}, put back holds {held}, not what everyone typed: {typed_in}")
+    assert (before_it["kind"], before_it["what"], before_it["by"]["name"]) == (
+        "kept", "Kept before the Undo", "Alice"), before_it
+
+
+def test_typing_that_reaches_the_server_while_an_undo_anyway_works_waits_for_it(
+    app, client, db, user_and_token, tmp_curio, monkeypatch,
+):
+    """ana typed into Count and left its editor, then went back to it, and
+    alice answered the question with Undo anyway. While her Undo works, once
+    it has ended the typing under way, ana types into Count again: her tab's
+    change comes on a thread of its own, as a socket's message does, and
+    reaches the server. The Undo ends the typing, reads who typed and writes
+    in one hold of the doc's lock, so ana's change waits for it, and the Undo
+    takes Count away as it read it: the version right before the Undo holds
+    all Count held when the Undo took it away. Red on the PR's head before
+    its review round, where her change landed between, after the Undo had
+    ended the typing, and went with Count in no version."""
+    import threading
+
+    from utk_curio.backend.app.collaboration import dataflow_docs, history
+    from utk_curio.backend.app.projects.services import _user_dir_key
+
+    alice, token = user_and_token
+    key = _user_dir_key(alice)
+    project, att, card, _before, ids = _landed(client, alice, token, monkeypatch)
+    _ana(db, alice, project)
+    anas_tab = _tab(app, ANA, project)
+    _types(anas_tab, ids["Count"], "# ana's count\n")
+    anas_tab.set_presence({"editing": ids["Count"]})
+    arrived = threading.Event()
+    take = dataflow_docs._take
+
+    def taken(entry, item):
+        if item.kind == dataflow_docs._UPDATE:
+            arrived.set()
+        return take(entry, item)
+
+    monkeypatch.setattr(dataflow_docs, "_take", taken)
+    end_typing_in = history.end_typing_in
+    meanwhile: dict = {}
+
+    def ana_types_meanwhile(*args, **kwargs):
+        end_typing_in(*args, **kwargs)
+
+        def send():
+            try:
+                meanwhile["acks"] = anas_tab.edit(_typed(ids["Count"], "# ana, while the Undo works\n"))
+            except Exception as exc:  # noqa: BLE001 - reported by the test, never lost in a thread
+                meanwhile["acks"] = exc
+
+        thread = meanwhile["thread"] = threading.Thread(target=send, name="ana-types", daemon=True)
+        thread.start()
+        meanwhile["reached"] = arrived.wait(WAIT_S)
+        thread.join(MEANWHILE_S)
+        meanwhile["waited"] = thread.is_alive()
+
+    monkeypatch.setattr(history, "end_typing_in", ana_types_meanwhile)
+
+    undone = _asks(client, token, project, att, card["changeId"], anyway=True)
+
+    meanwhile["thread"].join(WAIT_S)
+    assert not meanwhile["thread"].is_alive(), "ana's change never got its answer"
+    assert not isinstance(meanwhile.get("acks"), Exception), meanwhile.get("acks")
+    assert meanwhile["reached"], "ana's change never reached the server"
+    assert undone.status_code == 200, undone.get_json()
+    assert undone.get_json()["status"] == "undone", undone.get_json()
+    undo = next(point for point in reversed(history.points(key, project)) if point.get("what") == UNDID)
+    found = history.dataflow_found_by(key, project, undo)
+    before_it = history.dataflow_at(key, project, undo["parent"])
+    assert _code(found, ids["Count"]) == _code(before_it, ids["Count"]), (
+        f"the Undo took Count away holding {_code(found, ids['Count'])!r}, but the version before it holds "
+        f"{_code(before_it, ids['Count'])!r}: a change landed between")
+    assert meanwhile["waited"], "ana's change landed while the Undo worked"
