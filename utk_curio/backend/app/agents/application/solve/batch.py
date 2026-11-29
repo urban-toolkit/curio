@@ -231,6 +231,9 @@ class SolveBatch:
         # Re-entrant: what its pool's threads look up of who may read a run's
         # text takes it too (``run_text.carrying``), inside another hold or not.
         self.dataset_lookups = threading.RLock()
+        # What those lookups found, kept for the batch's other reads of a
+        # run's text, as the paths of its datasets are.
+        self.text_lookups: dict = {}
         # The Data Catalog's collections: each looked up when a round's code
         # reads it, on its pool's thread (``grounding._session_collections``).
         self.solve_collections = (
@@ -1340,8 +1343,9 @@ class SolveBatch:
         # answers as on the job's thread.
         solve_one = job_registry.in_app_context(visitor_copies.carrying(
             # What a node's thread looks up of who may read a run's text reads
-            # the database, one pool thread at a time, as its other lookups do.
-            run_text.carrying(self.solve_one, self.dataset_lookups),
+            # the database, one pool thread at a time, as its other lookups do,
+            # and once for the batch.
+            run_text.carrying(self.solve_one, self.dataset_lookups, self.text_lookups),
         ))
         # dev/131 (owner correction): the waves are this PASS's targets
         # — a node parked on the user (or already solved) is not
@@ -1634,9 +1638,12 @@ class SolveBatch:
         # this node's last attempt produced is the input this
         # one starts from — never the same blank inputs again.
         # A recorded on-disk failure is the stronger evidence
-        # (it is the code actually ON the node), so it wins.
+        # (it is the code actually ON the node), so it wins, but
+        # only with its text: one withheld from the person the Solve
+        # is for (step 5.11) says the code failed, not why.
+        told = recorded is not None and not recorded.get(run_text.WITHHELD)
         carry = (
-            None if recorded or again
+            None if told or again
             else agents_rounds._carry_forward_error(self.results.get(node_id))
         )
         gen = agents_rounds._verified_content_rounds(

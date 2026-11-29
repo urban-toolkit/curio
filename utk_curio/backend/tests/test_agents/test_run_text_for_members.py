@@ -643,6 +643,39 @@ def test_the_owner_reads_what_an_editors_validation_on_her_listed_dataset_printe
 
 
 # ---------------------------------------------------------------------------
+# What a read costs
+# ---------------------------------------------------------------------------
+
+def test_a_plan_solve_looks_up_a_dataset_once_for_all_its_reads_of_a_runs_text(client, flow, monkeypatch):
+    """The builds of bob's plan Solve each read alice's runs on her salaries:
+    the batch's pool looks her salaries up for him once, as it looks up the
+    paths its rounds read, and its later reads use what that lookup found."""
+    from utk_curio.backend.app.datasets.service import DatasetCatalogService
+    from utk_curio.backend.app.execution import run_text
+
+    _salaries_and_what_printed_them(client, flow)
+    batch, spec, nodes = _batch(flow, "bob")
+    asked: list = []
+    resolve = DatasetCatalogService.resolve_execution_paths
+
+    def counted(self, ids, *args, **kwargs):
+        asked.append(sorted(ids))
+        return resolve(self, ids, *args, **kwargs)
+
+    monkeypatch.setattr(DatasetCatalogService, "resolve_execution_paths", counted)
+    builds = run_text.carrying(
+        lambda: [batch._worker_inputs(node_id, nodes[node_id], spec, None)["nodeContext"]
+                 for node_id in ("salaries", "printed")],
+        batch.dataset_lookups, batch.text_lookups,
+    )
+    contexts = builds()
+
+    assert len(asked) == 1, f"the batch looked alice's salaries up for bob more than once: {asked}"
+    for context in contexts:
+        assert PRINTED["salaries"] not in json.dumps(context), context
+
+
+# ---------------------------------------------------------------------------
 # Every reader names who reads
 # ---------------------------------------------------------------------------
 

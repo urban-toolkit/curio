@@ -21,10 +21,13 @@ resolved (``dataset_paths``) and its collections, with what the runs whose
 outputs it read had read (:func:`reads`): a node that prints its input prints
 the rows the run before it loaded. A record that says nothing of what it read,
 such as one written before this, a browser's report, or the run of an output
-no record names, is read by its runner alone.
+no record names, is read by its runner alone, and so is a run handed a saved
+Node code key of its runner's (``curio_secret``), whose writers record that
+what it read is not known.
 
-Who reads is the account the caller names, else the request's, else the
-dataflow's owner, as ``agents/application/askers.py`` names who asked.
+Who reads is the account the caller names, else the request's. With neither,
+on a job's thread that names no one, it is no one: every run's text is
+withheld, since whoever the job is for may be any member.
 """
 
 from __future__ import annotations
@@ -44,6 +47,10 @@ FACTS = ("ranBy", "reads")
 #: Solve's pool: its batch's lock over the database reads of those threads
 #: (``SolveBatch.dataset_lookups``, :func:`carrying`).
 _LOOKUPS: ContextVar = ContextVar("run_text_lookups", default=None)
+#: What those threads already know of which datasets and collections each
+#: reader reads, on each dataflow (``SolveBatch.text_lookups``): a batch
+#: looks each up once for a reader, as it looks up the paths its rounds read.
+_KNOWN: ContextVar = ContextVar("run_text_known", default=None)
 
 
 def reads(dataset_ids=(), collection_ids=(), *, upstream=()) -> dict | None:
@@ -62,7 +69,7 @@ def reads(dataset_ids=(), collection_ids=(), *, upstream=()) -> dict | None:
 
 def reader_of(given=None):
     """The account a read is for: *given*, else the request's, else None,
-    which reads as the dataflow's owner."""
+    no one, who reads no run's text."""
     if given is not None:
         return given
     try:
@@ -96,16 +103,19 @@ def withheld(record: dict) -> dict:
     return out
 
 
-def carrying(target, lookups):
+def carrying(target, lookups, known=None):
     """*target*, a thread's work in a plan's Solve's pool, whose reads of who
     may read a run's text hold *lookups*, the batch's lock, around those reads
-    alone, as its other reads of the database do."""
+    alone, as its other reads of the database do, and keep what they find in
+    *known*, the batch's, for the batch's other reads."""
 
     def run(*args, **kwargs):
         token = _LOOKUPS.set(lookups)
+        known_token = _KNOWN.set(known)
         try:
             return target(*args, **kwargs)
         finally:
+            _KNOWN.reset(known_token)
             _LOOKUPS.reset(token)
 
     return run
@@ -114,16 +124,22 @@ def carrying(target, lookups):
 class RunText:
     """What *reader* reads of the runs of the dataflow *dataflow_id*, whose
     owner's store is *store_key*: each run's record whole, or with its text
-    withheld (:meth:`shown`). A dataset or a collection is looked up once."""
+    withheld (:meth:`shown`). A dataset or a collection is looked up once,
+    and once for a plan's Solve's whole pool (:func:`carrying`)."""
 
     def __init__(self, reader=None, *, store_key: str, dataflow_id: str):
         self.reader = reader_of(reader)
         self.store_key = str(store_key or "")
         self.dataflow_id = dataflow_id
-        # No one named: the dataflow's owner, by her store's key.
-        self.reader_key = key_of(self.reader) if self.reader is not None else self.store_key
-        self._datasets: dict[str, bool] = {}
-        self._collections: dict[str, bool] = {}
+        # No one named, and no request: no one, who reads no run's text.
+        self.reader_key = key_of(self.reader) if self.reader is not None else None
+        # Whether the reader reads each dataset and collection, by id: the
+        # batch's, on a plan's Solve's pool, else this read's own.
+        known = _KNOWN.get()
+        if known is None or not self.reader_key:
+            known = {}
+        self._datasets: dict[str, bool] = known.setdefault((self.reader_key, str(dataflow_id), "datasets"), {})
+        self._collections: dict[str, bool] = known.setdefault((self.reader_key, str(dataflow_id), "collections"), {})
 
     # -- the rule ----------------------------------------------------------
 
@@ -148,17 +164,20 @@ class RunText:
 
     def _needs_a_look(self, record, ran_by) -> tuple[list[str], list[str]] | None:
         """The ids the reader must be able to read for *record*'s text, or
-        None when nothing is to be looked up: the reader ran it, its run read
-        nothing, or what it read is not known."""
-        if not isinstance(record, dict) or (self.reader_key and self._runner(record, ran_by) == self.reader_key):
+        None when nothing is to be looked up: no one reads, the reader ran
+        it, its run read nothing, or what it read is not known."""
+        if not isinstance(record, dict) or not self.reader_key or self._runner(record, ran_by) == self.reader_key:
             return None
         return self._ids(record)
 
     def may_read(self, record, *, ran_by=None) -> bool:
-        """Whether the reader reads what *record*'s run printed."""
+        """Whether the reader reads what *record*'s run printed: never when no
+        one is named and no request is behind the read."""
         if not isinstance(record, dict):
             return True
-        if self.reader_key and self._runner(record, ran_by) == self.reader_key:
+        if not self.reader_key:
+            return False
+        if self._runner(record, ran_by) == self.reader_key:
             return True
         ids = self._ids(record)
         if ids is None:
@@ -193,19 +212,6 @@ class RunText:
 
     # -- the lookups, as the reader's own runs make them ---------------------
 
-    def _account(self):
-        """The reader's account, the dataflow's owner's when no one is named."""
-        if self.reader is not None:
-            return self.reader
-        try:
-            from utk_curio.backend.app.projects.models import Project
-            from utk_curio.backend.extensions import db
-
-            project = db.session.get(Project, self.dataflow_id)
-            return project.owner if project is not None else None
-        except Exception:  # noqa: BLE001 - no owner to read as: nothing resolves
-            return None
-
     def _look_up(self, datasets: list[str], collections: list[str]) -> None:
         datasets = [i for i in datasets if i not in self._datasets]
         collections = [i for i in collections if i not in self._collections]
@@ -213,13 +219,12 @@ class RunText:
             return
         lock = _LOOKUPS.get()
         with lock if lock is not None else contextlib.nullcontext():
-            account = self._account()
-            resolved = self._resolved_datasets(account, datasets) if datasets else set()
-            found = self._found_collections(account, collections) if collections else set()
-        for dataset_id in datasets:
-            self._datasets[dataset_id] = dataset_id in resolved
-        for dataset_id in collections:
-            self._collections[dataset_id] = dataset_id in found
+            resolved = self._resolved_datasets(self.reader, datasets) if datasets else set()
+            found = self._found_collections(self.reader, collections) if collections else set()
+            for dataset_id in datasets:
+                self._datasets[dataset_id] = dataset_id in resolved
+            for dataset_id in collections:
+                self._collections[dataset_id] = dataset_id in found
 
     def _resolved_datasets(self, account, ids: list[str]) -> set[str]:
         """The ids of *ids* that resolve for *account* on this dataflow, as

@@ -25,7 +25,8 @@ produced the record.
 
 Step 5.11: each record is read as the member the context is composed for
 reads it (``execution/run_text.py``): a run whose datasets they may not all
-read gives its status, origin, kind and times, and no ``message``.
+read gives its status, origin, kind and times, no ``message``, and
+``textWithheld``, so a build knows the run printed what it may not read.
 """
 
 from __future__ import annotations
@@ -44,9 +45,12 @@ _MAX_DATASETS = 12
 #: and the browser cannot describe one node's failure at different sizes.
 _RUNTIME_MESSAGE_CHARS = 240
 #: The keys a node row's ``runtime`` block can carry, in its order: what one
-#: journal record says, then ``render``, the render's own block beside a run's.
-#: The Node Builder's content mode lists them from here.
-RUNTIME_BLOCK_KEYS = ("status", "message", "outputType", "origin", "kind", "ranAt", "durationMs", "render")
+#: journal record says, ``textWithheld`` when its text is not the reader's,
+#: then ``render``, the render's own block beside a run's. The Node Builder's
+#: content mode lists them from here.
+RUNTIME_BLOCK_KEYS = (
+    "status", "message", "textWithheld", "outputType", "origin", "kind", "ranAt", "durationMs", "render",
+)
 
 
 def _widget_context(node: dict) -> dict:
@@ -142,6 +146,7 @@ def compose_node_context(
         values = {
             "status": status or None,
             "message": message[-_RUNTIME_MESSAGE_CHARS:] or None,
+            "textWithheld": True if record.get(run_text.WITHHELD) else None,
             "outputType": str(output["dataType"])[:60] if output.get("dataType") else None,
             "origin": str(record["origin"])[:20] if record.get("origin") else None,
             # dev/136: `empty-render:<cause>` — what KIND of outcome this was.

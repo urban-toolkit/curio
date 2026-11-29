@@ -474,9 +474,10 @@ def run_through_node(
 
     # Step 5.11: each record is the run of the account it is for, and its run
     # was handed every dataset and collection of the slice, whose nodes it
-    # reads from, which decide who else reads what it printed.
+    # reads from, which decide who else reads what it printed. A slice handed
+    # saved keys of its runner's read what only they may: not known.
     ran_by = acting_key or exec_user_key or user_key
-    slice_reads = run_text.reads(list(dataset_paths or {}), list(collections or {}))
+    slice_reads = None if secrets else run_text.reads(list(dataset_paths or {}), list(collections or {}))
 
     for index, node in enumerate(ordered):
         if progress is not None:

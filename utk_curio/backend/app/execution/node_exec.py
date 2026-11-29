@@ -1281,8 +1281,9 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
 
     installed_dataset, dataset_diagnostic = _install_output(user, run, visitor, output, tag=tag)
 
-    # What the run read, which decides who else reads what it printed.
-    run_reads = _what_it_read(
+    # What the run read, which decides who else reads what it printed. A run
+    # handed a saved key of its runner's read what only they may: not known.
+    run_reads = None if exec_secrets else _what_it_read(
         user, run, access.names, owners=owners, journal_on=journal_on,
         dataset_ids=list(dataset_paths or {}), collection_ids=list(collections or {}),
     )

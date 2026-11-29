@@ -482,8 +482,10 @@ def _execute_tool_request(
                 project_id=project_id,
                 target=loop_ctx.get("target"),
                 params=req.get("params") or {},
-                # Who the run is for, which a Solve's thread names where no
-                # request does: what a run printed is theirs to read or not.
+                # Who the run is for: the asker a Solve's thread names, else
+                # the request's account, which a chat turn's job reads in a
+                # request of its own (``askers.as_asked``). What a run printed
+                # is theirs to read or not.
                 reader=loop_ctx.get("asker"),
             )
             if status == "refused" and tool_id in _WEB_READS:

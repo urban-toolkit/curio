@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -602,9 +603,11 @@ class TestNodeRuntimeRead:
         projects_storage.write_spec(self.UKEY, self.PID, spec)
 
     def _read(self, params=None, target=None):
+        # For the dataflow's owner, whose store UKEY is and who ran its records.
+        owner = SimpleNamespace(id=int(self.UKEY), is_guest=False, username="owner")
         return tools.execute_read_tool(
             "node.runtime.read", user_key=self.UKEY, project_id=self.PID,
-            target=target, params=params or {},
+            target=target, params=params or {}, reader=owner,
         )
 
     def test_never_executed_is_honest(self, tmp_curio):

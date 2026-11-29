@@ -1645,9 +1645,9 @@ def execute_read_tool(
     (the rule-9 posture applies to tool output too).
 
     *reader* is the account the run asks for, which a job's thread names
-    (its asker); else the request's account. ``node.runtime.read`` hands it
-    what a run printed only when it may read every dataset the run read
-    (``execution/run_text.py``).
+    (its asker); else the request's account; with neither, no one, who reads
+    no run's text. ``node.runtime.read`` hands it what a run printed only when
+    it may read every dataset the run read (``execution/run_text.py``).
     """
     from utk_curio.backend.app.agents.repositories import project_agents
     from utk_curio.backend.app.projects import storage as projects_storage

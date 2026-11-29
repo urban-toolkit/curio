@@ -48,6 +48,7 @@ import re
 import textwrap
 import time
 
+from utk_curio.backend.app.execution.run_text import WITHHELD as _TEXT_WITHHELD
 from utk_curio.backend.app.projects import storage as projects_storage
 
 _STDERR_TAIL_CHARS = 4000
@@ -358,7 +359,10 @@ def reads_of_outputs(user_key: str, project_id: str, names, *, given: dict | Non
         return []
     given = given if isinstance(given, dict) else {}
     made: dict[str, object] = {}
-    if any(name not in given for name in names):
+    # The records read until every name is found: one run's output is one
+    # record's, so a name found is found for good.
+    wanted = {name for name in names if name not in given}
+    if wanted:
         with contextlib.suppress(Exception):
             directory = projects_storage.project_dir(user_key, project_id) / "runtime"
             for path in sorted(directory.glob("*.json")) if directory.is_dir() else ():
@@ -372,6 +376,8 @@ def reads_of_outputs(user_key: str, project_id: str, names, *, given: dict | Non
                 name = str((output or {}).get("path") or "") if isinstance(output, dict) else ""
                 if name:
                     made[name] = data.get("reads") if isinstance(data.get("reads"), dict) else None
+                    if wanted <= made.keys():
+                        break
     return [given[name] if name in given else made.get(name) for name in names]
 
 
@@ -386,7 +392,7 @@ def last_failure(user_key: str, project_id: str, node_id: str, *, seen=None) -> 
 
     *seen*, when given, is how the asker reads a record (``run_text.RunText.shown``):
     a failure whose text they may not read keeps its status, digest, time,
-    origin and kind, and its ``stderr`` is empty.
+    origin and kind, its ``stderr`` is empty, and it says so (``textWithheld``).
 
     Memo dev/129, from the owner's instruction — *"the dataflow resolution must
     be able to read errors raised by any execution and properly act to fix
@@ -427,6 +433,8 @@ def last_failure(user_key: str, project_id: str, node_id: str, *, seen=None) -> 
         # dev/136: so a reader can tell a render that FAILED from one that drew
         # nothing — the corrections differ.
         **({"kind": str(record["kind"])} if record.get("kind") else {}),
+        # Step 5.11: a failure whose text the asker may not read says so.
+        **({_TEXT_WITHHELD: True} if record.get(_TEXT_WITHHELD) else {}),
     }
 
 
