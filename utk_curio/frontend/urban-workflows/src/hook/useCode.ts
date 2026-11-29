@@ -9,7 +9,7 @@ import { TrillGenerator } from "../TrillGenerator";
 import { usePosition } from "./usePosition";
 import { deoverlapNodes } from "../utils/deoverlapLayout";
 import { rekeyNodeProvenance } from "../utils/nodeProvenanceKeys";
-import type { SelectionEchoOptions } from "../utils/selectionEcho";
+import type { OutputOptions } from "../providers/flow/flowTypes";
 import { runKeyOf } from "../utils/references/runKeys";
 import { buildCodeNode, canvasEdgeFromTrill, nodeMetaFromTrill, type CreateCodeNodeOptions } from "./codeNodes";
 
@@ -59,7 +59,7 @@ export function useCode(): IUseCode {
     const { getPosition } = usePosition();
 
     const outputCallback = useCallback(
-        (nodeId: string, output: string, options?: SelectionEchoOptions) => {
+        (nodeId: string, output: string, options?: OutputOptions) => {
             applyNewOutput({nodeId: nodeId, output: output, ...options});
         },
         [setOutputs]

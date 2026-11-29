@@ -48,7 +48,9 @@ export function useApplyOutput({
         // Auto-install + surface the produced dataset (debounced, gated to saver
         // producer nodes inside the handler) without a manual save.
         scheduleInstallSyncRef.current(newOutput.nodeId);
-        signalNodeExecDone(newOutput.nodeId);
+        // An output that ends no run goes on as any does, and the run waits on
+        // for the node (`endsNoRun`).
+        if (!newOutput.endsNoRun) signalNodeExecDone(newOutput.nodeId);
     };
 
     // Refill downstream `data.input` (incl. input circles `in_N`) from the outputs
