@@ -17,6 +17,25 @@ from utk_curio.backend.app.datasets.infrastructure.catalog_utils import iso_from
 from utk_curio.backend.app.datasets.infrastructure.data_size import data_size_bytes
 from utk_curio.backend.app.datasets.domain.errors import DatasetCatalogError
 
+
+def listed_by_the_owner(owner_key: str, project_id: str) -> set[str]:
+    """The ids of the datasets the dataflow *project_id*, which the store
+    *owner_key* holds, lists by its owner's own record
+    (``collaboration.owner_uses``): each folder of her store she put in its
+    refs herself, read as the id her store's index gives the folder. Never
+    the refs of the dataflow's doc, which an editor's tab writes too, nor the
+    id a ref pairs a folder with."""
+    from utk_curio.backend.app.collaboration import owner_uses
+    from utk_curio.backend.app.datasets.repositories import index as index_repo
+
+    record = owner_uses.recorded(owner_key, project_id)
+    folders = {item for kind, item in record.items if kind == owner_uses.DATASETS}
+    if not folders:
+        return set()
+    rows = index_repo.safe_sync_rows_by_dir(owner_key)
+    return {str(rows[folder].dataset_id) for folder in folders if folder in rows and rows[folder].dataset_id}
+
+
 class InstalledDatasetRepository:
     def __init__(self, user: Any | None):
         self.user = user

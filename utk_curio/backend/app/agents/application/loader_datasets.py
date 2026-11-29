@@ -7,42 +7,57 @@ own store, and an editor she invited reads, of hers, only the datasets the
 dataflow lists, then his own store and the shared catalog. A dashboard
 viewer's run reads as the owner (``runs/viewer.py``).
 
-Two rules hold for a loader a build of an agent writes, by the code it reads
-(:func:`reads`), never by the words of a goal or a task, which an editor
-writes as the owner does:
+What the dataflow lists is read from its owner's own record
+(``installed.listed_by_the_owner``, ``collaboration.owner_uses``): the
+folders she put in it herself. Never from the refs of the dataflow's doc,
+which an editor's tab writes too.
+
+While the dataflow has editors, everything a build's run executes may read
+only what the dataflow lists and what Curio ships (:func:`before_the_run`):
+every node of the run's slice, of every kind, as the build took it
+(``VerifiedRounds._round_nodes``, the codes its datasets are looked up for).
+Anything else stops the run before the sandbox, since a run's trail, which
+every editor reads in the node's chats, may hold its rows. A dataset of her
+own store her build reads is asked of her, on the card an editor's request
+uses (``editor_requests.ask``'s *her_build*), and one of his own store his
+build reads is asked of her as his pick of it is
+(``dataset_selection._ask_the_owner``); the node waits for her review. Any
+other dataset, an ask that cannot be filed, or a build whose asker is not
+known runs nothing and fails. With no editors nothing is asked: her runs read
+her store.
+
+After the rounds, by the code a loader's round wrote (:func:`reads`), never
+by the words of a goal or a task, which an editor writes as the owner does:
 
 * **Nothing of hers joins the dataflow from shared text.** Her build adds a
   dataset Curio ships that its code reads, as a pick of it adds it
-  (``acquire._add_to_the_dataflow``): every account reads the shared catalog.
-  A dataset of her own store is never added by a build: while the dataflow
-  has editors, a build of hers whose code reads one the dataflow does not
-  list asks her for it, on the card an editor's request uses
-  (``editor_requests.ask``'s *her_build*), and runs nothing before her answer
-  (:func:`before_the_run`), since a run's trail, which every editor reads in
-  the loader's chats, may hold its rows. With no editors nothing is asked or
-  added: her runs read her store.
+  (``acquire._add_to_the_dataflow``), and an editor's request for it settles,
+  since it is not hers. A dataset of her own store is never added by a build.
 * **No editor's build looks into her store.** His build grounds and asks by
   his own listing, which holds of hers only what the dataflow lists, so an id
-  or a title of hers he names is one that exists nowhere. A dataset of his own
-  store, or one Curio ships, that his loader's code reads asks her, as his
-  pick of it does (``dataset_selection._ask_the_owner``), and the loader waits
-  for her review as such a pick does: ``awaiting-install``, nothing written.
+  or a title of hers he names is one that exists nowhere. A dataset Curio
+  ships that his loader's code reads asks her, as his pick of it does, and the
+  loader waits for her review as such a pick does: ``awaiting-install``,
+  nothing written.
 
-While her review of what a loader's source waits for stands, its build asks no
+While her review of what a node's source waits for stands, its build asks no
 model (:func:`wait_before_the_rounds`), until the node holds a newer source of
-its own. Her Apply ends the wait (``dataset_selection.settle_source_waits``),
-and so does an add of her own of the dataset (Add to project, Add to all
-projects, her Apply of an install card: ``editor_requests.settle_listed``),
-never a build of hers; her Dismiss ends it saying
-she declined, which stands until a new pick or a changed goal
-(``dataset_resolution.declined_of``). The chat that asked for the build says
+its own, as ``grounding._node_own_source`` reads one. Her Apply ends the wait
+(``dataset_selection.settle_source_waits``), and so does an add of her own of
+the dataset (Add to project, Add to all projects, her Apply of an install
+card, her build's add of a dataset Curio ships:
+``editor_requests.settle_listed``); her Dismiss ends it saying she declined,
+which stands until a new pick or a changed goal
+(``dataset_resolution.declined_of``); and once no editor is left, what her
+build asked her for leaves her review and the wait ends
+(``editor_requests.drop_her_builds``). The chat that asked for the build says
 once that Curio asked her (:func:`asked_said`).
 
-The loaders this covers are Build & validate's, a plan row's Solve's, Solve
+The builds this covers are Build & validate's, a plan row's Solve's, Solve
 this node's and a plan's Solve's (``rounds._verified_content_rounds``'
 *joins_the_dataflow*), and a chat's write or create of a loader
 (``mint._mint_node_content_write`` and ``_mint_node_create``,
-:func:`before_a_write`, :func:`after_a_write`). A loader typed by hand is not.
+:func:`before_a_write`, :func:`after_a_write`), which runs nothing.
 """
 
 from __future__ import annotations
@@ -60,6 +75,7 @@ from utk_curio.backend.app.agents.application import spec_reads as agents_spec_r
 from utk_curio.backend.app.agents.application.errors import AgentServiceError
 from utk_curio.backend.app.agents.application.proposals import acquire as agents_acquire
 from utk_curio.backend.app.agents.application.solve import simulation as agents_simulation
+from utk_curio.backend.app.agents.application.turns import grounding as agents_grounding
 from utk_curio.backend.app.agents.domain import agent_text
 from utk_curio.backend.app.collaboration import dataflow_docs
 from utk_curio.backend.app.datasets.domain.code_refs import dataset_ids_in_code
@@ -76,6 +92,10 @@ _DATASETS = "datasets"
 #: to add (her Dismiss of the request), which ends before any round while its
 #: goal is the one she declined it for.
 DECLINED = "declined"
+#: The evidence kind of a build whose run would read, while the dataflow has
+#: editors, a dataset the dataflow does not list and no request asks her for:
+#: nothing runs (:func:`before_the_run`).
+UNLISTED = "unlisted-dataset"
 
 
 # ── what a loader reads, and whose it is ────────────────────────────────────
@@ -89,22 +109,27 @@ def reads(node: dict, code: str) -> list[str]:
     return dataset_ids_in_code(node_run_code({**(node or {}), "content": str(code or "")}))
 
 
-def not_listed(user_key: str, project_id: str, spec: dict | None, ids, *, store_key: str | None = None) -> list[str]:
-    """Those of *ids* the dataflow of *spec* does not list
-    (``dataset_resolution.held_datasets``): a layer group's id unless the
-    dataflow lists every layer of it the store *store_key* holds (the
-    asker's), else the dataflow's own (*user_key*); a computed output of this
-    dataflow is never among them, since the dataflow that made it reads it."""
-    held = agents_dataset_resolution.held_datasets(spec)
+def not_listed(user_key: str, project_id: str, ids, *, store_key: str | None = None) -> list[str]:
+    """Those of *ids* the dataflow *project_id*, which the store *user_key*
+    holds, does not list by its owner's own record
+    (``installed.listed_by_the_owner``): never by the refs of its doc, which
+    an editor's tab writes too. A layer group's id is listed when every layer
+    of it the store *store_key* holds (the asker's), else the dataflow's own,
+    is. A computed output is listed only as any dataset is: one made from her
+    data before an editor came may hold its rows."""
+    from utk_curio.backend.app.datasets.repositories.installed import listed_by_the_owner
+
+    ids = list(ids or ())
+    listed = listed_by_the_owner(user_key, project_id) if ids else set()
     out: list[str] = []
-    for dataset_id in ids or ():
-        if dataset_id in out or _made_here(project_id, dataset_id):
+    for dataset_id in ids:
+        if dataset_id in out:
             continue
         if is_layer_group_id(dataset_id):
             layers = _layers_of(store_key or user_key, dataset_id)
-            if layers and layers <= held:
+            if layers and layers <= listed:
                 continue
-        elif dataset_id in held:
+        elif dataset_id in listed:
             continue
         out.append(dataset_id)
     return out
@@ -121,29 +146,23 @@ def _layers_of(store_key: str, group_id: str) -> set[str]:
     }
 
 
-def _made_here(project_id: str, dataset_id: str) -> bool:
-    """Whether *dataset_id* is an output a node of the dataflow *project_id*
-    computed (``computed.<dataflow>.<node>``)."""
-    from utk_curio.backend.app.datasets.install.installer import computed_dataset_id
-
-    return dataset_id.startswith(computed_dataset_id("n", project_id).rsplit(".", 1)[0] + ".")
-
-
 def _shipped(ids) -> list[str]:
     """Those of *ids* the shared Data Catalog holds, which every account's
-    runs read: the datasets Curio ships."""
+    runs read: the datasets Curio ships, the catalog read once for them all."""
     from utk_curio.backend.app.datasets.application import editor_requests as datasets_editor_requests
 
-    return [dataset_id for dataset_id in ids if datasets_editor_requests.shared_item(dataset_id) is not None]
+    ids = list(ids or ())
+    shared = datasets_editor_requests.shared_ids() if ids else set()
+    return [dataset_id for dataset_id in ids if dataset_id in shared]
 
 
-def _hers(user_key: str, ids) -> list[str]:
-    """Those of *ids* the store *user_key*, the dataflow owner's, holds, by
-    their ids or their layer group's."""
+def _in_store(store_key: str, ids) -> list[str]:
+    """Those of *ids* the store *store_key* holds, by their ids or their
+    layer group's."""
     from utk_curio.backend.app.datasets.repositories import index as index_repo
 
     held: set[str] = set()
-    for row in index_repo.safe_sync_rows_by_dir(user_key).values():
+    for row in index_repo.safe_sync_rows_by_dir(store_key).values():
         held.update(str(each) for each in (row.dataset_id, row.group_id) if each)
     return [dataset_id for dataset_id in ids if dataset_id in held]
 
@@ -194,10 +213,15 @@ def _named(project) -> str:
 def _added_by_the_owner(asker, project_id: str, ids: list[str]) -> list[str]:
     """Add each of *ids*, datasets Curio ships, to the dataflow, as her Add to
     project adds one and as a pick's dataset joins it
-    (``acquire._add_to_the_dataflow``), as *asker*, the dataflow's owner.
+    (``acquire._add_to_the_dataflow``), as *asker*, the dataflow's owner. A
+    shipped dataset is not hers, so an editor's request for one added
+    settles, as her own add settles it (``editor_requests.settle_listed``).
     Returns a line for each the Data Catalog refused."""
     rows = [{"lane": "catalog", "datasetId": dataset_id, "name": dataset_id} for dataset_id in ids]
     refused = agents_acquire._add_to_the_dataflow(asker, project_id, rows)
+    for row in rows:
+        if row.get("installed"):
+            projects_editor_requests.settle_listed(asker, project_id, _DATASETS, row["datasetId"])
     return [
         f"the dataset {row['datasetId']} could not be added to the dataflow: {str(exc)[:200].rstrip('.')}"
         for row, exc in refused
@@ -230,9 +254,10 @@ def _asked_of_her(asker, project_id: str, ids: list[str]) -> list[dict]:
 def _her_rows(ids: list[str]) -> list[dict]:
     """The pick rows of datasets of the owner's own that a build of hers asks
     her to add, each named by its id alone, as every chat and card an editor
-    reads names it: their titles stay in her review."""
+    reads names it: their titles stay in her review. Her store holds each
+    (``imported``), so the pick waits only on her review."""
     return [{"lane": "catalog", "sourceType": "catalog", "datasetId": dataset_id, "name": dataset_id,
-             "installed": False} for dataset_id in ids]
+             "installed": False, "imported": True} for dataset_id in ids]
 
 
 def _she_is_asked(user_key: str, project_id: str, spec: dict | None, node: dict, rows: list[dict], *,
@@ -320,24 +345,24 @@ def _waits_for_her(loop, rows: list[dict], owner: str, *, asker, parent_coord: s
 
 
 def wait_before_the_rounds(loop, *, asker, parent_coord: str) -> dict | None:
-    """Before the rounds of the loader of *loop* (``VerifiedRounds``), any
+    """Before the rounds of the node of *loop* (``VerifiedRounds``), any
     asker's: the outcome the loop answers when nothing changed since the
     owner's answer was asked for, asking no model; None when its rounds run.
     It waits while its Dataset Finder's record holds a pick whose request she
     has neither applied nor dismissed (:func:`_her_review_waits`), and ends
     saying she declined one she dismissed, while its goal is the same
     (``dataset_resolution.declined_of``): unless the node holds a newer source
-    of its own, its code or a dataset its widget holds since
-    (:func:`_newer_own_source`), as a pick that waits is ended. A loader whose
-    wait no Finder holds waits while a request names it."""
-    if not loop.is_data_loading or asker is None:
+    of its own (:func:`_newer_own_source`), as a pick that waits is ended. A
+    node whose wait no Finder holds, a loader whose Finder is gone or a node
+    of any other kind, waits while a request names it."""
+    if asker is None:
         return None
     spec = dataflow_docs.read(loop.user_key, loop.project_id) or loop.spec
     node = _node_in(spec, loop.node_id) or loop.node
     finder = agents_dataset_resolution.finder_attachment(spec, loop.node_id, user_key=loop.user_key) or {}
     record = finder.get(agents_dataset_resolution.RECORD_KEY)
     record = record if isinstance(record, dict) else None
-    if _newer_own_source(record, node):
+    if _newer_own_source(loop, record, node):
         return None
     declined = agents_dataset_resolution.declined_of(record, node)
     if declined is not None:
@@ -353,54 +378,122 @@ def wait_before_the_rounds(loop, *, asker, parent_coord: str) -> dict | None:
         named = _asked_for(asker, loop.project_id, loop.node_id)
         if named:
             owner = _named(_project(loop.project_id))
-            return _left_unbuilt(loop, _her_rows(named), owner, rounds=0, asked=False)
+            return _left_unbuilt(loop, named, owner, rounds=0, asked=False)
     return None
 
 
 def before_the_run(loop, *, asker, parent_coord: str) -> dict | None:
-    """Just before the sandbox runs a round's code of the loader of *loop*,
-    the owner's build's, while the dataflow has editors: code that reads a
-    dataset of her own store the dataflow does not list runs nothing. She is
-    asked for it, on the card an editor's request uses, and the loader waits
-    for her answer (:func:`_waits_for_her`): a run's trail, which every editor
-    reads, may hold its rows. The code a round generated, or the node's own
-    code its first round runs, which an editor may have written. None when
-    the code runs."""
-    if not loop.is_data_loading or asker is None or owner_reviewing(loop.project_id, asker) is not None:
-        return None
+    """Just before the sandbox runs a round of the node of *loop*, any
+    build's, while the dataflow has editors: everything the run executes may
+    read only what the dataflow lists by her own record and what Curio ships
+    (:func:`_outside_the_allowlist`), every node of the run's slice as the
+    build took it (:func:`_read_by_the_run`), since a run's trail, which every
+    editor reads, may hold the rows it read. Anything else stops the run:
+    a dataset of her own store her build reads, or one of his own store his
+    build reads, is asked of her and the node waits for her review
+    (:func:`_asked_before_the_run`); any other, an ask that cannot be filed,
+    or a build whose asker is not known runs nothing and fails
+    (:func:`_not_run`). His build's sorting reads his store and the shared
+    catalog alone, so an id of hers he names is one that exists nowhere.
+    None when the run goes on."""
     if not has_editors(loop.project_id):
         return None
-    spec = dataflow_docs.read(loop.user_key, loop.project_id) or loop.spec
-    node = _node_in(spec, loop.node_id) or loop.node
-    unlisted = not_listed(loop.user_key, loop.project_id, spec, reads(node, loop.candidate))
+    read = _read_by_the_run(loop)
+    outside = _outside_the_allowlist(loop.user_key, loop.project_id, list(read))
+    if not outside:
+        return None
+    if asker is None:
+        return _not_run(loop, outside)
+    owner = owner_reviewing(loop.project_id, asker)
+    if owner is None:
+        rows = _her_rows(_in_store(loop.user_key, outside))
+    else:
+        rows = _asked_of_her(asker, loop.project_id, outside)
+    asked = {str(row["datasetId"]) for row in rows}
+    if asked != set(outside):
+        return _not_run(loop, [dataset_id for dataset_id in outside if dataset_id not in asked])
+    return _asked_before_the_run(loop, rows, read, asker=asker, owner=owner, parent_coord=parent_coord)
+
+
+def _read_by_the_run(loop) -> dict[str, dict]:
+    """Each Data Catalog id a round's run reads, first seen first, with the
+    first node whose code reads it: every node of the slice the run goes
+    through, as the build took it (``VerifiedRounds._round_nodes``), whose
+    codes are what the run's datasets are looked up for."""
+    read: dict[str, dict] = {}
+    for node, code in loop._round_nodes():
+        for dataset_id in dataset_ids_in_code(code):
+            read.setdefault(dataset_id, node)
+    return read
+
+
+def _outside_the_allowlist(user_key: str, project_id: str, ids: list[str]) -> list[str]:
+    """Those of *ids* a build's run may not read while the dataflow
+    *project_id* has editors: all but what it lists by her own record
+    (:func:`not_listed`) and what Curio ships (:func:`_shipped`)."""
+    unlisted = not_listed(user_key, project_id, ids)
     shipped = set(_shipped(unlisted))
-    ids = _hers(loop.user_key, [dataset_id for dataset_id in unlisted if dataset_id not in shipped])
-    if not ids:
-        return None
-    owner = _named(_project(loop.project_id))
-    rows = _her_rows(ids)
-    if not _she_is_asked(loop.user_key, loop.project_id, spec, node, rows, asker=asker, owner=owner,
-                         her_build=True):
-        return None
-    return _waits_for_her(loop, rows, owner, asker=asker, parent_coord=parent_coord)
+    return [dataset_id for dataset_id in unlisted if dataset_id not in shipped]
+
+
+def _asked_before_the_run(loop, rows: list[dict], read: dict[str, dict], *, asker, owner: str | None,
+                          parent_coord: str) -> dict:
+    """The outcome of a build whose run would read the datasets of *rows*,
+    each asked of the dataflow's owner now, by the node whose code reads it
+    (*read*): the request names that node. A loader of its own reading them
+    alone waits on its Dataset Finder's record, as a pick of them would
+    (:func:`_waits_for_her`); any other node, or a node whose slice holds
+    another reader of them, waits as a node no Finder holds does
+    (:func:`_left_unbuilt`). An ask that cannot be filed runs nothing."""
+    her_name = owner if owner is not None else _named(_project(loop.project_id))
+    by_node: dict[str, list[dict]] = {}
+    nodes: dict[str, dict] = {}
+    for row in rows:
+        node = read[str(row["datasetId"])]
+        node_id = str(node.get("id") or "")
+        by_node.setdefault(node_id, []).append(row)
+        nodes[node_id] = node
+    for node_id, asked in by_node.items():
+        if not _she_is_asked(loop.user_key, loop.project_id, loop.spec, nodes[node_id], asked, asker=asker,
+                             owner=her_name, her_build=owner is None):
+            return _not_run(loop, [str(row["datasetId"]) for row in asked])
+    if loop.is_data_loading and set(by_node) == {str(loop.node_id)}:
+        return _waits_for_her(loop, rows, her_name, asker=asker, parent_coord=parent_coord)
+    return _left_unbuilt(loop, rows, her_name, rounds=loop.rounds_used)
+
+
+def _not_run(loop, ids: list[str]) -> dict:
+    """The outcome of a build whose run would read *ids*, which the dataflow
+    does not list by its owner's own record, while it has editors, and which
+    no request asks her for: nothing runs, and the build fails saying so,
+    the same for every dataset, whoever's store holds it."""
+    detail = f"Its run reads {', '.join(ids)}, which this dataflow does not list: nothing was run"
+    loop.rounds_trace.append(detail[:200])
+    return {
+        "verdict": "fail", "evidence": {"kind": UNLISTED, "detail": detail},
+        "rounds": loop.rounds_used, "candidate": "", "delegations": loop.delegations,
+        "roundsTrace": loop.rounds_trace, "attempts": loop.attempts, "stoppedBy": "source",
+    }
 
 
 def join_after_the_rounds(loop, outcome: dict, *, asker, parent_coord: str) -> dict:
     """After the rounds of the loader of *loop*: *outcome*, the loop's, once
     each dataset the code a round generated and that passed its check reads,
-    and that the dataflow does not list, joins it or is asked for. The
-    owner's build adds each dataset Curio ships, saying in the trail any the
-    Data Catalog refused; one of her own it never adds (:func:`before_the_run`
-    asks for it). An editor's asks her for each of his own and each Curio
-    ships, and the loader then waits for her review, its code not written, as
-    his pick of the dataset would wait. The node's own code, kept as it was,
-    is the hand-typed loader this rule leaves alone."""
+    as the build took the loader, and that the dataflow does not list by her
+    own record, joins it or is asked for. The owner's build adds each dataset
+    Curio ships, saying in the trail any the Data Catalog refused; one of her
+    own it never adds (:func:`before_the_run` asks for it). An editor's asks
+    her for each Curio ships, as for any of his own (asked before the run
+    while the dataflow has editors), and the loader then waits for her
+    review, its code not written, as his pick of the dataset would wait. The
+    node's own code, kept as it was, is the hand-typed loader this rule
+    leaves alone."""
     if outcome.get("verdict") != "pass" or loop.use_current or not loop.is_data_loading or asker is None:
         return outcome
     spec = dataflow_docs.read(loop.user_key, loop.project_id) or loop.spec
     node = _node_in(spec, loop.node_id) or loop.node
     owner = owner_reviewing(loop.project_id, asker)
-    ids = not_listed(loop.user_key, loop.project_id, spec, reads(node, str(outcome.get("candidate") or "")),
+    ids = not_listed(loop.user_key, loop.project_id, reads(loop.node, str(outcome.get("candidate") or "")),
                      store_key=_store_of(asker) if owner is not None else None)
     if not ids:
         return outcome
@@ -423,37 +516,49 @@ def _her_review_waits(asker, project_id: str, record: dict | None) -> bool:
         str(pick["datasetId"]) for pick in (record or {}).get("picks") or []
         if isinstance(pick, dict) and pick.get("awaitsOwner") and not pick.get("installed") and pick.get("datasetId")
     }
-    return bool(awaited & set(_requested(asker, project_id)))
+    return bool(awaited & {str(request.get("datasetId") or "") for request in _requested(asker, project_id)})
 
 
-def _requested(asker, project_id: str) -> dict[str, list[str]]:
-    """The datasets the dataflow's requests ask the owner for that she has not
-    reviewed, whoever asked, each with the nodes it names."""
+def _requested(asker, project_id: str) -> list[dict]:
+    """The dataflow's requests for datasets the owner has not reviewed,
+    whoever asked."""
     try:
-        pending = projects_editor_requests.pending(asker, project_id, _DATASETS, everyone=True)
+        return projects_editor_requests.pending(asker, project_id, _DATASETS, everyone=True)
     except projects_editor_requests.RequestError:
-        return {}
-    return {str(request.get("datasetId") or ""): list(request.get("nodeIds") or []) for request in pending}
+        return []
 
 
-def _asked_for(asker, project_id: str, node_id: str) -> list[str]:
-    """The datasets a request that names the node *node_id* asks the owner
-    for, which no Dataset Finder of the node holds the wait of."""
-    return [dataset_id for dataset_id, nodes in _requested(asker, project_id).items() if node_id in nodes]
+def _asked_for(asker, project_id: str, node_id: str) -> list[dict]:
+    """The pick rows of the datasets a request that names the node *node_id*
+    asks the owner for, which no Dataset Finder of the node holds the wait
+    of: each named as its request names it to every editor, by its title, or
+    by its id alone for what her build asked for (``herBuild``), as the build
+    that asked named it."""
+    rows: list[dict] = []
+    for request in _requested(asker, project_id):
+        if node_id not in (request.get("nodeIds") or []):
+            continue
+        dataset_id = str(request.get("datasetId") or "")
+        name = dataset_id if request.get("herBuild") else str(request.get("datasetName") or dataset_id)
+        rows.append({"lane": "catalog", "sourceType": "catalog", "datasetId": dataset_id, "name": name[:120],
+                     "installed": False})
+    return rows
 
 
-def _newer_own_source(record: dict | None, node: dict) -> bool:
+def _newer_own_source(loop, record: dict | None, node: dict) -> bool:
     """Whether *node* holds a source of its own newer than what it held when
-    its Dataset Finder's *record* was made (``held``,
-    ``dataset_resolution.held_by``): code that changed since, or a dataset its
-    widgets did not hold then, as ``grounding._node_own_source`` reads it. A
-    record that kept nothing holds nothing newer."""
-    held = (record or {}).get("held") if isinstance(record, dict) else None
-    if not isinstance(held, dict):
+    its Dataset Finder's *record* was made, as main's
+    ``grounding._node_own_source`` reads one for a pick that waits: code the
+    gate grounds on a source, changed since, or a dataset its widgets did not
+    hold then. A comment typed into its code is none. While she declined a
+    dataset for it, what it held when she was asked counts as a wait's does.
+    A record that waits for nothing holds nothing newer."""
+    since = agents_dataset_resolution.held_while_waiting(record)
+    if since is None and agents_dataset_resolution.declined_of(record, node) is not None:
+        since = dict(record.get("held") or {})
+    if since is None:
         return False
-    now = agents_dataset_resolution.held_by(node)
-    newer = set(now["datasets"]) - set(held.get("datasets", now["datasets"]) or ())
-    return held.get("code") not in (None, now["code"]) or bool(newer)
+    return agents_grounding._node_own_source(node, loop.grounding_ctx, since=since) is not None
 
 
 def _declined(loop, declined: dict) -> dict:
@@ -540,7 +645,7 @@ def before_a_write(user_key: str, project_id: str, loop_ctx: dict, node: dict, c
     if owner is None:
         return None
     spec = dataflow_docs.read(user_key, project_id)
-    ids = not_listed(user_key, project_id, spec, reads(node, code), store_key=_store_of(asker))
+    ids = not_listed(user_key, project_id, reads(node, code), store_key=_store_of(asker))
     rows = _asked_of_her(asker, project_id, ids) if ids else []
     if not rows or not _she_is_asked(user_key, project_id, spec, {} if created else node, rows, asker=asker,
                                      owner=owner):
@@ -555,22 +660,22 @@ def before_a_write(user_key: str, project_id: str, loop_ctx: dict, node: dict, c
 def after_a_write(user_key: str, project_id: str, loop_ctx: dict, node: dict, code: str) -> None:
     """After the owner's chat wrote *code* into the loader *node*, or created
     one of a loader's template, and the write landed: each dataset Curio
-    ships that it reads joins the dataflow, as her Add to project adds one;
-    each of her own store it reads that the dataflow does not list is asked
-    of her, while the dataflow has editors, on the card an editor's request
-    uses, and joins only by her Apply. A write runs nothing, so nothing of it
-    shows an editor its rows."""
+    ships that it reads joins the dataflow, as her Add to project adds one,
+    and an editor's request for it settles; each of her own store it reads
+    that the dataflow does not list is asked of her, while the dataflow has
+    editors, on the card an editor's request uses, and joins only by her
+    Apply. A write runs nothing, so nothing of it shows an editor its rows."""
     if not source_grounding.loads_dataset(node.get("type")):
         return
     asker = loop_ctx.get("asker") or agents_spec_reads._acting_user()
     if asker is None or owner_reviewing(project_id, asker) is not None:
         return
     spec = dataflow_docs.read(user_key, project_id)
-    ids = not_listed(user_key, project_id, spec, reads(node, code))
+    ids = not_listed(user_key, project_id, reads(node, code))
     shipped = _shipped(ids)
     for line in _added_by_the_owner(asker, project_id, shipped) if shipped else ():
         log.warning("A loader's dataset did not join dataflow %s: %s", project_id, line)
-    hers = _hers(user_key, [dataset_id for dataset_id in ids if dataset_id not in shipped])
+    hers = _in_store(user_key, [dataset_id for dataset_id in ids if dataset_id not in shipped])
     if hers and has_editors(project_id):
         _she_is_asked(user_key, project_id, spec, node, _her_rows(hers), asker=asker,
                       owner=_named(_project(project_id)), her_build=True)

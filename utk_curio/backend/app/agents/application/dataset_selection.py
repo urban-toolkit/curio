@@ -251,26 +251,45 @@ def decline_source_waits(user_key: str, project_id: str, request: dict) -> None:
     from utk_curio.backend.app.projects.models import Project
     from utk_curio.backend.extensions import db
 
-    dataset_id = str(request.get("datasetId") or "")
     project = db.session.get(Project, project_id)
     owner = project.owner if project is not None else None
     name = (owner.name or owner.username) if owner is not None else "the owner"
-    if not dataset_id:
+    if not request.get("datasetId"):
         return
     with projects_storage.spec_write_lock(user_key, project_id):
         fresh = dataflow_docs.live(user_key, project_id)
-        if fresh is None or not agents_dataset_resolution.mark_declined(fresh, dataset_id, owner=name):
+        if fresh is None or not agents_dataset_resolution.mark_declined(fresh, request, owner=name):
             return
         agents_simulation.follow_the_sources(user_key, fresh)
         dataflow_docs.write(user_key, project_id, fresh, dataflow_docs.person(user_key, "dataset"))
 
 
+def release_source_waits(user_key: str, project_id: str, request: dict) -> None:
+    """A request a build of the owner's made (``herBuild``) left her review
+    because the dataflow has no editors left: each node whose source waited
+    on it waits no longer, its pick a source of her store as it is
+    (``dataset_resolution.release_awaited``), since her runs read her store.
+    A plan that waited for such a node goes on from a click: its pause
+    stands, and its Resume builds it. Registered with the editor requests
+    (``when_withdrawn``), which call it with the dataflow's owner key."""
+    if not request.get("datasetId"):
+        return
+    with projects_storage.spec_write_lock(user_key, project_id):
+        fresh = dataflow_docs.live(user_key, project_id)
+        if fresh is None or not agents_dataset_resolution.release_awaited(fresh, request):
+            return
+        agents_simulation.follow_the_sources(user_key, fresh, keeps_the_pause=True)
+        dataflow_docs.write(user_key, project_id, fresh, dataflow_docs.person(user_key, "dataset"))
+
+
 # The owner's Apply of an editor's request ends the wait of a pick for what it
-# added, at once, and her Dismiss ends it saying she declined: the projects
-# package tells what it applied or dismissed, and imports nothing of the
-# agents.
+# added, at once, her Dismiss ends it saying she declined, and a request of her
+# build's that leaves her review once no editor is left ends it as it is: the
+# projects package tells what it applied, dismissed or withdrew, and imports
+# nothing of the agents.
 projects_editor_requests.when_applied(settle_source_waits)
 projects_editor_requests.when_dismissed(decline_source_waits)
+projects_editor_requests.when_withdrawn(release_source_waits)
 
 
 #: What a pick's answer says when its Data Catalog dataset waits for the
@@ -354,14 +373,20 @@ def _ask_the_owner(user, project_id: str, rows: list[dict], *, node_id: str, own
         _asked_of_the_owner(user, project_id, row, node_id=node_id, check=True, her_build=her_build)
     waiting = []
     for row in rows:
-        if _asked_of_the_owner(user, project_id, row, node_id=node_id, node_name=node_name,
-                               her_build=her_build).get("requested"):
+        answer = _asked_of_the_owner(user, project_id, row, node_id=node_id, node_name=node_name,
+                                     her_build=her_build)
+        if answer.get("requested"):
             waiting.append(str(row.get("name") or row["datasetId"]))
             # The pick waits for her review, a dataset he imported into his
             # own store among them: the dataflow holds it once she adds it.
-            # Her name says whose review it waits for, wherever the wait is said.
+            # Her name says whose review it waits for, wherever the wait is said,
+            # and the request it waits on is named, so that her answer to it
+            # touches no pick of another request for the same dataset.
             row["awaitsOwner"] = True
             row["reviewer"] = owner
+            request_id = str((answer.get("request") or {}).get("proposalId") or "")
+            if request_id:
+                row["requestId"] = request_id
         else:
             row["installed"] = True
     return {"status": OWNER_REVIEW, "names": waiting, "owner": owner} if waiting else None

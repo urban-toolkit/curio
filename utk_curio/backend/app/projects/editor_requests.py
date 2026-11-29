@@ -35,8 +35,15 @@ says what is asked and what her Apply does (:data:`KINDS`):
   registered for it (:func:`when_dismissed`): the agents end the wait of a
   node whose source was the item, saying she declined it.
 * :func:`settle_listed`: when an add of her own (Add to project, Add to all
-  projects, her Apply of an agent's install card) lists an item a request
-  asks for, the request leaves her review, and what an Apply tells is told.
+  projects, her Apply of an agent's install card, her build's add of a
+  dataset Curio ships) lists an item a request asks for, the request leaves
+  her review, and what an Apply tells is told.
+* :func:`drop_her_builds`: once the owner takes off the last editor, what
+  her builds asked her for leaves her review, and what registered for it is
+  told (:func:`when_withdrawn`).
+* A request keeps every editor who asked for it (``askers``), and stands
+  while any of them edits, or the owner asked for it too
+  (:func:`_still_editing`).
 
 Each change is told to the dataflow's room (:data:`CHANGED_EVENT`), so every
 tab reads the requests again.
@@ -317,8 +324,16 @@ def ask(user, project_id: str, kind_name: str, item: object, *, node_id: object 
             changed = bool(node) and node not in mine.setdefault("nodeIds", [])
             if changed:
                 mine["nodeIds"].append(node)
-            if mine.get("herBuild") and not flow.owner and str(user.id) not in mine.setdefault("askers", []):
-                # An editor's ask of what her build asked for: he sees it too.
+            if flow.owner:
+                if not mine.get("herBuild") and not mine.get("ownerAsked"):
+                    # Her own ask of what an editor asked for: it stands while
+                    # she owns the dataflow, whoever asked first.
+                    mine["ownerAsked"] = True
+                    changed = True
+            elif str(user.id) != (mine.get("by") or {}).get("account") and str(user.id) not in mine.setdefault(
+                    "askers", []):
+                # Every editor who asks for it is kept: it stands while any of
+                # them edits, and what her build asked for he sees too.
                 mine["askers"].append(str(user.id))
                 changed = True
             if named and (mine.get("nodeNames") or {}).get(node) != named:
@@ -393,14 +408,14 @@ def review(user, project_id: str, kind_name: str, request_id: str) -> dict[str, 
 
 def settle_listed(user, project_id: str, kind_name: str, item: object) -> int:
     """An add of her own listed *item* in her dataflow: her Add to project,
-    her Add to all projects, or her Apply of an agent's install card. The
-    request of the kind *kind_name* for it asks for what the dataflow lists
-    now, so it leaves her review, settled, and what an Apply tells is told
+    her Add to all projects, her Apply of an agent's install card, or her
+    build's add of a dataset Curio ships, which is not hers. The request of
+    the kind *kind_name* for it asks for what the dataflow lists now, so it
+    leaves her review, settled, and what an Apply tells is told
     (:func:`when_applied`), as her Apply of it would tell it: the wait of a
-    node whose source it is ends. Only her Apply and those adds of hers
-    settle a request: a build of hers never does, its add of a dataset Curio
-    ships included. Nothing for a change that is not hers. Returns how many
-    requests were settled."""
+    node whose source it is ends. A dataset of her own store no build adds,
+    so only her Apply and her own adds settle a request for one. Nothing for
+    a change that is not hers. Returns how many requests were settled."""
     from utk_curio.backend.app.projects.repositories import NotFoundError
 
     kind = kind_of(kind_name)
@@ -522,6 +537,55 @@ def _tell_what_was_dismissed(flow: Dataflow, request: dict[str, Any]) -> None:
             logger.exception("what the owner dismissed in dataflow %s could not be told", flow.project_id)
 
 
+#: What is told of a request of her build's that left her review with no
+#: answer of hers (:func:`drop_her_builds`): each called with the dataflow's
+#: owner key, its id and the request. The agents register theirs
+#: (``agents/application/dataset_selection.py``): a node whose source waited
+#: on it waits no longer, its pick a source as it is.
+_withdrawn_hooks: list = []
+
+
+def when_withdrawn(hook) -> None:
+    """Call *hook* with ``(owner_key, project_id, request)`` each time a
+    request a build of the owner's made leaves her review because no editor
+    is left (:func:`drop_her_builds`), once however often it is registered."""
+    if hook not in _withdrawn_hooks:
+        _withdrawn_hooks.append(hook)
+
+
+def drop_her_builds(user, project_id: str) -> int:
+    """The owner took the last editor off her dataflow: what her builds asked
+    her for (``herBuild``) needs her review no more, since no one but her
+    reads its runs and her runs read her store, as on main. Each such request
+    leaves her review, and what registered for it is told
+    (:func:`when_withdrawn`). Nothing while an editor is left, nor for anyone
+    but the owner. Returns how many requests left."""
+    from utk_curio.backend.app.projects import repositories as projects_repo
+    from utk_curio.backend.app.projects.repositories import NotFoundError
+
+    kind = kind_of("datasets")
+    try:
+        flow = Dataflow(user, project_id, kind.ITEMS)
+    except (RequestError, NotFoundError):
+        return 0
+    if not flow.owner or projects_repo.editors_of(flow.project_id):
+        return 0
+    with _lock(flow.project_id):
+        requests = _read(flow.owner_key, flow.project_id)
+        dropped = [r for r in requests if r.get("status") == "pending" and r.get("herBuild")]
+        if not dropped:
+            return 0
+        _write(flow.owner_key, flow.project_id, [r for r in requests if all(r is not d for d in dropped)])
+    for request in dropped:
+        for hook in list(_withdrawn_hooks):
+            try:
+                hook(flow.owner_key, flow.project_id, _shown(request))
+            except Exception:  # noqa: BLE001 - the request is gone whether or not it was told
+                logger.exception("what left the review of dataflow %s could not be told", flow.project_id)
+    _tell_the_room(flow.project_id, "datasets")
+    return len(dropped)
+
+
 def _put_back(flow: Dataflow, request: dict[str, Any]) -> None:
     """Return *request* to the dataflow's requests, where it waited."""
     with _lock(flow.project_id):
@@ -533,22 +597,25 @@ def _put_back(flow: Dataflow, request: dict[str, Any]) -> None:
 
 
 def _still_editing(flow: Dataflow, request: dict[str, Any]) -> bool:
-    """Whether the account that asked still edits the dataflow, and the store
-    the request copies from is that account's: a request stands only while its
-    asker is an editor the owner invited, or the owner herself, for a build
-    of hers (``herBuild``)."""
+    """Whether the request stands: the owner asked for it herself, a build of
+    hers (``herBuild``) or her ask of what an editor asked for
+    (``ownerAsked``); or an account that asked for it, the first (``by``) or
+    another (``askers``), is still an editor the owner invited, and the store
+    the request copies from is that account's."""
     from utk_curio.backend.app.projects import access
     from utk_curio.backend.app.projects.services import _user_dir_key
     from utk_curio.backend.app.users.models import User
     from utk_curio.backend.extensions import db
 
-    account = (request.get("by") or {}).get("account")
-    try:
-        asker = db.session.get(User, int(account))
-    except (TypeError, ValueError):
-        return False
-    role = access.OWNER if request.get("herBuild") else access.EDITOR
-    if asker is None or access.agents_role(asker, flow.project) != role:
-        return False
+    if request.get("herBuild") or request.get("ownerAsked"):
+        return True
     store = request.get("store")
-    return store is None or store == _user_dir_key(asker)
+    for account in [(request.get("by") or {}).get("account"), *(request.get("askers") or [])]:
+        try:
+            asker = db.session.get(User, int(account))
+        except (TypeError, ValueError):
+            continue
+        if asker is not None and access.agents_role(asker, flow.project) == access.EDITOR and (
+                store is None or store == _user_dir_key(asker)):
+            return True
+    return False

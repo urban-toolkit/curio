@@ -95,13 +95,28 @@ def shared_item(dataset_id: str) -> dict[str, Any] | None:
     return None
 
 
-def _listed(flow, dataset_ids: list[str]) -> bool:
-    """Whether the dataflow lists each of *dataset_ids* already, as the
-    asker's listing of it reads its refs."""
-    from utk_curio.backend.app.datasets.repositories.installed import InstalledDatasetRepository
+def shared_ids() -> set[str]:
+    """The ids of every dataset the shared catalog holds, read in one pass:
+    the datasets Curio ships (:func:`shared_item` reads one)."""
+    from utk_curio.backend.app.datasets.repositories.local import LocalDatasetRepository
+    from utk_curio.backend.app.datasets.repositories.registry import DatasetRegistryRepository
 
-    refs = InstalledDatasetRepository(flow.user).list_refs(flow.project_id)
-    listed = {ref.get("datasetId") or ref.get("id") for ref in refs}
+    ids: set[str] = set()
+    for repository in (DatasetRegistryRepository(), LocalDatasetRepository()):
+        try:
+            ids |= {str(item.get("id")) for item in repository.list_items() if item.get("id")}
+        except Exception:  # noqa: BLE001 - an unreadable catalog holds nothing Curio ships
+            logger.warning("the shared catalog could not be read", exc_info=True)
+    return ids
+
+
+def _listed(flow, dataset_ids: list[str]) -> bool:
+    """Whether the dataflow lists each of *dataset_ids* already, by its
+    owner's own record (``installed.listed_by_the_owner``), for her ask and
+    an editor's alike: a ref an editor's tab wrote lists nothing."""
+    from utk_curio.backend.app.datasets.repositories.installed import listed_by_the_owner
+
+    listed = listed_by_the_owner(flow.owner_key, flow.project_id)
     return bool(dataset_ids) and all(dataset_id in listed for dataset_id in dataset_ids)
 
 

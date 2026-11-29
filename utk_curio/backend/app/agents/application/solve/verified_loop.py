@@ -630,21 +630,26 @@ class VerifiedRounds:
 
     def _round_codes(self) -> list[str]:
         """The candidate's code and that of each node of the slice the run
-        goes through, the node and every node it reads from
-        (``run_plan.ancestors``, as the runner takes it), as the run writes
-        each node's code: a dataset widget's id is in no literal call before
-        (node_run_code). A node of another branch does not run, so nothing
-        only it reads is looked up, nor downloaded."""
+        goes through (:meth:`_round_nodes`): the codes whose datasets and
+        collections the run is handed, and no others."""
+        return [code for _node, code in self._round_nodes()]
+
+    def _round_nodes(self) -> list[tuple[dict, str]]:
+        """Each node the run goes through, with its code as the run writes
+        it: the node with the candidate as its code, then each node of the
+        slice, the node and every node it reads from (``run_plan.ancestors``,
+        as the runner takes it), all as the build took them (:attr:`spec`). A
+        dataset widget's id is in no literal call before (node_run_code). A
+        node of another branch does not run, so nothing only it reads is
+        looked up, nor downloaded."""
         from utk_curio.backend.app.execution.run_plan import ancestors
 
         dataflow = self.spec.get("dataflow") or {}
         wanted = ancestors(self.node_id, [e for e in dataflow.get("edges") or [] if isinstance(e, dict)])
-        slice_codes = [
-            node_run_code(n)
-            for n in dataflow.get("nodes") or []
-            if isinstance(n, dict) and n.get("id") in wanted
-        ]
-        return [node_run_code({**self.node, "content": self.candidate}), *slice_codes]
+        candidate = {**self.node, "content": self.candidate}
+        return [(candidate, node_run_code(candidate)), *(
+            (n, node_run_code(n)) for n in dataflow.get("nodes") or [] if isinstance(n, dict) and n.get("id") in wanted
+        )]
 
     def _round_dataset_paths(self):
         """``(paths, formats, problems)`` of the datasets the candidate and

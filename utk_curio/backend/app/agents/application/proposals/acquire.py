@@ -229,10 +229,15 @@ def _settle_discovery_acquisitions(user_key: str, project_id: str, *, keeps_the_
     its Resume builds it.
     """
 
+    from utk_curio.backend.app.datasets.repositories.installed import listed_by_the_owner
+
     spec = projects_storage.read_spec(user_key, project_id)
     downloading = agents_dataset_resolution.has_acquiring_picks(spec)
-    installed = bool(agents_dataset_resolution.installs_awaited(spec) & agents_dataset_resolution.held_datasets(spec))
-    if not downloading and not installed:
+    awaited = agents_dataset_resolution.installs_awaited(spec)
+    # What the dataflow lists by her own record: a ref an editor's tab wrote
+    # into its doc settles no pick.
+    listed = listed_by_the_owner(user_key, project_id) if awaited else set()
+    if not downloading and not awaited & listed:
         return
     held = _held_discovery_resources(project_id) if downloading else {}
     landed = _landed_downloads(spec, held)
@@ -247,7 +252,9 @@ def _settle_discovery_acquisitions(user_key: str, project_id: str, *, keeps_the_
         landed_here = agents_dataset_resolution.settle_acquisitions(fresh, held) if held else []
         _say_which_joined(fresh, {row["datasetId"] for row in landed if row.get("installed")})
         told = _say_it_could_not_join(fresh, refused, landed_here=landed_here)
-        changed = landed_here + agents_dataset_resolution.settle_installs(fresh)
+        changed = landed_here + agents_dataset_resolution.settle_installs(
+            fresh, listed_by_the_owner(user_key, project_id),
+        )
         if changed:
             agents_simulation.follow_the_sources(user_key, fresh, keeps_the_pause=keeps_the_pause)
         if changed or told:

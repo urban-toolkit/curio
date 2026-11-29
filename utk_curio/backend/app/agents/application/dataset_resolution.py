@@ -784,26 +784,39 @@ def goal_digest(node: dict | None) -> str:
     return hashlib.sha256(words.encode("utf-8")).hexdigest()
 
 
-def mark_declined(spec: dict, dataset_id: str, *, owner: str) -> list[str]:
-    """The dataflow's owner, *owner* by name, dismissed the request for
-    *dataset_id*: each node whose source waited for her review of it waits
-    no longer. Its record keeps what she declined, against the node's goal
-    (``declined``, :func:`declined_of`), and says so to every tab (``next``):
-    nothing asks her for it again until a new pick, or a changed goal. The
-    picks waiting for it are no source (``confirmed_source`` reads none).
-    Returns the attachment ids whose record changed."""
+def _waits_on(pick: object, request: dict) -> bool:
+    """Whether *pick* waits for the dataflow owner's review of *request*, a
+    request for a dataset: the request it was asked by (``requestId``), or,
+    for a pick recorded before picks named their request, its dataset."""
+    if not isinstance(pick, dict) or not pick.get("awaitsOwner") or pick.get("installed"):
+        return False
+    request_id = str(request.get("proposalId") or "")
+    return (str(pick.get("datasetId") or "") == str(request.get("datasetId") or "")
+            and str(pick.get("requestId") or request_id) == request_id)
+
+
+def mark_declined(spec: dict, request: dict, *, owner: str) -> list[str]:
+    """The dataflow's owner, *owner* by name, dismissed *request*, the
+    request for a dataset: each node whose source waited for her review of it
+    waits no longer. Its record keeps what she declined, against the node's
+    goal (``declined``, :func:`declined_of`), and says so to every tab
+    (``next``): nothing asks her for it again until a new pick, or a changed
+    goal. The picks waiting for it are no source (``confirmed_source`` reads
+    none). A pick that waits on another request for the dataset, another
+    editor's copy of it, waits on (:func:`_waits_on`). Returns the attachment
+    ids whose record changed."""
+    dataset_id = str(request.get("datasetId") or "")
     changed: list[str] = []
     for record in attachments.list_attachments(spec):
         state = record.get(RECORD_KEY)
         if not isinstance(state, dict) or state.get("status") != STATE_AWAITING_INSTALL:
             continue
         picks = [pick for pick in state.get("picks") or [] if isinstance(pick, dict)]
-        waiting = [pick for pick in picks if str(pick.get("datasetId") or "") == str(dataset_id)
-                   and pick.get("awaitsOwner") and not pick.get("installed")]
+        waiting = [pick for pick in picks if _waits_on(pick, request)]
         if not waiting:
             continue
         state["status"] = STATE_UNRESOLVED
-        state["declined"] = {"datasetId": str(dataset_id), "name": str(waiting[0].get("name") or dataset_id),
+        state["declined"] = {"datasetId": dataset_id, "name": str(waiting[0].get("name") or dataset_id),
                              "by": owner, "goal": goal_digest(_node_of(spec, record))}
         state["next"] = declined_said(state["declined"])
         state["recordedAt"] = _now()
@@ -828,6 +841,36 @@ def declined_of(record: dict | None, node: dict | None) -> dict | None:
     if not isinstance(declined, dict) or record.get("status") != STATE_UNRESOLVED:
         return None
     return declined if declined.get("goal") == goal_digest(node) else None
+
+
+def release_awaited(spec: dict, request: dict) -> list[str]:
+    """What a build of the owner's asked her for (*request*, ``herBuild``)
+    needs her review no more: the dataflow has no editors left, and her runs
+    read her store, as on main. Each pick waiting on that request is a source
+    as it is, held in her store (``imported``), and a record none of whose
+    picks waits any more is resolved, as an install resolves it
+    (:func:`mark_dataset_installed`). Returns the attachment ids whose record
+    changed."""
+    changed: list[str] = []
+    for record in attachments.list_attachments(spec):
+        state = record.get(RECORD_KEY)
+        if not isinstance(state, dict) or state.get("status") != STATE_AWAITING_INSTALL:
+            continue
+        picks = [pick for pick in state.get("picks") or [] if isinstance(pick, dict)]
+        waiting = [pick for pick in picks if _waits_on(pick, request)]
+        if not waiting:
+            continue
+        for pick in waiting:
+            pick.pop("awaitsOwner", None)
+            pick.pop("reviewer", None)
+            pick["imported"] = True
+        if not any(_needs_install(pick) for pick in picks):
+            state["status"] = STATE_RESOLVED
+            state.pop("next", None)
+        state["recordedAt"] = _now()
+        record["revision"] = int(record.get("revision", 1)) + 1
+        changed.append(record.get("attachmentId"))
+    return changed
 
 
 def mark_dataset_installed(spec: dict, dataset_id: str) -> list[str]:
@@ -921,13 +964,15 @@ def installs_awaited(spec: dict | None) -> set[str]:
     return awaited
 
 
-def settle_installs(spec: dict) -> list[str]:
+def settle_installs(spec: dict, listed: set[str]) -> list[str]:
     """Resolve every pick that waits for the install of a dataset the
-    dataflow of *spec* holds now, however it got there: Add to project from
-    the Data Catalog, the owner's Apply of an editor's request, or an applied
-    ``dataset.install``. Returns the attachment ids whose record resolved."""
+    dataflow of *spec* lists now by its owner's own record (*listed*,
+    ``installed.listed_by_the_owner``), however she added it: Add to
+    project from the Data Catalog, her Apply of an editor's request, or an
+    applied ``dataset.install``. A ref an editor's tab wrote settles nothing.
+    Returns the attachment ids whose record resolved."""
     changed: list[str] = []
-    for dataset_id in sorted(installs_awaited(spec) & held_datasets(spec)):
+    for dataset_id in sorted(installs_awaited(spec) & set(listed)):
         changed += mark_dataset_installed(spec, dataset_id)
     return changed
 
