@@ -309,6 +309,23 @@ def _downloads_told(downloads, node_id: str):
         yield
 
 
+def _reads_of_reused(user_key: str, project_id: str, ordered, node_id: str, prior_outputs: dict) -> list:
+    """What the runs that made the outputs a slice reuses had read (step 5.11):
+    one ``reads`` for each ancestor of *node_id* in *ordered* whose output in
+    *prior_outputs* stands in for its run, from the dataflow's record whose
+    output it is (``runtime_journal.reads_of_outputs``); None, not known, for
+    an output with no name, one no record names, or one whose record says
+    nothing of what it read."""
+    reused = [
+        prior_outputs[node.id] for node in ordered
+        if node.id != node_id and isinstance(prior_outputs.get(node.id), dict)
+    ]
+    names = [output.get("path") for output in reused]
+    if not all(isinstance(name, str) and name for name in names):
+        return [None]
+    return runtime_journal.reads_of_outputs(user_key, project_id, names)
+
+
 def run_through_node(
     user_key: str,
     project_id: str,
@@ -475,9 +492,17 @@ def run_through_node(
     # Step 5.11: each record is the run of the account it is for, and its run
     # was handed every dataset and collection of the slice, whose nodes it
     # reads from, which decide who else reads what it printed. A slice handed
-    # saved keys of its runner's read what only they may: not known.
+    # saved keys of its runner's read what only they may: not known. A slice
+    # that reuses an ancestor's output in place of running it read what that
+    # output was made of: the reads of the record of the run that made it,
+    # found by the output's name, not the ancestor's code, which a person may
+    # have changed since; an output no record names, or whose record says
+    # nothing of what it read, is not known.
     ran_by = acting_key or exec_user_key or user_key
-    slice_reads = None if secrets else run_text.reads(list(dataset_paths or {}), list(collections or {}))
+    slice_reads = None if secrets else run_text.reads(
+        list(dataset_paths or {}), list(collections or {}),
+        upstream=_reads_of_reused(user_key, project_id, ordered, node_id, prior_outputs),
+    )
 
     for index, node in enumerate(ordered):
         if progress is not None:

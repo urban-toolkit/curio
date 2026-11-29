@@ -1341,12 +1341,7 @@ class SolveBatch:
         # the job serves, both taken here on the job's thread, so what its run
         # looks up in the database (the Data Catalog datasets its code names)
         # answers as on the job's thread.
-        solve_one = job_registry.in_app_context(visitor_copies.carrying(
-            # What a node's thread looks up of who may read a run's text reads
-            # the database, one pool thread at a time, as its other lookups do,
-            # and once for the batch.
-            run_text.carrying(self.solve_one, self.dataset_lookups, self.text_lookups),
-        ))
+        solve_one = self._on_a_pool_thread(self.solve_one)
         # dev/131 (owner correction): the waves are this PASS's targets
         # — a node parked on the user (or already solved) is not
         # re-dispatched, so its trail and its reason survive the pass
@@ -1430,6 +1425,16 @@ class SolveBatch:
                 yield "node_result", event
 
     # ── the worker (runs on the pool) ───────────────────────────────────────
+
+    def _on_a_pool_thread(self, work):
+        """*work* as a thread of the batch's pool runs it: in a context of
+        the job's app, for the visitor the job serves, both taken now, on the
+        job's thread. What it looks up of who may read a run's text reads the
+        database one pool thread at a time, as its other lookups do, and is
+        kept for the batch's other reads (``run_text.carrying``)."""
+        return job_registry.in_app_context(visitor_copies.carrying(
+            run_text.carrying(work, self.dataset_lookups, self.text_lookups),
+        ))
 
     def solve_one(self, node_id: str) -> None:
         queue = self.outcome_queue

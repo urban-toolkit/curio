@@ -213,47 +213,60 @@ class RunText:
     # -- the lookups, as the reader's own runs make them ---------------------
 
     def _look_up(self, datasets: list[str], collections: list[str]) -> None:
-        datasets = [i for i in datasets if i not in self._datasets]
-        collections = [i for i in collections if i not in self._collections]
-        if not datasets and not collections:
+        """Look up whether the reader reads each of *datasets* and
+        *collections* not known yet. A lookup that fails is kept for no read:
+        the read that asked withholds the text, and the next asks again."""
+        if not any(i not in self._datasets for i in datasets) and not any(
+            i not in self._collections for i in collections
+        ):
             return
         lock = _LOOKUPS.get()
         with lock if lock is not None else contextlib.nullcontext():
+            # Again under the lock: another of the pool's threads may have
+            # looked them up while this one waited.
+            datasets = [i for i in datasets if i not in self._datasets]
+            collections = [i for i in collections if i not in self._collections]
             resolved = self._resolved_datasets(self.reader, datasets) if datasets else set()
-            found = self._found_collections(self.reader, collections) if collections else set()
-            for dataset_id in datasets:
-                self._datasets[dataset_id] = dataset_id in resolved
-            for dataset_id in collections:
-                self._collections[dataset_id] = dataset_id in found
+            if resolved is not None:
+                for dataset_id in datasets:
+                    self._datasets[dataset_id] = dataset_id in resolved
+            if collections:
+                self._collections.update(self._found_collections(self.reader, collections))
 
-    def _resolved_datasets(self, account, ids: list[str]) -> set[str]:
+    def _resolved_datasets(self, account, ids: list[str]) -> set[str] | None:
         """The ids of *ids* that resolve for *account* on this dataflow, as
-        its own runs resolve them; none when the lookup fails."""
+        its own runs resolve them; None when the lookup fails."""
         if account is None:
             return set()
         try:
             from utk_curio.backend.app.datasets.service import DatasetCatalogService
 
             return set(DatasetCatalogService(account).resolve_execution_paths(ids, dataflow_id=self.dataflow_id))
-        except Exception:  # noqa: BLE001 - what cannot be looked up is not read
-            return set()
+        except Exception:  # noqa: BLE001 - what could not be looked up is not read, and not known
+            return None
 
-    def _found_collections(self, account, ids: list[str]) -> set[str]:
-        """The ids of *ids* that are collections *account* finds on this
-        dataflow, as its own runs find them before they read their files."""
+    def _found_collections(self, account, ids: list[str]) -> dict[str, bool]:
+        """Whether *account* finds each of *ids* on this dataflow as a
+        collection, as its own runs find one before they read its files: for
+        each id the lookup answered, found or not found; none for a lookup
+        that failed."""
         if account is None:
-            return set()
+            return {dataset_id: False for dataset_id in ids}
         try:
+            from utk_curio.backend.app.discovery.domain.errors import ResourceNotFound
             from utk_curio.backend.app.discovery.service import DiscoveryService
 
             service = DiscoveryService(key_of(account), user=account, dataflow_id=self.dataflow_id)
-        except Exception:  # noqa: BLE001 - what cannot be looked up is not read
-            return set()
-        found = set()
+        except Exception:  # noqa: BLE001 - what could not be looked up is not read, and not known
+            return {}
+        found: dict[str, bool] = {}
         for dataset_id in ids:
             try:
                 service.collection(dataset_id)
-            except Exception:  # noqa: BLE001 - one the account does not find
+            except ResourceNotFound:
+                found[dataset_id] = False
                 continue
-            found.add(dataset_id)
+            except Exception:  # noqa: BLE001 - a lookup that failed is not known
+                continue
+            found[dataset_id] = True
         return found
