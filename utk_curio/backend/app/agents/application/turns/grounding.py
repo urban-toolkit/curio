@@ -427,14 +427,15 @@ def _node_own_source(node: dict, ctx, *, since: dict | None = None) -> str | Non
     card was offered or the pick that waits was made
     (``dataset_resolution.held_while_waiting``), and only what came after
     it counts: code that changed since, or a dataset its widgets did not
-    hold then, as every wait compares them (``dataset_resolution.held_since``:
-    a comment typed into its code is no change). What the node held before
+    hold then, as every wait compares them (``dataset_resolution.held_since``,
+    its code as its language reads it: a comment typed into Python is no
+    change). What the node held before
     is what its rounds were refused with, so it answers no card: counted, it
     would close the card and run the same rounds again on every Resume. A
     record that kept nothing counts nothing."""
     if ctx is None:
         return None
-    changed = None if since is None else agents_dataset_resolution.held_since(since, node)
+    changed = None if since is None else agents_dataset_resolution.held_since(since, node, engine=ctx.code_engine)
     content = str(node.get("content") or "")
     if content.strip() and ctx.code_engine and (changed is None or changed.code):
         verdict = source_grounding.check_grounding(content, ctx.code_engine, ctx)

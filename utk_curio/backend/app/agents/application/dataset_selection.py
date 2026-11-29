@@ -246,9 +246,11 @@ def decline_source_waits(user_key: str, project_id: str, request: dict) -> None:
     she declined against the node's goal (``dataset_resolution.mark_declined``),
     which every tab's card says. A plan that waited for such a node places it
     again; its next build says she declined, and asks her nothing, until a
-    new pick or a changed goal. A request her Apply refused because the
-    editor who asked left the dataflow (``editor_requests.ASKER_LEFT``) ends
-    so too, its words saying he left. Registered with the editor requests
+    new pick or a changed goal. A request her Apply refused since it stood no
+    more ends so too, its words saying why, for whom (``ended``,
+    ``endedFor``): every editor who asked for it left the dataflow
+    (``editor_requests.ASKER_LEFT``), or the store it copies from is no longer
+    its asker's (``STORE_MOVED``). Registered with the editor requests
     (``when_dismissed``), which call it with the dataflow's owner key."""
     from utk_curio.backend.app.projects.models import Project
     from utk_curio.backend.extensions import db
@@ -258,12 +260,14 @@ def decline_source_waits(user_key: str, project_id: str, request: dict) -> None:
     name = (owner.name or owner.username) if owner is not None else "the owner"
     if not request.get("datasetId"):
         return
-    left = None
-    if request.get("ended") == projects_editor_requests.ASKER_LEFT:
-        left = str((request.get("by") or {}).get("name") or "") or "The editor"
+    ended = request.get("ended")
+    who = projects_editor_requests.names_said([str(each) for each in request.get("endedFor") or []])
+    left = who if ended == projects_editor_requests.ASKER_LEFT else None
+    moved = who if ended == projects_editor_requests.STORE_MOVED else None
     with projects_storage.spec_write_lock(user_key, project_id):
         fresh = dataflow_docs.live(user_key, project_id)
-        if fresh is None or not agents_dataset_resolution.mark_declined(fresh, request, owner=name, left=left):
+        if fresh is None or not agents_dataset_resolution.mark_declined(fresh, request, owner=name, left=left,
+                                                                         moved=moved):
             return
         agents_simulation.follow_the_sources(user_key, fresh)
         dataflow_docs.write(user_key, project_id, fresh, dataflow_docs.person(user_key, "dataset"))

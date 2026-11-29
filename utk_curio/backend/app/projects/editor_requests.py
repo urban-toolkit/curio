@@ -67,10 +67,13 @@ logger = logging.getLogger(__name__)
 REQUESTS_FILE = "dataset-requests.json"
 #: What the dataflow's room is told after a request is made, applied or dismissed.
 CHANGED_EVENT = "editor_requests_changed"
-#: Why a request ended that her Apply refused because the editor who asked
-#: for it left the dataflow: what :func:`when_dismissed`'s hooks are told it
-#: ended by (``ended``), in place of her Dismiss.
+#: Why a request ended that her Apply refused because it stood no more
+#: (:func:`_still_editing`): the editors who asked for it left the dataflow,
+#: or the store it copies from is no longer its asker's. What
+#: :func:`when_dismissed`'s hooks are told it ended by (``ended``), with the
+#: names of those editors (``endedFor``), in place of her Dismiss.
 ASKER_LEFT = "asker-left"
+STORE_MOVED = "store-moved"
 
 #: Each kind of request, by the name its routes give it, and the module that
 #: says what is asked and what the owner's Apply does.
@@ -495,11 +498,16 @@ def apply(user, project_id: str, kind_name: str, request_id: str) -> dict[str, A
     with _lock(flow.project_id):
         request = _held(flow, kind_name, request_id, take=True)
     name = request.get(kind.NAME) or request.get(kind.ITEM)
-    asker = (request.get("by") or {}).get("name") or "the editor"
     if not _still_editing(flow, request):
-        _tell_what_was_dismissed(flow, request, ended=ASKER_LEFT)
+        ended, who = _why_it_stands_no_more(flow, request)
+        _tell_what_was_dismissed(flow, request, ended=ended, who=who)
         _tell_the_room(flow.project_id, kind_name)
-        raise RequestError(f"{name} could not be added: {asker} no longer edits this dataflow.", 409)
+        said = names_said(who)
+        if ended == STORE_MOVED:
+            raise RequestError(f"{name} could not be added: the Data Catalog {said} asked for it from is no longer "
+                               f"{said}'s.", 409)
+        raise RequestError(f"{name} could not be added: {said} no longer edit{'s' if len(who) == 1 else ''} "
+                           "this dataflow.", 409)
     try:
         outcome = kind.apply(flow, request)
     except Exception as exc:
@@ -555,11 +563,13 @@ def when_dismissed(hook) -> None:
         _dismissed_hooks.append(hook)
 
 
-def _tell_what_was_dismissed(flow: Dataflow, request: dict[str, Any], *, ended: str | None = None) -> None:
+def _tell_what_was_dismissed(flow: Dataflow, request: dict[str, Any], *, ended: str | None = None,
+                             who: list[str] | None = None) -> None:
     """Tell :func:`when_dismissed`'s hooks of the request dismissed on
-    *flow*: by her Dismiss, or why else it *ended* (:data:`ASKER_LEFT`). A
-    hook that fails never fails the Dismiss, which stands."""
-    shown = {**_shown(request), **({"ended": ended} if ended else {})}
+    *flow*: by her Dismiss, or why else it *ended* (:data:`ASKER_LEFT`,
+    :data:`STORE_MOVED`), for *who*, the names of its askers that reads of.
+    A hook that fails never fails the Dismiss, which stands."""
+    shown = {**_shown(request), **({"ended": ended, "endedFor": list(who or [])} if ended else {})}
     for hook in list(_dismissed_hooks):
         try:
             hook(flow.owner_key, flow.project_id, dict(shown))
@@ -670,3 +680,39 @@ def _still_editing(flow: Dataflow, request: dict[str, Any]) -> bool:
                 store is None or store == _user_dir_key(asker)):
             return True
     return False
+
+
+def _why_it_stands_no_more(flow: Dataflow, request: dict[str, Any]) -> tuple[str, list[str]]:
+    """Why *request*, which stands no more (:func:`_still_editing`), does not,
+    and for whom, each by the name their account has now: :data:`STORE_MOVED`
+    for an asker who still edits the dataflow, whose store is then no longer
+    the one the request copies from (only its first asker asks for one that
+    copies from an editor's store, :func:`ask`); else :data:`ASKER_LEFT`, for
+    every account that asked for it, each of which left the dataflow, one
+    whose account is gone named "an editor"."""
+    from utk_curio.backend.app.projects import access
+    from utk_curio.backend.app.users.models import User
+    from utk_curio.backend.extensions import db
+
+    by = request.get("by") or {}
+    left: list[str] = []
+    moved: list[str] = []
+    for account in dict.fromkeys([by.get("account"), *(request.get("askers") or [])]):
+        try:
+            asker = db.session.get(User, int(account))
+        except (TypeError, ValueError):
+            asker = None
+        if asker is not None and access.agents_role(asker, flow.project) == access.EDITOR:
+            moved.append(str(asker.name or asker.username))
+        elif asker is not None:
+            left.append(str(asker.name or asker.username))
+        else:
+            left.append(str(by.get("name") or "") if account == by.get("account") and by.get("name") else "an editor")
+    return (STORE_MOVED, moved) if moved else (ASKER_LEFT, left or ["an editor"])
+
+
+def names_said(names: list[str]) -> str:
+    """*names* as a sentence says them: "Bob", "Bob and Carol", "Bob, Carol
+    and Dan"; "an editor" for none."""
+    names = [name for name in names if name] or ["an editor"]
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"

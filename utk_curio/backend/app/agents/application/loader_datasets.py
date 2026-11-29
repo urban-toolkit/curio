@@ -734,10 +734,11 @@ def _asked_for(asker, loop, node: dict, *, finder: bool) -> list[dict]:
     its code, as *node* holds it now, reads (a Finder attached after her ask,
     as a later build's search attaches one, holds no wait), and on a node no
     Finder holds (*finder*), any while it holds what it held when the request
-    named it, its code and its widgets' datasets compared as every wait
-    compares them (``nodeHeld``, ``dataset_resolution.held_since``; for a
-    request that kept none, while its code reads nothing): a build would ask
-    the same again. Only those its run
+    named it, its code, as its language reads it, and its widgets' datasets,
+    none added and none dropped, compared as every wait compares them
+    (``nodeHeld``, ``dataset_resolution.held_since``; for a request that kept
+    none, while its code reads nothing): a build would ask the same again.
+    Only those its run
     may still not read (:func:`_outside_the_allowlist`), as a dataset the
     dataflow came to list by a change that settled no request, but for an
     editor's own ask of one Curio ships, which his build asks her for while
@@ -747,6 +748,8 @@ def _asked_for(asker, loop, node: dict, *, finder: bool) -> list[dict]:
     its title, or by its id alone for what her build asked for
     (``herBuild``), as the build that asked named it."""
     reading = set(reads(node, str(node.get("content") or "")))
+    # The language its code runs in, which its code is compared by.
+    engine = getattr(getattr(loop, "grounding_ctx", None), "code_engine", None)
 
     def holds(request: dict) -> bool:
         if str(request.get("datasetId") or "") in reading:
@@ -756,8 +759,8 @@ def _asked_for(asker, loop, node: dict, *, finder: bool) -> list[dict]:
             return False
         if not isinstance(kept, dict):
             return not reading
-        since = agents_dataset_resolution.held_since(kept, node)
-        return not since.code and not since.datasets
+        since = agents_dataset_resolution.held_since(kept, node, engine=engine)
+        return not (since.code or since.datasets or since.dropped)
 
     requests = [request for request in _requested(asker, loop.project_id)
                 if loop.node_id in (request.get("nodeIds") or []) and holds(request)]
