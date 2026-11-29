@@ -46,6 +46,12 @@ export const SHOW_SOURCES_HINT = "Goes to its sources in this chat. Your pick bu
  *  sources: the chat of its Dataset Finder, named *finder*, does. */
 export const showSourcesInFinderHint = (finder: string): string =>
   `Opens the chat of its ${finder}, which holds its sources. Your pick builds it, and the plan goes on.`;
+/** Open its Dataset Finder's tooltip, for a loader whose Finder, named
+ *  *finder*, found no usable source: its chat holds no sources yet, and the
+ *  search asked for there offers the card to pick from. */
+export const searchInFinderHint = (finder: string): string =>
+  `Opens the chat of its ${finder}, which found no usable source: ask it there for another search, then pick a ` +
+  "source on its card. Your pick builds it, and the plan goes on.";
 export const RESUME_HINT = "Goes on with the build, in plan order, from where it paused";
 export const RUN_HINT = "Runs every node of the dataflow";
 
@@ -56,9 +62,15 @@ export const STEP_SAYS = "Builds the next node only.";
 /** The ledger states of a node that waits for its source, by what it waits on. */
 const WAIT_OF_STATE: Record<string, PauseView["kind"]> = {
   "awaiting-source": "pick",
+  "awaiting-search": "search",
   "awaiting-download": "download",
   "awaiting-install": "install",
 };
+
+/** Whether a node that waits for the person (`dataset-selection`, as a
+ *  running Solve or its remedy says it) waits for an ask for another search,
+ *  its Finder having found no usable source, rather than for a pick. */
+const waitsForASearch = (wait: { sourceWait?: string } | null | undefined): boolean => wait?.sourceWait === "search";
 
 /** The running line: the dot, what runs and on which node, the time it has
  *  run, and how many of the plan's nodes are built. */
@@ -94,8 +106,10 @@ const PlanRunLine: React.FC<{
  * nodes are built. A pause or a failure names its node. It holds one action:
  * Solve (or Retry), Stop while a batch or a build runs, Show its sources while
  * a node waits for the person's pick of its source (the pick goes on by
- * itself), Resume when a build paused on anything else, Run workflow once the
- * plan is ready. Beside it, a menu holds Build & validate plan and Step while
+ * itself), Open its Dataset Finder while a loader, its Finder having found no
+ * usable source, waits for the person's ask in that chat for another search
+ * (the pick on the card it offers goes on the same way), Resume when a build
+ * paused on anything else, Run workflow once the plan is ready. Beside it, a menu holds Build & validate plan and Step while
  * a landed plan has nodes left to build and nothing runs. Each node's own
  * state, its Solve and Run, are on its row of the plan's card. What comes with
  * a fix stays in view under the line: a missing key's Add key, a missing
@@ -122,6 +136,9 @@ export const AgentBuilderStrip: React.FC<{
     kind: string;
     reason?: string;
     attachmentId?: string | null;
+    /** What a `dataset-selection` node's source waits for: `search` when
+     *  its Finder found no usable source. */
+    sourceWait?: string;
   }>;
   /** dev/131: how the last session ended — complete | stopped | budget | blocked. */
   solveEndedBy?: string | null;
@@ -149,11 +166,17 @@ export const AgentBuilderStrip: React.FC<{
    *  (`buildRunningOn`). */
   simulating?: "step" | "auto" | null;
   /** Brings the card of *nodeId*'s sources into view: in this chat, else in
-   *  its Dataset Finder's. */
-  onShowSources?: (nodeId: string) => void;
+   *  its Dataset Finder's. For a node that waits for another search
+   *  (*wait* `search`), opens its Dataset Finder's chat, which holds no card
+   *  of it yet. */
+  onShowSources?: (nodeId: string, wait?: "pick" | "search") => void;
   /** Where Show its sources goes for *nodeId*, on its tooltip: this chat, or
-   *  its Dataset Finder's. Omitted, this chat. */
-  sourcesHintOf?: (nodeId: string) => string;
+   *  its Dataset Finder's. Omitted, this chat. With *wait* `search`, where
+   *  Open its Dataset Finder goes. */
+  sourcesHintOf?: (nodeId: string, wait?: "pick" | "search") => string;
+  /** The name of *nodeId*'s Dataset Finder, which the line says to ask for
+   *  another search. Omitted, "Dataset Finder". */
+  finderNameOf?: (nodeId: string) => string | null | undefined;
   /** The viewer shows run details: the batch's pass and wave. */
   runDetails?: boolean;
 }> = ({
@@ -175,6 +198,7 @@ export const AgentBuilderStrip: React.FC<{
   simulating = null,
   onShowSources,
   sourcesHintOf,
+  finderNameOf,
   runDetails = false,
 }) => {
   const { playAllNodes, isRunActive: browserRunActive, serverRunActive, nodes } = useFlowContext();
@@ -243,14 +267,33 @@ export const AgentBuilderStrip: React.FC<{
   // running Solve says, those the listing says this agent waits on, and the
   // plan's nodes its ledger keeps waiting for a pick.
   const waitsForPick = new Set([
-    ...(solveWaiting ?? []).filter((w) => w.kind === "dataset-selection").map((w) => w.nodeId),
+    ...(solveWaiting ?? []).filter((w) => w.kind === "dataset-selection" && !waitsForASearch(w)).map((w) => w.nodeId),
     ...Object.entries(solveRemedies ?? {})
-      .filter(([, remedy]) => remedy?.kind === "dataset-selection")
+      .filter(([, remedy]) => remedy?.kind === "dataset-selection" && !waitsForASearch(remedy))
       .map(([id]) => id),
     ...(attachment.waitsForYou ?? []),
     ...ids.filter((id) => stateOf(id) === "awaiting-source"),
   ]);
   const pickIds = ids.filter((id) => waitsForPick.has(id)).concat([...waitsForPick].filter((id) => !ids.includes(id)));
+  // The loaders whose Dataset Finder found no usable source, which wait for
+  // the person's ask in its chat for another search, the same way: no card
+  // of their sources is anywhere yet. A pick known for one is its wait.
+  const waitsForSearch = new Set(
+    [
+      ...(solveWaiting ?? []).filter((w) => w.kind === "dataset-selection" && waitsForASearch(w)).map((w) => w.nodeId),
+      ...Object.entries(solveRemedies ?? {})
+        .filter(([, remedy]) => remedy?.kind === "dataset-selection" && waitsForASearch(remedy))
+        .map(([id]) => id),
+      ...ids.filter((id) => stateOf(id) === "awaiting-search"),
+    ].filter((id) => !waitsForPick.has(id)),
+  );
+  const searchIds = ids.filter((id) => waitsForSearch.has(id)).concat([...waitsForSearch].filter((id) => !ids.includes(id)));
+  // Each node the person's action waits for, a pick's or a search's.
+  const waitIds = [...pickIds, ...searchIds];
+  // The name of the Finder the line says to ask for another search: the
+  // loader's own, one name for several that share it.
+  const finderNames = [...new Set(searchIds.map((id) => finderNameOf?.(id) || "Dataset Finder"))];
+  const finderName = finderNames.length === 1 ? finderNames[0] : "Dataset Finder";
 
   // The plan that landed, while any of its nodes is left to build, counted as
   // the line counts them: Build & validate and Step work on it.
@@ -265,8 +308,8 @@ export const AgentBuilderStrip: React.FC<{
     return isBuiltNode(nodeStates[held.ref], id ? runs[id] : undefined);
   })();
   const pauseReason = !building && !pausedOnABuiltNode ? session.pauseReason ?? null : null;
-  // Why the build paused, as the line names it; a wait for a pick is the
-  // line's own (`pickIds`).
+  // Why the build paused, as the line names it; a wait for a pick or a search
+  // is the line's own (`pickIds`, `searchIds`).
   const pause: PauseView | null = (() => {
     if (!pauseReason) return null;
     const idOf = (n: { ref?: string; nodeId?: string | null }) => n.nodeId ?? (n.ref ? plan?.nodeIds?.[n.ref] : undefined);
@@ -288,7 +331,13 @@ export const AgentBuilderStrip: React.FC<{
         .map(nodeNameOf);
       if (pausedIds.length === 0) return { kind: "added", names: added };
       const waits = pausedIds.map((id) => WAIT_OF_STATE[stateOf(id) ?? ""] ?? "pick");
-      const kind = waits.includes("download") ? "download" : waits.includes("install") ? "install" : "pick";
+      const kind = waits.includes("download")
+        ? "download"
+        : waits.includes("install")
+          ? "install"
+          : waits.includes("pick")
+            ? "pick"
+            : "search";
       return { kind, names: pausedIds.filter((_, i) => waits[i] === kind).map(nodeNameOf), added };
     }
     return { kind: "other", names: [], message: pauseReason.message };
@@ -299,19 +348,24 @@ export const AgentBuilderStrip: React.FC<{
   // a build or the rows' own Solves.
   const shownPhase = phase === "applied" && ids.length > 0 && left === 0 ? "ready" : phase;
   // The plan waits on the person when every node left to build waits for its
-  // pick, or for a node upstream of it that does, as a build that paused on a
-  // pick says by pausing: then the line's action goes to the card; else Solve
-  // goes on with the others.
+  // pick or for another search, or for a node upstream of it that does, as a
+  // build that paused on them says by pausing: then the line's action goes to
+  // the card, or to the Finder's chat to ask for the search; else Solve goes
+  // on with the others.
   const waitsUpstream = new Set((solveWaiting ?? []).filter((w) => w.kind === "upstream").map((w) => w.nodeId));
   const pickBlocksAll =
-    pickIds.length > 0 &&
+    waitIds.length > 0 &&
     (pauseReason?.kind === "awaiting-source" ||
-      ids.filter((id) => !isBuilt(id)).every((id) => waitsForPick.has(id) || waitsUpstream.has(id)));
+      ids
+        .filter((id) => !isBuilt(id))
+        .every((id) => waitsForPick.has(id) || waitsForSearch.has(id) || waitsUpstream.has(id)));
   const words = planLineWords({
     phase: shownPhase,
     waitingForPick: running ? [] : pickIds.map(nodeNameOf),
+    waitingForSearch: running ? [] : searchIds.map(nodeNameOf),
+    finder: finderName,
     pickBlocksAll,
-    pause: pause && pause.kind !== "pick" ? pause : null,
+    pause: pause && pause.kind !== "pick" && pause.kind !== "search" ? pause : null,
     added: running ? [] : pause?.kind === "added" ? pause.names : pause?.added ?? [],
     failed: running ? [] : failed.map(nodeNameOf),
     ended: !solveRunning && solveEndedBy && solveEndedBy !== "complete" ? solveEndedBy : null,
@@ -324,7 +378,8 @@ export const AgentBuilderStrip: React.FC<{
     canStopSolve: Boolean(onCancelSolve),
     building: building !== null,
     canStopBuild: Boolean(onCancelSimulate),
-    waitsForPick: pickBlocksAll,
+    waitsForPick: pickBlocksAll && pickIds.length > 0,
+    waitsForSearch: pickBlocksAll && pickIds.length === 0 && searchIds.length > 0,
     paused: Boolean(pauseReason && landedPlan && onSimulate),
     phase: shownPhase,
   });
@@ -467,8 +522,8 @@ export const AgentBuilderStrip: React.FC<{
         ? simulationActivity
         : undefined;
   const pickWords =
-    solveRunning && pickIds.length > 0
-      ? ` · ${pickIds.length === 1 ? `${nodeNameOf(pickIds[0])} needs a source` : `${plural(pickIds.length, "node")} need a source`}`
+    solveRunning && waitIds.length > 0
+      ? ` · ${waitIds.length === 1 ? `${nodeNameOf(waitIds[0])} needs a source` : `${plural(waitIds.length, "node")} need a source`}`
       : "";
   // The line's tooltip: why a build paused, in the server's words, else why
   // its nodes failed, and the last Solve's own reason while nodes are left:
@@ -488,6 +543,10 @@ export const AgentBuilderStrip: React.FC<{
 
   // Where Show its sources goes for a node: this chat, or its Finder's.
   const sourcesHint = (nodeId: string) => sourcesHintOf?.(nodeId) ?? SHOW_SOURCES_HINT;
+  // Where Open its Dataset Finder goes for a node that waits for another
+  // search: its Finder's chat, which holds none of its sources yet.
+  const searchHint = (nodeId: string) =>
+    sourcesHintOf?.(nodeId, "search") ?? searchInFinderHint(finderNameOf?.(nodeId) || "Dataset Finder");
 
   const solveLabel =
     phase === "interrupted"
@@ -536,6 +595,12 @@ export const AgentBuilderStrip: React.FC<{
               <>
                 <span className={styles.lineMuted}>{" · "}</span>
                 <span className={styles.lineWarn}>{words.waits}</span>
+              </>
+            ) : null}
+            {words.search ? (
+              <>
+                <span className={styles.lineMuted}>{" · "}</span>
+                <span className={styles.lineWarn}>{words.search}</span>
               </>
             ) : null}
             {words.also ? (
@@ -595,6 +660,22 @@ export const AgentBuilderStrip: React.FC<{
             onClick={() => onShowSources?.(pickIds[0])}
           >
             Show its sources
+          </button>
+        ) : null}
+        {main === "open-finder" ? (
+          <button
+            type="button"
+            className={styles.solve}
+            // Its Finder's chat, where the search is asked for. With several
+            // nodes waiting it goes to the first, which it names; each node's
+            // row on the plan card goes to its own.
+            data-tooltip={
+              searchIds.length > 1 ? `${nodeNameOf(searchIds[0])}: ${searchHint(searchIds[0])}` : searchHint(searchIds[0])
+            }
+            disabled={!onShowSources}
+            onClick={() => onShowSources?.(searchIds[0], "search")}
+          >
+            {`Open its ${finderNameOf?.(searchIds[0]) || "Dataset Finder"}`}
           </button>
         ) : null}
         {main === "resume" ? (
@@ -682,7 +763,7 @@ export const AgentBuilderStrip: React.FC<{
       {runDetails && solveRunning && ((solvePass ?? 0) > 0 || waveWords(solveWave)) ? (
         <div className={styles.hint} data-curio-run-details="">
           {[
-            (solvePass ?? 0) > 0 ? passLineText(solvePass as number, left, pickIds.length) : null,
+            (solvePass ?? 0) > 0 ? passLineText(solvePass as number, left, waitIds.length) : null,
             waveWords(solveWave),
           ]
             .filter(Boolean)

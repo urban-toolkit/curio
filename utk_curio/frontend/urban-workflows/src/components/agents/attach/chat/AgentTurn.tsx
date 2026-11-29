@@ -90,7 +90,7 @@ export interface AgentTurnActions {
   nodeChatOf?: (nodeId: string) => NodeChat | null;
   /** Where a plan node that waits for the person's pick finds its sources:
    * this chat or its Dataset Finder's, which its row goes to. */
-  sourcesOf?: (nodeId: string) => RowSources | null;
+  sourcesOf?: (nodeId: string, wait?: "pick" | "search") => RowSources | null;
   /** The name a node's header shows, null when the node is not on the
    * canvas: a change card's title names its node by it. */
   nodeNameOf?: (nodeId: string) => string | null;

@@ -14,11 +14,13 @@ from flask import stream_with_context
 
 from utk_curio.backend.app.agents import service as agents_services
 from utk_curio.backend.app.agents.routes.common import _dataflow
+from utk_curio.backend.app.agents.routes.common import _driven_dataflow
 from utk_curio.backend.app.agents.routes.common import _error
 from utk_curio.backend.app.agents.routes.common import _svc_error
 from utk_curio.backend.app.agents.routes.common import agents_bp
 from utk_curio.backend.app.agents.service import AgentServiceError
 from utk_curio.backend.app.agents.infrastructure import agent_jobs as agents_agent_jobs
+from utk_curio.backend.app.datasets import service as datasets_service
 from utk_curio.backend.app.projects import repositories as projects_repo
 from utk_curio.backend.app.users.dependencies import require_auth
 
@@ -147,6 +149,23 @@ def record_dataset_selection(project_id: str, attachment_id: str):
     except AgentServiceError as exc:
         return _svc_error(exc)
     return jsonify(payload), 200
+
+
+def _what_an_add_ended(dataflow_id: str) -> None:
+    """Add to project added a dataset to the dataflow *dataflow_id*, as the
+    request's account drives its agents (``_driven_dataflow``): each of its
+    loaders whose Dataset Finder found no usable source waits for another
+    search no more, and the plan's pause says its source was added
+    (``simulation.follow_ended_searches``). Told by the datasets' route, in
+    its request (``datasets.service.when_added_to_a_dataflow``)."""
+    flow = _driven_dataflow(dataflow_id)
+    if flow is not None and flow.writable:
+        agents_services.follow_ended_searches(flow.key, flow.project_id)
+
+
+# The datasets' Add to project tells what it added, and imports nothing of the
+# agents.
+datasets_service.when_added_to_a_dataflow(_what_an_add_ended)
 
 
 @agents_bp.route(

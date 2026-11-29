@@ -11,7 +11,11 @@ from utk_curio.backend.app.datasets.schemas.requests import (
     normalize_live_outputs_list,
     parse_live_outputs,
 )
-from utk_curio.backend.app.datasets.service import DatasetCatalogError, DatasetCatalogService
+from utk_curio.backend.app.datasets.service import (
+    DatasetCatalogError,
+    DatasetCatalogService,
+    tell_added_to_a_dataflow,
+)
 # The operator's publish switch, read where every catalog gate reads it.
 from utk_curio.backend.app.packages.routes import common as packages_routes_common
 from utk_curio.backend.app.projects.repositories import NotFoundError
@@ -282,6 +286,9 @@ def install_dataset(dataflow_id: str):
         source_item=body.get("sourceItem") or None,
         node_title=body.get("nodeTitle") or None,
     )
+    # What waited for a dataset of the dataflow stops waiting, as the agents
+    # registered (``datasets.service.when_added_to_a_dataflow``).
+    tell_added_to_a_dataflow(dataflow_id)
     return jsonify(payload), 200
 
 

@@ -95,6 +95,7 @@ from utk_curio.backend.app.agents.application import in_the_room as agents_room
 from utk_curio.backend.app.agents.application import skill_runs as agents_skill_runs
 from utk_curio.backend.app.agents.application import tool_rounds as agents_tool_rounds
 from utk_curio.backend.app.agents.application.proposals import changes as agents_changes
+from utk_curio.backend.app.agents.application.solve import simulation as agents_simulation
 from utk_curio.backend.app.agents.application.turns import delegates as agents_delegates
 from utk_curio.backend.app.agents.application.turns import grounding as agents_grounding
 from utk_curio.backend.app.agents.application.turns import policy as agents_policy
@@ -327,6 +328,9 @@ class AttachmentTurn:
         self.plan_corrected = False
         self.plan_try = False
         self.plan_errors: list[str] = []
+        # A reply's candidates block that did not parse was asked for once
+        # more this turn (_asks_for_the_block).
+        self.block_asked_again = False
         self.refusals_used = 0  # dev/105 D2: free parameter corrections taken
         self.skill_reads = 0  # skill.read calls, free up to skill_runs.FREE_READS a turn
         self.web_reads = 0  # web reads that worked, free up to tool_rounds.FREE_WEB_READS a turn
@@ -581,6 +585,9 @@ class AttachmentTurn:
             elif (kind == "none" and not payload and not result["visible"].strip()
                   and self._asks_again(result, None, EMPTY_REPLY)):
                 return CONTINUE
+            elif kind == "none" and self._asks_for_the_block(result, payload):
+                yield from self._emit("tool_revision", {"attempt": self.rounds_used, "errors": 1})
+                return CONTINUE
             request_capped = kind == "cap"
             # A held request tail is NOT released at the cap: see
             # _handle_tool_reply — a source file is not a spec.
@@ -629,6 +636,32 @@ class AttachmentTurn:
             self.folded.append(result["visible"])
         self._cut_off(tool)
         self.asking_again, self.asked_again_for = result, why
+        return True
+
+    def _asks_for_the_block(self, result: dict, parts) -> bool:
+        """Whether the reply of the round *result* answers, which offers no
+        candidates card (*parts*), is asked once more for its
+        ``datasetCandidates`` block, which does not parse, with the parse
+        error named (``delegates._candidates_block_error``), as a delegated
+        Dataset Finder's reply is (``delegates._asked_again_for_the_block``):
+        the reply of a node's Dataset Finder in its own chat, whose card the
+        node waits on, as when the user asks it there for another search
+        (``dataset_resolution.finds_for_its_node``). Once a turn, under the
+        round cap. Its text is not folded, as a plan's correction's is not:
+        the reply that answers is the turn's, its card among it."""
+        if self.block_asked_again or self.rounds_used >= agents_tool_rounds.MAX_TOOL_ROUNDS:
+            return False
+        if any(isinstance(part, dict) and part.get("type") == "datasetCandidates" for part in parts or ()):
+            return False
+        why = agents_delegates._candidates_block_error(str(result.get("reply") or ""))
+        if why is None or not agents_dataset_resolution.finds_for_its_node(
+                self.user_key, self.project_id, self.attachment_id):
+            return False
+        self.block_asked_again = True
+        self.rounds_used += 1
+        self.conversation.add_text_round(result["reply"], {
+            "role": "user", "content": agent_text.message("dataset.candidates-block-unparsed", error=why),
+        })
         return True
 
     def _plan_not_made(self) -> None:
@@ -1166,8 +1199,12 @@ class AttachmentTurn:
         if offered is not None:
             # A node's Dataset Finder offered candidates in its own chat: its
             # record names the card as the one on offer now, once the card is
-            # in the chat.
-            agents_dataset_resolution.offer_from_chat(self.user_key, self.project_id, self.attachment_id, offered)
+            # in the chat, and a plan that waited for its search waits for the
+            # card's pick, in the same write.
+            agents_dataset_resolution.offer_from_chat(
+                self.user_key, self.project_id, self.attachment_id, offered,
+                follow=agents_simulation.follow_the_sources,
+            )
         # Title before the done frame: the reply text already streamed via
         # deltas, and the client's post-send refresh must see the title.
         if self.wants_title and not self.stopped:

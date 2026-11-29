@@ -644,17 +644,67 @@ def datasets_tied_to(node: dict | None, ctx, *, texts=()):
 
 
 def _nothing_tied_to(node: dict | None, ctx, *, texts=()) -> bool:
-    """Whether no dataset of the Data Catalog listing in *ctx* is tied to
-    *node* (:func:`datasets_tied_to`, as ``VerifiedRounds._tie_to_the_node``
-    ties them, the dataflow's task among *texts*). A loader whose Dataset
-    Finder, asked before its first round, found nothing usable may load only
-    a tied dataset, so with none no round of it could pass, and it spends
-    none (``dataset_resolution.wait_for_another_search``). False with no
-    grounding context, which ties nothing: its rounds run."""
-    if ctx is None:
+    """Whether no round of *node*, a loader whose Dataset Finder, asked
+    before its first round, found nothing usable, could pass the round's
+    source check (``source_grounding.check_grounding``): no dataset of the
+    Data Catalog listing in *ctx* is tied to it (:func:`datasets_tied_to`, as
+    ``VerifiedRounds._tie_to_the_node`` ties them, the dataflow's task among
+    *texts*), the one dataset such a loader may load, and *ctx* holds no
+    other source the check accepts (:func:`_another_source_in`). Then it
+    spends no round (``dataset_resolution.wait_for_another_search``). False
+    with no grounding context, which ties nothing: its rounds run."""
+    if ctx is None or _another_source_in(ctx):
         return False
     tied = datasets_tied_to(node, ctx, texts=texts)
     return not any(tied(ref) for ref in (getattr(ctx, "catalog_ids", None) or {}).values())
+
+
+def _another_source_in(ctx) -> bool:
+    """Whether the round's grounding context *ctx* holds a source the round's
+    source check accepts beside a dataset of the Data Catalog: made-up data
+    the user asked for (``synthetic_requested``, in the chat that asked
+    among the user's texts), a path the user typed (``user_paths``), a URL
+    verified in that chat or by this run (``verified_urls``), values the
+    user typed in the chat that asked, which the check lets inline data
+    write (:func:`_values_typed_as_data`), or a saved connection key, whose
+    host its code may fetch from (``secrets``). A goal that names a dataset
+    no listing holds is none of them: the check refuses a read of it."""
+    return bool(
+        getattr(ctx, "synthetic_requested", False)
+        or getattr(ctx, "user_paths", None)
+        or getattr(ctx, "verified_urls", None)
+        or _values_typed_as_data(getattr(ctx, "user_messages", None) or ())
+        or any(getattr(ref, "host", "") for ref in (getattr(ctx, "secrets", None) or {}).values())
+    )
+
+
+def _a_source_came_since(spec: dict | None, node: dict, ctx, *, user_key: str, texts=()) -> bool:
+    """Whether a source the rounds of *node*, a loader that waits for another
+    search since its Dataset Finder found nothing usable, may pass with came
+    since, which no literal of it names: a dataset the dataflow holds that it
+    did not hold then (``dataset_resolution.search_ended``), one tied to the
+    node (the dataflow's task names its title, or the chat asked for it by
+    its id), or another the round's check accepts, such as made-up data asked
+    for in the chat (:func:`_nothing_tied_to`, the dataflow's task among
+    *texts*)."""
+    finder = agents_dataset_resolution.finder_attachment(spec, str(node.get("id") or ""), user_key=user_key)
+    return agents_dataset_resolution.search_ended(spec, finder) or not _nothing_tied_to(node, ctx, texts=texts)
+
+
+def _values_typed_as_data(messages) -> list[Decimal]:
+    """The values the user typed in *messages* as data, least first, or
+    none, as :func:`_typed_data` reads them with no goal to give them: two or
+    more numbers, each written after a label of its own that labels no other
+    ("Loop 2450, Pilsen 1500"). A year, a count or a setting is no data
+    ("the 2023 crimes", "the top 10 parks", "ward 1 and ward 2")."""
+    said: set[tuple[str, Decimal]] = set()
+    for message in messages or ():
+        said |= _labeled_numbers(message)
+    values_of: dict[str, set[Decimal]] = {}
+    for label, number in said:
+        values_of.setdefault(label, set()).add(number)
+    values = sorted(number for label, number in said if len(values_of[label]) == 1)
+    return values if len(values) >= 2 else []
 
 
 def _holds_in_order(said: list[str], words: list[str]) -> bool:
@@ -779,11 +829,9 @@ def _source_resolver(
                 ),
             }
         if (state["state"] == agents_dataset_resolution.STATE_FOUND_NOTHING and stage == "pre"
-                and not _nothing_tied_to(node, grounding_ctx, texts=extra_texts)):
-            # Its Finder found nothing usable, and a dataset is tied to the node
-            # since, which no literal names (the dataflow's task names its title,
-            # or the chat asked for it by its id): its rounds may load it, so
-            # they run, as after a first ask with the tie, and no one is asked.
+                and _a_source_came_since(spec, node, grounding_ctx, user_key=user_key, texts=extra_texts)):
+            # Its Finder found nothing usable, and its rounds may pass since:
+            # they run, as after a first ask with that source, and no one is asked.
             return {"state": "unresolved", "detail": state["detail"],
                     "attachmentId": state["attachmentId"], "discovery": "no-candidates",
                     "offer": _card_on_offer(spec, node_id, user_key=user_key)}
@@ -793,7 +841,9 @@ def _source_resolver(
             # the source waits on is the record's (``source_wait``). Candidates
             # another chat asked for come to this one too, the same card, so
             # this chat waits for the pick as well
-            # (``dataset_resolution.ask_again``).
+            # (``dataset_resolution.ask_again``), and a chat that reaches a
+            # node waiting for another search gets its next card too
+            # (``join_the_search``).
             record = agents_dataset_resolution.source_record(spec, node_id, user_key=user_key)
             wait = agents_dataset_resolution.source_wait(record) or (
                 agents_dataset_resolution.WAITS_FOR_PICK
@@ -802,6 +852,8 @@ def _source_resolver(
             )
             if wait == agents_dataset_resolution.WAITS_FOR_PICK and attachment_id:
                 agents_dataset_resolution.ask_again(user_key, project_id, node, attachment_id)
+            elif wait == agents_dataset_resolution.WAITS_FOR_SEARCH and attachment_id:
+                agents_dataset_resolution.join_the_search(user_key, project_id, node, attachment_id)
             return {"state": "awaiting", "detail": state["detail"],
                     "attachmentId": state["attachmentId"], "wait": wait}
         started = agents_dataset_resolution.initiate(

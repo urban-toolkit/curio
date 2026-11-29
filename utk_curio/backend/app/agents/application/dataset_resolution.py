@@ -1225,14 +1225,35 @@ def ask_again(user_key: str, project_id: str, node: dict, asker_id: str) -> bool
         return False
 
 
-def offer_from_chat(user_key: str, project_id: str, attachment_id: str, part: dict) -> None:
+def finds_for_its_node(user_key: str, project_id: str, attachment_id: str) -> bool:
+    """Whether the agent of *attachment_id* is the Dataset Finder of the node
+    it is on, whose chat's card that node's source waits on
+    (:func:`offer_from_chat`). False when the dataflow cannot be read."""
+    from utk_curio.backend.app.projects import storage as projects_storage
+
+    try:
+        spec = projects_storage.read_spec(user_key, project_id)
+    except Exception:  # noqa: BLE001 - a dataflow that cannot be read finds for no node
+        log.warning("Could not read dataflow %s", project_id, exc_info=True)
+        return False
+    target = (attachments.get_attachment(spec or {}, attachment_id) or {}).get("target") or {}
+    if target.get("kind") != "node" or not target.get("targetId"):
+        return False
+    return (finder_attachment(spec, target["targetId"], user_key=user_key) or {}).get("attachmentId") == attachment_id
+
+
+def offer_from_chat(user_key: str, project_id: str, attachment_id: str, part: dict, *, follow=None) -> None:
     """The chat reply of *attachment_id* offered the candidates card *part*,
     which carries its id (``discoveryId``). When that agent is its node's
     Dataset Finder, the record names the card as the one on offer now
     (:func:`note_offer`); while the node waits for the user's pick, or for
     the user's ask for another search, which this card answers, the chats
-    that asked get the same card first. Any other chat's card changes
-    nothing. Never raises: the card is in the Finder's chat either way."""
+    that asked get the same card first. *follow* ``(user_key, spec)``, the
+    plans' waits (``simulation.follow_the_sources``, which the chat's turn
+    hands it), runs in the same write: a plan that waited for the search
+    waits for the card's pick now, and its pause says so. Any other chat's
+    card changes nothing. Never raises: the card is in the Finder's chat
+    either way."""
     from utk_curio.backend.app.collaboration import dataflow_docs
     from utk_curio.backend.app.projects import storage as projects_storage
 
@@ -1264,6 +1285,8 @@ def offer_from_chat(user_key: str, project_id: str, attachment_id: str, part: di
         with projects_storage.spec_write_lock(user_key, project_id):
             fresh = dataflow_docs.live(user_key, project_id)
             if fresh is not None and note_offer(fresh, attachment_id, discovery_id, count=_rows_in(part)) is not None:
+                if follow is not None:
+                    follow(user_key, fresh)
                 dataflow_docs.write(user_key, project_id, fresh, dataflow_docs.by_curio(user_key, "dataset"))
     except Exception:  # noqa: BLE001
         log.warning("Could not record the candidates card of attachment %s", attachment_id, exc_info=True)
@@ -1287,13 +1310,14 @@ def mark_found_nothing(spec: dict, attachment_id: str, *, detail: str, asked_by:
     """Record that the node's Dataset Finder *attachment_id*, asked before
     the node's first round, found no usable source while nothing is tied to
     the node: the node waits for another search (``found-nothing``, which
-    :func:`source_wait` reads as ``search``), with why (*detail*) and the
-    chat that asked (*asked_by*), which the card a search in the Finder's
-    chat offers next reaches too (:func:`offer_from_chat`). A card the record
-    named, offered while nothing waited, stays named, so a pick on it is read
-    against it. A pick, or candidates that wait, that came while the Finder
-    ran is never written over: None then, as when *attachment_id* is no
-    attachment of *spec*."""
+    :func:`source_wait` reads as ``search``), with why (*detail*), the chat
+    that asked (*asked_by*) beside the chats that asked before, which the
+    card a search in the Finder's chat offers next reaches (:func:`offer_from_chat`),
+    and the datasets the dataflow holds now, so that one it holds since ends
+    the wait (:func:`search_ended`). A card the record named, offered while
+    nothing waited, stays named, so a pick on it is read against it. A pick,
+    or candidates that wait, that came while the Finder ran is never written
+    over: None then, as when *attachment_id* is no attachment of *spec*."""
     record = attachments.get_attachment(spec, attachment_id)
     if record is None:
         return None
@@ -1302,14 +1326,38 @@ def mark_found_nothing(spec: dict, attachment_id: str, *, detail: str, asked_by:
         STATE_RESOLVED, STATE_CANDIDATES_PENDING, STATE_AWAITING_INSTALL,
     ):
         return None
-    state: dict = {"status": STATE_FOUND_NOTHING, "detail": str(detail or "")[:300], "recordedAt": _now()}
+    state: dict = {
+        "status": STATE_FOUND_NOTHING, "detail": str(detail or "")[:300], "recordedAt": _now(),
+        "dataflowDatasets": sorted(held_datasets(spec)),
+    }
     offered = current.get("discoveryId") if isinstance(current, dict) else None
     if isinstance(offered, str) and offered:
         state["discoveryId"] = offered
-    _set_askers(state, [asked_by] if asked_by and asked_by != attachment_id else [])
+    _set_askers(state, [asker for asker in (*askers_of(current), asked_by) if asker and asker != attachment_id])
     record[RECORD_KEY] = state
     record["revision"] = int(record.get("revision", 1)) + 1
     return state
+
+
+def search_ended(spec: dict | None, finder: dict | None) -> bool:
+    """Whether the wait of the node of the Dataset Finder *finder*, whose
+    search found no usable source, ended since, by what the dataflow holds:
+    a dataset it did not hold when the Finder found nothing (Add to project),
+    which is tied to every loader of it (``grounding.datasets_tied_to``), so
+    the node's rounds may load it. The plan's ledger and a Solve's resolver
+    read it alike: the node waits for nothing, and its rounds run. False for
+    any other record."""
+    state = (finder or {}).get(RECORD_KEY)
+    if not isinstance(state, dict) or state.get("status") != STATE_FOUND_NOTHING:
+        return False
+    then = state.get("dataflowDatasets")
+    return isinstance(then, list) and bool(held_datasets(spec) - {str(dataset_id) for dataset_id in then})
+
+
+def searches_ended(spec: dict | None) -> bool:
+    """Whether the wait of any node of *spec* for another search ended
+    (:func:`search_ended`)."""
+    return any(search_ended(spec, record) for record in attachments.list_attachments(spec or {}))
 
 
 def wait_for_another_search(user_key: str, project_id: str, node: dict, *, asked_by: str | None = None) -> dict | None:
@@ -1340,6 +1388,42 @@ def wait_for_another_search(user_key: str, project_id: str, node: dict, *, asked
     if asked_by and asked_by not in (finder["attachmentId"], (builder or {}).get("attachmentId")):
         _say_found_nothing(user_key, project_id, asked_by, node, detail)
     return {"state": "awaiting", "detail": detail, "attachmentId": finder["attachmentId"], "wait": WAITS_FOR_SEARCH}
+
+
+def join_the_search(user_key: str, project_id: str, node: dict, asker_id: str) -> bool:
+    """A Solve or Build & validate of the chat of *asker_id* reached *node*,
+    which waits for another search that another chat's run left it waiting
+    for: this chat joins the record's askers, so the card the next search
+    offers reaches it too (:func:`offer_from_chat`), and it says why once, as
+    the first chat did (:func:`_say_found_nothing`), unless it is the node's
+    own Node Builder's, whose Solve this node says it in its own words. The
+    node's Finder, and a chat among the askers already, get nothing. No
+    model is asked. Returns whether the chat joined."""
+    from utk_curio.backend.app.collaboration import dataflow_docs
+    from utk_curio.backend.app.projects import storage as projects_storage
+
+    node_id = str(node.get("id") or "")
+    try:
+        with projects_storage.spec_write_lock(user_key, project_id):
+            spec = dataflow_docs.live(user_key, project_id)
+            finder = finder_attachment(spec, node_id, user_key=user_key) if spec is not None else None
+            state = (finder or {}).get(RECORD_KEY)
+            if (finder is None or asker_id == finder.get("attachmentId") or source_wait(state) != WAITS_FOR_SEARCH
+                    or asker_id in askers_of(state)):
+                return False
+            if not isinstance((attachments.get_attachment(spec, asker_id) or {}).get("sessionId"), str):
+                return False
+            _set_askers(state, [*askers_of(state), asker_id])
+            finder["revision"] = int(finder.get("revision", 1)) + 1
+            dataflow_docs.write(user_key, project_id, spec, dataflow_docs.by_curio(user_key, "dataset"))
+            builder = spec_reads._node_attachment_declaring(spec, "node.content.generate", node_id, user_key=user_key)
+            detail = str(state.get("detail") or "")
+        if asker_id != (builder or {}).get("attachmentId"):
+            _say_found_nothing(user_key, project_id, asker_id, node, detail)
+        return True
+    except Exception:  # noqa: BLE001 - the node waits either way, as its pause or its row says
+        log.warning("Could not add the chat of %s to those that asked for node %s", asker_id, node_id, exc_info=True)
+        return False
 
 
 def _say_found_nothing(user_key: str, project_id: str, asker_id: str, node: dict, detail: str) -> None:

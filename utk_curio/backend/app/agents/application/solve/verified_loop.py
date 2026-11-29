@@ -1127,7 +1127,8 @@ class VerifiedRounds:
         says it waits on (``wait``: the user's pick, a download into the Data
         Catalog, an install, or, when its Dataset Finder found no usable
         source and nothing is tied to it, the user's ask for another search,
-        before any round), which the evidence keeps (``sourceWait``)."""
+        before any round), which the evidence keeps (``sourceWait``), and so
+        does its remedy, which opens the node's Finder's chat."""
         detail = str(state.get("detail") or "a source must be selected")
         wait = str(state.get("wait") or "pick")
         traced = {
@@ -1146,6 +1147,7 @@ class VerifiedRounds:
                     "kind": "dataset-selection",
                     "attachmentId": state["attachmentId"],
                     "nodeId": self.node_id,
+                    "sourceWait": wait,
                 }} if state.get("attachmentId") else {}),
             },
             "rounds": rounds,

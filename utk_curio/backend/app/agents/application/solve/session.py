@@ -583,7 +583,9 @@ def _session_waiting_summary(results: dict, targets: list) -> list[dict]:
 
     dev/131: a node awaiting the USER (dev/126's dataset selection) is the case
     that used to end a run; naming it is how the user learns the session is
-    waiting for them rather than stuck.
+    waiting for them rather than stuck. What its source waits for rides along
+    (``sourceWait``, the remedy's): a pick, or the user's ask for another
+    search when its Dataset Finder found no usable source.
     """
     out: list[dict] = []
     for node_id in targets:
@@ -599,6 +601,7 @@ def _session_waiting_summary(results: dict, targets: list) -> list[dict]:
             "kind": kind,
             "reason": str(result.get("reason") or result.get("error") or "")[:200],
             **({"attachmentId": (remedy or {}).get("attachmentId")} if remedy else {}),
+            **({"sourceWait": remedy["sourceWait"]} if kind == "dataset-selection" and remedy.get("sourceWait") else {}),
         })
     return out[:12]
 

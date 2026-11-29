@@ -442,7 +442,10 @@ class TestNoOtherLoaderIsHeldBack:
 def _another_search_offers(h, card_id: str, dataset_id: str) -> None:
     """The user asks the loader's Dataset Finder for another search in its
     chat, and its reply offers the card *card_id* of *dataset_id* there, as a
-    chat reply's card is offered (``turn_loop`` then ``offer_from_chat``)."""
+    chat reply's card is offered (``turn_loop`` then ``offer_from_chat``,
+    with the plans' waits to follow it, as the turn hands them)."""
+    from utk_curio.backend.app.agents.application.solve import simulation
+
     node = next(n for n in h.spec()["dataflow"]["nodes"] if n.get("id") == h.load)
     finder = h.finder_attachment_id()
     card = {"type": "datasetCandidates", "discoveryId": card_id, "lanes": {"external": [], "catalog": [{
@@ -450,7 +453,7 @@ def _another_search_offers(h, card_id: str, dataset_id: str) -> None:
         "fit": {"score": 95, "rationale": "the gauge's peak depth"},
     }]}}
     dr._append_candidates_turn(h.ukey, h.pid, finder, node, card, 1)
-    dr.offer_from_chat(h.ukey, h.pid, finder, card)
+    dr.offer_from_chat(h.ukey, h.pid, finder, card, follow=simulation.follow_the_sources)
 
 
 class TestTheWayOnTheReasonNames:
@@ -761,6 +764,11 @@ class TestTheFindersOwnChatAsksOnceMoreToo:
         assert (record.get("status"), record.get("discoveryId")) == (
             dr.STATE_CANDIDATES_PENDING, cards[0].get("discoveryId"),
         ), record
+        # The plan that waited for the search waits for the card's pick now.
+        session = _plan_session(h)
+        assert session["nodeStates"]["load"] == "awaiting-source", session
+        reason = session.get("pauseReason") or {}
+        assert reason.get("message") == "Load boundaries needs a source: pick one on its card in this chat", reason
 
 
 # ── 7. Every source the round's check accepts gives the loader its rounds ───

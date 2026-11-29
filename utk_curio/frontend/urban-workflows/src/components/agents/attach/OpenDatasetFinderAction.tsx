@@ -30,7 +30,9 @@ export const OpenDatasetFinderAction: React.FC<{
   if (!attachmentId || !onOpenChat) return null;
   const label = (nodeLabel ?? "").trim();
   const name = (agentName ?? "").trim();
-  const opens = name || "the candidates";
+  // A Finder that found no usable source holds no candidates yet: with no
+  // name, the button opens the Dataset Finder.
+  const opens = name || (searchFirst ? "the Dataset Finder" : "the candidates");
   return (
     <button
       type="button"
