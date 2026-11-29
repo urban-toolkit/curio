@@ -2213,12 +2213,13 @@ def _the_stats_builder_reads(h, monkeypatch, dataset_id: str) -> list:
     return asked
 
 
-def _her_stats_build_asked_her(client, db, user_and_token, monkeypatch):
+def _her_stats_build_asked_her(client, db, user_and_token, monkeypatch, setup=None):
     """Her plan built a loader of a dataset Curio ships and its Stats node;
     with Bob invited, her row's Solve of Stats wrote code reading a dataset of
     hers the dataflow does not list, which asked her for it, the request
-    naming Stats. Returns the harness, acting as Alice, her token, her
-    dataset and the frames Stats' builder was asked."""
+    naming Stats. *setup*, given, is called with the harness and her dataset
+    just before that Solve. Returns the harness, acting as Alice, her token,
+    her dataset and the frames Stats' builder was asked."""
     from utk_curio.backend.app.projects import access
 
     alice, alice_token = user_and_token
@@ -2228,6 +2229,8 @@ def _her_stats_build_asked_her(client, db, user_and_token, monkeypatch):
                  dl_replies=[_reads(SHIPPED)])
     assert h.simulate("auto")[-1][1].get("status") == "completed"
     access.add_editor(alice, h.pid, "bob")
+    if setup is not None:
+        setup(h, hers)
     asked = _the_stats_builder_reads(h, monkeypatch, hers)
     h.validate("stats")
     assert [(r["datasetId"], r["nodeIds"]) for r in _requests_of(client, h, alice_token)] == [(hers, [h.stats])]
@@ -2556,5 +2559,158 @@ class TestARemoveReadsEveryRefAndAWaitEndsWithWhatHeldIt:
         assert _requests_of(client, h, alice_token) == []
         record = dr.source_record(h.spec(), h.load)
         assert dr.source_wait(record) != dr.WAITS_FOR_INSTALL, record
+        # Round 9's item 2 and the round 8 review's R8-2: the line says why the request ended, exactly.
+        said = ("Bob, who asked for Library branches, left this dataflow, so it was not added: "
+                "pick another source, or change the loader's goal")
+        assert record.get("next") == said, record
         h.token = alice_token
-        assert h.validate("load")[-1][1].get("verdict") != "awaiting-source"
+        done = h.validate("load")[-1][1]
+        evidence = done.get("evidence") or {}
+        assert (done.get("verdict"), evidence.get("kind"), evidence.get("detail")) == ("fail", "declined", said), done
+
+
+# ── Round 9: one comparison of what a node held, and what the record counts ──
+
+
+def _her_chats_loader_waits(client, db, user_and_token, monkeypatch):
+    """With Bob invited, her chat wrote a loader that reads a dataset of hers
+    the dataflow does not list, which asked her for it, and the loader's
+    Dataset Finder holds the wait. Returns the harness, acting as Alice."""
+    from utk_curio.backend.app.agents.infrastructure import providers
+    from utk_curio.backend.app.projects import access
+
+    alice, alice_token = user_and_token
+    _account(db, "bob", "Bob", BOB_TOKEN)
+    hers = _a_dataset(alice, "Library branches")
+    h = _Harness(client, alice, alice_token, monkeypatch,
+                 discover_replies=[_catalog_candidates((SHIPPED, "Pedestrians by hour", 90))])
+    assert _paused_on(h.simulate("auto")[-1][1]) == ("paused", ["load"])
+    access.add_editor(alice, h.pid, "bob")
+    harness_model = providers.run_chat_turn
+    _scripted(monkeypatch, [_a_write(h.load, _reads(hers)), "The loader reads the library branches."])
+    _ask_in(h, h.node_builder_attachment_id(), alice_token, f"Load the library branches, {hers}.")
+    monkeypatch.setattr("utk_curio.backend.app.agents.infrastructure.providers.run_chat_turn", harness_model)
+    assert _read_by_the_loader(h) == [hers], h.node_content(h.load)
+    assert dr.source_wait(dr.source_record(h.spec(), h.load)) == dr.WAITS_FOR_INSTALL
+    return h
+
+
+def _with_its_widget(h, node_id: str, dataset_id: str) -> dict:
+    """The metadata of the node *node_id*, its Data widget ``data`` holding
+    *dataset_id*."""
+    node = next(n for n in h.spec()["dataflow"]["nodes"] if n.get("id") == node_id)
+    widget = {"type": "dataset", "name": "data", "default": "", "value": dataset_id}
+    return {**(node.get("metadata") or {}), "widgets": [widget]}
+
+
+class TestEveryWaitComparesWhatTheNodeHeldAndTheRecordCountsNodes:
+    """Round 9. A wait no Finder holds compared the node's code by its text,
+    so a comment typed into it ended the wait, which a Finder-held wait's
+    comparison of what the node held ends only for a newer source, and it
+    left out the node's Data widget (the round 8 review's R8-1). Her Apply
+    refused for an editor who left said she declined. Her Unpublish failed
+    beside a ref whose folder is no text, as her Remove did. And the record
+    keyed a node whose id is no text by its place, so her removal of a node
+    ahead of it named his package as hers (#1667's review, F)."""
+
+    @pytest.mark.parametrize("change", ["a comment", "a code change"])
+    @pytest.mark.parametrize("held_by", ["no finder", "its finder"])
+    def test_a_comment_keeps_each_wait_and_a_code_change_ends_it(
+        self, client, db, user_and_token, tmp_curio, monkeypatch, held_by, change
+    ):
+        if held_by == "no finder":
+            h, _token, _hers, asked = _her_stats_build_asked_her(client, db, user_and_token, monkeypatch)
+            node_id, ref, calls = h.stats, "stats", (lambda: len(asked))
+        else:
+            h = _her_chats_loader_waits(client, db, user_and_token, monkeypatch)
+            node_id, ref, calls = h.load, "load", (lambda: len(h.dl_calls))
+        code = h.node_content(node_id)
+        changed = f"# what it reads\n{code}" if change == "a comment" else _reads(SHIPPED)
+        _bob_changes(h, h.user, node_id, content=changed)
+        before = calls()
+        h.validate(ref)
+        if change == "a comment":
+            assert calls() == before, "a comment typed into its code ended its wait"
+        else:
+            assert calls() > before, "a change of its code kept its wait"
+
+    def test_a_node_whose_code_reads_another_dataset_waits_while_it_holds_what_it_held(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        """Round 8's change, pinned: a node no Finder holds whose code reads
+        a dataset the request does not name waits while it holds what it held
+        when its build asked, where round 7 let it go."""
+        h, _token, _hers, asked = _her_stats_build_asked_her(
+            client, db, user_and_token, monkeypatch,
+            setup=lambda h, hers: _bob_changes(h, h.user, h.stats, content=_reads(SHIPPED)))
+        before = len(asked)
+        h.validate("stats")
+        assert len(asked) == before, "a wait for her review asked the builder again"
+
+    def test_a_node_whose_data_widget_reads_another_dataset_now_is_held_no_more(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        """R8-1: Stats reads her dataset through its Data widget, and her
+        Solve's code read it too, which asked her. Once its widget holds a
+        dataset the dataflow lists, the request holds it no more."""
+        def through_its_widget(h, hers):
+            _bob_changes(h, h.user, h.stats, content=CHIP, metadata=_with_its_widget(h, h.stats, hers))
+
+        h, _token, hers, asked = _her_stats_build_asked_her(client, db, user_and_token, monkeypatch,
+                                                            setup=through_its_widget)
+        _bob_changes(h, h.user, h.stats, metadata=_with_its_widget(h, h.stats, SHIPPED))
+        before = len(asked)
+        h.validate("stats")
+        assert len(asked) == before + 1, "the request held a node whose widget reads another dataset now"
+
+    @pytest.mark.parametrize("folder", [{"not": "text"}, ["not", "text"]], ids=["a map", "a list"])
+    def test_her_unpublish_goes_on_beside_a_ref_whose_folder_is_no_text(
+        self, client, db, user_and_token, tmp_curio, monkeypatch, folder
+    ):
+        """Item 3, main's twin of N1: her Unpublish's write of a dataflow
+        read each ref's folder as text (``mutations.clearing_published``), so
+        a ref his tab wrote with a map or a list for its folder failed it."""
+        from utk_curio.backend.app.datasets.application.catalog_service import DatasetCatalogService
+        from utk_curio.backend.app.datasets.application.mutations import clearing_published
+        from utk_curio.backend.app.projects import access
+
+        alice, alice_token = user_and_token
+        bob = _account(db, "bob", "Bob", BOB_TOKEN)
+        listed = _a_dataset(alice, "Ward offices")
+        h = _Harness(client, alice, alice_token, monkeypatch)
+        _her_add_to_project(client, h, alice_token, listed)
+        access.add_editor(alice, h.pid, "bob")
+        junk = {"datasetId": "imported.junk", "dirName": folder}
+        _bob_changes(h, bob, datasets=[*(h.spec()["dataflow"].get("datasets") or []), junk])
+        # Her Unpublish's write of each dataflow of hers (``owner_operations.clear_published``).
+        DatasetCatalogService(alice).installed.mutate_refs(h.pid, clearing_published(listed))
+        refs = h.spec()["dataflow"].get("datasets") or []
+        assert [r.get("publishedToHub") for r in refs if r.get("datasetId") == listed] == [False], refs
+        assert junk in refs, refs
+
+    @pytest.mark.parametrize("his_id", ["no text", "her node's"])
+    def test_her_removal_of_a_node_puts_nothing_of_his_on_her_record(
+        self, client, db, user_and_token, tmp_curio, monkeypatch, his_id
+    ):
+        """#1667's review's F: his node's id, which the doc reads as no text,
+        made the record count the node by its place among the nodes, so her
+        removal of a node ahead of it read as a node of hers, and her record
+        named his node's package. A node is counted by its type, whatever its
+        id, so an id written to match one of hers launders nothing either."""
+        from utk_curio.backend.app.collaboration import owner_uses
+        from utk_curio.backend.app.projects import access
+
+        alice, alice_token = user_and_token
+        bob = _account(db, "bob", "Bob", BOB_TOKEN)
+        h = _Harness(client, alice, alice_token, monkeypatch)
+        access.add_editor(alice, h.pid, "bob")
+        nodes = list(h.spec()["dataflow"]["nodes"])
+        _bob_changes(h, bob, nodes=[*nodes, {"id": "his", "type": "alice.private/tool@1", "x": 1, "y": 1,
+                                             "content": ""}])
+        named = 5 if his_id == "no text" else h.stats
+        _bob_changes(h, bob, "his", id=named)
+        assert [n.get("id") for n in h.spec()["dataflow"]["nodes"]][-1] == named
+        assert not owner_uses.recorded(h.ukey, h.pid).package("alice.private@1")
+        _bob_changes(h, h.user, nodes=[n for n in h.spec()["dataflow"]["nodes"] if n.get("id") != h.load])
+        assert not owner_uses.recorded(h.ukey, h.pid).package("alice.private@1"), (
+            "her removal of a node of hers put his node's package on her record")
