@@ -128,6 +128,8 @@ class TestASourceGivenOnTheLoaderKeepsItsWait:
         paused = h.simulate("auto")[-1][1]
         assert (paused.get("reason") or {}).get("kind") == "awaiting-source", paused
         finder = h.finder_attachment_id()
+        before = h.cards()
+        assert (before[h.att].get("waitsForYou"), before[finder].get("waitsForYou")) == ([h.load], [h.load]), before
         if given == "widget":
             _the_loader_holds(h, datasets={"data": dataset_id})
         elif given == "code":
