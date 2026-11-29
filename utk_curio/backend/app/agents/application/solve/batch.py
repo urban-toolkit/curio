@@ -825,6 +825,7 @@ class SolveBatch:
                 outcome = self.results.get(nid)
                 if outcome and nid in node_runs and outcome.get("status") in ("solved", "failed", "skipped"):
                     node_runs[nid] = outcome["status"]
+            self._end_source_waits(spec_doc, wave_ids)
             session["nodeRuns"] = node_runs
             self._keep_checks(session, [nid for nid in wave_ids if nid in node_runs])
             if session.get("phase") == "solving":
@@ -837,6 +838,14 @@ class SolveBatch:
                 on_refused=lambda node_ids: self._changed_meanwhile(node_ids, node_runs),
             )
         self.current["spec"] = spec_doc
+
+    def _end_source_waits(self, spec: dict, node_ids) -> None:
+        """Each node of *node_ids* this Solve solved had a round pass: what its
+        Dataset Finder's record waited for, a pick or another search, is over,
+        and the record says so (``dataset_resolution.mark_built_by_its_rounds``)."""
+        for node_id in node_ids:
+            if (self.results.get(node_id) or {}).get("status") == "solved":
+                agents_dataset_resolution.mark_built_by_its_rounds(spec, node_id, user_key=self.user_key)
 
     def _keep_checks(self, session: dict, node_ids: list[str]) -> None:
         """The plan's ledger keeps how each node of *node_ids* this Solve
@@ -991,6 +1000,7 @@ class SolveBatch:
             for node_id, outcome in self.results.items():
                 if node_id in node_runs:
                     node_runs[node_id] = outcome["status"] if outcome["status"] != "skipped" else "skipped"
+            self._end_source_waits(spec, list(self.results))
             session["nodeRuns"] = node_runs
             settled = [node_id for node_id in self.results if node_id in node_runs]
             self._keep_checks(session, settled)

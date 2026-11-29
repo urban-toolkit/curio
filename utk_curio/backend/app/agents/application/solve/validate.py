@@ -133,12 +133,9 @@ def validate_node_stream(
         # A row's Solve: never over a build of its plan, nor over a Solve of
         # the whole plan, which writes and runs the node itself, nor over
         # Solve this node running on the same node.
-        if agents_node_work.build_running(session):
-            raise AgentServiceError(agents_node_work.BUILD_RUNNING, 409)
-        if agents_node_work.batch_over(user_key, spec, node_id):
-            raise AgentServiceError(agents_node_work.BATCH_RUNNING_ROW, 409)
-        if agents_node_work.solve_this_node_over(user_key, spec, node_id):
-            raise AgentServiceError(agents_node_work.NODE_SOLVING, 409)
+        held = agents_node_work.held_back(agents_node_work.ROW, user_key, spec, attachment_id, node_id)
+        if held is not None:
+            raise AgentServiceError(held, 409)
     if agents_node_work.validation_running(session):
         raise AgentServiceError("a validation is already running for this attachment", 409)
     manifest = agents_catalog._resolve_definition(user_key, record.get("coord", ""))
@@ -197,19 +194,16 @@ def _mark_validating(user_key: str, project_id: str, attachment_id: str, now: fl
     that moved the plan's ledger since this validation read it keeps its
     move. The guard names the node and who runs it, and the start it runs in,
     so the listing names a row's Solve while it runs (``validating``). A
-    validation already running refuses this one (409), and so do, for a row's
-    Solve, a build running on the plan and a Solve of the whole plan that
-    claimed its job since this one's checks: that Solve checks again under
-    this lock once it claimed (``session._verify_the_claim``), so the two
-    never both run."""
-    with projects_storage.spec_write_lock(user_key, project_id):
-        spec = agents_spec_reads._live_spec_or_404(user_key, project_id)
+    validation already running refuses this one (409), and so does, for a
+    row's Solve, what holds it back now (``node_work.claimed``): a build, a
+    Solve of the whole plan or Solve this node that started since this one's
+    checks among them. Each of those checks again once it claimed, under this
+    lock, so two never both run. A build's own validation is the build's:
+    nothing else holds it."""
+
+    def _validating(spec: dict) -> None:
         record = agents_spec_reads._record_or_404(spec, attachment_id)
         session = record.get("builderSession") or {}
-        if by == agents_node_work.BY_ROW and agents_node_work.build_running(session):
-            raise AgentServiceError(agents_node_work.BUILD_RUNNING, 409)
-        if by == agents_node_work.BY_ROW and agents_node_work.batch_over(user_key, spec, node_id):
-            raise AgentServiceError(agents_node_work.BATCH_RUNNING_ROW, 409)
         if agents_node_work.validation_running(session):
             raise AgentServiceError("a validation is already running for this attachment", 409)
         session["validatingSince"] = now
@@ -219,6 +213,14 @@ def _mark_validating(user_key: str, project_id: str, attachment_id: str, now: fl
         session["validatingBootId"] = agents_node_work.this_start()
         record["builderSession"] = session
         dataflow_docs.write(user_key, project_id, spec, agents_spec_reads._agent_actor(user_key, spec, attachment_id, "validate"))
+
+    if by == agents_node_work.BY_ROW:
+        agents_node_work.claimed(
+            agents_node_work.ROW, user_key, project_id, attachment_id, node_id=node_id, mark=_validating,
+        )
+        return
+    with projects_storage.spec_write_lock(user_key, project_id):
+        _validating(agents_spec_reads._live_spec_or_404(user_key, project_id))
 
 
 def _validate_events(
@@ -715,6 +717,10 @@ def _settle_node_state(user_key, project_id, attachment_id, ref, verdict: str, *
                 if change:
                     fresh_session.setdefault("nodeChanges", {})[ref] = dict(change)
                 end_pause_on(fresh_session, ref)
+                # Its round passed: whatever its Dataset Finder's record waited
+                # for is over, and the record says so.
+                if node_id:
+                    agents_dataset_resolution.mark_built_by_its_rounds(fresh, node_id, user_key=user_key)
             elif verdict != "infrastructure":
                 keep_check(fresh_session, ref, None, None)
             if verdict == "fail":

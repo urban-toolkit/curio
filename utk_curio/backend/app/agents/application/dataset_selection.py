@@ -769,16 +769,22 @@ def _plan_waiting(user_key: str, project_id: str, node_id: str, released: dict) 
     validate, with one Step (``step``) after a Step, and with the plan row's
     Solve (``node``) that left the node waiting, for its ``ref``. A wait no
     record says the cause of goes on with Build & validate when it paused on
-    the loader, else with the row's Solve."""
+    the loader, else with the row's Solve. While another node of the plan is
+    solved on its own (``held``), nothing goes on: a build would be refused
+    then, and the pause stands with the source recorded, so the plan line's
+    Resume builds the node once that Solve ended."""
     name = _plan_agent_name(user_key, released["coord"])
     node = _node_named(user_key, project_id, node_id)
     running = released.get("running")
-    continue_with = None if running else (
+    held = released.get("held")
+    continue_with = None if running or held else (
         _GOES_ON_WITH.get(str(released.get("waitedBy") or ""))
         or ("build" if released.get("pausedOn") else "node")
     )
     if running == "step":
         reason = f"the {name}'s next Step builds {node} from it"
+    elif held:
+        reason = f"Resume builds {node} from it once the Solve on another node of the plan ends"
     elif continue_with == "step":
         reason = f"the {name} goes on with its plan by one Step, as you were stepping"
     else:

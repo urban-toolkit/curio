@@ -18,21 +18,25 @@ that node starts; while Solve this node runs on a node, no row's Solve of it
 and no Build & validate or Solve of the whole plan that holds it starts. Each
 refusal is a 409 that says why.
 
-Two starts on one plan at once never both run. A Solve of the whole plan
-claims its job, then checks again, under the dataflow's spec lock, that no
-build and no row's Solve marked itself in flight first, taking its job back
-when one did; a build and a row's Solve mark themselves under that lock, and
-refuse themselves there over a claimed job.
+Two starts on one plan at once never both run. Each of the four reads one
+rule (:func:`held_back`) before it claims, and again once it claimed, under
+the dataflow's spec lock (:func:`claimed`): a Solve of the whole plan and
+Solve this node claim their job first, and take it back on a refusal; a
+build and a row's Solve mark themselves on the plan under that lock.
 """
 
 from __future__ import annotations
 
 import time as _time
+from typing import Any, Callable
 
 from utk_curio.backend.app.agents.application import attachments
+from utk_curio.backend.app.agents.application import spec_reads as agents_spec_reads
+from utk_curio.backend.app.agents.application.errors import AgentServiceError
 from utk_curio.backend.app.agents.application.solve import budgets as agents_budgets
 from utk_curio.backend.app.agents.infrastructure import agent_jobs
 from utk_curio.backend.app.common import shared_budgets
+from utk_curio.backend.app.projects import storage as projects_storage
 
 #: Why a Solve of the whole plan, a row's Solve or Solve this node does not
 #: start while a build runs on the plan.
@@ -155,3 +159,71 @@ def solve_this_node_over(user_key: str, spec: dict | None, node_id: str) -> bool
         if job is not None and getattr(job, "kind", None) == "solve-node":
             return True
     return False
+
+
+#: The four starts on a plan's nodes (:func:`held_back`): a Solve of the whole
+#: plan, a Build & validate, a plan row's Solve and Solve this node.
+BATCH, BUILD, ROW, NODE = "batch", "build", "row", "node"
+
+
+def held_back(work: str, user_key: str, spec: dict | None, attachment_id: str,
+              node_id: str | None = None) -> str | None:
+    """What holds the start *work* back on a plan now, as the words of its
+    409, or None: the one rule every start reads, before it claims and again
+    once it claimed (:func:`claimed`). *work* is :data:`BATCH`, a Solve of
+    the whole plan of the agent *attachment_id*; :data:`BUILD`, its Build &
+    validate; :data:`ROW`, its row's Solve of the node *node_id*; or
+    :data:`NODE`, Solve this node of *node_id* from the agent *attachment_id*
+    on it. Each is held back by the other three running on the plan's nodes;
+    a second start of its own kind is refused by its own record or job."""
+    if work == NODE:
+        if build_over(spec, node_id):
+            return BUILD_RUNNING
+        if batch_over(user_key, spec, node_id):
+            return BATCH_RUNNING
+        return NODE_SOLVING if row_solve_over(spec, node_id) else None
+    session = (attachments.get_attachment(spec or {}, attachment_id) or {}).get("builderSession") or {}
+    if work == ROW:
+        if build_running(session):
+            return BUILD_RUNNING
+        if batch_over(user_key, spec, node_id):
+            return BATCH_RUNNING_ROW
+        return NODE_SOLVING if solve_this_node_over(user_key, spec, node_id) else None
+    if work == BATCH and build_running(session):
+        return BUILD_RUNNING
+    if row_solve_running(session) or solve_this_node_over_plan(user_key, spec, session):
+        return ROW_SOLVING
+    if work == BUILD and batch_running(user_key, attachment_id):
+        return BATCH_RUNNING_BUILD
+    return None
+
+
+def claimed(work: str, user_key: str, project_id: str, attachment_id: str, *, node_id: str | None = None,
+            claim: Callable[[], Any] | None = None, mark: Callable[[dict], None] | None = None) -> Any:
+    """Start *work* on a plan: claim it, then check every other hold on the
+    plan (:func:`held_back`) against the dataflow as it is now, under its
+    spec lock, and refuse it (409, in the hold's words) when one holds it.
+    Every start goes through here, so of two starts at once one runs and the
+    other is refused, whichever claimed first. *claim* registers a start's
+    job before the lock (a Solve of the whole plan, Solve this node), and
+    the job is taken back there on a refusal, as if it never was; *mark*
+    writes a start's record of itself on the plan under the lock, once
+    nothing holds it (a build, a row's Solve, and the whole-plan Solve's
+    phase), with the dataflow as it is now. Returns what *claim* returned."""
+    job = claim() if claim is not None else None
+    try:
+        with projects_storage.spec_write_lock(user_key, project_id):
+            spec = agents_spec_reads._live_spec_or_404(user_key, project_id)
+            held = held_back(work, user_key, spec, attachment_id, node_id)
+            if held is not None:
+                if job is not None:
+                    agent_jobs.release_job(job)
+                    job = None
+                raise AgentServiceError(held, 409)
+            if mark is not None:
+                mark(spec)
+    except BaseException:
+        if job is not None:
+            agent_jobs.release_job(job)
+        raise
+    return job

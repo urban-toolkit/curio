@@ -426,9 +426,8 @@ def _node_own_source(node: dict, ctx, *, since: dict | None = None) -> str | Non
     While the node waits on a card, *since* is what the node held when the
     card was offered or the pick that waits was made
     (``dataset_resolution.held_while_waiting``), and only what came after
-    it counts (``dataset_resolution.newer_on_the_node``, which the agents'
-    listing reads as well): code that changed since, or a dataset its
-    widgets did not hold then. What the node held before is what its rounds
+    it counts (``dataset_resolution.newer_on_the_node``): code that changed
+    since, or a dataset its widgets did not hold then. What the node held before is what its rounds
     were refused with, so it answers no card: counted, it would close the
     card and run the same rounds again on every Resume. A record that kept
     nothing counts nothing."""
