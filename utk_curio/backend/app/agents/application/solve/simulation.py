@@ -111,7 +111,7 @@ def built_sentence(nodes: list[tuple], agent: str | None) -> str:
 
 def _ordered_plan_refs(plan: dict) -> list[str]:
     """Plan refs in topological order over the plan's data connections
-    (mint's depth math), stable within a level by plan order — upstream
+    (mint's depth math), stable within a level by plan order: upstream
     validates before downstream generates."""
     depths = agents_plans._plan_depths(plan.get("nodes", []), plan.get("edges", []))
     return [
