@@ -45,8 +45,17 @@ import type { ReactFlowInstance } from "reactflow";
  * server, and the run's end.
  */
 const mockEvents: string[] = [];
-/** NodeEditor's widgets pass, which a test can hold: the sends it holds wait. */
-const mockWidgetsPass: { held: boolean; waiting: Array<() => void> } = { held: false, waiting: [] };
+/**
+ * NodeEditor's widgets pass, which a test can hold: the sends it holds wait.
+ * With *refuses*, it refuses the document as NodeEditor's `resolveError` does
+ * (an input it cannot resolve): the node shows that error, set from outside,
+ * and nothing reaches the grammar.
+ */
+const mockWidgetsPass: { held: boolean; waiting: Array<() => void>; refuses: string | null } = {
+  held: false,
+  waiting: [],
+  refuses: null,
+};
 /** What each document the editor handed the grammar returned, in order. */
 const mockApplies: Array<Promise<void>> = [];
 /** The reads of rows a test holds, by artifact, each until the test lets it answer. */
@@ -68,12 +77,19 @@ jest.mock("../../components/editing/NodeEditor", () => {
   const React = require("react");
   return {
     __esModule: true,
-    default: ({ setSendCodeCallback, applyGrammar, output, contentComponent }: any) => {
+    default: ({ setSendCodeCallback, applyGrammar, output, contentComponent, setOutputCallback }: any) => {
       const [sent, setSent] = React.useState(null);
       React.useEffect(() => {
         // The play entry point, registered on mount as the real editor does.
         setSendCodeCallback((code: string) => {
-          const pass = () => setSent((last: any) => ({ code, sends: (last?.sends ?? 0) + 1 }));
+          const pass = () => {
+            if (mockWidgetsPass.refuses !== null) {
+              mockEvents.push("the widgets pass refuses the document");
+              setOutputCallback?.({ code: "error", content: mockWidgetsPass.refuses });
+              return;
+            }
+            setSent((last: any) => ({ code, sends: (last?.sends ?? 0) + 1 }));
+          };
           if (mockWidgetsPass.held) mockWidgetsPass.waiting.push(pass);
           else pass();
         });
@@ -182,6 +198,10 @@ const PLAYED_POINTS = { path: "art-played-points", dataType: "geodataframe" };
 const PLAYED_FRAME = { path: "art-played-frame", dataType: "dataframe" };
 /** The words of that refusal. */
 const PLAYED_REFUSAL = "input_0 has no geometry column";
+/** Rows that reach the map later, with no run: points it draws on its own. */
+const REDRAWN = { path: "art-redrawn", dataType: "geodataframe" };
+/** What the widgets pass says when it refuses a Play's document. */
+const WIDGETS_REFUSAL = "input_0 has no column named stables";
 
 /** The flow's edges and run states, the same objects on every read, as the canvas keeps them. */
 const EDGES = [{ id: "loader-map", source: "loader", target: "map" }];
@@ -329,6 +349,7 @@ beforeEach(() => {
     "art-loaded": { dataType: "geodataframe", data: ONE_ROW },
     "art-played-points": { dataType: "geodataframe", data: ONE_ROW },
     "art-played-frame": { dataType: "dataframe", data: { zone: ["n", "s"], pop: [1, 2] } },
+    "art-redrawn": { dataType: "geodataframe", data: ONE_ROW },
   };
   mockEvents.length = 0;
   mockApplies.length = 0;
@@ -337,6 +358,7 @@ beforeEach(() => {
   reports.length = 0;
   mockWidgetsPass.held = false;
   mockWidgetsPass.waiting = [];
+  mockWidgetsPass.refuses = null;
   mockMarkNodeErrored.mockClear();
   stubWebGpu();
   // The map's own drawing is held in the grammar's run until a test lets it end.
@@ -654,6 +676,32 @@ describe("the map's history lists a Play once, from when it reached the map", ()
     await playedRowsArrive(releasePlayedPoints);
 
     expect(times()).toEqual([[stamp(0), stamp(1)], [stamp(2), stamp(4)]]);
+  });
+
+  test("repro: a Play the widgets pass refused leaves its moment to no later drawing", async () => {
+    // A Play overtakes the map's own drawing, and the widgets pass refuses its
+    // document (review of #1666, round 2): the run ends in that error, set on
+    // the node from outside, and nothing reaches the grammar.
+    await drawingOnItsOwn();
+    at(1);
+    await playsServerPart(PLAYED_POINTS);
+    mockWidgetsPass.refuses = WIDGETS_REFUSAL;
+    await playsBrowserPart();
+    expect(reports).toEqual([{ status: "error", message: expect.stringContaining(WIDGETS_REFUSAL) }]);
+    expect(mockEvents).toContain(RUN_ENDS);
+    at(3);
+    await ownDrawingEnds();
+    // Later, new rows reach the map, and it draws them on its own: no run asked for that drawing.
+    mockWidgetsPass.refuses = null;
+    at(5);
+    await act(async () => {
+      handTheMap({ input: REDRAWN });
+    });
+    await waitFor(() => expect(history.entries()).toHaveLength(1));
+
+    // It is listed from its own start, not from when the refused Play reached the map.
+    expect(times()).toEqual([[stamp(5), stamp(5)]]);
+    expect(mockEvents).toContain(handsOn(REDRAWN));
   });
 });
 

@@ -453,7 +453,15 @@ class TestTheFindersChatWithNoCard:
         (json.dumps({"datasetCandidates": {"lanes": {"external": [], "catalog": [
             {"datasetId": "data.nowhere", "name": "Nowhere", "fit": {"score": 90, "rationale": "the boundaries"}},
         ]}}}), "I found 1 candidate for Load, and none can be offered: 1 is not in the Data Catalog."),
-    ], ids=["empty-list", "prose", "unparsed-block", "lane-not-a-list", "not-in-the-catalog"])
+        # Review of #1666 (round 2): rows under a lane Curio does not read are
+        # a list it could not read; a lane left null names nothing.
+        (json.dumps({"datasetCandidates": {"lanes": {"Catalog": [
+            {"datasetId": "data.cityofchicago.neighborhoods", "name": "Chicago Neighborhoods"},
+        ]}}}), f"I offered no candidates for Load: {COULD_NOT_READ}."),
+        (json.dumps({"datasetCandidates": {"lanes": {"external": None, "catalog": []}}}),
+         "I found no usable source for Load."),
+    ], ids=["empty-list", "prose", "unparsed-block", "lane-not-a-list", "not-in-the-catalog", "lane-it-does-not-read",
+            "null-lane"])
     def test_only_a_reply_curio_could_not_read_says_so(self, app, reply, line):
         """What the Finder's chat says of each reply no card shows: a block
         that parses and names nothing found nothing; prose, a block that does
@@ -467,6 +475,22 @@ class TestTheFindersChatWithNoCard:
             part, _text, outcome = delegates._mint_candidates_from_delegate(loop_ctx, reply, [])
         assert (part, outcome) == (None, "no-candidates")
         assert delegates.no_card_words(loop_ctx[delegates.NO_CARD], "Load") == line
+
+    def test_the_finders_lines_are_its_agents_text(self, monkeypatch):
+        """The Finder reads its chat's lines again as its own words
+        (``sessions.context_messages``), so they are agents/ text, each a
+        message of the base entry (review of #1666, round 2): with every
+        message read as its id, each line is its message."""
+        from utk_curio.backend.app.agents.application.turns import delegates
+        from utk_curio.backend.app.agents.domain import agent_text
+
+        monkeypatch.setattr(agent_text, "message", lambda message_id, /, **values: f"<{message_id}>")
+        said = [delegates.no_card_words(why, "Load") for why in (
+            {"named": 0, "unread": True}, {"named": 0}, {"named": 2, "dropped": 1, "under": 1},
+        )]
+        assert said == [
+            "<dataset.finder-could-not-read>", "<dataset.finder-found-nothing>", "<dataset.finder-none-offered>",
+        ], said
 
 
 def _finders_lines(h) -> list[str]:

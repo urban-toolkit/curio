@@ -13,14 +13,32 @@ plan's card names each with its scenario: they are no shared title.
 
 Each refusal below fails at its own assertion on 242487a5c4, where the plan
 parses and lands; the guards pass there.
+
+The review of #1666 (round 2):
+- Two nodes of one title in different scenarios are told apart, by the
+  scenario the card names each with: the plan's check takes them, as it takes
+  a duplicate's copies. Within one scenario, or outside any, they are refused.
+  Every shipped SCOUT example has such twins, and its Builder is taught them.
+- A new node titled as a node the dataflow keeps, in the same scenario or in
+  none, is refused too, unless the plan removes that node, as a plan that
+  replaces a node does.
+- No shipped example titles two nodes alike outside their scenarios: park
+  shade's two pairs of change maps are named for their scenario now.
+
+Each of round 2's new checks fails at its own assertion on 370eefe303, the
+PR's first head; its guards pass there.
 """
 
 from __future__ import annotations
 
 import copy
 import json
+from pathlib import Path
 
 from utk_curio.backend.app.agents.domain import content
+from utk_curio.backend.app.collaboration import dataflow_docs
+from utk_curio.backend.app.projects import storage as projects_storage
+from utk_curio.backend.app.projects.services import _user_dir_key
 # A Test class imported by name would be collected, and run, here again.
 from utk_curio.backend.tests.test_agents import test_routes_proposals as routes_proposals
 
@@ -82,6 +100,125 @@ class TestTheCheckNamesTheSharedTitle:
         ]))
         assert errors == [], errors
         assert [n["title"] for n in plan["nodes"]] == ["Buildings", "Shadows", "Shadows"]
+
+    def test_twins_in_different_scenarios_parse(self):
+        """The shape every shipped SCOUT example holds, and a duplicate
+        cannot write when one scenario has a node the other lacks: each
+        scenario a selection of its own nodes, titled alike. The card names
+        each with its scenario. Review of #1666, finding 1."""
+        plan, errors = _parse(_plan(
+            "Buildings", "Shadow over the ground", "Shadow map",
+            "Towers removed", "Shadow over the ground", "Shadow map",
+            scenarios=[
+                {"name": "Existing", "nodes": ["n1", "n2"]},
+                {"name": "Towers removed", "nodes": ["n3", "n4", "n5"]},
+            ],
+        ))
+        assert errors == [], errors
+        assert plan is not None
+
+    def test_a_node_in_a_scenario_and_one_in_none_are_told_apart(self):
+        plan, errors = _parse(_plan("Buildings", "Shadow map", "Shadow map", scenarios=[
+            {"name": "Existing", "nodes": ["n1"]},
+        ]))
+        assert errors == [], errors
+        assert plan is not None
+
+    def test_twins_within_one_scenario_are_refused(self):
+        plan, errors = _parse(_plan("Buildings", "Shadow map", "Shadow map", scenarios=[
+            {"name": "Existing", "nodes": ["n1", "n2"]},
+        ]))
+        assert plan is None, plan
+        assert len(errors) == 1 and "'Shadow map'" in errors[0] and "nodes[1]" in errors[0], errors
+
+
+def _existing_titles(user, project_id: str, titles: dict) -> None:
+    """Give the dataflow's nodes, by id, the *titles*, through its one writer."""
+    key = _user_dir_key(user)
+    with projects_storage.spec_write_lock(key, project_id):
+        live = dataflow_docs.live(key, project_id)
+        for node in live["dataflow"]["nodes"]:
+            if node["id"] in titles:
+                node["title"] = titles[node["id"]]
+        dataflow_docs.write(key, project_id, live, dataflow_docs.person(key, "edit"))
+
+
+class TestTheDataflowsOwnNodes:
+    """A new node titled as a node the dataflow keeps, in the same scenario
+    or in none, reads alike on the card ("X after X") and on the canvas.
+    Review of #1666, finding 5: main checked no title at all."""
+
+    def _land(self, client, user, token, project_id, monkeypatch, *plans):
+        helper = routes_proposals.TestDataflowPlanMint()
+        att_id, calls = helper._setup(client, user, token, project_id, monkeypatch,
+                                      replies=[_tail(plan) for plan in plans])
+        # The dataflow's node n1 (the helper's), titled as the dev check's count.
+        _existing_titles(user, project_id, {"n1": "Stables per operator"})
+        body = helper._run(client, token, project_id, att_id).get_json()
+        return routes_proposals._landed_plan(body), calls
+
+    def test_a_new_node_titled_as_one_the_dataflow_keeps_is_refused_and_renamed(
+        self, client, user_and_token, tmp_curio, alice_project, monkeypatch,
+    ):
+        user, token = user_and_token
+        alike = _plan("Stables per operator", edges=[{"from": "n1", "to": "n0"}])
+        renamed = _plan("Stables per operator chart", edges=[{"from": "n1", "to": "n0"}])
+        card, calls = self._land(client, user, token, alice_project, monkeypatch, alike, renamed)
+        assert [n["title"] for n in card["plan"]["nodes"]] == ["Stables per operator chart"], card["plan"]["nodes"]
+        assert len(calls) == 2, len(calls)
+        feedback = calls[1][-1]["content"]
+        assert "'Stables per operator'" in feedback and "'n1'" in feedback, feedback
+
+    def test_a_node_that_replaces_one_the_plan_removes_keeps_its_title(
+        self, client, user_and_token, tmp_curio, alice_project, monkeypatch,
+    ):
+        user, token = user_and_token
+        card, calls = self._land(client, user, token, alice_project, monkeypatch,
+                                 _plan("Stables per operator", removeNodes=["n1"]))
+        assert [n["title"] for n in card["plan"]["nodes"]] == ["Stables per operator"]
+        assert len(calls) == 1, len(calls)
+
+    def test_a_new_node_in_a_scenario_of_its_own_keeps_its_title(
+        self, client, user_and_token, tmp_curio, alice_project, monkeypatch,
+    ):
+        user, token = user_and_token
+        card, calls = self._land(client, user, token, alice_project, monkeypatch, _plan(
+            "Stables per operator", scenarios=[{"name": "Doubled", "nodes": ["n0"]}],
+        ))
+        assert [n["title"] for n in card["plan"]["nodes"]] == ["Stables per operator"]
+        assert len(calls) == 1, len(calls)
+
+
+#: The shipped examples' dataflows: what runs are shown as worked examples.
+EXAMPLES = Path(__file__).resolve().parents[4] / "docs" / "examples" / "dataflows"
+
+
+class TestTheShippedExamples:
+    def test_no_shipped_example_titles_two_nodes_alike_outside_their_scenarios(self):
+        """The worked examples a run is shown follow the rule its plans are
+        held to: two nodes titled alike sit in different scenarios. Lower
+        Manhattan's park shade held two pairs of change maps outside any."""
+        alike = []
+        examples = sorted(EXAMPLES.glob("*.json"))
+        assert examples, EXAMPLES
+        for path in examples:
+            flow = json.loads(path.read_text(encoding="utf-8")).get("dataflow") or {}
+            scenario_of = {
+                member: scenario.get("name")
+                for scenario in flow.get("scenarios") or [] if isinstance(scenario, dict)
+                for member in scenario.get("nodes") or []
+            }
+            seen: dict = {}
+            for node in flow.get("nodes") or []:
+                title = node.get("title") if isinstance(node, dict) else None
+                if not isinstance(title, str) or not title.strip():
+                    continue
+                key = (" ".join(title.split()).casefold(), scenario_of.get(node.get("id")))
+                if key in seen:
+                    alike.append(f"{path.name}: {title!r} on {seen[key]} and {node.get('id')}")
+                else:
+                    seen[key] = node.get("id")
+        assert alike == [], "\n".join(alike)
 
 
 class TestTheBuilderRenamesThem:
