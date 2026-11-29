@@ -34,6 +34,11 @@ plan gives it, and by its template's label when it has no title; scenario
 names are read as titles are; the correction lists each clash on a line of
 its own under one header, and says to rename the new node, never to remove
 the other one.
+
+Round 4 (its checks fail at their own assertions on cb4a754496): a node of
+the dataflow is read in the scenario the plan moves it into too, and every
+check of a plan's scenarios reads their names as the title check does, so
+"Existing" and "existing" are one scenario to all of them.
 """
 
 from __future__ import annotations
@@ -149,6 +154,20 @@ class TestTheCheckNamesTheSharedTitle:
         assert plan is None, plan
         assert any("'Shadow map'" in error and "nodes[1]" in error for error in errors), errors
 
+    def test_the_title_checks_words_hold_for_scenarios_whose_names_read_alike(self):
+        """The title check says two nodes in different scenarios may share a
+        title, and reads "Existing" and "existing" as one scenario. So does
+        the scenarios' own check: once the agent retitles the node, the plan
+        is refused for naming one scenario twice, never parsed with two
+        scenarios a reader cannot tell apart. Review of #1666, round 3 (R2)."""
+        scenarios = [{"name": "Existing", "nodes": ["n1"]}, {"name": "existing", "nodes": ["n2"]}]
+        plan, errors = _parse(_plan("Buildings", "Shadow map", "Shadow map", scenarios=scenarios))
+        assert plan is None and len(errors) == 1, errors
+        assert "'Shadow map'" in errors[0] and "two nodes in different scenarios may share one" in errors[0], errors
+        plan, errors = _parse(_plan("Buildings", "Shadow map", "Shadow map, again", scenarios=scenarios))
+        assert plan is None, plan
+        assert errors == ["scenarios[1].name 'existing' names an earlier scenario: each scenario needs its own name"], errors
+
 
 def _on_existing_nodes(user, project_id: str, fields: dict) -> None:
     """Set *fields* (by node id, each a mapping of fields) on the dataflow's
@@ -217,6 +236,23 @@ class TestTheDataflowsOwnNodes:
         assert [n["title"] for n in card["plan"]["nodes"]] == ["Stables per operator chart"], card["plan"]["nodes"]
         assert len(calls) == 2, len(calls)
         assert "'Stables per operator'" in calls[1][-1]["content"], calls[1][-1]["content"]
+
+    def test_a_node_of_the_dataflow_is_read_in_the_scenario_the_plan_moves_it_into_too(
+        self, client, user_and_token, tmp_curio, alice_project, monkeypatch,
+    ):
+        """The mirror of the case above: the plan selects the dataflow's n1
+        into a new scenario, and a new node of n1's title into it too. Once
+        the plan lands, the scenario's box holds two nodes of one title.
+        Review of #1666, round 3 (R1)."""
+        user, token = user_and_token
+        moved = [{"name": "Existing", "nodes": ["n1", "n0"]}]
+        alike = _plan("Stables per operator", edges=[{"from": "n1", "to": "n0"}], scenarios=moved)
+        renamed = _plan("Stables per operator chart", edges=[{"from": "n1", "to": "n0"}], scenarios=moved)
+        card, calls = self._land(client, user, token, alice_project, monkeypatch, alike, renamed)
+        assert [n["title"] for n in card["plan"]["nodes"]] == ["Stables per operator chart"], card["plan"]["nodes"]
+        assert len(calls) == 2, len(calls)
+        feedback = calls[1][-1]["content"]
+        assert "'Stables per operator'" in feedback and "'n1'" in feedback, feedback
 
     def test_a_node_of_the_dataflow_with_no_title_is_read_by_its_templates_label(
         self, client, user_and_token, tmp_curio, alice_project, monkeypatch,

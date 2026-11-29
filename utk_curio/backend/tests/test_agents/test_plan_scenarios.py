@@ -97,6 +97,14 @@ class TestSelections:
         _, errors = _parse(_plan(scenarios=[{"name": "One", "nodes": ["shadows"], "duplicateOf": "Two"}]))
         assert errors == ["scenarios[0] must give either nodes (a selection) or duplicateOf (a duplicate)"]
 
+    def test_names_that_read_alike_name_one_scenario(self):
+        """A scenario's name is read as a node's title is, case and runs of
+        spaces aside, by every check of a plan's scenarios, as the title
+        check reads it: "One" and " one" name one scenario, which a plan
+        saves once. Review of #1666, round 3 (R2)."""
+        _, errors = _parse(_plan(scenarios=[{"name": "One", "nodes": ["shadows"]}, {"name": " one", "nodes": ["chart"]}]))
+        assert errors == ["scenarios[1].name 'one' names an earlier scenario: each scenario needs its own name"]
+
     def test_a_node_the_plan_removes_is_no_member(self):
         _, errors = _parse(_plan(scenarios=[{"name": "Mine", "nodes": ["old"]}], removeNodes=["old"]))
         assert errors == ["scenarios[0].nodes[0] 'old' is a node this plan removes"]
@@ -149,6 +157,18 @@ class TestDuplicates:
         third = next(n for n in plan["nodes"] if n["ref"] == "shadows_3")
         assert third["copyOf"] == "shadows_tall" and third["widgets"][0]["value"] == 3
         assert ("buildings", "shadows_3") in [(e["from"], e["to"]) for e in plan["edges"]]
+
+    def test_a_duplicate_finds_the_scenario_it_copies_as_names_are_read(self):
+        """duplicateOf names the scenario it copies as every check of a plan's
+        scenarios reads a name, case and runs of spaces aside, and the plan
+        keeps that scenario's name as it is written, which its card shows.
+        Review of #1666, round 3 (R2)."""
+        written = _plan()
+        written["scenarios"][1]["duplicateOf"] = "real  Heights"
+        plan, errors = _parse(written)
+        assert errors == [], errors
+        assert plan["scenarios"][1]["duplicateOf"] == "Real heights"
+        assert {n["ref"] for n in plan["nodes"] if n.get("copyOf")} == {"shadows_tall", "chart_tall"}
 
     def test_each_wrong_duplicate_is_named(self):
         def errors_for(entry):
