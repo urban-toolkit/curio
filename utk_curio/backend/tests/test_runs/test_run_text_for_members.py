@@ -1,0 +1,227 @@
+"""Step 5.11 of the agent chat plan, on the server: what an editor's run of
+the owner's dataflow printed reaches her only when she can read every dataset
+it read.
+
+alice owns a dataflow and bob is an editor she invited. A run on the server
+keeps the end of what each of its steps printed (``stdout_tail``,
+``stderr_tail``), and alice lists, follows and reads every run of her
+dataflow, bob's among them. On main, a run of bob's on his own bus stops
+showed her their rows: its record (``GET /api/runs/<id>``) and its stream
+(``/stream``) held each step's text, and the replies the stream passed on.
+So did the step after it, which printed its input.
+
+The rule is the runtime journal's (``test_agents/test_run_text_for_members.py``):
+she reads a step's text only when every dataset it read, its own and those of
+the steps it read from, resolves for her as her own runs resolve them. She
+still reads how each step went. bob reads all of his run, and alice all of a
+run of his on a dataset her dataflow lists.
+
+The sandbox is a fake behind ``node_exec.sandbox_request``, as in
+``test_editor_runs.py``. Names main lacks are imported inside the tests, so
+the module imports there and each test fails on its own.
+"""
+from __future__ import annotations
+
+import io
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from utk_curio.backend.tests.test_datasets.computed_test_helpers import auth_headers
+
+CODE = "curio.builtin/python-computation"
+BOB_TOKEN = "bob-token-for-run-text"
+TREES = b"tree,species\n1,elm\n2,oak\n"
+BUS_STOPS = b"stop,routes\nClark,22\n"
+
+#: What each node prints: the rows of the dataset it read, or of its input.
+PRINTED = {
+    "bus": "BUS-ROWS Clark,22",
+    "bus-printed": "PRINTED-BUS Clark,22",
+    "trees": "TREES-ROWS elm,oak",
+    "trees-printed": "PRINTED-TREES elm,oak",
+}
+
+
+class FakeSandbox:
+    """Answers ``/exec`` with the rows its node prints, and an artifact named
+    after the node; each node's last request body is in :attr:`bodies`."""
+
+    def __init__(self):
+        self.bodies = {}
+
+    def __call__(self, method, path, **kwargs):
+        body = json.loads(kwargs["data"])
+        node_id = body["code"].split("# node ", 1)[1].split("\n", 1)[0].strip()
+        self.bodies[node_id] = body
+
+        class Reply:
+            status_code = 200
+            text = ""
+
+            def json(self):
+                return {"stdout": [PRINTED[node_id]], "stderr": "",
+                        "output": {"path": f"art-{node_id}", "dataType": "dataframe"}}
+
+        return Reply()
+
+
+@pytest.fixture()
+def sandbox(monkeypatch):
+    from utk_curio.backend import config
+    from utk_curio.backend.app.runs import jobs
+
+    # Nothing is installed unless a test says so: the fake artifacts are not files.
+    monkeypatch.setattr(config, "CURIO_DEFAULT_SAVE_NODE_OUTPUT", False)
+    jobs.REGISTRY.reset()
+    fake = FakeSandbox()
+    monkeypatch.setattr("utk_curio.backend.app.execution.node_exec.sandbox_request", fake)
+    return fake
+
+
+@pytest.fixture()
+def people(db, user_and_token):
+    from utk_curio.backend.app.users.models import User, UserSession
+
+    alice, alice_token = user_and_token
+    bob = User(username="bob", name="Bob", email="bob@test.com")
+    db.session.add(bob)
+    db.session.flush()
+    db.session.add(UserSession(user_id=bob.id, token=BOB_TOKEN))
+    db.session.commit()
+    return SimpleNamespace(alice=alice, bob=bob, tokens={"alice": alice_token, "bob": BOB_TOKEN})
+
+
+def _import(client, token, name, body) -> str:
+    resp = client.post(
+        "/api/datasets/import",
+        headers={"Authorization": f"Bearer {token}"},
+        data={"file": (io.BytesIO(body), name)},
+        content_type="multipart/form-data",
+    )
+    assert resp.status_code == 201, resp.get_data(as_text=True)
+    return resp.get_json()["id"]
+
+
+def _loads(node_id, dataset_id):
+    return {"id": node_id, "type": CODE,
+            "content": f'# node {node_id}\nd = curio_load_data("{dataset_id}")\nprint(d)\nreturn d'}
+
+
+def _prints_its_input(node_id):
+    return {"id": node_id, "type": CODE, "content": f"# node {node_id}\nprint(input_0)\nreturn input_0"}
+
+
+def _alices(client, people, loader: dict, printer: dict) -> str:
+    """alice's dataflow of *loader* and *printer*, which prints what *loader*
+    returns, with bob invited to edit it."""
+    from utk_curio.backend.app.projects import access
+
+    resp = client.post("/api/projects", data=json.dumps({
+        "name": "Bus stops and trees",
+        "spec": {"dataflow": {"name": "Bus stops and trees", "nodes": [loader, printer], "edges": [
+            {"id": f"{loader['id']}-{printer['id']}", "source": loader["id"], "target": printer["id"]},
+        ]}},
+        "outputs": [],
+    }), headers=auth_headers(people.tokens["alice"]))
+    assert resp.status_code == 201, resp.get_data(as_text=True)
+    project_id = resp.get_json()["id"]
+    access.add_editor(people.alice, project_id, "bob")
+    return project_id
+
+
+def _bobs_run(client, people, project_id) -> str:
+    """bob runs alice's whole dataflow on the server, and it ends."""
+    from utk_curio.backend.app.runs import jobs
+    from utk_curio.backend.extensions import db
+
+    resp = client.post(f"/api/projects/{project_id}/runs", data=json.dumps({}),
+                       headers=auth_headers(people.tokens["bob"]))
+    assert resp.status_code == 202, resp.get_data(as_text=True)
+    run_id = resp.get_json()["id"]
+    job = jobs.REGISTRY.get_job(run_id)
+    assert job is not None
+    job.thread.join(timeout=30)
+    assert not job.thread.is_alive()
+    # End this thread's read, so it sees what the run's threads committed.
+    db.session.rollback()
+    return run_id
+
+
+def _get(client, token, run_id) -> dict:
+    resp = client.get(f"/api/runs/{run_id}", headers=auth_headers(token))
+    assert resp.status_code == 200, resp.get_data(as_text=True)
+    return resp.get_json()
+
+
+def _stream(client, token, run_id) -> str:
+    """Everything the run's stream says to *token*'s account, as text."""
+    resp = client.get(f"/api/runs/{run_id}/stream", headers=auth_headers(token))
+    assert resp.status_code == 200, resp.get_data(as_text=True)
+    return resp.get_data(as_text=True)
+
+
+def _on_his_own_bus_stops(client, people) -> str:
+    """bob's run of ``bus``, on his own bus stops, and ``bus-printed`` after it."""
+    bobs = _import(client, people.tokens["bob"], "bus_stops.csv", BUS_STOPS)
+    project_id = _alices(client, people, _loads("bus", bobs), _prints_its_input("bus-printed"))
+    run_id = _bobs_run(client, people, project_id)
+    return run_id
+
+
+def test_the_owner_reads_none_of_what_an_editors_run_on_his_own_dataset_printed(client, people, sandbox):
+    """alice reads bob's run of her dataflow on his own bus stops: neither its
+    record nor its stream holds what ``bus`` printed of them, or what
+    ``bus-printed`` printed of its input."""
+    run_id = _on_his_own_bus_stops(client, people)
+
+    record = json.dumps(_get(client, people.tokens["alice"], run_id))
+    stream = _stream(client, people.tokens["alice"], run_id)
+    for node_id in ("bus", "bus-printed"):
+        assert PRINTED[node_id] not in record, f"alice read what bob's {node_id} printed: {record}"
+        assert PRINTED[node_id] not in stream, f"alice's stream of bob's run held what {node_id} printed: {stream}"
+
+
+def test_the_owner_reads_how_each_step_of_an_editors_run_went(client, people, sandbox):
+    """She still reads, of each step of that run, how it went: its status,
+    when it started and ended, and for how long."""
+    run_id = _on_his_own_bus_stops(client, people)
+
+    steps = {step["nodeId"]: step for step in _get(client, people.tokens["alice"], run_id)["steps"]}
+    assert set(steps) == {"bus", "bus-printed"}, steps
+    for node_id, step in steps.items():
+        assert step["status"] == "ok", step
+        assert step["startedAt"] and step["finishedAt"], step
+        assert isinstance(step["durationMs"], int), step
+
+
+def test_an_editor_reads_what_his_own_run_printed(client, people, sandbox):
+    """bob reads all of his own run: its record and its stream."""
+    run_id = _on_his_own_bus_stops(client, people)
+
+    record = json.dumps(_get(client, people.tokens["bob"], run_id))
+    stream = _stream(client, people.tokens["bob"], run_id)
+    for node_id in ("bus", "bus-printed"):
+        assert PRINTED[node_id] in record, f"bob did not read what his {node_id} printed: {record}"
+        assert PRINTED[node_id] in stream, f"bob's stream did not hold what his {node_id} printed"
+
+
+def test_the_owner_reads_what_an_editors_run_on_a_dataset_her_dataflow_lists_printed(client, people, sandbox):
+    """bob's run on the street trees, which alice's dataflow lists, shows her
+    what both steps printed, as before: the trees resolve for her, and
+    ``trees-printed`` read only what ``trees`` handed it."""
+    alice = people.tokens["alice"]
+    trees = _import(client, alice, "trees.csv", TREES)
+    project_id = _alices(client, people, _loads("trees", trees), _prints_its_input("trees-printed"))
+    listed = client.post(f"/api/dataflows/{project_id}/datasets/install",
+                         data=json.dumps({"datasetId": trees}), headers=auth_headers(alice))
+    assert listed.status_code == 200, listed.get_data(as_text=True)
+
+    run_id = _bobs_run(client, people, project_id)
+
+    record = json.dumps(_get(client, alice, run_id))
+    stream = _stream(client, alice, run_id)
+    for node_id in ("trees", "trees-printed"):
+        assert PRINTED[node_id] in record, f"alice did not read what bob's {node_id} printed: {record}"
+        assert PRINTED[node_id] in stream, f"alice's stream did not hold what bob's {node_id} printed"
