@@ -1319,14 +1319,14 @@ class CatalogMutations:
         removed: list[dict[str, Any]] = []
 
         def _drop(refs: list[dict[str, Any]]) -> list[dict[str, Any]] | None:
-            match = next(
-                (ref for ref in refs if ref.get("datasetId") == dataset_id or ref.get("id") == dataset_id),
-                None,
-            )
-            if match is None:
+            named = [ref for ref in refs if ref.get("datasetId") == dataset_id or ref.get("id") == dataset_id]
+            if not named:
                 return None
-            removed.append(match)
-            return [ref for ref in refs if ref.get("datasetId") != dataset_id and ref.get("id") != dataset_id]
+            removed.append(named[0])
+            # Every ref naming its folder goes too: one an editor's tab wrote
+            # under another id would keep the folder named in her dataflow.
+            folders = {ref.get("dirName") for ref in named if ref.get("dirName")}
+            return [ref for ref in refs if ref not in named and not (ref.get("dirName") and ref["dirName"] in folders)]
 
         spec = self.installed.mutate_refs(dataflow_id, _drop)
         removed_ref = removed[0] if removed else None

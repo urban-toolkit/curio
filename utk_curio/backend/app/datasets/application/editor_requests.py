@@ -110,17 +110,25 @@ def _shared_items() -> list[dict[str, Any]]:
     return items
 
 
-def shared_ids() -> set[str]:
+def shared_index() -> tuple[set[str], dict[str, set[str]]]:
     """The ids of every dataset the shared catalog holds (:func:`shared_item`
-    reads one), and of each layer group of them (``groupId``), whose layers
-    every account's runs read: what Curio ships."""
-    items = _shared_items()
-    return {str(item["id"]) for item in items} | {str(item["groupId"]) for item in items if item.get("groupId")}
+    reads one), and the ids of the layers of each layer group among them, by
+    the group's id (``groupId``), read in one pass: what Curio ships. A
+    layer published from an account's store keeps its group's id, so a
+    group is no dataset Curio ships of itself: its layers are."""
+    ids: set[str] = set()
+    groups: dict[str, set[str]] = {}
+    for item in _shared_items():
+        ids.add(str(item["id"]))
+        if item.get("groupId"):
+            groups.setdefault(str(item["groupId"]), set()).add(str(item["id"]))
+    return ids, groups
 
 
-def shared_layers(group_id: str) -> set[str]:
-    """The ids of the layers of the group *group_id* Curio ships."""
-    return {str(item["id"]) for item in _shared_items() if item.get("groupId") == group_id}
+def shared_ids() -> set[str]:
+    """The ids of every dataset the shared catalog holds, read in one pass:
+    the datasets Curio ships (:func:`shared_index`)."""
+    return shared_index()[0]
 
 
 def _listed(flow, dataset_ids: list[str]) -> bool:

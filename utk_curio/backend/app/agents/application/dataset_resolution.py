@@ -394,14 +394,23 @@ def reviewer_of(record: dict | None) -> str | None:
     return next((str(pick["reviewer"]) for pick in asked if pick.get("reviewer")), "")
 
 
-def owners_review(owner: str | None, what: str) -> str:
+def owners_review(owner: str | None, what: str, *, drawer: bool = True) -> str:
     """Whom a wait for the dataflow owner's review waits for, and where she
     reviews it, after its verb: "for Alice, who owns this dataflow, to add
     *what* from the requests in the Data Catalog's drawer". The one phrase of
     a pick's answer, a plan's pause, Solve this node, a plan's Solve and the
-    chat that asked for a loader's build."""
+    chat that asked for a loader's build. Without *drawer*, for an editor
+    whose drawer does not list what her own build asked for, it names no
+    drawer."""
     who = f"{owner}, who owns this dataflow," if owner else "the owner of this dataflow"
-    return f"for {who} to add {what} from the requests in the Data Catalog's drawer"
+    where = " from the requests in the Data Catalog's drawer" if drawer else ""
+    return f"for {who} to add {what}{where}"
+
+
+#: The evidence kind of a build that waits for the dataflow owner's review of
+#: what its run would read, which no Dataset Finder holds: its run ran
+#: nothing (``loader_datasets._left_unbuilt``).
+AWAITING_OWNER = "awaiting-owner"
 
 
 #: The evidence kind of a build whose run would read, while the dataflow has

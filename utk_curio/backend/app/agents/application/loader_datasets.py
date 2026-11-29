@@ -110,25 +110,32 @@ def reads(node: dict, code: str) -> list[str]:
     return dataset_ids_in_code(node_run_code({**(node or {}), "content": str(code or "")}))
 
 
-def not_listed(user_key: str, project_id: str, ids, *, store_key: str | None = None) -> list[str]:
+def not_listed(user_key: str, project_id: str, ids, *, store_key: str | None = None, listed: set[str] | None = None,
+               shared: tuple | None = None) -> list[str]:
     """Those of *ids* the dataflow *project_id*, which the store *user_key*
     holds, does not list by its owner's own record
-    (``installed.listed_by_the_owner``): never by the refs of its doc, which
-    an editor's tab writes too. A layer group's id is listed when every layer
-    of it its run reads is (:func:`_layers_read`): for an editor's build,
-    whose own store is *store_key*, those he can see. A computed output is
-    listed only as any dataset is: one made from her data before an editor
-    came may hold its rows."""
+    (``installed.listed_by_the_owner``, or *listed* when the caller read it):
+    never by the refs of its doc, which an editor's tab writes too. A layer
+    group's id is listed when every layer of it its run reads is
+    (:func:`_layers_read`, of the shared catalog *shared*, else read once
+    here): for an editor's build, whose own store is *store_key*, those he
+    can see. A computed output is listed only as any dataset is: one made
+    from her data before an editor came may hold its rows."""
     from utk_curio.backend.app.datasets.repositories.installed import listed_by_the_owner
 
     ids = list(ids or ())
-    listed = listed_by_the_owner(user_key, project_id) if ids else set()
+    if not ids:
+        return []
+    if listed is None:
+        listed = listed_by_the_owner(user_key, project_id)
+    if shared is None and any(is_layer_group_id(dataset_id) for dataset_id in ids):
+        shared = _shared_catalog()
     out: list[str] = []
     for dataset_id in ids:
         if dataset_id in out:
             continue
         if is_layer_group_id(dataset_id):
-            layers = _layers_read(user_key, dataset_id, listed, store_key=store_key)
+            layers = _layers_read(user_key, dataset_id, listed, store_key=store_key, shared=shared)
             if layers and layers <= listed:
                 continue
         elif dataset_id in listed:
@@ -137,19 +144,28 @@ def not_listed(user_key: str, project_id: str, ids, *, store_key: str | None = N
     return out
 
 
-def _layers_read(user_key: str, group_id: str, listed: set[str], *, store_key: str | None = None) -> set[str]:
+def _shared_catalog() -> tuple[set[str], dict[str, set[str]]]:
+    """The shared Data Catalog, read once for a check: the ids of what Curio
+    ships and the layers of each layer group of them
+    (``editor_requests.shared_index``)."""
+    from utk_curio.backend.app.datasets.application import editor_requests as datasets_editor_requests
+
+    return datasets_editor_requests.shared_index()
+
+
+def _layers_read(user_key: str, group_id: str, listed: set[str], *, store_key: str | None = None,
+                 shared: tuple) -> set[str]:
     """The layers of the group *group_id* a run reads, as its reader's runs
     read the group (``listing.py``'s ``members_of``): for her build, each
     layer of it her store *user_key* holds; for an editor's, whose own store
     is *store_key*, each of hers the dataflow lists (*listed*) and each of
     his own, never a layer of hers it does not list, which would tell him
-    the group has more; and for both, each Curio ships."""
-    from utk_curio.backend.app.datasets.application import editor_requests as datasets_editor_requests
-
+    the group has more; and for both, each the shared catalog *shared*
+    holds."""
     layers = _layers_of(user_key, group_id)
     if store_key is not None and store_key != user_key:
         layers = (layers & listed) | _layers_of(store_key, group_id)
-    return layers | datasets_editor_requests.shared_layers(group_id)
+    return layers | set(shared[1].get(group_id) or ())
 
 
 def _layers_of(store_key: str, group_id: str) -> set[str]:
@@ -163,14 +179,52 @@ def _layers_of(store_key: str, group_id: str) -> set[str]:
     }
 
 
-def _shipped(ids) -> list[str]:
-    """Those of *ids* the shared Data Catalog holds, which every account's
-    runs read: the datasets Curio ships, the catalog read once for them all."""
-    from utk_curio.backend.app.datasets.application import editor_requests as datasets_editor_requests
-
+def _shipped(user_key: str, ids, *, listed: set[str], shared: tuple, store_key: str | None = None) -> list[str]:
+    """Those of *ids* Curio ships as the run's reader reads them: a dataset
+    the shared catalog *shared* holds that the reader's own store does not
+    (*store_key*, his, else *user_key*, hers), since a store's own copy is
+    read first, however it was published; and a layer group each layer of
+    which its run reads (:func:`_layers_read`) is listed (*listed*) or so
+    shipped. A layer published from her store keeps its group's id, so a
+    group of hers with a layer published is still hers."""
     ids = list(ids or ())
-    shared = datasets_editor_requests.shared_ids() if ids else set()
-    return [dataset_id for dataset_id in ids if dataset_id in shared]
+    if not ids:
+        return []
+    own = _held_ids(store_key or user_key)
+
+    def curios(dataset_id: str) -> bool:
+        return dataset_id in shared[0] and dataset_id not in own
+
+    out: list[str] = []
+    for dataset_id in ids:
+        if is_layer_group_id(dataset_id):
+            layers = _layers_read(user_key, dataset_id, listed, store_key=store_key, shared=shared)
+            if layers and all(layer in listed or curios(layer) for layer in layers):
+                out.append(dataset_id)
+        elif curios(dataset_id):
+            out.append(dataset_id)
+    return out
+
+
+def _adds_of(shipped: list[str], *, listed: set[str], shared: tuple) -> list[str]:
+    """What a build of hers adds for the datasets Curio ships of *shipped*
+    (:func:`_shipped`): each, and of a layer group, each layer of it Curio
+    ships that the dataflow does not list (*listed*), never the group, whose
+    add puts in every layer of it the reader's listing holds
+    (``mutations._install_layer_group``)."""
+    adds: list[str] = []
+    for dataset_id in shipped:
+        each = sorted(set(shared[1].get(dataset_id) or ()) - listed) if is_layer_group_id(dataset_id) else [dataset_id]
+        adds += [layer for layer in each if layer not in adds]
+    return adds
+
+
+def _held_ids(store_key: str) -> set[str]:
+    """The ids of the datasets the store *store_key* holds, by its index: a
+    copy of a dataset Curio ships, which the index leaves out, is none."""
+    from utk_curio.backend.app.datasets.repositories import index as index_repo
+
+    return {str(row.dataset_id) for row in index_repo.safe_sync_rows_by_dir(store_key).values() if row.dataset_id}
 
 
 def _in_store(store_key: str, ids) -> list[str]:
@@ -396,7 +450,9 @@ def wait_before_the_rounds(loop, *, asker, parent_coord: str) -> dict | None:
     named = _asked_for(asker, loop.project_id, loop.node_id) if not finder else []
     named = named or _asked_upstream(loop, spec, asker)
     if named:
-        return _left_unbuilt(loop, named, _named(_project(loop.project_id)), rounds=0, asked=False)
+        # An editor's drawer does not list what her own build asked for.
+        drawer = owner_reviewing(loop.project_id, asker) is None or not any(row.get("herBuild") for row in named)
+        return _left_unbuilt(loop, named, _named(_project(loop.project_id)), rounds=0, asked=False, drawer=drawer)
     return None
 
 
@@ -478,10 +534,16 @@ def _outside_the_allowlist(user_key: str, project_id: str, ids: list[str], *,
     """Those of *ids* a build's run may not read while the dataflow
     *project_id* has editors: all but what it lists by her own record
     (:func:`not_listed`, a layer group by its layers in the store
-    *store_key*, an editor's own, else hers) and what Curio ships
-    (:func:`_shipped`)."""
-    unlisted = not_listed(user_key, project_id, ids, store_key=store_key)
-    shipped = set(_shipped(unlisted))
+    *store_key*, an editor's own, else hers) and what Curio ships as the
+    run's reader reads it (:func:`_shipped`), the shared catalog read once."""
+    from utk_curio.backend.app.datasets.repositories.installed import listed_by_the_owner
+
+    if not ids:
+        return []
+    listed = listed_by_the_owner(user_key, project_id)
+    shared = _shared_catalog()
+    unlisted = not_listed(user_key, project_id, ids, store_key=store_key, listed=listed, shared=shared)
+    shipped = set(_shipped(user_key, unlisted, listed=listed, shared=shared, store_key=store_key))
     return [dataset_id for dataset_id in unlisted if dataset_id not in shipped]
 
 
@@ -537,18 +599,27 @@ def join_after_the_rounds(loop, outcome: dict, *, asker, parent_coord: str) -> d
     while the dataflow has editors), and the loader then waits for her
     review, its code not written, as his pick of the dataset would wait. The
     node's own code, kept as it was, is the hand-typed loader this rule
-    leaves alone."""
+    leaves alone. A layer group Curio ships joins by its layers alone
+    (:func:`_adds_of`)."""
+    from utk_curio.backend.app.datasets.repositories.installed import listed_by_the_owner
+
     if outcome.get("verdict") != "pass" or loop.use_current or not loop.is_data_loading or asker is None:
+        return outcome
+    read = reads(loop.node, str(outcome.get("candidate") or ""))
+    if not read:
         return outcome
     spec = dataflow_docs.read(loop.user_key, loop.project_id) or loop.spec
     node = _node_in(spec, loop.node_id) or loop.node
     owner = owner_reviewing(loop.project_id, asker)
-    ids = not_listed(loop.user_key, loop.project_id, reads(loop.node, str(outcome.get("candidate") or "")),
-                     store_key=_store_of(asker) if owner is not None else None)
+    listed, shared = listed_by_the_owner(loop.user_key, loop.project_id), _shared_catalog()
+    ids = not_listed(loop.user_key, loop.project_id, read, store_key=_store_of(asker) if owner is not None else None,
+                     listed=listed, shared=shared)
     if not ids:
         return outcome
     if owner is None:
-        loop.rounds_trace.extend(_added_by_the_owner(asker, loop.project_id, _shipped(ids)))
+        shipped = _shipped(loop.user_key, ids, listed=listed, shared=shared)
+        loop.rounds_trace.extend(_added_by_the_owner(asker, loop.project_id,
+                                                     _adds_of(shipped, listed=listed, shared=shared)))
         return outcome
     rows = _asked_of_her(asker, loop.project_id, ids)
     if not rows or not _she_is_asked(loop.user_key, loop.project_id, spec, node, rows, asker=asker, owner=owner):
@@ -593,11 +664,13 @@ def _asked_for(asker, project_id: str, node_id: str) -> list[dict]:
 
 def _request_row(request: dict) -> dict:
     """The pick row of the dataset *request* asks the owner for, named as
-    the request names it to every editor (:func:`_asked_for`)."""
+    the request names it to every editor (:func:`_asked_for`), and whether a
+    build of hers asked for it (``herBuild``), which no editor's drawer
+    lists."""
     dataset_id = str(request.get("datasetId") or "")
     name = dataset_id if request.get("herBuild") else str(request.get("datasetName") or dataset_id)
     return {"lane": "catalog", "sourceType": "catalog", "datasetId": dataset_id, "name": name[:120],
-            "installed": False}
+            "installed": False, **({"herBuild": True} if request.get("herBuild") else {})}
 
 
 def _newer_own_source(loop, record: dict | None, node: dict) -> bool:
@@ -630,16 +703,18 @@ def _declined(loop, declined: dict) -> dict:
     }
 
 
-def _left_unbuilt(loop, rows: list[dict], owner: str, *, rounds: int, asked: bool = True) -> dict:
+def _left_unbuilt(loop, rows: list[dict], owner: str, *, rounds: int, asked: bool = True,
+                  drawer: bool = True) -> dict:
     """The outcome of a loader whose datasets wait for the owner's review
     but which has no Dataset Finder to hold the wait: nothing is written, and
-    the loader fails, saying it waits for her. *asked*: Curio asked her now,
-    which the chat that asked says once."""
+    the loader fails, saying it waits for her, and where she reviews it but
+    for an editor whose drawer does not list the request (*drawer*). *asked*:
+    Curio asked her now, which the chat that asked says once."""
     names = ", ".join(_names_of(rows))
-    detail = f"{names} waits {agents_dataset_resolution.owners_review(owner, 'it')}"
+    detail = f"{names} waits {agents_dataset_resolution.owners_review(owner, 'it', drawer=drawer)}"
     loop.rounds_trace.append(f"awaiting {owner}'s review: {names[:160]}")
     outcome = {
-        "verdict": "fail", "evidence": {"kind": "awaiting-owner", "detail": detail},
+        "verdict": "fail", "evidence": {"kind": agents_dataset_resolution.AWAITING_OWNER, "detail": detail},
         "rounds": rounds, "candidate": "", "delegations": loop.delegations,
         "roundsTrace": loop.rounds_trace, "attempts": loop.attempts, "stoppedBy": "source",
     }
@@ -723,15 +798,22 @@ def after_a_write(user_key: str, project_id: str, loop_ctx: dict, node: dict, co
     a build of hers (:func:`_waits_for_her`), so her next build asks no model
     until she answers, and her Dismiss sticks. A write runs nothing, so
     nothing of it shows an editor its rows."""
+    from utk_curio.backend.app.datasets.repositories.installed import listed_by_the_owner
+
     if not source_grounding.loads_dataset(node.get("type")):
         return
     asker = loop_ctx.get("asker") or agents_spec_reads._acting_user()
     if asker is None or owner_reviewing(project_id, asker) is not None:
         return
+    read = reads(node, code)
+    if not read:
+        return
     spec = dataflow_docs.read(user_key, project_id)
-    ids = not_listed(user_key, project_id, reads(node, code))
-    shipped = _shipped(ids)
-    for line in _added_by_the_owner(asker, project_id, shipped) if shipped else ():
+    listed, shared = listed_by_the_owner(user_key, project_id), _shared_catalog()
+    ids = not_listed(user_key, project_id, read, listed=listed, shared=shared)
+    shipped = _shipped(user_key, ids, listed=listed, shared=shared)
+    adds = _adds_of(shipped, listed=listed, shared=shared)
+    for line in _added_by_the_owner(asker, project_id, adds) if adds else ():
         log.warning("A loader's dataset did not join dataflow %s: %s", project_id, line)
     hers = _in_store(user_key, [dataset_id for dataset_id in ids if dataset_id not in shipped])
     rows = _her_rows(hers)

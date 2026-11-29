@@ -1004,12 +1004,19 @@ class SimulationDriver:
             })
         if verdict == "fail":
             evidence = (validate_done or {}).get("evidence") or {}
-            # A run stopped before the sandbox for what it would read ran no
-            # attempt: the pause says why, not where each attempt's code is.
-            message = (f"{evidence.get('detail')}, so nothing ran or was written: edit the code that reads it, "
-                       "then continue") if evidence.get("kind") == agents_dataset_resolution.UNLISTED else (
-                "validation failed and nothing was written: each attempt's code is in the "
-                "node's agent chat; edit the node or its inputs, then continue")
+            # A run stopped before the sandbox for what it would read, or a
+            # node held for her review, ran no attempt: the pause says why,
+            # not where each attempt's code is.
+            kind = evidence.get("kind")
+            if kind == agents_dataset_resolution.UNLISTED:
+                message = (f"{evidence.get('detail')}, so nothing ran or was written: edit the code that reads it, "
+                           "then continue")
+            elif kind == agents_dataset_resolution.AWAITING_OWNER:
+                message = (f"{evidence.get('detail')}, so nothing ran or was written: once her Apply adds it, "
+                           "continue to build the node")
+            else:
+                message = ("validation failed and nothing was written: each attempt's code is in the "
+                           "node's agent chat; edit the node or its inputs, then continue")
             return self._pause({"kind": agents_validate.PAUSED_ON_A_FAILURE, "ref": ref, "message": message})
         return None
 
