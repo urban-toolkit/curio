@@ -18,7 +18,8 @@ dataflow's doc is made of. It does not read an update yrs reads otherwise
 than Yjs writes it, or that holds what no tab sends: a shared type of any
 other kind (XML, a weak link, a sub-document), an embed, a format, yrs's
 move, values as JSON text (yrs reads one more than their count), a clock, a
-length or a count of 2**32 or more (yrs reads them as 32 bits), a client id
+length, a count or a parent's info of 2**32 or more (yrs reads them as 32
+bits), a client id
 of 2**53 or more (yrs reads it as 53 bits), one client's structs in two
 blocks (yrs sorts them together) or one client twice in the delete set (yrs
 keeps the last), and a struct of no length.
