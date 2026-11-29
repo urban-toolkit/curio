@@ -184,14 +184,20 @@ from pycrdt import (
     create_awareness_message,
     create_sync_message,
     create_update_message,
-    get_state,
-    get_update,
     handle_sync_message,
     merge_updates,
     write_message,
 )
 
-from utk_curio.backend.app.collaboration import doc_mapping, history, owner_guard, owner_uses, roles, room_state
+from utk_curio.backend.app.collaboration import (
+    doc_mapping,
+    history,
+    owner_guard,
+    owner_uses,
+    roles,
+    room_state,
+    update_reads,
+)
 from utk_curio.backend.app.collaboration.events import (
     READ_ONLY_REFUSAL,
     _project,
@@ -2104,37 +2110,23 @@ def _state_vector(data: bytes) -> dict[int, int]:
     return clocks
 
 
-def _carried(update: bytes) -> tuple[dict[int, int], dict[int, list[tuple[int, int]]]]:
-    """What the update *update* carries, read from it alone: each client's
-    clock past its last struct there (``pycrdt.get_state`` of an update), and
-    each client's clocks it deletes, as ``(clock, length)``. Nothing, for an
-    update that does not read: no clock its apply moves is then one it
-    carried."""
-    try:
-        state = get_state(update)
-        # The update against its own state holds none of its structs: its deletions alone.
-        decoder = Decoder(get_update(update, state))
-        if decoder.read_var_uint():
-            return {}, {}
-        deletes: dict[int, list[tuple[int, int]]] = {}
-        for _ in range(decoder.read_var_uint()):
-            client = decoder.read_var_uint()
-            deletes[client] = [(decoder.read_var_uint(), decoder.read_var_uint())
-                               for _ in range(decoder.read_var_uint())]
-        return _state_vector(state), deletes
-    except (ValueError, RuntimeError, IndexError, AssertionError):
-        return {}, {}
+def _carried(update: bytes) -> update_reads.Carried:
+    """What the update *update* carries, read from its own bytes
+    (``update_reads.carried``): each client's clocks it holds structs at, and
+    those it deletes. Nothing, for an update that does not read: no clock its
+    apply moves is then one it carried."""
+    return update_reads.carried(update) or update_reads.Carried({}, {})
 
 
-def _its_own(before: dict[int, int], now: dict[int, int], carried: dict[int, int]) -> bool:
+def _its_own(before: dict[int, int], now: dict[int, int], carried: dict[int, list[tuple[int, int]]]) -> bool:
     """Whether a transaction that moved the doc's clocks from *before* to
-    *now* took in only what its input carried, *carried* each client's clock
-    past its last struct there (:func:`_carried`): every client whose clock it
-    moved is one its input carries, and no further than the input carries
-    it. One that moved another client, or one further, took in structs that
+    *now* took in only what its input carried, *carried* each client's clocks
+    its input holds structs at (:func:`_carried`): its input holds every
+    clock it moved. One that moved a clock its input does not hold, of a
+    client it does not carry or past what it carries, took in structs that
     another input left waiting for it, and is no one's
     (:data:`TAKEN_IN_ORIGIN`)."""
-    return all(client in carried and clock <= carried[client]
+    return all(update_reads.covers(carried, client, before.get(client, 0), clock)
                for client, clock in now.items() if before.get(client) != clock)
 
 
@@ -2147,7 +2139,7 @@ def _the_servers_own(entry: _OpenDoc, before: dict[int, int]) -> bool:
     same."""
     now = _clocks(entry.doc)
     client = entry.doc.client_id
-    return _its_own(before, now, {client: now.get(client, 0)})
+    return _its_own(before, now, {client: [(before.get(client, 0), now.get(client, 0))]})
 
 
 def _deletions_landed(entry: _OpenDoc, now: dict[int, int]) -> bool:
@@ -2176,20 +2168,15 @@ def _left_waiting(entry: _OpenDoc, deletes: Iterable[dict[int, list[tuple[int, i
     hold yet: it waits, and lands in a later apply (:func:`_deletions_landed`).
     A tab deletes only what its doc holds, so a tab's honest update leaves
     none waiting."""
+    waiting: dict[int, list[tuple[int, int]]] = {}
     for each in deletes:
-        for client, ranges in each.items():
+        for client, spans in each.items():
             held = now.get(client, 0)
-            spans = entry.waiting_deletes.get(client, []) + [
-                (max(clock, held), clock + length) for clock, length in ranges if clock + length > held
-            ]
-            joined: list[tuple[int, int]] = []
-            for start, end in sorted(spans):
-                if joined and start <= joined[-1][1]:
-                    joined[-1] = (joined[-1][0], max(joined[-1][1], end))
-                else:
-                    joined.append((start, end))
-            if joined:
-                entry.waiting_deletes[client] = joined
+            waiting.setdefault(client, []).extend((max(start, held), end) for start, end in spans if end > held)
+    for client, spans in update_reads.joined(waiting).items():
+        entry.waiting_deletes[client] = update_reads.joined(
+            {client: entry.waiting_deletes.get(client, []) + spans},
+        )[client]
 
 
 def _noted(entry: _OpenDoc, origin, own: bool, *, backfilled: Iterable[str] = ()) -> None:
@@ -2727,17 +2714,17 @@ def _apply_updates(entry: _OpenDoc, updates: dict[str, list[_Queued]], answers: 
         #: typing, a socket's most updates, leaves their count alone.
         appeared: dict[str, tuple] = {}
         held = len(graph[1])
-        #: Each client's clock past its last struct the socket's updates
-        #: carry, and the deletions of those that applied.
-        carried: dict[int, int] = {}
+        #: Each client's clocks the socket's updates hold structs at, and the
+        #: deletions of those that applied.
+        carried: dict[int, list[tuple[int, int]]] = {}
         deletes: list[dict[int, list[tuple[int, int]]]] = []
         with entry.doc.transaction(origin=sid):
             for item in items:
                 if item.data == b"\x00\x00":
                     continue
-                its_clocks, its_deletes = _carried(item.data)
-                for client, clock in its_clocks.items():
-                    carried[client] = max(carried.get(client, 0), clock)
+                its = _carried(item.data)
+                for client, spans in its.structs.items():
+                    carried.setdefault(client, []).extend(spans)
                 try:
                     entry.doc.apply_update(item.data)
                 except (ValueError, RuntimeError, IndexError, AssertionError):
@@ -2745,7 +2732,7 @@ def _apply_updates(entry: _OpenDoc, updates: dict[str, list[_Queued]], answers: 
                                 exc_info=True)
                     _refuse(answers, sid, "invalid_message")
                 else:
-                    deletes.append(its_deletes)
+                    deletes.append(its.deletes)
                     count = len(entry.doc.get("edges", type=Map))
                     if count > held:
                         _appeared(entry.doc, graph[1], appeared)
@@ -2753,7 +2740,7 @@ def _apply_updates(entry: _OpenDoc, updates: dict[str, list[_Queued]], answers: 
         tab = history.Tab(sid, items[-1].me)
         now = _clocks(entry.doc)
         landed = _deletions_landed(entry, now)
-        own = _its_own(clocks, now, carried) and not landed
+        own = _its_own(clocks, now, update_reads.joined(carried)) and not landed
         _left_waiting(entry, deletes, now)
         if not own:
             logger.warning("dataflow %s: an update from %s landed what another left waiting; the change is no "
