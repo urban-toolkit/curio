@@ -284,11 +284,12 @@ def sandbox(monkeypatch):
 # Tabs, runs and what they read
 # ---------------------------------------------------------------------------
 
-def _tab(app, flow, who: str):
-    """A tab of alice's dataflow signed in as *who*, synced with its doc."""
+def _tab(app, flow, who: str, client_id=None):
+    """A tab of alice's dataflow signed in as *who*, synced with its doc; its
+    doc's client id *client_id*, when given."""
     from utk_curio.backend.tests.test_collaboration._ydoc_client import synced_tab
 
-    return synced_tab(app, flow.tokens[who], flow.pid)
+    return synced_tab(app, flow.tokens[who], flow.pid, client_id)
 
 
 def _edit(tab, edit) -> None:
@@ -1115,21 +1116,85 @@ def _code_in(dataflow: dict, node_id: str) -> str:
     return _node_in(dataflow, node_id).get("content") or ""
 
 
-def _waiting_for_her(app, flow, his, *, typing_first: bool = False):
+@pytest.fixture()
+def door_open(monkeypatch):
+    """The doc's door (``dataflow_docs._at_the_door``) left open: every tab's
+    update applies, so what one leaves waiting lands later in another's
+    transaction, and the line behind the door (``dataflow_docs._its_own``) is
+    what holds. A checkout without the door has nothing to open."""
+    from utk_curio.backend.app.collaboration import dataflow_docs, update_reads
+
+    def let_in(_entry, data, _held):
+        return update_reads.read(data) or update_reads.Read((), {}), None
+
+    monkeypatch.setattr(dataflow_docs, "_at_the_door", let_in, raising=False)
+
+
+def _his_after_her_next_key(app, flow, his, *, typing_first: bool = False, gap: int = 0):
     """bob's tab sends *his*, a change of its doc, made right after alice's
     next key in her ``helpers`` node: a key typed there, then *his*, so each
-    struct of his waits for her key, which his tab names ahead. With
+    struct of his needs her key, which his tab names ahead. With *gap*, bob's
+    tab has typed once and then made *gap* changes it never sends, so his
+    update starts past the clocks the server holds of his tab. With
     *typing_first*, alice's tab types there first, her typing under way.
-    alice's tab, bob's, and her key, which her tab holds back."""
+    alice's tab, bob's, her key, which her tab holds back, and the acks of
+    bob's update."""
     alice, bob = _tab(app, flow, "alice"), _tab(app, flow, "bob")
+    if gap:
+        assert bob.edit(_typed("flood", "b"))[0].get("ok") is True
+        alice.pump()
     if typing_first:
         assert alice.edit(_typed("helpers", "x"))[0].get("ok") is True
         bob.pump()
     her_key = alice.hold(_typed("helpers", "#"))
     bob.take(her_key)
+    for _ in range(gap):
+        bob.hold(_typed("flood", "z"))
     acks = bob.edit(_then(_typed("helpers", " "), his))
+    return alice, bob, her_key, acks
+
+
+def _waiting_for_her(app, flow, his, *, typing_first: bool = False):
+    """:func:`_his_after_her_next_key`, the door open (:func:`door_open`):
+    bob's update applies, each struct of his waiting for her key. alice's
+    tab, bob's, and her key, which her tab holds back."""
+    alice, bob, her_key, acks = _his_after_her_next_key(app, flow, his, typing_first=typing_first)
     assert acks and all(ack.get("ok") is True for ack in acks), acks
     return alice, bob, her_key
+
+
+def _refused(acks) -> bool:
+    """Whether the server refused the update these acks answer, as an update
+    that does not read or would leave something waiting."""
+    return bool(acks) and all(ack.get("ok") is False and ack.get("error") == "invalid_message" for ack in acks)
+
+
+def _number(value: int) -> bytes:
+    """*value* as lib0's unsigned number, as an update writes one."""
+    out = bytearray()
+    while True:
+        byte, value = value & 0x7F, value >> 7
+        out.append(byte | 0x80 if value else byte)
+        if not value:
+            return bytes(out)
+
+
+def _text(value: str) -> bytes:
+    raw = value.encode("utf-8")
+    return _number(len(raw)) + raw
+
+
+def _deleting(*ranges) -> bytes:
+    """A delete set: one range ``(client, first clock, length)`` a client."""
+    return _number(len(ranges)) + b"".join(
+        _number(client) + _number(1) + _number(start) + _number(length) for client, start, length in ranges)
+
+
+def _a_type(client: int, clock: int, ref: int) -> bytes:
+    """The structs of an update: one of *client* at *clock*, a shared type of
+    the kind *ref* under the key "k" of a root map "zz"."""
+    return (_number(1) + _number(1) + _number(client) + _number(clock) + bytes([7 | 0x20]) + _number(1)
+            + _text("zz") + _text("k") + _number(ref))
 
 
 def _made_ahead(flow, edit):
@@ -1203,12 +1268,15 @@ def _hers_holding(flow, holds) -> list:
     return out
 
 
-def test_a_node_of_hers_his_tab_leaves_waiting_for_her_next_key_stays_out_of_his_runs(app, client, flow, sandbox):
-    """bob's tab sends a node of alice's Rasterization, made right after her
-    next key in her code: it waits for that key and lands in its
-    transaction, which took in more than her tab sent. Her record does not
-    gain Rasterization, his play of the node gets none of its modules, and no
-    point of the history named after her holds his node."""
+def test_a_node_of_hers_his_tab_leaves_waiting_for_her_next_key_stays_out_of_his_runs(
+    app, client, flow, sandbox, door_open,
+):
+    """Behind the door, left open: bob's tab sends a node of alice's
+    Rasterization, made right after her next key in her code: it waits for
+    that key and lands in its transaction, which took in more than her tab
+    sent. Her record does not gain Rasterization, his play of the node gets
+    none of its modules, and no point of the history named after her holds
+    his node."""
     from utk_curio.backend.app.collaboration import dataflow_docs, owner_uses
 
     alice, _bob, her_key = _waiting_for_her(app, flow, _in_trill(_with_node(_node("calc"))))
@@ -1227,12 +1295,15 @@ def test_a_node_of_hers_his_tab_leaves_waiting_for_her_next_key_stays_out_of_his
     )
 
 
-def test_a_lockfile_entry_his_tab_leaves_waiting_for_her_next_key_stays_out_of_his_runs(app, client, flow, sandbox):
-    """bob's tab adds a node of alice's Rasterization, his own change, then
-    names Rasterization in her lockfile right after her next key: the entry
-    lands in her key's transaction, which took in more than her tab sent.
-    Her record does not gain Rasterization, his play of his node still gets
-    none of its modules, and no point named after her holds the entry."""
+def test_a_lockfile_entry_his_tab_leaves_waiting_for_her_next_key_stays_out_of_his_runs(
+    app, client, flow, sandbox, door_open,
+):
+    """Behind the door, left open: bob's tab adds a node of alice's
+    Rasterization, his own change, then names Rasterization in her lockfile
+    right after her next key: the entry lands in her key's transaction,
+    which took in more than her tab sent. Her record does not gain
+    Rasterization, his play of his node still gets none of its modules, and
+    no point named after her holds the entry."""
     from utk_curio.backend.app.collaboration import dataflow_docs, owner_uses
 
     _edit(_tab(app, flow, "bob"), _with_node(_node("calc")))
@@ -1254,11 +1325,11 @@ def test_a_lockfile_entry_his_tab_leaves_waiting_for_her_next_key_stays_out_of_h
     )
 
 
-def test_her_tab_gets_what_her_keys_transaction_took_in_of_his(app, flow):
-    """The node bob's tab left waiting for alice's next key lands in her key's
-    transaction, which holds more than her tab sent: every tab gets that
-    transaction, hers too, so her canvas holds his node as the server's doc
-    does."""
+def test_her_tab_gets_what_her_keys_transaction_took_in_of_his(app, flow, door_open):
+    """Behind the door, left open: the node bob's tab left waiting for
+    alice's next key lands in her key's transaction, which holds more than
+    her tab sent: every tab gets that transaction, hers too, so her canvas
+    holds his node as the server's doc does."""
     alice, _bob, her_key = _waiting_for_her(app, flow, _in_trill(_with_node(_node("calc"))))
     assert alice.release(her_key).get("ok") is True
 
@@ -1266,11 +1337,15 @@ def test_her_tab_gets_what_her_keys_transaction_took_in_of_his(app, flow):
     assert alice.dataflow() == _on_the_server(flow), "her tab holds another dataflow than the server's"
 
 
-def test_her_typing_around_the_key_his_tab_left_a_node_waiting_for_holds_none_of_it(app, flow):
-    """alice types in her ``helpers`` node, then her next key there lands the
-    node bob's tab left waiting for it, and she types on. That key's
-    transaction is no one's and ends her typing under way, so no point named
-    after her, her typing before it or after it, holds his node."""
+def test_her_typing_around_the_key_his_tab_left_a_node_waiting_for_holds_none_of_it(app, flow, door_open):
+    """Behind the door, left open: alice types in her ``helpers`` node, then
+    her next key there lands the node bob's tab left waiting for it, and she
+    types on. That key's transaction is no one's and ends her typing under
+    way first, so no point named after her, her typing before it or after
+    it, holds his node, and the note of her typing before it holds the code
+    the node held where that typing ended."""
+    from utk_curio.backend.app.collaboration import history
+
     alice, _bob, her_key = _waiting_for_her(app, flow, _in_trill(_with_node(_node("calc"))), typing_first=True)
     assert alice.release(her_key).get("ok") is True
     alice.pump()
@@ -1280,17 +1355,27 @@ def test_her_typing_around_the_key_his_tab_left_a_node_waiting_for_holds_none_of
     assert _hers_holding(flow, lambda dataflow: "calc" in _ids(dataflow)) == [], (
         "a point named after alice, her typing around her key among them, holds bob's node"
     )
+    typed = [point for point in history.points(flow.key, flow.pid) if point.get("kind") == "typing"]
+    assert typed, "her typing made no point"
+    for point in typed:
+        held = _code_in(history.dataflow_at(flow.key, flow.pid, point["id"]), "helpers")
+        assert point["notes"][0]["sha"] == history._sha(held), (
+            f"the note of typing point {point['id']} holds other code than its node held where it ended: {held!r}"
+        )
 
 
-def test_what_his_tab_leaves_waiting_for_an_agents_write_for_her_stays_out_of_his_runs(app, client, flow, sandbox):
-    """bob's tab types right after the line an agent alice asked for is about
-    to write into her ``flood`` node, then binds her second model to her
-    ``private`` node, so both wait for the agent's write, which his tab makes
-    ahead (the server's client id and next clock). The write lands without
-    them: the server's own transaction takes in nothing that waits. Her next
-    key lands them, in a transaction that took in more than her tab sent: her
-    record does not gain the model, his play of ``private`` loads none of
-    hers, and no point named after her holds his binding."""
+def test_what_his_tab_leaves_waiting_for_an_agents_write_for_her_stays_out_of_his_runs(
+    app, client, flow, sandbox, door_open,
+):
+    """Behind the door, left open: bob's tab types right after the line an
+    agent alice asked for is about to write into her ``flood`` node, then
+    binds her second model to her ``private`` node, so both wait for the
+    agent's write, which his tab makes ahead (the server's client id and next
+    clock). The write lands without them: the server's own transaction takes
+    in nothing that waits. Her next key lands them, in a transaction that
+    took in more than her tab sent: her record does not gain the model, his
+    play of ``private`` loads none of hers, and no point named after her
+    holds his binding."""
     from utk_curio.backend.app.collaboration import dataflow_docs, owner_uses
 
     alice, bob = _tab(app, flow, "alice"), _tab(app, flow, "bob")
@@ -1320,36 +1405,37 @@ def test_what_his_tab_leaves_waiting_for_an_agents_write_for_her_stays_out_of_hi
 
 def test_his_deletion_left_waiting_for_an_agents_write_for_her_is_no_change_of_hers(app, flow):
     """bob's tab deletes the line an agent alice asked for is about to write
-    into her ``flood`` node, ahead of the write: the deletion waits for the
-    line, which the write brings, and lands in the transaction of the next
-    update yrs applies, alice's next key, which took in what her tab never
-    sent. No point of the history named after her holds the deletion."""
+    into her ``flood`` node, ahead of the write: yrs would hold the deletion
+    until the write brings the line, and land it in the next update it
+    applies, alice's next key. The doc refuses it at the door instead, as it
+    deletes what the doc does not hold yet: the line stays after her key, and
+    no point of the history named after her holds its deletion."""
     alice, bob = _tab(app, flow, "alice"), _tab(app, flow, "bob")
     spec, update, ahead = _made_ahead(flow, _appended("flood", AGENTS_LINE))
     bob.take(update)
     acks = bob.edit(_erased("flood", AGENTS_LINE))
-    assert acks and all(ack.get("ok") is True for ack in acks), acks
 
     _agent_writes(app, flow, "alice", spec, ahead)
     assert _code_in(_on_the_server(flow), "flood").endswith(AGENTS_LINE), "the agent's line did not land"
-
     assert alice.edit(_typed("helpers", "#"))[0].get("ok") is True
-    assert AGENTS_LINE not in _code_in(_on_the_server(flow), "flood"), "his deletion did not land with her next key"
+
+    assert _code_in(_on_the_server(flow), "flood").endswith(AGENTS_LINE), "his deletion landed with her next key"
     assert _hers_holding(flow, lambda dataflow: AGENTS_LINE not in _code_in(dataflow, "flood")) == [], (
         "a point named after alice holds bob's deletion of the agent's line"
     )
+    assert _refused(acks), f"the doc took his deletion of what it does not hold yet: {acks}"
 
 
 def test_a_write_for_her_whose_transaction_takes_in_what_his_tab_left_waiting_is_no_change_of_hers(
-    app, client, flow, sandbox, monkeypatch,
+    app, client, flow, sandbox, monkeypatch, door_open,
 ):
-    """The server's own transaction never takes in what waits (the tests
-    above), but a write for alice is credited only with what it made all the
-    same: here the agent's write she asked for applies, inside its own
-    transaction, her key that bob's binding of her model waited for, so the
-    write took in his binding. Her record does not gain the model, his play
-    of ``private`` loads none of hers, and no point named after her holds his
-    binding."""
+    """Behind the door, left open: the server's own transaction never takes
+    in what waits (the tests above), but a write for alice is credited only
+    with what it made all the same: here the agent's write she asked for
+    applies, inside its own transaction, her key that bob's binding of her
+    model waited for, so the write took in his binding. Her record does not
+    gain the model, his play of ``private`` loads none of hers, and no point
+    named after her holds his binding."""
     from utk_curio.backend.app.collaboration import dataflow_docs, doc_mapping, owner_uses
 
     _alice, _bob, her_key = _waiting_for_her(app, flow, _in_trill(_bound("private", PRIVATE_MODEL)))
@@ -1382,6 +1468,233 @@ def test_a_write_for_her_whose_transaction_takes_in_what_his_tab_left_waiting_is
     )
 
 
+# ---------------------------------------------------------------------------
+# The door: nothing another socket sent waits inside the doc
+# ---------------------------------------------------------------------------
+
+def test_his_node_made_after_her_next_key_is_refused_at_the_door(app, client, flow, sandbox):
+    """bob's tab sends a node of alice's Rasterization, made right after her
+    next key: his update needs an item the doc does not hold yet, so the doc
+    refuses it before it applies, and nothing of it waits for her key. Her
+    key lands alone: his node never lands, her record does not gain
+    Rasterization, his play gets none of its modules, and no point named
+    after her holds his node."""
+    from utk_curio.backend.app.collaboration import dataflow_docs, owner_uses
+
+    alice, _bob, her_key, acks = _his_after_her_next_key(app, flow, _in_trill(_with_node(_node("calc"))))
+    assert alice.release(her_key).get("ok") is True
+    assert dataflow_docs.flush(flow.pid)
+
+    assert "calc" not in _ids(_on_the_server(flow)), "his node landed with her key"
+    assert not owner_uses.recorded(flow.key, flow.pid).package(RASTERIZATION_DIR)
+    assert _play(client, flow, sandbox, "bob", "calc").get("package_modules") is None
+    assert _hers_holding(flow, lambda dataflow: "calc" in _ids(dataflow)) == []
+    assert _refused(acks), f"the doc took his update, which needs her next key: {acks}"
+
+
+def _past_a_gap(app, client, flow, sandbox, his, holds):
+    """bob's tab has typed once, then sends *his*, made right after alice's
+    next key, from three clocks past those the server holds of his tab: yrs
+    lands a struct past a gap in its client's clocks without moving that
+    client's clock, so his structs would land with her key unseen. The doc
+    refuses his update at the door: nothing of it lands with her key (*holds*
+    is false of the server's dataflow), her record does not gain
+    Rasterization, his play of his node gets none of its modules, and no
+    point named after her holds his change."""
+    from utk_curio.backend.app.collaboration import dataflow_docs, owner_uses
+
+    alice, _bob, her_key, acks = _his_after_her_next_key(app, flow, his, gap=3)
+    assert alice.release(her_key).get("ok") is True
+    assert dataflow_docs.flush(flow.pid)
+
+    assert not owner_uses.recorded(flow.key, flow.pid).package(RASTERIZATION_DIR), (
+        "her key's transaction, which took in his change past the gap, put her Rasterization on her record"
+    )
+    assert _play(client, flow, sandbox, "bob", "calc").get("package_modules") is None
+    assert _hers_holding(flow, holds) == [], "a point named after alice holds bob's change"
+    assert not holds(_on_the_server(flow)), "his change landed with her key"
+    assert _refused(acks), f"the doc took his update, which starts past his clocks: {acks}"
+
+
+def test_his_node_past_a_gap_in_his_clocks_is_refused_at_the_door(app, client, flow, sandbox):
+    _past_a_gap(app, client, flow, sandbox, _in_trill(_with_node(_node("calc"))),
+                lambda dataflow: "calc" in _ids(dataflow))
+
+
+def test_his_lockfile_entry_past_a_gap_in_his_clocks_is_refused_at_the_door(app, client, flow, sandbox):
+    _edit(_tab(app, flow, "bob"), _with_node(_node("calc")))
+    _past_a_gap(app, client, flow, sandbox, _in_trill(
+        lambda dataflow: dataflow.__setitem__("packages", [*dataflow["packages"], RASTERIZATION_DIR]),
+    ), lambda dataflow: RASTERIZATION_DIR in (dataflow.get("packages") or []))
+
+
+def _his_deletion_of_the_agents_next_line(app, flow, crafted):
+    """bob's tab, which has typed once, sends *crafted* (a function of his
+    client, his next clock, the server's client and its next clock, giving
+    an update that deletes the server's next clocks, as many as the agent's
+    line), ahead of an agent's write of that line for alice; then alice
+    types. The doc refuses his update at the door: the line stays after her
+    key, and no point named after her holds its deletion."""
+    from utk_curio.backend.app.collaboration import dataflow_docs
+
+    alice, bob = _tab(app, flow, "alice"), _tab(app, flow, "bob")
+    assert bob.edit(_typed("flood", "b"))[0].get("ok") is True
+    alice.pump()
+    entry = dataflow_docs._open_entry(flow.pid)
+    with entry.lock:
+        clocks = dataflow_docs._clocks(entry.doc)
+    server = entry.doc.client_id
+    ack = bob.release(crafted(bob.doc.client_id, clocks[bob.doc.client_id], server, clocks[server]))
+    spec = dataflow_docs.live(flow.key, flow.pid)
+    _appended("flood", AGENTS_LINE)(spec["dataflow"])
+    _agent_writes(app, flow, "alice", spec)
+    alice.pump()
+    assert alice.edit(_typed("helpers", "#"))[0].get("ok") is True
+
+    assert _code_in(_on_the_server(flow), "flood").endswith(AGENTS_LINE), "his deletion landed with her key"
+    assert _hers_holding(flow, lambda dataflow: AGENTS_LINE not in _code_in(dataflow, "flood")) == [], (
+        "a point named after alice holds bob's deletion of the agent's line"
+    )
+    assert _refused([ack]), f"the doc took his update: {ack}"
+
+
+def test_his_deletion_written_past_32_bit_clocks_is_refused_at_the_door(app, flow):
+    """yrs reads a clock as 32 bits, so a deletion written at 2**32 past the
+    server's next clock deletes that clock."""
+    _his_deletion_of_the_agents_next_line(app, flow, lambda bob, b, server, s: (
+        b"\x00" + _deleting((server, s + 2 ** 32, len(AGENTS_LINE)))))
+
+
+def test_his_deletion_beside_a_shared_type_curio_does_not_read_is_refused_at_the_door(app, flow):
+    """A shared type of the kind 15, which yrs reads and no tab of Curio
+    sends, beside the deletion."""
+    _his_deletion_of_the_agents_next_line(app, flow, lambda bob, b, server, s: (
+        _a_type(bob, b, 15) + _deleting((server, s, len(AGENTS_LINE)))))
+
+
+def test_his_deletion_behind_an_xml_hook_is_refused_at_the_door(app, flow):
+    """An XmlHook, which yrs reads with no name, before the deletion: read
+    with a name, the same bytes would delete nothing."""
+    _his_deletion_of_the_agents_next_line(app, flow, lambda bob, b, server, s: (
+        _a_type(bob, b, 5) + _number(2) + _number(5) + _number(1) + _number(0) + _number(1)
+        + _number(server) + _number(1) + _number(s) + _number(len(AGENTS_LINE))))
+
+
+def test_his_node_sent_with_a_struct_curio_does_not_read_is_refused_whole(app, flow):
+    """alice is typing when bob's tab sends a node of his merged with one
+    struct of a shared type of the kind 15, which yrs reads and no tab of
+    Curio sends. The doc refuses the whole update at the door: his node does
+    not land, no point names no one for it, and her typing goes on, one
+    point."""
+    from pycrdt import merge_updates
+
+    from utk_curio.backend.app.collaboration import dataflow_docs, history
+
+    alice, bob = _tab(app, flow, "alice"), _tab(app, flow, "bob")
+    assert alice.edit(_typed("helpers", "# hers\n"))[0].get("ok") is True
+    bob.pump()
+    count = len(history.points(flow.key, flow.pid))
+    his = bob.hold(_in_trill(_with_node(_node("bobs"))))
+    extra = _a_type(bob.doc.client_id, dataflow_docs._clocks(bob.doc)[bob.doc.client_id], 15) + b"\x00"
+    ack = bob.release(merge_updates(his, extra))
+    alice.pump()
+    assert alice.edit(_typed("helpers", "# more\n"))[0].get("ok") is True
+    entry = dataflow_docs._open_entry(flow.pid)
+    with entry.lock:
+        history.close_typing(entry)
+
+    made = history.points(flow.key, flow.pid)[count:]
+    assert [point for point in made if not point.get("by")] == [], f"a point names no one: {made}"
+    assert [(point["kind"], str(point["by"]["account"])) for point in made] == [
+        ("typing", str(flow.alice.id)),
+    ], made
+    assert "bobs" not in _ids(_on_the_server(flow)), "his node landed"
+    assert _refused([ack]), f"the doc took his update with a struct it does not read: {ack}"
+
+
+def test_a_struct_under_the_servers_own_client_is_refused_at_the_door(app, flow):
+    """bob's tab sends a struct under the server doc's own client id, one
+    clock past its next: yrs would land it past the gap and the server's
+    later writes would never move its clock nor reach a tab. The doc refuses
+    it at the door, so the next write of an agent alice asked for moves the
+    server's clock and reaches her tab."""
+    from pycrdt import Doc, Map
+
+    from utk_curio.backend.app.collaboration import dataflow_docs
+
+    alice, bob = _tab(app, flow, "alice"), _tab(app, flow, "bob")
+    entry = dataflow_docs._open_entry(flow.pid)
+    server = entry.doc.client_id
+    forger = Doc(client_id=server)
+    with entry.lock:
+        forger.apply_update(entry.doc.get_update())
+        before = dataflow_docs._clocks(entry.doc)[server]
+    with forger.transaction():
+        forger.get("scratch", type=Map)["k"] = 1
+    skipped = forger.get_state()
+    with forger.transaction():
+        forger.get("scratch", type=Map)["his"] = 2
+    ack = bob.release(forger.get_update(skipped))
+    spec = dataflow_docs.live(flow.key, flow.pid)
+    _appended("flood", AGENTS_LINE)(spec["dataflow"])
+    _agent_writes(app, flow, "alice", spec)
+
+    assert _code_in(alice.dataflow(), "flood").endswith(AGENTS_LINE), "the agent's write never reached her tab"
+    with entry.lock:
+        assert dataflow_docs._clocks(entry.doc)[server] > before, "the agent's write did not move the server's clock"
+    assert _refused([ack]), f"the doc took a struct under its own client id: {ack}"
+
+
+def test_a_struct_of_hers_his_tab_forges_past_her_clocks_is_refused_and_her_keys_stay_hers(app, flow, monkeypatch):
+    """bob's tab sends a struct under alice's tab's client id, one clock past
+    her next, that names her Rasterization in her lockfile; then her next two
+    keys come in one batch, as the doc's thread takes them when they queued
+    while it was busy. yrs would land his struct at once, past the gap, then
+    take her first key as filling it and drop her second as one it holds, so
+    her transaction would hold his entry. The doc refuses his struct at the
+    door: her two keys land, no point named after her holds his entry, and
+    her lockfile does not name Rasterization."""
+    import copy as copy_module
+    from types import SimpleNamespace
+
+    from pycrdt import Doc, Map
+
+    from utk_curio.backend.app.collaboration import dataflow_docs, doc_mapping
+    from utk_curio.backend.tests.test_collaboration.test_doc_batches import _Burst
+
+    alice, bob = _tab(app, flow, "alice"), _tab(app, flow, "bob")
+    assert alice.edit(_typed("helpers", "a"))[0].get("ok") is True
+    entry = dataflow_docs._open_entry(flow.pid)
+    forger = Doc(client_id=alice.doc.client_id)
+    with entry.lock:
+        forger.apply_update(entry.doc.get_update())
+    with forger.transaction():
+        forger.get("scratch", type=Map)["k"] = 1
+    skipped = forger.get_state()
+    base = doc_mapping.doc_to_dataflow(forger)
+    target = copy_module.deepcopy(base)
+    target["packages"] = [*(target.get("packages") or []), RASTERIZATION_DIR]
+    with forger.transaction():
+        doc_mapping.apply_dataflow(forger, base, target)
+    ack = bob.release(forger.get_update(skipped))
+
+    alice.pump()
+    burst = _Burst(SimpleNamespace(docs=dataflow_docs, project_id=flow.pid), monkeypatch)
+    held = burst.hold(lambda: bob.edit(_typed("flood", "z")))
+    try:
+        her_acks = alice.edit(_typed("helpers", "b")) + alice.edit(_typed("helpers", "c"))
+    finally:
+        burst.let_go(held)
+    assert her_acks == [{"ok": True, "queued": True}] * 2, f"her two keys did not wait for one batch: {her_acks}"
+
+    assert _hers_holding(flow, lambda dataflow: RASTERIZATION_DIR in (dataflow.get("packages") or [])) == [], (
+        "a point named after alice holds bob's lockfile entry"
+    )
+    assert _code_in(_on_the_server(flow), "helpers").endswith("abc"), "a key of hers was lost on the server"
+    assert RASTERIZATION_DIR not in (_on_the_server(flow).get("packages") or []), "his entry landed"
+    assert _refused([ack]), f"the doc took a struct of hers past her clocks: {ack}"
+
+
 def _with_her_rasterization(node_id: str):
     """A change of the Trill dataflow that adds the node *node_id*, of
     alice's Rasterization, and names Rasterization in the lockfile, as her
@@ -1397,12 +1710,13 @@ def _with_her_rasterization(node_id: str):
 def test_her_sync_after_a_reconnect_that_carries_his_change_with_hers_is_hers_as_before(app, client, flow, sandbox):
     """Both tabs have typed. alice's tab then holds a change of bob's tab that
     the server's doc does not (as when the server lost the last change it
-    relayed), and makes one of its own while its connection is down: a node
-    of her Rasterization, which her lockfile names. Its sync, once the
-    connection is back, carries both, neither from its tab's first clock, in
-    one transaction that took in only what her tab sent: hers, as before. Her
-    record gains Rasterization, the point is named after her, and bob's play
-    of her node gets her Rasterization's modules."""
+    relayed): more of his typing. It makes one of its own while its
+    connection is down: a node of her Rasterization, which her lockfile
+    names. Its sync, once the connection is back, carries both, neither from
+    its tab's first clock, each needing only what the doc holds: the doc
+    takes it, in one transaction that took in only what her tab sent: hers,
+    as before. Her record gains Rasterization, the point is named after her,
+    and bob's play of her node gets her Rasterization's modules."""
     from utk_curio.backend.app.collaboration import dataflow_docs, history, owner_uses
 
     alice, bob = _tab(app, flow, "alice"), _tab(app, flow, "bob")
@@ -1411,8 +1725,51 @@ def test_her_sync_after_a_reconnect_that_carries_his_change_with_hers_is_hers_as
     alice.pump()
     bob.pump()
     count = len(history.points(flow.key, flow.pid))
-    alice.take(bob.hold(_in_trill(_with_node(_node("bobs")))))
+    alice.take(bob.hold(_typed("flood", "# more of his\n")))
     alice.hold(_in_trill(_with_her_rasterization("calc")))
+
+    assert alice.reconnect(app, flow.tokens["alice"]).get("ok") is True
+    _answer, ack = alice.answers[-1]
+    assert ack.get("ok") is True, ack
+    assert "calc" in _ids(_on_the_server(flow)), "her sync's answer did not land"
+    assert _code_in(_on_the_server(flow), "flood").endswith("# more of his\n"), "his change in it did not land"
+    assert dataflow_docs.flush(flow.pid)
+
+    assert owner_uses.recorded(flow.key, flow.pid).package(RASTERIZATION_DIR), (
+        "her node, in her sync's answer, is not on her record"
+    )
+    made = [point for point in history.points(flow.key, flow.pid)[count:] if point.get("kind") == "graph"]
+    assert [(point["what"], str(point["by"]["account"])) for point in made] == [
+        ("Node added", str(flow.alice.id)),
+    ], made
+    assert _play(client, flow, sandbox, "bob", "calc")["package_modules"]["root"] == _sources(
+        flow.key, RASTERIZATION_DIR,
+    )
+
+
+def test_her_sync_after_a_reconnect_that_carries_his_node_with_hers_after_it_is_hers_as_before(
+    app, client, flow, sandbox,
+):
+    """As above, but the change of bob's tab that alice's holds is a node,
+    and hers, a node of her Rasterization, comes after it in the dataflow, so
+    her change needs his. Her tab's client id is the higher, so her sync's
+    answer holds her structs before his, as yrs writes an update: yrs lands
+    it whole all the same, and so the doc takes it, in one transaction that
+    took in only what her tab sent: hers, as before. Her record gains
+    Rasterization, the point is named after her, and bob's play of her node
+    gets her Rasterization's modules."""
+    from utk_curio.backend.app.collaboration import dataflow_docs, history, owner_uses, update_reads
+
+    alice, bob = _tab(app, flow, "alice", client_id=2 ** 52 + 5), _tab(app, flow, "bob", client_id=1001)
+    assert alice.edit(_typed("helpers", "# hers\n"))[0].get("ok") is True
+    assert bob.edit(_typed("flood", "# his\n"))[0].get("ok") is True
+    alice.pump()
+    bob.pump()
+    count = len(history.points(flow.key, flow.pid))
+    alice.take(bob.hold(_in_trill(_with_node(_node("bobs")))))
+    hers = alice.hold(_in_trill(_with_her_rasterization("calc")))
+    assert any(other == bob.doc.client_id for struct in update_reads.read(hers).structs
+               for other, _clock in struct.needs), "her change does not need his"
 
     assert alice.reconnect(app, flow.tokens["alice"]).get("ok") is True
     _answer, ack = alice.answers[-1]
@@ -1430,6 +1787,34 @@ def test_her_sync_after_a_reconnect_that_carries_his_change_with_hers_is_hers_as
     assert _play(client, flow, sandbox, "bob", "calc")["package_modules"]["root"] == _sources(
         flow.key, RASTERIZATION_DIR,
     )
+
+
+def test_her_changes_held_offline_then_sent_merged_after_her_sync_are_kept_as_hers(app, flow):
+    """alice's tab, past its first clock, makes three changes while its
+    connection is down, one a node of her Rasterization named in her
+    lockfile. Its sync once the connection is back carries them all; then
+    the tab sends the three merged, as its provider sends what it held, all
+    of which the doc holds already. Neither is refused, and her change is
+    hers: her record gains Rasterization."""
+    from pycrdt import merge_updates
+
+    from utk_curio.backend.app.collaboration import dataflow_docs, owner_uses
+
+    alice = _tab(app, flow, "alice")
+    assert alice.edit(_typed("helpers", "# hers\n"))[0].get("ok") is True
+    held = [alice.hold(_typed("helpers", "# one\n")), alice.hold(_in_trill(_with_her_rasterization("calc"))),
+            alice.hold(_typed("calc", "# two\n"))]
+
+    assert alice.reconnect(app, flow.tokens["alice"]).get("ok") is True
+    _answer, answered = alice.answers[-1]
+    merged = alice.release(merge_updates(*held))
+
+    assert answered.get("ok") is True, answered
+    assert merged.get("ok") is True, merged
+    flow_now = _on_the_server(flow)
+    assert _code_in(flow_now, "helpers").endswith("# hers\n# one\n") and "# two\n" in _code_in(flow_now, "calc")
+    assert dataflow_docs.flush(flow.pid)
+    assert owner_uses.recorded(flow.key, flow.pid).package(RASTERIZATION_DIR), "her held change is not hers"
 
 
 def test_an_agents_write_for_her_among_tabs_that_type_is_hers_and_their_typing_theirs(app, client, flow, sandbox):

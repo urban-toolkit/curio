@@ -9,6 +9,8 @@ fails the tests that need it one by one.
 
 from __future__ import annotations
 
+from typing import Optional
+
 from pycrdt import (
     Array,
     Awareness,
@@ -34,10 +36,10 @@ KEPT_EVENT = "yjs_kept"
 class DocClient:
     """One tab's doc of one dataflow, over its socket."""
 
-    def __init__(self, socket, project_id: str):
+    def __init__(self, socket, project_id: str, client_id: Optional[int] = None):
         self.socket = socket
         self.project_id = project_id
-        self.doc = Doc()
+        self.doc = Doc() if client_id is None else Doc(client_id=client_id)
         self.awareness = Awareness(self.doc)
         self.doc_id = None
         #: The socket's events other than ``yjs``, in the order they came.
@@ -183,9 +185,10 @@ def raw_order(doc: Doc, name: str) -> list:
     return list(doc.get(name, type=Array))
 
 
-def synced_tab(application, token: str, project_id: str) -> DocClient:
+def synced_tab(application, token: str, project_id: str, client_id: Optional[int] = None) -> DocClient:
     """A tab of *project_id* on *application*, signed in with *token*: joined
-    to the dataflow's room and synced with its doc, as the canvas is."""
+    to the dataflow's room and synced with its doc, as the canvas is; its
+    doc's client id *client_id*, when given."""
     from ._support import connect, join
 
     socketio = application.extensions.get("socketio")
@@ -193,7 +196,7 @@ def synced_tab(application, token: str, project_id: str) -> DocClient:
     socket = connect(socketio, application, token)
     assert join(socket, project_id)["ok"] is True
     socket.get_received(namespace=NAMESPACE)
-    tab = DocClient(socket, project_id)
+    tab = DocClient(socket, project_id, client_id)
     ack = tab.sync()
     assert ack["ok"] is True, ack
     return tab
