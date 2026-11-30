@@ -438,8 +438,9 @@ class TestALoaderIsNeverBuiltOnAnotherDataset:
         assert h.node_content(h.load) == _reads(listed)
 
 
-#: The loader's code when it writes the values the user typed in the chat.
-TYPED = 'import pandas as pd\nreturn pd.DataFrame({"rent": [2450, 1500]}, index=["Loop", "Pilsen"])'
+#: The loader's code when it writes the values the user typed in the chat,
+#: in the user's own words, which a round's source check accepts.
+TYPED = 'import pandas as pd\nreturn pd.DataFrame({"Rents": [2450, 1500]}, index=["Loop", "Pilsen"])'
 
 
 class TestNothingStandsInAfterItsFinder:
@@ -461,7 +462,7 @@ class TestNothingStandsInAfterItsFinder:
         after rounds refused for their source; finding nothing then, the build
         pauses on the loader, which holds no code. On main a Finder that could
         not run gave the rounds their whole budget, and the first built the
-        loader on the typed values."""
+        loader on the typed values, which its check accepts."""
         from utk_curio.backend.tests.test_agents.test_dataset_discovery_routes import _the_finders_first_run_fails
 
         user, token = user_and_token
