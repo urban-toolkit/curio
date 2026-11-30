@@ -478,6 +478,41 @@ class TestNothingStandsInAfterItsFinder:
         assert h.node_content(h.load) == "" and h.exec_payloads == []
         assert done.get("status") == "paused", done
 
+    def test_a_solve_asks_a_finder_that_could_not_run_again_only_once_something_changed(
+        self, client, user_and_token, tmp_curio, monkeypatch
+    ):
+        """The case above in a Solve of the whole plan, every run of the
+        loader's Dataset Finder failing. Its first pass asks the Finder twice,
+        before the rounds, which do not run, and once more after them; then
+        the Solve waits, the loader failed, and asks the Finder nothing more
+        while nothing the loader reads changes. On this branch's first head a
+        pass that ran no round ended at once, and every pass asked the Finder
+        twice more, back to back; on main every pass ran the loader's rounds."""
+        from utk_curio.backend.app.agents.infrastructure import providers
+        from utk_curio.backend.tests.test_agents._solve_session import _bound_session_by_passes
+
+        user, token = user_and_token
+        h = _Harness(client, user, token, monkeypatch, discover_replies=[EMPTY],
+                     message="plan it. Rents: Loop 2450, Pilsen 1500", dl_replies=[TYPED])
+        _the_loader_names(h, h.ukey, widget=TYPO)
+        ask = providers.run_chat_turn
+        failed: list = []
+
+        def _every_finder_run_fails(config, messages, **kwargs):
+            if "discoveryReplyContract" in ((messages[-1].get("content") or "") if messages else ""):
+                failed.append(True)
+                raise RuntimeError("the model endpoint is down")
+            return ask(config, messages, **kwargs)
+
+        monkeypatch.setattr(providers, "run_chat_turn", _every_finder_run_fails)
+        _bound_session_by_passes(monkeypatch, 4)
+        asked = _Asked(h)
+        body = h.solve()
+        assert asked.of_the_loader()["the loader's Node Builder"] == 0, asked.counts()
+        assert len(failed) == 2, (len(failed), body.get("passes"), body.get("endedBy"))
+        assert body["results"][h.load]["status"] == "failed", body["results"][h.load]
+        assert h.node_content(h.load) == "" and h.exec_payloads == []
+
     def test_after_a_url_is_picked_for_it_no_dataset_of_its_dataflow_stands_in(
         self, client, user_and_token, tmp_curio, monkeypatch
     ):

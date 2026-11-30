@@ -788,3 +788,44 @@ class TestASolveThatNothingCanMoveEnds:
         assert "Tracts kept by hand" in reason, reason
         for ref in ("first", "second"):
             assert body["results"][ids[ref]]["status"] == "pending", body["results"][ids[ref]]
+
+    def test_a_node_after_one_it_built_and_could_not_write_keeps_it_waiting(
+        self, client, user_and_token, tmp_curio, monkeypatch,
+    ):
+        """A person is in the plan's first Python node when the Solve's wave
+        writes it, so the Solve leaves it as it was, blank, and the second
+        waits after it. That is no node the Solve does not build: it waits, and
+        once the person fills the first, it asks for the second. On this
+        branch's first head the Solve ended there, saying no pass built the
+        first."""
+        from utk_curio.backend.app.agents.application.solve import session as solve_session
+        from utk_curio.backend.app.collaboration import agent_peers
+
+        _bound_session_by_passes(monkeypatch, 4)
+        h = _a_plan_of_tracts(client, user_and_token, monkeypatch, A_CHAIN)
+        ids = h.ref_ids()
+        asked = _asked_by_node(h, monkeypatch, {ids["first"]: _code_of("first"), ids["second"]: _code_of("second")})
+        wait_for_people = agent_peers.wait_for_people
+        in_it: list = [True]
+
+        def _the_person_in_first(project_id, node_ids, *args, **kwargs):
+            if in_it and ids["first"] in node_ids:
+                return "Bob"
+            return wait_for_people(project_id, node_ids, *args, **kwargs)
+
+        monkeypatch.setattr(agent_peers, "wait_for_people", _the_person_in_first)
+        wait = solve_session._wait_for_stop
+
+        def _while_it_waits(stop, seconds):
+            if in_it:
+                in_it.clear()
+                _a_person_types(h.ukey, h.pid, ids["first"], _code_of("first, by hand"))
+            return wait(stop, seconds)
+
+        monkeypatch.setattr(solve_session, "_wait_for_stop", _while_it_waits)
+        body = h.solve()
+        assert not in_it, "the Solve never waited after it left the first node blank"
+        assert asked.get(ids["first"], 0) == 1, asked
+        assert asked.get(ids["second"], 0) == 1, (asked, body.get("passes"), body.get("endedBy"))
+        assert body["results"][ids["second"]]["status"] == "solved", body["results"][ids["second"]]
+        assert body["endedBy"] == "complete", (body.get("endedBy"), body.get("passes"))
