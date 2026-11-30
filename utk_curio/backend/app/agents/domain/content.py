@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Mapping
 
 from utk_curio.backend.app.agents.domain import agent_text
 from utk_curio.backend.app.agents.domain import labels
@@ -747,6 +748,12 @@ def _parse_dataflow_plan_verbose(raw: object) -> tuple[dict | None, list[str]]:
         nodes_raw = []
     nodes: list[dict] = []
     refs: set[str] = set()
+    # Each title as it reads, with the scenario that selects its node, by
+    # where it was first given: two nodes the plan titles alike in the same
+    # scenario, or in none, cannot be told apart on its card or the canvas.
+    # The card names a node of a scenario with its scenario.
+    scenario_of = selection_scenarios(raw.get("scenarios"))
+    titled: dict[tuple[str, str | None], str] = {}
     for i, node_raw in enumerate(nodes_raw):
         where = f"nodes[{i}]"
         if not isinstance(node_raw, dict):
@@ -770,6 +777,12 @@ def _parse_dataflow_plan_verbose(raw: object) -> tuple[dict | None, list[str]]:
             errors.append(agent_text.message("plan.ref-reused", where=where, ref=repr(ref)))
             continue
         refs.add(ref)
+        title = str(node_raw["title"]).strip()
+        reads = (labels.title_key(title), labels.scenario_key(scenario_of.get(ref)))
+        if reads in titled:
+            errors.append(agent_text.message("plan.title-reused", where=where, title=repr(title), first=titled[reads]))
+            continue
+        titled[reads] = where
         node = {
             "ref": ref,
             # Canonicalise at the BOUNDARY (memo dev/93 D3). A node type has
@@ -966,6 +979,54 @@ def _parse_dataflow_plan_verbose(raw: object) -> tuple[dict | None, list[str]]:
     if errors:
         return None, errors
     return plan, []
+
+
+def selection_scenarios(raw: object) -> dict[str, str]:
+    """Each node a plan's selections name, a ref or an existing node's id, to
+    the name of the scenario that selects it, which the plan's card names it
+    with. Read from the scenarios as they come: on a plan as the model wrote
+    it, a duplicate names no nodes, and its copies come later; on a parsed
+    plan, a duplicate's entry names its copies, which the title checks pass
+    over (each copy takes its original's title, and its original answers for
+    it). An entry that is no selection, or not one that reads, names nothing
+    here, and the scenarios' own check says why."""
+    named: dict[str, str] = {}
+    for entry in raw if isinstance(raw, list) else []:
+        if not (isinstance(entry, dict) and isinstance(entry.get("name"), str) and isinstance(entry.get("nodes"), list)):
+            continue
+        for member in entry["nodes"]:
+            if isinstance(member, str) and member.strip():
+                named.setdefault(member.strip(), entry["name"].strip())
+    return named
+
+
+def titles_taken(plan: dict, kept: Mapping[str, str], kept_scenarios: Mapping[str, str]) -> list[str]:
+    """Why each node *plan* adds cannot be told apart from a node the dataflow
+    keeps, as the plan's card names both: *kept* is each kept node's name by
+    its id, as the card names it (its title, else its template's label,
+    ``labels.node_label``), the nodes the plan removes left out, each read in
+    its scenario as the dataflow holds it now (*kept_scenarios*), as the card
+    reads it, and, when it is in none, in the one the plan selects it into
+    too, as the canvas holds it once the plan lands (a node another scenario
+    holds is the scenarios' check's to refuse); a new node is read by its
+    title, in the scenario the plan selects it into. A duplicate's copies
+    take their originals' titles, and their originals answer for them."""
+    in_plan = selection_scenarios(plan.get("scenarios"))
+    by_key: dict[tuple[str, str | None], str] = {}
+    for node_id, name in kept.items():
+        if not labels.title_key(name):
+            continue
+        held = kept_scenarios.get(node_id)
+        for scenario in [held] if held or node_id not in in_plan else [None, in_plan[node_id]]:
+            by_key.setdefault((labels.title_key(name), labels.scenario_key(scenario)), node_id)
+    taken = []
+    for i, node in enumerate(plan.get("nodes") or []):
+        key = (labels.title_key(node.get("title")), labels.scenario_key(in_plan.get(node.get("ref"))))
+        node_id = None if node.get("copyOf") else by_key.get(key)
+        if node_id is not None:
+            taken.append(agent_text.message("plan.title-taken", where=f"nodes[{i}]", title=repr(node.get("title")),
+                                            node=repr(node_id)))
+    return taken
 
 
 def _plan_node_widgets(node: dict, raw: object, where: str) -> list[str]:

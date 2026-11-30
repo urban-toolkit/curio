@@ -63,6 +63,11 @@ export interface AgentAttachment {
    * and the nodes whose candidates its chat asked for. Empty when it waits
    * for none. */
   waitsForYou?: string[];
+  /** The nodes whose source waits for the user's ask in their Dataset
+   * Finder's chat for another search, the Finder having found no usable
+   * source, for the same agents: the same waits, of a search. Empty when it
+   * waits for none. */
+  waitsForSearch?: string[];
   /** A Dataset Finder's record of its node's source; null for other agents. */
   sourceRecord?: AgentDatasetSourceRecord | null;
   /** Whether a node's Solve from this agent's chat goes ahead: the server's

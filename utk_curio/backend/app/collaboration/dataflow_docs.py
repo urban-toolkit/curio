@@ -117,7 +117,9 @@ it, so every change reaches the doc's tabs and its log:
   attachments, an agent attached or taken off or an attachment's record, is
   told to the tabs of the dataflow's owner and editors
   (:data:`ATTACHMENTS_CHANGED_EVENT`), as :func:`put` tells one too: no change
-  of the doc tells a tab of them.
+  of the doc tells a tab of them. A change of the doc's datasets, by a writer
+  or a tab, tells the same word (:func:`_watch_datasets`): which loaders
+  wait for their source follows the datasets.
 * The whole-dataflow PUT is the one deliberate exception (:func:`put`): its
   transaction makes the doc match the PUT. A dataflow made anew starts through
   :func:`create`.
@@ -396,6 +398,10 @@ class _OpenDoc:
         self.uses = None
         self.uses_touched = False
         self.uses_watching = None
+        #: Whether a transaction since the last commit changed the dataflow's
+        #: datasets, and the observer that notes it (:func:`_watch_datasets`).
+        self.datasets_touched = False
+        self.datasets_watching = None
         # Guarded by this module's lock.
         self.changed_at: Optional[float] = None
         self.dirty_since: Optional[float] = None
@@ -792,6 +798,45 @@ def _attach(entry: _OpenDoc, doc) -> None:
     entry.awareness.observe(entry.on_awareness)
     history.observe(entry)
     owner_uses.watch(entry)
+    _watch_datasets(entry)
+
+
+#: The field of the doc's ``dataflow`` map that holds the dataflow's datasets.
+DATASETS_FIELD = "datasets"
+
+
+def _watch_datasets(entry: _OpenDoc) -> None:
+    """Note each transaction on the open doc *entry* that changes the
+    dataflow's datasets (``entry.datasets_touched``), whoever made it: a
+    writer's (Add to project, the owner's Apply of an editor's request, an
+    applied install) or a tab's. The commit that logs it tells the owner's
+    and the editors' tabs to list their agents again (:func:`_tell_datasets`),
+    since which loaders wait for their source follows the datasets, though
+    no attachment changed. Called as the doc is attached to the entry."""
+    fields = entry.doc.get("dataflow", type=Map)
+    entry.datasets_touched = False
+
+    def on_fields(event) -> None:
+        try:
+            touched = DATASETS_FIELD in set(getattr(event, "keys", None) or {})
+        except Exception:  # noqa: BLE001 - an event that does not read is taken as a change
+            touched = True
+        if touched:
+            entry.datasets_touched = True
+
+    entry.datasets_watching = (fields, fields.observe(on_fields))
+
+
+def _tell_datasets(entry: _OpenDoc) -> None:
+    """When the doc's changes just committed changed the dataflow's datasets
+    (:func:`_watch_datasets`), tell the owner's and the editors' tabs to list
+    their agents again, with the word of a change to the agents'
+    attachments, paced the same way (:func:`_tell_attachments`): a dataset
+    added since a loader's Finder found nothing ends that loader's wait."""
+    if not entry.datasets_touched:
+        return
+    entry.datasets_touched = False
+    _attachments_word.tell(entry.project_id)
 
 
 def _built_anew(entry: _OpenDoc, dataflow: dict) -> None:
@@ -2236,6 +2281,7 @@ def _logged_and_relayed(entry: _OpenDoc, changes: list[tuple[Optional[str], list
                      exc_info=True)
     _relay(entry, changes)
     _changed(entry)
+    _tell_datasets(entry)
     if span is not None and taken:
         history.recorded(entry, _spans(changes, taken, span[0]), point=point)
     return logged

@@ -69,7 +69,8 @@ def _solves_nodes(user_key: str, spec: dict, coord: str, m) -> bool:
 
 
 def _attachment_card(spec: dict, record: dict, user_key: str, *,
-                     waits: dict | None = None, solves: dict | None = None) -> dict:
+                     waits: dict | None = None, solves: dict | None = None,
+                     searches: dict | None = None) -> dict:
     """Attachment record + a resolved name/hooks for its source template (best-effort).
 
     ``intent`` is the record's override when the user edited it, else the
@@ -78,14 +79,17 @@ def _attachment_card(spec: dict, record: dict, user_key: str, *,
     nothing duplicates prompt text into stored state).
 
     A listing of many cards hands each the same *waits*
-    (``dataset_resolution.waiting_on_user`` of *spec*) and *solves*, each
-    agent's ``solvesNodes`` by its coord, filled as the listing meets it: both
-    are read once per listing, not once per card.
+    (``dataset_resolution.waiting_on_user`` of *spec*), *searches*
+    (``dataset_resolution.waiting_for_search``) and *solves*, each agent's
+    ``solvesNodes`` by its coord, filled as the listing meets it: each is
+    read once per listing, not once per card.
     """
     coord = record.get("coord", "")
     m = agents_catalog._resolve_definition(user_key, coord)
     if waits is None:
         waits = agents_dataset_resolution.waiting_on_user(spec)
+    if searches is None:
+        searches = agents_dataset_resolution.waiting_for_search(spec)
     if solves is None:
         solves = {}
     if coord not in solves:
@@ -139,6 +143,11 @@ def _attachment_card(spec: dict, record: dict, user_key: str, *,
         # Dataset Finder's own node, and the nodes whose candidates its chat
         # asked for. Empty when it waits for none.
         "waitsForYou": list(waits.get(record.get("attachmentId"), [])),
+        # The nodes whose source waits for the user's ask in their Dataset
+        # Finder's chat for another search, the Finder having found no usable
+        # source, for the Finder and the chats that asked: the same waits, of
+        # a search. Empty when it waits for none.
+        "waitsForSearch": list(searches.get(record.get("attachmentId"), [])),
         # A Dataset Finder's record of its node's source, or null.
         "sourceRecord": (
             record.get(agents_dataset_resolution.RECORD_KEY)
@@ -188,11 +197,13 @@ def list_project_attachments(user_key: str, project_id: str, *, writes: bool = T
 
 
 def _cards(spec: dict, records: list[dict], user_key: str) -> list[dict]:
-    """Each of *records* as its card, who waits for the user read once and
-    each agent's ``solvesNodes`` once, for every card that agent has."""
+    """Each of *records* as its card, who waits for the user read once, for a
+    pick and for another search, and each agent's ``solvesNodes`` once, for
+    every card that agent has."""
     waits = agents_dataset_resolution.waiting_on_user(spec)
+    searches = agents_dataset_resolution.waiting_for_search(spec)
     solves: dict[str, bool] = {}
-    return [_attachment_card(spec, r, user_key, waits=waits, solves=solves) for r in records]
+    return [_attachment_card(spec, r, user_key, waits=waits, solves=solves, searches=searches) for r in records]
 
 
 def attach_agent(user_key: str, project_id: str, coord: str, target: object) -> dict:

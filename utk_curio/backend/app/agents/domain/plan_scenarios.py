@@ -18,10 +18,12 @@ A plan's ``scenarios`` list holds two kinds of entry:
   is duplicated on the canvas.
 
 Either kind may carry a ``color`` and a ``description``. A node belongs to one
-scenario at most. Parsing expands each duplicate into the plan, so the plan's
-card names every node and connection it adds, and each copy carries
-``copyOf``, the ref it was copied from, which the apply records at
-``metadata.copiedFrom``.
+scenario at most. No two scenarios' names read alike, case and runs of spaces
+aside, which is how a duplicate's ``duplicateOf`` finds the scenario it
+copies too (``labels.scenario_key``). Parsing expands each duplicate into the
+plan, so the plan's card names every node and connection it adds, and each
+copy carries ``copyOf``, the ref it was copied from, which the apply records
+at ``metadata.copiedFrom``.
 """
 from __future__ import annotations
 
@@ -31,7 +33,7 @@ from itertools import count
 from typing import Callable
 
 from utk_curio.backend.app.agents.domain.widget_grammar import sets_by_name, value_problem, values_over
-from utk_curio.backend.app.agents.domain import agent_text
+from utk_curio.backend.app.agents.domain import agent_text, labels
 
 SCENARIOS_MAX = 16
 NAME_MAX_CHARS = 60
@@ -208,7 +210,7 @@ def _duplicate(entry: dict, where: str, plan: dict, by_name: dict, field_error: 
     if err:
         return [], {}, [err]
     source_name = str(entry["duplicateOf"]).strip()
-    source = by_name.get(source_name)
+    source = by_name.get(labels.scenario_key(source_name))
     if source is None:
         return [], {}, [agent_text.message("scenario.duplicate-unknown", where=where, source_name=repr(source_name))]
     refs = {n["ref"] for n in plan["nodes"]}
@@ -260,7 +262,7 @@ def parse_scenarios(raw: object, plan: dict, removed: set, field_error: FieldErr
             errors.append(err)
             continue
         name = str(entry["name"]).strip()
-        if name in by_name:
+        if labels.scenario_key(name) in by_name:
             errors.append(agent_text.message("scenario.name-taken", where=where, name=repr(name)))
             continue
         if (entry.get("nodes") is None) == (entry.get("duplicateOf") is None):
@@ -285,7 +287,7 @@ def parse_scenarios(raw: object, plan: dict, removed: set, field_error: FieldErr
         else:
             members, values, found = _duplicate(entry, where, plan, by_name, field_error, ref_max)
             if not found:
-                stored["duplicateOf"] = str(entry["duplicateOf"]).strip()
+                stored["duplicateOf"] = by_name[labels.scenario_key(entry["duplicateOf"])]["name"]
                 if values:
                     stored["values"] = values
         if found:
@@ -295,7 +297,7 @@ def parse_scenarios(raw: object, plan: dict, removed: set, field_error: FieldErr
             owner[member] = name
         stored["nodes"] = members
         kept.append(stored)
-        by_name[name] = stored
+        by_name[labels.scenario_key(name)] = stored
     if errors:
         return errors
     if kept:

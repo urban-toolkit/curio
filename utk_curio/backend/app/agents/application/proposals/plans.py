@@ -369,6 +369,16 @@ def _mint_dataflow_plan(
     if revision_errors:
         return "refused", "\n- ".join([agent_text.message("plan.revision-targets-invalid")] + revision_errors), None
     remove_node_set = set(remove_nodes)
+    # A new node titled as the card names a node the dataflow keeps reads
+    # alike on the card and the canvas; one the plan removes leaves its name
+    # to its successor.
+    template_labels = node_names.labels_of(available.values())
+    taken = content.titles_taken(plan, {
+        node_id: node_label(node, templates=template_labels) for node_id, node in existing_nodes.items()
+        if node_id not in remove_node_set
+    }, scenario_names(dataflow))
+    if taken:
+        return "refused", "\n- ".join([agent_text.message("plan.titles-taken")] + taken), None
     # #662: widgets and scenarios against the saved dataflow; each scenario
     # takes its color here, so the plan's card shows it.
     scenarios = plan_scenarios.existing_scenarios(spec)
@@ -473,9 +483,9 @@ def _scenarios_taken_now(user_key: str, project_id: str, plan: dict) -> str | No
         return None
     current = plan_scenarios.existing_scenarios(dataflow_docs.live(user_key, project_id) or {})
     owner = {m for s in current for m in s["nodes"]}
-    names = {s["name"] for s in current}
     for scenario in planned:
-        if scenario["name"] in names or any(m in owner for m in scenario.get("nodes") or []):
+        named = plan_scenarios.name_taken(scenario["name"], current) is not None
+        if named or any(m in owner for m in scenario.get("nodes") or []):
             return agent_text.message("change.plan-scenario-taken", name=scenario["name"])
     return None
 
@@ -1727,10 +1737,16 @@ _PLAN_ROW_OFFSET = _NODE_HEIGHT + _NODE_V_GUTTER
 def _plan_depths(nodes: list[dict], edges: list[dict]) -> dict[str, int]:
     """Longest-path depth per plan ref (plans are small DAGs; a cycle — which
     the grammar allows structurally — degrades to BFS-capped depths, never an
-    infinite loop)."""
+    infinite loop), over the plan's data connections: the column each node is
+    laid out in, and its place in a build (``simulation._ordered_plan_refs``).
+    An interaction link carries a selection, often from a view below back up
+    to one above, and runs nothing, as a node's run reads its upstream
+    (``run_plan.ancestors``)."""
     refs = [n["ref"] for n in nodes]
     incoming: dict[str, list[str]] = {r: [] for r in refs}
     for e in edges:
+        if plan_topology.is_interaction_edge(e):
+            continue
         # dev/59: endpoints may name EXISTING nodes — only plan-local wiring
         # contributes to layout depth (existing nodes keep their positions).
         if e["to"] in incoming and e["from"] in incoming:

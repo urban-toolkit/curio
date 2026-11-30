@@ -109,7 +109,8 @@ function AgentCatalogBrowseDrawerContent({
         </>
       }
       subtitle={`${agent.provenance?.publisher ?? "curio"} · v${agent.version}`}
-      metaLeft={agent.id}
+      // The agent's id and its capability ids are code, as its details mark them.
+      metaLeft={<span className={styles.codeText} data-curio-code="true">{agent.id}</span>}
       metaRight={agent.provenance?.trust ?? "built-in"}
       // Agent cards carry no timestamp, so there is nothing to call fresh.
       // Reporting false leaves the meta dot grey rather than inventing recency.
@@ -124,6 +125,7 @@ function AgentCatalogBrowseDrawerContent({
         agent.hooks.length > 0 ? { label: "Attaches to", value: agent.hooks.join(", ") } : null,
       ]}
       tags={agent.capabilities}
+      tagsAreCode
       sections={
         agent.requiresAgents.length > 0 ? (
           <CatalogDrawerSection label="Requires">

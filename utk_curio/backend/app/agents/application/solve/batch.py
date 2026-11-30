@@ -831,6 +831,7 @@ class SolveBatch:
                 outcome = self.results.get(nid)
                 if outcome and nid in node_runs and outcome.get("status") in ("solved", "failed", "skipped"):
                     node_runs[nid] = outcome["status"]
+            ended = self._end_source_waits(spec_doc, wave_ids)
             session["nodeRuns"] = node_runs
             self._keep_checks(session, [nid for nid in wave_ids if nid in node_runs])
             if session.get("phase") == "solving":
@@ -840,9 +841,26 @@ class SolveBatch:
             record["builderSession"] = session
             dataflow_docs.write(
                 self.user_key, self.project_id, spec_doc, self._actor(),
-                on_refused=lambda node_ids: self._changed_meanwhile(node_ids, node_runs),
+                on_refused=lambda node_ids: self._changed_meanwhile(node_ids, node_runs, ended=ended),
             )
         self.current["spec"] = spec_doc
+
+    def _end_source_waits(self, spec: dict, node_ids) -> dict:
+        """Each node of *node_ids* this Solve solved had a round pass: what its
+        Dataset Finder's record waited for, a pick or another search, is over,
+        and the record says so (``dataset_resolution.mark_built_by_its_rounds``),
+        once the node's code lands. Returns, by node, the Finder's attachment
+        with the record and revision it held before, which a write that keeps
+        the node's own code puts back (:meth:`_changed_meanwhile`)."""
+        ended: dict = {}
+        for node_id in node_ids:
+            if (self.results.get(node_id) or {}).get("status") != "solved":
+                continue
+            finder = agents_dataset_resolution.finder_attachment(spec, node_id, user_key=self.user_key) or {}
+            before = (finder.get(agents_dataset_resolution.RECORD_KEY), finder.get("revision"))
+            if agents_dataset_resolution.mark_built_by_its_rounds(spec, node_id, user_key=self.user_key) is not None:
+                ended[node_id] = (finder, *before)
+        return ended
 
     def _keep_checks(self, session: dict, node_ids: list[str]) -> None:
         """The plan's ledger keeps how each node of *node_ids* this Solve
@@ -948,16 +966,27 @@ class SolveBatch:
             agents_askers.account(self.user_key, self.acting_user), "solve",
         )
 
-    def _changed_meanwhile(self, node_ids: tuple, node_runs: dict, session: dict | None = None) -> None:
+    def _changed_meanwhile(self, node_ids: tuple, node_runs: dict, session: dict | None = None, *,
+                           ended: dict | None = None) -> None:
         """The nodes whose code the dataflow kept (``dataflow_docs.write``):
         each took other code after this persist read it, someone's edit, which
         stays. Each is skipped, as a node that holds content is
         (:meth:`apply_contents`), and says why, on the plan's ledger too when
-        this persist keeps the Solve's reasons (*session*)."""
+        this persist keeps the Solve's reasons (*session*). Nothing built it,
+        so what its Dataset Finder's record waited for still waits: the record
+        and its revision this persist ended (*ended*,
+        :meth:`_end_source_waits`) are put back before the write keeps them."""
         for node_id in node_ids:
             self.results[node_id] = {"status": "skipped", "reason": CHANGED_MEANWHILE}
             if node_id in node_runs:
                 node_runs[node_id] = "skipped"
+            if node_id in (ended or {}):
+                finder, record, revision = ended[node_id]
+                finder[agents_dataset_resolution.RECORD_KEY] = record
+                if revision is None:
+                    finder.pop("revision", None)
+                else:
+                    finder["revision"] = revision
         if session is not None:
             self._keep_reasons(session, [node_id for node_id in node_ids if node_id in node_runs])
 
@@ -997,6 +1026,7 @@ class SolveBatch:
             for node_id, outcome in self.results.items():
                 if node_id in node_runs:
                     node_runs[node_id] = outcome["status"] if outcome["status"] != "skipped" else "skipped"
+            ended = self._end_source_waits(spec, list(self.results))
             session["nodeRuns"] = node_runs
             settled = [node_id for node_id in self.results if node_id in node_runs]
             self._keep_checks(session, settled)
@@ -1013,7 +1043,7 @@ class SolveBatch:
             record["builderSession"] = session
             dataflow_docs.write(
                 self.user_key, self.project_id, spec, self._actor(),
-                on_refused=lambda node_ids: self._changed_meanwhile(node_ids, node_runs, session),
+                on_refused=lambda node_ids: self._changed_meanwhile(node_ids, node_runs, session, ended=ended),
             )
         applied = [
             i for i in self.applied_contents if self.results.get(i["nodeId"], {}).get("status") == "solved"

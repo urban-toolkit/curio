@@ -409,10 +409,13 @@ def fill(text: str, values: Mapping[str, str], where: str) -> str:
 
 def message(message_id: str, /, **values: object) -> str:
     """What a check tells a model when it refuses or corrects what the model
-    wrote: the section *message_id* of the base entry's ``messages.md`` as an
-    agent reads it, each ``{name}`` filled with ``values[name]`` as an
-    f-string writes it. Raises :class:`AgentTextError`, naming the section,
-    when the page has no such message or its places and *values* differ."""
+    wrote, or a line an agent's chat says that people read and the agent
+    reads again as its own words, such as a Dataset Finder's when no card
+    shows its candidates: the section *message_id* of the base entry's
+    ``messages.md`` as an agent reads it, each ``{name}`` filled with
+    ``values[name]`` as an f-string writes it. Raises :class:`AgentTextError`,
+    naming the section, when the page has no such message or its places and
+    *values* differ."""
     where = f"{PAGE_PREFIX}{MESSAGES_PAGE}, section {message_id}"
     return fill(section(MESSAGES_PAGE, message_id), {name: format(value, "") for name, value in values.items()}, where)
 

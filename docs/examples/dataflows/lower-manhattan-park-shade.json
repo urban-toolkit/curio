@@ -554,7 +554,7 @@
         "metadata": {
           "keywords": []
         },
-        "title": "Shadow change map"
+        "title": "Towers removed: shadow change map"
       },
       {
         "id": "park-shade-removed-park-change",
@@ -582,7 +582,7 @@
         "metadata": {
           "keywords": []
         },
-        "title": "Park shade change map"
+        "title": "Towers removed: park shade change map"
       },
       {
         "id": "park-shade-capped-change",
@@ -610,7 +610,7 @@
         "metadata": {
           "keywords": []
         },
-        "title": "Shadow change map"
+        "title": "Height cap: shadow change map"
       },
       {
         "id": "park-shade-capped-park-change",
@@ -638,7 +638,7 @@
         "metadata": {
           "keywords": []
         },
-        "title": "Park shade change map"
+        "title": "Height cap: park shade change map"
       }
     ],
     "edges": [

@@ -268,6 +268,21 @@ def held_while_waiting(record: dict | None) -> dict | None:
     return dict(held) if isinstance(held, dict) else {}
 
 
+def newer_on_the_node(node: dict | None, since: dict | None) -> tuple[bool, set[str] | None]:
+    """What *node* holds that came after *since*, what it held when the card
+    its source waits on was offered (:func:`held_while_waiting`): whether its
+    code changed since, and the ids its dataset widgets hold that they did
+    not hold then. With *since* None nothing waits on a card, and all of it
+    counts (``True, None``); a record that kept nothing (an empty *since*)
+    counts nothing. A build's grounding counts it once the gate grounds it
+    (``grounding._node_own_source``)."""
+    now = held_by(node)
+    if since is None:
+        return True, None
+    return (since.get("code") not in (None, now["code"]),
+            set(now["datasets"]) - set(since.get("datasets", now["datasets"]) or ()))
+
+
 def mark_candidates_pending(spec: dict, attachment_id: str, *, count: int,
                             asked_by: str | None = None, discovery_id: str | None = None) -> dict | None:
     """Record that candidates were minted for this node's Dataset Finder, the
@@ -376,16 +391,69 @@ def waiting_on_user(spec: dict | None) -> dict[str, list[str]]:
     pick, or the portal file picked awaits its import. So does each
     attachment whose chat asked for them and holds their card (the record's
     askers, :func:`askers_of`) while it is on the dataflow. A pick that
-    resolves the node, a skip, the node's removal or its Finder taken off
-    ends every wait; an asker's chat cleared ends its own
-    (:func:`forget_asker`)."""
+    resolves the node, a skip, a round of the node that passes
+    (:func:`mark_built_by_its_rounds`), the node's removal or its Finder taken
+    off ends every wait, as the build writes it on the Finder's record; an
+    asker's chat cleared ends its own (:func:`forget_asker`)."""
+    return _waiting_for(spec, WAITS_FOR_PICK)
+
+
+def waiting_for_search(spec: dict | None) -> dict[str, list[str]]:
+    """Who waits for the user's ask for another search, by attachment id: the
+    ids of the nodes it waits on, as :func:`waiting_on_user` says who waits
+    for a pick. A node's Dataset Finder waits while its source waits for
+    another search (:func:`source_wait` ``search``: it found no usable
+    source), until the dataflow holds a dataset it did not hold then
+    (:func:`search_ended`), which ends the wait for a build too; and so does
+    each chat that asked for the node's source, while it is on the dataflow.
+    No ledger state of a whole-plan Solve says it: the listing does."""
+    return _waiting_for(spec, WAITS_FOR_SEARCH)
+
+
+#: A plan node's ledger states once its code landed, and the run a Solve keeps
+#: of a node whose code passed its check (``validate.run_of_verdict``): what
+#: makes a node one its plan counts as built (:func:`built_by_a_plan`).
+PLAN_BUILT_STATES = ("validated", "approved")
+PLAN_BUILT_RUN = "solved"
+
+
+def built_by_a_plan(spec: dict | None) -> set[str]:
+    """The nodes a landed plan of *spec* counts as built: its ledger
+    validated or approved them, or its Solve's run of them passed, as the
+    plan card's rows and the dock read them (``planBuild.isBuiltNode``). Such
+    a node waits for no source, whatever its Finder's record says."""
+    built: set[str] = set()
+    for record in attachments.list_attachments(spec or {}):
+        session = record.get("builderSession")
+        if not isinstance(session, dict):
+            continue
+        states = session.get("nodeStates") or {}
+        built.update(node_id for ref, node_id in (session.get("nodeIds") or {}).items()
+                     if states.get(ref) in PLAN_BUILT_STATES)
+        built.update(node_id for node_id, run in (session.get("nodeRuns") or {}).items() if run == PLAN_BUILT_RUN)
+    return built
+
+
+def _waiting_for(spec: dict | None, wait: str) -> dict[str, list[str]]:
+    """Who waits for the user on a node's source, by attachment id, while the
+    source waits for *wait* (:func:`source_wait`), as the Finder's record
+    says it, which the build writes whenever it ends a wait: unless a dataset
+    the dataflow holds since a search found nothing ended it
+    (:func:`search_ended`), or its plan built the node
+    (:func:`built_by_a_plan`). What the person gives the node on the node
+    keeps the wait until a round of the node passes on it. The node's
+    Dataset Finder and every chat that asked for the source (the record's
+    askers, :func:`askers_of`) on the dataflow wait."""
     records = attachments.list_attachments(spec or {})
     present = {record.get("attachmentId") for record in records}
+    built = built_by_a_plan(spec)
     waits: dict[str, list[str]] = {}
     for record in records:
         target = record.get("target") or {}
         node_id = target.get("targetId")
-        if source_wait(record.get(RECORD_KEY)) != WAITS_FOR_PICK:
+        if source_wait(record.get(RECORD_KEY)) != wait or node_id in built:
+            continue
+        if search_ended(spec, record):
             continue
         if target.get("kind") != "node" or not node_id:
             continue
@@ -444,6 +512,14 @@ def mark_skipped(spec: dict, attachment_id: str, *, literal: str) -> dict | None
     current = record.get(RECORD_KEY)
     if isinstance(current, dict) and current.get("status") == STATE_RESOLVED:
         return None
+    return _needs_nothing(record, literal)
+
+
+def _needs_nothing(record: dict, literal: str) -> dict | None:
+    """Write on the Finder's attachment *record* that its node needs no pick
+    (``not-needed``), *literal* saying why: the record that ends every wait
+    it said. None when it said so already: no write, no revision bump."""
+    current = record.get(RECORD_KEY)
     written = {
         "status": STATE_NOT_NEEDED,
         "skippedBecause": literal[:200],
@@ -458,6 +534,31 @@ def mark_skipped(spec: dict, attachment_id: str, *, literal: str) -> dict | None
     record[RECORD_KEY] = written
     record["revision"] = int(record.get("revision", 1)) + 1
     return written
+
+
+#: Why a node's source waits for nothing once a round of it passed
+#: (:func:`mark_built_by_its_rounds`), as the record's ``skippedBecause``,
+#: which the closed card shows: "the source of the node is grounded already
+#: (its code passed its check), so no pick is needed".
+BUILT_BY_ITS_ROUNDS = "its code passed its check"
+
+
+def mark_built_by_its_rounds(spec: dict, node_id: str, *, user_key: str | None = None) -> dict | None:
+    """A round of the node *node_id* passed, its code checked (a Solve of the
+    whole plan, a row's Solve, Solve this node or a build): the wait its
+    Dataset Finder's record says, for a pick on its card or for the user's
+    ask for another search, is over, as the build ends it, so the record
+    says the node waits for nothing (``not-needed``, as a skip says it), the
+    room hears of the agents' change, and the listing names the node for no
+    one. So is the wait for the import of a portal file picked, which
+    grounds nothing yet: its card closes, and the import's pick on it later
+    is refused, so it changes nothing on the built node. A pick that
+    resolved the node stays: it is the node's source. None when nothing
+    waited, as for a node with no Dataset Finder."""
+    finder = finder_attachment(spec, node_id, user_key=user_key)
+    if finder is None or source_wait(finder.get(RECORD_KEY)) not in (WAITS_FOR_PICK, WAITS_FOR_SEARCH):
+        return None
+    return _needs_nothing(finder, BUILT_BY_ITS_ROUNDS)
 
 
 def resolve_picks(

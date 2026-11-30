@@ -86,6 +86,11 @@
     overflow-wrap: anywhere;
 }
 
+/* The agent's identifier, code as the capability ids under its modes are. */
+.identifier {
+    font-family: var(--curio-font-mono);
+}
+
 .list {
     margin: 0;
     padding-left: 18px;

@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from utk_curio import shipped
 from utk_curio.backend.tests._support.agent_routes import _auth
 from utk_curio.backend.tests.test_agents import test_routes_proposals as routes
@@ -180,6 +182,32 @@ class TestThePlanCard:
         assert "the dataflow already has a scenario named 'Real heights'" in calls[1][-1]["content"]
         assert [s["name"] for s in card["plan"]["scenarios"]] == ["Mapped heights", "Twice as tall"]
 
+    def test_a_scenario_named_like_one_the_dataflow_has_in_another_case_is_refused_naming_the_dataflows(
+        self, client, user_and_token, tmp_curio, alice_project, monkeypatch
+    ):
+        """The mint reads a scenario's name as the plan's grammar and its title
+        check do, case and runs of spaces aside, and names the dataflow's
+        scenario as it is written. Review of #1666, round 3 (R2)."""
+        user, token = user_and_token
+
+        def named():
+            spec = _spec(user, alice_project)
+            spec["dataflow"]["scenarios"] = [{"id": "s0", "name": "Real heights", "color": "#3567c7", "nodes": ["n1"]}]
+            _write_spec(user, alice_project, spec)
+
+        alike = _plan()
+        alike["scenarios"][0]["name"] = alike["scenarios"][1]["duplicateOf"] = "real  Heights"
+        renamed = _plan()
+        renamed["scenarios"][0]["name"] = renamed["scenarios"][1]["duplicateOf"] = "Mapped heights"
+        _, card, calls = _land(
+            client, user, token, alice_project, monkeypatch,
+            replies=[_reply(alike), _reply(renamed)], before_run=named,
+        )
+        assert len(calls) == 2, "a plan naming a scenario as the dataflow does, in another case, landed"
+        feedback = calls[1][-1]["content"]
+        assert "scenarios[0] 'real  Heights': the dataflow already has a scenario named 'Real heights'" in feedback, feedback
+        assert [s["name"] for s in card["plan"]["scenarios"]] == ["Mapped heights", "Twice as tall"]
+
     def test_widgets_on_a_node_that_holds_no_code_are_refused(
         self, client, user_and_token, tmp_curio, alice_project, monkeypatch
     ):
@@ -328,22 +356,40 @@ class TestThePlanLands:
         assert [s["name"] for s in spec["dataflow"]["scenarios"]] == ["Theirs"]
         assert {n["id"] for n in spec["dataflow"]["nodes"]} == {"n1", "n2"}
 
+    @pytest.mark.parametrize("theirs", ["Mine", "mine"])
     def test_a_scenario_whose_name_was_taken_while_the_plan_waited_refuses_it(
-        self, client, user_and_token, tmp_curio, alice_project, monkeypatch
+        self, client, user_and_token, tmp_curio, alice_project, monkeypatch, theirs
     ):
         """The person named a scenario as the plan does while it waited for
-        them: the plan's is never saved beside theirs under one name."""
+        them, or by a name that reads as the plan's, case aside (review of
+        #1666, round 3, R2): the plan's is never saved beside theirs under
+        one name."""
         user, token = user_and_token
         mine = _plan(scenarios=None, removeNodes=["n2"])
         mine["scenarios"] = [{"name": "Mine", "nodes": ["shadows"]}]
         held, second_node = self._wait_for_ana_in_n2(
-            user, alice_project, monkeypatch, {"id": "s0", "name": "Mine", "color": "#3567c7", "nodes": ["n1"]},
+            user, alice_project, monkeypatch, {"id": "s0", "name": theirs, "color": "#3567c7", "nodes": ["n1"]},
         )
         _, card, calls = _land(client, user, token, alice_project, monkeypatch,
                                replies=[_reply(mine), "Ana saved one."], before_run=second_node)
         assert held["by"] is None, "the plan never waited for Ana"
         assert card is None
         assert [s["id"] for s in _spec(user, alice_project)["dataflow"]["scenarios"]] == ["s0"]
+
+    def test_no_apply_saves_a_scenario_whose_name_reads_as_one_the_dataflow_has(self):
+        """The whole-plan apply and the per-node one save a plan's scenarios
+        through one function, which reads a name as the mint does, case and
+        runs of spaces aside. Review of #1666, round 3 (R2)."""
+        from utk_curio.backend.app.agents.application.proposals import plan_scenarios
+
+        spec = {"dataflow": {
+            "nodes": [{"id": "n1"}, {"id": "n2"}],
+            "scenarios": [{"id": "s0", "name": "mine", "color": "#3567c7", "nodes": ["n1"]}],
+        }}
+        proposal = {"plan": {"scenarios": [{"name": "Mine", "color": "#e86a3c", "nodes": ["n2"]}]}}
+        assert plan_scenarios.apply_scenarios(spec, proposal, {}, final=True) == []
+        assert proposal["scenarioStates"] == {"0": "refused"}
+        assert [s["name"] for s in spec["dataflow"]["scenarios"]] == ["mine"]
 
 
 class TestTheSetsAPlanLeaves:

@@ -7,7 +7,7 @@ jest.mock("../../providers/FlowProvider", () => ({
 }));
 
 import { AgentBuilderStrip, PLAN_ACTIONS } from "../../components/agents/attach/AgentBuilderStrip";
-import { planNodeStateFor } from "../../components/agents/attach/chat/chatPanelDerived";
+import { planNodeStateFor, type PlanLive } from "../../components/agents/attach/chat/chatPanelDerived";
 import { AgentChangeCard } from "../../components/agents/content/AgentChangeCard";
 import { ROW_WAIT_WORDS } from "../../components/agents/content/reviewCard/reviewCardText";
 import type { AgentAttachment, AgentChangePart } from "../../services/agents";
@@ -154,12 +154,25 @@ describe("The plan line says a paused build's pause once", () => {
       },
     } as unknown as AgentChangePart;
     const waiting = [...WAITS_FOR_THE_PICK, { nodeId: "nb", kind: "upstream", reason: "upstream node 'a' has no content yet" }];
+    // Both nodes on the canvas the chat hands its cards, neither holding code
+    // yet: a row waits on the canvas's nodes, not on the ledger alone.
+    const live = {
+      solveWaiting: waiting,
+      upstream: {
+        nodes: [
+          { id: "na", name: "Load a", runsCode: true, hasCode: false },
+          { id: "nb", name: "Count b", runsCode: true, hasCode: false },
+        ],
+        edges: [{ id: "a-b", source: "na", target: "nb", sourceHandle: "out", targetHandle: "in" }],
+        waitingForSource: [],
+      },
+    } as PlanLive;
     render(
       <>
         <AgentBuilderStrip attachment={twoNodes} onSolve={jest.fn()} onSimulate={jest.fn()} solveWaiting={waiting} onShowSources={jest.fn()} />
         <AgentChangeCard
           part={card}
-          planNodeState={planNodeStateFor(twoNodes, card, false, { solveWaiting: waiting })}
+          planNodeState={planNodeStateFor(twoNodes, card, false, live)}
           onSolvePlanNode={jest.fn()}
         />
       </>,

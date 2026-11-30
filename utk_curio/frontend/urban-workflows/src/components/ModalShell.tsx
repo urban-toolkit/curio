@@ -77,6 +77,20 @@ export function isTopDrawer(self: HTMLElement | null): boolean {
   return open[open.length - 1] === self;
 }
 
+/**
+ * Whether a drawer is open as a modal dialog over the page: a catalog drawer,
+ * or a top bar's drawer over the canvas, unpinned, over its scrim (its panel
+ * is marked `aria-modal` then, `pinnedDrawer`). It answers Escape itself while
+ * it is the top layer, yet a catalog drawer holds no layer of the stack, so a
+ * panel every drawer opens over, as the agents' chat is, stands down while one
+ * is open: its own listener may run before the drawer's, which only then
+ * answers the Escape. Pinned, or beside the canvas, a drawer is no modal, and
+ * the panels beside it keep their keys.
+ */
+export function modalDrawerOpen(): boolean {
+  return document.querySelector('[data-curio-open-drawer][aria-modal="true"]') !== null;
+}
+
 /** The Escapes a layer answered (`answerEscape`). */
 const answeredEscapes = new WeakSet<Event>();
 

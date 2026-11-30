@@ -23,6 +23,7 @@ jest.mock("reactflow", () => ({
   ...jest.requireActual("reactflow"),
   useReactFlow: () => ({ getNodes: () => [], getEdges: () => [] }),
   useStore: (selector: (state: unknown) => unknown) => selector(mockFlowState),
+  useStoreApi: () => ({ getState: () => mockFlowState, subscribe: () => () => undefined }),
 }));
 jest.mock("../../components/agents/attach/AgentDock", () => ({ AgentDock: () => null }));
 jest.mock("../../components/agents/attach/useAgentCanvasMutations", () => ({

@@ -759,14 +759,32 @@ describe("AgentChangeCard: dev/71 a landed plan's rows: Solve then Run", () => {
   /** A row of the card, by its node's ref. */
   const row = (ref: string) => document.querySelector<HTMLElement>(`[data-curio-plan-row="${ref}"]`)!;
 
+  /** *state* with the plan's two nodes on the canvas the chat hands its cards,
+   *  placed as `na` and `nb`, Load into Analyze, those of *withCode* holding
+   *  code, none by default: a row waits on the canvas's nodes, not on the
+   *  ledger alone (planRowsWaitForUpstreamAndForTheBuild.test.tsx). */
+  const onCanvas = (state: PlanNodeReviewState, withCode: string[] = []): PlanNodeReviewState =>
+    ({
+      ...state,
+      nodeIds: { a: "na", b: "nb" },
+      upstream: {
+        nodes: [
+          { id: "na", name: "Load", runsCode: true, hasCode: withCode.includes("a") },
+          { id: "nb", name: "Analyze", runsCode: true, hasCode: withCode.includes("b") },
+        ],
+        edges: [{ id: "a-b", source: "na", target: "nb", sourceHandle: "out", targetHandle: "in" }],
+        waitingForSource: [],
+      },
+    }) as PlanNodeReviewState;
+
   it("a row that waits upstream says after which node, and no row lists what it needs", () => {
-    renderRows({ appliedRefs: ["a", "b"] });
+    renderRows(onCanvas({ appliedRefs: ["a", "b"] }));
     expect(within(row("b")).getByText("after Load")).toBeInTheDocument();
     expect(screen.queryByText("needs: Load")).toBeNull();
   });
 
   it("Solve shows only where it can run: the node after an unbuilt one waits, saying after which", () => {
-    renderRows({ appliedRefs: ["a", "b"], nodeStates: { a: "created", b: "created" } });
+    renderRows(onCanvas({ appliedRefs: ["a", "b"], nodeStates: { a: "created", b: "created" } }));
     expect(screen.queryByRole("button", { name: "Solve node Analyze" })).toBeNull();
     expect(within(row("b")).getByText("after Load")).toBeInTheDocument();
     // The first node has no upstream: it can be solved now.
@@ -775,8 +793,9 @@ describe("AgentChangeCard: dev/71 a landed plan's rows: Solve then Run", () => {
 
   it("Solve comes once upstream is built, and targets the ref; a built row shows the tick of the check it holds", async () => {
     const onSolve = jest.fn().mockResolvedValue(undefined);
+    // Load's code landed on the canvas, as its ledger says.
     renderRows(
-      { appliedRefs: ["a", "b"], nodeStates: { a: "approved", b: "created" }, nodeChecks: { a: "ran" } },
+      onCanvas({ appliedRefs: ["a", "b"], nodeStates: { a: "approved", b: "created" }, nodeChecks: { a: "ran" } }, ["a"]),
       { onSolve },
     );
     const solveB = screen.getByRole("button", { name: "Solve node Analyze" });
@@ -792,7 +811,8 @@ describe("AgentChangeCard: dev/71 a landed plan's rows: Solve then Run", () => {
   });
 
   it("a validated upstream (its code landed) is enough for the next node's Solve, and claims no check it does not hold", () => {
-    renderRows({ appliedRefs: ["a", "b"], nodeStates: { a: "validated", b: "created" } });
+    // Load's code landed on the canvas, as its ledger says.
+    renderRows(onCanvas({ appliedRefs: ["a", "b"], nodeStates: { a: "validated", b: "created" } }, ["a"]));
     expect(screen.getByRole("button", { name: "Solve node Analyze" })).toBeEnabled();
     expect(within(row("a")).queryByRole("img")).toBeNull();
     expect(within(row("a")).getByText("Not checked")).toBeInTheDocument();
@@ -875,7 +895,7 @@ describe("AgentChangeCard: dev/71 a landed plan's rows: Solve then Run", () => {
   });
 
   it("a row awaiting the person's pick says Needs a source, and offers no Solve: the pick goes on by itself", () => {
-    renderRows({ appliedRefs: ["a", "b"], nodeStates: { a: "awaiting-source", b: "created" } });
+    renderRows(onCanvas({ appliedRefs: ["a", "b"], nodeStates: { a: "awaiting-source", b: "created" } }));
     expect(within(row("a")).getByText("Needs a source")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Solve node Load" })).toBeNull();
     // The node it feeds waits for it, which is named.

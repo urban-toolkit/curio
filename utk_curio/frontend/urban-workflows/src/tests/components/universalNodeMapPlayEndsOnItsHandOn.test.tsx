@@ -45,8 +45,17 @@ import type { ReactFlowInstance } from "reactflow";
  * server, and the run's end.
  */
 const mockEvents: string[] = [];
-/** NodeEditor's widgets pass, which a test can hold: the sends it holds wait. */
-const mockWidgetsPass: { held: boolean; waiting: Array<() => void> } = { held: false, waiting: [] };
+/**
+ * NodeEditor's widgets pass, which a test can hold: the sends it holds wait.
+ * With *refuses*, it refuses the document as NodeEditor's `resolveError` does
+ * (an input it cannot resolve): the node shows that error, set from outside,
+ * and nothing reaches the grammar.
+ */
+const mockWidgetsPass: { held: boolean; waiting: Array<() => void>; refuses: string | null } = {
+  held: false,
+  waiting: [],
+  refuses: null,
+};
 /** What each document the editor handed the grammar returned, in order. */
 const mockApplies: Array<Promise<void>> = [];
 /** The reads of rows a test holds, by artifact, each until the test lets it answer. */
@@ -68,12 +77,19 @@ jest.mock("../../components/editing/NodeEditor", () => {
   const React = require("react");
   return {
     __esModule: true,
-    default: ({ setSendCodeCallback, applyGrammar, output, contentComponent }: any) => {
+    default: ({ setSendCodeCallback, applyGrammar, output, contentComponent, setOutputCallback }: any) => {
       const [sent, setSent] = React.useState(null);
       React.useEffect(() => {
         // The play entry point, registered on mount as the real editor does.
         setSendCodeCallback((code: string) => {
-          const pass = () => setSent((last: any) => ({ code, sends: (last?.sends ?? 0) + 1 }));
+          const pass = () => {
+            if (mockWidgetsPass.refuses !== null) {
+              mockEvents.push("the widgets pass refuses the document");
+              setOutputCallback?.({ code: "error", content: mockWidgetsPass.refuses });
+              return;
+            }
+            setSent((last: any) => ({ code, sends: (last?.sends ?? 0) + 1 }));
+          };
           if (mockWidgetsPass.held) mockWidgetsPass.waiting.push(pass);
           else pass();
         });
@@ -159,7 +175,8 @@ jest.mock(
 );
 
 import UniversalNode from "../../components/UniversalNode";
-import ProvenanceProvider from "../../providers/ProvenanceProvider";
+import ProvenanceProvider, { useProvenanceContext, type NodeExecRecord } from "../../providers/ProvenanceProvider";
+import { formatDate, mapTypes } from "../../utils/formatters";
 import { usePlayAll } from "../../providers/flow/usePlayAll";
 import type { PlayAllState } from "../../providers/flow/usePlayAll";
 import { useApplyOutput } from "../../providers/flow/useApplyOutput";
@@ -181,6 +198,10 @@ const PLAYED_POINTS = { path: "art-played-points", dataType: "geodataframe" };
 const PLAYED_FRAME = { path: "art-played-frame", dataType: "dataframe" };
 /** The words of that refusal. */
 const PLAYED_REFUSAL = "input_0 has no geometry column";
+/** Rows that reach the map later, with no run: points it draws on its own. */
+const REDRAWN = { path: "art-redrawn", dataType: "geodataframe" };
+/** What the widgets pass says when it refuses a Play's document. */
+const WIDGETS_REFUSAL = "input_0 has no column named stables";
 
 /** The flow's edges and run states, the same objects on every read, as the canvas keeps them. */
 const EDGES = [{ id: "loader-map", source: "loader", target: "map" }];
@@ -213,6 +234,19 @@ const canvas: {
 
 /** The map's data as the canvas holds it now. */
 const mapData = () => canvas.nodes().find((node) => node.id === "map")?.data;
+
+/**
+ * The map's history, as the Provenance drawer lists its runs: the entries the
+ * canvas's ProvenanceProvider filed for it, read where the provider keeps
+ * them (a canvas bound to no dataflow's doc keeps them in the browser).
+ */
+const history: { entries: () => NodeExecRecord[] } = { entries: () => [] };
+
+function HistoryProbe() {
+  const { provenanceGraphNodesRef } = useProvenanceContext();
+  history.entries = () => provenanceGraphNodesRef.current["map"] ?? [];
+  return null;
+}
 
 /**
  * Where `propagateDownstreamInputs` takes a node's rows to the nodes it feeds
@@ -289,6 +323,7 @@ function Canvas({ data }: { data: any }) {
   return (
     <MockFlowContext.Provider value={flow}>
       <ProvenanceProvider>
+        <HistoryProbe />
         <UniversalNode data={map.data} isConnectable />
       </ProvenanceProvider>
     </MockFlowContext.Provider>
@@ -314,6 +349,7 @@ beforeEach(() => {
     "art-loaded": { dataType: "geodataframe", data: ONE_ROW },
     "art-played-points": { dataType: "geodataframe", data: ONE_ROW },
     "art-played-frame": { dataType: "dataframe", data: { zone: ["n", "s"], pop: [1, 2] } },
+    "art-redrawn": { dataType: "geodataframe", data: ONE_ROW },
   };
   mockEvents.length = 0;
   mockApplies.length = 0;
@@ -322,6 +358,7 @@ beforeEach(() => {
   reports.length = 0;
   mockWidgetsPass.held = false;
   mockWidgetsPass.waiting = [];
+  mockWidgetsPass.refuses = null;
   mockMarkNodeErrored.mockClear();
   stubWebGpu();
   // The map's own drawing is held in the grammar's run until a test lets it end.
@@ -526,6 +563,183 @@ test("guard: a Play with no drawing under way ends on its own drawing's hand-on"
     "the map shows success",
   ]);
   expect(reports).toEqual([{ status: "ok" }]);
+});
+
+/**
+ * The Play's entry in the map's history (step 5.12 of the agent chat plan).
+ * Dev 0.17.450 listed each Play that overtook a drawing once, but from the
+ * overtaken drawing's hand-on, about 2 s after the Play reached the map
+ * (ci-reports/font-and-hand-on-dev-1129, side finding 2), while a Play with
+ * no drawing under way is listed from when it reached the map. The entry is
+ * the Play's own drawing's, its kinds and its document the Play's; that
+ * drawing starts once the one it waited behind has ended, and its run was
+ * dated from there.
+ *
+ * The clock the entries are dated by is the test's: `Date` alone is stopped,
+ * at the second each phase sets, and every timer, the microtask queue and the
+ * animation frames run as they do on the canvas.
+ */
+describe("the map's history lists a Play once, from when it reached the map", () => {
+  /** Every clock but `Date` stays the page's own. */
+  const REAL = [
+    "hrtime", "nextTick", "performance", "queueMicrotask", "requestAnimationFrame", "cancelAnimationFrame",
+    "requestIdleCallback", "cancelIdleCallback", "setImmediate", "clearImmediate", "setInterval",
+    "clearInterval", "setTimeout", "clearTimeout",
+  ] as const;
+  /** The moment *second* of one minute, as the canvas's clock reads it. */
+  const second = (s: number) => new Date(2026, 10, 29, 10, 9, s);
+  /** Stop the clock at *s*. */
+  const at = (s: number) => jest.setSystemTime(second(s));
+  /** A run's time as its entry keeps it. */
+  const stamp = (s: number) => formatDate(second(s));
+  /** Each entry's start and end, in order. */
+  const times = () => history.entries().map((entry) => [entry.startTime, entry.endTime]);
+
+  beforeEach(() => {
+    jest.useFakeTimers({ doNotFake: [...REAL] });
+    at(0);
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  test("repro: a Play whose drawing waited behind the map's own drawing is listed from when it reached the map", async () => {
+    const releasePlayedPoints = holdRead("art-played-points");
+    await drawingOnItsOwn();
+    at(1);
+    await playsServerPart(PLAYED_POINTS);
+    await playsBrowserPart();
+    at(3);
+    await ownDrawingEnds();
+    at(5);
+    await playedRowsArrive(releasePlayedPoints);
+
+    expect(mockEvents).toContain(RUN_ENDS);
+    expect(times()).toEqual([[stamp(1), stamp(5)]]);
+  });
+
+  test("repro: a Play whose document was still in the widgets pass when the map's own drawing ended is listed from when it reached the map", async () => {
+    const releasePlayedPoints = holdRead("art-played-points");
+    await drawingOnItsOwn();
+    at(1);
+    await playsServerPart(PLAYED_POINTS);
+    mockWidgetsPass.held = true;
+    await playsBrowserPart();
+    at(3);
+    await ownDrawingEnds();
+    at(4);
+    mockWidgetsPass.held = false;
+    await act(async () => {
+      mockWidgetsPass.waiting.splice(0).forEach((pass) => pass());
+    });
+    at(5);
+    await playedRowsArrive(releasePlayedPoints);
+
+    expect(mockEvents).toContain(RUN_ENDS);
+    expect(times()).toEqual([[stamp(1), stamp(5)]]);
+  });
+
+  test("guard: the drawing a Play overtook files no entry, and the Play's entry is its own drawing's", async () => {
+    const releasePlayedPoints = holdRead("art-played-points");
+    await drawingOnItsOwn();
+    at(1);
+    await playsServerPart(PLAYED_POINTS);
+    await playsBrowserPart();
+    at(3);
+    await ownDrawingEnds();
+    at(5);
+    await playedRowsArrive(releasePlayedPoints);
+
+    // One entry: the overtaken drawing's rows went on, and filed none. It
+    // ends when the Play's own drawing ended, after its own hand-on, and
+    // holds the kinds the Play handed the map and the document it drew.
+    const [entry, ...more] = history.entries();
+    expect(more).toEqual([]);
+    expect(entry).toMatchObject({
+      endTime: stamp(5),
+      inputs: mapTypes([PLAYED_POINTS.dataType]),
+      outputs: mapTypes([PLAYED_POINTS.dataType]),
+      code: MAP,
+    });
+    expect(mockEvents.indexOf(handsOn(LOADED))).toBeLessThan(mockEvents.indexOf(handsOn(PLAYED_POINTS)));
+  });
+
+  test("guard: a Play with no drawing under way is listed from when it reached the map, after the drawing before it", async () => {
+    const releasePlayedPoints = holdRead("art-played-points");
+    await drawingOnItsOwn();
+    at(1);
+    await ownDrawingEnds();
+    at(2);
+    await playsServerPart(PLAYED_POINTS);
+    await playsBrowserPart();
+    at(4);
+    await playedRowsArrive(releasePlayedPoints);
+
+    expect(times()).toEqual([[stamp(0), stamp(1)], [stamp(2), stamp(4)]]);
+  });
+
+  test("repro: a Play the widgets pass refused leaves its moment to no later drawing", async () => {
+    // A Play overtakes the map's own drawing, and the widgets pass refuses its
+    // document (review of #1666, round 2): the run ends in that error, set on
+    // the node from outside, and nothing reaches the grammar.
+    await drawingOnItsOwn();
+    at(1);
+    await playsServerPart(PLAYED_POINTS);
+    mockWidgetsPass.refuses = WIDGETS_REFUSAL;
+    await playsBrowserPart();
+    expect(reports).toEqual([{ status: "error", message: expect.stringContaining(WIDGETS_REFUSAL) }]);
+    expect(mockEvents).toContain(RUN_ENDS);
+    at(3);
+    await ownDrawingEnds();
+    // Later, new rows reach the map, and it draws them on its own: no run asked for that drawing.
+    mockWidgetsPass.refuses = null;
+    at(5);
+    await act(async () => {
+      handTheMap({ input: REDRAWN });
+    });
+    await waitFor(() => expect(history.entries()).toHaveLength(1));
+
+    // It is listed from its own start, not from when the refused Play reached the map.
+    expect(times()).toEqual([[stamp(5), stamp(5)]]);
+    expect(mockEvents).toContain(handsOn(REDRAWN));
+  });
+
+  test("repro: a Play whose run ends on any outside output, while its document waits, leaves its moment to no later drawing", async () => {
+    // A Play overtakes the map's own drawing while its document waits in the
+    // widgets pass. Its run ends there: the node is given back what it showed
+    // before, from outside (useServerRun's `showOnNode`, `played.before`), an
+    // output that is neither a success nor an error. Its document then finds
+    // the node no longer running, and draws nothing (review of #1666, round 3).
+    await drawingOnItsOwn();
+    at(1);
+    await playsServerPart(PLAYED_POINTS);
+    mockWidgetsPass.held = true;
+    await playsBrowserPart();
+    expect(mockWidgetsPass.waiting).toHaveLength(1);
+    await act(async () => {
+      handTheMap({ serverOutput: { seq: 2, output: { code: "", content: "" } } });
+    });
+    expect(mapData().output?.code).toBe("");
+    await act(async () => {
+      canvas.cancelRun();
+    });
+    at(3);
+    await ownDrawingEnds();
+    mockWidgetsPass.held = false;
+    await act(async () => {
+      mockWidgetsPass.waiting.splice(0).forEach((pass) => pass());
+    });
+    // Later, new rows reach the map, and it draws them on its own: no run asked for that drawing.
+    at(5);
+    await act(async () => {
+      handTheMap({ input: REDRAWN });
+    });
+    await waitFor(() => expect(history.entries()).toHaveLength(1));
+
+    // It is listed from its own start, not from when the ended Play reached the map.
+    expect(times()).toEqual([[stamp(5), stamp(5)]]);
+    expect(mockEvents).toContain(handsOn(REDRAWN));
+  });
 });
 
 test("guard: a drawing that ends during the run's part on the server keeps its outcome, and the Play ends on its own drawing's hand-on", async () => {
