@@ -65,7 +65,7 @@ from typing import Any, Iterable, NamedTuple, Optional
 
 from pycrdt import Map, write_message
 
-from utk_curio.backend.app.collaboration import dataflow_docs, doc_mapping, room_state
+from utk_curio.backend.app.collaboration import client_ids, dataflow_docs, doc_mapping, room_state
 from utk_curio.backend.app.common import record_clock
 from utk_curio.backend.app.projects import saved_joins, storage
 from utk_curio.backend.config import COLLAB_NAMESPACE
@@ -1971,7 +1971,9 @@ def copy_history(from_key: str, from_id: str, to_key: str, to_id: str) -> bool:
     for doc_id in sorted({point.get("doc") for point in copied if isinstance(point.get("doc"), str)}):
         logs = source / dataflow_docs.LOG_DIR / doc_id
         if logs.is_dir():
-            shutil.copytree(logs, target / dataflow_docs.LOG_DIR / doc_id, dirs_exist_ok=True)
+            # Who held each client id is the dataflow's own: the copy's doc is built anew.
+            shutil.copytree(logs, target / dataflow_docs.LOG_DIR / doc_id, dirs_exist_ok=True,
+                            ignore=shutil.ignore_patterns(client_ids.FILE))
     _write_points(to_key, to_id, copied)
     storage.drop_history_aside(to_key, to_id)
     return True
