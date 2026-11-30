@@ -11,11 +11,12 @@ hostile or merely broken portal response from steering a request:
    ``resource_id_re`` BEFORE it is interpolated into any URL. Ids reach us
    from search results, from saved agent proposals and from URLs a user typed,
    so none of them is trusted.
-2. Every URL a provider builds starts with the manifest's ``provider.baseUrl``.
-   Enforced centrally by :func:`assert_on_base`, the same posture
-   ``packages/build_deps.py`` takes with its registry. Redirects OFF the base
-   are still fine - CDN-hosted files are normal - and each hop is re-checked by
-   the address policy.
+2. Every URL a provider builds is on the manifest's ``provider.baseUrl``: the
+   same scheme, host and port, with no user name, and a path under the base's,
+   compared by their parts (``egress_policy.on_base``). Enforced centrally by
+   :func:`assert_on_base`, the same check ``packages/builder/deps.py`` holds
+   its registry's URLs to. Redirects OFF the base are still fine - CDN-hosted
+   files are normal - and each hop is re-checked by the address policy.
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ import re
 from typing import ClassVar, Protocol
 from urllib.parse import quote
 
+from utk_curio.backend.app.common.egress_policy import on_base
 from utk_curio.backend.app.discovery.domain.errors import (
     CapabilityUnsupported,
     ResourceNotFound,
@@ -84,7 +86,8 @@ class BaseProvider:
         return self.manifest.provider.base_url
 
     def assert_on_base(self, url: str) -> str:
-        """Refuse a URL that does not start with this source's base.
+        """Refuse a URL that is not on this source's base
+        (``egress_policy.on_base``).
 
         A search response is remote data. Without this, a portal that returned
         a crafted ``url`` field could steer request CONSTRUCTION anywhere the
@@ -92,7 +95,7 @@ class BaseProvider:
         """
         if not self.base:
             raise CapabilityUnsupported(f"{self.manifest.id} declares no base URL")
-        if not url.startswith(self.base):
+        if not on_base(url, self.base):
             raise ResourceNotFound(
                 f"{self.manifest.name} returned a URL outside its own site"
             )

@@ -22,8 +22,9 @@ The resolver is injectable so tests never touch the network.
 from __future__ import annotations
 
 import ipaddress
+import re
 import socket
-from urllib.parse import urlparse, urlsplit
+from urllib.parse import unquote, urlparse, urlsplit
 
 ALLOWED_SCHEMES = ("https", "http")
 DEFAULT_PORTS = {"https": 443, "http": 80}
@@ -110,6 +111,100 @@ def url_origin(url: str) -> tuple[str, str, int | None] | None:
     except ValueError:
         return None
     return (scheme, host, port) if scheme and host else None
+
+
+#: An ASCII control character. ``urlsplit`` drops a tab or a line break from
+#: anywhere in a URL, and strips control characters in front of one, before it
+#: reads it; the HTTP client keeps them.
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def split_unambiguous(url: str):
+    """``urlsplit(url)``, or None when the HTTP client could read *url*'s host
+    otherwise than ``urlsplit`` does, or *url* does not parse.
+
+    They read most URLs alike, and differ in two ways: ``urlsplit`` drops a
+    tab or a line break, and strips control characters in front, before it
+    reads; and urllib3, which requests sends through, ends an authority at a
+    backslash, where ``urlsplit`` reads on to the next ``/``. So a URL holding
+    a control character, or whose authority holds a backslash, has no single
+    reading.
+    """
+    if not isinstance(url, str) or _CONTROL.search(url):
+        return None
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return None
+    return None if "\\" in parts.netloc else parts
+
+
+def on_base(url: str, base: str) -> bool:
+    """Whether *url* is on the site *base* names, compared by their parts and
+    never by their text: the same scheme; the same host, lowercased, in the
+    form DNS is asked it (:func:`_dns_name`); the same port, one not written
+    being its scheme's; no user name or password; and, when *base* has a path,
+    a path at it or under it, segment by segment (:func:`_at_or_under`). A URL
+    with no single reading (:func:`split_unambiguous`) is on no base.
+
+    The one check of a URL against a base: a Discovery source's
+    (``BaseProvider.assert_on_base``, a CKAN file, a Hugging Face listing's
+    next page, Overture's catalog, a bucket's file) and a package build's
+    registry (``packages/builder/deps.py``), where remote data names the URL.
+    """
+    here, there = _site(url), _site(base)
+    if here is None or there is None or here[:3] != there[:3]:
+        return False
+    root = there[3].rstrip("/")
+    return not root or _at_or_under(here[3], root)
+
+
+def _site(url: str) -> tuple[str, str, int | None, str] | None:
+    """*url*'s scheme, host as DNS is asked it, port and path, or None for a
+    URL with no single reading, with a user name or password, or whose host
+    IDNA refuses."""
+    parts = split_unambiguous(url)
+    origin = url_origin(url) if parts is not None and "@" not in parts.netloc else None
+    if origin is None:
+        return None
+    scheme, host, port = origin
+    name = _dns_name(host)
+    return None if name is None else (scheme, name, port, parts.path)
+
+
+def _dns_name(host: str) -> str | None:
+    """*host*, lowercased, with each label that is not ASCII in the IDNA 2008
+    form urllib3 encodes it to before it connects, or None for a label IDNA
+    2008 refuses. Never the standard library's ``idna`` codec, IDNA 2003,
+    which maps some labels onto others (``ß`` onto ``ss``) where urllib3
+    encodes each label as it is written."""
+    if host.isascii():
+        return host
+    try:
+        import idna  # what urllib3 encodes a host with; requests depends on it
+    except ImportError:
+        return None
+    try:
+        return ".".join(
+            label if label.isascii() else idna.encode(label, strict=True, std3_rules=True).decode("ascii")
+            for label in host.split(".")
+        )
+    except UnicodeError:  # idna.IDNAError is one
+        return None
+
+
+def _at_or_under(path: str, root: str) -> bool:
+    """Whether *path* is *root* or under it, segment by segment, holding no
+    segment that a client or a server resolves to another place: ``.`` or
+    ``..``, percent-encoded or not, followed by ``;`` parameters or not
+    (Tomcat reads ``..;`` as ``..``), or set off by an encoded slash or a
+    backslash."""
+    if path != root and not path.startswith(root + "/"):
+        return False
+    return not any(
+        segment.split(";", 1)[0] in (".", "..")
+        for segment in re.split(r"[/\\]", unquote(path))
+    )
 
 
 def check_url(

@@ -3002,7 +3002,7 @@ A provider is one module in [`providers/`](../utk_curio/backend/app/discovery/pr
 Every provider keeps two invariants:
 
 1. A `resourceId` is validated against the provider's own pattern **before** it goes into any URL. Ids arrive from search results, saved agent proposals and typed URLs, so none is trusted.
-2. Every URL a provider builds starts with the manifest's `baseUrl` (`assert_on_base`). Redirects off the base are allowed and each hop is re-checked; it is construction that is pinned. The `direct` provider has no base and relies on the egress check alone.
+2. Every URL a provider builds is on the manifest's `baseUrl` (`assert_on_base`): the same scheme, host and port, with no user name, and a path under the base's, compared by their parts (`on_base` in `common/egress_policy.py`, which every check of a URL against a base uses). Redirects off the base are allowed and each hop is re-checked; it is construction that is pinned. The `direct` provider has no base and relies on the egress check alone.
 
 ### Tests
 

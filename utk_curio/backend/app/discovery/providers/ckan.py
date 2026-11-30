@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import re
 
+from utk_curio.backend.app.common.egress_policy import on_base
 from utk_curio.backend.app.discovery.domain.errors import ProviderError, ResourceNotFound
 from utk_curio.backend.app.discovery.domain.resource import (
     DownloadTarget,
@@ -227,7 +228,7 @@ class CkanProvider(BaseProvider):
         if not url:
             raise ResourceNotFound(f"{resource_id} has no download URL")
         chosen = self.pick_format(fmt or _format_of(match))
-        if not url.startswith(self.base):
+        if not on_base(url, self.base):
             # The one place a download may leave the portal, and only when the
             # operator said so for this source.
             if not self.manifest.capabilities.allow_off_base_distributions:
