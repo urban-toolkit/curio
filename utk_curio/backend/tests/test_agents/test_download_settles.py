@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import pytest
 
+from utk_curio.backend.app.agents.application import attachments
 from utk_curio.backend.app.agents.application import dataset_resolution as dr
 from utk_curio.backend.app.agents.application.proposals import acquire
 from utk_curio.backend.app.agents.application.solve import budgets
@@ -235,7 +236,10 @@ AS_MAIN_WROTE_IT = "as main wrote it before #1670"
 def _as_main_wrote_it(h) -> None:
     """The loader's Finder record as main wrote it before #1670, for a pick
     whose only download failed: resolved, the failed row still claiming its
-    download beside why it failed, and what came next promising a build."""
+    download beside why it failed, and what came next promising a build.
+    The build then went on with the loader, which failed its rounds: the
+    plan's ledger holds it failed, and the build paused on that failure, as
+    dev's dataflow A holds them."""
     with projects_storage.spec_write_lock(h.ukey, h.pid):
         spec = dataflow_docs.live(h.ukey, h.pid)
         state = dr.finder_attachment(spec, h.load)[dr.RECORD_KEY]
@@ -243,14 +247,19 @@ def _as_main_wrote_it(h) -> None:
         for pick in state["picks"]:
             pick["acquirable"] = True
         state["next"] = "The Dataflow Builder builds Load boundaries from it."
+        session = attachments.get_attachment(spec, h.att)["builderSession"]
+        session["nodeStates"]["load"] = "failed"
+        session["pauseReason"] = {"kind": "validation-failed", "ref": "load",
+                                  "message": "validation failed and nothing was written"}
         dataflow_docs.write(h.ukey, h.pid, spec, dataflow_docs.by_curio(h.ukey, "dataset"))
 
 
 class TestARecordWhoseOnlyPickFailedWaitsForAnotherPick:
     """dev's dataflow A holds such a record from main's old bug: its card read
     Recorded and offered no other pick, the Finder waited for no one, and its
-    loader's rounds ran on no tie. It reads as #1670 writes such a record
-    now, with no migration: both shapes answer alike."""
+    loader's rounds ran on no tie: a build's Resume of its failed loader ran
+    them again. It reads as #1670 writes such a record now, with no
+    migration: both shapes answer alike, and the Resume asks no builder."""
 
     @pytest.mark.parametrize("shape", [AS_1670_WRITES_IT, AS_MAIN_WROTE_IT])
     def test_the_card_offers_its_rows_again_and_the_loader_waits_for_a_pick(

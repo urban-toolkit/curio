@@ -56,8 +56,7 @@ MADE = (
 
 @pytest.fixture()
 def auth(user_and_token):
-    _user, token = user_and_token
-    return {"Authorization": f"Bearer {token}"}
+    return {"Authorization": f"Bearer {user_and_token[1]}"}
 
 
 @pytest.fixture()
@@ -72,12 +71,13 @@ def _provider(transport=None):
 
 
 def _asks_again_at_once(monkeypatch, *, within: float | None = None) -> None:
-    """A download asks a portal that makes its file again with no pause, and
-    gives up after *within* seconds when given."""
+    """A download asks a portal that makes its file again after a short
+    pause, under the source's limit of requests a minute, and gives up after
+    *within* seconds when given."""
     from utk_curio.backend.app.discovery.application import acquire as acquire_mod
 
-    monkeypatch.setattr(acquire_mod, "FIRST_PAUSE_S", 0.01, raising=False)
-    monkeypatch.setattr(acquire_mod, "LONGEST_PAUSE_S", 0.01, raising=False)
+    monkeypatch.setattr(acquire_mod, "FIRST_PAUSE_S", 0.05, raising=False)
+    monkeypatch.setattr(acquire_mod, "LONGEST_PAUSE_S", 0.05, raising=False)
     if within is not None:
         monkeypatch.setattr(acquire_mod, "MADE_WITHIN_S", within, raising=False)
 
@@ -111,7 +111,7 @@ class TestTheDownloadAsksArcgisHubToMakeTheFile:
     def test_a_csv_export_names_no_spatial_reference(self):
         """Esri's client names one for GeoJSON and KML alone, the formats that
         hold only WGS 84."""
-        provider, _ = _provider()
+        provider = _provider()[0]
         assert provider.download_url(LAYER, "csv").url == f"{ITEM}/csv?redirect=false&layers=0"
 
 
@@ -179,7 +179,7 @@ class TestAnItemArcgisHubMakesNoFileOfSaysSo:
 
     def test_a_layer_of_a_feature_service_keeps_its_download(self):
         """Guard: the layer's description says nothing against its download."""
-        provider, _ = _provider(_OneDocument(json.dumps(A_LAYER)))
+        provider = _provider(_OneDocument(json.dumps(A_LAYER)))[0]
         detail = provider.describe(LAYER)
         assert detail.resource.name == "Chicago zip code boundary"
         assert getattr(detail, "unavailable_reason", None) is None
@@ -192,7 +192,7 @@ def test_who_asks_to_hear_of_a_downloads_end_hears_of_it(client, auth, live, use
     ``proposals/acquire.py``). A job of another account is none of theirs."""
     from utk_curio.backend.app.discovery.service import DiscoveryService
 
-    user, _token = user_and_token
+    user = user_and_token[0]
     started = acquire(client, auth, HUB, "0" * 32 + "_7", format="geojson").get_json()
     heard: list[dict] = []
     service = DiscoveryService(str(user.id), user=user)
