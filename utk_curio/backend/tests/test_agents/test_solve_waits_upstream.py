@@ -157,16 +157,21 @@ def _with_a_chart(h) -> None:
 def _asked_by_node(h, monkeypatch, answers: dict, order: list | None = None) -> dict:
     """How many times the builder of each node of *answers* is asked, by node
     id, from now on, each answered with the node's reply: a call whose framed
-    task carries the node's id as its own (an upstream row carries it under
-    ``id``). Each call's node id goes on *order*, when given, as it is made.
-    Every other call goes to the harness."""
+    task is the node's own, which alone carries the node's goal under
+    ``intent``. A task of a node below it carries its goal under ``goal``, and
+    its id under ``nodeId`` once it produced an output (``upstreamOutputs``).
+    Each call's node id goes on *order*, when given, as it is made. Every
+    other call goes to the harness."""
     run = providers.run_chat_turn
+    goals = {node.get("id"): node.get("goal") for node in (h.spec().get("dataflow") or {}).get("nodes") or []}
+    assert all(goals.get(node_id) for node_id in answers), goals
+    marks = {node_id: '"intent": ' + json.dumps(goals[node_id], ensure_ascii=False) for node_id in answers}
     asked: dict = {}
 
     def _run(config, messages, **kwargs):
         frame = (messages[-1].get("content") if messages else "") or ""
         for node_id, reply in answers.items():
-            if "[delegated task" in frame and f'"nodeId": "{node_id}"' in frame:
+            if "[delegated task" in frame and marks[node_id] in frame:
                 asked[node_id] = asked.get(node_id, 0) + 1
                 if order is not None:
                     order.append(node_id)
@@ -344,8 +349,9 @@ JOIN_TEMPLATE = {
     "outputPorts": [{"types": ["DATAFRAME", "GEODATAFRAME"], "cardinality": "1"}],
     "source": "sources/spatial-join.py", "starterIsContent": True,
 }
-#: The join's starter, the code its node lands with.
-JOIN_STARTER = "import geopandas as gpd\n\nreturn gpd.sjoin(input_0[0], input_0[-1], how='inner', predicate='intersects')\n"
+#: The join's source file in the account's copy of the package. A node of it
+#: lands holding its template's starter, whichever copy the project reads.
+JOIN_STARTER ="import geopandas as gpd\n\nreturn gpd.sjoin(input_0[0], input_0[-1], how='inner', predicate='intersects')\n"
 POOL = "curio.builtin/data-pool"
 #: A Data Pool, as ``curio.builtin@1`` declares it: a node Solve writes nothing
 #: into, which passes its input on.
@@ -458,8 +464,10 @@ class TestNoNodeStaysHeldOnceItsUpstreamIsBuilt:
         _bound_session_by_passes(monkeypatch, 3)
         h = _a_plan_of_tracts(client, user_and_token, monkeypatch, A_JOIN_BETWEEN)
         ids = h.ref_ids()
-        # The premise: the join landed holding its starter, so no Solve targets it.
-        assert "gpd.sjoin" in h.node_content(ids["join"])
+        # The premise: the join landed holding its template's starter, so no
+        # Solve targets it.
+        assert h.node_content(ids["join"]).strip(), "the join landed with no starter"
+        assert ids["join"] not in h.cards()[h.att]["builderSession"]["nodeRuns"]
         asked = _asked_by_node(h, monkeypatch, {ids["bars"]: CHART, ids["dots"]: CHART, ids["count"]: _code_of("count")})
         body = h.solve()
         assert body["results"][ids["tracts"]]["status"] == "solved", body["results"][ids["tracts"]]
