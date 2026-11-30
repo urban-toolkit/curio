@@ -751,15 +751,17 @@ test("a first load's change, made before its start is answered, still goes after
 
 /*
  * Every answer that says the server did not keep a change is not kept. A
- * batch that raised or a log write that failed (`not_kept`) and a hosted
- * guest's copy that could not be made for it (`unavailable`) take the one new
- * sync a change the door refused takes: it may keep the change. A socket the
- * room no longer has (`not_joined`), or one with no sign-in (`unauthorized`),
- * keeps no change of the tab's, whatever sync it starts, so the tab says so at
- * once, with the same words.
+ * hosted guest's copy that could not be made for it (`unavailable`) leaves it
+ * out of the server's doc, so it takes the one new sync a change the door
+ * refused takes, which may keep it. A batch that raised or a log write that
+ * failed (`not_kept`) may leave it in the server's doc with no log of it,
+ * which a new sync would carry nothing of and read as kept; a socket the room
+ * no longer has (`not_joined`), or one with no sign-in (`unauthorized`), keeps
+ * no change of the tab's, whatever sync it starts. For those the tab says so
+ * at once, with the same words.
  */
 
-describe.each([["not_kept"], ["unavailable"]])("a change answered %s", (error) => {
+describe.each([["unavailable"]])("a change answered %s", (error) => {
     test("is not kept, and one new sync carries what the server lacks", async () => {
         const server = new FakeServer(DATAFLOW);
         const onRefused = jest.fn();
@@ -825,8 +827,8 @@ describe.each([["not_kept"], ["unavailable"]])("a change answered %s", (error) =
     });
 });
 
-describe.each([["not_joined"], ["unauthorized"]])("a change answered %s", (error) => {
-    test("is not kept, and the tab says so at once: no sync on that socket keeps it", async () => {
+describe.each([["not_kept"], ["not_joined"], ["unauthorized"]])("a change answered %s", (error) => {
+    test("is not kept, and the tab says so at once: no sync on that socket keeps it or can tell it kept", async () => {
         const server = new FakeServer(DATAFLOW);
         const onRefused = jest.fn();
         const { socket, provider } = syncedTab(server, { onRefused });
@@ -845,6 +847,57 @@ describe.each([["not_joined"], ["unauthorized"]])("a change answered %s", (error
         typeInto(provider.doc, "# more\n");
         expect(sentOf(socket, "update")).toHaveLength(1);
     });
+
+    test("in a kept message, is not kept either, and the tab says so at once", async () => {
+        const server = new FakeServer(DATAFLOW);
+        const onRefused = jest.fn();
+        const { socket, provider } = syncedTab(server, { onRefused });
+
+        typeInto(provider.doc, "# queued\n");
+        sentOf(socket, "update")[0].ack?.({ ok: true, queued: true });
+        socket.deliver(KEPT, { projectId: PROJECT, answered: 1, kept: {}, refused: { [error]: 1 } });
+
+        expect(onRefused).toHaveBeenCalledTimes(1);
+        expect(provider.isKept()).toBe(false);
+        await expect(provider.whenKept(1000)).resolves.toBe(false);
+        expect(sentOf(socket, "step1")).toHaveLength(1);
+    });
+});
+
+test("a change the server applied but could not log is not kept, though a new sync would find nothing to carry", async () => {
+    // The batch applied the change to the server's doc, then its log write
+    // failed: the server's doc holds it, its log does not, and the answer is
+    // `not_kept`. A new sync's answer to the server's step 1 would carry
+    // nothing, the server would answer ok, and the tab would read Saved.
+    const server = new FakeServer(DATAFLOW);
+    const onRefused = jest.fn();
+    const { socket, provider } = syncedTab(server, { onRefused });
+
+    typeInto(provider.doc, "# applied, not logged\n");
+    const [update] = sentOf(socket, "update");
+    server.take(update, { ok: false, error: "not_kept" });
+
+    expect(docToDataflow(server.doc).nodes[0].content).toBe("# applied, not logged\nx = 1\n");
+    expect(onRefused).toHaveBeenCalledTimes(1);
+    expect(provider.refused).toBe(true);
+    expect(provider.isKept()).toBe(false);
+    await expect(provider.whenKept(1000)).resolves.toBe(false);
+    expect(sentOf(socket, "step1")).toHaveLength(1);
+});
+
+test("a kept message that refuses one update for a new sync and another for good ends it at once", () => {
+    const server = new FakeServer(DATAFLOW);
+    const onRefused = jest.fn();
+    const { socket, provider } = syncedTab(server, { onRefused });
+
+    typeInto(provider.doc, "a");
+    typeInto(provider.doc, "b");
+    for (const update of sentOf(socket, "update")) update.ack?.({ ok: true, queued: true });
+    socket.deliver(KEPT, { projectId: PROJECT, answered: 2, kept: {}, refused: { invalid_message: 1, not_kept: 1 } });
+
+    expect(onRefused).toHaveBeenCalledTimes(1);
+    expect(provider.refused).toBe(true);
+    expect(sentOf(socket, "step1")).toHaveLength(1);
 });
 
 test("a watcher's provider started on the socket of a writer's that went hears none of the writer's refusals", () => {
