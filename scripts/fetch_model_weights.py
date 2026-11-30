@@ -36,11 +36,12 @@ revision's or the one an older Curio placed in ``<dir>/<id>@<major>/models/
   file in place, its stamp naming another digest or its bytes not matching,
   is removed and fetched again.
 
-It imports nothing but the standard library and two modules of Curio that do
-the same, read by their paths, so it runs with the host's own Python, outside
-Curio's environment. The second, ``model_fetch``, holds the file's URL, its
-digests, its stamp and the modes, which Curio's own download on first use
-shares.
+It imports nothing but the standard library and three modules of Curio that
+do the same, read by their paths, so it runs with the host's own Python,
+outside Curio's environment. The second, ``model_fetch``, holds the file's
+URL, its digests, its stamp and the modes, which Curio's own download on
+first use shares. The third, ``egress_policy``, reads where a redirect leads
+as every HTTP client reads it, which decides whether the token goes along.
 """
 
 from __future__ import annotations
@@ -53,13 +54,11 @@ import re
 import sys
 import tempfile
 import urllib.error
-import urllib.parse
 import urllib.request
 from pathlib import Path
 
+#: Hugging Face, and the one origin the token is sent to.
 HUGGING_FACE = "https://huggingface.co"
-#: The one host the token is sent to.
-HUGGING_FACE_HOST = "huggingface.co"
 #: The one place the token is read from.
 TOKEN_VARIABLE = "HF_TOKEN"
 CHUNK = 1024 * 1024
@@ -104,6 +103,15 @@ def _modules():
     return (
         _load("_curio_shipped", code / "shipped.py"),
         _load("_curio_model_fetch", code / "backend" / "app" / "packages" / "domain" / "model_fetch.py"),
+    )
+
+
+def _egress_policy():
+    """Curio's egress policy, read by its path once: the one reading of a
+    URL's origin, by which a key goes only to its own origin."""
+    name = "_curio_egress_policy"
+    return sys.modules.get(name) or _load(
+        name, _code_root() / "utk_curio" / "backend" / "app" / "common" / "egress_policy.py",
     )
 
 
@@ -175,8 +183,9 @@ def _request(url: str, credential: str) -> urllib.request.Request:
 
 class TokenOnHuggingFace(urllib.request.HTTPRedirectHandler):
     """Follows a redirect as urllib does, and sends the token again only when
-    it leads back to Hugging Face's own host, never to the host that serves
-    its large files."""
+    it leads back to Hugging Face's own origin, as every HTTP client reads
+    the URL (``egress_policy.url_origin``), never to the host that serves its
+    large files."""
 
     def __init__(self, credential: str):
         super().__init__()
@@ -184,9 +193,10 @@ class TokenOnHuggingFace(urllib.request.HTTPRedirectHandler):
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         redirected = super().redirect_request(req, fp, code, msg, headers, newurl)
+        policy = _egress_policy()
         if (
             redirected is not None and self._credential
-            and urllib.parse.urlsplit(redirected.full_url).hostname == HUGGING_FACE_HOST
+            and policy.url_origin(redirected.full_url) == policy.url_origin(HUGGING_FACE)
         ):
             redirected.add_unredirected_header("Authorization", f"Bearer {self._credential}")
         return redirected

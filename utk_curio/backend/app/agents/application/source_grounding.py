@@ -1130,16 +1130,17 @@ def credential_literals(code: object, engine: str | None = "python") -> list[tup
 
 
 def _host_of(url: str) -> str:
-    from urllib.parse import urlsplit
+    """*url*'s host as every HTTP client Curio sends through reads it
+    (``egress_policy.url_host``), or "" for a URL with no host or no single
+    reading."""
+    from utk_curio.backend.app.common.egress_policy import url_host
 
-    try:
-        return (urlsplit(url).hostname or "").lower()
-    except ValueError:
-        return ""
+    return url_host(url) or ""
 
 
 def secret_for_host(ctx: "GroundingContext", url: str) -> "SecretRef | None":
-    """The saved key bound to *url*'s host, if any."""
+    """The saved key bound to *url*'s host, if any: the host every HTTP client
+    reads in *url*, so a URL with no single reading has none."""
     host = _host_of(url)
     if not host:
         return None
