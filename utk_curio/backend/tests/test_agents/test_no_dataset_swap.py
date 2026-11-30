@@ -176,6 +176,11 @@ def _his_build_naming(client, alice, alice_token, bob, monkeypatch, *, named: st
             text = text.replace(value, role)
         return _TIMED_FIELDS.sub(r'"\1": "<time>"', _RUN_IDS.sub("<run id>", text))
 
+    def unnamed_json(payload) -> str:
+        """*payload* as JSON with :func:`unnamed`'s masks, its keys sorted
+        once masked: a key that is a node's id sorts by its role."""
+        return json.dumps(json.loads(unnamed(json.dumps(payload, default=str))), sort_keys=True)
+
     turns = [turn for card in chats for turn in h.session_turns(card)]
     reason = done.get("reason") or {}
     return {
@@ -192,7 +197,7 @@ def _his_build_naming(client, alice, alice_token, bob, monkeypatch, *, named: st
                   for turn in turns for part in turn.get("content") or []
                   if isinstance(part, dict) and part.get("type") in ("datasetCandidates", "sourcePick")],
         "ledger": _plan_session(h).get("nodeStates"),
-        "events": [(name, unnamed(json.dumps(payload, sort_keys=True, default=str))) for name, payload in events],
+        "events": [(name, unnamed_json(payload)) for name, payload in events],
         "finder was sent": [unnamed(frame) for frame in h.discover_calls[finder_asked:]],
         "models were sent": sent,
     }
