@@ -5,18 +5,22 @@ when it is on its source's site: the same scheme, the same host (its case
 aside, compared in its IDNA form), the same port (one not written is its
 scheme's), no user name or password, and, when the base has a path, a path
 at it or under it, segment by segment, with no dot segment. A URL that the
-standard library and the HTTP client could read two ways is on no base. Every
+standard library and an HTTP client could read two ways is on no base. Every
 other check of a URL against a base is the same one: a CKAN file's, the next
 page of a Hugging Face listing, an item of Overture's catalog, and a package
 build's registry (``test_packages/test_build_deps.py``).
 
-The last tests ask requests itself where each URL the check lets through
-would be sent, so the check and the client cannot disagree.
+The last tests ask both HTTP clients Curio sends through, requests (the
+Discovery Catalog's) and ``urllib.request`` (a package build's), where each
+URL here that the check lets through would go.
 """
 
 from __future__ import annotations
 
+import http.client
 import json
+import ssl
+import urllib.request
 from dataclasses import replace
 from urllib.parse import urlsplit
 
@@ -88,9 +92,10 @@ A_USER_NAME_OR_PASSWORD = [
     )
 ]
 
-#: Read one way by ``urlsplit`` and another by urllib3, which requests sends
-#: through: urllib3 ends an authority at a backslash, and ``urlsplit`` drops a
-#: tab or a line break before it reads a URL.
+#: Read one way by ``urlsplit`` and another by an HTTP client: urllib3, under
+#: requests, ends an authority at a backslash; ``urlsplit`` drops a tab or a
+#: line break before it reads a URL; ``urllib.request`` strips whitespace at
+#: either end, and takes the fragment from the last ``#``.
 TWO_READINGS = [
     (base, url, False)
     for base in HUB_BASES
@@ -100,6 +105,8 @@ TWO_READINGS = [
         "https://hub.arcgis.com\t@other.example/api/v3/datasets/x",
         "https://hub.arc\ngis.com/api/v3/datasets/x",
         "https://hub.arcgis.com/api/v3/datasets/x\r\n",
+        "https://hub.arcgis.com/api/v3/datasets/x ",
+        "https://hub.arcgis.com/api/v3/datasets/x#a#b",
     )
 ]
 
@@ -154,6 +161,9 @@ OUTSIDE_THE_PATH = [
         "/..\\x/a.json",
         "/..;/x/a.json",
         "/%2e%2e%3b/x/a.json",
+        "/a.json#/../../x/b.json#",
+        "/.. ",
+        "/..　",
     )
 ] + [
     (IDOT, url, False)
@@ -171,14 +181,19 @@ AT_OR_UNDER_THE_PATH = [
     for tail in ("", "/", "?service=WFS&request=GetCapabilities", "/W042/data/2025-01-01.json", "/W042/a..b.json")
 ]
 
-#: A host is compared in its IDNA form, the one urllib3 sends; never in a form
-#: IDNA 2003 maps it to (``ß`` to ``ss``, a full-width letter to its ASCII one),
-#: which urllib3 does not send.
+#: A host is compared in its IDNA form, the one both clients send: urllib3
+#: encodes a label by IDNA 2008, the standard library by IDNA 2003, which maps
+#: some labels onto others (``ß`` to ``ss``, a full-width letter to its ASCII
+#: one). A label the two encode two ways is on no base, and makes a base that
+#: holds it take no URL.
 IDNA = [
     ("https://xn--mnchen-3ya.example", "https://münchen.example/x", True),
     ("https://münchen.example", "https://xn--mnchen-3ya.example/x", True),
     ("https://münchen.example", "https://MÜNCHEN.example/x", True),
     ("https://gis.mass.example", "https://gis.maß.example/x", False),
+    ("https://xn--strae-oqa.example", "https://straße.example/x", False),
+    ("https://straße.example", "https://xn--strae-oqa.example/x", False),
+    ("https://straße.example", "https://straße.example/x", False),
     (HUB, "https://ｈｕｂ.arcgis.com/x", False),
 ]
 
@@ -331,6 +346,7 @@ class TestEveryCheckOfAUrlAgainstABaseIsTheSame:
     @pytest.mark.parametrize("link,followed", [
         ("https://huggingface.co/api/datasets/x/tree/main?cursor=2", True),
         ("HTTPS://HUGGINGFACE.CO/api/datasets/x/tree/main?cursor=2", True),
+        ("https://huggingface.co:443/api/datasets/x/tree/main?cursor=2", True),
         ("https://huggingface.co.example.net/api/datasets/x/tree/main?cursor=2", False),
         ("https://huggingface.co@other.example/api/datasets/x/tree/main?cursor=2", False),
         ("https://huggingface.co:8443/api/datasets/x/tree/main?cursor=2", False),
@@ -342,6 +358,7 @@ class TestEveryCheckOfAUrlAgainstABaseIsTheSame:
     @pytest.mark.parametrize("href,read", [
         ("https://stac.overturemaps.org/2000-01-01.0/buildings/building/00000/00000.json", True),
         ("HTTPS://STAC.OVERTUREMAPS.ORG/2000-01-01.0/buildings/building/00000/00000.json", True),
+        ("https://stac.overturemaps.org:443/2000-01-01.0/buildings/building/00000/00000.json", True),
         ("https://stac.overturemaps.org.example.net/00000.json", False),
         ("https://stac.overturemaps.org@other.example/00000.json", False),
         ("https://stac.overturemaps.org:8443/00000.json", False),
@@ -370,8 +387,41 @@ def _sent(url: str) -> tuple[str, str, int, str] | None:
     return sent.scheme or "", sent.host or "", port, sent.path or "/"
 
 
-def _lands_on_the_base(url: str, base: str) -> bool:
-    sent, site = _sent(url), _sent(base)
+def _without_dot_segments(path: str) -> str:
+    """*path* with its ``.`` and ``..`` segments resolved, as a server
+    resolves the path of a request it is sent."""
+    kept: list[str] = []
+    for segment in path.split("/")[1:]:
+        if segment == "..":
+            kept = kept[:-1]
+        elif segment != ".":
+            kept.append(segment)
+    return "/" + "/".join(kept)
+
+
+#: A TLS context that loads no certificate store: a connection object is made
+#: only to read the host and port it would dial, and never connects.
+_NO_CERTIFICATES = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+
+
+def _sent_by_urllib(url: str) -> tuple[str, str, int, str] | None:
+    """Where ``urllib.request`` sends a GET of *url*: the scheme, the host as
+    its socket encodes it, the port, and the path of the request line with
+    its dot segments resolved; or None when it sends nothing."""
+    try:
+        request = urllib.request.Request(url)
+        connection = http.client.HTTPSConnection(request.host, context=_NO_CERTIFICATES)
+        host = connection.host.encode("idna").decode("ascii").lower()
+    except (ValueError, UnicodeError, http.client.InvalidURL):
+        return None
+    path = request.selector.split("?", 1)[0] or "/"
+    return request.type, host, connection.port, _without_dot_segments(path)
+
+
+def _lands_on_the_base(sent_by, url: str, base: str) -> bool:
+    """Whether the client that *sent_by* stands for sends *url* to *base*'s
+    site: its scheme, host and port, and its path or one under it."""
+    sent, site = sent_by(url), sent_by(base)
     if sent is None:
         return True
     root = site[3].rstrip("/")
@@ -379,11 +429,12 @@ def _lands_on_the_base(url: str, base: str) -> bool:
     return sent[:3] == site[:3] and under
 
 
-class TestRequestsSendsWhatTheCheckLetsThroughToTheBasesSite:
-    def test_every_url_the_check_lets_through_is_sent_to_the_bases_site(self):
+class TestBothClientsSendWhatTheCheckLetsThroughToTheBasesSite:
+    @pytest.mark.parametrize("sent_by", [_sent, _sent_by_urllib], ids=["requests", "urllib.request"])
+    def test_every_url_the_check_lets_through_is_sent_to_the_bases_site(self, sent_by):
         strays = [
-            (base, url, _sent(url))
+            (base, url, sent_by(url))
             for base, url, _on in ALL
-            if passes(url, base) and not _lands_on_the_base(url, base)
+            if passes(url, base) and not _lands_on_the_base(sent_by, url, base)
         ]
         assert strays == []
