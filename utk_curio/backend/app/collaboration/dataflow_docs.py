@@ -2241,8 +2241,8 @@ def _state_vector(data: bytes) -> dict[int, int]:
     return clocks
 
 
-def _at_the_door(entry: _OpenDoc, data: bytes, held: dict[int, int],
-                 sender: _Sender) -> tuple[Optional[update_reads.Read], Optional[str]]:
+def _at_the_door(entry: _OpenDoc, data: bytes, held: dict[int, int]) -> tuple[Optional[update_reads.Read],
+                                                                              Optional[str]]:
     """A tab's update *data* at the open doc's door, before it applies: read
     as yrs reads it (``update_reads.read``), and why it is refused, or
     ``None``. Nothing another socket sent may wait inside the doc for an
@@ -2257,20 +2257,16 @@ def _at_the_door(entry: _OpenDoc, data: bytes, held: dict[int, int],
     start or end on the second half of a surrogate pair, and no struct may
     lie deeper in shared types than the layout ever nests. One that does not
     read as yrs reads it, a value nested too deep among them, is refused
-    too. Last, no struct may move the clock of a client another holds, the
-    *sender* being who sent it (:func:`_not_its_holders`). Every tab's update
-    comes here before anything applies it, a hosted guest's first change
-    among them (:func:`_update`)."""
+    too. Every tab's update comes here before anything applies it, a hosted
+    guest's first change among them (:func:`_update`), and then, let in, to
+    whose clocks it moves (:func:`_not_its_holders`)."""
     its = update_reads.read(data)
     if its is None:
         return None, "it does not read as yrs reads it"
     own = entry.doc.client_id
     if any(struct.client == own for struct in its.structs):
         return its, "it holds structs of the server's own client"
-    why = update_reads.waits(its, held, entry.shape)
-    if why is not None:
-        return its, why
-    return its, _not_its_holders(entry, its, held, sender)
+    return its, update_reads.waits(its, held, entry.shape)
 
 
 def _moved(its: update_reads.Read, held: dict[int, int]) -> list[int]:
@@ -2282,8 +2278,9 @@ def _moved(its: update_reads.Read, held: dict[int, int]) -> list[int]:
 
 
 def _not_its_holders(entry: _OpenDoc, its: update_reads.Read, held: dict[int, int], sender: _Sender) -> Optional[str]:
-    """Why the update *its* moves the clock of a client the *sender* does not
-    hold (``client_ids.py``), or ``None``. yrs takes a struct at a clock it
+    """Why the update *its*, which the door let in (:func:`_at_the_door`),
+    is refused all the same, or ``None``: it moves the clock of a client the
+    *sender* does not hold (``client_ids.py``). yrs takes a struct at a clock it
     holds as one it has, so another's struct at a client's next clock would
     take that clock from the tab that writes under it, which then lost its
     next keys. A client no one named yet is the sender's, but an update names
@@ -2717,7 +2714,10 @@ def _update(sid: str, me: dict, project_id: str, message: bytes) -> dict:
         # makes the copy, which it is then applied to. It comes to the door
         # before anything applies it, even to a doc of its own.
         with entry.lock:
-            _its, why = _at_the_door(entry, data, _clocks(entry.doc), _sender(sid, me, answer))
+            held = _clocks(entry.doc)
+            its, why = _at_the_door(entry, data, held)
+            if why is None:
+                why = _not_its_holders(entry, its, held, _sender(sid, me, answer))
         if why is not None:
             logger.warning("dataflow %s: an update from %s was refused: %s", project_id, sid, why)
             return _refused("invalid_message")
@@ -2950,7 +2950,9 @@ def _apply_updates(entry: _OpenDoc, updates: dict[str, list[_Queued]], answers: 
                 if item.data == b"\x00\x00":
                     continue
                 sender = _sender(sid, item.me, item.answer)
-                its, why = _at_the_door(entry, item.data, holds, sender)
+                its, why = _at_the_door(entry, item.data, holds)
+                if why is None:
+                    why = _not_its_holders(entry, its, holds, sender)
                 if why is not None:
                     logger.warning("dataflow %s: an update from %s was refused: %s", entry.project_id, sid, why)
                     _refuse(answers, sid, "invalid_message")
