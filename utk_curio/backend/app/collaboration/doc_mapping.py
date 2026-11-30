@@ -185,33 +185,58 @@ def _warn_once(kind: str, value: Any) -> None:
         logger.warning("a dataflow doc holds %s, read as it is: %.120r", kind, value)
 
 
+#: The deepest a value read from the doc nests, arrays and objects or the
+#: doc's maps and arrays within one another: what lies deeper, which no
+#: writer of Curio's puts there, reads as ``None``, so the dataflow read
+#: writes as JSON.
+PLAIN_DEPTH = 100
+
+
 def decode(value: Any) -> Any:
     """The value a doc holds as JSON text. Never raises: a text that is not
-    JSON is kept as it is, and a value some writer put in the doc without its
-    JSON text is read as ``JSON.stringify`` would write it."""
+    JSON, or that nests too deep to read, is kept as it is, and a value some
+    writer put in the doc without its JSON text is read as ``JSON.stringify``
+    would write it, the doc's maps and arrays in it read with no recursion,
+    however deep they nest (:func:`_plain`)."""
     if isinstance(value, str):
         try:
             return json.loads(value)
-        except ValueError:
+        except (ValueError, RecursionError):
             _warn_once("a value that is not JSON text", value)
             return value
     if isinstance(value, Text):
         return str(value)
-    if isinstance(value, (Map, Array)):
-        value = value.to_py()
-    _warn_once("a value without its JSON text", value)
-    return _as_written(value)
+    _warn_once("a value without its JSON text", type(value).__name__ if isinstance(value, (Map, Array)) else value)
+    return _plain(value)
 
 
-def _as_written(value: Any) -> Any:
-    """*value* with each whole float as an int, as ``JSON.stringify`` writes it."""
-    if isinstance(value, float) and value.is_integer() and abs(value) < 1e21:
-        return int(value)
-    if isinstance(value, dict):
-        return {key: _as_written(item) for key, item in value.items()}
-    if isinstance(value, list):
-        return [_as_written(item) for item in value]
-    return value
+def _plain(value: Any) -> Any:
+    """*value* as ``JSON.stringify`` would write it, with no recursion: the
+    doc's maps and arrays as dicts and lists, a text as its string, each
+    whole float as an int, and what nests deeper than :data:`PLAIN_DEPTH`
+    as ``None``."""
+    out: list = [None]
+    stack: list = [(value, out, 0, 0)]
+    while stack:
+        item, into, place, depth = stack.pop()
+        if isinstance(item, Text):
+            into[place] = str(item)
+        elif isinstance(item, (Map, dict, Array, list, tuple)):
+            if depth >= PLAIN_DEPTH:
+                into[place] = None
+            elif isinstance(item, (Map, dict)):
+                keys = list(item.keys())
+                held = into[place] = dict.fromkeys(keys)
+                stack.extend((item[key], held, key, depth + 1) for key in keys)
+            else:
+                items = list(item)
+                held = into[place] = [None] * len(items)
+                stack.extend((element, held, index, depth + 1) for index, element in enumerate(items))
+        elif isinstance(item, float) and item.is_integer() and abs(item) < 1e21:
+            into[place] = int(item)
+        else:
+            into[place] = item
+    return out[0]
 
 
 # ---------------------------------------------------------------------------
