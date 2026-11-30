@@ -1124,7 +1124,7 @@ def door_open(monkeypatch):
     what holds. A checkout without the door has nothing to open."""
     from utk_curio.backend.app.collaboration import dataflow_docs, update_reads
 
-    def let_in(_entry, data, _held, _sender=None):
+    def let_in(_entry, data, _held):
         return update_reads.read(data) or update_reads.Read((), {}), None
 
     monkeypatch.setattr(dataflow_docs, "_at_the_door", let_in, raising=False)
