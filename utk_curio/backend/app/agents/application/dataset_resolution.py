@@ -1303,11 +1303,14 @@ def settle_installs(spec: dict, listed: set[str]) -> list[str]:
 
 def confirmed_source(spec: dict | None, node_id: str, *, user_key: str | None = None) -> dict | None:
     """The confirmed source a content delegate is HANDED for this node, or
-    None. Shape mirrors the candidate rows the user actually confirmed."""
+    None. Shape mirrors the candidate rows the user actually confirmed, but
+    for a row whose download failed (``acquireError``), which is no source
+    (:func:`record_selection`): no builder writes code to fetch what the
+    download could not have."""
     record = source_record(spec, node_id, user_key=user_key)
     if not isinstance(record, dict) or record.get("status") != STATE_RESOLVED:
         return None
-    picks = record.get("picks") or []
+    picks = [pick for pick in record.get("picks") or [] if isinstance(pick, dict) and not pick.get("acquireError")]
     if not picks:
         return None
     return {

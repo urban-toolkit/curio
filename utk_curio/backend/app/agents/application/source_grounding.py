@@ -289,6 +289,9 @@ class GroundingContext:
     #: tie holds is refused, unless the user asked for datasets by id, whose
     #: own check (#411) names them. None ties every dataset of the listing.
     tied: Callable[[CatalogRef], bool] | None = None
+    #: Whether the user picked the source of that node (``tied`` is then the
+    #: pick's): such a refusal names the pick as what to load.
+    picked: bool = False
 
 
 @dataclass(frozen=True)
@@ -1636,8 +1639,15 @@ def _not_tied(catalog: CatalogRef, ctx: GroundingContext) -> bool:
     return ctx.tied is not None and not ctx.requested_dataset_ids and not ctx.tied(catalog)
 
 
-def _not_tied_message(read_at: str, catalog: CatalogRef) -> str:
-    """Why the loader may not load *catalog*, read at *read_at* (:func:`_not_tied`)."""
+def _not_tied_message(read_at: str, catalog: CatalogRef, ctx: GroundingContext) -> str:
+    """Why the loader may not load *catalog*, read at *read_at* (:func:`_not_tied`):
+    it is not the source the user picked for the loader (``ctx.picked``), or
+    the loader's Dataset Finder found nothing to pick and nothing ties it."""
+    if ctx.picked:
+        return agent_text.message(
+            "grounding.not-tied-to-the-picked-loader", read_at=read_at, dataset=repr(catalog.dataset_id),
+            title=labels.fit(catalog.title, _TITLE_MAX_CHARS),
+        )
     return agent_text.message(
         "grounding.not-tied-to-the-loader", read_at=read_at, dataset=repr(catalog.dataset_id),
         title=labels.fit(catalog.title, _TITLE_MAX_CHARS),
@@ -1681,7 +1691,7 @@ def _judge_refs(
                     )
                 )
             elif _not_tied(catalog, ctx):
-                violations.append(_not_tied_message(f"{ref.call}({ref.literal!r}) (line {ref.line})", catalog))
+                violations.append(_not_tied_message(f"{ref.call}({ref.literal!r}) (line {ref.line})", catalog, ctx))
             else:
                 catalog_reads.append((f"{ref.call}({ref.literal!r}) (line {ref.line})", catalog.dataset_id))
                 source_refs.append({
@@ -1700,7 +1710,7 @@ def _judge_refs(
                 continue
             catalog = _catalog_match(ref.literal, ctx)
             if catalog is not None and _not_tied(catalog, ctx) and not _user_match(ref.literal, ctx):
-                violations.append(_not_tied_message(where, catalog))
+                violations.append(_not_tied_message(where, catalog, ctx))
             elif catalog is not None:
                 if not _user_match(ref.literal, ctx):  # a path the user typed is theirs to load
                     catalog_reads.append((where, catalog.dataset_id))

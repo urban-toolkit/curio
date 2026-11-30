@@ -400,6 +400,10 @@ class VerifiedRounds:
                 return token
             if token == BREAK:
                 break
+        if (self.verdict_result or {}).get("verdict", "fail") == "fail" and self.stopped is not None and self.stopped():
+            # A Stop during the last round, or one that ended the rounds:
+            # stopped all the same. Code that passed lands as it passed.
+            return self._stopped()
         return self._finish()
 
     # ── stage: generation ───────────────────────────────────────────────────
@@ -1238,8 +1242,11 @@ class VerifiedRounds:
         if self.confirmed_source is not None:
             # The user's pick is the loader's source: its rounds load a
             # dataset of the listing only when it is tied to the loader, the
-            # pick's own among them, as after its Finder found nothing.
+            # pick's own among them, as after its Finder found nothing, and a
+            # refusal of another names the pick.
             self._tie_to_the_node()
+            if self.grounding_ctx is not None:
+                self.grounding_ctx.picked = True
         if source_state.get("detail"):
             self.rounds_trace.append(f"source: {str(source_state['detail'])[:160]}")
         return None
