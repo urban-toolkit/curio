@@ -940,37 +940,44 @@ test("a reconnect's start answered with another doc while the tab holds nothing 
  * new sync for a refused change is under way.
  */
 
-test("a wait for the server ends unkept at its bound, and one answered first ends kept with no timer left", async () => {
+test("a wait for the server ends unkept at its bound, and one answered first ends kept, its timer gone", async () => {
     jest.useFakeTimers();
     try {
         const server = new FakeServer(DATAFLOW);
         const { socket, provider } = syncedTab(server);
+        // The timers the provider keeps of its own (its presence's renewal).
+        const own = jest.getTimerCount();
 
         typeInto(provider.doc, "a");
         let ended: boolean | undefined;
         void provider.whenKept().then((kept) => { ended = kept; });
+        expect(jest.getTimerCount()).toBe(own + 1);
         jest.advanceTimersByTime(KEPT_WAIT_MS - 1);
         await Promise.resolve();
         expect(ended).toBeUndefined();
         jest.advanceTimersByTime(1);
         await Promise.resolve();
         expect(ended).toBe(false);
+        expect(jest.getTimerCount()).toBe(own);
 
         typeInto(provider.doc, "b");
         const answered = provider.whenKept();
+        expect(jest.getTimerCount()).toBe(own + 1);
         for (const update of sentOf(socket, "update")) server.take(update);
         await expect(answered).resolves.toBe(true);
-        expect(jest.getTimerCount()).toBe(0);
+        expect(jest.getTimerCount()).toBe(own);
     } finally {
         jest.useRealTimers();
     }
 });
 
-test("a wait for the server ends unkept at the final refusal, before its bound", async () => {
+test("a wait for the server ends unkept at the final refusal, before its bound, its timer gone", async () => {
     jest.useFakeTimers();
     try {
         const server = new FakeServer(DATAFLOW);
         const { socket, provider } = syncedTab(server);
+        // The timers the provider keeps of its own (its presence's renewal).
+        const own = jest.getTimerCount();
 
         typeInto(provider.doc, "a");
         let ended: boolean | undefined;
@@ -983,13 +990,13 @@ test("a wait for the server ends unkept at the final refusal, before its bound",
         await Promise.resolve();
 
         expect(ended).toBe(false);
-        expect(jest.getTimerCount()).toBe(0);
+        expect(jest.getTimerCount()).toBe(own);
     } finally {
         jest.useRealTimers();
     }
 });
 
-test("a lost sync while the new sync's answer is on its way starts one more, once its answers are in, and ends kept", () => {
+test("a lost sync while the new sync's answers are on their way starts one more, once they are all in, and ends kept", () => {
     const server = new FakeServer(DATAFLOW);
     const onRefused = jest.fn();
     const { socket, provider } = syncedTab(server, { onRefused });
@@ -998,7 +1005,15 @@ test("a lost sync while the new sync's answer is on its way starts one more, onc
     sentOf(socket, "update")[0].ack?.({ ok: false, error: "invalid_message" });
     server.start(socket, sentOf(socket, "step1")[1]);
     const [carried] = sentOf(socket, "step2").slice(1);
+    // A change made once the new sync was answered goes at once.
+    typeInto(provider.doc, "b");
+    const [after] = sentOf(socket, "update").slice(1);
+    expect(after).toBeDefined();
+    // The server lost the tab's sync before it applied either: the new start
+    // waits for the answer still out.
     carried.ack?.({ ok: false, error: "not_synced" });
+    expect(sentOf(socket, "step1")).toHaveLength(2);
+    after.ack?.({ ok: false, error: "not_synced" });
 
     expect(provider.isKept()).toBe(false);
     const starts = sentOf(socket, "step1");
@@ -1009,7 +1024,7 @@ test("a lost sync while the new sync's answer is on its way starts one more, onc
     expect(provider.isKept()).toBe(true);
     expect(onRefused).not.toHaveBeenCalled();
     expect(sentOf(socket, "step1")).toHaveLength(3);
-    expect(docToDataflow(server.doc).nodes[0].content).toBe("ax = 1\n");
+    expect(docToDataflow(server.doc).nodes[0].content).toBe("bax = 1\n");
 });
 
 test("a socket that drops while the new sync's start is unanswered starts it on the next socket, once, and ends kept", () => {
