@@ -88,6 +88,9 @@ CHANGED_MEANWHILE = "its code changed while Solve worked on it; that code stays"
 #: Why a node Solve solved is left as it was: someone other than whoever asked
 #: was still in it when the wait for them ended (:meth:`SolveBatch._wave_held`).
 PERSON_EDITING = "{name} was editing it, so Solve wrote nothing there"
+#: How a Solve ends once every node left waits after a node with no code that
+#: no pass of it builds (:meth:`SolveBatch._nothing_can_move`).
+ENDED_HELD = "held"
 
 #: What the plan's ledger keeps of the last Solve's word on its nodes, which
 #: the plan's line and its card's rows say after a reload and in every tab, as
@@ -413,12 +416,16 @@ class SolveBatch:
         if not fresh.get("attempts") and previous.get("attempts"):
             # An emptied field counts as absent, not as an answer: the awaiting
             # path records ``attempts: []`` and ``rounds: 0``, which used to
-            # win over a real trail purely because they are not None.
-            for key in ("attempts", "rounds", "verdict", "stoppedBy"):
+            # win over a real trail purely because they are not None. A node
+            # held after its upstream keeps the trail, and no ``stoppedBy``,
+            # which said how rounds that are over ended: an earlier one-line
+            # answer would keep it out of a pass once the rule lets it go.
+            kept = ("attempts", "rounds", "verdict") + (() if _waits_on_its_upstream(fresh) else ("stoppedBy",))
+            for key in kept:
                 if previous.get(key) is not None and not fresh.get(key):
                     fresh[key] = previous[key]
             if isinstance(event, dict) and not event.get("attempts"):
-                for key in ("attempts", "rounds", "verdict", "stoppedBy"):
+                for key in kept:
                     if fresh.get(key) is not None:
                         event[key] = fresh[key]
 
@@ -1317,6 +1324,13 @@ class SolveBatch:
                 if self._session_deadline_passed():
                     self.ended_by = "budget"
                     break
+                stuck = self._nothing_can_move(pass_spec, unresolved)
+                if stuck is not None:
+                    # No pass would ask a builder, and no person is asked for
+                    # anything: the session ends, saying why, before its deadline.
+                    self.batch_reason = stuck
+                    self.ended_by = ENDED_HELD
+                    break
                 yield "solve_waiting", {
                     "pass": self.pass_no,
                     "seconds": self.session_wait_s,
@@ -1373,6 +1387,7 @@ class SolveBatch:
         # source waits no more.
         here = self._downloads_here()
         held = self._still_held(pass_spec, unresolved) if self.pass_no > 1 else set()
+        listed = self._listed_on(pass_spec) if self.pass_no > 1 else None
         targets = [
             nid for nid in unresolved
             if self.pass_no == 1
@@ -1384,10 +1399,17 @@ class SolveBatch:
                 and self.weak_passes.get(nid, 0) < agents_budgets.MAX_WEAK_PASSES
             )
             or self.attempted_signature.get(nid) != agents_session._blocker_signature(
-                pass_spec, nid, user_key=self.user_key,
+                pass_spec, nid, user_key=self.user_key, listed=listed,
             )
         ]
         return self._with_what_waits_behind(pass_spec, unresolved, targets)
+
+    def _listed_on(self, spec: dict) -> set[str]:
+        """What the dataflow of *spec* lists (``dataset_resolution.listed_of``),
+        read from the database as the batch's other reads are, one at a time
+        (``dataset_lookups``)."""
+        with self.dataset_lookups:
+            return agents_dataset_resolution.listed_of(self.user_key, self.project_id, spec)
 
     def _still_held(self, spec: dict, unresolved: list[str]) -> set[str]:
         """The nodes of *unresolved* whose last outcome waits on their
@@ -1405,6 +1427,32 @@ class SolveBatch:
             return set()
         rule = self._upstream_rule_on(spec)
         return {node_id for node_id in waiting if rule(node_id) is not None}
+
+    def _nothing_can_move(self, spec: dict, unresolved: list[str]) -> str | None:
+        """Why the session ends with *unresolved* left, when none of them can
+        move: each waits on its upstream (:func:`_waits_on_its_upstream`), and
+        the upstream rule, read on *spec*, holds each after a node that runs
+        code and holds none, which no pass of this Solve builds: one it does
+        not target, or one it holds too, as two such nodes that read each
+        other are. Nothing then asks a builder or a person. None while a node
+        left waits for anything else, which a person can give it: a source, a
+        change after its builder answered or failed, a file to download."""
+        if not unresolved or not all(_waits_on_its_upstream(self.results.get(node_id)) for node_id in unresolved):
+            return None
+        rule = self._upstream_rule_on(spec)
+        waits = [rule(node_id) for node_id in unresolved]
+        if any(wait is None or wait.get("why") != agents_upstream_wait.NO_CODE for wait in waits):
+            return None
+        names = {node["id"]: node["name"] for node in agents_upstream_wait.canvas_of(
+            spec, templates=self.batch_templates, labels=self._template_names())}
+        held = [names.get(node_id, node_id) for node_id in unresolved]
+        blockers = list(dict.fromkeys(str(wait["name"]) for wait in waits))
+        one = len(blockers) == 1
+        return (
+            f"nothing left can move: {', '.join(held)} {'waits' if len(held) == 1 else 'wait'} on "
+            f"{', '.join(blockers)}, which {'holds' if one else 'hold'} no code and which this Solve does not "
+            f"build; fill {'it' if one else 'one of them'}, then Solve again"
+        )[:300]
 
     def _with_what_waits_behind(self, spec: dict, unresolved: list[str], targets: list[str]) -> list[str]:
         """*targets*, with each node of *unresolved* that waits on its
@@ -1448,6 +1496,8 @@ class SolveBatch:
             for n in (pass_spec.get("dataflow") or {}).get("nodes") or []
             if isinstance(n, dict)
         }
+        if self.passes_run > 1:
+            self._read_the_data_catalog_again()
         waiting = agents_session._session_waiting_summary(self.results, pass_targets)
         yield "solve_pass", {
             "pass": self.pass_no,
@@ -1522,10 +1572,30 @@ class SolveBatch:
         # count it as a change. Taking it before the pass made every
         # pass that solved anything trigger another one.
         settled = self._fresh_spec(fallback=self.current.get("spec") or pass_spec)
+        listed = self._listed_on(settled)
         for nid in pass_targets:
             self.attempted_signature[nid] = agents_session._blocker_signature(
-                settled, nid, user_key=self.user_key,
+                settled, nid, user_key=self.user_key, listed=listed,
             )
+
+    def _read_the_data_catalog_again(self) -> None:
+        """The batch's grounding base, read again for a pass after its first
+        (``grounding._solve_grounding_base``): the Data Catalog's datasets,
+        those the dataflow lists among them, and the dataflow's datasets its
+        builders are handed, as the person the Solve runs for reads them now.
+        A dataset added to the dataflow while the session waited is the
+        dataflow's then, tied to the loaders that read it, as a build reads
+        it. With no such person, or a read that fails, the base stays."""
+        if self.acting_user is None:
+            return
+        with self.dataset_lookups:
+            items = agents_grounding._catalog_listing_items(self.project_id, user=self.acting_user)
+        if items is None:
+            return
+        by_path, by_id = agents_grounding._catalog_grounding_refs(self.project_id, items)
+        self.solve_ground = {**self.solve_ground, "catalog_paths": by_path, "catalog_ids": by_id,
+                             "dataflow_datasets": agents_dataflow_block.datasets_in(items)}
+        self.dataflow_blocks = {}
 
     def _held_back_in(self, wave: list[str]):
         """The nodes of *wave* to dispatch (returned): each but those the
@@ -1573,8 +1643,7 @@ class SolveBatch:
         read from the database as the batch's other reads are, one at a time
         (``dataset_lookups``)."""
         waiting: set[str] = set()
-        with self.dataset_lookups:
-            listed = agents_dataset_resolution.listed_of(self.user_key, self.project_id, spec)
+        listed = self._listed_on(spec)
         for waits in (agents_dataset_resolution.waiting_on_user(spec),
                       agents_dataset_resolution.waiting_for_search(spec, listed)):
             for node_ids in waits.values():
