@@ -162,6 +162,62 @@ class TemporalCellsTest(ArrowRouteTestCase):
         )
 
 
+class DurationCellsTest(ArrowRouteTestCase):
+    """A duration column on every read of a stored table: the next node's,
+    the Arrow route's and the JSON route's. DuckDB writes a duration as a
+    parquet INTERVAL, which pyarrow reads as 12 bytes a cell, and the page
+    showed those bytes as control characters.
+    """
+
+    def frame(self):
+        pickup = pd.to_datetime(["2024-05-01 08:00:00", "2024-05-01 09:00:00", None])
+        dropoff = pd.to_datetime(["2024-05-01 08:25:30", "2024-05-01 10:01:00", None])
+        return pd.DataFrame({"trip": [1, 2, 3], "trip_time": dropoff - pickup})
+
+    def test_the_next_node_reads_durations(self):
+        art_id = parsers.save_to_duckdb(self.frame(), "node-1")
+
+        loaded = parsers.load_from_duckdb(art_id)
+
+        pd.testing.assert_frame_equal(loaded, self.frame())
+        self.assertEqual(
+            loaded["trip_time"].dt.total_seconds().tolist()[:2], [1530.0, 3660.0]
+        )
+
+    def test_the_arrow_route_serves_a_duration_column(self):
+        import pyarrow as pa
+
+        art_id = parsers.save_to_duckdb(self.frame(), "node-1")
+
+        table = pa.ipc.open_stream(self.get(art_id).data).read_all()
+
+        self.assertEqual(str(table.schema.field("trip_time").type), "duration[us]")
+        pd.testing.assert_series_equal(
+            table.to_pandas()["trip_time"], self.frame()["trip_time"]
+        )
+
+    def test_both_routes_send_the_same_cells_and_schema(self):
+        """The canvas reads an int64 Arrow cell as a number (arrowEnvelope.ts),
+        so the JSON route sends a duration as the same number of its unit."""
+        import pyarrow as pa
+
+        art_id = parsers.save_to_duckdb(self.frame(), "node-1")
+
+        body = self.get(art_id, arrow=False).get_json()
+        arrow = self.get(art_id)
+        table = pa.ipc.open_stream(arrow.data).read_all()
+
+        self.assertEqual(body["data"]["trip_time"], [1_530_000_000, 3_660_000_000, None])
+        self.assertEqual(
+            table.column("trip_time").cast(pa.int64()).to_pylist(),
+            body["data"]["trip_time"],
+        )
+        self.assertEqual(body["schema"]["trip_time"], "timedelta64[us]")
+        self.assertEqual(
+            json.loads(arrow.headers["X-Curio-Schema"]), body["schema"]
+        )
+
+
 class GeometryOptInTest(ArrowRouteTestCase):
     def geo_frame(self):
         gpd = __import__("pytest").importorskip("geopandas")

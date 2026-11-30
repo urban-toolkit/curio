@@ -36,7 +36,7 @@ describe("classifyColumns", () => {
     expect(roles(classifyColumns(schema, []))).toEqual({
       geom: "geometry",
       when: "temporal",
-      span: "temporal",
+      span: "quantitative",
       quarter: "temporal",
       pop: "quantitative",
       density: "quantitative",
@@ -169,6 +169,17 @@ describe("the ladder", () => {
     expect(spec.mark).toBe("line");
     expect(spec.encoding.x).toEqual({ field: "when", type: "temporal" });
     expect(spec.encoding.y.field).toBe("pop");
+  });
+
+  test("a duration is a quantity, never a date", () => {
+    // A duration reaches the page as a count of its unit (1530000000 for a
+    // trip of 25.5 minutes in microseconds). On a temporal axis Vega-Lite
+    // reads that count as a date in January 1970.
+    const spec = pick({ trip: "int64", trip_time: "timedelta64[us]" });
+
+    expect(spec.mark).toBe("point");
+    expect(spec.encoding.x).toEqual({ field: "trip", type: "quantitative" });
+    expect(spec.encoding.y).toEqual({ field: "trip_time", type: "quantitative" });
   });
 
   test("nominal + quantitative gives an explicitly aggregated bar", () => {
