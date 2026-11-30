@@ -792,12 +792,12 @@ class TestASolveThatNothingCanMoveEnds:
     def test_a_node_after_one_it_built_and_could_not_write_keeps_it_waiting(
         self, client, user_and_token, tmp_curio, monkeypatch,
     ):
-        """A person is in the plan's first Python node when the Solve's wave
-        writes it, so the Solve leaves it as it was, blank, and the second
-        waits after it. That is no node the Solve does not build: it waits, and
-        once the person fills the first, it asks for the second. On this
-        branch's first head the Solve ended there, saying no pass built the
-        first."""
+        """A guard, which passes on main, of when a Solve ends: a person is in
+        the plan's first Python node when the Solve's wave writes it, so the
+        Solve leaves it as it was, blank, and the second waits after it. That
+        is no node the Solve does not build: it waits, and once the person
+        fills the first, it asks for the second. A Solve that ended there would
+        say, wrongly, that no pass builds the first."""
         from utk_curio.backend.app.agents.application.solve import session as solve_session
         from utk_curio.backend.app.collaboration import agent_peers
 

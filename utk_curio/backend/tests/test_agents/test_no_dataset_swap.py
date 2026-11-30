@@ -485,9 +485,10 @@ class TestNothingStandsInAfterItsFinder:
         loader's Dataset Finder failing. Its first pass asks the Finder twice,
         before the rounds, which do not run, and once more after them; then
         the Solve waits, the loader failed, and asks the Finder nothing more
-        while nothing the loader reads changes. On this branch's first head a
-        pass that ran no round ended at once, and every pass asked the Finder
-        twice more, back to back; on main every pass ran the loader's rounds."""
+        while nothing the loader names changes. A pass that runs no round ends
+        at once, so a Solve that asked for the loader at every pass would ask
+        the Finder twice more each time, back to back. On main every pass ran
+        the loader's rounds."""
         from utk_curio.backend.app.agents.infrastructure import providers
         from utk_curio.backend.tests.test_agents._solve_session import _bound_session_by_passes
 
@@ -512,6 +513,51 @@ class TestNothingStandsInAfterItsFinder:
         assert len(failed) == 2, (len(failed), body.get("passes"), body.get("endedBy"))
         assert body["results"][h.load]["status"] == "failed", body["results"][h.load]
         assert h.node_content(h.load) == "" and h.exec_payloads == []
+
+    def test_a_solve_asks_for_that_loader_again_once_its_widget_names_a_dataset_the_dataflow_lists(
+        self, client, user_and_token, tmp_curio, monkeypatch
+    ):
+        """The case above, and while the Solve waits the person fixes the
+        loader's Data widget, as its failure says to, to a dataset the
+        dataflow lists. The next pass builds the loader on it, and the node
+        that reads it. A loader that holds no code changes no length a
+        Solve's signature reads when its widget or its goal changes, so a
+        Solve that waited for that change would wait to its end."""
+        from utk_curio.backend.app.agents.application.solve import session as solve_session
+        from utk_curio.backend.app.agents.infrastructure import providers
+        from utk_curio.backend.tests.test_agents._solve_session import _bound_session_by_passes
+
+        user, token = user_and_token
+        listed = _a_dataset(user, "Bilby counts")
+        h = _Harness(client, user, token, monkeypatch, discover_replies=[EMPTY], dl_replies=[CHIP])
+        _in_the_dataflow(h, listed)
+        _the_loader_names(h, h.ukey, widget=TYPO)
+        ask = providers.run_chat_turn
+
+        def _every_finder_run_fails(config, messages, **kwargs):
+            if "discoveryReplyContract" in ((messages[-1].get("content") or "") if messages else ""):
+                raise RuntimeError("the model endpoint is down")
+            return ask(config, messages, **kwargs)
+
+        monkeypatch.setattr(providers, "run_chat_turn", _every_finder_run_fails)
+        _bound_session_by_passes(monkeypatch, 4)
+        wait = solve_session._wait_for_stop
+        fixed: list = []
+
+        def _while_it_waits(stop, seconds):
+            if not fixed:
+                fixed.append(len(h.dl_calls))
+                _the_loader_names(h, h.ukey, widget=listed)
+            return wait(stop, seconds)
+
+        monkeypatch.setattr(solve_session, "_wait_for_stop", _while_it_waits)
+        body = h.solve()
+        # The premise: no round of the loader ran before the person's fix.
+        assert fixed == [0], fixed
+        assert body["results"][h.load]["status"] == "solved", (body["results"][h.load], body.get("endedBy"))
+        assert _ran(h, listed) and not _ran(h, TYPO)
+        assert body["results"][h.stats]["status"] == "solved", body["results"][h.stats]
+        assert body["endedBy"] == "complete", (body.get("endedBy"), body.get("passes"))
 
     def test_after_a_url_is_picked_for_it_no_dataset_of_its_dataflow_stands_in(
         self, client, user_and_token, tmp_curio, monkeypatch
