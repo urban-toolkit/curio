@@ -2584,9 +2584,9 @@ def _accepted_awareness(entry: _OpenDoc, sid: str, me: dict,
             accepted.append((client_id, clock, None))
         elif isinstance(state, dict):
             if holder is None:
-                if not entry.clients.room_for(person, entry.tabs):
-                    continue
                 try:
+                    if not entry.clients.room_for(person, entry.tabs):
+                        continue
                     entry.clients.bind(client_id, person, sid)
                 except OSError:
                     logger.error("dataflow %s: the client id of a presence from %s could not be kept",

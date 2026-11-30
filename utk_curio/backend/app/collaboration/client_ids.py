@@ -146,7 +146,8 @@ class Bindings:
     def bind(self, client: int, holder: str, sid: Optional[str] = None, *, keep: bool = True) -> None:
         """Bind *client* to *holder*, named by the socket *sid*; *keep*: in
         the file too, once the doc has one. The line is written before the
-        binding holds, so one that cannot be written binds nothing (``OSError``)."""
+        binding holds, so one that cannot be written binds nothing (``OSError``),
+        and the file is written again only after (:meth:`_compact`)."""
         if keep:
             self._append({"client": client, "holder": holder})
         else:
@@ -154,6 +155,8 @@ class Bindings:
         self.holders[client] = holder
         if holder not in (SERVER, NO_ONE) and client not in self.written:
             self.unwritten.setdefault(holder, OrderedDict())[client] = sid
+        if keep:
+            self._compact()
 
     def named(self, client: int, sid: str) -> None:
         """The socket *sid* named *client* again (a presence's renewal): the
@@ -175,7 +178,9 @@ class Bindings:
     def room_for(self, holder: str, here: Container[str]) -> bool:
         """Whether *holder* may bind one more id the doc holds no struct under:
         at :data:`UNWRITTEN_CAP`, the one she named least recently goes, unless
-        a socket still *here* named it last; when none may go, she may not."""
+        a socket still *here* named it last; when none may go, she may not. Its
+        line is written first, so one that cannot be written lets none go
+        (``OSError``)."""
         names = self.unwritten.get(holder)
         if names is None or len(names) < UNWRITTEN_CAP:
             return True
@@ -185,6 +190,7 @@ class Bindings:
             self._append({"client": client, "gone": True})
             del names[client]
             self.holders.pop(client, None)
+            self._compact()
             return True
         return False
 
@@ -204,8 +210,20 @@ class Bindings:
             file.write(json.dumps(line, separators=(",", ":")) + "\n")
         self.lines += 1
         self.unsynced = True
-        if self.lines > SPARE_LINES + 2 * len(self.holders):
+
+    def _compact(self) -> None:
+        """Write the file again once it holds :data:`SPARE_LINES` lines more
+        than twice its bindings. Called once the binding or the letting go
+        that its last line wrote holds in memory too, so the file written
+        holds it. A file that cannot be written again loses nothing, its lines
+        all appended: the next line tries again."""
+        if self.path is None or self.lines <= SPARE_LINES + 2 * len(self.holders):
+            return
+        try:
             self._rewrite()
+        except OSError:
+            logger.warning("the client ids of the doc in %s could not be written again; their lines stay",
+                           self.path.parent, exc_info=True)
 
     def _rewrite(self) -> None:
         """Write the file again, every binding but no one's and those kept in
