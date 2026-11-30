@@ -28,9 +28,10 @@ room (``join_session``, ``events.py``) takes part.
   batch each socket's updates are one transaction, in the order it sent them;
   the batch makes one write to the log, a record a transaction, and sends
   each tab one message, every change of the batch but the tab's own merged
-  into one update. Each socket whose updates it held gets one
-  :data:`KEPT_EVENT` message, ``{projectId, answered, kept}``, with
-  ``refused``, by why, when some were.
+  into one update; a transaction that took in what another input left
+  waiting for it goes to its own tab too (:func:`_apply_updates`). Each
+  socket whose updates it held gets one :data:`KEPT_EVENT` message,
+  ``{projectId, answered, kept}``, with ``refused``, by why, when some were.
 * A watcher's step 2 and updates are dropped, ``read_only``: nothing is applied
   or relayed. The role is the room's (``room_state``), which a change to the
   editors updates at once (``roles.py``).
@@ -132,7 +133,20 @@ written outside the doc names are, and those an editor's tab or a writer for an
 editor names are not (``owner_uses.py``, :func:`_by_its_owner`). A lockfile
 that names no package reads as the packages of the dataflow's nodes; a writer
 that names those in it says which they are (:func:`write`'s *backfilled*), and
-they name nothing anew.
+they name nothing anew. yrs holds a struct whose dependency is missing, and a
+deletion of what the doc does not hold yet, until a later update brings it,
+and lands it in that update's transaction (a struct past a gap in its own
+client's clocks it lands at once, without moving the state vector), while
+every tab can name the owner's next item and the server's ahead. So nothing
+another socket sent may wait inside the doc: a tab's update is refused at the
+door, before anything applies it, unless it reads as yrs reads it and lands
+whole now, as it is written (:func:`_at_the_door`); a hosted guest's first
+change comes there too. The door is the one line for deletions. Behind it, a
+transaction is its origin's only when it took in no more than its own input
+carried (:func:`_its_own`); one that took in more is no one's
+(:data:`TAKEN_IN_ORIGIN`): it names nothing anew of hers, what it takes out
+with her origin leaves her record, its point of the history names no one, and
+its update goes to every tab.
 
 **Locks**, in this order: the spec lock (``storage.spec_write_lock``), then a
 doc's lock, then this module's own; storage's history lock, a doc's queue
@@ -183,7 +197,15 @@ from pycrdt import (
     write_message,
 )
 
-from utk_curio.backend.app.collaboration import doc_mapping, history, owner_guard, owner_uses, roles, room_state
+from utk_curio.backend.app.collaboration import (
+    doc_mapping,
+    history,
+    owner_guard,
+    owner_uses,
+    roles,
+    room_state,
+    update_reads,
+)
 from utk_curio.backend.app.collaboration.events import (
     READ_ONLY_REFUSAL,
     _project,
@@ -208,6 +230,15 @@ POINTER_FILE = "ydoc.json"
 SPEC_ORIGIN = "spec"
 #: The origin of the transaction a merge rule makes (:func:`_drop_dangling_connections`).
 RULES_ORIGIN = "rules"
+#: The origin the history and the owner's record take a transaction for when
+#: it took in more than its own input carried (:func:`_its_own`): what another
+#: input left waiting. yrs holds a struct whose dependency is missing until a
+#: later update brings it, and lands it in that update's transaction, and
+#: every tab can name an owner's next item ahead (her tab's client id and next
+#: clock), and the server's. The door lets nothing wait (:func:`_at_the_door`);
+#: should something land so all the same, its transaction is no one's: its
+#: point names no one, and the owner's record gains nothing from it.
+TAKEN_IN_ORIGIN = "taken in"
 #: What a tab whose connection a merge rule took out is told, on its socket.
 CONNECTION_DROPPED_EVENT = "connection_dropped"
 #: What the tabs of a dataflow's owner and editors are told when a write
@@ -331,6 +362,14 @@ class _OpenDoc:
         #: Each awareness client id, and the socket that set it.
         self.awareness_owners: dict[int, str] = {}
         self.updates: list[bytes] = []
+        #: What the doc's door keeps of the structs the doc holds
+        #: (:func:`_at_the_door`): read from the doc as it is attached, from
+        #: each tab's update the door lets in, and from each other change the
+        #: doc makes (:meth:`on_update`), the server's own writes among them;
+        #: and whether the change under way is a socket's, which the door
+        #: took already.
+        self.shape = update_reads.Shape()
+        self.taken_at_the_door = False
         self.awareness_changed: list[int] = []
         #: The tabs' messages waiting for the doc, in the order they came;
         #: whether a thread holds the doc's turn, applying a message at once or
@@ -379,6 +418,10 @@ class _OpenDoc:
 
     def on_update(self, event) -> None:
         self.updates.append(event.update)
+        if self.taken_at_the_door:
+            self.shape.took_deletions(event.delete_set)
+        else:
+            self.shape.took(event.update)
 
     def on_awareness(self, topic, change) -> None:
         if topic == "update":
@@ -720,6 +763,7 @@ def _catch_up(entry: _OpenDoc, file: "storage.SpecFile") -> None:
     _roll(entry)
     graph = _graph_keys(entry.doc)
     notices: list[tuple[str, dict]] = []
+    before = _clocks(entry.doc)
     try:
         with entry.doc.transaction(origin=SPEC_ORIGIN):
             refused = doc_mapping.apply_dataflow(entry.doc, entry.base, theirs)
@@ -728,12 +772,13 @@ def _catch_up(entry: _OpenDoc, file: "storage.SpecFile") -> None:
         logger.error("dataflow %s: a spec written outside its doc has a node field the doc has no "
                      "place for; the doc keeps its own", entry.project_id, exc_info=True)
         refused = []
-    owner_uses.noted(entry, by_owner=_by_its_owner(entry.user_key, SPEC_ORIGIN))
+    own = _the_servers_own(entry, before)
+    _noted(entry, SPEC_ORIGIN, own)
     for node_id in refused:
         logger.warning("dataflow %s: node %s's code changed outside its doc and in it; the doc's stays",
                        entry.project_id, node_id)
     entry.revision, entry.base = file.revision, _owned(file.spec)
-    _commit(entry, skip_sid=None, origin=SPEC_ORIGIN)
+    _commit(entry, skip_sid=None, origin=SPEC_ORIGIN if own else TAKEN_IN_ORIGIN)
     _tell(notices)
 
 
@@ -745,6 +790,9 @@ def _attach(entry: _OpenDoc, doc) -> None:
     entry.doc = doc
     entry.doc_id = doc_mapping.doc_id(doc)
     entry.updates = []
+    entry.shape = update_reads.Shape()
+    if not entry.shape.took(doc.get_update()):
+        logger.warning("dataflow %s: its doc read in part, leniently; the door keeps what read of it", entry.project_id)
     entry.awareness = Awareness(doc)
     entry.awareness.set_local_state(None)  # the server is no one in the room
     _put_agents_back(entry)
@@ -1728,12 +1776,14 @@ def create(user_key: str, project_id: str, spec: dict, actor: Actor) -> Live:
                 if isinstance(file.spec, dict):
                     _catch_up(entry, file)
                     _roll(entry)
+                    before = _clocks(entry.doc)
                     with entry.doc.transaction(origin=actor):
                         doc_mapping.apply_dataflow(
                             entry.doc, doc_mapping.doc_to_dataflow(entry.doc), doc_mapping.owned(_dataflow_of(mine)),
                         )
-                    owner_uses.noted(entry, by_owner=_by_its_owner(user_key, actor))
-                    _commit(entry, skip_sid=None, origin=actor)
+                    own = _the_servers_own(entry, before)
+                    _noted(entry, actor, own)
+                    _commit(entry, skip_sid=None, origin=actor if own else TAKEN_IN_ORIGIN)
                     _written(entry, file, mine, history={
                         key: spec[key] for key in storage.HISTORY_KEYS if key in spec
                     })
@@ -1775,10 +1825,12 @@ def _made_from_its_doc(user_key: str, project_id: str, spec: dict, actor: Actor)
         theirs = doc_mapping.owned(_dataflow_of(mine))
         if doc_mapping.mappable(theirs):
             _roll(entry)
+            before = _clocks(entry.doc)
             with entry.doc.transaction(origin=actor):
                 doc_mapping.apply_dataflow(entry.doc, doc_mapping.doc_to_dataflow(entry.doc), theirs)
-            owner_uses.noted(entry, by_owner=_by_its_owner(user_key, actor))
-            _commit(entry, skip_sid=None, origin=actor)
+            own = _the_servers_own(entry, before)
+            _noted(entry, actor, own)
+            _commit(entry, skip_sid=None, origin=actor if own else TAKEN_IN_ORIGIN)
         _written(entry, storage.SpecFile(mine, 0), mine, history={
             key: spec[key] for key in storage.HISTORY_KEYS if key in spec
         })
@@ -1861,6 +1913,7 @@ def _write(user_key: str, project_id: str, base: dict, mine, actor: Actor, *,
                 drawn = _drawn(base, theirs)
                 graph = _graph_keys(entry.doc)
                 kept: list[str] = []
+                before = _clocks(entry.doc)
                 with entry.doc.transaction(origin=actor):
                     refused = tuple(doc_mapping.apply_dataflow(
                         entry.doc, doc_mapping.owned(_dataflow_of(base)), doc_mapping.owned(_dataflow_of(theirs)),
@@ -1874,8 +1927,11 @@ def _write(user_key: str, project_id: str, base: dict, mine, actor: Actor, *,
                     dropped = tuple(_dangling(entry.doc, drawn))
                     _take_out(entry.doc, dropped)
                     notices = _drop_dangling_connections(entry, None, _writer(entry, actor), graph, held=True)
-                owner_uses.noted(entry, by_owner=_by_its_owner(user_key, actor), backfilled=backfilled)
-                _commit(entry, skip_sid=None, origin=actor, point=point)
+                own = _the_servers_own(entry, before)
+                _noted(entry, actor, own, backfilled=backfilled)
+                # A write that took in more than it made is no one's, its own point too.
+                _commit(entry, skip_sid=None, origin=actor if own else TAKEN_IN_ORIGIN,
+                        point=point if own else None)
                 _tell(notices)
                 if refused:
                     for node_id in refused:
@@ -2102,12 +2158,98 @@ def _framed(data: bytes) -> bytes:
 
 def _clocks(doc) -> dict[int, int]:
     """The doc's state vector: each client's next clock."""
-    decoder = Decoder(doc.get_state())
+    return _state_vector(doc.get_state())
+
+
+def _state_vector(data: bytes) -> dict[int, int]:
+    """The clocks the encoded state vector *data* holds, each client's next."""
+    decoder = Decoder(data)
     clocks: dict[int, int] = {}
     for _ in range(decoder.read_var_uint()):
         client = decoder.read_var_uint()
         clocks[client] = decoder.read_var_uint()
     return clocks
+
+
+def _at_the_door(entry: _OpenDoc, data: bytes, held: dict[int, int]) -> tuple[Optional[update_reads.Read],
+                                                                              Optional[str]]:
+    """A tab's update *data* at the open doc's door, before it applies: read
+    as yrs reads it (``update_reads.read``), and why it is refused, or
+    ``None``. Nothing another socket sent may wait inside the doc for an
+    update yet to come, so the doc takes an update only when it lands whole
+    now, the doc holding each client's clocks before *held*: none of its
+    structs starts past its client's clocks, needs an origin, a right origin
+    or a type the doc does not hold, nor is the server's own, and it deletes
+    nothing the doc does not hold (``update_reads.waits``). Nor may yrs take
+    it otherwise than as it is written, by what the door keeps of the doc's
+    structs (:attr:`_OpenDoc.shape`): a struct may not name as the type it is
+    in an item that holds a string, values or bytes, a deletion may not
+    start or end on the second half of a surrogate pair, and no struct may
+    lie deeper in shared types than the layout ever nests. One that does not
+    read as yrs reads it, a value nested too deep among them, is refused
+    too. Every tab's update comes here before anything applies it, a hosted
+    guest's first change among them (:func:`_update`)."""
+    its = update_reads.read(data)
+    if its is None:
+        return None, "it does not read as yrs reads it"
+    own = entry.doc.client_id
+    if any(struct.client == own for struct in its.structs):
+        return its, "it holds structs of the server's own client"
+    return its, update_reads.waits(its, held, entry.shape)
+
+
+@contextmanager
+def _taken_at_the_door(entry: _OpenDoc) -> Iterator[None]:
+    """While a socket's updates apply: what each the door let in brings, its
+    shape took already, so of the change they make only its delete set is
+    read, as the transaction ends (:meth:`_OpenDoc.on_update`). Until then
+    yrs keeps a type the batch deletes, and takes in what a later update of
+    the batch puts in it; and it deletes more than their deletions name as
+    it takes them in (a value set at a key another tab's value took)."""
+    entry.taken_at_the_door = True
+    try:
+        yield
+    finally:
+        entry.taken_at_the_door = False
+
+
+def _its_own(before: dict[int, int], now: dict[int, int], carried: dict[int, list[tuple[int, int]]]) -> bool:
+    """Whether a transaction that moved the doc's clocks from *before* to
+    *now* took in only what its input carried, *carried* each client's clocks
+    its input holds structs at (``update_reads.carried_by``): its input holds
+    every clock it moved. One that moved a clock its input does not hold, of
+    a client it does not carry or past what it carries, took in structs that
+    another input left waiting for it, and is no one's
+    (:data:`TAKEN_IN_ORIGIN`). The door lets nothing wait
+    (:func:`_at_the_door`): this is the second line behind it."""
+    return all(update_reads.covers(carried, client, before.get(client, 0), clock)
+               for client, clock in now.items() if before.get(client) != clock)
+
+
+def _the_servers_own(entry: _OpenDoc, before: dict[int, int]) -> bool:
+    """Whether a transaction of the server's own on the open doc *entry* (a
+    writer's, a spec written outside the doc, a dataflow made anew), which
+    found the doc at the clocks *before*, took in only what it made: the
+    doc's own client's structs (:func:`_its_own`). pycrdt lands what waits in
+    an apply alone, so it does; one that took in more is no one's all the
+    same."""
+    now = _clocks(entry.doc)
+    client = entry.doc.client_id
+    return _its_own(before, now, {client: [(before.get(client, 0), now.get(client, 0))]})
+
+
+def _noted(entry: _OpenDoc, origin, own: bool, *, backfilled: Iterable[str] = ()) -> None:
+    """What the owner's record makes of the open doc's last transaction, of
+    *origin* (``owner_uses.noted``), *own* whether it took in only what its
+    input carried (:func:`_its_own`). One that took in more is no one's,
+    whatever its origin: nothing it names goes on the record, and what it
+    takes out of the dataflow, made with the owner's origin, leaves the record
+    as her own change takes it off (``owner_uses.noted_taking_out``)."""
+    by_owner = _by_its_owner(entry.user_key, origin)
+    if own or not by_owner:
+        owner_uses.noted(entry, by_owner=by_owner, backfilled=backfilled)
+    else:
+        owner_uses.noted_taking_out(entry)
 
 
 def _commit(entry: _OpenDoc, *, skip_sid: Optional[str], origin=None,
@@ -2417,7 +2559,13 @@ def _update(sid: str, me: dict, project_id: str, message: bytes) -> dict:
     if entry.unmade is not None:
         # A hosted guest's copy not made yet: a tab that only looks sends
         # updates that bring nothing, and makes nothing; its first change
-        # makes the copy, which it is then applied to.
+        # makes the copy, which it is then applied to. It comes to the door
+        # before anything applies it, even to a doc of its own.
+        with entry.lock:
+            _its, why = _at_the_door(entry, data, _clocks(entry.doc))
+        if why is not None:
+            logger.warning("dataflow %s: an update from %s was refused: %s", project_id, sid, why)
+            return _refused("invalid_message")
         changes = _brings_a_change(entry, data)
         if changes is None:
             return _refused("invalid_message")
@@ -2608,7 +2756,19 @@ def _apply_batch(entry: _OpenDoc, batch: list[_Queued]) -> dict[str, dict]:
 
 def _apply_updates(entry: _OpenDoc, updates: dict[str, list[_Queued]], answers: dict[str, dict]) -> None:
     """A batch's updates (:func:`_apply_batch`), each socket's as one
-    transaction, the sockets in the order each first came."""
+    transaction, the sockets in the order each first came.
+
+    Each update comes to the door first (:func:`_at_the_door`), each on the
+    doc as the socket's earlier ones left it: one that would leave anything
+    waiting, or does not read as yrs reads it, is refused ``invalid_message``,
+    as one that does not apply, and logged. Behind the door, a socket's
+    transaction is its tab's only when it took in nothing but what the
+    updates the door let in carried (:func:`_its_own`), what landed of one
+    yrs raised on partway among them. One that took in what another input
+    left waiting is no one's (:data:`TAKEN_IN_ORIGIN`): the owner's record
+    gains nothing from it, its point of the history names no one, and its
+    update goes to every tab, the socket's own too, which never sent all of
+    it."""
     _roll(entry)
     clocks = _clocks(entry.doc)
     changes: list[tuple[Optional[str], list[bytes]]] = []
@@ -2625,10 +2785,29 @@ def _apply_updates(entry: _OpenDoc, updates: dict[str, list[_Queued]], answers: 
         #: typing, a socket's most updates, leaves their count alone.
         appeared: dict[str, tuple] = {}
         held = len(graph[1])
-        with entry.doc.transaction(origin=sid):
+        #: Each client's clocks the updates the door let in hold structs at,
+        #: and the clocks the doc holds as each of its updates comes to the
+        #: door: one lands whole on those its earlier ones left.
+        carried: dict[int, list[tuple[int, int]]] = {}
+        holds = dict(clocks)
+        with _taken_at_the_door(entry), entry.doc.transaction(origin=sid):
             for item in items:
                 if item.data == b"\x00\x00":
                     continue
+                its, why = _at_the_door(entry, item.data, holds)
+                if why is not None:
+                    logger.warning("dataflow %s: an update from %s was refused: %s", entry.project_id, sid, why)
+                    _refuse(answers, sid, "invalid_message")
+                    continue
+                # What the door read is what lands: whole, or, should yrs raise
+                # partway, in part, which yrs does not take back.
+                brought = update_reads.carried_by(its).structs
+                for client, spans in brought.items():
+                    carried.setdefault(client, []).extend(spans)
+                # What it deletes leaves the shape as the transaction ends
+                # (on_update): until then yrs keeps a type it deletes, and
+                # takes in what the batch's later updates put in it.
+                entry.shape.add(its, holds)
                 try:
                     entry.doc.apply_update(item.data)
                 except (ValueError, RuntimeError, IndexError, AssertionError):
@@ -2636,16 +2815,22 @@ def _apply_updates(entry: _OpenDoc, updates: dict[str, list[_Queued]], answers: 
                                 exc_info=True)
                     _refuse(answers, sid, "invalid_message")
                 else:
-                    count = len(entry.doc.get("edges", type=Map))
-                    if count > held:
-                        _appeared(entry.doc, graph[1], appeared)
-                    held = count
+                    for client, spans in brought.items():
+                        holds[client] = max(holds.get(client, 0), spans[-1][1])
+                count = len(entry.doc.get("edges", type=Map))
+                if count > held:
+                    _appeared(entry.doc, graph[1], appeared)
+                held = count
         tab = history.Tab(sid, items[-1].me)
-        owner_uses.noted(entry, by_owner=_by_its_owner(entry.user_key, tab))
         now = _clocks(entry.doc)
+        own = _its_own(clocks, now, update_reads.joined(carried))
+        if not own:
+            logger.warning("dataflow %s: an update from %s landed what another left waiting; the change is no "
+                           "one's", entry.project_id, sid)
+        _noted(entry, tab, own)
         observed, entry.updates = entry.updates, []
-        changes.append((sid, observed))
-        taken.append((tab, history.take_touched(entry)))
+        changes.append((sid if own else None, observed))
+        taken.append((tab if own else TAKEN_IN_ORIGIN, history.take_touched(entry)))
         answer["kept"] = {str(client): clock for client, clock in now.items() if clocks.get(client) != clock}
         notices += _drop_dangling_connections(entry, sid, items[-1].me, graph, appeared)
         owner_uses.noted(entry, by_owner=_by_its_owner(entry.user_key, RULES_ORIGIN))
