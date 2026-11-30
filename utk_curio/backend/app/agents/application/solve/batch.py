@@ -487,8 +487,9 @@ class SolveBatch:
         builder was not asked, and it waits, pending, for the node upstream of
         it that *wait* names, saying why in the rule's words, which the plan's
         ledger keeps for every tab. The session's summary reads what it waits
-        on (``waitingOn``), and a later pass asks for it only once what it
-        waits on can change (:meth:`_pass_targets`)."""
+        on (``waitingOn``), and a later pass asks for it once the rule, read
+        on that pass's dataflow, lets it go, or with a node upstream of it in
+        that pass (:meth:`_pass_targets`)."""
         reason = agents_upstream_wait.wait_reason(wait)
         self.results[node_id] = {"status": "pending", "reason": reason, "waitingOn": "upstream"}
         return {"nodeId": node_id, "status": "pending", "reason": reason}
@@ -1344,16 +1345,20 @@ class SolveBatch:
         # builder answered in one line instead of writing code: asked again
         # with the same inputs, it only repeats its answer (the 11-30 dev
         # check's count, asked 11 times in 33 s). Nor has a node that waits on
-        # its upstream, until what it waits on can change
-        # (:meth:`_with_what_waits_behind`).
+        # its upstream while the upstream rule, read on this pass's dataflow,
+        # still holds it back (:meth:`_still_held`), unless a node upstream of
+        # it is in this pass (:meth:`_with_what_waits_behind`). Once the rule
+        # lets it go, it is asked for: what it waited on was built, or its
+        # source waits no more.
         here = self._downloads_here()
+        held = self._still_held(pass_spec, unresolved) if self.pass_no > 1 else set()
         targets = [
             nid for nid in unresolved
             if self.pass_no == 1
             or (
                 not agents_rounds._awaits_user_action(self.results.get(nid))
                 and not agents_rounds._answered_in_one_line(self.results.get(nid))
-                and not _waits_on_its_upstream(self.results.get(nid))
+                and nid not in held
                 and (not (self.results.get(nid) or {}).get("downloadFailed") or nid in here)
                 and self.weak_passes.get(nid, 0) < agents_budgets.MAX_WEAK_PASSES
             )
@@ -1362,6 +1367,23 @@ class SolveBatch:
             )
         ]
         return self._with_what_waits_behind(pass_spec, unresolved, targets)
+
+    def _still_held(self, spec: dict, unresolved: list[str]) -> set[str]:
+        """The nodes of *unresolved* whose last outcome waits on their
+        upstream (:func:`_waits_on_its_upstream`) and which the upstream rule,
+        read on *spec* (:meth:`_upstream_rule_on`), still holds back. A pass's
+        waves rank a node by the targets it reads directly
+        (``session._solve_waves``), so a node that reads what it waits on
+        through a node no Solve targets, a join holding its starter or a pool
+        already solved, can share that node's wave and be held there while
+        the pass builds it: the next pass reads the rule again and asks for
+        it. A dataset added after a search found nothing, or a pick, lets a
+        node go the same way."""
+        waiting = [node_id for node_id in unresolved if _waits_on_its_upstream(self.results.get(node_id))]
+        if not waiting:
+            return set()
+        rule = self._upstream_rule_on(spec)
+        return {node_id for node_id in waiting if rule(node_id) is not None}
 
     def _with_what_waits_behind(self, spec: dict, unresolved: list[str], targets: list[str]) -> list[str]:
         """*targets*, with each node of *unresolved* that waits on its
@@ -1494,15 +1516,10 @@ class SolveBatch:
         dispatched, so its builder is not asked and no ``node_started`` says
         it is worked on. A node this Solve writes nothing into asks no
         builder, so the rule does not hold it (:meth:`_left_as_it_is`)."""
-        spec = self.current.get("spec") or self.spec or {}
-        canvas = agents_upstream_wait.canvas_of(spec, templates=self.batch_templates, labels=self._template_names())
-        edges = (spec.get("dataflow") or {}).get("edges") or []
-        waiting = self._waiting_for_a_source(spec)
+        rule = self._upstream_rule_on(self.current.get("spec") or self.spec or {})
         dispatched: list[str] = []
         for node_id in wave:
-            wait = None if self._left_as_it_is(self.nodes_by_id.get(node_id)) is not None else (
-                agents_upstream_wait.upstream_wait_of(node_id, canvas, edges, waiting)
-            )
+            wait = None if self._left_as_it_is(self.nodes_by_id.get(node_id)) is not None else rule(node_id)
             if wait is None:
                 dispatched.append(node_id)
                 continue
@@ -1510,6 +1527,16 @@ class SolveBatch:
             if event is not None:
                 yield "node_result", event
         return dispatched
+
+    def _upstream_rule_on(self, spec: dict):
+        """The upstream rule (``domain/upstream_wait.py``) on *spec*: a
+        function of a node's id that gives what holds the node back, or None,
+        with the dataflow as the rule reads it, its connections and its nodes
+        whose source waits (:meth:`_waiting_for_a_source`) read once."""
+        canvas = agents_upstream_wait.canvas_of(spec, templates=self.batch_templates, labels=self._template_names())
+        edges = (spec.get("dataflow") or {}).get("edges") or []
+        waiting = self._waiting_for_a_source(spec)
+        return lambda node_id: agents_upstream_wait.upstream_wait_of(node_id, canvas, edges, waiting)
 
     def _waiting_for_a_source(self, spec: dict) -> set[str]:
         """The nodes of *spec* whose source waits, as the dock reads them
