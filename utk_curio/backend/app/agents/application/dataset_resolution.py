@@ -1361,18 +1361,18 @@ def downloads_failed(spec: dict | None) -> dict[str, dict[str, str]]:
         card = state.get("pickedFrom") if isinstance(state, dict) else None
         for pick in (state.get("picks") or []) if card else []:
             if isinstance(pick, dict) and pick.get("lane") == "external" and pick.get("acquireError"):
-                errors = failed.setdefault(str(card), {})
-                for key in (row_key("external", pick), _coordinate_of(pick)):
-                    if key:
-                        errors.setdefault(key, str(pick["acquireError"]))
+                failed.setdefault(str(card), {})[row_key("external", pick)] = str(pick["acquireError"])
     return failed
 
 
 def _coordinate_of(row: dict) -> str:
     """An external *row*'s Discovery coordinate as a key, ``sourceId/resourceId``,
-    or an empty one: how a pick whose download failed after its
-    confirmation's wait, recorded before picks kept their row
-    (:func:`settle_failed_downloads`), finds its row on the card."""
+    or an empty one: how a card's row is found by a pick whose download
+    failed after its confirmation's wait, recorded before picks kept their
+    row (:func:`settle_failed_downloads`), which names its row by that
+    coordinate alone (:func:`row_key`). A row with a link is found by its
+    link alone, so a row of the same resource in another format is not
+    taken for it."""
     return f"{row['sourceId']}/{row['resourceId']}" if row.get("sourceId") and row.get("resourceId") else ""
 
 

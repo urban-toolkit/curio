@@ -158,14 +158,13 @@ class DiscoveryAcquire:
             if cancelled is not None and cancelled():
                 raise _Cancelled()
 
+        # An archive Curio does not unpack, named as one, costs no request.
+        refuse_archives("", target.filename_hint)
         # A file the portal makes on request is downloaded from where the
         # portal says it is, once it is made: never the portal's word on it.
         url = target.url
         if getattr(target, "made", None) is not None:
             url = _once_it_is_made(manifest, target.made, check, stage)
-
-        # An archive Curio does not unpack, named as one, costs no request.
-        refuse_archives("", target.filename_hint)
         refuse_archives("", _url_name(url))
 
         def before_body(headers: dict, final_url: str) -> None:
@@ -208,7 +207,9 @@ class DiscoveryAcquire:
                 "sourceId": manifest.dir_name,
                 "sourceName": manifest.name,
                 "resourceId": resource_id,
-                "resourceUrl": target.url,
+                # What was downloaded: for a file its portal made, the file,
+                # never the portal's word on it.
+                "resourceUrl": url,
                 "finalUrl": final_url,
                 "fetchedAt": _iso_now(),
                 "contentSha256": result.sha256,

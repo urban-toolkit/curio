@@ -123,7 +123,8 @@ class TestTheFileLandsOnceArcgisHubMadeIt:
         dataset = job["dataset"]
         assert dataset["format"] == "geojson"
         assert dataset["featureCount"] == 1
-        assert dataset["discoverySource"]["resourceUrl"] == EXPORT, dataset["discoverySource"]
+        # The dataset names the file it was made from, which its details link.
+        assert dataset["discoverySource"]["resourceUrl"] == MADE, dataset["discoverySource"]
         assert dataset["discoverySource"]["finalUrl"] == MADE, dataset["discoverySource"]
 
     def test_a_file_arcgis_hub_is_still_making_is_never_taken_for_it(self, client, auth, live, monkeypatch):

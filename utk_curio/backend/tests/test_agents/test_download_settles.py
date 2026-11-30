@@ -285,7 +285,8 @@ class TestARecordWhoseOnlyPickFailedWaitsForAnotherPick:
         self, client, user_and_token, tmp_curio, monkeypatch
     ):
         """Guard: a failed download beside a source the node is built from
-        leaves the pick resolved, in either shape."""
+        leaves a record of main's shape resolved, as #1670's rule leaves a
+        pick of both resolved."""
         user, token = user_and_token
         h = _a_loader_whose_download_fails(client, user, token, monkeypatch)
         h.select(URL)
