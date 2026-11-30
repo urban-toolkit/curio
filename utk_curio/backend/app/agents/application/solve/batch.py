@@ -707,6 +707,11 @@ class SolveBatch:
         )[:300]
         extra = {"remedy": remedy_payload} if remedy_payload else {}
         self.results[node_id] = {"status": "failed", "error": err, **trail, **extra}
+        if evidence.get("noRound"):
+            # Its Dataset Finder could not run, and nothing else stands in for
+            # what it names: asked again with nothing changed, the Finder
+            # fails or finds nothing again (``_pass_targets``).
+            self.results[node_id]["noRound"] = True
         if evidence.get("downloadFailed"):
             # What the node reads could not be downloaded, which the Solve
             # keeps for its run: a later pass attempts it again once the node
@@ -1230,7 +1235,8 @@ class SolveBatch:
             ]
             yield from self._run_passes()
         payload = self.finish()
-        # dev/131: every session ends in exactly one of three ways, and says so.
+        # dev/131: every session says how it ended: complete, stopped, budget,
+        # blocked, or held, when nothing left could move.
         payload["endedBy"] = self.ended_by
         payload["passes"] = self.passes_run
         payload["waiting"] = agents_session._session_waiting_summary(
@@ -1379,7 +1385,11 @@ class SolveBatch:
         # hand where the failure says, or fetched ahead. Nor has a node whose
         # builder answered in one line instead of writing code: asked again
         # with the same inputs, it only repeats its answer (the 11-30 dev
-        # check's count, asked 11 times in 33 s). Nor has a node that waits on
+        # check's count, asked 11 times in 33 s). Nor has a loader that ran no
+        # round because its Dataset Finder could not run and nothing else
+        # stands in for what it names (``noRound``): asked again, the Finder
+        # fails or finds nothing again, and a pass with no round ends at once.
+        # Nor has a node that waits on
         # its upstream while the upstream rule, read on this pass's dataflow,
         # still holds it back (:meth:`_still_held`), unless a node upstream of
         # it is in this pass (:meth:`_with_what_waits_behind`). Once the rule
@@ -1394,6 +1404,7 @@ class SolveBatch:
             or (
                 not agents_rounds._awaits_user_action(self.results.get(nid))
                 and not agents_rounds._answered_in_one_line(self.results.get(nid))
+                and not (self.results.get(nid) or {}).get("noRound")
                 and nid not in held
                 and (not (self.results.get(nid) or {}).get("downloadFailed") or nid in here)
                 and self.weak_passes.get(nid, 0) < agents_budgets.MAX_WEAK_PASSES
@@ -1436,12 +1447,16 @@ class SolveBatch:
         not target, or one it holds too, as two such nodes that read each
         other are. Nothing then asks a builder or a person. None while a node
         left waits for anything else, which a person can give it: a source, a
-        change after its builder answered or failed, a file to download."""
+        change after its builder answered or failed, a file to download; and
+        while one waits after a node this Solve settled that holds no code,
+        such as one it built and left as it was because a person was in it."""
         if not unresolved or not all(_waits_on_its_upstream(self.results.get(node_id)) for node_id in unresolved):
             return None
         rule = self._upstream_rule_on(spec)
         waits = [rule(node_id) for node_id in unresolved]
         if any(wait is None or wait.get("why") != agents_upstream_wait.NO_CODE for wait in waits):
+            return None
+        if any(wait["nodeId"] in self.targets and wait["nodeId"] not in unresolved for wait in waits):
             return None
         names = {node["id"]: node["name"] for node in agents_upstream_wait.canvas_of(
             spec, templates=self.batch_templates, labels=self._template_names())}

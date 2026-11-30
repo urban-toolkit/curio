@@ -1298,12 +1298,15 @@ class VerifiedRounds:
         nothing else stands in for what it names
         (``grounding.nothing_stands_in_said``), so no round runs. The node ends
         as one whose rounds were refused for their source, so its Finder is
-        asked again (:meth:`_finish`)."""
+        asked again (:meth:`_finish`), and its evidence says no round ran
+        (``noRound``): a Solve asks for it again only once something it reads
+        changes (``SolveBatch._pass_targets``)."""
         self.max_rounds = 0
         self.stopped_by = "source"
         self.verdict_result = {"verdict": "fail", "evidence": {
             "kind": source_grounding.SOURCE_KIND,
             "detail": agents_grounding.nothing_stands_in_said(self.grounding_ctx, str(state.get("detail") or "")),
+            "noRound": True,
         }}
 
     def _tie_to_the_node(self) -> None:

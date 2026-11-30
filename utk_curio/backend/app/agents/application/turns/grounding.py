@@ -795,7 +795,7 @@ def nothing_stands_in_said(ctx, finder: str) -> str:
     owner's that the dataflow does not list."""
     named = ", ".join(repr(dataset_id) for dataset_id in sorted(getattr(ctx, "named", None) or ()))
     return (f"this loader names {named}, which the Data Catalog does not hold, and nothing else stands in "
-            f"for it, so no round ran; {finder}")
+            f"for what it names, so no round ran; {finder}")
 
 
 def _rounds_since_found_nothing(spec: dict | None, node: dict, ctx, *, user_key: str, project_id: str,
