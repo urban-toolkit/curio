@@ -63,6 +63,7 @@ from utk_curio.backend.app.agents.application import attachments
 from utk_curio.backend.app.agents.application.proposals import plans
 from utk_curio.backend.app.agents.application.turns import delegates
 from utk_curio.backend.app.agents.application import delegation
+from utk_curio.backend.app.agents.application import source_grounding
 from utk_curio.backend.app.agents.application import spec_reads
 from utk_curio.backend.app.agents.application import tools
 from utk_curio.backend.app.agents.application import verify
@@ -1789,7 +1790,7 @@ def found_nothing_said(finder_name: str | None, *, rounds: int = 0) -> str:
 
 
 def mark_found_nothing(spec: dict, attachment_id: str, *, detail: str, listed, asked_by: str | None = None,
-                       rounds: int = 0) -> dict | None:
+                       rounds: int = 0, named=()) -> dict | None:
     """Record that the node's Dataset Finder *attachment_id*, asked before
     the node's first round, found no usable source while nothing is tied to
     the node: the node waits for another search (``found-nothing``, which
@@ -1797,7 +1798,9 @@ def mark_found_nothing(spec: dict, attachment_id: str, *, detail: str, listed, a
     that asked (*asked_by*) beside the chats that asked before, which the
     card a search in the Finder's chat offers next reaches (:func:`offer_from_chat`),
     and the datasets the dataflow lists now (*listed*, :func:`listed_of`), so
-    that one it lists since ends the wait (:func:`search_ended`). The few
+    that one it lists since ends the wait (:func:`search_ended`): of those
+    the node names (*named*, ``source_grounding.dataset_ids_named_by``), when
+    it names any, kept as ``namedDatasets``. The few
     rounds another source gave the
     node, when they failed first (*rounds*), are kept as ``roundsFailed``,
     which a plan's pause says. A card the record named, offered while nothing
@@ -1815,6 +1818,7 @@ def mark_found_nothing(spec: dict, attachment_id: str, *, detail: str, listed, a
     state: dict = {
         "status": STATE_FOUND_NOTHING, "detail": str(detail or "")[:300], "recordedAt": _now(),
         "dataflowDatasets": sorted(str(dataset_id) for dataset_id in listed or ()),
+        **({"namedDatasets": sorted({str(dataset_id) for dataset_id in named})} if named else {}),
     }
     offered = current.get("discoveryId") if isinstance(current, dict) else None
     if isinstance(offered, str) and offered:
@@ -1835,14 +1839,21 @@ def search_ended(finder: dict | None, listed) -> bool:
     (``grounding.datasets_tied_to``), so the node's rounds may load it. While
     the dataflow has editors, a ref an editor's tab wrote into its doc ends
     no wait. The plan's ledger and a Solve's resolver read it alike: the node
-    waits for nothing, and its rounds run. False for any other record."""
+    waits for nothing, and its rounds run. A node that names datasets
+    (``namedDatasets``) is tied to those alone (``grounding.datasets_tied_to``),
+    so only one of those listed since ends its wait. False for any other
+    record."""
     state = (finder or {}).get(RECORD_KEY)
     if not isinstance(state, dict) or state.get("status") != STATE_FOUND_NOTHING:
         return False
     then = state.get("dataflowDatasets")
-    return isinstance(then, list) and bool(
-        {str(dataset_id) for dataset_id in listed or ()} - {str(dataset_id) for dataset_id in then}
-    )
+    if not isinstance(then, list):
+        return False
+    since = {str(dataset_id) for dataset_id in listed or ()} - {str(dataset_id) for dataset_id in then}
+    named = state.get("namedDatasets")
+    if isinstance(named, list) and named:
+        since = source_grounding.named_dataset_ids([str(dataset_id) for dataset_id in named], dict.fromkeys(since))
+    return bool(since)
 
 
 def rounds_failed(finder: dict | None) -> int:
@@ -1887,7 +1898,7 @@ def wait_for_another_search(user_key: str, project_id: str, node: dict, *, asked
         detail = found_nothing_said(_finder_name(user_key, finder), rounds=rounds)
         if mark_found_nothing(spec, finder["attachmentId"], detail=detail,
                               listed=listed_of(user_key, project_id, spec), asked_by=asked_by,
-                              rounds=rounds) is None:
+                              rounds=rounds, named=source_grounding.dataset_ids_named_by(node)) is None:
             return None
         dataflow_docs.write(user_key, project_id, spec, dataflow_docs.by_curio(user_key, "dataset"))
         builder = spec_reads._node_attachment_declaring(spec, "node.content.generate", node_id, user_key=user_key)
