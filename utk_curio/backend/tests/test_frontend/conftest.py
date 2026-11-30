@@ -249,10 +249,13 @@ def catalog_calendar(request, e2e_clean_db):
 
     Its captures show how long ago catalog items were made, so its browser
     context runs on ``CATALOG_CALENDAR`` and the backend stamps the records it
-    makes on the same date (utils/catalog_clock.py), for this test only. Set up
-    after ``e2e_clean_db``, whose reset puts the backend's clock back.
+    makes on the same date (utils/catalog_clock.py), for this test only. One
+    marked ``catalog_calendar(stopped=True)`` shows those times to the second,
+    so the backend's clock stands at that date for it. Set up after
+    ``e2e_clean_db``, whose reset puts the backend's clock back.
     """
-    if request.node.get_closest_marker("catalog_calendar") is None:
+    marker = request.node.get_closest_marker("catalog_calendar")
+    if marker is None:
         yield
         return
     backend = request.getfixturevalue("current_server")
@@ -260,7 +263,7 @@ def catalog_calendar(request, e2e_clean_db):
         context = request.getfixturevalue("workflow_page").context
     else:
         context = request.getfixturevalue("context")
-    start_catalog_calendar(context, backend)
+    start_catalog_calendar(context, backend, stopped=bool(marker.kwargs.get("stopped")))
     yield
     stop_catalog_calendar(backend)
 
@@ -340,8 +343,10 @@ def pytest_configure(config):
     )
     config.addinivalue_line(
         "markers",
-        "catalog_calendar: the test's captures show how long ago catalog items "
-        "were made, so it runs on one fixed date (utils/catalog_clock.py)",
+        "catalog_calendar(stopped=False): the test's captures show how long ago "
+        "catalog items were made, so it runs on one fixed date "
+        "(utils/catalog_clock.py); stopped=True holds the backend's clock at that "
+        "date, for captures that show times to the second",
     )
     config.pluginmanager.register(_OnlyWorkflows(), "curio-only-workflows")
     # A sign-in test skips before its page opens on a stack without sign-in.

@@ -795,7 +795,11 @@ Other things that surprise people here:
   (`utils/catalog_clock.py`) through Playwright's clock, and the backend stamps
   the datasets, packages and models the test makes on the same date
   (`/api/testing/clock`), so they read "1m ago" beside the shipped ones. Both
-  clocks run on from that date at the real pace.
+  clocks run on from that date at the real pace. A test whose captures show
+  times to the second, as a node's runs in its provenance drawer do, carries
+  `catalog_calendar(stopped=True)`: the backend's clock then stands at the
+  date for the whole test, so everything it stamps, the start and end of each
+  node a run on the server runs among them, reads that one time.
   `test_catalog_calendar_e2e.py` fails when a shipped item is dated less than
   two days before the calendar: move the date past it, then re-mint the frames
   of the marked tests.

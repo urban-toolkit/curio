@@ -8,6 +8,12 @@ its browser on :data:`CATALOG_CALENDAR` through Playwright's clock, and the
 backend stamps the records the test makes on the same date
 (``/api/testing/clock``), so they still read "1m ago". Both clocks run on from
 that date at the real pace.
+
+A test whose captures show those times to the second, such as a node's runs in
+its provenance drawer, is marked ``catalog_calendar(stopped=True)``: the
+backend's clock then stands at the calendar's time for the whole test, so
+everything it stamps, the start and end of each node a run on the server runs
+among them, reads that one time.
 """
 from __future__ import annotations
 
@@ -36,14 +42,19 @@ def _set_record_clock(backend_url: str, method: str, body: dict | None = None) -
         return json.loads(response.read().decode("utf-8"))
 
 
-def start_catalog_calendar(context, backend_url: str) -> None:
+def start_catalog_calendar(context, backend_url: str, *, stopped: bool = False) -> None:
     """Run *context*'s pages, and the backend's record clock, on the calendar.
 
     The page clock is set first, so the backend's never runs ahead of it: what
-    the test makes is never newer than the page's "now".
+    the test makes is never newer than the page's "now". With *stopped*, the
+    backend's clock stands at the calendar's time until the test ends; the
+    page's still runs on.
     """
     context.clock.set_system_time(CATALOG_CALENDAR)
-    _set_record_clock(backend_url, "POST", {"now": CATALOG_CALENDAR.isoformat()})
+    body: dict = {"now": CATALOG_CALENDAR.isoformat()}
+    if stopped:
+        body["stopped"] = True
+    _set_record_clock(backend_url, "POST", body)
 
 
 def stop_catalog_calendar(backend_url: str) -> None:
