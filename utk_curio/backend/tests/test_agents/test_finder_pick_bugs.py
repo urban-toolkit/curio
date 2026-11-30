@@ -151,14 +151,16 @@ class TestAPickWhoseDownloadFailedIsNoSource:
         assert done.get("status") == "paused", done
         assert (done.get("reason") or {}).get("kind") == "awaiting-source", done
 
-    def test_a_download_that_failed_beside_one_that_landed_is_said_and_handed_to_no_builder(
+    def test_a_download_that_failed_beside_one_that_landed_is_said_and_not_handed_to_the_builder(
         self, client, user_and_token, tmp_curio, monkeypatch
     ):
         """Two rows picked at once: the first one's download lands, the
         second one's fails. The loader is built from the dataset that landed,
         and what comes of the pick says the other download failed first. The
-        failed row is recorded with why, as no row Curio downloads, so the
-        builder is not told Curio downloads it."""
+        failed row is recorded with why, as no row Curio downloads, and is no
+        source: the builder is handed the dataset that landed alone, so it
+        writes no code to fetch what the download could not have (the
+        review of #1670)."""
         user, token = user_and_token
         # A file the loader's goal does not name, so its Finder is asked first.
         dataset_id = routes_turns.TestDatasetFinderTools()._seed_dataset(user, filename="wards.csv")
@@ -186,8 +188,7 @@ class TestAPickWhoseDownloadFailedIsNoSource:
         failed = next(pick for pick in record["picks"] if pick.get("lane") == "external")
         assert failed.get("acquireError") == FAILED and "acquirable" not in failed, failed
         handed = dr.confirmed_source(h.spec(), h.load)["picks"]
-        assert [pick.get("datasetId") for pick in handed if pick.get("lane") == "catalog"] == [dataset_id], handed
-        assert not [pick for pick in handed if pick.get("acquirable")], handed
+        assert [(pick.get("lane"), pick.get("datasetId")) for pick in handed] == [("catalog", dataset_id)], handed
 
 
 # ── 2. A row whose download failed claims no download ────────────────────────
@@ -284,6 +285,28 @@ class TestStopEndsTheRoundsOfTheNodeABuildBuilds:
         session = _plan_session(h)
         assert session["nodeStates"]["load"] not in ("failed", "validated"), session["nodeStates"]
         assert (session.get("pauseReason") or {}).get("kind") != "validation-failed", session.get("pauseReason")
+        said = [turn.get("text") or "" for chat in (h.att, h.node_builder_attachment_id())
+                for turn in h.session_turns(chat)]
+        assert not [text for text in said if "FAIL after" in text], said
+
+    def test_a_stop_during_a_loaders_last_round_ends_the_build_stopped(
+        self, client, user_and_token, tmp_curio, monkeypatch
+    ):
+        """Stop pressed during the last round the loader has: no round is
+        left to end before, and the build ends stopped all the same, with no
+        failure recorded or said. Found by the review of #1670: the rounds
+        ran out, and the build paused on the loader's failure."""
+        user, token = user_and_token
+        h = _Harness(client, user, token, monkeypatch, dl_replies=UNGROUNDED)
+        h.simulate("auto")
+        h.select(URL)
+        stopped = _during_the_loaders_call(h, monkeypatch, 3, _stops_the_build(h))
+        done = h.simulate("auto")[-1][1]
+        assert stopped.get("status") == 200, stopped
+        assert len(h.dl_calls) == 3, len(h.dl_calls)
+        assert done.get("status") == "cancelled", done
+        session = _plan_session(h)
+        assert session["nodeStates"]["load"] not in ("failed", "validated"), session["nodeStates"]
         said = [turn.get("text") or "" for chat in (h.att, h.node_builder_attachment_id())
                 for turn in h.session_turns(chat)]
         assert not [text for text in said if "FAIL after" in text], said
@@ -411,6 +434,23 @@ class TestAResolvedPicksRoundsLoadOnlyWhatIsTiedToTheLoader:
         assert unpicked not in h.dl_calls[0], "the builder was handed a dataset nobody picked"
         assert done.get("verdict") != "pass", done
         assert unpicked not in h.node_content(h.load)
+
+    def test_the_correction_says_the_dataset_is_not_the_pick(self, client, user_and_token, tmp_curio, monkeypatch):
+        """The refusal the next round corrects names what it is: a dataset
+        that is not the source picked for the loader, which the round is to
+        load. Found by the review of #1670: it said the loader's Dataset
+        Finder found nothing to pick, and asked for a one-line answer of
+        which source the loader needs, though the user had picked one."""
+        user, token = user_and_token
+        unpicked = _a_dataset(user, "Ward offices")
+        h = _Harness(client, user, token, monkeypatch, dl_replies=[_reads(unpicked)])
+        h.simulate("auto")
+        h.select(URL)
+        h.validate("load")
+        assert len(h.dl_calls) >= 2, len(h.dl_calls)
+        correction = h.dl_calls[1]
+        assert "is not the source the user picked for this loader" in correction, correction
+        assert "found nothing to pick" not in correction, correction
 
     def test_the_rounds_still_load_the_pick(self, client, user_and_token, tmp_curio, monkeypatch):
         user, token = user_and_token
