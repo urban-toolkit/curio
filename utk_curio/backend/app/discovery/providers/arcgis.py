@@ -212,10 +212,11 @@ class ArcgisProvider(BaseProvider):
         ext = _EXT.get(chosen)
         if ext is None:
             raise self.unsupported(f"{chosen} export")
-        item, _, layer = resource_id.partition("_")
+        item_and_layer = resource_id.partition("_")
         asked = (
-            f"{self.base}{self.option('downloadPath', '/api/download/v1/items')}/{item}/{ext}"
-            f"?redirect=false&layers={layer or 0}" + ("&spatialRefId=4326" if ext in _WGS84_ONLY else "")
+            f"{self.base}{self.option('downloadPath', '/api/download/v1/items')}/{item_and_layer[0]}/{ext}"
+            f"?redirect=false&layers={item_and_layer[2] or 0}"
+            + ("&spatialRefId=4326" if ext in _WGS84_ONLY else "")
         )
         asked = self.assert_on_base(asked)
         return DownloadTarget(
