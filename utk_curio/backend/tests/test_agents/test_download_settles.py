@@ -34,6 +34,7 @@ from utk_curio.backend.app.projects import storage as projects_storage
 from utk_curio.backend.tests._support.agent_routes import _auth
 from utk_curio.backend.tests.test_agents.test_dataset_discovery_routes import URL, _Harness, _source_picks
 from utk_curio.backend.tests.test_agents.test_fetch_delegation import (
+    CHICAGO,
     DISCOVERY_CANDIDATES,
     PORTAL_OBSERVATION,
     ROSTER,
@@ -223,6 +224,63 @@ class TestADownloadThatFailsAfterTheWaitIsSettled:
         assert done.get("status") == "paused", done
         assert _plan_session(h)["nodeStates"]["load"] == "awaiting-download", _plan_session(h)["nodeStates"]
         assert dr.source_record(h.spec(), h.load)["status"] == dr.STATE_AWAITING_INSTALL
+
+
+#: One resource of the Chicago portal offered on one card as three rows: by
+#: its GeoJSON link, by its CSV link, and by its coordinate alone.
+AS_GEOJSON = {"lane": "external", "name": "Chicago community areas (GeoJSON)", "sourceType": "discovery",
+              "url": "https://data.example.org/areas.geojson", "sourceId": CHICAGO, "resourceId": "cauq-8yn6",
+              "acquirable": True}
+AS_CSV = {**AS_GEOJSON, "name": "Chicago community areas (CSV)", "url": "https://data.example.org/areas.csv"}
+BY_ITS_COORDINATE = {"lane": "external", "name": "Chicago community areas", "sourceType": "discovery",
+                     "sourceId": CHICAGO, "resourceId": "cauq-8yn6", "acquirable": True}
+
+
+def _failed(row: dict, error: str = FAILED) -> dict:
+    """*row* as a pick whose download failed holds it."""
+    return {**{key: value for key, value in row.items() if key != "acquirable"}, "acquireError": error}
+
+
+def _marked(rows: list[dict], failed_pick: dict) -> list[str]:
+    """The rows, by name, that the card offering *rows* serves as failed
+    (``acquireError``, no ``acquirable``) once *failed_pick*, a pick made on
+    it, failed."""
+    spec = {"dataflow": {"agentAttachments": [{
+        "attachmentId": "f1", "coord": "agent.curio.dataset-finder@1",
+        "target": {"kind": "node", "targetId": "n1"},
+        dr.RECORD_KEY: {"status": dr.STATE_CANDIDATES_PENDING, "discoveryId": "card-1", "pickedFrom": "card-1",
+                        "picks": [failed_pick]},
+    }]}}
+    card = {"type": "datasetCandidates", "discoveryId": "card-1",
+            "lanes": {"external": [dict(row) for row in rows], "catalog": []}}
+    served = dr.card_as_held(card, set(), failed=dr.downloads_failed(spec))
+    return [row["name"] for row in served["lanes"]["external"]
+            if row.get("acquireError") and not row.get("acquirable")]
+
+
+class TestTheRowWhoseDownloadFailedIsTheOnlyOneMarked:
+    """A card can offer one resource as several rows. A pick whose download
+    failed marks its own row alone, and the others keep their Download.
+    Found by the reviews of #1674: the card also found a failed pick's row by
+    its coordinate, so it marked every row of the resource."""
+
+    def test_a_failed_pick_of_a_linked_row_marks_that_row(self):
+        assert _marked([AS_GEOJSON, AS_CSV, BY_ITS_COORDINATE], _failed(AS_GEOJSON)) == [AS_GEOJSON["name"]]
+
+    def test_a_failed_pick_of_a_row_with_no_link_marks_that_row(self):
+        assert _marked([AS_GEOJSON, AS_CSV, BY_ITS_COORDINATE], _failed(BY_ITS_COORDINATE)) == [
+            BY_ITS_COORDINATE["name"],
+        ]
+
+    def test_a_pick_recorded_before_picks_kept_their_row_marks_the_one_row_of_its_resource(self):
+        """Main recorded a pick whose download ran with its resource alone,
+        and a restart ended that download (``settle_failed_downloads``): the
+        card's one row of that resource is its row. With two, which one was
+        picked is not known, and neither is marked."""
+        legacy = {"lane": "external", "name": "Chicago community areas", "sourceType": "discovery",
+                  "sourceId": CHICAGO, "resourceId": "cauq-8yn6", "acquireError": "Curio restarted before it finished"}
+        assert _marked([AS_GEOJSON], legacy) == [AS_GEOJSON["name"]]
+        assert _marked([AS_GEOJSON, AS_CSV], legacy) == []
 
 
 # ── 2. A resolved record whose only pick failed, as main wrote it ────────────
