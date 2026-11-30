@@ -1695,6 +1695,147 @@ def test_a_struct_of_hers_his_tab_forges_past_her_clocks_is_refused_and_her_keys
     assert _refused([ack]), f"the doc took a struct of hers past her clocks: {ack}"
 
 
+#: One level past the deepest a value may nest at the doc's door
+#: (``update_reads.VALUE_DEPTH``, 100): Curio's tabs write each value as JSON
+#: text, nested not at all.
+PAST_THE_DEPTH = 101
+
+
+def _a_deep_value(client: int, clock: int, depth: int) -> bytes:
+    """An update of one struct of *client* at *clock*: a value of *depth*
+    arrays, each within the last, under the key "k" of a root map "zz"."""
+    return (_number(1) + _number(1) + _number(client) + _number(clock) + bytes([8 | 0x20]) + _number(1)
+            + _text("zz") + _text("k") + _number(1) + bytes([117, 1]) * depth + bytes([126]) + b"\x00")
+
+
+@pytest.fixture()
+def applied(monkeypatch):
+    """Every update anything applied to a doc while the test runs, the
+    server's, a scratch doc's and the tabs' alike."""
+    from pycrdt import Doc
+
+    seen: list = []
+    apply = Doc.apply_update
+
+    def spy(doc, update, *args, **kwargs):
+        seen.append(bytes(update))
+        return apply(doc, update, *args, **kwargs)
+
+    monkeypatch.setattr(Doc, "apply_update", spy)
+    return seen
+
+
+def test_a_value_nested_past_the_doors_depth_is_refused_before_anything_applies_it(app, flow, applied):
+    """bob's tab sends a value nested one level deeper than the doc's door
+    reads. The doc refuses it at the door, before anything applies it."""
+    from utk_curio.backend.app.collaboration import dataflow_docs
+
+    bob = _tab(app, flow, "bob")
+    assert bob.edit(_typed("flood", "b"))[0].get("ok") is True
+    entry = dataflow_docs._open_entry(flow.pid)
+    with entry.lock:
+        clock = dataflow_docs._clocks(entry.doc)[bob.doc.client_id]
+    deep = _a_deep_value(bob.doc.client_id, clock, PAST_THE_DEPTH)
+
+    ack = bob.release(deep)
+
+    assert deep not in applied, "a value nested past the door's depth was applied"
+    assert _refused([ack]), f"the doc took a value nested past its door's depth: {ack}"
+
+
+def _his_node_then_a_struct_in_her_character(app, flow):
+    """alice's tab types; bob's sends his node, merged with one struct whose
+    type it is in is her last character: a string, no type. yrs lands his
+    node, then raises on that struct. alice's tab, bob's, the acks of his
+    update, and the history's points before it."""
+    from pycrdt import merge_updates
+
+    from utk_curio.backend.app.collaboration import dataflow_docs, history
+
+    alice, bob = _tab(app, flow, "alice"), _tab(app, flow, "bob")
+    assert alice.edit(_typed("helpers", "x"))[0].get("ok") is True
+    bob.pump()
+    entry = dataflow_docs._open_entry(flow.pid)
+    with entry.lock:
+        her_char = dataflow_docs._clocks(entry.doc)[alice.doc.client_id] - 1
+    his = bob.hold(_in_trill(_with_node(_node("bobs"))))
+    after = dataflow_docs._clocks(bob.doc)[bob.doc.client_id]
+    in_her_char = (_number(1) + _number(1) + _number(bob.doc.client_id) + _number(after) + bytes([4 | 0x20])
+                   + _number(0) + _number(alice.doc.client_id) + _number(her_char) + _text("k") + _text("y") + b"\x00")
+    count = len(history.points(flow.key, flow.pid))
+    acks = [bob.release(merge_updates(his, in_her_char))]
+    return alice, bob, acks, count
+
+
+def test_his_node_sent_with_a_struct_in_her_character_is_refused_at_the_door(app, flow):
+    """yrs lands what comes before a struct whose type it is in holds no
+    type, then raises, and does not take back what it landed. The doc refuses
+    the whole update at the door: his node does not land, no point names no
+    one, and her typing goes on."""
+    from utk_curio.backend.app.collaboration import dataflow_docs, history
+
+    alice, _bob, acks, count = _his_node_then_a_struct_in_her_character(app, flow)
+    assert alice.edit(_typed("helpers", "z"))[0].get("ok") is True
+    entry = dataflow_docs._open_entry(flow.pid)
+    with entry.lock:
+        history.close_typing(entry)
+
+    assert "bobs" not in _ids(_on_the_server(flow)), "his node landed"
+    made = history.points(flow.key, flow.pid)[count:]
+    assert [point for point in made if not point.get("by")] == [], f"a point names no one: {made}"
+    assert _refused(acks), f"the doc took a struct in her character: {acks}"
+
+
+def test_what_yrs_lands_of_his_update_before_it_raises_is_his(app, flow, door_open):
+    """The door open: yrs lands his node, then raises on a struct in her
+    character. What landed is what his update carried, so his transaction is
+    his: the point that adds his node is named after bob, not after no one."""
+    from utk_curio.backend.app.collaboration import history
+
+    _alice, _bob, acks, count = _his_node_then_a_struct_in_her_character(app, flow)
+
+    assert "bobs" in _ids(_on_the_server(flow)), "yrs no longer lands his node before it raises"
+    made = [point for point in history.points(flow.key, flow.pid)[count:] if point.get("kind") == "graph"]
+    assert [(point["what"], str((point.get("by") or {}).get("account"))) for point in made] == [
+        ("Node added", str(flow.bob.id)),
+    ], made
+    assert _refused(acks), f"an update yrs raised on was kept: {acks}"
+
+
+#: What alice types: a line with an emoji, a surrogate pair in UTF-16.
+WITH_A_PAIR = "été \U0001F600 é 中文\n"
+
+
+@pytest.mark.parametrize("half", [5, 4], ids=["its second half", "its first half"])
+def test_his_deletion_of_half_her_emojis_pair_is_refused_and_her_keys_reach_the_room(app, flow, half):
+    """alice types a line with an emoji; bob's tab sends a deletion of one
+    half of its surrogate pair: yrs splits the pair there wrongly, her clock
+    on the server sticks, and her later keys no longer reach the room. The
+    doc refuses his deletion at the door: each of her next keys reaches
+    another tab of the room, and the server's code is hers."""
+    from utk_curio.backend.app.collaboration import dataflow_docs
+
+    alice, bob, other = _tab(app, flow, "alice"), _tab(app, flow, "bob"), _tab(app, flow, "bob")
+    assert alice.edit(_typed("helpers", WITH_A_PAIR))[0].get("ok") is True
+    entry = dataflow_docs._open_entry(flow.pid)
+    with entry.lock:
+        end = dataflow_docs._clocks(entry.doc)[alice.doc.client_id]
+    first = end - len(WITH_A_PAIR.encode("utf-16-le")) // 2
+    ack = bob.release(b"\x00" + _deleting((alice.doc.client_id, first + half, 1)))
+    alice.pump()
+    acks = []
+    for key in "123":
+        acks += alice.edit(_typed("helpers", key))
+    other.pump()
+
+    assert _code_in(other.dataflow(), "helpers").endswith("\U0001F600 é 中文\n123"), (
+        f"her keys did not reach the room: {_code_in(other.dataflow(), 'helpers')!r}"
+    )
+    assert _code_in(_on_the_server(flow), "helpers") == _code_in(alice.dataflow(), "helpers")
+    assert all(each.get("ok") is True for each in acks), acks
+    assert _refused([ack]), f"the doc took a deletion of half her emoji's pair: {ack}"
+
+
 def _with_her_rasterization(node_id: str):
     """A change of the Trill dataflow that adds the node *node_id*, of
     alice's Rasterization, and names Rasterization in the lockfile, as her
