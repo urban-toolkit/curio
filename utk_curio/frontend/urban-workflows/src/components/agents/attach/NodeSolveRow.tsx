@@ -52,13 +52,16 @@ export const NodeSolveRow: React.FC<{
   onOpenChat?: (attachmentId: string) => void;
   /** The name of the agent an attachment of this dataflow binds, from the live list. */
   agentNameOf?: (attachmentId: string) => string | null;
-  /** Why the Solve may not start now: a build runs on the node's plan, or its
-   * plan's row Solves it. */
+  /** Why the Solve may not start now: a build runs on the node's plan, its
+   * plan's row Solves it, or a node upstream of it is not ready. */
   blocker?: string | null;
+  /** For a node upstream that is not ready, what the line says: "after X",
+   * as the node's row on its plan card says it, *blocker* on its tooltip. */
+  waitsFor?: string | null;
   /** Brings the card of the node's candidates in this chat into view; null
    * when this chat holds none. */
   onShowCard?: (() => void) | null;
-}> = ({ onSolveNode, activity = null, live = false, onOpenChat, agentNameOf, blocker = null, onShowCard = null }) => {
+}> = ({ onSolveNode, activity = null, live = false, onOpenChat, agentNameOf, blocker = null, waitsFor = null, onShowCard = null }) => {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -193,6 +196,10 @@ export const NodeSolveRow: React.FC<{
       {running ? (
         <span className={styles.solveStatus} aria-live="polite" data-tooltip={activity ?? undefined}>
           {activity ?? SOLVE_NODE_RUNNING_HINT}
+        </span>
+      ) : waitsFor ? (
+        <span className={styles.solveStatus} data-tooltip={blocker ?? undefined}>
+          {waitsFor}
         </span>
       ) : error ? (
         <span className={`${styles.solveStatus} ${styles.error}`} data-tooltip={error}>{error}</span>

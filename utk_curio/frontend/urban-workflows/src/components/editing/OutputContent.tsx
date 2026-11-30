@@ -80,7 +80,7 @@ function OutputContent({ output }: { output: any; }) {
           }}>
             <div style={{ flex: 1, display: "flex", flexDirection: "column", minHeight: 0 }}>
               {(tabData[1]?.content?.friendly || tabData[1]?.content?.traceback) ? (
-                <div className="error-traceback-scroll" style={{ flex: 1, display: "flex", flexDirection: "column", padding: 0 }}>
+                <div className="error-traceback-scroll" data-curio-code="true" style={{ flex: 1, display: "flex", flexDirection: "column", padding: 0 }}>
                   {/* Error message */}
                   {/* {tabData[1]?.content?.friendly && (
                     <div
@@ -101,12 +101,13 @@ function OutputContent({ output }: { output: any; }) {
                   {/* Traceback */}
                   {tabData[1]?.content?.traceback && (
                     <div
+                      data-curio-code="true"
                       style={{
                         background: "#ffebee",
                         color: "#b71c1c",
                         padding: "12px",
                         fontWeight: 400,
-                        fontFamily: "monospace",
+                        fontFamily: "var(--curio-font-mono)",
                         borderBottomLeftRadius: "8px",
                         borderBottomRightRadius: "8px",
                         display: "flex",
@@ -134,7 +135,7 @@ function OutputContent({ output }: { output: any; }) {
             {tabData[2]?.content?.traceback && (
               <div style={{ background: "#e2e3e5", color: "#383d41", padding: "10px", borderRadius: "5px" }}>
                 <span role="img" aria-label="Traceback">📄 Traceback:</span><br />
-                <pre style={{ margin: 0, fontSize: "1em", fontFamily: "monospace", userSelect: "text" }}>{tabData[2].content.traceback}</pre>
+                <pre style={{ margin: 0, fontSize: "1em", fontFamily: "var(--curio-font-mono)", userSelect: "text" }}>{tabData[2].content.traceback}</pre>
               </div>
             )}
             {!tabData[2]?.content?.friendly && !tabData[2]?.content?.traceback && (

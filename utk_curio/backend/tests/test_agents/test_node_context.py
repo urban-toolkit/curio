@@ -3,11 +3,16 @@ runtime status, no fabrication."""
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 from utk_curio.backend.app.agents.domain import node_context
 from utk_curio.backend.app.execution import runtime_journal
 
 KEY = "4242"
 PID = "proj-ctx"
+#: The dataflow's owner, whose store ``KEY`` is: she ran every record these
+#: tests write, so she reads all of what they printed (``execution/run_text.py``).
+OWNER = SimpleNamespace(id=int(KEY), is_guest=False, username="owner")
 
 
 def _spec(n_chain=3, extra_edges=(), datasets=()):
@@ -117,7 +122,7 @@ class TestTheRuntimeBlock:
         runtime_journal.record_browser_execution(
             KEY, PID, "n1", status="error", message=self.VEGA_ERROR, duration_ms=12,
         )
-        ctx = node_context.compose_node_context(KEY, PID, _spec(), "n1")
+        ctx = node_context.compose_node_context(KEY, PID, _spec(), "n1", reader=OWNER)
         assert ctx["runtimeStatus"] == "error"          # the legacy word, unchanged
         runtime = ctx["runtime"]
         assert runtime["status"] == "error"
@@ -131,7 +136,7 @@ class TestTheRuntimeBlock:
         runtime_journal.record_browser_execution(
             KEY, PID, "n0", status="error", message="upstream blew up",
         )
-        ctx = node_context.compose_node_context(KEY, PID, _spec(), "n1")
+        ctx = node_context.compose_node_context(KEY, PID, _spec(), "n1", reader=OWNER)
         upstream = ctx["upstream"][0]
         assert upstream["id"] == "n0"
         assert upstream["runtime"]["message"] == "upstream blew up"
@@ -143,7 +148,7 @@ class TestTheRuntimeBlock:
             output={"path": "art-1", "dataType": "geodataframe"},
             started_at="2026-09-10T00:00:00Z", duration_ms=41,
         )
-        runtime = node_context.compose_node_context(KEY, PID, _spec(), "n1")["runtime"]
+        runtime = node_context.compose_node_context(KEY, PID, _spec(), "n1", reader=OWNER)["runtime"]
         assert runtime["status"] == "ok"
         assert runtime["outputType"] == "geodataframe"
         assert runtime["origin"] == "sandbox"
@@ -157,7 +162,7 @@ class TestTheRuntimeBlock:
         runtime_journal.record_browser_execution(
             KEY, PID, "n1", status="error", message="e" * 5000,
         )
-        runtime = node_context.compose_node_context(KEY, PID, _spec(), "n1")["runtime"]
+        runtime = node_context.compose_node_context(KEY, PID, _spec(), "n1", reader=OWNER)["runtime"]
         assert len(runtime["message"]) <= 240
 
 
@@ -174,7 +179,7 @@ class TestTheRunAndTheRenderTogether:
             KEY, PID, "n1", status="error", message="rendered nothing:0 rows",
             kind="empty-render:no-input-rows",
         )
-        runtime = node_context.compose_node_context(KEY, PID, _spec(), "n1")["runtime"]
+        runtime = node_context.compose_node_context(KEY, PID, _spec(), "n1", reader=OWNER)["runtime"]
         # The RUN leads: its artifact type is what the code produced.
         assert runtime["status"] == "ok"
         assert runtime["origin"] == "sandbox"
@@ -195,7 +200,7 @@ class TestTheRunAndTheRenderTogether:
             KEY, PID, "n1", status="error", message="rendered nothing:3 rows arrived",
             kind="empty-render:nothing-drawn",
         )
-        runtime = node_context.compose_node_context(KEY, PID, _spec(), "n1")["runtime"]
+        runtime = node_context.compose_node_context(KEY, PID, _spec(), "n1", reader=OWNER)["runtime"]
         assert runtime["origin"] == "browser"
         assert runtime["kind"] == "empty-render:nothing-drawn"
         assert "render" not in runtime      # there is no second thing to report

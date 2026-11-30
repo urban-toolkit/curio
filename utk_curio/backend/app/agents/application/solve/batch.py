@@ -70,6 +70,7 @@ from utk_curio.backend.app.agents.application.turns import policy as agents_poli
 from utk_curio.backend.app.agents.application.turns import roster as agents_roster
 from utk_curio.backend.app.agents.domain import upstream_schema as agents_upstream_schema
 from utk_curio.backend.app.execution import node_names
+from utk_curio.backend.app.execution import run_text
 from utk_curio.backend.app.execution import workflow_spec
 from utk_curio.backend.app.packages import service as _pkg_services
 from utk_curio.backend.app.projects import storage as projects_storage
@@ -227,7 +228,12 @@ class SolveBatch:
         # (``_downloads_here``): an attempt's trail cuts its code.
         self.download_codes: dict[str, str] = {}
         self.download_again: dict[str, str] = {}
-        self.dataset_lookups = threading.Lock()
+        # Re-entrant: what its pool's threads look up of who may read a run's
+        # text takes it too (``run_text.carrying``), inside another hold or not.
+        self.dataset_lookups = threading.RLock()
+        # What those lookups found, kept for the batch's other reads of a
+        # run's text, as the paths of its datasets are.
+        self.text_lookups: dict = {}
         # The Data Catalog's collections: each looked up when a round's code
         # reads it, on its pool's thread (``grounding._session_collections``).
         self.solve_collections = (
@@ -832,6 +838,7 @@ class SolveBatch:
                 outcome = self.results.get(nid)
                 if outcome and nid in node_runs and outcome.get("status") in ("solved", "failed", "skipped"):
                     node_runs[nid] = outcome["status"]
+            ended = self._end_source_waits(spec_doc, wave_ids)
             session["nodeRuns"] = node_runs
             self._keep_checks(session, [nid for nid in wave_ids if nid in node_runs])
             if session.get("phase") == "solving":
@@ -841,9 +848,26 @@ class SolveBatch:
             record["builderSession"] = session
             dataflow_docs.write(
                 self.user_key, self.project_id, spec_doc, self._actor(),
-                on_refused=lambda node_ids: self._changed_meanwhile(node_ids, node_runs),
+                on_refused=lambda node_ids: self._changed_meanwhile(node_ids, node_runs, ended=ended),
             )
         self.current["spec"] = spec_doc
+
+    def _end_source_waits(self, spec: dict, node_ids) -> dict:
+        """Each node of *node_ids* this Solve solved had a round pass: what its
+        Dataset Finder's record waited for, a pick or another search, is over,
+        and the record says so (``dataset_resolution.mark_built_by_its_rounds``),
+        once the node's code lands. Returns, by node, the Finder's attachment
+        with the record and revision it held before, which a write that keeps
+        the node's own code puts back (:meth:`_changed_meanwhile`)."""
+        ended: dict = {}
+        for node_id in node_ids:
+            if (self.results.get(node_id) or {}).get("status") != "solved":
+                continue
+            finder = agents_dataset_resolution.finder_attachment(spec, node_id, user_key=self.user_key) or {}
+            before = (finder.get(agents_dataset_resolution.RECORD_KEY), finder.get("revision"))
+            if agents_dataset_resolution.mark_built_by_its_rounds(spec, node_id, user_key=self.user_key) is not None:
+                ended[node_id] = (finder, *before)
+        return ended
 
     def _keep_checks(self, session: dict, node_ids: list[str]) -> None:
         """The plan's ledger keeps how each node of *node_ids* this Solve
@@ -949,16 +973,27 @@ class SolveBatch:
             agents_askers.account(self.user_key, self.acting_user), "solve",
         )
 
-    def _changed_meanwhile(self, node_ids: tuple, node_runs: dict, session: dict | None = None) -> None:
+    def _changed_meanwhile(self, node_ids: tuple, node_runs: dict, session: dict | None = None, *,
+                           ended: dict | None = None) -> None:
         """The nodes whose code the dataflow kept (``dataflow_docs.write``):
         each took other code after this persist read it, someone's edit, which
         stays. Each is skipped, as a node that holds content is
         (:meth:`apply_contents`), and says why, on the plan's ledger too when
-        this persist keeps the Solve's reasons (*session*)."""
+        this persist keeps the Solve's reasons (*session*). Nothing built it,
+        so what its Dataset Finder's record waited for still waits: the record
+        and its revision this persist ended (*ended*,
+        :meth:`_end_source_waits`) are put back before the write keeps them."""
         for node_id in node_ids:
             self.results[node_id] = {"status": "skipped", "reason": CHANGED_MEANWHILE}
             if node_id in node_runs:
                 node_runs[node_id] = "skipped"
+            if node_id in (ended or {}):
+                finder, record, revision = ended[node_id]
+                finder[agents_dataset_resolution.RECORD_KEY] = record
+                if revision is None:
+                    finder.pop("revision", None)
+                else:
+                    finder["revision"] = revision
         if session is not None:
             self._keep_reasons(session, [node_id for node_id in node_ids if node_id in node_runs])
 
@@ -998,6 +1033,7 @@ class SolveBatch:
             for node_id, outcome in self.results.items():
                 if node_id in node_runs:
                     node_runs[node_id] = outcome["status"] if outcome["status"] != "skipped" else "skipped"
+            ended = self._end_source_waits(spec, list(self.results))
             session["nodeRuns"] = node_runs
             settled = [node_id for node_id in self.results if node_id in node_runs]
             self._keep_checks(session, settled)
@@ -1014,7 +1050,7 @@ class SolveBatch:
             record["builderSession"] = session
             dataflow_docs.write(
                 self.user_key, self.project_id, spec, self._actor(),
-                on_refused=lambda node_ids: self._changed_meanwhile(node_ids, node_runs, session),
+                on_refused=lambda node_ids: self._changed_meanwhile(node_ids, node_runs, session, ended=ended),
             )
         applied = [
             i for i in self.applied_contents if self.results.get(i["nodeId"], {}).get("status") == "solved"
@@ -1342,7 +1378,7 @@ class SolveBatch:
         # the job serves, both taken here on the job's thread, so what its run
         # looks up in the database (the Data Catalog datasets its code names)
         # answers as on the job's thread.
-        solve_one = job_registry.in_app_context(visitor_copies.carrying(self.solve_one))
+        solve_one = self._on_a_pool_thread(self.solve_one)
         # dev/131 (owner correction): the waves are this PASS's targets
         # — a node parked on the user (or already solved) is not
         # re-dispatched, so its trail and its reason survive the pass
@@ -1426,6 +1462,16 @@ class SolveBatch:
                 yield "node_result", event
 
     # ── the worker (runs on the pool) ───────────────────────────────────────
+
+    def _on_a_pool_thread(self, work):
+        """*work* as a thread of the batch's pool runs it: in a context of
+        the job's app, for the visitor the job serves, both taken now, on the
+        job's thread. What it looks up of who may read a run's text reads the
+        database one pool thread at a time, as its other lookups do, and is
+        kept for the batch's other reads (``run_text.carrying``)."""
+        return job_registry.in_app_context(visitor_copies.carrying(
+            run_text.carrying(work, self.dataset_lookups, self.text_lookups),
+        ))
 
     def solve_one(self, node_id: str) -> None:
         queue = self.outcome_queue
@@ -1514,7 +1560,7 @@ class SolveBatch:
             "intent": node.get("goal"),
             "planSiblings": self.goals[:20],
             "nodeContext": node_context.compose_node_context(
-                self.user_key, self.project_id, wave_spec, node_id
+                self.user_key, self.project_id, wave_spec, node_id, reader=self.acting_user,
             ),
         }
         if upstream_outputs:
@@ -1561,8 +1607,11 @@ class SolveBatch:
         try:
             from utk_curio.backend.app.execution import runtime_journal
 
+            # The failure as the person the Solve is for reads it: its text
+            # only when they may read every dataset its run read.
+            seen = run_text.RunText(self.acting_user, store_key=self.user_key, dataflow_id=self.project_id)
             candidate_failure = runtime_journal.last_failure(
-                self.user_key, self.project_id, node_id
+                self.user_key, self.project_id, node_id, seen=seen.shown,
             )
             if runtime_journal.failure_matches(
                 candidate_failure, node.get("content")
@@ -1631,9 +1680,12 @@ class SolveBatch:
         # this node's last attempt produced is the input this
         # one starts from — never the same blank inputs again.
         # A recorded on-disk failure is the stronger evidence
-        # (it is the code actually ON the node), so it wins.
+        # (it is the code actually ON the node), so it wins, but
+        # only with its text: one withheld from the person the Solve
+        # is for (step 5.11) says the code failed, not why.
+        told = recorded is not None and not recorded.get(run_text.WITHHELD)
         carry = (
-            None if recorded or again
+            None if told or again
             else agents_rounds._carry_forward_error(self.results.get(node_id))
         )
         gen = agents_rounds._verified_content_rounds(

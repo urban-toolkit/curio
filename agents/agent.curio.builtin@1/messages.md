@@ -10,7 +10,10 @@ gives, and only those.
 
 A feature's own words are not here, even when a run reads them later: a
 node's error on Play, the run journal's reason, a probe's verdict, a card or a
-chat record stays with its feature.
+chat record stays with its feature. A line a chat keeps for the agents, which
+they read again as their own words or as what came of the person's act, is
+here: a Dataset Finder's line when no card shows its candidates, and what
+comes of a pick on its card.
 
 ## tool-round.plan-fence
 
@@ -546,7 +549,7 @@ plan node {ref} ({label}) holds only its template's widgets ({widgets}), which i
 
 ## plan.scenario-name-taken
 
-scenarios[{index}] {name}: the dataflow already has a scenario named {name}: each scenario needs its own name
+scenarios[{index}] {name}: the dataflow already has a scenario named {held}: each scenario needs its own name
 
 ## plan.scenario-member-unknown
 
@@ -675,6 +678,18 @@ nodes has {count} entries (max {max_nodes})
 ## plan.ref-reused
 
 {where}.ref {ref} is used by an earlier node: refs must be unique
+
+## plan.title-reused
+
+{where}.title {title} reads as the title of {first}: give each node a title of its own, so the plan's card and the canvas tell them apart; two nodes in different scenarios may share one
+
+## plan.titles-taken
+
+the plan's new nodes read as nodes of the dataflow:
+
+## plan.title-taken
+
+{where}.title {title} reads as the name of the dataflow's node {node}: rename this new node; name that node in removeNodes only when this plan replaces it
 
 ## plan.node-content-not-string
 
@@ -1320,6 +1335,26 @@ the agent asked for datasets
 
 your previous reply's datasetCandidates block does not parse ({error}). Reply again with the whole block, as valid JSON with every object and list closed, and a one-line summary; nothing else
 
+## dataset.finder-could-not-read
+
+I offered no candidates{for_node}: Curio could not read a list of candidates in my reply.
+
+## dataset.finder-found-nothing
+
+I found no usable source{for_node}.
+
+## dataset.finder-none-offered
+
+I found {named} candidate{s}{for_node}, and none can be offered{why}.
+
+## dataset.finder-not-in-the-catalog
+
+{count} {verb} not in the Data Catalog
+
+## dataset.finder-under-the-fit
+
+{count} {verb} rated under a fit of {min_fit}
+
 ## dataset.candidates-none-usable-dropped
 
 (dropped {dropped} catalog row{s} that the Data Catalog does not hold)
@@ -1363,6 +1398,30 @@ The Discovery Catalog's portals could not be searched for this need: say so, and
 ## dataset.candidates-shown-under-the-fit-floor
 
 Dropped {dropped} row{s} rated under a fit of {min_fit}: none of them holds the data the node loads.
+
+## dataset.pick-next-step-builds
+
+the {name}'s next Step builds {node} from it
+
+## dataset.pick-goes-on-by-one-step
+
+the {name} goes on with its plan by one Step, as you were stepping
+
+## dataset.pick-builds
+
+the {name} builds {node} from it
+
+## dataset.pick-press-resume-after
+
+once the Solve running on the plan ends, press Resume in the {name}'s chat to build {node} from it
+
+## dataset.pick-press-row-solve-after
+
+once the Solve running on the plan ends, press its row's Solve in the {name}'s chat to build {node} from it
+
+## dataset.pick-press-row-solve
+
+press its row's Solve in the {name}'s chat to build {node} from it
 
 ## delegate.content-not-written
 

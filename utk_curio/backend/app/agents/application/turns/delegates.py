@@ -86,27 +86,40 @@ def _extract_candidates_reply(child_text: str) -> dict | None:
 #: Where :func:`_mint_candidates_from_delegate` leaves, on its loop context,
 #: why it made no card: how many rows the reply named, how many named a
 #: dataset the Data Catalog does not hold (``dropped``), how many were rated
-#: under the fit floor (``under``), and whether no row could be read
-#: (``unread``). :func:`say_no_card` says it in the Finder's chat.
+#: under the fit floor (``under``), and whether no list of candidates could
+#: be read in the reply (``unread``). A list that was read and names no row
+#: found nothing. :func:`say_no_card` says it in the Finder's chat.
 NO_CARD = "_no_card"
 
 
 def no_card_words(why: dict, label: str | None) -> str:
     """What a Dataset Finder's chat says when the runtime made no card of its
     reply (*why*, :data:`NO_CARD`), for the node named *label* when there is
-    one: what it found, and why none is offered."""
+    one: what it found, and why none is offered. A list that names nothing
+    found no usable source, as the places that wait on the Finder say
+    (``dataset_resolution.found_nothing_said``); only a reply whose list
+    Curio could not read says so. The Finder reads the line again as its own
+    words, so each is a message of the base entry's ``messages.md``."""
     named = int(why.get("named") or 0)
     dropped, under = int(why.get("dropped") or 0), int(why.get("under") or 0)
     for_node = f" for {label}" if label else ""
-    if why.get("unread") or not named:
-        return f"I offered no candidates{for_node}: Curio could not read a list of candidates in my reply."
+    if why.get("unread"):
+        return agent_text.message("dataset.finder-could-not-read", for_node=for_node)
+    if not named:
+        return agent_text.message("dataset.finder-found-nothing", for_node=for_node)
     reasons = []
     if dropped:
-        reasons.append(f"{dropped} {'is' if dropped == 1 else 'are'} not in the Data Catalog")
+        reasons.append(agent_text.message(
+            "dataset.finder-not-in-the-catalog", count=dropped, verb="is" if dropped == 1 else "are"))
     if under:
-        reasons.append(f"{under} {'was' if under == 1 else 'were'} rated under a fit of {content.CANDIDATE_MIN_FIT}")
-    found = f"I found {named} candidate{_plural_s(named)}{for_node}, and none can be offered"
-    return f"{found}: {' and '.join(reasons)}." if reasons else f"{found}."
+        reasons.append(agent_text.message(
+            "dataset.finder-under-the-fit", count=under, verb="was" if under == 1 else "were",
+            min_fit=content.CANDIDATE_MIN_FIT,
+        ))
+    return agent_text.message(
+        "dataset.finder-none-offered", named=named, s=_plural_s(named), for_node=for_node,
+        why=f": {' and '.join(reasons)}" if reasons else "",
+    )
 
 
 def say_no_card(user_key: str, project_id: str, attachment_id: str | None, why: dict | None,
@@ -186,7 +199,16 @@ def _mint_candidates_from_delegate(
     }})
     named = len(catalog_raw) + len(external_raw)
     if parsed is None:
-        loop_ctx[NO_CARD] = {"named": named, "dropped": dropped, "unread": not dropped or bool(external_raw or kept)}
+        # A list read whole that names no row found nothing: a lane may be
+        # left null. Rows named that do not parse, a lane that is neither a
+        # list nor null, or rows under a lane Curio does not read, are a list
+        # Curio could not read.
+        lists = all(lanes[lane] is None or isinstance(lanes[lane], list)
+                    for lane in content._CANDIDATE_LANES if lane in lanes)
+        elsewhere = any(isinstance(rows, list) and rows
+                        for lane, rows in lanes.items() if lane not in content._CANDIDATE_LANES)
+        unread = not lists or elsewhere or (bool(named) and (not dropped or bool(external_raw or kept)))
+        loop_ctx[NO_CARD] = {"named": named, "dropped": dropped, "unread": unread}
         note = (" " + agent_text.message("dataset.candidates-none-usable-dropped", dropped=dropped, s=_plural_s(dropped))
                 if dropped else "")
         return None, agent_text.message("dataset.candidates-none-usable", who=who, note=note), "no-candidates"
@@ -1586,7 +1608,9 @@ def _enriched_delegate_inputs(
     node_type = _new_node_type(inputs)
     if node_id:
         spec = projects_storage.read_spec(user_key, project_id)
-        composed = node_context.compose_node_context(user_key, project_id, spec, node_id)
+        composed = node_context.compose_node_context(
+            user_key, project_id, spec, node_id, reader=loop_ctx.get("asker"),
+        )
         if composed is None:
             return inputs
         enriched = {**inputs, "nodeContext": composed}

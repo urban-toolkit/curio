@@ -35,7 +35,7 @@
 .table {
   width: 100%;
   border-collapse: collapse;
-  font-family: "Fira Code", "Courier New", monospace;
+  font-family: var(--curio-font-mono);
   font-size: 12px;
 }
 

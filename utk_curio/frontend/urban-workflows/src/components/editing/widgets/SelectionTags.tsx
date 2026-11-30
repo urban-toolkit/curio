@@ -204,6 +204,8 @@ export function SelectionSection({
             <SelectionTag name={tag.name} disabled={disabled} />
             <span
               className={exists && !isOverCap(tag) ? styles.sharedValue : styles.selectionProblem}
+              // The ids it holds are in the code font; a problem is in words.
+              data-curio-code={exists && !isOverCap(tag) ? "true" : undefined}
               data-selection-state={tag.name}
               data-tooltip={status}
             >

@@ -27,6 +27,7 @@ from utk_curio.backend.app.agents.application.solve import node_solve as agents_
 from utk_curio.backend.app.agents.application.solve import simulation as agents_simulation
 from utk_curio.backend.app.agents.application.turns import grounding as agents_grounding
 from utk_curio.backend.app.agents.application.turns import roster as agents_roster
+from utk_curio.backend.app.agents.domain import agent_text
 from utk_curio.backend.app.agents.domain import labels
 from utk_curio.backend.app.agents.infrastructure import agent_jobs as agents_agent_jobs
 from utk_curio.backend.app.collaboration import dataflow_docs
@@ -845,20 +846,40 @@ def _plan_waiting(user_key: str, project_id: str, node_id: str, released: dict) 
     validate, with one Step (``step``) after a Step, and with the plan row's
     Solve (``node``) that left the node waiting, for its ``ref``. A wait no
     record says the cause of goes on with Build & validate when it paused on
-    the loader, else with the row's Solve."""
+    the loader, else with the row's Solve. Nothing goes on that would be
+    refused: a build or a Step while another node of the plan is solved on
+    its own (``held``), and the row's Solve while its start would be
+    (``rowHeld``, ``node_work.held_back``). Then the pause stands with the
+    source recorded, nothing starts, and the words say which control to
+    press, in the plan agent's chat, to build the node: the plan line's
+    Resume while the line holds it (``resumes``), once the Solve running on
+    the plan ends, else the node's row's Solve, once that Solve ends when the
+    row's Solve would be refused too. The words are the agents' text
+    (``messages.md``'s ``dataset.pick-*``)."""
     name = _plan_agent_name(user_key, released["coord"])
     node = _node_named(user_key, project_id, node_id)
     running = released.get("running")
-    continue_with = None if running else (
-        _GOES_ON_WITH.get(str(released.get("waitedBy") or ""))
-        or ("build" if released.get("pausedOn") else "node")
-    )
-    if running == "step":
-        reason = f"the {name}'s next Step builds {node} from it"
-    elif continue_with == "step":
-        reason = f"the {name} goes on with its plan by one Step, as you were stepping"
+    row_held = released.get("rowHeld")
+    goes_on = (_GOES_ON_WITH.get(str(released.get("waitedBy") or ""))
+               or ("build" if released.get("pausedOn") else "node"))
+    if running:
+        continue_with = None
+    elif goes_on == "node":
+        continue_with = None if row_held else goes_on
     else:
-        reason = f"the {name} builds {node} from it"
+        continue_with = None if released.get("held") else goes_on
+    if running == "step":
+        reason = agent_text.message("dataset.pick-next-step-builds", name=name, node=node)
+    elif continue_with == "step":
+        reason = agent_text.message("dataset.pick-goes-on-by-one-step", name=name)
+    elif running or continue_with:
+        reason = agent_text.message("dataset.pick-builds", name=name, node=node)
+    elif released.get("resumes"):
+        reason = agent_text.message("dataset.pick-press-resume-after", name=name, node=node)
+    elif row_held:
+        reason = agent_text.message("dataset.pick-press-row-solve-after", name=name, node=node)
+    else:
+        reason = agent_text.message("dataset.pick-press-row-solve", name=name, node=node)
     return {
         "status": PLAN_WAITING,
         "attachmentId": released["attachmentId"],

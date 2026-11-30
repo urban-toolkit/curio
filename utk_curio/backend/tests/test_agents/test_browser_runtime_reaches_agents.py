@@ -52,7 +52,7 @@ class TestABrowserFailureReachesEveryAgentPath:
         key = _user_dir_key(user)
 
         # Before the report: exactly what the owner's agent was told.
-        before = node_context.compose_node_context(key, pid, _spec(client, token, pid), "vega-1")
+        before = node_context.compose_node_context(key, pid, _spec(client, token, pid), "vega-1", reader=user)
         assert before["runtimeStatus"] == "never-executed"
         assert before["runtime"] == {"status": "never-executed"}
 
@@ -60,7 +60,7 @@ class TestABrowserFailureReachesEveryAgentPath:
         assert _report(client, token, pid, "vega-1", status="error",
                        message=VEGA_ERROR, durationMs=9, code=GRAMMAR).status_code == 204
 
-        after = node_context.compose_node_context(key, pid, _spec(client, token, pid), "vega-1")
+        after = node_context.compose_node_context(key, pid, _spec(client, token, pid), "vega-1", reader=user)
         assert after["runtimeStatus"] == "error"
         assert after["runtime"]["message"] == VEGA_ERROR
         assert after["runtime"]["origin"] == "browser"
@@ -92,7 +92,7 @@ class TestABrowserFailureReachesEveryAgentPath:
         key = _user_dir_key(user)
         _report(client, token, pid, "pool-1", status="error",
                 message="Nothing to display — this input is not tabular data")
-        ctx = node_context.compose_node_context(key, pid, _spec(client, token, pid), "vega-1")
+        ctx = node_context.compose_node_context(key, pid, _spec(client, token, pid), "vega-1", reader=user)
         upstream = ctx["upstream"][0]
         assert upstream["id"] == "pool-1"
         assert "not tabular data" in upstream["runtime"]["message"]
@@ -104,7 +104,7 @@ class TestABrowserFailureReachesEveryAgentPath:
         pid = _project_with_a_failing_chart(client, token)
         key = _user_dir_key(user)
         _report(client, token, pid, "vega-1", status="ok", outputType="dataframe")
-        ctx = node_context.compose_node_context(key, pid, _spec(client, token, pid), "vega-1")
+        ctx = node_context.compose_node_context(key, pid, _spec(client, token, pid), "vega-1", reader=user)
         assert ctx["runtime"]["status"] == "ok"
         assert ctx["runtime"]["outputType"] == "dataframe"
         # A render produces no artifact, and its own record says so honestly
@@ -123,7 +123,7 @@ class TestABrowserFailureReachesEveryAgentPath:
         _report(client, token, pid, "vega-1", status="error", message=VEGA_ERROR)
         status, text = tools.execute_read_tool(
             "node.runtime.read", user_key=key, project_id=pid,
-            target={"kind": "node", "targetId": "vega-1"}, params={},
+            target={"kind": "node", "targetId": "vega-1"}, params={}, reader=user,
         )
         assert status == "ok"
         assert VEGA_ERROR in text

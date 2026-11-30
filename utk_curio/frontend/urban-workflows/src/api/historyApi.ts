@@ -26,7 +26,7 @@ export interface ServerVersion {
   /** When it was made, in milliseconds. */
   at: number;
   by?: HistoryAuthor | null;
-  /** load, imported, graph, agent, typing, edit, saved, putBack or code. */
+  /** load, imported, graph, agent, typing, edit, saved, kept, putBack or code. */
   kind: string;
   /** What changed: "Node added", "Ana edited", "Saved". */
   what?: string;

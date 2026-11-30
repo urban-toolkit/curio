@@ -104,7 +104,7 @@ export const PaletteForkFamily = memo(function PaletteForkFamily({
                             />
                         ) : null}
                     </div>
-                    <span className={packageStyles.packageForkFamilySubtitle} data-tooltip={rootKey}>
+                    <span className={packageStyles.packageForkFamilySubtitle} data-curio-code="true" data-tooltip={rootKey}>
                         Family root {rootKey} · {members.length} forks
                     </span>
                 </div>

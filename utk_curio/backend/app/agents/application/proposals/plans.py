@@ -13,6 +13,7 @@ import logging
 import hashlib
 import re as _re
 import uuid
+from typing import NamedTuple
 
 from utk_curio.backend.app.agents.application import attachments
 from utk_curio.backend.app.agents.application import delegation
@@ -368,6 +369,16 @@ def _mint_dataflow_plan(
     if revision_errors:
         return "refused", "\n- ".join([agent_text.message("plan.revision-targets-invalid")] + revision_errors), None
     remove_node_set = set(remove_nodes)
+    # A new node titled as the card names a node the dataflow keeps reads
+    # alike on the card and the canvas; one the plan removes leaves its name
+    # to its successor.
+    template_labels = node_names.labels_of(available.values())
+    taken = content.titles_taken(plan, {
+        node_id: node_label(node, templates=template_labels) for node_id, node in existing_nodes.items()
+        if node_id not in remove_node_set
+    }, scenario_names(dataflow))
+    if taken:
+        return "refused", "\n- ".join([agent_text.message("plan.titles-taken")] + taken), None
     # #662: widgets and scenarios against the saved dataflow; each scenario
     # takes its color here, so the plan's card shows it.
     scenarios = plan_scenarios.existing_scenarios(spec)
@@ -472,9 +483,9 @@ def _scenarios_taken_now(user_key: str, project_id: str, plan: dict) -> str | No
         return None
     current = plan_scenarios.existing_scenarios(dataflow_docs.live(user_key, project_id) or {})
     owner = {m for s in current for m in s["nodes"]}
-    names = {s["name"] for s in current}
     for scenario in planned:
-        if scenario["name"] in names or any(m in owner for m in scenario.get("nodes") or []):
+        named = plan_scenarios.name_taken(scenario["name"], current) is not None
+        if named or any(m in owner for m in scenario.get("nodes") or []):
             return agent_text.message("change.plan-scenario-taken", name=scenario["name"])
     return None
 
@@ -924,7 +935,41 @@ def _only_the_plan_between(user_key: str, project_id: str, earlier: dict, later:
     return _outside_the_plan(left, change, fields) == _outside_the_plan(found, change, fields)
 
 
-def _undo_plan(user_key: str, project_id: str, attachment_id: str, change: dict, by: dict) -> list[dict]:
+#: The version of the dataflow as it is that a plan's Undo anyway makes first,
+#: when the version on the canvas does not hold it (``history.as_it_is``).
+KEPT_BEFORE_THE_UNDO = "Kept before the Undo"
+
+
+class AsksFirst(Exception):
+    """A plan's Undo that asks before it takes the plan away: the plan's
+    nodes hold lines people typed into them since it landed (``typed``,
+    :func:`_typed_into`). Nothing was undone."""
+
+    def __init__(self, typed: list[dict]):
+        super().__init__("Someone typed into this plan's nodes after it landed; nothing was undone.")
+        self.typed = typed
+
+
+def _typed_into(user_key: str, project_id: str, first: dict, own: list, dataflow: dict) -> list[dict]:
+    """The plan's nodes *own* that still hold a line a person typed into them
+    since its first write (*first*), with the people whose lines they hold
+    (``history.typed_since``), in the plan's order: each named as its header
+    names it, told apart from the others named with it (``told_apart``),
+    with those people by account and name. What the plan's Undo asks about
+    first."""
+    typed = history.typed_since(user_key, project_id, first, own)
+    if not typed:
+        return []
+    nodes = {n.get("id"): n for n in dataflow.get("nodes") or [] if isinstance(n, dict) and n.get("id") in typed}
+    names = told_apart(nodes, templates=node_names.template_labels(user_key, project_id),
+                       scenarios=scenario_names(dataflow))
+    return [{"nodeId": node, "name": names.get(node) or node,
+             "by": [{"account": str(by.get("account")), "name": by.get("name")} for by in typed[node]]}
+            for node in own if node in typed]
+
+
+def _undo_plan(user_key: str, project_id: str, attachment_id: str, change: dict, by: dict, label: str, *,
+               anyway: bool = False) -> tuple[list[dict], list[dict]]:
     """Undo a plan an agent landed: put back the dataflow as the plan's first
     write found it (``history.dataflow_found_by``), the version before it with
     what a person changed since that made no version of its own, such as a
@@ -944,60 +989,73 @@ def _undo_plan(user_key: str, project_id: str, attachment_id: str, change: dict,
     only when the plan set it (``goalSet``) and it still reads what the plan
     wrote, checked again in the put-back's own transaction (its ``expect``),
     and stays as it is otherwise. The planner's session goes back to what it
-    was."""
+    was. The Undo is a version of its own made from the one on the canvas,
+    as any other change is, named *label* ("Undid Dataflow Builder's
+    change"), since what it leaves is the dataflow now without what the plan
+    wrote, not the version before the plan, which it names (``restores``).
+
+    When the plan's nodes still hold lines people typed into them since it
+    landed (:func:`_typed_into`), it asks first, once nothing refuses it:
+    :class:`AsksFirst`, with nothing changed and no typing ended. *anyway*
+    goes ahead. Before the put-back, the typing under way in the plan's nodes
+    ends, each its own version (``history.end_typing_in``), and when it takes
+    typed lines away and the version on the canvas then does not hold the
+    dataflow as it is, as when a typing it ended ends before one listed above
+    it, a version of the dataflow as it is comes first (``history.as_it_is``,
+    :data:`KEPT_BEFORE_THE_UNDO`): so the version before the Undo holds what
+    was typed.
+
+    It reads the dataflow and asks holding the spec lock alone
+    (:func:`_undo_read`), so the room's tabs go on meanwhile. Then it takes
+    the doc's lock (``history.holding``): when the log's end moved since its
+    reads, a tab changed the dataflow meanwhile, and it reads again holding
+    the lock, so it asks, or keeps what was typed, as the dataflow is; it
+    ends the typing and writes there, so no tab's change comes between. It
+    marks its change undone before it lets go of the spec lock, and an Undo
+    of a change no longer applied is refused there, as undone already: a
+    second Undo that came meanwhile undoes nothing. Answers the canvas
+    mutations a tab no doc binds takes, and who typed where (none when no one
+    did)."""
     from utk_curio.backend.app.projects import storage as projects_storage
 
     change_id = change["changeId"]
     with projects_storage.spec_write_lock(user_key, project_id):
-        points = history.points(user_key, project_id)
-        steps = [i for i, p in enumerate(points) if p.get("change") == change_id]
-        if not steps or not points[steps[0]].get("parent"):
-            raise AgentServiceError("This plan is not in the dataflow's history; nothing was undone.", 409)
-        first, last = points[steps[0]], points[steps[-1]]
-        for at, after in zip(steps, steps[1:]):
-            if not (history.follows(user_key, project_id, points[at], points[after])
-                    or _only_the_plan_between(user_key, project_id, points[at], points[after], change)):
-                raise _changed_after(points[at + 1:], change_id)
-        then = history.dataflow_at(user_key, project_id, last["id"])
-        before = history.dataflow_found_by(user_key, project_id, first)
-        now = dataflow_docs.live(user_key, project_id)
-        if then is None or before is None or now is None:
-            raise AgentServiceError("This plan's version can no longer be rebuilt; nothing was undone.", 409)
-        current = doc_mapping.owned(now.get("dataflow") or {})
-        wrote = _written_by_the_plan(before, then)
-        if _outside_the_plan(then, change, wrote) != _outside_the_plan(current, change, wrote):
-            raise _changed_after(points[steps[-1] + 1:], change_id)
-        goal_back = "goalSet" in change and current.get("task") == change["goalSet"]
-        # Each field the plan did not write stays as it is now; the goal by its own rule.
-        keep = (set(before) | set(current)) - _ONE_BY_ONE - wrote
-        if not goal_back:
-            keep.add("task")
-        try:
-            # The goal goes back only while it still reads the plan's as the put-back writes.
-            put = history.put_back(user_key, project_id, first["parent"], by, keep=sorted(keep),
-                                   target=copy.deepcopy(before),
-                                   expect={"task": change["goalSet"]} if goal_back else None)
-        except history.KeptWouldChange as exc:
-            # A field it keeps names what it takes away: a scenario made after the plan holding its node.
-            raise _changed_after(points[steps[-1] + 1:], change_id) from exc
-        except history.HistoryError as exc:
-            raise AgentServiceError(str(exc), exc.status) from exc
-        goal_back = goal_back and "task" not in put.get("kept", ())
-    spec = agents_spec_reads._live_spec_or_404(user_key, project_id)
-    record = attachments.get_attachment(spec, attachment_id)
-    if record is not None:
-        record["builderSession"] = copy.deepcopy(change.get("session") or {})
-        if (record.get("planProposal") or {}).get("proposalId") == change.get("planId"):
-            # The plan before it, when there was one, is the planner's again.
-            if isinstance(change.get("planBefore"), dict):
-                record["planProposal"] = copy.deepcopy(change["planBefore"])
-            else:
-                record.pop("planProposal", None)
-    pruned = attachments.prune_orphaned_attachments(spec)
-    dataflow_docs.write(user_key, project_id, spec, agents_spec_reads._person(user_key, "undo"))
+        status = _status_of(user_key, project_id, attachment_id, change_id)
+        if status is None:
+            raise AgentServiceError(f"change {change_id!r} not found", 404)
+        if status != agents_changes.APPLIED:
+            # Another Undo of it, which held this lock first, undid it.
+            raise AgentServiceError("this change was undone already", 409)
+        seen = history.log_place(user_key, project_id)
+        read = _undo_read(user_key, project_id, change, by, label, anyway=anyway)
+        with history.holding(user_key, project_id):
+            if history.log_place(user_key, project_id) != seen:
+                # A tab changed the dataflow while the Undo read it: it reads again, holding the doc's lock.
+                read = _undo_read(user_key, project_id, change, by, label, anyway=anyway)
+            # What anyone typed in the plan's nodes is a version before the Undo takes them away.
+            history.end_typing_in(user_key, project_id, read.own)
+            if read.typed:
+                # The version before the Undo is the dataflow as the Undo found it, what was typed in it.
+                history.as_it_is(user_key, project_id, by, KEPT_BEFORE_THE_UNDO)
+            put = _plan_put_back(user_key, project_id, read, change, by, label)
+        goal_back = read.goal_back and "task" not in put.get("kept", ())
+        spec = agents_spec_reads._live_spec_or_404(user_key, project_id)
+        record = attachments.get_attachment(spec, attachment_id)
+        if record is not None:
+            agents_changes.marked_undone(record, change_id, read.typed)
+            record["builderSession"] = copy.deepcopy(change.get("session") or {})
+            if (record.get("planProposal") or {}).get("proposalId") == change.get("planId"):
+                # The plan before it, when there was one, is the planner's again.
+                if isinstance(change.get("planBefore"), dict):
+                    record["planProposal"] = copy.deepcopy(change["planBefore"])
+                else:
+                    record.pop("planProposal", None)
+        pruned = attachments.prune_orphaned_attachments(spec)
+        dataflow_docs.write(user_key, project_id, spec, agents_spec_reads._person(user_key, "undo"))
     sessions.delete_sessions_of(user_key, project_id, pruned)
     removed = set(change.get("removedNodeIds") or [])
     removed_edges = set(change.get("removedEdgeIds") or [])
+    before = read.before
     goal_before = before.get("task") if isinstance(before.get("task"), str) else ""
     return [{
         "kind": "graph-created", "planId": f"undo:{change['changeId']}",
@@ -1008,7 +1066,95 @@ def _undo_plan(user_key: str, project_id: str, attachment_id: str, change: dict,
         # The goal it took back, for a canvas no doc binds, which takes it
         # while its own goal still reads the plan's.
         **({"task": goal_before, "goalSet": change["goalSet"]} if goal_back else {}),
-    }]
+    }], read.typed
+
+
+def _status_of(user_key: str, project_id: str, attachment_id: str, change_id: str) -> str | None:
+    """The status the attachment keeps for its change *change_id* now:
+    applied, undone, or ``None`` for a change it no longer keeps."""
+    record = attachments.get_attachment(agents_spec_reads._live_spec_or_404(user_key, project_id), attachment_id)
+    kept = next((c for c in (record or {}).get("changes") or []
+                 if isinstance(c, dict) and c.get("changeId") == change_id), None)
+    return kept.get("status") if kept is not None else None
+
+
+class _UndoRead(NamedTuple):
+    """What a plan's Undo read of the dataflow before it writes
+    (:func:`_undo_read`)."""
+
+    points: list
+    steps: list
+    first: dict
+    before: dict
+    current: dict
+    keep: frozenset
+    goal_back: bool
+    own: list
+    typed: list
+
+
+def _undo_read(user_key: str, project_id: str, change: dict, by: dict, label: str, *,
+               anyway: bool) -> _UndoRead:
+    """What a plan's Undo reads before it writes (:func:`_undo_plan`): the
+    history's points, the plan's own among them, the dataflow its first
+    write found (``before``) and the one now (``current``), the fields its
+    put-back keeps, whether the goal goes back, the plan's nodes, and who
+    typed into them (:func:`_typed_into`). Refused as :func:`_undo_plan`
+    says, its put-back checked with nothing written (``history.put_back``'s
+    ``dry_run``); and when people typed into the plan's nodes, it asks first
+    (:class:`AsksFirst`), unless *anyway*."""
+    change_id = change["changeId"]
+    points = history.points(user_key, project_id)
+    steps = [i for i, p in enumerate(points) if p.get("change") == change_id]
+    if not steps or not points[steps[0]].get("parent"):
+        raise AgentServiceError("This plan is not in the dataflow's history; nothing was undone.", 409)
+    first, last = points[steps[0]], points[steps[-1]]
+    for at, after in zip(steps, steps[1:]):
+        if not (history.follows(user_key, project_id, points[at], points[after])
+                or _only_the_plan_between(user_key, project_id, points[at], points[after], change)):
+            raise _changed_after(points[at + 1:], change_id)
+    then = history.dataflow_at(user_key, project_id, last["id"])
+    before = history.dataflow_found_by(user_key, project_id, first)
+    now = dataflow_docs.live(user_key, project_id)
+    if then is None or before is None or now is None:
+        raise AgentServiceError("This plan's version can no longer be rebuilt; nothing was undone.", 409)
+    current = doc_mapping.owned(now.get("dataflow") or {})
+    wrote = _written_by_the_plan(before, then)
+    if _outside_the_plan(then, change, wrote) != _outside_the_plan(current, change, wrote):
+        raise _changed_after(points[steps[-1] + 1:], change_id)
+    goal_back = "goalSet" in change and current.get("task") == change["goalSet"]
+    # Each field the plan did not write stays as it is now; the goal by its own rule.
+    keep = (set(before) | set(current)) - _ONE_BY_ONE - wrote
+    if not goal_back:
+        keep.add("task")
+    own = [str(node) for node in change.get("nodeIds") or []]
+    read = _UndoRead(points, steps, first, before, current, frozenset(keep), goal_back, own, [])
+    # A put-back that would be refused is refused before anything is asked.
+    _plan_put_back(user_key, project_id, read, change, by, label, dry_run=True)
+    typed = _typed_into(user_key, project_id, first, own, current)
+    if typed and not anyway:
+        raise AsksFirst(typed)
+    return read._replace(typed=typed)
+
+
+def _plan_put_back(user_key: str, project_id: str, read: _UndoRead, change: dict, by: dict, label: str, *,
+                   dry_run: bool = False) -> dict:
+    """A plan's Undo's put-back (``history.put_back``): the dataflow as the
+    plan's first write found it, but for the fields it keeps, as a version
+    on top named *label*; with *dry_run*, checked with nothing written.
+    Refused as :func:`_undo_plan` says."""
+    try:
+        # The goal goes back only while it still reads the plan's as the put-back writes.
+        return history.put_back(user_key, project_id, read.first["parent"], by, keep=sorted(read.keep),
+                                target=copy.deepcopy(read.before),
+                                expect={"task": change["goalSet"]} if read.goal_back else None, dry_run=dry_run,
+                                version={"kind": history.GRAPH, "what": label, "restores": read.first["parent"],
+                                         "by": by})
+    except history.KeptWouldChange as exc:
+        # A field it keeps names what it takes away: a scenario made after the plan holding its node.
+        raise _changed_after(read.points[read.steps[-1] + 1:], change["changeId"]) from exc
+    except history.HistoryError as exc:
+        raise AgentServiceError(str(exc), exc.status) from exc
 
 
 def _changed_after(points: list, change_id: str) -> AgentServiceError:
@@ -1591,10 +1737,16 @@ _PLAN_ROW_OFFSET = _NODE_HEIGHT + _NODE_V_GUTTER
 def _plan_depths(nodes: list[dict], edges: list[dict]) -> dict[str, int]:
     """Longest-path depth per plan ref (plans are small DAGs; a cycle — which
     the grammar allows structurally — degrades to BFS-capped depths, never an
-    infinite loop)."""
+    infinite loop), over the plan's data connections: the column each node is
+    laid out in, and its place in a build (``simulation._ordered_plan_refs``).
+    An interaction link carries a selection, often from a view below back up
+    to one above, and runs nothing, as a node's run reads its upstream
+    (``run_plan.ancestors``)."""
     refs = [n["ref"] for n in nodes]
     incoming: dict[str, list[str]] = {r: [] for r in refs}
     for e in edges:
+        if plan_topology.is_interaction_edge(e):
+            continue
         # dev/59: endpoints may name EXISTING nodes — only plan-local wiring
         # contributes to layout depth (existing nodes keep their positions).
         if e["to"] in incoming and e["from"] in incoming:

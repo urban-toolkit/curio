@@ -88,6 +88,10 @@ AGENT = "agent"
 TYPING = "typing"
 EDIT = "edit"
 SAVED = "saved"
+#: The dataflow as it is, at the log's end, kept first by a change that
+#: takes typing away when the version on the canvas does not hold it
+#: (:func:`as_it_is`): a plan's Undo anyway.
+KEPT = "kept"
 PUT_BACK = "putBack"
 CODE = "code"
 RUN = "run"
@@ -803,6 +807,21 @@ def close_typing(entry, *, sid: Optional[str] = None) -> None:
             _close(entry, key)
 
 
+def end_typing_in(user_key: str, project_id: str, node_ids: Iterable[str]) -> None:
+    """End the typing under way in each of *node_ids*, each its point now,
+    the one that came first first, so a version holds it before what comes
+    next: a plan's Undo, which takes the nodes out. Left under way, it would
+    end after, with no node to read its code from. Typing that left the code
+    as it began makes no point (:func:`_close`)."""
+    wanted = {str(node) for node in node_ids}
+    with _held(user_key, project_id) as entry:
+        state = _kept(entry)
+        if state is None:
+            return
+        for _end, key in sorted((typing.end, key) for key, typing in state.typing.items() if typing.node in wanted):
+            _close(entry, key)
+
+
 def next_due(entry) -> Optional[float]:
     """When the open doc's oldest typing is due as a point (its clock),
     read without its lock."""
@@ -1399,6 +1418,130 @@ def entry_in_use(records: list[dict], code: Optional[str]) -> Optional[int]:
     return max(ids, default=None)
 
 
+def _lines(code: Optional[str]) -> set[str]:
+    """The lines of *code* that are not blank, each as its text."""
+    return {line for line in (code or "").splitlines() if line.strip()}
+
+
+def typed_since(user_key: str, project_id: str, point: dict, node_ids: Iterable[str]) -> dict[str, list[dict]]:
+    """Who typed into each of *node_ids*, since the point *point*, a line the
+    node still holds: each person (``by``, as a point names them) whose
+    typing in the node, or edit in its body, a point made since or under
+    way, added a line its code holds now. A typing's lines are the lines of
+    the code its records left that the code they found lacked, compared as
+    text, blank lines left out: a point's, the code at its records' end and
+    at their start; under way, at its last change's end and its first's
+    start, as its point would be (:func:`_close`). A line the plan or an
+    agent wrote into the node, one an agent's point added there since
+    *point*, is no person's, though their typing took it in: deleted and
+    pasted back by hand, or written while their typing went on. The plan's
+    own writes and an agent's, and a code put back, are no typing; what they
+    leave is the node's code now. So a person's lines that an agent's code
+    or a code put back replaced count no more, and those an agent's code
+    kept, or a code put back brought back, count again. By node, each person
+    once, in the order of their first typing that added such a line; a node
+    no one typed such a line into, and one the doc no longer holds, is left
+    out. The points, the typing under way and the dataflow now are read
+    under the doc's lock, so typing under way counts as it stands; the log
+    is replayed with the lock let go, so no tab waits for that."""
+    wanted = [str(node) for node in node_ids]
+    with _held(user_key, project_id) as entry:
+        folder = entry.folder()
+        points_ = _read_points(folder)
+        open_doc = entry.doc_id
+        state = _kept(entry)
+        under_way = [(typing.node, typing.by, (typing.doc, typing.day or "", typing.start, typing.end))
+                     for typing in (state.typing.values() if state is not None else ())]
+        now = doc_mapping.doc_to_dataflow(entry.doc)
+    at = next((i for i, p in enumerate(points_) if p.get("id") == point.get("id")), None)
+    if at is None:
+        return {}
+    # Each doc's log in the order it began, the open doc's last.
+    rank: dict[str, int] = {}
+    for p in points_:
+        if "doc" in p:
+            rank.setdefault(p["doc"], len(rank))
+    rank.setdefault(open_doc, len(rank))
+    # Each person's typing in a wanted node: its node, where the log has it,
+    # who, and where its records start and end (doc, day, start, end); and
+    # where each write of the plan or an agent is.
+    typings: list[tuple] = []
+    agents: list[tuple] = []
+    for order, p in enumerate(points_[at:]):
+        if "doc" not in p:
+            continue
+        by = p.get("by") or {}
+        span = (p["doc"], p.get("day") or "", p.get("start", 0), p.get("end", 0))
+        if p.get("kind") == AGENT or by.get("kind") == dataflow_docs.AGENT:
+            agents.append(span)
+        elif p.get("kind") in (TYPING, EDIT) and by.get("kind") == "person":
+            for note in p.get("notes") or []:
+                if str(note.get("node")) in wanted and note.get("kind") == _NOTE_EDIT:
+                    typings.append((str(note.get("node")), (rank[p["doc"]], span[1], span[3], order), by, span))
+    for node, by, span in under_way:
+        if node in wanted:
+            typings.append((node, (rank.get(span[0], len(rank)), span[1], span[3], len(points_)), by, span))
+    spans = [typing[3] for typing in typings] + agents
+    flows = _dataflows_at(folder, {(doc, day, offset) for doc, day, start, end in spans for offset in (start, end)})
+
+    def added(node: str, span: tuple) -> set[str]:
+        doc, day, start, end = span
+        return (_lines(_node_code(flows.get((doc, day, end)), node))
+                - _lines(_node_code(flows.get((doc, day, start)), node)))
+
+    out: dict[str, list[dict]] = {}
+    for node in wanted:
+        held = _node_code(now, node)
+        if held is None:
+            continue
+        holds = _lines(held) - {line for span in agents for line in added(node, span)}
+        people: list[dict] = []
+        for _node, _where, by, span in sorted((t for t in typings if t[0] == node), key=lambda typing: typing[1]):
+            if added(node, span) & holds and all(_account(by) != _account(seen) for seen in people):
+                people.append(dict(by))
+        if people:
+            out[node] = people
+    return out
+
+
+def log_place(user_key: str, project_id: str) -> tuple[str, str, int]:
+    """Where the dataflow's log ends now (``dataflow_docs.log_end``): what a
+    change that reads with no doc lock, then writes holding it, compares
+    before it writes, as a plan's Undo does. A tab's change in between moved
+    it."""
+    with _held(user_key, project_id) as entry:
+        return dataflow_docs.log_end(entry)
+
+
+def as_it_is(user_key: str, project_id: str, by: dict, what: str) -> Optional[dict]:
+    """A version of the dataflow as the doc holds it now, at the log's end,
+    named *what* (:data:`KEPT`), made only when the version on the canvas
+    does not hold it: a typing that ended late is listed after points made
+    since it, or a change that made no version of its own came after it.
+    The version made next, from this one, then has the dataflow it found for
+    its parent. The point, or ``None`` when the version on the canvas holds
+    the dataflow as it is, or the history is off."""
+    with _held(user_key, project_id) as entry:
+        if _first_made(entry):
+            # Its first points, made just now, hold the dataflow as it is.
+            return None
+        folder = entry.folder()
+        here = dataflow_docs.log_end(entry)
+        points_ = _read_points(folder)
+        head_id = head_of(points_)
+        head = next((p for p in points_ if p.get("id") == head_id), None)
+        if head is not None and "doc" in head:
+            place = (head["doc"], head.get("day"), head.get("end"))
+            if place == here:
+                return None
+            flow = _dataflows_at(folder, [place]).get(place)
+            if flow is not None and doc_mapping.same(flow, doc_mapping.doc_to_dataflow(entry.doc)):
+                return None
+        doc_id, day, end = here
+        return _add(entry, {"kind": KEPT, "what": what, "by": by, "doc": doc_id, "day": day, "start": end,
+                            "end": end})
+
+
 # ---------------------------------------------------------------------------
 # What a tab, or a person, adds to the history
 # ---------------------------------------------------------------------------
@@ -1411,6 +1554,18 @@ def _held(user_key: str, project_id: str):
             yield entry
     except dataflow_docs._NoDataflow as exc:
         raise HistoryError("This dataflow has no saved spec.", 404) from exc
+
+
+@contextmanager
+def holding(user_key: str, project_id: str):
+    """The dataflow's open doc's lock, held through the block, so no tab's
+    change comes between the reads and writes the block makes, each of which
+    takes the lock again (an RLock): a plan's Undo ends the typing and writes
+    in one hold, and reads again in it first when the log moved since its
+    reads (:func:`log_place`). A block that writes takes the spec lock first,
+    as a write takes them."""
+    with _held(user_key, project_id):
+        yield
 
 
 def note_run(user_key: str, project_id: str, by: dict, node_id: str, *, inputs: list, outputs: list,
@@ -1600,13 +1755,18 @@ def saved(user_key: str, project_id: str, by: dict) -> dict:
 
 
 def put_back(user_key: str, project_id: str, point_id: str, by: dict, *, keep: Iterable[str] = (),
-             target: Optional[dict] = None, expect: Optional[dict] = None) -> dict:
+             target: Optional[dict] = None, expect: Optional[dict] = None, dry_run: bool = False,
+             version: Optional[dict] = None) -> dict:
     """Put the version *point_id* back: one transaction makes the doc hold
     it, but for what :data:`KEPT_BY_A_PUT_BACK` and *keep* name, for every
     tab, and a version named after it, its parent the version put back.
     *target*, given, is the dataflow put back in place of the version's own:
     a plan's Undo puts back the dataflow as the plan's first write found it
-    (:func:`dataflow_found_by`). *expect*, given, holds fields of the
+    (:func:`dataflow_found_by`). *version*, given, is the point the write
+    makes in place of that one: a plan's Undo is a version made from the one
+    on the canvas, as any other change is, named after what it did, since
+    what it leaves keeps every field the plan did not write as it is now.
+    *expect*, given, holds fields of the
     dataflow it puts back only while the doc still holds the value *expect*
     gives each, checked in the write's transaction (``dataflow_docs.write``'s
     *checked*): a plan's Undo puts the goal back only while it reads the
@@ -1616,7 +1776,9 @@ def put_back(user_key: str, project_id: str, point_id: str, by: dict, *, keep: I
     back, which keep theirs. ``removed``: the nodes it took out, which the
     tab that asked for it tells the others it removed
     (``presence.noteRemoval``). ``kept``, with *expect*: the fields the doc
-    held otherwise, which keep their value."""
+    held otherwise, which keep their value. With *dry_run*, it checks all of
+    that but writes nothing: refused as it would be, else the nodes it would
+    take out (``removed``)."""
     folder = _folder(user_key, project_id)
     point = next((p for p in _read_points(folder) if p["id"] == point_id and _listed(p)), None)
     if point is None:
@@ -1638,11 +1800,15 @@ def put_back(user_key: str, project_id: str, point_id: str, by: dict, *, keep: I
     changed = _changes_what_it_keeps(flow, spec["dataflow"], kept)
     if changed:
         raise KeptWouldChange(changed)
+    if dry_run:
+        return {"refused": [], "removed": removed}
     checked = {name: value for name, value in (expect or {}).items() if name not in kept}
     if checked:
         # The write's base holds what the doc must still hold for each to land.
         spec.base.setdefault("dataflow", {}).update(copy.deepcopy(checked))
-    made = {"kind": PUT_BACK, "what": "Put back", "restores": point_id, "parent": point_id, "by": by}
+    made = dict(version) if version is not None else {
+        "kind": PUT_BACK, "what": "Put back", "restores": point_id, "parent": point_id, "by": by,
+    }
     written = dataflow_docs.write(user_key, project_id, spec, dataflow_docs.person(_account(by), "putBack"),
                                   point=made, checked=tuple(checked))
     if not written.wrote:

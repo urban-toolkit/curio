@@ -67,6 +67,7 @@ function NoteForm({
       <label className={styles.field}>
         <span>Text</span>
         <textarea
+          data-curio-code="true"
           value={text}
           placeholder="# A heading, - a list, **bold**, [a link](https://...)"
           onChange={(event) => setText(event.target.value)}

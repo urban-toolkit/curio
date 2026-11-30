@@ -34,6 +34,7 @@ from utk_curio.backend.app.agents.application import spec_reads as agents_spec_r
 from utk_curio.backend.app.agents.application.proposals import acquire as agents_acquire
 from utk_curio.backend.app.agents.application.solve import budgets as agents_budgets
 from utk_curio.backend.app.agents.application.solve import batch as agents_batch
+from utk_curio.backend.app.agents.application.solve import node_work as agents_node_work
 from utk_curio.backend.app.agents.application.turns import grounding as agents_grounding
 from utk_curio.backend.app.agents.application.turns import roster as agents_roster
 from utk_curio.backend.app.collaboration import dataflow_docs, owner_guard
@@ -193,6 +194,61 @@ def stop_agent_jobs() -> list:
     return jobs
 
 
+def _refuse_while_held(user_key: str, spec: dict, attachment_id: str) -> None:
+    """Refuse a Solve of the whole plan of *attachment_id* before it persists
+    any in-flight state: while the attachment runs another job, and while
+    work on the plan holds it back (``node_work.held_back``): a Build &
+    validate of it, or a row's Solve or Solve this node running on one of
+    its nodes, which the batch would solve beside it."""
+    try:
+        agent_jobs.check_can_start(user_key, attachment_id)
+    except agent_jobs.JobRefused as exc:
+        raise AgentServiceError(str(exc), exc.status)
+    held = agents_node_work.held_back(agents_node_work.BATCH, user_key, spec, attachment_id)
+    if held is not None:
+        raise AgentServiceError(held, 409)
+
+
+def _claim_the_plan(user_key: str, project_id: str, attachment_id: str, config: ProviderConfig,
+                    solve_execution_id: str, now: float, interrupted: bool):
+    """Claim the Solve of the whole plan of *attachment_id*: its job, then,
+    once nothing holds the plan, the plan's record of it (``solving``, its
+    start and its execution, which the cancel endpoint finds it by), on the
+    record as the dataflow holds it now, under its spec lock
+    (``node_work.claimed``). A build or a row's Solve that marked itself
+    since this Solve's checks refuses it (409), and its job is taken back;
+    one that comes later refuses itself over the job. After an interruption
+    the record forgets it (*interrupted*): this is a new execution."""
+
+    def _the_job():
+        try:
+            return agent_jobs.register_job(
+                user_key=user_key, project_id=project_id, attachment_id=attachment_id,
+                kind="solve-batch", job_id=solve_execution_id,
+                redact_values={"llm-api-key": config.api_key},
+            )
+        except agent_jobs.JobRefused as exc:
+            raise AgentServiceError(str(exc), exc.status)
+
+    def _solving(fresh: dict) -> None:
+        record = agents_spec_reads._record_or_404(fresh, attachment_id)
+        session = record.get("builderSession") or {}
+        if interrupted:
+            session.pop("interruptedExecutionId", None)
+        session.pop("interruptedAt", None)
+        session["phase"] = "solving"
+        session["solvingSince"] = now
+        # A heartbeat a batch before this one left says nothing of this one.
+        session.pop(agents_budgets.SOLVE_HEARTBEAT, None)
+        session["solveExecutionId"] = solve_execution_id
+        session.pop("cancelRequested", None)
+        record["builderSession"] = session
+        dataflow_docs.write(user_key, project_id, fresh, agents_spec_reads._agent_actor(user_key, fresh, attachment_id, "solve"))
+
+    return agents_node_work.claimed(agents_node_work.BATCH, user_key, project_id, attachment_id,
+                                    claim=_the_job, mark=_solving)
+
+
 def solve_attachment_stream(
     user_key: str,
     project_id: str,
@@ -249,11 +305,8 @@ def solve_attachment_stream(
     now = _time.time()
     if session.get("phase") == "solving" and now - agents_budgets.solve_last_seen(session) < agents_budgets.SOLVE_STALE_SECONDS:
         raise AgentServiceError("a solve is already running for this plan", 409)
-    try:
-        # dev/115: refuse BEFORE persisting any in-flight state.
-        agent_jobs.check_can_start(user_key, attachment_id)
-    except agent_jobs.JobRefused as exc:
-        raise AgentServiceError(str(exc), exc.status)
+    # dev/115: refuse BEFORE persisting any in-flight state.
+    _refuse_while_held(user_key, spec, attachment_id)
     node_runs: dict = session.get("nodeRuns") or {}
     targets = [
         node_id
@@ -270,8 +323,8 @@ def solve_attachment_stream(
     solve_execution_id = uuid.uuid4().hex
     # dev/115 (DEC-021): a Solve after an interruption is a NEW execution
     # linked to the expired one — recorded, never replayed.
-    retry_of = session.pop("interruptedExecutionId", None) if session.get("phase") == "interrupted" else None
-    session.pop("interruptedAt", None)
+    interrupted = session.get("phase") == "interrupted"
+    retry_of = session.get("interruptedExecutionId") if interrupted else None
     manifest = agents_catalog._resolve_definition(user_key, record.get("coord", ""))
     _check_delegate_llms(
         user_key, project_id, manifest, config,
@@ -283,25 +336,12 @@ def solve_attachment_stream(
     # The job is this process's before the session names it: the tabs list
     # the agents as soon as the session says solving, and a listing that comes
     # while this request still resolves what the batch needs finds the
-    # execution live, not one a gone process left (DEC-021's reconcile).
+    # execution live, not one a gone process left (DEC-021's reconcile). The
+    # in-flight guard and the cancellation identity persist before any
+    # provider work; the cancel endpoint finds the run through
+    # ``solveExecutionId``.
+    job = _claim_the_plan(user_key, project_id, attachment_id, config, solve_execution_id, now, interrupted)
     try:
-        job = agent_jobs.register_job(
-            user_key=user_key, project_id=project_id, attachment_id=attachment_id,
-            kind="solve-batch", job_id=solve_execution_id,
-            redact_values={"llm-api-key": config.api_key},
-        )
-    except agent_jobs.JobRefused as exc:
-        raise AgentServiceError(str(exc), exc.status)
-    try:
-        # The in-flight guard + cancellation identity persist before any provider
-        # work; the cancel endpoint finds the run through ``solveExecutionId``.
-        session["phase"] = "solving"
-        session["solvingSince"] = now
-        # A heartbeat a batch before this one left says nothing of this one.
-        session.pop(agents_budgets.SOLVE_HEARTBEAT, None)
-        session["solveExecutionId"] = solve_execution_id
-        session.pop("cancelRequested", None)
-        dataflow_docs.write(user_key, project_id, spec, agents_spec_reads._agent_actor(user_key, spec, attachment_id, "solve"))
         stop = threading.Event()
         _SOLVE_CANCEL_EVENTS[solve_execution_id] = stop
         coord = record.get("coord", "")

@@ -10,7 +10,11 @@
 - A batch's clock keeps the batch's start through its waves.
 - When no card shows a Finder's candidates, its chat says plainly what it
   found and why none is offered; when another chat's card shows them, it says
-  where they are.
+  where they are. A list that parses and names nothing found no usable
+  source; only a reply Curio could not read says so (step 5.12 of the agent
+  chat plan: its two checks of an empty list, and the empty list's case of the
+  words, fail at their own assertions on 242487a5c4; the other cases pass
+  there).
 - A call the runtime kept as text without running it is marked on its turn;
   a call quoted as an example is not.
 - The closing sentence and the checks line say what boards S06 and S02 say.
@@ -24,6 +28,8 @@ from __future__ import annotations
 
 import json
 import time
+
+import pytest
 
 from utk_curio.backend.app.agents.application import dataset_selection
 from utk_curio.backend.app.agents.application.proposals import plans
@@ -48,6 +54,13 @@ from utk_curio.backend.tests.test_agents.test_routes_solve import _landed_plan, 
 
 #: The code the Node Builder writes for each node, and the code a person types.
 WRITTEN, TYPED = "print('generated')", "print('mine')"
+#: A Dataset Finder's answer when it searched and found nothing: a block that
+#: parses, and no lane holds a row.
+EMPTY_LIST = json.dumps({"datasetCandidates": {"lanes": {"external": [], "catalog": []}}})
+#: A candidates block that does not parse: its catalog lane never closes.
+UNREADABLE = '{"datasetCandidates": {"lanes": {"external": [], "catalog": [}}}'
+#: What a Finder's chat says of a reply whose list Curio could not read.
+COULD_NOT_READ = "Curio could not read a list of candidates in my reply"
 
 
 def _a_person_types(user_key: str, project_id: str, node_id: str, code: str) -> None:
@@ -375,6 +388,118 @@ class TestTheFindersChatWithNoCard:
         line = "I found 2 candidates, and none can be offered: 2 were rated under a fit of 50."
         assert line in said(finder), said(finder)
         assert line not in said(asker), said(asker)
+
+    # Step 5.12 of the agent chat plan (dev check of 0.17.448,
+    # ci-reports/merges-dev-1129, side finding 1): a Finder that answered a
+    # block that parses, with no candidate in it, read "Curio could not read a
+    # list of candidates in my reply" in its chat.
+
+    def test_a_valid_empty_list_says_the_finder_found_no_usable_source(
+        self, client, user_and_token, tmp_curio, monkeypatch,
+    ):
+        """The Finder a Solve asked searched and found nothing: its block
+        parses, and no lane holds a row. Its chat says it found no usable
+        source, as every place that waits on it says, and never that Curio
+        could not read its list."""
+        user, token = user_and_token
+        h = _Harness(client, user, token, monkeypatch, discover_replies=[EMPTY_LIST])
+        h.solve()
+        said = _finders_lines(h)
+        assert "I found no usable source for Load boundaries." in said, said
+        assert not [line for line in said if COULD_NOT_READ in line], said
+
+    def test_a_chats_delegation_of_a_valid_empty_list_says_the_finder_found_no_usable_source(
+        self, client, user_and_token, tmp_curio, alice_project, monkeypatch,
+    ):
+        """A Node Builder's chat turn asks the Dataset Finder, which answers a
+        block with no candidate in it: the Finder's chat says it found no
+        usable source, not that Curio could not read its list."""
+        _, token = user_and_token
+        nb, df = source_grounding.NB, source_grounding.DF
+        source_grounding._install(client, token, alice_project, nb, df)
+        asker = source_grounding._attach(client, token, alice_project, nb)
+        source_grounding._script(monkeypatch, [
+            source_grounding._delegate_tail("dataset.discover", {"intent": "tract-level heat data"}),
+            EMPTY_LIST,
+            "No source fits.",
+        ])
+        source_grounding._run(client, token, alice_project, asker, "build a node that loads tract-level heat data")
+        cards = client.get(f"/api/agents/projects/{alice_project}/attachments", headers=_auth(token)).get_json()
+        finder = next(c["attachmentId"] for c in cards["attachments"] if c["coord"] == df)
+        turns = client.get(
+            f"/api/agents/projects/{alice_project}/attachments/{finder}/session", headers=_auth(token),
+        ).get_json()["turns"]
+        said = [t.get("text") or "" for t in turns if t.get("role") == "agent"]
+        assert "I found no usable source." in said, said
+        assert not [line for line in said if COULD_NOT_READ in line], said
+
+    def test_a_block_curio_still_cannot_read_says_so(
+        self, client, user_and_token, tmp_curio, monkeypatch,
+    ):
+        """A block that does not parse, asked for once more and still not
+        parsing, is a reply Curio could not read: its chat says so."""
+        user, token = user_and_token
+        h = _Harness(client, user, token, monkeypatch, discover_replies=[UNREADABLE])
+        h.solve()
+        said = _finders_lines(h)
+        assert f"I offered no candidates for Load boundaries: {COULD_NOT_READ}." in said, said
+
+    @pytest.mark.parametrize(("reply", "line"), [
+        (EMPTY_LIST, "I found no usable source for Load."),
+        ("No source covers that.", f"I offered no candidates for Load: {COULD_NOT_READ}."),
+        (UNREADABLE, f"I offered no candidates for Load: {COULD_NOT_READ}."),
+        (json.dumps({"datasetCandidates": {"lanes": {"external": "none", "catalog": []}}}),
+         f"I offered no candidates for Load: {COULD_NOT_READ}."),
+        (json.dumps({"datasetCandidates": {"lanes": {"external": [], "catalog": [
+            {"datasetId": "data.nowhere", "name": "Nowhere", "fit": {"score": 90, "rationale": "the boundaries"}},
+        ]}}}), "I found 1 candidate for Load, and none can be offered: 1 is not in the Data Catalog."),
+        # Review of #1666 (round 2): rows under a lane Curio does not read are
+        # a list it could not read; a lane left null names nothing.
+        (json.dumps({"datasetCandidates": {"lanes": {"Catalog": [
+            {"datasetId": "data.cityofchicago.neighborhoods", "name": "Chicago Neighborhoods"},
+        ]}}}), f"I offered no candidates for Load: {COULD_NOT_READ}."),
+        (json.dumps({"datasetCandidates": {"lanes": {"external": None, "catalog": []}}}),
+         "I found no usable source for Load."),
+    ], ids=["empty-list", "prose", "unparsed-block", "lane-not-a-list", "not-in-the-catalog", "lane-it-does-not-read",
+            "null-lane"])
+    def test_only_a_reply_curio_could_not_read_says_so(self, app, reply, line):
+        """What the Finder's chat says of each reply no card shows: a block
+        that parses and names nothing found nothing; prose, a block that does
+        not parse and a lane that is no list are replies Curio could not
+        read; rows the Data Catalog does not hold were found, and none can be
+        offered."""
+        from utk_curio.backend.app.agents.application.turns import delegates
+
+        loop_ctx: dict = {}
+        with app.app_context():
+            part, _text, outcome = delegates._mint_candidates_from_delegate(loop_ctx, reply, [])
+        assert (part, outcome) == (None, "no-candidates")
+        assert delegates.no_card_words(loop_ctx[delegates.NO_CARD], "Load") == line
+
+    def test_the_finders_lines_are_its_agents_text(self, monkeypatch):
+        """The Finder reads its chat's lines again as its own words
+        (``sessions.context_messages``), so they are agents/ text, each a
+        message of the base entry (review of #1666, round 2): with every
+        message read as its id, each line is its message."""
+        from utk_curio.backend.app.agents.application.turns import delegates
+        from utk_curio.backend.app.agents.domain import agent_text
+
+        monkeypatch.setattr(agent_text, "message", lambda message_id, /, **values: f"<{message_id}>")
+        said = [delegates.no_card_words(why, "Load") for why in (
+            {"named": 0, "unread": True}, {"named": 0}, {"named": 2, "dropped": 1, "under": 1},
+        )]
+        assert said == [
+            "<dataset.finder-could-not-read>", "<dataset.finder-found-nothing>", "<dataset.finder-none-offered>",
+        ], said
+
+
+def _finders_lines(h) -> list[str]:
+    """What the chat of the loader's Dataset Finder says to the person: its
+    agent turns that a chat draws."""
+    return [
+        t.get("text") or "" for t in h.session_turns(h.finder_attachment_id())
+        if t.get("role") == "agent" and not t.get("forAgents")
+    ]
 
 
 class TestTheBoardsWords:

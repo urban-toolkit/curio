@@ -34,6 +34,8 @@ export interface CatalogBrowseDrawerBodyProps {
   infoLabel: string;
   infoRows: CatalogDrawerInfoRows;
   tags?: string[];
+  /** The tags are code, such as an agent's capability ids: each is marked and set in the code font. */
+  tagsAreCode?: boolean;
   /** Extra kind-specific sections, rendered after Tags. Use `CatalogDrawerSection`. */
   sections?: React.ReactNode;
   /** Full-width primary button (or a centred note when there is no action left). */
@@ -91,6 +93,7 @@ export const CatalogBrowseDrawerBody: React.FC<CatalogBrowseDrawerBodyProps> = (
   infoLabel,
   infoRows,
   tags,
+  tagsAreCode = false,
   sections,
   primaryAction,
   publishPill,
@@ -153,7 +156,11 @@ export const CatalogBrowseDrawerBody: React.FC<CatalogBrowseDrawerBodyProps> = (
           <CatalogDrawerSection label="Tags">
             <div className={styles.drawerTagsRow}>
               {tags.map((tag) => (
-                <span key={tag} className={styles.drawerTag}>
+                <span
+                  key={tag}
+                  className={tagsAreCode ? `${styles.drawerTag} ${styles.codeText}` : styles.drawerTag}
+                  data-curio-code={tagsAreCode ? "true" : undefined}
+                >
                   {tag}
                 </span>
               ))}

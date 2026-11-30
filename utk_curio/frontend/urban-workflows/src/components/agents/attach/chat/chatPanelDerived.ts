@@ -20,7 +20,7 @@ import {
   type AgentRunStatus,
   type RunStatusDisplay,
 } from "../../../../services/agents";
-import { isBuiltNode } from "../../../../services/agents/planBuild";
+import { batchRunningOn, isBuiltNode, type UpstreamGraph } from "../../../../services/agents/planBuild";
 import type { PlanNodeReviewState } from "../../content/AgentReviewCard";
 
 /** Whether the chat draws *turn*: a turn the runtime keeps for the agents
@@ -344,7 +344,8 @@ export function canvasUnchangedFor(attachment: AgentAttachment, turns: AgentSess
 
 /** What runs on a plan now, as the chat streams it: the live batch's runs,
  * its reasons and notices, the nodes it waits on the person for, and the
- * running build's narration. */
+ * running build's narration; and the canvas the plan's nodes are on, as the
+ * upstream rule reads it. */
 export interface PlanLive {
   solveProgress?: Record<string, string>;
   solveErrors?: Record<string, string>;
@@ -354,6 +355,17 @@ export interface PlanLive {
    *  (`sourceWait: "search"`). */
   solveWaiting?: Array<{ nodeId: string; kind: string; sourceWait?: string }>;
   simulationActivity?: string;
+  /** The dock's reading of the canvas (`upstreamWaitOf`), which its rows
+   *  wait on, as Solve this node does. */
+  upstream?: UpstreamGraph;
+}
+
+/** Whether a batch's *notice* of a node says the node waits: why the batch
+ * left it pending or skipped (`pending: …`, `skipped: …`), in the words the
+ * stream and the plan's ledger give it. A download line and the reason of a
+ * node written and not run say something else. */
+function saysItWaits(notice: string): boolean {
+  return notice.startsWith("pending: ") || notice.startsWith("skipped: ");
 }
 
 /** A landed plan's card gets the plan's per-node state: the attachment's
@@ -368,7 +380,8 @@ export interface PlanLive {
  * Reasons and notices are the live batch's words, over those the plan's
  * ledger keeps of the last Solve (`nodeReasons`), which a reload and every
  * tab read, said only of a node still not built, and not while a batch runs,
- * whose stream says its own. */
+ * whose stream says its own. The canvas the dock reads (*live*'s `upstream`)
+ * rides along: each row waits on it. */
 export function planNodeStateFor(
   attachment: AgentAttachment,
   part: AgentChangePart,
@@ -380,15 +393,14 @@ export function planNodeStateFor(
   const session = attachment.builderSession;
   const nodeIds = { ...(session?.nodeIds ?? {}), ...(plan.nodeIds ?? {}) };
   const runs = { ...(session?.nodeRuns ?? {}), ...(live.solveProgress ?? {}) };
-  const batchRunning =
-    session?.phase === "solving" ||
-    (attachment.liveJob?.status === "running" && attachment.liveJob.kind === "solve-batch");
+  const batchRunning = batchRunningOn(attachment);
+  // Each node's ledger state, by its id.
+  const stateOf: Record<string, string | undefined> = {};
+  for (const [ref, id] of Object.entries(nodeIds)) stateOf[id] = session?.nodeStates?.[ref];
   // What the last Solve said of each node it left unbuilt, as its run says.
   const keptFailures: Record<string, string> = {};
   const keptNotices: Record<string, string> = {};
   if (!batchRunning) {
-    const stateOf: Record<string, string | undefined> = {};
-    for (const [ref, id] of Object.entries(nodeIds)) stateOf[id] = session?.nodeStates?.[ref];
     for (const [id, reason] of Object.entries(session?.nodeReasons ?? {})) {
       const run = runs[id];
       if (isBuiltNode(stateOf[id], run)) continue;
@@ -397,6 +409,17 @@ export function planNodeStateFor(
     }
   }
   const failures = { ...keptFailures, ...(live.solveErrors ?? {}) };
+  // The live batch's notice that a node waits (pending, skipped) says nothing
+  // of a node built since, by its ledger (a row's Solve, a build) or by its
+  // run (another tab's batch): a loader's wait for its pick, once a pick and
+  // its row's Solve built it. A download line stays, on the row of the
+  // upstream node that downloads, often one the plan landed approved; so does
+  // the reason of a node the batch wrote and did not run.
+  const liveNotices = Object.fromEntries(
+    Object.entries(live.solveNotices ?? {}).filter(
+      ([id, notice]) => !(saysItWaits(notice) && isBuiltNode(stateOf[id], runs[id])),
+    ),
+  );
   // A build that paused on a node whose check failed says why on its row.
   const pause = session?.pauseReason;
   if (!buildRunning && pause?.kind === "validation-failed" && pause.ref && nodeIds[pause.ref]) {
@@ -418,16 +441,23 @@ export function planNodeStateFor(
     solvingRef: attachment.validating?.ref ?? null,
     runs,
     failures,
-    notices: { ...keptNotices, ...(live.solveNotices ?? {}) },
+    notices: { ...keptNotices, ...liveNotices },
     waitsForPick: [
       ...(attachment.waitsForYou ?? []),
       ...(live.solveWaiting ?? [])
         .filter((w) => w.kind === "dataset-selection" && w.sourceWait !== "search")
         .map((w) => w.nodeId),
     ],
-    waitsForSearch: (live.solveWaiting ?? [])
-      .filter((w) => w.kind === "dataset-selection" && w.sourceWait === "search")
-      .map((w) => w.nodeId),
+    // The listing names a loader that waits for another search too, as it
+    // names a pick's (`waitsForSearch`): no Solve of the whole plan writes the
+    // ledger's `awaiting-search`.
+    waitsForSearch: [
+      ...(attachment.waitsForSearch ?? []),
+      ...(live.solveWaiting ?? [])
+        .filter((w) => w.kind === "dataset-selection" && w.sourceWait === "search")
+        .map((w) => w.nodeId),
+    ],
+    upstream: live.upstream,
   };
 }
 

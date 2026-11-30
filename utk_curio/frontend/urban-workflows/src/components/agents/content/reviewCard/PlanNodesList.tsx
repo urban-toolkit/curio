@@ -11,8 +11,9 @@ export interface NodeChat {
 }
 
 /** A landed plan's nodes, one row each: its name, which opens its node's own
- * agent's chat, its state, Solve then Run as its code is written and checked,
- * and what it does. No generated code ever renders here (plans are
+ * agent's chat, its state, Solve then Run as its code is written and checked
+ * (each waiting while a run goes on over the plan, or a node upstream of it is
+ * not ready), and what it does. No generated code ever renders here (plans are
  * content-free by contract). */
 export const PlanNodesList: React.FC<{
   part: PlanDisplay;
@@ -59,9 +60,11 @@ export const PlanNodesList: React.FC<{
           node={node}
           view={row.view}
           solvable={row.solvable}
+          runBlocker={row.runBlocker}
           check={row.check}
           atWork={row.atWork}
           afterLabel={row.afterLabel}
+          afterHint={row.afterHint}
           reason={row.reason}
           notice={row.notice}
           onSolve={onSolvePlanNode ? (onLine) => onSolvePlanNode(node.ref, onLine) : undefined}

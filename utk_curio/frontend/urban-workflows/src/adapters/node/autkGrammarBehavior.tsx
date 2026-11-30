@@ -10,6 +10,7 @@ import { useStarterSpec } from '../../hook/useStarterSpec';
 import { opensWithPackageStarter } from '../../registry/packageStarter';
 import { autkStarterText } from '../../utils/autkDefaultSpec';
 import { useFlowContext } from '../../providers/FlowProvider';
+import type { OutputOptions } from '../../providers/flow/flowTypes';
 import { useProvenanceContext } from '../../providers/ProvenanceProvider';
 import { formatDate, mapTypes } from '../../utils/formatters';
 import { resolveGrammarEmptyReason, type NodeEmptyReason } from '../../utils/nodeEmptyState';
@@ -313,9 +314,10 @@ export const useAutkGrammarBehavior = (
     const showToast: typeof toasts.showToast = (...args) => {
         if (!leftPage()) toasts.showToast(...args);
     };
-    // What a run hands to the nodes this one feeds, while it is on the page.
-    const handOn = (output: unknown) => {
-        if (!leftPage()) data.outputCallback?.(data.nodeId, output);
+    // What a run hands to the nodes this one feeds, while it is on the page,
+    // and how (`OutputOptions`), when it says.
+    const handOn = (...handed: [output: unknown, options?: OutputOptions]) => {
+        if (!leftPage()) data.outputCallback?.(data.nodeId, ...handed);
     };
     // The toast is transient and the node UI has no error tab, so a failure
     // also goes to the console, the only durable place tooling (and the e2e
@@ -680,8 +682,13 @@ export const useAutkGrammarBehavior = (
     const pendingSpecRef = useRef<{ spec: string; preview: boolean } | null>(null);
     // The drawing under way: the node's run trigger (`data.triggerExec`) as it
     // started, and whether a run reached the node while it drew, which takes
-    // its outcome away (drawGrammar).
+    // its outcome away and makes what it hands on end no run (drawGrammar).
     const drawingRef = useRef<{ trigger: number; overtaken: boolean } | null>(null);
+    // When the run that overtook the drawing under way reached the node. The
+    // drawing that run asked for starts only once that one has ended, and is
+    // the run its entry lists, from then, as a run that overtakes nothing is
+    // listed from when it reaches the node (drawGrammar).
+    const runReachedRef = useRef<Date | null>(null);
     // A run reaching the node. usePlayAll's `triggerLevel` counts the node's
     // `triggerExec` up when the run runs the node, and its `skipExec` when it
     // does not, as a node feeding it failed; UniversalNode's effects, which
@@ -761,8 +768,17 @@ export const useAutkGrammarBehavior = (
         if (output?.code === 'exec' && sent !== null) {
             triggerSendRef.current = null;
             const drawing = drawingRef.current;
-            if (drawing && sent > drawing.trigger) drawing.overtaken = true;
+            if (drawing && sent > drawing.trigger) {
+                drawing.overtaken = true;
+                runReachedRef.current = new Date();
+            } else {
+                runReachedRef.current = null;
+            }
         }
+        // Any other output from outside ends the node's run without the
+        // drawing it asked for: the widgets pass's refusal, a Stop, or what the
+        // node showed before given back. No later drawing is that run.
+        if (output?.code !== 'exec') runReachedRef.current = null;
         const code = isEmptySpecBuffer(nodeState.code) ? data.defaultCode : nodeState.code;
         const loadsData = classifyAutkSpecString(code) === 'data';
         const ran = output?.code === 'exec' || output?.code === 'success' || output?.code === 'error';
@@ -792,9 +808,16 @@ export const useAutkGrammarBehavior = (
         // A draw of the map again, for an edit a Map Editor node feeding it
         // made: it draws, and hands nothing on.
         preview = false,
+        // The drawing this is, as drawGrammar keeps it (`drawingRef`).
+        drawing: { overtaken: boolean } | null = null,
     ) => {
         const handOnRun = (output: unknown) => {
-            if (!preview) handOn(output);
+            if (preview) return;
+            // A drawing a run reached the node during hands on what it drew,
+            // as rows that end no run: the run waits for the drawing it asked
+            // for (drawGrammar).
+            if (drawing?.overtaken) handOn(output, { endsNoRun: true });
+            else handOn(output);
         };
         let spec: any;
         try {
@@ -2076,9 +2099,12 @@ export const useAutkGrammarBehavior = (
      * A drawing a run reaches the node during (the map drawing new rows on
      * its own when its Play's browser part comes) goes on to its end, as
      * autk-grammar's run cannot be stopped, but gives the node no outcome.
-     * The drawing the run's document starts after it does, and that outcome
-     * ends the run (setOutputFromOutside); a run that does not run the node
-     * leaves the reason it shows there.
+     * It still hands on what it drew, as rows that end no run (`endsNoRun`,
+     * runGrammar's `handOnRun`), so neither its hand-on nor its outcome ends
+     * the run or is reported to it. The drawing the run's document starts
+     * after it does, and its hand-on, or its outcome when it hands nothing
+     * on, ends the run (setOutputFromOutside); a run that does not run the
+     * node leaves the reason it shows there.
      */
     const drawGrammar = async (specString: string, preview = false): Promise<void> => {
         // A node that has left the page starts no run: a draw asked for as
@@ -2107,8 +2133,12 @@ export const useAutkGrammarBehavior = (
         const drawing = { trigger: triggerSeenRef.current, overtaken: false };
         drawingRef.current = drawing;
         // The run as the provenance drawer lists it, once, as it ends (#860). A
-        // dropped run is not listed, and neither is a redraw.
-        const run = { startedAt: new Date(), code: writtenRef.current, listed: false };
+        // dropped run is not listed, and neither is a redraw. The drawing a
+        // run asked for once it overtook the drawing under way starts after
+        // that one, and its run is listed from when it reached the node.
+        const reached = preview ? null : runReachedRef.current;
+        if (!preview) runReachedRef.current = null;
+        const run = { startedAt: reached ?? new Date(), code: writtenRef.current, listed: false };
         const emit = (o: { code: string; content: string }) => {
             // A dropped run says nothing (see mountedRef).
             if (leftPage()) return;
@@ -2132,7 +2162,7 @@ export const useAutkGrammarBehavior = (
         // The net itself lives in autkRunSettlement so it can be tested; see the
         // note there for why it is unreachable through this hook.
         try {
-            await runAndAlwaysSettle(() => runGrammar(specString, emit, preview), {
+            await runAndAlwaysSettle(() => runGrammar(specString, emit, preview, drawing), {
                 settled: () => settled,
                 onError: (msg) => {
                     logFailure(msg);

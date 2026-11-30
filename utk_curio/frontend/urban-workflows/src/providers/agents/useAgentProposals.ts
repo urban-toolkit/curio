@@ -36,8 +36,10 @@ export interface AgentProposalsSlice {
   applyProposal: (attachmentId: string, proposalId: string) => Promise<AgentApplyResult>;
   dismissProposal: (attachmentId: string, proposalId: string) => Promise<void>;
   /** Undo a change the attachment's agent made; rejects with the refusal
-   * (who changed it after) when nothing was undone. */
-  undoChange: (attachmentId: string, changeId: string) => Promise<AgentUndoResult>;
+   * (who changed it after) when nothing was undone. A plan whose nodes people
+   * typed into after it landed answers who typed where, still applied, until
+   * asked again with *anyway*. */
+  undoChange: (attachmentId: string, changeId: string, anyway?: boolean) => Promise<AgentUndoResult>;
   /** Record a pick on the node's Dataset Finder *attachmentId*, naming the
    * card it was made on (*discoveryId*) when the card has an id. */
   recordDatasetSelection: (
@@ -179,13 +181,16 @@ export function useAgentProposals(opts: {
   );
 
   const undoChange = useCallback(
-    async (attachmentId: string, changeId: string) => {
+    async (attachmentId: string, changeId: string, anyway?: boolean) => {
       const pid = projectRef.current;
       if (!pid) throw new Error("no project");
       // Undone, the card says so; refused, nothing changed, and the card
-      // says why.
+      // says why; asked first, nothing changed, and the card asks.
       return actOnCard(attachmentId, changeId, async () => {
-        const result = await agentsApi.undoChange(pid, attachmentId, changeId);
+        const result = anyway
+          ? await agentsApi.undoChange(pid, attachmentId, changeId, true)
+          : await agentsApi.undoChange(pid, attachmentId, changeId);
+        if (result.status !== "undone") return result;
         // The nodes the Undo took out are this tab's removal: a tab that was
         // editing one says who removed it.
         const removed = (Array.isArray(result.canvas) ? result.canvas : []).flatMap((mutation) =>
