@@ -160,14 +160,17 @@ def split_unambiguous(url: str):
     (requests, over urllib3, and ``urllib.request``) could read *url*
     otherwise than ``urlsplit`` does, or *url* does not parse.
 
-    They read most URLs alike, and differ in four ways. ``urlsplit`` drops a
+    They read most URLs alike, and differ in five ways. ``urlsplit`` drops a
     tab or a line break, and strips control characters in front, before it
     reads. ``urllib.request`` strips whitespace at either end first. urllib3
     ends an authority at a backslash, where ``urlsplit`` reads on to the next
-    ``/``. And ``urllib.request`` takes the fragment from the last ``#``,
-    where ``urlsplit`` takes it from the first. So a URL holding a control
-    character, whitespace at either end, more than one ``#``, or a backslash
-    in its authority has no single reading.
+    ``/``. ``urllib.request`` takes the fragment from the last ``#``, where
+    ``urlsplit`` takes it from the first. And requests decodes a
+    percent-escape of a letter, a digit or ``-._~`` in a host, and
+    ``urllib.request`` every escape in it, where ``urlsplit`` keeps the
+    escape. So a URL holding a control character, whitespace at either end,
+    more than one ``#``, a backslash in its authority, or a ``%`` in its host
+    has no single reading.
     """
     if not isinstance(url, str) or _CONTROL.search(url) or url != url.strip() or url.count("#") > 1:
         return None
@@ -175,7 +178,7 @@ def split_unambiguous(url: str):
         parts = urlsplit(url)
     except ValueError:
         return None
-    return None if "\\" in parts.netloc else parts
+    return None if "\\" in parts.netloc or "%" in (parts.hostname or "") else parts
 
 
 def on_base(url: str, base: str) -> bool:
