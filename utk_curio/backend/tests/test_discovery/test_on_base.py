@@ -6,9 +6,10 @@ aside, compared in its IDNA form), the same port (one not written is its
 scheme's), no user name or password, and, when the base has a path, a path
 at it or under it, segment by segment, with no dot segment. A URL that the
 standard library and an HTTP client could read two ways is on no base. Every
-other check of a URL against a base is the same one: a CKAN file's, the next
-page of a Hugging Face listing, an item of Overture's catalog, and a package
-build's registry (``test_packages/test_build_deps.py``).
+other check of a URL against a base is the same one: the file ArcGIS Hub says
+it made, a CKAN file's, the next page of a Hugging Face listing, an item of
+Overture's catalog, and a package build's registry
+(``test_packages/test_build_deps.py``).
 
 The last tests ask both HTTP clients Curio sends through, requests (the
 Discovery Catalog's) and ``urllib.request`` (a package build's), where each
@@ -30,6 +31,7 @@ from urllib3.util import parse_url
 
 from utk_curio.backend.app.discovery.domain.errors import ProviderError, ResourceNotFound
 from utk_curio.backend.app.discovery.domain.manifest import load_source_manifest
+from utk_curio.backend.app.discovery.infrastructure.transport import FixtureDiscoveryTransport
 from utk_curio.backend.app.discovery.providers import build_provider, build_service
 from utk_curio.backend.app.discovery.providers.base import BaseProvider
 from utk_curio.backend.app.discovery.providers.huggingface import _next_link
@@ -320,7 +322,41 @@ def _one_package(file_url: str) -> _Answers:
     }}))
 
 
+#: The recorded layer whose file ArcGIS Hub's Download API made, and where it
+#: said the file is.
+HUB_LAYER = "855a63a958ec4eb9b39b89c11edb1b8a_0"
+HUB_MADE = (
+    "https://hub.arcgis.com/api/v3/datasets/855a63a958ec4eb9b39b89c11edb1b8a_0/downloads/data"
+    "?format=geojson&spatialRefId=4326&where=1%3D1"
+)
+
+
 class TestEveryCheckOfAUrlAgainstABaseIsTheSame:
+    def test_the_file_arcgis_hub_made_where_it_said_is_on_its_site(self):
+        provider = build_provider(load_source_manifest(SHIPPED_ROOT / ARCGIS), FixtureDiscoveryTransport(FIXTURES))
+        assert provider.download_url(HUB_LAYER, "geojson").made(True) == HUB_MADE
+
+    @pytest.mark.parametrize("result_url,taken", [
+        (HUB_MADE, True),
+        (HUB_MADE.replace("https://hub.arcgis.com", "HTTPS://HUB.ARCGIS.COM"), True),
+        (HUB_MADE.replace("hub.arcgis.com", "hub.arcgis.com:443"), True),
+        (HUB_MADE.replace("hub.arcgis.com", "hub.arcgis.com.example.net"), False),
+        (HUB_MADE.replace("hub.arcgis.com", "hub.arcgis.com@other.example"), False),
+        (HUB_MADE.replace("hub.arcgis.com", "hub.arcgis.com:8443"), False),
+    ])
+    def test_the_file_arcgis_hub_says_it_made_is_taken_by_the_base_check(self, result_url, taken):
+        """ArcGIS Hub's Download API answers where the file it made is
+        (``resultUrl``), and the download then asks there, so that address is
+        held to the source's base."""
+        answers = _Answers(json.dumps({"status": "Completed", "resultUrl": result_url}))
+        target = build_provider(load_source_manifest(SHIPPED_ROOT / ARCGIS), answers).download_url(HUB_LAYER, "geojson")
+        if taken:
+            assert target.made(False) == result_url
+        else:
+            with pytest.raises(ResourceNotFound, match="outside its own site"):
+                target.made(False)
+        assert answers.calls == [target.url]
+
     @pytest.mark.parametrize("url,on_the_portal", [
         ("https://ckan.publishing.service.gov.uk/dataset/pkg/resource/file/download/file.csv", True),
         ("HTTPS://CKAN.PUBLISHING.SERVICE.GOV.UK/dataset/pkg/resource/file/download/file.csv", True),
