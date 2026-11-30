@@ -39,11 +39,11 @@ from __future__ import annotations
 
 import queue
 import threading
-import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Callable, Iterator, Optional
 
+from utk_curio.backend.app.common import record_clock
 from utk_curio.backend.app.execution.autk_spec_kind import is_autk_data_node, reads_input_tables
 from utk_curio.backend.app.execution.code_references import CodeReferenceError
 from utk_curio.backend.app.execution.run_plan import (
@@ -276,6 +276,14 @@ class _Outcome:
     finished_at: float = 0.0
 
 
+def _now() -> float:
+    """When a step starts or ends, in seconds as ``time.time()`` gives them,
+    on the record clock (``common/record_clock.py``): the system clock, but in
+    an e2e test that fixes the times its captures show, as a node's
+    provenance shows its runs'."""
+    return record_clock.utc_now().timestamp()
+
+
 def _execute_step(plan: Plan, step: Step, input_ref, execute, report=None, read=None) -> _Outcome:
     """Run *step* on this thread, a thread of the level's pool; each download
     on first use its run makes reports its progress to *report*. *read* reads
@@ -283,12 +291,12 @@ def _execute_step(plan: Plan, step: Step, input_ref, execute, report=None, read=
     (:func:`picked_values`)."""
     from utk_curio.backend.app.datasets.infrastructure import left_out_files
 
-    started = time.time()
+    started = _now()
     try:
         sent = sent_code(plan, step, picked_values(plan, step, input_ref, read))
     except CodeReferenceError as exc:
         # The node's own failure, reported without asking the sandbox.
-        return _Outcome("error", {}, stderr=str(exc), started_at=started, finished_at=time.time())
+        return _Outcome("error", {}, stderr=str(exc), started_at=started, finished_at=_now())
     attempts = AUTK_DATA_ATTEMPTS if step.autk_data else 1
     with left_out_files.reporting(report):
         for _attempt in range(attempts):
@@ -330,14 +338,14 @@ def _attempt_step(step: Step, sent: str, input_ref, execute, started: float) -> 
         message = (payload or {}).get("message") if isinstance(payload, dict) else None
         return _Outcome(
             "error", {}, stderr=message or f"{type(exc).__name__}: {exc}",
-            started_at=started, finished_at=time.time(),
+            started_at=started, finished_at=_now(),
         )
     output = reply.get("output") if isinstance(reply.get("output"), dict) else {}
     ok = bool(output.get("path"))
     return _Outcome(
         "ok" if ok else "error", output,
         stdout=_tail(reply.get("stdout")), stderr=_tail(reply.get("stderr")),
-        reply=reply, started_at=started, finished_at=time.time(),
+        reply=reply, started_at=started, finished_at=_now(),
     )
 
 
@@ -450,7 +458,7 @@ def run_events(
                 if cancelled.is_set():
                     yield settle(step, "cancelled")
                     continue
-                yield "step_started", {"nodeId": step.node_id, "startedAt": time.time()}
+                yield "step_started", {"nodeId": step.node_id, "startedAt": _now()}
                 work = wrap(lambda s=step, i=input_ref: _execute_step(
                     plan, s, i, execute, report=lambda progress, s=s: arrivals.put(("progress", s, progress)),
                     read=read,

@@ -38,7 +38,6 @@ from utk_curio.backend.app.runs.models import (
     ACTIVE_RUN_STATUSES,
     DataflowRun,
     DataflowRunStep,
-    naive_utc_now,
 )
 
 log = logging.getLogger(__name__)
@@ -132,10 +131,13 @@ def step_payload(step: DataflowRunStep, current: Optional[dict] = None, *, text=
     *text*, how the reader reads the run (:func:`_readers_of`), with *ran_by*
     the run's starter, says whether the step's printed text is theirs to
     read: otherwise it is withheld (``textWithheld``)."""
+    from utk_curio.backend.app.common import record_clock
     from utk_curio.backend.app.execution import run_text
     from utk_curio.backend.app.runs.kept import KEPT_DAYS
 
-    kept = step.finished_at is None or step.finished_at >= naive_utc_now() - timedelta(days=KEPT_DAYS)
+    # Measured on the clock the run stamped the step's times with (run_engine).
+    now = record_clock.utc_now().replace(tzinfo=None)
+    kept = step.finished_at is None or step.finished_at >= now - timedelta(days=KEPT_DAYS)
     payload = {
         "nodeId": step.node_id,
         "label": step.label,

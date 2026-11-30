@@ -628,6 +628,35 @@ class TestACanvasOpenedLater:
         assert steps["b"]["outputPath"] == fresh["b"]["outputPath"]
         assert steps["a"]["status"] == "ok" and steps["a"]["codeCurrent"] is True
 
+    def test_a_step_stamped_on_a_tests_clock_is_aged_on_that_clock(self, client, user_and_token, sandbox):
+        """An e2e test that stops the record clock at its own date has its
+        run's steps stamped there (``run_engine``), however far that date is
+        from the system clock. A step is aged on the clock that stamped it: it
+        names its output while that clock stands there, and none once that
+        clock is past the store's days."""
+        from datetime import datetime, timedelta, timezone
+
+        from utk_curio.backend.app.common import record_clock
+        from utk_curio.backend.app.runs.kept import KEPT_DAYS
+
+        token = user_and_token[1]
+        project_id = _create(client, token, [_node("a")])[0]
+        calendar = (datetime.now(timezone.utc) - timedelta(days=KEPT_DAYS * 4)).replace(microsecond=0)
+        record_clock.set_now(calendar, stopped=True)
+        try:
+            run_id = _start(client, token, project_id).get_json()["id"]
+            _wait(run_id)
+            on_its_clock = {s["nodeId"]: s for s in _get(client, token, run_id)["steps"]}
+            record_clock.set_now(calendar + timedelta(days=KEPT_DAYS, hours=1), stopped=True)
+            past_its_days = {s["nodeId"]: s for s in _get(client, token, run_id)["steps"]}
+        finally:
+            record_clock.set_now(None)
+
+        stamped = on_its_clock["a"]
+        assert (stamped["startedAt"], stamped["finishedAt"]) == (calendar.isoformat(),) * 2, stamped
+        assert stamped["status"] == "ok" and stamped["outputPath"], stamped
+        assert past_its_days["a"]["outputPath"] is None, past_its_days["a"]
+
     def test_a_step_keeps_the_library_its_code_could_not_import(self, client, user_and_token, sandbox):
         # The reply's missingModule, so a canvas opened later offers the
         # install the canvas that ran it offered (#299).
