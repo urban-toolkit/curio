@@ -1403,17 +1403,17 @@ the {name} goes on with its plan by one Step, as you were stepping
 
 the {name} builds {node} from it
 
-## dataset.pick-resume-builds-after
+## dataset.pick-press-resume-after
 
-Resume builds {node} from it once the Solve running on the plan ends
+once the Solve running on the plan ends, press Resume in the {name}'s chat to build {node} from it
 
-## dataset.pick-row-solve-builds-after
+## dataset.pick-press-row-solve-after
 
-its row's Solve in the {name}'s chat builds {node} from it once the Solve running on the plan ends
+once the Solve running on the plan ends, press its row's Solve in the {name}'s chat to build {node} from it
 
-## dataset.pick-row-solve-builds
+## dataset.pick-press-row-solve
 
-its row's Solve in the {name}'s chat builds {node} from it
+press its row's Solve in the {name}'s chat to build {node} from it
 
 ## delegate.content-not-written
 

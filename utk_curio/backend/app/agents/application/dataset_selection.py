@@ -774,10 +774,11 @@ def _plan_waiting(user_key: str, project_id: str, node_id: str, released: dict) 
     refused: a build or a Step while another node of the plan is solved on
     its own (``held``), and the row's Solve while its start would be
     (``rowHeld``, ``node_work.held_back``). Then the pause stands with the
-    source recorded, and the words name the control that builds the node:
-    the plan line's Resume while the line holds it (``resumes``), else the
-    node's row's Solve, once the Solve running on the plan ends when that
-    Solve would be refused too. The words are the agents' text
+    source recorded, nothing starts, and the words say which control to
+    press, in the plan agent's chat, to build the node: the plan line's
+    Resume while the line holds it (``resumes``), once the Solve running on
+    the plan ends, else the node's row's Solve, once that Solve ends when the
+    row's Solve would be refused too. The words are the agents' text
     (``messages.md``'s ``dataset.pick-*``)."""
     name = _plan_agent_name(user_key, released["coord"])
     node = _node_named(user_key, project_id, node_id)
@@ -798,11 +799,11 @@ def _plan_waiting(user_key: str, project_id: str, node_id: str, released: dict) 
     elif running or continue_with:
         reason = agent_text.message("dataset.pick-builds", name=name, node=node)
     elif released.get("resumes"):
-        reason = agent_text.message("dataset.pick-resume-builds-after", node=node)
+        reason = agent_text.message("dataset.pick-press-resume-after", name=name, node=node)
     elif row_held:
-        reason = agent_text.message("dataset.pick-row-solve-builds-after", name=name, node=node)
+        reason = agent_text.message("dataset.pick-press-row-solve-after", name=name, node=node)
     else:
-        reason = agent_text.message("dataset.pick-row-solve-builds", name=name, node=node)
+        reason = agent_text.message("dataset.pick-press-row-solve", name=name, node=node)
     return {
         "status": PLAN_WAITING,
         "attachmentId": released["attachmentId"],
