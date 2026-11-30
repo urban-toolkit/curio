@@ -1836,6 +1836,99 @@ def test_his_deletion_of_half_her_emojis_pair_is_refused_and_her_keys_reach_the_
     assert _refused([ack]), f"the doc took a deletion of half her emoji's pair: {ack}"
 
 
+#: One level past the deepest a struct may lie in the doc's shared types at
+#: its door (``update_reads.TYPE_DEPTH``, 16): the layout nests a few.
+PAST_THE_TYPES = 17
+
+
+def _maps_nested(client: int, clock: int, levels: int) -> bytes:
+    """An update of *client* from *clock*: *levels* maps, each within the one
+    before, the first under the key "k" of a root map "zz"."""
+    structs = bytes([7 | 0x20]) + _number(1) + _text("zz") + _text("k") + _number(1)
+    structs += b"".join(bytes([7 | 0x20]) + _number(0) + _number(client) + _number(clock + level - 1) + _text("k")
+                        + _number(1) for level in range(1, levels))
+    return _number(1) + _number(levels) + _number(client) + _number(clock) + structs + b"\x00"
+
+
+def test_maps_nested_past_the_doors_depth_are_refused_before_anything_applies_them(app, flow, applied):
+    """bob's tab sends maps nested one level deeper than the doc's door lets
+    shared types nest. The doc refuses them at the door, before anything
+    applies them."""
+    from utk_curio.backend.app.collaboration import dataflow_docs
+
+    bob = _tab(app, flow, "bob")
+    assert bob.edit(_typed("flood", "b"))[0].get("ok") is True
+    entry = dataflow_docs._open_entry(flow.pid)
+    with entry.lock:
+        clock = dataflow_docs._clocks(entry.doc)[bob.doc.client_id]
+    nested = _maps_nested(bob.doc.client_id, clock, PAST_THE_TYPES)
+
+    ack = bob.release(nested)
+
+    assert nested not in applied, "maps nested past the door's depth were applied"
+    assert _refused([ack]), f"the doc took maps nested past its door's depth: {ack}"
+
+
+def test_a_doc_that_holds_maps_nested_deep_still_reads_saves_and_lists_its_versions(app, flow, door_open):
+    """The door open, as a doc could take them before the door bounded them:
+    bob's tab nests maps far deeper than the door lets in, under alice's
+    helpers node, and alice types after it. Reading them back no longer
+    recurses: the dataflow reads, a writer reads it, it saves, its versions
+    list, and it reads again once opened anew from its log."""
+    from pycrdt import Map
+
+    from utk_curio.backend.app.collaboration import dataflow_docs, history
+
+    alice, bob = _tab(app, flow, "alice"), _tab(app, flow, "bob")
+
+    def nest(doc):
+        level = doc.get("nodes", type=Map)["helpers"]
+        for _ in range(1200):
+            level["deep"] = Map()
+            level = level["deep"]
+
+    assert bob.edit(nest)[0].get("ok") is True
+    alice.pump()
+    assert alice.edit(_typed("helpers", "# hers\n"))[0].get("ok") is True
+
+    spec = dataflow_docs.read(flow.key, flow.pid)
+    assert spec is not None and "deep" in _node_in(spec["dataflow"], "helpers"), "the dataflow does not read"
+    assert dataflow_docs.live(flow.key, flow.pid) is not None, "a writer cannot read the dataflow"
+    assert dataflow_docs.flush(flow.pid), "the dataflow does not save"
+    assert history.versions(flow.key, flow.pid) is not None, "its versions do not list"
+    dataflow_docs.close_all()  # as at a stop: every open doc written and out of memory
+    again = dataflow_docs.read(flow.key, flow.pid)
+    assert again is not None and "deep" in _node_in(again["dataflow"], "helpers"), "it does not read opened anew"
+
+
+def test_a_doc_opened_anew_holding_a_value_the_door_does_not_read_still_refuses_half_a_pair(app, flow, monkeypatch):
+    """alice types a line with an emoji; then a value nested past the door's
+    depth lands past the door, as one could before the door bounded values.
+    Opened anew from its log, the doc does not read whole as the door reads
+    updates, but the door keeps what it can of it: bob's deletion of the
+    second half of her emoji's pair is refused, and her line stays as she
+    typed it."""
+    from utk_curio.backend.app.collaboration import dataflow_docs, update_reads
+
+    alice, bob = _tab(app, flow, "alice"), _tab(app, flow, "bob")
+    assert alice.edit(_typed("helpers", WITH_A_PAIR))[0].get("ok") is True
+    entry = dataflow_docs._open_entry(flow.pid)
+    with entry.lock:
+        clocks = dataflow_docs._clocks(entry.doc)
+    second = clocks[alice.doc.client_id] - len(WITH_A_PAIR.encode("utf-16-le")) // 2 + 5
+    with monkeypatch.context() as door:
+        door.setattr(dataflow_docs, "_at_the_door",
+                     lambda _entry, data, _held: (update_reads.read(data) or update_reads.Read((), {}), None))
+        planted = bob.release(_a_deep_value(bob.doc.client_id, clocks.get(bob.doc.client_id, 0), PAST_THE_DEPTH))
+    assert planted.get("ok") is True, planted
+    dataflow_docs.close_all()  # as at a stop: every open doc written and out of memory
+
+    ack = _tab(app, flow, "bob").release(b"\x00" + _deleting((alice.doc.client_id, second, 1)))
+
+    assert _code_in(_on_the_server(flow), "helpers").endswith(WITH_A_PAIR), "his deletion split her emoji's pair"
+    assert _refused([ack]), f"the doc opened anew took a deletion of half her emoji's pair: {ack}"
+
+
 def _with_her_rasterization(node_id: str):
     """A change of the Trill dataflow that adds the node *node_id*, of
     alice's Rasterization, and names Rasterization in the lockfile, as her

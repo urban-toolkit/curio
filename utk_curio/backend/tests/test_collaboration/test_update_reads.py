@@ -641,6 +641,107 @@ def test_a_struct_whose_origin_is_its_right_origin_does_not_read():
     assert update_reads.read(same) is None
 
 
+def test_a_shape_kept_through_inserts_and_deletes_holds_no_more_than_the_live_content():
+    """A tab inserts emoji and text, then deletes them, again and again: what
+    a shape keeps, fed as a doc's door feeds it each change, follows what
+    lives in the doc, and does not grow with what was deleted."""
+    from pycrdt import Doc, Map, Text
+
+    from utk_curio.backend.app.collaboration import update_reads
+
+    doc = Doc()
+    shape = update_reads.Shape()
+    doc.observe(lambda event: shape.took(event.update))
+    text, values = doc.get("t", type=Text), doc.get("m", type=Map)
+    sizes = []
+    for round_ in range(5):
+        with doc.transaction():
+            text.insert(0, "\U0001F600" * 500 + "abc")
+            values[f"k{round_}"] = "value"
+        assert sum(len(clocks) for clocks in shape.seconds.values()) == 500
+        with doc.transaction():
+            del text[0:len(str(text).encode("utf-8"))]
+            del values[f"k{round_}"]
+        sizes.append(sum(len(clocks) for clocks in shape.seconds.values()) + sum(map(len, shape.contents.values())))
+    assert sizes == [0] * 5, sizes
+    assert shape.size() <= 4, shape.size()
+
+
+#: The deepest a struct may lie in the doc's shared types at the door
+#: (``update_reads.TYPE_DEPTH``).
+DEEPEST = 16
+
+
+def _maps_within_maps(levels: int, *, by_origin: bool = False) -> bytes:
+    """An update of client 77 of *levels* maps, each within the one before,
+    the first in the root map "zz". With *by_origin*, each map takes the
+    place of a string under the same key of the map before, naming that
+    string as its origin, so the map it is in is its origin's."""
+    blocks, clock = b"", 0
+    count = 0
+    for level in range(levels):
+        if level == 0:
+            blocks += bytes([7 | 0x20]) + _number(1) + _string("zz") + _string("k") + _number(1)
+            clock, count = clock + 1, count + 1
+            continue
+        parent = (77, clock - 1)
+        if by_origin:
+            blocks += (bytes([4 | 0x20]) + _number(0) + _number(parent[0]) + _number(parent[1]) + _string("k")
+                       + _string("x"))
+            blocks += bytes([7 | 0x80]) + _number(77) + _number(clock) + _number(1)
+            clock, count = clock + 2, count + 2
+        else:
+            blocks += bytes([7 | 0x20]) + _number(0) + _number(parent[0]) + _number(parent[1]) + _string("k") + _number(1)
+            clock, count = clock + 1, count + 1
+    return _number(1) + _number(count) + _number(77) + _number(0) + blocks + b"\x00"
+
+
+@pytest.mark.parametrize("by_origin", [False, True], ids=["each naming the map it is in", "each by its origin"])
+def test_a_struct_nested_in_shared_types_past_the_doors_depth_waits(by_origin):
+    """yrs lands maps nested as deep as an update nests them, and reading
+    them back recurses; the doc's layout nests a few. A struct that would
+    lie deeper than ``TYPE_DEPTH`` is refused, however the map it is in is
+    named; one as deep lands."""
+    from utk_curio.backend.app.collaboration import update_reads
+
+    past, at = _maps_within_maps(DEEPEST + 1, by_origin=by_origin), _maps_within_maps(DEEPEST, by_origin=by_origin)
+    _yrs_takes(past)
+    why = update_reads.waits(update_reads.read(past), {}, update_reads.Shape())
+    assert why is not None and "deep" in why, why
+    assert update_reads.waits(update_reads.read(at), {}, update_reads.Shape()) is None
+    assert update_reads.TYPE_DEPTH == DEEPEST
+
+
+def test_a_docs_own_update_reads_leniently_for_its_shape():
+    """A doc that holds what the door refuses (a format, an embed, an XML
+    fragment, a sub-document, values as JSON text, a value nested past
+    ``VALUE_DEPTH``), as one could from before the door: its own update does
+    not read, but the shape the door keeps of it reads it all, the second
+    half of the emoji its text holds among it."""
+    from pycrdt import Doc, Map, Text, XmlFragment
+
+    from utk_curio.backend.app.collaboration import update_reads
+
+    doc = Doc(client_id=WRITER)
+    with doc.transaction():
+        text = doc.get("t", type=Text)
+        text.insert(0, "ab")
+        text.format(0, 1, {"bold": True})
+        text.insert_embed(2, {"image": "x"})
+        doc.get("m", type=Map)["xml"] = XmlFragment()
+        doc.get("m", type=Map)["sub"] = Doc()
+    doc.apply_update(_update(_in_root(78, 0, 2, _number(1) + _string('"a"') + _string('"b"'))))
+    doc.apply_update(_update(_in_root(79, 0, 8, _number(1) + bytes([117, 1]) * 101 + bytes([126]))))
+    with doc.transaction():
+        text.insert(len(str(text).encode("utf-8")), "\U0001F600")
+    emoji = _clocks(doc)[WRITER] - 2
+
+    assert update_reads.read(doc.get_update()) is None
+    shape = update_reads.Shape()
+    assert shape.took(doc.get_update()), "the doc's own update did not read to its end"
+    assert shape.second(WRITER, emoji + 1) and not shape.second(WRITER, emoji)
+
+
 def test_honest_traffic_never_waits_and_lands_whole():
     """Three tabs edit at random through a server's doc, each taking what the
     server holds before it edits; each sends its update as it makes it, or
