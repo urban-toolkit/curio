@@ -362,9 +362,12 @@ class _OpenDoc:
         self.updates: list[bytes] = []
         #: What the doc's door keeps of the structs the doc holds
         #: (:func:`_at_the_door`): read from the doc as it is attached, from
-        #: each tab's update the door lets in, and from each change the doc
-        #: makes (:meth:`on_update`), the server's own writes among them.
+        #: each tab's update the door lets in, and from each other change the
+        #: doc makes (:meth:`on_update`), the server's own writes among them;
+        #: and whether the change under way is a socket's, which the door
+        #: took already.
         self.shape = update_reads.Shape()
+        self.taken_at_the_door = False
         self.awareness_changed: list[int] = []
         #: The tabs' messages waiting for the doc, in the order they came;
         #: whether a thread holds the doc's turn, applying a message at once or
@@ -409,7 +412,8 @@ class _OpenDoc:
 
     def on_update(self, event) -> None:
         self.updates.append(event.update)
-        self.shape.took(event.update)
+        if not self.taken_at_the_door:
+            self.shape.took(event.update)
 
     def on_awareness(self, topic, change) -> None:
         if topic == "update":
@@ -780,8 +784,7 @@ def _attach(entry: _OpenDoc, doc) -> None:
     entry.updates = []
     entry.shape = update_reads.Shape()
     if not entry.shape.took(doc.get_update()):
-        logger.warning("dataflow %s: its doc does not read as the door reads updates; the door keeps nothing of it",
-                       entry.project_id)
+        logger.warning("dataflow %s: its doc read in part, leniently; the door keeps what read of it", entry.project_id)
     entry.awareness = Awareness(doc)
     entry.awareness.set_local_state(None)  # the server is no one in the room
     _put_agents_back(entry)
@@ -2133,8 +2136,9 @@ def _at_the_door(entry: _OpenDoc, data: bytes, held: dict[int, int]) -> tuple[Op
     nothing the doc does not hold (``update_reads.waits``). Nor may yrs take
     it otherwise than as it is written, by what the door keeps of the doc's
     structs (:attr:`_OpenDoc.shape`): a struct may not name as the type it is
-    in an item that holds a string, values or bytes, and a deletion may not
-    start or end on the second half of a surrogate pair. One that does not
+    in an item that holds a string, values or bytes, a deletion may not
+    start or end on the second half of a surrogate pair, and no struct may
+    lie deeper in shared types than the layout ever nests. One that does not
     read as yrs reads it, a value nested too deep among them, is refused
     too. Every tab's update comes here before anything applies it, a hosted
     guest's first change among them (:func:`_update`)."""
@@ -2145,6 +2149,17 @@ def _at_the_door(entry: _OpenDoc, data: bytes, held: dict[int, int]) -> tuple[Op
     if any(struct.client == own for struct in its.structs):
         return its, "it holds structs of the server's own client"
     return its, update_reads.waits(its, held, entry.shape)
+
+
+@contextmanager
+def _taken_at_the_door(entry: _OpenDoc) -> Iterator[None]:
+    """While a socket's updates apply: each the door let in, its shape took
+    already, so the change they make is not read again (:meth:`_OpenDoc.on_update`)."""
+    entry.taken_at_the_door = True
+    try:
+        yield
+    finally:
+        entry.taken_at_the_door = False
 
 
 def _its_own(before: dict[int, int], now: dict[int, int], carried: dict[int, list[tuple[int, int]]]) -> bool:
@@ -2723,7 +2738,7 @@ def _apply_updates(entry: _OpenDoc, updates: dict[str, list[_Queued]], answers: 
         #: door: one lands whole on those its earlier ones left.
         carried: dict[int, list[tuple[int, int]]] = {}
         holds = dict(clocks)
-        with entry.doc.transaction(origin=sid):
+        with _taken_at_the_door(entry), entry.doc.transaction(origin=sid):
             for item in items:
                 if item.data == b"\x00\x00":
                     continue
