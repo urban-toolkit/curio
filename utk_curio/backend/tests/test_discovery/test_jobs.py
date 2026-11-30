@@ -83,6 +83,50 @@ class TestLifecycle:
         assert job.to_row()["totalBytes"] is None
 
 
+class TestWhoAskedIsToldOfTheEnd:
+    """A job tells whoever asked when it ends, once, whether they asked
+    before its end or after: what settles a pick whose download outlasted the
+    confirmation's wait (the agents' ``proposals/acquire.py``, step 5.20 of
+    the agent chat plan). Nobody is told of another user's job."""
+
+    def test_who_asked_before_the_end_is_told_at_the_end(self, store):
+        job = store.create("alice", "source.a.b@1", "r1")
+        told: list[dict] = []
+        assert store.when_finished("alice", job.job_id, told.append) is True
+        assert told == []
+        store.finish(job, "failed", error="hub.arcgis.com answered 404")
+        assert [(row["status"], row["error"]) for row in told] == [("failed", "hub.arcgis.com answered 404")]
+        store.finish(job, "failed", error="again")
+        assert len(told) == 1, "told twice"
+
+    def test_who_asks_after_the_end_is_told_at_once(self, store):
+        job = store.create("alice", "source.a.b@1", "r1")
+        store.finish(job, "completed", dataset_id="imported.x1")
+        told: list[dict] = []
+        assert store.when_finished("alice", job.job_id, told.append) is True
+        assert [row["datasetId"] for row in told] == ["imported.x1"]
+
+    def test_nobody_is_told_of_another_users_job(self, store):
+        job = store.create("alice", "source.a.b@1", "r1")
+        told: list[dict] = []
+        assert store.when_finished("bob", job.job_id, told.append) is False
+        store.finish(job, "failed")
+        assert told == []
+
+    def test_one_teller_that_fails_keeps_no_other_from_being_told(self, store):
+        job = store.create("alice", "source.a.b@1", "r1")
+        told: list[dict] = []
+
+        def _fails(_row):
+            raise RuntimeError("the settle could not be written")
+
+        store.when_finished("alice", job.job_id, _fails)
+        store.when_finished("alice", job.job_id, told.append)
+        store.finish(job, "failed")
+        assert job.status == "failed"
+        assert [row["status"] for row in told] == ["failed"]
+
+
 class TestTheSweep:
     def test_a_finished_job_is_dropped_after_its_ttl(self, monkeypatch):
         store = J.JobStore(ttl_seconds=10)
