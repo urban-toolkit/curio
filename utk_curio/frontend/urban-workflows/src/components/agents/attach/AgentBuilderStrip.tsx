@@ -4,6 +4,7 @@ import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faChevronDown, faChevronUp } from "@fortawesome/free-solid-svg-icons";
 import {
   ROW_SOLVE_RUNNING_HINT,
+  batchRunningOn,
   buildRunningOn,
   builtNodeIds,
   isBuiltNode,
@@ -78,6 +79,14 @@ const WAIT_OF_STATE: Record<string, PauseView["kind"]> = {
  *  running Solve or its remedy says it) waits for an ask for another search,
  *  its Finder having found no usable source, rather than for a pick. */
 const waitsForASearch = (wait: { sourceWait?: string } | null | undefined): boolean => wait?.sourceWait === "search";
+
+/** What can hold a plan, so that the server refuses a start over it: a build
+ *  of it, a Solve of the whole plan, or a node of it solved on its own. */
+type PlanHold = "build" | "solve" | "node";
+
+/** Whether *error* is the server's refusal of a start (409), as the stream's
+ *  client throws it: its words say what holds the plan. */
+const isRefusal = (error: unknown): boolean => (error as { status?: unknown } | null)?.status === 409;
 
 /** The running line: the dot, what runs and on which node, the time it has
  *  run, and how many of the plan's nodes are built. */
@@ -253,6 +262,9 @@ export const AgentBuilderStrip: React.FC<{
   // The refusal's remedy, when it has one (no LLM configuration answers a
   // delegate this run relies on).
   const [errorRemedy, setErrorRemedy] = useState<AgentRemedy | null>(null);
+  // The holds on the plan seen since the server refused this line's Solve or
+  // build (409), which keep the refusal's words; null for any other error.
+  const [refusedOver, setRefusedOver] = useState<PlanHold[] | null>(null);
   // When the line first saw what runs now.
   const [runStartedAt, setRunStartedAt] = useState<number | null>(null);
 
@@ -262,6 +274,34 @@ export const AgentBuilderStrip: React.FC<{
   const nodeStates = session.nodeStates ?? {};
   const liveJob = attachment.liveJob?.status === "running" ? attachment.liveJob : null;
   const solveRunning = solving || phase === "solving" || liveJob?.kind === "solve-batch";
+
+  // What holds the plan now, as the session tells this tab, never this
+  // line's own start while it is asked for: a build of it, a Solve of the
+  // whole plan, or a node of it solved on its own.
+  const holdsNow = (["build", "solve", "node"] as const)
+    .filter((hold) =>
+      hold === "build"
+        ? buildRunningOn(attachment, simulating) !== null
+        : hold === "solve"
+          ? batchRunningOn(attachment)
+          : nodeWorkHold !== null,
+    )
+    .join(" ");
+  // A refusal's words last as long as the hold that refused it, whether this
+  // tab heard of that hold before the refusal came or after: the first hold
+  // seen since, holds on a plan excluding each other. Once none of those
+  // holds the plan, the build or the Solve having ended, the words go.
+  useEffect(() => {
+    if (refusedOver === null) return;
+    const now = holdsNow ? (holdsNow.split(" ") as PlanHold[]) : [];
+    if (refusedOver.length === 0) {
+      if (now.length > 0) setRefusedOver(now);
+    } else if (!refusedOver.some((hold) => now.includes(hold))) {
+      setRefusedOver(null);
+      setError(null);
+      setErrorRemedy(null);
+    }
+  }, [refusedOver, holdsNow]);
 
   // The plan's nodes, in its order, each with its ref; then nodes the batch
   // runs that the plan does not list, an earlier plan's.
@@ -468,11 +508,13 @@ export const AgentBuilderStrip: React.FC<{
     setSolving(true);
     setError(null);
     setErrorRemedy(null);
+    setRefusedOver(null);
     try {
       await onSolve(nodeIds);
     } catch (e) {
       setErrorRemedy(remedyOf(e));
       setError(e instanceof Error ? e.message : "Solve failed");
+      setRefusedOver(isRefusal(e) ? [] : null);
     } finally {
       setSolving(false);
       setCancelling(false);
@@ -494,12 +536,14 @@ export const AgentBuilderStrip: React.FC<{
     setSimBusy(mode);
     setError(null);
     setErrorRemedy(null);
+    setRefusedOver(null);
     try {
       const done = (await onSimulate(mode)) as { status?: string } | undefined;
       if (done?.status === "cancelled") setBuildStopped(true);
     } catch (e) {
       setErrorRemedy(remedyOf(e));
       setError(e instanceof Error ? e.message : "The simulation failed");
+      setRefusedOver(isRefusal(e) ? [] : null);
     } finally {
       setSimBusy(null);
     }
@@ -522,6 +566,7 @@ export const AgentBuilderStrip: React.FC<{
     setReviewBusy(true);
     setError(null);
     setErrorRemedy(null);
+    setRefusedOver(null);
     try {
       await fn(proposalId);
     } catch (e) {

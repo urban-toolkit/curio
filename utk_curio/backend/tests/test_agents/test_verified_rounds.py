@@ -845,14 +845,16 @@ class TestEmptyUpstreamWaits:
         helper = TestVerifiedSolve()
         user, token = user_and_token
         # The loader declines (no source) → empty; the stats node must not run
-        # against None and "pass".
+        # against None and "pass". Since step 5.16 its builder is not asked
+        # either, in any pass: the upstream rule holds it back while the
+        # loader holds no code (test_solve_waits_upstream.py).
         ctx = helper._setup(client, user, token, monkeypatch,
                             dl_replies=["No catalog dataset covers the tract heat data."])
         body = helper._solve(client, token, ctx)
         assert body["results"][ctx["load"]]["status"] == "failed"
         stats = body["results"][ctx["stats"]]
         assert stats["status"] == "pending" and stats["reason"].startswith("upstream node")
-        assert stats["rounds"] == 1
+        assert ctx["ca_calls"] == [] and "rounds" not in stats, (len(ctx["ca_calls"]), stats)
         assert ctx["exec_payloads"] == []  # neither the empty loader nor the stats node ran
         assert body["builderSession"]["nodeRuns"][ctx["stats"]] == "pending"  # Retry after the loader is fixed
         assert body["builderSession"]["phase"] == "applied"

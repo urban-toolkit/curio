@@ -2961,10 +2961,10 @@ class _Asked:
         }
 
     def of_the_loader(self) -> dict:
-        """The calls of the loader's own agents alone. A Solve of the plan
-        also asks the builder of the node that reads the loader, once a pass,
-        which finds its input empty (``batch.py``'s ``upstreamEmpty``): two
-        calls here, on main as with this change."""
+        """The calls of the loader's own agents alone. A build also asks the
+        builder of the node that reads the loader, once the loader is built.
+        A Solve of the plan asks it nothing while the loader holds no code
+        (the upstream rule, step 5.16): its tests count every call."""
         counts = self.counts()
         return {who: counts[who] for who in ("the loader's Node Builder", "its Dataset Finder")}
 
@@ -3102,7 +3102,7 @@ class TestALoaderWithNoSourceAsksItsFinderFirst:
         h = _Harness(client, user, token, monkeypatch)
         asked = _Asked(h)
         load = h.solve()["results"][h.load]
-        assert asked.of_the_loader() == {"the loader's Node Builder": 0, "its Dataset Finder": 1}, (
+        assert asked.counts() == FINDER_ALONE, (
             asked.counts(), [a.get("kind") for a in load.get("attempts") or []],
         )
         assert load["status"] == "pending", load
@@ -3233,7 +3233,7 @@ class TestALoaderWithNoSourceAsksItsFinderFirst:
         assert r.status_code == 200, r.get_data(as_text=True)
         asked = _Asked(h)
         load = h.solve()["results"][h.load]
-        assert asked.of_the_loader() == {"the loader's Node Builder": 3, "its Dataset Finder": 1}, asked.counts()
+        assert asked.counts() == {"the loader's Node Builder": 3, "its Dataset Finder": 1, "in all": 4}, asked.counts()
         assert load["status"] == "pending", load
         assert load["reason"].startswith("awaiting your dataset selection"), load
         assert [a["kind"] for a in load["attempts"]] == ["ungrounded-source"] * 3

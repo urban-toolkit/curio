@@ -567,11 +567,12 @@ describe("AgentChatPanel's agents rail", () => {
     const attachments = RAIL_ATTACHMENTS.map((a) => ({ ...a, waitsForYou: waits[a.attachmentId] ?? [] }));
     const { rail } = renderRail(attachments[0], { attachments });
     const images = (el: HTMLElement) => within(el).queryAllByRole("img").map((dot) => dot.getAttribute("aria-label"));
-    const entry = within(rail).getByRole("button", { name: "Dataset Finder on Load heat, waits for you" });
-    expect(images(entry)).toEqual(["Waits for you"]);
+    // The dot and the entry's name say which wait it is (aSearchWaitHasItsDot.test.tsx has the other).
+    const entry = within(rail).getByRole("button", { name: "Dataset Finder on Load heat, waits for you to pick a source" });
+    expect(images(entry)).toEqual(["Waits for you to pick a source"]);
     expect(images(within(rail).getByRole("button", { name: "Dataset Finder on Load buildings" }))).toEqual([]);
     const group = within(rail).getByRole("button", { name: "Node Builder on 3 nodes, one waits for you" });
-    expect(images(group)).toEqual(["Waits for you"]);
+    expect(images(group)).toEqual(["Waits for you to pick a source"]);
     // Its list says which.
     fireEvent.click(group);
     const list = screen.getByRole("menu", { name: "Node Builder on" });
