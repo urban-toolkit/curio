@@ -15,7 +15,8 @@
  * account's is to its dataflow's.
  *
  * Closing or reloading the tab asks while changes wait: nothing is kept in the
- * browser across a reload.
+ * browser across a reload. A tab whose change the server refused for good
+ * asks nothing: it has said its changes are lost.
  */
 import { useEffect, useRef, useState } from "react";
 
@@ -130,13 +131,16 @@ export function useSaveState({ provider, connected, projectDirty, projectSavedAt
 /**
  * Closing or reloading the tab asks while changes wait: a bound canvas's that
  * the server does not have yet (read as the tab closes), or a canvas bound to
- * no doc that holds changes no one keeps.
+ * no doc that holds changes no one keeps. A bound canvas whose change the
+ * server refused for good asks nothing: its toast has said its changes are
+ * lost and offered the reload, and goes once its Reload is clicked, so a
+ * question cancelled there would leave the tab with no sign of it.
  */
 export function useLeavePageGuard(provider: DataflowDocProvider | null, projectDirty: boolean): void {
     useEffect(() => {
         if (!provider && !projectDirty) return;
         const handler = (e: BeforeUnloadEvent) => {
-            if (provider ? provider.isKept() : !projectDirty) return;
+            if (provider ? provider.isKept() || provider.refused : !projectDirty) return;
             e.preventDefault();
             e.returnValue = "";
         };
