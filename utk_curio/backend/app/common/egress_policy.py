@@ -115,22 +115,25 @@ def url_origin(url: str) -> tuple[str, str, int | None] | None:
 
 #: An ASCII control character. ``urlsplit`` drops a tab or a line break from
 #: anywhere in a URL, and strips control characters in front of one, before it
-#: reads it; the HTTP client keeps them.
+#: reads it; the HTTP clients keep them.
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 
 def split_unambiguous(url: str):
-    """``urlsplit(url)``, or None when the HTTP client could read *url*'s host
+    """``urlsplit(url)``, or None when an HTTP client Curio sends through
+    (requests, over urllib3, and ``urllib.request``) could read *url*
     otherwise than ``urlsplit`` does, or *url* does not parse.
 
-    They read most URLs alike, and differ in two ways: ``urlsplit`` drops a
+    They read most URLs alike, and differ in four ways. ``urlsplit`` drops a
     tab or a line break, and strips control characters in front, before it
-    reads; and urllib3, which requests sends through, ends an authority at a
-    backslash, where ``urlsplit`` reads on to the next ``/``. So a URL holding
-    a control character, or whose authority holds a backslash, has no single
-    reading.
+    reads. ``urllib.request`` strips whitespace at either end first. urllib3
+    ends an authority at a backslash, where ``urlsplit`` reads on to the next
+    ``/``. And ``urllib.request`` takes the fragment from the last ``#``,
+    where ``urlsplit`` takes it from the first. So a URL holding a control
+    character, whitespace at either end, more than one ``#``, or a backslash
+    in its authority has no single reading.
     """
-    if not isinstance(url, str) or _CONTROL.search(url):
+    if not isinstance(url, str) or _CONTROL.search(url) or url != url.strip() or url.count("#") > 1:
         return None
     try:
         parts = urlsplit(url)
@@ -173,24 +176,31 @@ def _site(url: str) -> tuple[str, str, int | None, str] | None:
 
 
 def _dns_name(host: str) -> str | None:
-    """*host*, lowercased, with each label that is not ASCII in the IDNA 2008
-    form urllib3 encodes it to before it connects, or None for a label IDNA
-    2008 refuses. Never the standard library's ``idna`` codec, IDNA 2003,
-    which maps some labels onto others (``ß`` onto ``ss``) where urllib3
-    encodes each label as it is written."""
+    """*host*, lowercased, with each label that is not ASCII in its IDNA
+    form, or None for a label the HTTP clients encode two ways or refuse.
+
+    urllib3 encodes a label by IDNA 2008, and the standard library's
+    ``socket`` and ``ssl``, under ``urllib.request``, by IDNA 2003, which maps
+    some labels onto others (``ß`` onto ``ss``). So a label is taken only
+    when both encode it, to the same name."""
     if host.isascii():
         return host
     try:
         import idna  # what urllib3 encodes a host with; requests depends on it
     except ImportError:
         return None
-    try:
-        return ".".join(
-            label if label.isascii() else idna.encode(label, strict=True, std3_rules=True).decode("ascii")
-            for label in host.split(".")
-        )
-    except UnicodeError:  # idna.IDNAError is one
-        return None
+    labels = []
+    for label in host.split("."):
+        if not label.isascii():
+            try:
+                encoded = idna.encode(label, strict=True, std3_rules=True)
+                if label.encode("idna") != encoded:
+                    return None
+            except UnicodeError:  # idna.IDNAError is one
+                return None
+            label = encoded.decode("ascii")
+        labels.append(label)
+    return ".".join(labels)
 
 
 def _at_or_under(path: str, root: str) -> bool:
