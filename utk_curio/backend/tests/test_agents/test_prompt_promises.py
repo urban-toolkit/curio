@@ -476,3 +476,33 @@ def test_no_agent_is_told_it_proposes_a_change():
     assert any(place.startswith("packages/") and "/skills/" in place for place in places), places
     told = [(where, said) for where, text in texts for said in _proposes_a_change(text)]
     assert not told, f"these tell an agent it proposes a change, which lands at once with its Undo: {told}"
+
+
+def test_the_dataset_finder_leaves_a_rows_requirement_empty_when_the_row_needs_nothing():
+    """A candidate row's requirement is drawn as the row's one warning
+    (``AgentDatasetCandidatesCard.rowWarning``), so what the Dataset Finder
+    writes there reads as what keeps the row from being used. On dev it wrote
+    advice there ("No key expected; public Socrata dataset ... Recommended
+    source for this node."), and the card showed it as the row's warning
+    (ci-reports/lean-chat-dev-1128/SUMMARY.md, side finding 4). So every
+    text that tells the Finder what the field holds says to leave it empty
+    when the row needs nothing: its instruction, which its chat and a
+    delegated ask both run, and the candidates block of ``protocol.md``,
+    which its chat's tail (``content.tail_instruction``) and a delegated
+    ask's reply contract (``delegates._discovery_reply_contract``, with the
+    portals' rows or without) both hold. None of them asks for a requirement
+    "if any", which a model answers with "none needed"."""
+    from utk_curio.backend.app.agents.application.turns import delegates
+    from utk_curio.backend.app.agents.domain import agent_text, builtin
+
+    told = _sentence(_prompt(DATASET_FINDER), "in the row's requirement field, without secrets")
+    assert "leave that field empty when the row needs nothing" in told, told
+    block = agent_text.section(builtin.PROTOCOL_FILE, "dataset-candidates")
+    for name, text in (
+        ("the candidates block", block),
+        ("a delegated ask's contract", delegates._discovery_reply_contract()),
+        ("a delegated ask's contract with the portals", delegates._discovery_reply_contract(portals=True)),
+    ):
+        rule = _sentence(text, "A row's requirement says only")
+        assert 'is empty ("") when it needs nothing' in rule, (name, rule)
+        assert "if any" not in text, (name, text)

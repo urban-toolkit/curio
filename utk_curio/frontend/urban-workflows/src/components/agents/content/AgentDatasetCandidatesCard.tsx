@@ -104,14 +104,17 @@ function unstopped(text: string | undefined): string {
 
 /** The one warning a row carries, or null: what keeps it from being used as
  * it is. A row Curio downloads, and a link that answered data, carry none
- * but their requirement. A portal download says why, and that its dataset id
- * is not confirmed when its portal did not confirm its coordinate; a link
- * that gave no data says what it answered, in the words of the one label
- * table (`verificationLabel`); a link never checked says so. Exported for
- * tests. */
+ * but their requirement. A row whose download a pick started and that
+ * failed says why, as its pick recorded it (`acquireError`): the server
+ * serves it as no row Curio downloads any more. A portal download says why,
+ * and that its dataset id is not confirmed when its portal did not confirm
+ * its coordinate; a link that gave no data says what it answered, in the
+ * words of the one label table (`verificationLabel`); a link never checked
+ * says so. Exported for tests. */
 export function rowWarning(lane: Lane, row: AgentDatasetCandidateRow): string | null {
   const requirement = unstopped(row.requirement) ? `${unstopped(row.requirement)}.` : null;
   if (lane === "catalog" || row.acquirable) return requirement;
+  if (unstopped(row.acquireError)) return `Download failed: ${unstopped(row.acquireError)}.`;
   if (manualDownload(row)) {
     const why = unstopped(row.accessWhy) || (row.verification?.webPage ? "the data URL answered with a web page" : "");
     const unconfirmed = row.sourceId && row.resourceId ? "its dataset id is not confirmed" : "";

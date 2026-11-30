@@ -615,8 +615,9 @@ def _title_named(said: list[str], ref) -> bool:
 
 def datasets_tied_to(node: dict | None, ctx, *, texts=()):
     """For a data-loading node whose Dataset Finder, asked before its first
-    round, found nothing to pick, whether a dataset of the Data Catalog
-    listing (a ``CatalogRef``) is tied to it, so that its rounds may build it
+    round, found nothing to pick, or whose source the user picked, whether a
+    dataset of the Data Catalog listing (a ``CatalogRef``) is tied to it, so
+    that its rounds may build it
     from that dataset (``GroundingContext.tied``), by the ties its first
     attempt reads (:func:`_first_attempt_literals`): a dataset of its
     dataflow (Add to project); one its goal or *texts* (the dataflow's task)
@@ -818,7 +819,10 @@ def _source_resolver(
     round, found nothing usable waits for another search in that chat when no
     round of it could pass, else gets the rounds :func:`_rounds_at_most`
     gives it, and waits so once the few it gives fail; a node already
-    awaiting the user spends nothing at all.
+    awaiting the user spends nothing at all. A pick the user made while the
+    Finder searched, on a card it offered before, is the node's source
+    whatever the Finder answered: its rounds are handed the pick, or it waits
+    for the pick's download or install (:func:`_came_while_it_ran`).
 
     *asker* is whoever the Solve runs for (its ``acting_user``): its job's
     thread holds no request, so the Dataset Finder's run is handed it, and an
@@ -859,21 +863,7 @@ def _source_resolver(
             return {"state": "awaiting" if waits else state["state"],
                     "offer": _card_on_offer(spec, node_id, user_key=user_key)}
         if state["state"] == agents_dataset_resolution.STATE_RESOLVED:
-            skip_literal = literal or project_literal
-            if skip_literal and state.get("attachmentId"):
-                with projects_storage.spec_write_lock(user_key, project_id):
-                    fresh = dataflow_docs.live(user_key, project_id)
-                    if fresh is not None and agents_dataset_resolution.mark_skipped(
-                        fresh, state["attachmentId"], literal=skip_literal
-                    ):
-                        dataflow_docs.write(user_key, project_id, fresh, dataflow_docs.by_curio(user_key, "dataset"))
-            return {
-                "state": "resolved",
-                "detail": state["detail"] or (skip_literal or ""),
-                "confirmedSource": agents_dataset_resolution.confirmed_source(
-                    spec, node_id, user_key=user_key,
-                ),
-            }
+            return _resolved(user_key, project_id, spec, node_id, state, literal or project_literal)
         since = (_rounds_since_found_nothing(spec, node, grounding_ctx, user_key=user_key,
                                              project_id=project_id, texts=extra_texts)
                  if state["state"] == agents_dataset_resolution.STATE_FOUND_NOTHING and stage == "pre" else 0)
@@ -914,6 +904,9 @@ def _source_resolver(
             )
             if waiting is not None:
                 return waiting
+        came = _came_while_it_ran(user_key, project_id, node, attachment_id)
+        if came is not None:
+            return came
         # Discovery ran and found nothing usable, or the specialist could not
         # run at all. "Awaiting your selection" would be a lie (there is
         # nothing to select), so the node keeps its own honest outcome and the
@@ -926,6 +919,51 @@ def _source_resolver(
                 **({"roundsAtMost": at_most} if at_most else {})}
 
     return _resolve
+
+
+def _resolved(user_key: str, project_id: str, spec: dict | None, node_id: str, state: dict,
+              skip_literal: str | None) -> dict:
+    """The source resolver's answer for a node whose source is settled
+    (*state*): the user's pick, handed to the rounds (``confirmedSource``),
+    or the literal that grounds it, *skip_literal*, recorded as why discovery
+    was skipped."""
+    from utk_curio.backend.app.projects import storage as projects_storage
+
+    if skip_literal and state.get("attachmentId"):
+        with projects_storage.spec_write_lock(user_key, project_id):
+            fresh = dataflow_docs.live(user_key, project_id)
+            if fresh is not None and agents_dataset_resolution.mark_skipped(
+                fresh, state["attachmentId"], literal=skip_literal
+            ):
+                dataflow_docs.write(user_key, project_id, fresh, dataflow_docs.by_curio(user_key, "dataset"))
+    return {
+        "state": "resolved",
+        "detail": state["detail"] or (skip_literal or ""),
+        "confirmedSource": agents_dataset_resolution.confirmed_source(
+            spec, node_id, user_key=user_key,
+        ),
+    }
+
+
+def _came_while_it_ran(user_key: str, project_id: str, node: dict, asker_id: str | None) -> dict | None:
+    """What came for *node* while its Dataset Finder searched and found no
+    card to offer, read from the dataflow as it is now: the user's pick on a
+    card the Finder offered before, which is the node's source and is handed
+    to its rounds, or waits for its download or install; or candidates
+    another ask left waiting for the pick, which the chat of *asker_id*
+    waits for too (:func:`_waits_on_the_user`). None when nothing came, and
+    the Finder's answer stands."""
+    from utk_curio.backend.app.projects import storage as projects_storage
+
+    node_id = str(node.get("id") or "")
+    spec = projects_storage.read_spec(user_key, project_id)
+    state = agents_dataset_resolution.node_source_state(spec, node_id, user_key=user_key)
+    if state["state"] == agents_dataset_resolution.STATE_RESOLVED:
+        return _resolved(user_key, project_id, spec, node_id, state, None)
+    if state["state"] in (agents_dataset_resolution.STATE_CANDIDATES_PENDING,
+                          agents_dataset_resolution.STATE_AWAITING_INSTALL):
+        return _waits_on_the_user(user_key, project_id, spec, node, state, asker_id)
+    return None
 
 
 def _card_on_offer(spec: dict | None, node_id: str, *, user_key: str) -> str | None:
@@ -1586,8 +1624,8 @@ def _source_grounding_inputs(ctx: "source_grounding.GroundingContext") -> dict:
     DEC-063 pattern — evidence as inputs): the catalog datasets with their
     real paths, the paths the user typed, the URLs already verified, and the
     rule. Bounded; plain data. A loader whose Dataset Finder found nothing to
-    pick is handed only the datasets tied to it (``ctx.tied``), the ones the
-    gate lets it load."""
+    pick, or whose source the user picked, is handed only the datasets tied to
+    it (``ctx.tied``), the ones the gate lets it load."""
     datasets = [
         {
             "datasetId": ref.dataset_id,

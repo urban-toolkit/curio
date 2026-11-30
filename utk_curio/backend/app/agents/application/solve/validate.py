@@ -32,6 +32,7 @@ from utk_curio.backend.app.agents.application.solve import node_work as agents_n
 from utk_curio.backend.app.agents.application.solve import rounds as agents_rounds
 from utk_curio.backend.app.agents.application.solve import session as agents_session
 from utk_curio.backend.app.agents.application.solve import simulation as agents_simulation
+from utk_curio.backend.app.agents.application.solve import verified_loop as agents_verified_loop
 from utk_curio.backend.app.agents.application.turns import delegates as agents_delegates
 from utk_curio.backend.app.agents.application.turns import grounding as agents_grounding
 from utk_curio.backend.app.agents.application.turns import roster as agents_roster
@@ -93,6 +94,7 @@ def validate_node_stream(
     node_id: str | None = None,
     exec_fn=None,
     by: str = agents_node_work.BY_ROW,
+    stopped=None,
 ):
     """Generate, execute through, validate, self-correct, and write, for ONE
     node of a plan (memo dev/67-7: a row's Solve, and Build & validate's
@@ -115,6 +117,11 @@ def validate_node_stream(
     whole plan runs on the plan, or while Solve this node runs on the node,
     and the listing names it while it runs. One validation runs on a plan at
     a time.
+
+    *stopped*, a build's, is asked between the node's rounds and after a
+    last one that failed: once its Stop was pressed, the rounds end there
+    (``verified_loop.STOPPED``), nothing is written or said, and the node is
+    left as it was.
     """
 
     agents_acquire._settle_discovery_acquisitions(user_key, project_id)
@@ -182,6 +189,7 @@ def validate_node_stream(
         acting_user=agents_spec_reads._acting_user(),
         room_asker=agents_room.asker(),
         by=by,
+        stopped=stopped,
     )
 
 
@@ -245,6 +253,7 @@ def _validate_events(
     acting_user=None,
     room_asker: agents_room.Asker | None = None,
     by: str = agents_node_work.BY_ROW,
+    stopped=None,
 ):
     """The validate-node body over the ONE verified-content loop (dev/115):
     the loop streams its rounds live; this body owns the framing turns, the
@@ -252,7 +261,8 @@ def _validate_events(
     finally that clears the in-flight guard on every exit, disconnect
     included. Its agent is at work in the dataflow's room until the node's
     state is settled, before ``done`` (``in_the_room``). *by* is who runs it,
-    which the ledger keeps for a node left waiting for its source."""
+    which the ledger keeps for a node left waiting for its source. *stopped*
+    is the loop's (``rounds._verified_content_rounds``)."""
     node_id = node.get("id")
     execution_id = uuid.uuid4().hex
     label = agents_node_solve.solve_label(node, templates=node_names.template_labels(user_key, project_id))
@@ -289,6 +299,7 @@ def _validate_events(
                     extra_texts=(str((spec.get("dataflow") or {}).get("task") or ""),),
                     asker=acting_user,
                 ),
+                stopped=stopped,
             )
             outcome = yield from _handed_to_the_builder(rounds, lambda: _announce_delegated_solve(
                 user_key, project_id, home_attachment_id, home_session_id, label,
@@ -312,7 +323,8 @@ def _validate_events(
                 # The builder's one-line answer is no content: nothing is written
                 # into the node.
                 _say_the_answer(user_key, project_id, attachment_id, session_id,
-                                home_attachment_id, home_session_id, spec, node, label, outcome)
+                                home_attachment_id, home_session_id, spec, node, label, outcome,
+                                builder=_builder_name(resolution))
             elif candidate and _writes(done):
                 landed = yield from _land_validated(user_key, project_id, attachment_id, session_id,
                                                     home_attachment_id, home_session_id,
@@ -326,7 +338,7 @@ def _validate_events(
                 # with the code it ran, stay in the node's agent chat.
                 done["verdict"] = "fail"
                 _say_it_failed(user_key, project_id, attachment_id, session_id, home_attachment_id, home_session_id,
-                               spec, node, label, outcome, rounds_trace)
+                               spec, node, label, outcome, rounds_trace, builder=_builder_name(resolution))
             done["builderSession"] = _settle_node_state(
                 user_key, project_id, attachment_id, ref, done["verdict"], by=by, check=check_of(done),
                 checked_code=checked_code,
@@ -396,12 +408,21 @@ def _announce_delegated_solve(user_key, project_id, home_attachment_id, home_ses
             )
 
 
+def _builder_name(resolution) -> str:
+    """The agent that writes the node's code, as its manifest names it: the
+    one whose chat on the node holds a Solve's trace, its change and its
+    attempts (dev/72)."""
+    return getattr(getattr(resolution, "manifest", None), "name", None) or getattr(resolution, "coord", None) or ""
+
+
 def _say_the_answer(user_key, project_id, attachment_id, session_id, home_attachment_id, home_session_id,
-                    spec, node, label, outcome: dict) -> None:
+                    spec, node, label, outcome: dict, *, builder: str = "") -> None:
     """The builder answered in one line instead of writing code, or a loader's
     builder declined. That line is no content, so nothing is written into the
     node. The node's agent says it the way Solve this node does, with every
-    attempt below it, and the agent the Solve was asked of says it too."""
+    attempt below it, and the agent the Solve was asked of says it too, where
+    the attempts are: in the node's *builder*'s chat, as no attempt is below
+    its line."""
     text = agents_node_solve._not_fixed(label, outcome, {})
     trail = agents_rounds._solve_attempts_part(
         spec, node.get("id"), label,
@@ -417,9 +438,10 @@ def _say_the_answer(user_key, project_id, attachment_id, session_id, home_attach
             [sessions.make_turn("agent", text, error=True, content=[trail] if trail is not None else [])],
         )
     if home_attachment != attachment_id and isinstance(session_id, str):
+        elsewhere = agents_node_solve._not_fixed(label, outcome, {}, attempts_in=f"the node's {builder}")
         sessions.append_turns(
             user_key, project_id, session_id, attachment_id,
-            [sessions.make_turn("agent", text, error=True)],
+            [sessions.make_turn("agent", elsewhere, error=True)],
         )
 
 
@@ -522,7 +544,7 @@ def _land_validated(user_key, project_id, attachment_id, session_id, home_attach
         # and its name opens that chat. The agents read it.
         delegate = getattr(resolution, "manifest", None)
         delegate_coord = getattr(resolution, "coord", None) or ""
-        delegate_name = getattr(delegate, "name", None) or delegate_coord
+        delegate_name = _builder_name(resolution)
         said = (f"Validated {label!r} against its grammar after {rounds}" if validated
                 else f"Solved {label!r}: {done['verdict'].upper()} after {rounds}")
         sessions.append_turns(
@@ -559,15 +581,17 @@ def written_code(landed: dict, node_id: object) -> str | None:
 
 
 def _say_it_failed(user_key, project_id, attachment_id, session_id, home_attachment_id, home_session_id,
-                   spec, node, label, outcome: dict, rounds_trace: list) -> None:
+                   spec, node, label, outcome: dict, rounds_trace: list, *, builder: str = "") -> None:
     """Code that failed its check is not written. The node's agent says so,
     with the trace and every attempt below it, each with the code it ran, so
     a person can take one from there; the agent the Solve was asked of says
-    it too."""
+    it too, and where the attempts are: in the node's *builder*'s chat, as no
+    attempt is below its line."""
     done = {"verdict": "fail", "evidence": outcome.get("evidence") or {}}
     rounds_used = outcome["rounds"]
-    text = (f"Validated content for {label!r}: FAIL after {rounds_used} "
-            f"round{'s' if rounds_used != 1 else ''}; nothing was written. Each attempt's code is below.")
+    failed = (f"Validated content for {label!r}: FAIL after {rounds_used} "
+              f"round{'s' if rounds_used != 1 else ''}; nothing was written.")
+    text = f"{failed} Each attempt's code is below."
     trail = agents_rounds._solve_attempts_part(
         spec, node.get("id"), label,
         {"attempts": outcome["attempts"], "rounds": rounds_used,
@@ -586,7 +610,7 @@ def _say_it_failed(user_key, project_id, attachment_id, session_id, home_attachm
     if home_attachment != attachment_id and isinstance(session_id, str):
         sessions.append_turns(
             user_key, project_id, session_id, attachment_id,
-            [sessions.make_turn("agent", text, error=True)],
+            [sessions.make_turn("agent", f"{failed} Each attempt's code is in the node's {builder}.", error=True)],
         )
 
 
@@ -699,13 +723,22 @@ def drop_batch_reason(session: dict, node_id: object) -> None:
             session.pop("nodeReasons", None)
 
 
+def _says_nothing_of_the_node(verdict: str) -> bool:
+    """Whether a check that ended with *verdict* says nothing of its node,
+    which leaves its state as it was: the sandbox's outage, and rounds a Stop
+    ended (``verified_loop.STOPPED``)."""
+    return verdict in ("infrastructure", agents_verified_loop.STOPPED)
+
+
 def _settle_node_state(user_key, project_id, attachment_id, ref, verdict: str, *,
                        by: str = agents_node_work.BY_ROW, check: str | None = None,
                        checked_code: str | None = None, change: dict | None = None) -> dict:
     """The per-node ledger: validated / failed / waiting for its source;
-    infrastructure untouched. Written on the plan's record as the dataflow
-    holds it now, under its spec lock, so a pick that landed meanwhile keeps
-    its move. A node left waiting for its source keeps who left it so
+    untouched by a check that says nothing of the node, the sandbox's outage
+    or rounds a Stop ended (:func:`_says_nothing_of_the_node`). Written on
+    the plan's record as the dataflow holds it now, under its spec lock, so
+    a pick that landed meanwhile keeps its move. A node left waiting for its
+    source keeps who left it so
     (``sourceWaitBy``: *by*, the build's mode or ``node`` for a row's Solve),
     which says how the plan goes on after the pick. A node validated keeps
     how its code was checked (``nodeChecks``: *check*, :func:`check_of`),
@@ -746,7 +779,7 @@ def _settle_node_state(user_key, project_id, attachment_id, ref, verdict: str, *
                 # for is over, and the record says so.
                 if node_id:
                     agents_dataset_resolution.mark_built_by_its_rounds(fresh, node_id, user_key=user_key)
-            elif verdict != "infrastructure":
+            elif not _says_nothing_of_the_node(verdict):
                 keep_check(fresh_session, ref, None, None)
             if verdict == "fail":
                 fresh_session["nodeStates"][ref] = "failed"
@@ -763,7 +796,7 @@ def _settle_node_state(user_key, project_id, attachment_id, ref, verdict: str, *
                 )
             if fresh_session["nodeStates"].get(ref) in SOURCE_WAITS:
                 fresh_session.setdefault("sourceWaitBy", {})[ref] = by
-            elif verdict != "infrastructure":
+            elif not _says_nothing_of_the_node(verdict):
                 (fresh_session.get("sourceWaitBy") or {}).pop(ref, None)
             if fresh_session["nodeStates"].get(ref) != was:
                 agents_simulation._pause_follows(user_key, fresh, fresh_record, fresh_session)

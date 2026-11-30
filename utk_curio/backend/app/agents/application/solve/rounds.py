@@ -601,6 +601,7 @@ def _verified_content_rounds(
     start_source: str = "current content",
     joins_the_dataflow: bool = False,
     lookups=None,
+    stopped=None,
 ):
     """dev/115 (DEC-073): the ONE generate → gate → execute → correct loop.
 
@@ -638,7 +639,11 @@ def _verified_content_rounds(
       by default — and only while ``solve_node_budget_s()`` seconds have not
       been spent — fifteen minutes by default; the outcome's ``stoppedBy``
       names whichever bound ended it. A caller that hands the loop what is
-      left of a larger budget names that budget as ``budget_stop``.
+      left of a larger budget names that budget as ``budget_stop``;
+    - *stopped*, when given, is asked before each round and after a last
+      round that failed: once it answers yes, a Stop ended the rounds there
+      (``verified_loop.STOPPED``), with nothing written (Build & validate's
+      Stop, ``simulation.SimulationDriver._cancelled``).
 
     A generator: yields ``("generation_round", …)``, ``("node_executed", …)``,
     ``("node_download", …)`` and ``("round_verdict", …)`` exactly as the
@@ -674,6 +679,7 @@ def _verified_content_rounds(
         budget_stop=budget_stop,
         carry_forward=carry_forward, result_summary_fn=result_summary_fn,
         acting_user=acting_user, download_failures=download_failures, start_source=start_source,
+        stopped=stopped,
     )
     if not joins_the_dataflow:
         return (yield from loop.run())
