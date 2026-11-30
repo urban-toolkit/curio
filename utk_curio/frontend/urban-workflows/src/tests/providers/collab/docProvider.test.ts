@@ -72,6 +72,13 @@ class FakeServer {
 
     /** Answer the tab's step 1: step 2, the server's own step 1, then the ack. */
     start(socket: FakeSocket, sent: Sent, { asEditor = true, ack = { ok: true, docId: "doc-1" } } = {}) {
+        this.answer(socket, sent, asEditor);
+        sent.ack?.(ack);
+    }
+
+    /** What the server sends for the tab's step 1 before its ack: step 2, and
+     *  its own step 1 to a tab that edits. */
+    answer(socket: FakeSocket, sent: Sent, asEditor = true) {
         const decoder = decoding.createDecoder(sent.payload.message);
         decoding.readVarUint(decoder);
         const reply = encoding.createEncoder();
@@ -84,7 +91,6 @@ class FakeServer {
             syncProtocol.writeSyncStep1(step1, this.doc);
             socket.receive(encoding.toUint8Array(step1));
         }
-        sent.ack?.(ack);
     }
 
     /** Apply a tab's step 2 or update, as an owner's or an editor's is. */
@@ -93,6 +99,28 @@ class FakeServer {
         decoding.readVarUint(decoder);
         syncProtocol.readSyncMessage(decoder, encoding.createEncoder(), this.doc, "tab");
         sent.ack?.(ack);
+    }
+
+    /** A tab's step 2 or update at the doc's door (`_at_the_door` in
+     *  `dataflow_docs.py`): one that would leave anything waiting in the
+     *  server's doc, as a struct past a gap in its client's clocks would, is
+     *  refused `invalid_message` and changes nothing; any other is taken.
+     *  Whether the door let it in. */
+    atTheDoor(sent: Sent): boolean {
+        const decoder = decoding.createDecoder(sent.payload.message);
+        decoding.readVarUint(decoder);
+        decoding.readVarUint(decoder);
+        const trial = new Y.Doc();
+        Y.applyUpdate(trial, Y.encodeStateAsUpdate(this.doc));
+        Y.applyUpdate(trial, decoding.readVarUint8Array(decoder));
+        const waits = trial.store.pendingStructs !== null || trial.store.pendingDs !== null;
+        trial.destroy();
+        if (waits) {
+            sent.ack?.({ ok: false, error: "invalid_message" });
+            return false;
+        }
+        this.take(sent);
+        return true;
     }
 
     /** Relay a change someone else made to the server's doc. */
@@ -585,4 +613,138 @@ test("a refusal of what the new sync carried ends it: the tab says so once, send
     expect(sentOf(again, "update")).toEqual([]);
     expect(provider.isKept()).toBe(false);
     expect(onRefused).toHaveBeenCalledTimes(1);
+});
+
+/*
+ * A start the server has not answered yet, a reconnect's or any other: what
+ * the tab changes meanwhile waits for its answer, as the changes it held
+ * offline do. Sent sooner, it would reach the server ahead of the changes the
+ * start's sync carries, which it builds on, and the doc's door would refuse it.
+ */
+
+/** The server reading what *socket* sent from its *from*-th message on, in the
+ *  order sent, until the tab sends nothing more: each start answered as
+ *  `_start` answers it, each step 2 or update at the doc's door. The kinds of
+ *  the frames the door refused. */
+function serve(server: FakeServer, socket: FakeSocket, from: number): string[] {
+    const refused: string[] = [];
+    for (let next = from; next < socket.messages().length; next++) {
+        const sent = socket.messages()[next];
+        const kind = kindOf(sent);
+        if (kind === "step1") server.start(socket, sent);
+        else if (kind !== "awareness" && !server.atTheDoor(sent)) refused.push(kind);
+    }
+    return refused;
+}
+
+/** A synced tab whose socket dropped and came back while it held a change
+ *  made offline: the room joined it again, and its start is on its way,
+ *  unanswered. *from* is where its messages since the drop begin. */
+function reconnectedWithAnOfflineChange(server: FakeServer, options: Partial<DocProviderOptions> = {}) {
+    const { socket, provider } = syncedTab(server, options);
+    socket.connected = false;
+    provider.detach();
+    typeInto(provider.doc, "# offline\n");
+    socket.connected = true;
+    const from = socket.messages().length;
+    provider.attach(socket);
+    return { socket, provider, from };
+}
+
+test("a change made while a reconnect's start is unanswered waits for its answer, then goes with the changes held offline", () => {
+    const server = new FakeServer(DATAFLOW);
+    const { socket, provider, from } = reconnectedWithAnOfflineChange(server);
+
+    typeInto(provider.doc, "# at once\n");
+    // Nothing but the start went: the change waits in the tab.
+    expect(socket.messages().slice(from).map(kindOf)).toEqual(["step1"]);
+
+    // Once the start is answered, one update carries what the tab held, the
+    // change made meanwhile with the offline one: alone, it brings the
+    // server both.
+    server.start(socket, socket.messages()[from]);
+    const updates = sentOf(socket, "update");
+    expect(updates).toHaveLength(1);
+    expect(server.atTheDoor(updates[0])).toBe(true);
+    expect(docToDataflow(server.doc).nodes[0].content).toBe("# at once\n# offline\nx = 1\n");
+});
+
+test("the doc's door refuses nothing that tab sends, no sync starts again, and its next change goes at once", () => {
+    const server = new FakeServer(DATAFLOW);
+    const onRefused = jest.fn();
+    const { socket, provider, from } = reconnectedWithAnOfflineChange(server, { onRefused });
+
+    typeInto(provider.doc, "# at once\n");
+    // The server reads what the tab sends in the order sent, as
+    // `dataflow_docs.py` does.
+    expect(serve(server, socket, from)).toEqual([]);
+    expect(sentOf(socket, "step1")).toHaveLength(2);
+    expect(onRefused).not.toHaveBeenCalled();
+    expect(provider.isKept()).toBe(true);
+    expect(docToDataflow(server.doc).nodes[0].content).toBe("# at once\n# offline\nx = 1\n");
+
+    // The start is answered: a change goes as it is made, as before the drop.
+    const answered = socket.messages().length;
+    typeInto(provider.doc, "# after\n");
+    expect(socket.messages().slice(answered).map(kindOf)).toEqual(["update"]);
+    expect(serve(server, socket, answered)).toEqual([]);
+    expect(provider.isKept()).toBe(true);
+    expect(docToDataflow(server.doc).nodes[0].content).toBe("# after\n# at once\n# offline\nx = 1\n");
+});
+
+test("a change made while a lost sync's new start is unanswered waits for its answer too", () => {
+    const server = new FakeServer(DATAFLOW);
+    const { socket, provider } = syncedTab(server);
+
+    // The server queues a change, then loses this tab's sync (a backend that
+    // restarted) before it applies it: the new sync carries it.
+    typeInto(provider.doc, "# lost\n");
+    sentOf(socket, "update")[0].ack?.({ ok: true, queued: true });
+    const from = socket.messages().length;
+    socket.deliver(KEPT, { projectId: PROJECT, answered: 1, kept: {}, refused: { not_synced: 1 } });
+    typeInto(provider.doc, "# at once\n");
+    expect(socket.messages().slice(from).map(kindOf)).toEqual(["step1"]);
+
+    expect(serve(server, socket, from)).toEqual([]);
+    expect(sentOf(socket, "step1")).toHaveLength(2);
+    expect(provider.isKept()).toBe(true);
+    expect(docToDataflow(server.doc).nodes[0].content).toBe("# at once\n# lost\nx = 1\n");
+});
+
+test("a change made after a start the server could not answer waits for the start it asks again", () => {
+    jest.useFakeTimers();
+    try {
+        const server = new FakeServer(DATAFLOW);
+        const { socket, provider, from } = reconnectedWithAnOfflineChange(server);
+
+        // The server cannot open the doc now: the tab asks again in a moment.
+        socket.messages()[from].ack?.({ ok: false, error: "unavailable" });
+        typeInto(provider.doc, "# meanwhile\n");
+        expect(socket.messages().slice(from).map(kindOf)).toEqual(["step1"]);
+
+        jest.runOnlyPendingTimers();
+        expect(serve(server, socket, from + 1)).toEqual([]);
+        expect(sentOf(socket, "step1")).toHaveLength(3);
+        expect(provider.isKept()).toBe(true);
+        expect(docToDataflow(server.doc).nodes[0].content).toBe("# meanwhile\n# offline\nx = 1\n");
+    } finally {
+        jest.useRealTimers();
+    }
+});
+
+test("a first load's change, made before its start is answered, still goes after it, and the door takes it", () => {
+    const server = new FakeServer(DATAFLOW);
+    const socket = new FakeSocket();
+    const provider = new DataflowDocProvider(PROJECT, { canWrite: true });
+    provider.attach(socket);
+    // The server's answers come before its ack, as `_start` sends them, and
+    // the tab changes the doc they brought meanwhile.
+    server.answer(socket, socket.messages()[0]);
+    typeInto(provider.doc, "# early\n");
+    expect(sentOf(socket, "update")).toEqual([]);
+
+    socket.messages()[0].ack?.({ ok: true, docId: "doc-1" });
+    expect(serve(server, socket, 1)).toEqual([]);
+    expect(provider.isKept()).toBe(true);
+    expect(docToDataflow(server.doc).nodes[0].content).toBe("# early\nx = 1\n");
 });

@@ -74,7 +74,8 @@ def plan_wait_state(spec: dict, node_id: str | None, user_key: str, *, listed=fr
     record = (finder or {}).get(agents_dataset_resolution.RECORD_KEY)
     record = record if isinstance(record, dict) else None
     wait = agents_dataset_resolution.source_wait(record)
-    if wait == agents_dataset_resolution.WAITS_FOR_SEARCH and agents_dataset_resolution.search_ended(finder, listed):
+    if wait == agents_dataset_resolution.WAITS_FOR_SEARCH and agents_dataset_resolution.search_ended(
+            finder, listed, spec=spec):
         return "created"
     return {
         agents_dataset_resolution.WAITS_FOR_PICK: AWAITING_SOURCE,

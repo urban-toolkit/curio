@@ -713,7 +713,9 @@ class SolveBatch:
         """dev/114 (DEC-072): the gate on content written without running it.
         #867: it holds the content to the datasets a verified Solve holds it
         to, the ids the node's goal names and the catalog rows the user
-        confirmed for the node. The error the node fails with, or None: an
+        confirmed for the node, and a loader to the datasets it names until
+        the user picks its source (``grounding._names_unless_picked``). The
+        error the node fails with, or None: an
         ungrounded source with its remedy, the code's own violations, or a
         chart's or a map's document that does not validate, as the verified
         loop names that round."""
@@ -733,6 +735,9 @@ class SolveBatch:
             # The code the node holds is the user's own: a call in it that
             # makes values up is not one the new content adds.
             current=str(node.get("content") or ""),
+            # A loader's content loads what it names, until the user picks
+            # its source.
+            names_of=agents_grounding._names_unless_picked(self.current["spec"], node, user_key=self.user_key),
         )
         if refusal is None:
             return None
