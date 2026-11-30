@@ -118,9 +118,10 @@ def validate_node_stream(
     and the listing names it while it runs. One validation runs on a plan at
     a time.
 
-    *stopped*, a build's, is asked before each of the node's rounds: once
-    its Stop was pressed, the rounds end there (``verified_loop.STOPPED``),
-    nothing is written or said, and the node is left as it was.
+    *stopped*, a build's, is asked between the node's rounds and after a
+    last one that failed: once its Stop was pressed, the rounds end there
+    (``verified_loop.STOPPED``), nothing is written or said, and the node is
+    left as it was.
     """
 
     agents_acquire._settle_discovery_acquisitions(user_key, project_id)

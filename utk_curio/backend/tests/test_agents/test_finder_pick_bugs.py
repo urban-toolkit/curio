@@ -296,6 +296,7 @@ class TestStopEndsTheRoundsOfTheNodeABuildBuilds:
         left to end before, and the build ends stopped all the same, with no
         failure recorded or said. Found by the review of #1670: the rounds
         ran out, and the build paused on the loader's failure."""
+        monkeypatch.setenv("CURIO_SOLVE_MAX_ATTEMPTS", "3")
         user, token = user_and_token
         h = _Harness(client, user, token, monkeypatch, dl_replies=UNGROUNDED)
         h.simulate("auto")

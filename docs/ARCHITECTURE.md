@@ -3680,7 +3680,7 @@ each node's code, and code that passes lands as the agent's change:
 | `/api/agents/projects/<projectId>/attachments/<id>/solve/stream` | POST | The same batch as Server-Sent Events |
 | `/api/agents/projects/<projectId>/attachments/<id>/solve/cancel` | POST | Stop dispatching new children; undispatched targets revert to pending. **409** when nothing is running |
 | `/api/agents/projects/<projectId>/attachments/<id>/simulate` | POST | Build & validate over the landed plan (validate, then approve, per node in plan order; pause at the first failure), as Server-Sent Events |
-| `/api/agents/projects/<projectId>/attachments/<id>/simulate/cancel` | POST | Stop at the next action boundary, or before the next round of the node being built, which is left as it was; what is done stays done |
+| `/api/agents/projects/<projectId>/attachments/<id>/simulate/cancel` | POST | Stop at the next action boundary, or once the round of the node being built ends, which is left as it was unless that round passed; what is done stays done |
 | `/api/agents/projects/<projectId>/attachments/<id>/run-node` | POST | Execute the dataflow *through* one node, using its saved content, as Server-Sent Events |
 | `/api/agents/projects/<projectId>/attachments/<id>/validate-node` | POST | Generate, execute-through, validate and self-correct one node, as Server-Sent Events; code that passes lands as the agent's change |
 

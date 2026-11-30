@@ -85,8 +85,9 @@ class VerifiedRounds:
     """One node's verified-content loop; :meth:`run` streams it and returns
     the outcome dict (``verdict``, ``evidence``, ``rounds``, ``candidate``,
     ``delegations``, ``roundsTrace``, ``attempts``, ``stoppedBy``). *stopped*,
-    when given, is asked before each round: whether a Stop ended the rounds
-    (Build & validate's, ``simulation.SimulationDriver._cancelled``)."""
+    when given, is asked before each round, and after a last round that
+    failed: whether a Stop ended the rounds (Build & validate's,
+    ``simulation.SimulationDriver._cancelled``)."""
 
     #: The few rounds only another source than a dataset tied to the node gave
     #: it, when its Dataset Finder found nothing usable before the first round
@@ -1307,8 +1308,9 @@ class VerifiedRounds:
                                      stopped_by=self.stopped_by or "rounds")
 
     def _stopped(self) -> dict:
-        """The outcome of rounds a Stop ended before their next round: the
-        rounds that ran stay in their trail, and no code is a candidate, so
+        """The outcome of rounds a Stop ended, before their next round or
+        after a last one that failed: the rounds that ran stay in their
+        trail, and no code is a candidate, so
         nothing is written, and the node is left as it was
         (``validate._settle_node_state``). No source is asked for, and no
         wait is recorded."""

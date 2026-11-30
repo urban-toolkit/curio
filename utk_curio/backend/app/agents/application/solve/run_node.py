@@ -36,8 +36,8 @@ def _validate_node_inline(
     payload is consumed (transformed into an ``action_result``), everything
     else re-yields verbatim. *by* is the build's mode, ``auto`` or ``step``:
     the build's own validation, which no build running on the plan holds
-    back. *stopped*, the build's Stop, is asked before each of the node's
-    rounds."""
+    back. *stopped*, the build's Stop, is asked between the node's rounds
+    and after a last one that failed."""
     yield from agents_validate.validate_node_stream(
         user_key, project_id, attachment_id, config, ref=ref, exec_fn=exec_fn, by=by, stopped=stopped,
     )

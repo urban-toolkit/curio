@@ -640,10 +640,10 @@ def _verified_content_rounds(
       been spent — fifteen minutes by default; the outcome's ``stoppedBy``
       names whichever bound ended it. A caller that hands the loop what is
       left of a larger budget names that budget as ``budget_stop``;
-    - *stopped*, when given, is asked before each round: once it answers
-      yes, a Stop ended the rounds there (``verified_loop.STOPPED``), with
-      nothing written (Build & validate's Stop,
-      ``simulation.SimulationDriver._cancelled``).
+    - *stopped*, when given, is asked before each round and after a last
+      round that failed: once it answers yes, a Stop ended the rounds there
+      (``verified_loop.STOPPED``), with nothing written (Build & validate's
+      Stop, ``simulation.SimulationDriver._cancelled``).
 
     A generator: yields ``("generation_round", …)``, ``("node_executed", …)``,
     ``("node_download", …)`` and ``("round_verdict", …)`` exactly as the
