@@ -11,10 +11,11 @@ import path from "path";
  * either "saved" or "nothing to save", and it meant neither.
  *
  * The rule now: present whenever the viewer owns the dataflow. On a dataflow
- * bound to its doc it reads Saved once the server has every change, and
- * Saving... or Offline while changes wait; a canvas bound to no doc reads
- * Unsaved unless what you see is on the server. "Saved" means that and only
- * that, and the bar says it in a word as well as a colour.
+ * bound to its doc it reads Saved once the server has every change,
+ * Saving... or Offline while changes wait, and Not kept once the server
+ * refused a change for good; a canvas bound to no doc reads Unsaved unless
+ * what you see is on the server. "Saved" means that and only that, and the
+ * bar says it in a word as well as a colour.
  *
  * Source-read for the rules that hold whatever the provider stack; the states
  * as the bar renders them are in upMenuSave.test.tsx, and the live behaviour
@@ -80,8 +81,8 @@ describe("the save status indicator", () => {
     const block = saveBlock();
     expect(block).toContain("data-curio-save-state={shown}");
     expect(block).toContain('data-curio-changes-pending={pending ? "true" : "false"}');
-    expect(SAVE_STATE).toContain('export type SaveState = "saved" | "saving" | "offline" | "unsaved";');
-    expect(Object.keys(labels()).sort()).toEqual(["offline", "saved", "saving", "unsaved"]);
+    expect(SAVE_STATE).toContain('export type SaveState = "saved" | "saving" | "offline" | "unsaved" | "refused";');
+    expect(Object.keys(labels()).sort()).toEqual(["offline", "refused", "saved", "saving", "unsaved"]);
   });
 
   it("says which state it is in, in words", () => {
@@ -94,15 +95,20 @@ describe("the save status indicator", () => {
       saving: "Saving...",
       offline: "Offline",
       unsaved: "Unsaved",
+      refused: "Not kept",
     });
   });
 
-  it("keeps one colour for unsaved and another for saved, from the tokens", () => {
+  it("keeps one colour for unsaved, another for saved and a third for not kept, from the tokens", () => {
     expect(STYLES).toMatch(/\.unsavedIcon \{\s*color: var\(--curio-top-bar-unsaved\)/);
     expect(STYLES).toMatch(/\.savedIcon \{\s*color: var\(--curio-top-bar-saved\)/);
+    expect(STYLES).toMatch(/\.refusedIcon \{\s*color: var\(--curio-top-bar-refused\)/);
     const value = (name: string) => TOKENS.match(new RegExp(`--${name}:\\s*([^;]+);`))?.[1];
     expect(value("curio-top-bar-unsaved")).toBeTruthy();
     expect(value("curio-top-bar-saved")).toBeTruthy();
+    expect(value("curio-top-bar-refused")).toBeTruthy();
     expect(value("curio-top-bar-unsaved")).not.toBe(value("curio-top-bar-saved"));
+    expect(value("curio-top-bar-refused")).not.toBe(value("curio-top-bar-saved"));
+    expect(value("curio-top-bar-refused")).not.toBe(value("curio-top-bar-unsaved"));
   });
 });
