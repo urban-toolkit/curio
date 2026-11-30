@@ -62,6 +62,15 @@ PLAN = {
     "source.saopaulo.geosampa@1": {"slug": "wfs", "q": "ciclo"},
 }
 
+#: A resource whose file its source makes on request, and the format asked:
+#: its portal's word on that file is recorded as the provider asks it
+#: (``DownloadTarget.made``), the first ask and the next, after the search.
+#: The layer of ArcGIS Hub whose download dev's check found failing (11-28).
+#: The file is recorded by hand, as every download is.
+EXPORT_PLAN = {
+    "source.esri.hub-opendata@1": ("855a63a958ec4eb9b39b89c11edb1b8a_0", "geojson"),
+}
+
 
 def idot_example_files() -> dict[str, str]:
     """Each file of the SAGE-IDOT collections the Data Catalog commits, by
@@ -756,6 +765,14 @@ def record(slug_filter: str | None) -> None:
                 print(f"    described {first.resource_id}")
             except Exception as exc:  # noqa: BLE001
                 print(f"    describe failed: {type(exc).__name__}: {exc}")
+        if dir_name in EXPORT_PLAN:
+            resource_id, fmt = EXPORT_PLAN[dir_name]
+            try:
+                target = provider.download_url(resource_id, fmt)
+                print(f"    export of {resource_id}: {target.made(False) or 'being made'}, "
+                      f"then {target.made(True) or 'still being made'}")
+            except Exception as exc:  # noqa: BLE001 - a portal being down is not a crash
+                print(f"    export failed: {type(exc).__name__}: {exc}")
 
     record_storage(slug_filter, index)
     record_services(slug_filter, index)

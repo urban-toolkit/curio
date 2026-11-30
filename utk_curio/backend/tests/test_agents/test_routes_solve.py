@@ -573,10 +573,15 @@ class TestStreamedSolve:
             client, user, token, alice_project, monkeypatch, replies=[reply],
         )
         gate = threading.Event()
+        # A child's call of its builder: its first round is in flight. A Stop
+        # ends a node's rounds before the next (``batch.SolveBatch``), so a
+        # child the cancel finds before its first round runs none.
+        in_a_round = threading.Semaphore(0)
 
         def _fake_run(config, messages, **kwargs):
             if messages and messages[0].get("content") == titles.title_prompt():
                 return "Title"
+            in_a_round.release()
             gate.wait(timeout=10)  # children hold until the cancel lands
             return "generated"
 
@@ -597,6 +602,8 @@ class TestStreamedSolve:
         t.start()
         for _ in range(3):  # the full worker pool is busy
             assert started_count.acquire(timeout=10)
+        for _ in range(3):  # each child's first round is in flight
+            assert in_a_round.acquire(timeout=10)
         packages_session.request_solve_cancel(_user_dir_key(user), alice_project, att_id)
         gate.set()  # in-flight children finish and are KEPT
         assert done_evt.wait(timeout=10)

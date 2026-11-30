@@ -134,9 +134,10 @@ def finder_attachment(spec: dict | None, node_id: str, *, user_key: str | None =
 
 
 def source_record(spec: dict | None, node_id: str, *, user_key: str | None = None) -> dict | None:
-    """The node's recorded source state, or None when discovery never ran."""
+    """The node's recorded source state, as read (:func:`record_as_read`),
+    or None when discovery never ran."""
     record = finder_attachment(spec, node_id, user_key=user_key) or {}
-    value = record.get(RECORD_KEY)
+    value = record_as_read(record.get(RECORD_KEY))
     return value if isinstance(value, dict) else None
 
 
@@ -175,7 +176,7 @@ def node_source_state(
     """
     attachment = finder_attachment(spec, node_id, user_key=user_key) or {}
     attachment_id = attachment.get("attachmentId")
-    record = attachment.get(RECORD_KEY)
+    record = record_as_read(attachment.get(RECORD_KEY))
     record = record if isinstance(record, dict) else {}
     status = record.get("status")
     if status == STATE_RESOLVED:
@@ -354,6 +355,7 @@ def held_while_waiting(record: dict | None) -> dict | None:
     or that pick made (``held``, :func:`held_by`); an empty dict for a record
     written before records kept it, so that nothing the node holds is newer
     than its card. None while nothing waits."""
+    record = record_as_read(record)
     if not isinstance(record, dict) or record.get("status") not in (STATE_CANDIDATES_PENDING, STATE_AWAITING_INSTALL):
         return None
     held = record.get("held")
@@ -363,7 +365,79 @@ def held_while_waiting(record: dict | None) -> dict | None:
 def _picked(state: object) -> bool:
     """Whether a Dataset Finder's record *state* holds a pick: one that
     resolved its node, or one that waits for its download or install."""
+    state = record_as_read(state)
     return isinstance(state, dict) and state.get("status") in (STATE_RESOLVED, STATE_AWAITING_INSTALL)
+
+
+def _unusable(pick: dict) -> bool:
+    """Whether *pick* is an external row no node is built from: its link
+    answered an error, or nothing, or its download failed (``acquireError``)."""
+    return pick.get("lane") == "external" and (
+        (pick.get("verification") or {}).get("status") in verify.FAILED_STATUSES or bool(pick.get("acquireError"))
+    )
+
+
+def selection_status(picks: list[dict]) -> str:
+    """The status of a record of *picks*, the one rule of a pick
+    (:func:`record_selection`), of a download that failed after it
+    (:func:`settle_failed_downloads`) and of a record as read
+    (:func:`record_as_read`): ``candidates-pending`` when no pick is usable,
+    so the card waits for another; ``awaiting-install`` while a Data Catalog
+    pick waits for its file; else ``resolved``."""
+    rows = [pick for pick in picks or [] if isinstance(pick, dict)]
+    unusable = [pick for pick in rows if _unusable(pick)]
+    if unusable and len(unusable) == len(rows):
+        return STATE_CANDIDATES_PENDING  # nothing usable was confirmed
+    if any(_needs_install(pick) for pick in rows):
+        return STATE_AWAITING_INSTALL
+    return STATE_RESOLVED
+
+
+def download_failed_said(name: object, error: object) -> str:
+    """Why the download of the row *name* failed, as what comes of a pick
+    says it: "the download of Chicago wards failed: hub.arcgis.com answered
+    404" (``proposals/acquire._acquisition_outcome``)."""
+    return f"the download of {name} failed: {error}"
+
+
+def download_failed_next(pick: dict) -> str:
+    """What comes of a pick whose only row's download failed, the row *pick*
+    (``acquireError``): why, and that the card waits for another pick, the
+    words of a download that failed within the confirmation's wait
+    (``dataset_selection._what_comes_next``)."""
+    said = download_failed_said(pick.get("name") or pick.get("resourceId"), pick.get("acquireError"))
+    return agent_text.message("dataset.pick-download-failed", failed=sentence(said))
+
+
+def sentence(reason: str) -> str:
+    """*reason* as a sentence: capitalized, ending with a period. Every
+    reason a pick's answer gives opens with Curio's own words, never with a
+    name, whose case a sentence never changes ("x8fc-8rcq.geojson")."""
+    reason = reason.strip().rstrip(".")
+    return f"{reason[:1].upper()}{reason[1:]}." if reason else ""
+
+
+def record_as_read(state: object) -> object:
+    """A Dataset Finder's record *state* as every reader reads it: as it is
+    written, but for a resolved record none of whose picks is usable, which
+    main wrote before #1670 for a pick whose only download failed (dev's
+    dataflow A): it reads as #1670 writes such a record now
+    (:func:`selection_status`), waiting for another pick, each row whose
+    download failed claiming no download (``acquireError``), and what comes
+    of the pick saying why (:func:`download_failed_next`). A copy then; any
+    other record as it is. Nothing rewrites the record."""
+    if not isinstance(state, dict) or state.get("status") != STATE_RESOLVED:
+        return state
+    picks = [pick for pick in state.get("picks") or [] if isinstance(pick, dict)]
+    if not picks or selection_status(picks) != STATE_CANDIDATES_PENDING:
+        return state
+    failed = [pick for pick in picks if pick.get("acquireError")]
+    return {
+        **state,
+        "status": STATE_CANDIDATES_PENDING,
+        "picks": [_with_its_failure(pick, pick.get("acquireError")) for pick in picks],
+        **({"next": download_failed_next(failed[0])} if failed else {}),
+    }
 
 
 def mark_candidates_pending(spec: dict, attachment_id: str, *, count: int,
@@ -456,7 +530,9 @@ def source_wait(record: dict | None) -> str | None:
     usable source and nothing is tied to the node, the user's ask in the
     Finder's chat for another search (``search``), whose card the node then
     waits on. None when it waits for nothing: the pick resolved the node,
-    discovery was skipped, or there is no record."""
+    discovery was skipped, or there is no record. The record is read as
+    every reader reads it (:func:`record_as_read`)."""
+    record = record_as_read(record)
     if not isinstance(record, dict):
         return None
     status = record.get("status")
@@ -657,7 +733,7 @@ def mark_skipped(spec: dict, attachment_id: str, *, literal: str) -> dict | None
     record = attachments.get_attachment(spec, attachment_id)
     if record is None:
         return None
-    current = record.get(RECORD_KEY)
+    current = record_as_read(record.get(RECORD_KEY))
     if isinstance(current, dict) and current.get("status") == STATE_RESOLVED:
         return None
     return _needs_nothing(record, literal)
@@ -850,19 +926,80 @@ def acquired_pick(row: dict, dataset_id: str, *, origin: str | None = None) -> d
     }
 
 
-def acquiring_pick(row: dict, job_id: object, *, origin: str | None = None) -> dict:
+def acquiring_pick(row: dict, job_id: object, *, origin: str | None = None, start: str | None = None) -> dict:
     """The catalog pick for a download still running. It waits like an
-    uninstalled dataset until ``settle_acquisitions`` sees the file held.
-    *origin* is where its data comes from (:func:`_from`)."""
+    uninstalled dataset until ``settle_acquisitions`` sees the file held, or
+    until its download fails (:func:`settle_failed_downloads`), when it is
+    the row picked again (``pickedRow``), with why. *origin* is where its data
+    comes from (:func:`_from`); *start* names the process's store of download
+    jobs that runs it (``discovery/application/jobs.START``)."""
     return {
         "lane": "catalog",
         "name": str(row.get("name") or row.get("resourceId") or "")[:120],
         "sourceType": "catalog",
         "installed": False,
         "discoverySource": {"sourceId": row.get("sourceId"), "resourceId": row.get("resourceId")},
-        "acquiring": {"jobId": str(job_id or "")},
+        "acquiring": {"jobId": str(job_id or ""), **({"start": str(start)} if start else {})},
+        "pickedRow": {key: value for key, value in row.items() if key != "acquirable"},
         **_from(origin),
     }
+
+
+def acquiring_jobs(spec: dict | None) -> list[tuple[str, str | None, dict]]:
+    """Each download a pick of *spec* waits for: its job's id, the store of
+    download jobs that ran it (None for a pick recorded before picks named
+    one) and the coordinate of its resource."""
+    jobs: list[tuple[str, str | None, dict]] = []
+    for record in attachments.list_attachments(spec or {}):
+        state = record.get(RECORD_KEY)
+        for pick in (state.get("picks") or []) if isinstance(state, dict) else []:
+            acquiring = pick.get("acquiring") if isinstance(pick, dict) else None
+            if isinstance(acquiring, dict) and acquiring.get("jobId"):
+                jobs.append((str(acquiring["jobId"]), acquiring.get("start") or None,
+                             dict(pick.get("discoverySource") or {})))
+    return jobs
+
+
+def settle_failed_downloads(spec: dict, failed: dict[str, str]) -> list[str]:
+    """Settle each pick of *spec* whose download failed after its
+    confirmation's wait (*failed*: why, by its job's id), as one that failed
+    within it is settled (``proposals/acquire._download_failed``): the pick
+    is the row picked again, with why (``acquireError``) and no claim that
+    Curio downloads it, a pick no node is built from, so with no other
+    usable pick the node waits for another (:func:`selection_status`), and
+    what comes of the pick says why (:func:`download_failed_next`); beside
+    another source it says why alone. A pick recorded before picks kept
+    their row is its resource's row, by its coordinate, which the card finds
+    it by (:func:`downloads_failed`). Returns the attachment ids that
+    changed."""
+    changed: list[str] = []
+    for record in attachments.list_attachments(spec):
+        state = record.get(RECORD_KEY)
+        if not isinstance(state, dict) or state.get("status") != STATE_AWAITING_INSTALL:
+            continue
+        picks = state.get("picks") or []
+        ended = []
+        for index, pick in enumerate(picks):
+            job_id = str(((pick.get("acquiring") or {}) if isinstance(pick, dict) else {}).get("jobId") or "")
+            if job_id not in failed:
+                continue
+            row = pick.get("pickedRow") if isinstance(pick.get("pickedRow"), dict) else {
+                "lane": "external", "name": pick.get("name"), "sourceType": "discovery",
+                **dict(pick.get("discoverySource") or {}), **_from(pick.get("provider")),
+            }
+            picks[index] = _with_its_failure({**row, "lane": "external"}, str(failed[job_id] or "the download failed")[:200])
+            ended.append(picks[index])
+        if not ended:
+            continue
+        state["status"] = selection_status(picks)
+        # What came next was the download: it failed.
+        state["next"] = download_failed_next(ended[0]) if state["status"] == STATE_CANDIDATES_PENDING else sentence(
+            download_failed_said(ended[0].get("name"), ended[0].get("acquireError")),
+        )
+        state["recordedAt"] = _now()
+        record["revision"] = int(record.get("revision", 1)) + 1
+        changed.append(record.get("attachmentId"))
+    return changed
 
 
 def has_acquiring_picks(spec: dict | None) -> bool:
@@ -954,19 +1091,7 @@ def record_selection(spec: dict, attachment_id: str, rows: list[dict], *,
     # ``curio_data_path("<id>")`` resolves it, so the node is RESOLVED. The
     # reviewed install lane adds a dataset to the DATAFLOW, which is a separate
     # act and not what reading the file needs.
-    needs_install = [r for r in rows if _needs_install(r)]
-    unusable = [
-        r for r in rows
-        if r["lane"] == "external" and (
-            (r.get("verification") or {}).get("status") in verify.FAILED_STATUSES or r.get("acquireError")
-        )
-    ]
-    if unusable and len(unusable) == len(rows):
-        status = STATE_CANDIDATES_PENDING  # nothing usable was confirmed
-    elif needs_install:
-        status = STATE_AWAITING_INSTALL
-    else:
-        status = STATE_RESOLVED
+    status = selection_status(rows)
     # The card on offer and the chats that asked for it are kept with the
     # pick, which names the card it was made on.
     previous = record.get(RECORD_KEY)
@@ -1236,9 +1361,35 @@ def downloads_failed(spec: dict | None) -> dict[str, dict[str, str]]:
         state = record.get(RECORD_KEY)
         card = state.get("pickedFrom") if isinstance(state, dict) else None
         for pick in (state.get("picks") or []) if card else []:
-            if isinstance(pick, dict) and pick.get("lane") == "external" and pick.get("acquireError"):
-                failed.setdefault(str(card), {})[row_key("external", pick)] = str(pick["acquireError"])
+            key = row_key("external", pick) if isinstance(pick, dict) else ""
+            if key and pick.get("lane") == "external" and pick.get("acquireError"):
+                failed.setdefault(str(card), {})[key] = str(pick["acquireError"])
     return failed
+
+
+def _coordinate_of(row: dict) -> str:
+    """An external *row*'s Discovery coordinate as a key, ``sourceId/resourceId``,
+    or an empty one."""
+    return f"{row['sourceId']}/{row['resourceId']}" if row.get("sourceId") and row.get("resourceId") else ""
+
+
+def _failures_of_rows(rows: list, errors: dict[str, str]) -> list[str | None]:
+    """Why each of *rows*, a card's external rows, failed to download, or
+    None, by *errors*, its failed picks' keys (:func:`downloads_failed`): a
+    row by its own key (:func:`row_key`). A key no row holds is a pick
+    recorded before picks kept their row, which names its resource alone
+    (:func:`settle_failed_downloads`): it is the card's one row of that
+    resource, and no row when the card offers that resource twice, so that
+    no other row of it is marked for a download nobody tried."""
+    keys = [row_key("external", row) if isinstance(row, dict) else "" for row in rows]
+    coordinates = [_coordinate_of(row) if isinstance(row, dict) else "" for row in rows]
+    orphans = {key for key in errors if key not in keys}
+    return [
+        errors.get(key) if key and key in errors
+        else errors.get(coordinate) if coordinate in orphans and coordinates.count(coordinate) == 1
+        else None
+        for key, coordinate in zip(keys, coordinates)
+    ]
 
 
 def card_as_held(part: dict, held: set[str], *, failed: dict[str, dict[str, str]] | None = None) -> dict:
@@ -1260,8 +1411,8 @@ def card_as_held(part: dict, held: set[str], *, failed: dict[str, dict[str, str]
     errors = (failed or {}).get(str(part.get("discoveryId") or ""))
     if errors and isinstance(lanes.get("external"), list):
         changed["external"] = [
-            _with_its_failure(row, errors.get(row_key("external", row))) if isinstance(row, dict) else row
-            for row in lanes["external"]
+            _with_its_failure(row, error) if isinstance(row, dict) else row
+            for row, error in zip(lanes["external"], _failures_of_rows(lanes["external"], errors))
         ]
     return {**part, "lanes": changed}
 

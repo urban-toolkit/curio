@@ -231,6 +231,20 @@ export function recordedLine(record: AgentDatasetSourceRecord): string {
   return next ? `Recorded: ${names}. ${next}` : `Recorded: ${names}.`;
 }
 
+/** Whether this tab's *answer* to its pick still says what the Finder's
+ * *record* holds: the record holds nothing newer, and, recorded the same
+ * second, says the same. A download that fails after the pick's wait is
+ * settled on the server, which records it later; the card in every tab,
+ * this one too, then says what the record says. Exported for tests. */
+export function answerStands(
+  answer: AgentDatasetSelection,
+  record: AgentDatasetSourceRecord | null,
+): boolean {
+  if (!answer.recordedAt || !record?.recordedAt) return true;
+  if (record.recordedAt !== answer.recordedAt) return record.recordedAt < answer.recordedAt;
+  return record.status === answer.status;
+}
+
 /** What a closed card says: why nothing is to pick on it any more. *node* is
  * the node's name, *record* its Finder's record. Exported for tests. */
 export function closedLine(
@@ -639,6 +653,8 @@ export const AgentDatasetCandidatesCard: React.FC<{
     live && record?.next && (record.picks ?? []).length > 0 && (!discoveryId || record.pickedFrom === discoveryId)
       ? record.next
       : null;
+  // This tab's own answer to its pick, while the record holds nothing newer.
+  const answerNote = recorded && answerStands(recorded, record) ? recordedNote(recorded) : null;
 
   return (
     <div
@@ -688,9 +704,9 @@ export const AgentDatasetCandidatesCard: React.FC<{
               None fits? Ask its {finderChat.name}
             </button>
           ) : null}
-          {recorded || serverNote ? (
+          {answerNote || serverNote ? (
             <span className={`${styles.recorded} ${styles.confirmNote}`} role="status">
-              {recorded ? recordedNote(recorded) : serverNote}
+              {answerNote ?? serverNote}
             </span>
           ) : null}
           {recordError ? (

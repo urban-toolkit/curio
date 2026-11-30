@@ -9,7 +9,7 @@ provider; adding one must not require a new field here.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Callable
 
 
 @dataclass(frozen=True)
@@ -61,6 +61,10 @@ class DiscoveryResourceDetail:
     license: str = ""
     #: Anything provider-specific worth showing but not worth a column.
     extra: dict[str, Any] = field(default_factory=dict)
+    #: Why the source has no download of the resource it describes, in the
+    #: words a download of it would fail with, or None: ArcGIS Hub makes a
+    #: file of a layer of a map or feature service alone.
+    unavailable_reason: str | None = None
 
 
 @dataclass(frozen=True)
@@ -82,6 +86,13 @@ class DownloadTarget:
     #: A GeoParquet file read for this box, [west, south, east, north]: its
     #: footer, then only the row groups that meet the box. Never downloaded whole.
     area: tuple[float, float, float, float] | None = None
+    #: For a file its portal makes on request, the portal's word on it: asked
+    #: at ``url``, the first ask, then again (its argument True) until the
+    #: file is made, it answers where the file is, or None while the portal
+    #: makes it, and raises when the portal could not make it. The download
+    #: asks it, with pauses, before it downloads anything
+    #: (``acquire.DiscoveryAcquire``). None for a file that is there.
+    made: Callable[[bool], str | None] | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True)

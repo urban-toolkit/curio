@@ -141,12 +141,18 @@ def record_dataset_selection(
         moved = agents_simulation.follow_the_sources(user_key, fresh)
         waiting_plan = agents_simulation.plan_waiting_on(fresh, node_id)
         dataflow_docs.write(user_key, project_id, fresh, agents_spec_reads._person(user_key, "dataset"))
+    # A download that outlasted the confirmation's wait is settled as it
+    # fails, once the pick it is for is recorded, whenever it fails.
+    agents_acquire._follow_the_downloads(user_key, project_id, acquisitions)
     released = next((m for m in moved if m["nodeId"] == node_id and m["state"] == "created"), None)
     payload = {
         "attachmentId": attachment_id,
         "nodeId": target.get("targetId"),
         "status": state["status"],
         "picks": rows,
+        # When the record says so: a tab's card says what the record says
+        # once the record says something newer (a download that failed).
+        "recordedAt": state.get("recordedAt"),
     }
     askers = agents_dataset_resolution.askers_of(state)
     if askers:
@@ -537,11 +543,8 @@ def _resume_or_start(name: str, when: str, *, step: bool = False) -> str:
 
 
 def _sentence(reason: str) -> str:
-    """*reason* as a sentence: capitalized, ending with a period. Every
-    reason a pick's answer gives opens with Curio's own words, never with a
-    name, whose case a sentence never changes ("x8fc-8rcq.geojson")."""
-    reason = reason.strip().rstrip(".")
-    return f"{reason[:1].upper()}{reason[1:]}." if reason else ""
+    """*reason* as a sentence (``dataset_resolution.sentence``)."""
+    return agents_dataset_resolution.sentence(reason)
 
 
 def _what_comes_next(user_key: str, rows: list[dict], state: dict, delegated: dict | None,
