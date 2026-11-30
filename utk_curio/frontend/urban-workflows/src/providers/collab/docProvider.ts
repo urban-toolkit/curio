@@ -14,7 +14,10 @@
  *   again with an empty doc (`onReload`).
  * - The tab's own changes are sent once that ack is in, each as an update
  *   whose ack, `{ok, kept}`, says the server has it: `whenKept` waits for every
- *   one sent. Changes made before it are held and sent after it.
+ *   one sent. Changes made before it are held and sent after it, at every
+ *   start, a reconnect's too: one sent sooner would reach the server ahead of
+ *   the changes the start's sync carries, which it builds on, and the doc's
+ *   door would refuse it.
  * - An update the server queued behind others is acked `{ok, queued}` at once
  *   and answered once its batch is applied, by a `yjs_kept` message,
  *   `{projectId, answered, kept}`, which answers that many of the tab's
@@ -129,6 +132,9 @@ export class DataflowDocProvider {
     private socket: DocSocket | null = null;
     private joined = false;
     private started = false;
+    /** True once the start on this socket is answered with the server's doc:
+     *  until then the tab's changes wait in it (`holding`). */
+    private startAnswered = false;
     private destroyed = false;
     private held: Uint8Array[] = [];
     private inFlight = 0;
@@ -258,6 +264,7 @@ export class DataflowDocProvider {
         const socket = this.socket;
         if (!socket || !this.joined || this.started || this.destroyed) return;
         this.started = true;
+        this.startAnswered = false;
         // Every update sent before a refused change is answered: this sync is
         // the one that carries what the server lacks.
         if (this.refusal === "waiting" && this.inFlight === 0) this.refusal = "syncing";
@@ -278,6 +285,7 @@ export class DataflowDocProvider {
             const first = !this.synced;
             this.docId = ack.docId ?? this.docId;
             this.synced = true;
+            this.startAnswered = true;
             // The server's step 1 came before this answer, and what it lacked
             // of this tab's changes went in answer to it, counted in flight.
             this.unconfirmed = false;
@@ -387,10 +395,11 @@ export class DataflowDocProvider {
         this.notifyKept();
     }
 
-    /** Whether this tab's changes wait in it: for a refused change's new
-     *  sync, or for good. */
+    /** Whether this tab's changes wait in it: for its start's answer, for a
+     *  refused change's new sync, or for good. */
     private holding(): boolean {
-        return this.refusal === "waiting" || this.refusal === "syncing" || this.refusal === "refused";
+        return !this.startAnswered
+            || this.refusal === "waiting" || this.refusal === "syncing" || this.refusal === "refused";
     }
 
     private onDocUpdate = (update: Uint8Array, origin: unknown): void => {
