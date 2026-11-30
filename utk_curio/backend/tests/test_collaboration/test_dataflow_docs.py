@@ -910,13 +910,19 @@ def test_a_read_of_another_processs_doc_kept_from_before_reads_the_join_converte
     assert join["content"] != "" and "spatialJoin" not in join["metadata"]
 
 
-def test_a_tab_that_leaves_a_dataflow_whose_folder_went_is_no_tab_of_it_any_more(room):
-    """A tab that typed in a dataflow whose folder went meanwhile (the
-    dataflow deleted, a test's reset) leaves it all the same as its socket
-    goes: its typing cannot become a point of the history, but the doc no
-    longer counts the tab, nor holds its presence. The history's error ended
-    the leave before it took the tab out, and the doc kept the tab for good."""
+def test_a_tab_that_leaves_a_dataflow_whose_folder_went_is_no_tab_of_it_any_more(room, monkeypatch):
+    """A tab that typed in a dataflow whose folder goes as the tab leaves (the
+    dataflow deleted, or a test's reset) leaves it all the same: its typing
+    cannot become a point of the history, but the doc no longer counts the
+    tab, nor holds its presence, and the room no longer holds the person. The
+    history's error ended the leave before it took the tab out, and the doc
+    and the room kept the tab for good."""
+    import errno
+    import os
     import shutil
+
+    from utk_curio.backend.app.collaboration import history, room_state
+    from utk_curio.backend.app.projects import storage
 
     alice = room.tab("alice")
     alice.sync()
@@ -924,9 +930,23 @@ def test_a_tab_that_leaves_a_dataflow_whose_folder_went_is_no_tab_of_it_any_more
     assert alice.set_presence({"pointer": {"x": 1, "y": 1, "t": 1}}) == {"ok": True}
     entry = room.server_doc()
     assert alice.doc.client_id in entry.awareness.states
+    kept = history._kept(entry)
+    assert kept is not None and kept.typing, "no typing of hers is under way"
+    people = room_state.room_for(room.project_id)
+    hers = room.users["alice"].id
+    assert any(user["user_id"] == hers for user in room_state.users_in(people))
     shutil.rmtree(room.folder())
+
+    def gone_at_its_lock(user_key, project_id):
+        # The folder went between the history's look for it and its lock: a
+        # delete or a reset that runs while the tab leaves.
+        lock = storage.project_dir(user_key, project_id) / ".history.lock"
+        raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), str(lock))
+
+    monkeypatch.setattr(storage, "history_sections", gone_at_its_lock)
 
     alice.socket.disconnect(namespace=NAMESPACE)
 
     assert not room.docs.has_tabs(room.project_id), "the tab that left is still a tab of the doc"
     assert alice.doc.client_id not in entry.awareness.states, "the presence of the tab that left stayed"
+    assert all(user["user_id"] != hers for user in room_state.users_in(people)), "the room still holds her"
