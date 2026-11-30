@@ -12,7 +12,9 @@ changed is that each stage has a name — :meth:`_generation_inputs`,
 as the loop it is.
 
 :meth:`_dashboard_gate`, after :meth:`_map_edits_gate`, ends the loop on a
-pinned tile's spec that loads its own data.
+pinned tile's spec that loads its own data. :meth:`_before_the_run`, just
+before :meth:`_validate`, is the caller's last check of the code, which may
+end the loop with nothing run.
 
 Stage methods are generators (they relay ``node_executed``,
 ``node_download`` and ``round_verdict`` events) and return a control token: ``None`` to proceed
@@ -146,6 +148,7 @@ class VerifiedRounds:
         self.recorded_failure = recorded_failure
         self.carry_forward = carry_forward
         self.result_summary_fn = result_summary_fn
+        self.before_run = None  # the caller's last check of a round's code (:meth:`_before_the_run`)
         self.grounding_base = grounding_base
         self.dataflow_block: str | None = None
         # A runner takes a round's inputs and, as ``refused``, the kind the
@@ -371,6 +374,7 @@ class VerifiedRounds:
                 self._map_edits_gate,
                 self._dashboard_gate,
                 self._repeat_check,
+                self._before_the_run,
                 self._validate,
                 self._skipped_edits_check,
                 self._document_check,
@@ -545,6 +549,14 @@ class VerifiedRounds:
         self._carry(refusal)
         return CONTINUE
 
+    def _before_the_run(self):
+        """The caller's last check of the round's code before the sandbox
+        runs it (*before_run*): an outcome that ends the loop with nothing
+        run, such as a loader whose dataset waits for the dataflow owner's
+        answer (``loader_datasets.before_the_run``), or None."""
+        yield from ()
+        return self.before_run(self) if self.before_run is not None else None
+
     def _input_contract_gate(self):
         """dev/128: the shape gate, beside the DEC-072 source gate and before
         the sandbox. A gathered input, a list, used as a frame is provably wrong
@@ -623,21 +635,26 @@ class VerifiedRounds:
 
     def _round_codes(self) -> list[str]:
         """The candidate's code and that of each node of the slice the run
-        goes through, the node and every node it reads from
-        (``run_plan.ancestors``, as the runner takes it), as the run writes
-        each node's code: a dataset widget's id is in no literal call before
-        (node_run_code). A node of another branch does not run, so nothing
-        only it reads is looked up, nor downloaded."""
+        goes through (:meth:`_round_nodes`): the codes whose datasets and
+        collections the run is handed, and no others."""
+        return [code for _node, code in self._round_nodes()]
+
+    def _round_nodes(self) -> list[tuple[dict, str]]:
+        """Each node the run goes through, with its code as the run writes
+        it: the node with the candidate as its code, then each node of the
+        slice, the node and every node it reads from (``run_plan.ancestors``,
+        as the runner takes it), all as the build took them (:attr:`spec`). A
+        dataset widget's id is in no literal call before (node_run_code). A
+        node of another branch does not run, so nothing only it reads is
+        looked up, nor downloaded."""
         from utk_curio.backend.app.execution.run_plan import ancestors
 
         dataflow = self.spec.get("dataflow") or {}
         wanted = ancestors(self.node_id, [e for e in dataflow.get("edges") or [] if isinstance(e, dict)])
-        slice_codes = [
-            node_run_code(n)
-            for n in dataflow.get("nodes") or []
-            if isinstance(n, dict) and n.get("id") in wanted
-        ]
-        return [node_run_code({**self.node, "content": self.candidate}), *slice_codes]
+        candidate = {**self.node, "content": self.candidate}
+        return [(candidate, node_run_code(candidate)), *(
+            (n, node_run_code(n)) for n in dataflow.get("nodes") or [] if isinstance(n, dict) and n.get("id") in wanted
+        )]
 
     def _round_dataset_paths(self):
         """``(paths, formats, problems)`` of the datasets the candidate and

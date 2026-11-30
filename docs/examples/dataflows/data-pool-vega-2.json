@@ -76,6 +76,24 @@
     "name": "data-pool-vega-2",
     "task": "",
     "timestamp": 1749534480747,
-    "provenance_id": "data-pool-vega-2"
+    "provenance_id": "data-pool-vega-2",
+    "datasets": [
+      {
+        "datasetId": "data.cityofchicago.green-roofs",
+        "dirName": "data.cityofchicago.green-roofs@1",
+        "origin": "imported",
+        "producerNodeId": null,
+        "consumerNodeIds": [],
+        "installedAt": "2026-08-27T00:00:00Z"
+      },
+      {
+        "datasetId": "data.utk.chicago-boundary",
+        "dirName": "data.utk.chicago-boundary@1",
+        "origin": "imported",
+        "producerNodeId": null,
+        "consumerNodeIds": [],
+        "installedAt": "2026-08-27T00:00:00Z"
+      }
+    ]
   }
 }

@@ -216,6 +216,14 @@ dataset {title} is already installed in this project: tell the user instead of p
 
 proposal {proposal_id} created to install dataset {name}; it awaits the user's explicit review: do NOT assume it was installed
 
+## mint.loader-write-waits-for-the-owner
+
+the loader was not written: it reads {datasets}, which this dataflow does not hold, and only {owner}, who owns the dataflow, adds datasets to it. Curio asked {owner} to add them, and the loader waits for that review: once they are added, Solve this node in the loader's chat builds it. Tell the user so, and do NOT write the loader again
+
+## mint.loader-create-waits-for-the-owner
+
+the loader was not created: it reads {datasets}, which this dataflow does not hold, and only {owner}, who owns the dataflow, adds datasets to it. Curio asked {owner} to add them: once they are added, the loader can be created. Tell the user so, and do NOT create it again
+
 ## mint.package-miss-hint
 
 use the dirName that follows 'package' in the parentheses that end its line of the 'Installed but NOT enlisted in this project' list

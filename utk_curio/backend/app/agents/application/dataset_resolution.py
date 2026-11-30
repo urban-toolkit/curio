@@ -53,9 +53,12 @@ made (``held``): only what the node holds since may end a wait on it.
 from __future__ import annotations
 
 import hashlib
+import io
 import logging
+import tokenize
 import uuid
 from datetime import datetime, timezone
+from typing import NamedTuple
 from utk_curio.backend.app.agents.application import attachments
 from utk_curio.backend.app.agents.application.proposals import plans
 from utk_curio.backend.app.agents.application.turns import delegates
@@ -237,14 +240,97 @@ def _set_askers(record: dict, askers: list[str]) -> None:
 
 
 def held_by(node: dict | None) -> dict:
-    """What *node* holds that may be its source: a digest of its code, read
-    without the spaces that end its lines, and the Data Catalog ids its
-    dataset widgets hold (``code_refs.dataset_widget_ids``). The record of a
-    card offered for the node keeps it (``held``), so that only what the node
-    holds since may end the wait on the card (``grounding._node_own_source``)."""
+    """What *node* holds that may be its source: a digest of its code by its
+    lines (``code``, :func:`_line_digest`, as main kept it), and by its
+    Python tokens when it reads as Python (``tokens``, :func:`_token_digest`),
+    and the Data Catalog ids its dataset widgets hold
+    (``code_refs.dataset_widget_ids``). The record of a card offered for the
+    node keeps it (``held``), and so does a request a build of the node filed
+    (``nodeHeld``), so that only what the node holds since may end a wait on
+    either (:func:`held_since`), its code compared as its language reads it."""
     node = node if isinstance(node, dict) else {}
-    code = "\n".join(line.rstrip() for line in str(node.get("content") or "").splitlines()).strip()
-    return {"code": hashlib.sha256(code.encode("utf-8")).hexdigest(), "datasets": dataset_widget_ids(node)}
+    code = str(node.get("content") or "")
+    tokens = _token_digest(code)
+    return {"code": _line_digest(code), **({"tokens": tokens} if tokens else {}),
+            "datasets": dataset_widget_ids(node)}
+
+
+#: The tokens a code's digest leaves out (:func:`_token_digest`): its
+#: comments, the ends of lines that hold no statement, and the stream's own
+#: marks.
+_UNREAD_TOKENS = frozenset({tokenize.COMMENT, tokenize.NL, tokenize.ENCODING, tokenize.ENDMARKER})
+#: The tokens a code's digest reads by their kind alone: a statement's end
+#: and its indents.
+_KIND_TOKENS = frozenset({tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT})
+
+
+def code_digest(code: str, *, engine: str | None = None) -> str:
+    """The digest a wait compares *code* by, in the language *engine* it
+    runs in (``source_grounding.code_engine``): Python's by its tokens
+    (:func:`_token_digest`), so a comment typed into it changes nothing; any
+    other language's, an unknown one's and Python the tokenizer does not
+    read, such as code cut short, by its lines (:func:`_line_digest`), so
+    JavaScript's ``#`` of a private field, a template literal or a regular
+    expression is code."""
+    tokens = _token_digest(code) if engine == "python" else None
+    return tokens if tokens is not None else _line_digest(code)
+
+
+def _token_digest(code: str) -> str | None:
+    """A digest of *code* by its Python tokens, its comments and blank lines
+    left out and its indents kept; None when the tokenizer does not read it."""
+    try:
+        words = [tokenize.tok_name[token.type] if token.type in _KIND_TOKENS else token.string
+                 for token in tokenize.generate_tokens(io.StringIO(code).readline)
+                 if token.type not in _UNREAD_TOKENS]
+    except (tokenize.TokenError, SyntaxError, UnicodeError):
+        return None
+    return hashlib.sha256("\n".join(words).encode("utf-8", "surrogatepass")).hexdigest()
+
+
+def _line_digest(code: str) -> str:
+    """A digest of *code* by its lines, without the spaces that end them: as
+    main's ``held_by`` kept a node's code, so a wait kept before reads as
+    kept then. Code holding a lone surrogate digests too."""
+    text = "\n".join(line.rstrip() for line in code.splitlines()).strip()
+    return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
+
+
+class Since(NamedTuple):
+    """What a node holds now that it did not when a wait kept what it held
+    (:func:`held_since`)."""
+
+    #: Whether its code changed, as its language reads it.
+    code: bool
+    #: The Data Catalog ids its dataset widgets hold that they did not.
+    datasets: frozenset
+    #: The Data Catalog ids its dataset widgets held that they hold no more.
+    dropped: frozenset
+
+
+def held_since(kept: dict | None, node: dict | None, *, engine: str | None = None) -> Since:
+    """What *node* holds that it did not when *kept*, what a wait kept of it
+    (:func:`held_by`), was kept: the one comparison of every wait, a Dataset
+    Finder's (``grounding._node_own_source``, whose wait a dataset dropped
+    leaves alone, as on main) and a request's of a node no Finder holds
+    (``loader_datasets._asked_for``). Its code is compared as the language
+    *engine* reads it (:func:`code_digest`): Python's by its tokens when the
+    wait kept them, else by its lines, as a wait kept before this kept them.
+    A wait that kept no code, or no datasets, finds none of them changed."""
+    kept = kept if isinstance(kept, dict) else {}
+    node = node if isinstance(node, dict) else {}
+    code = str(node.get("content") or "")
+    tokens = kept.get("tokens") if engine == "python" else None
+    if isinstance(tokens, str):
+        changed = tokens != code_digest(code, engine=engine)
+    else:
+        was = kept.get("code")
+        changed = was is not None and was != _line_digest(code)
+    now = frozenset(dataset_widget_ids(node))
+    then = kept.get("datasets", list(now))
+    then = then if isinstance(then, list) else ([] if not then else list(now))
+    held = frozenset(item for item in then if isinstance(item, str))
+    return Since(changed, now - held, held - now)
 
 
 def _node_of(spec: dict | None, record: dict | None) -> dict | None:
@@ -266,21 +352,6 @@ def held_while_waiting(record: dict | None) -> dict | None:
         return None
     held = record.get("held")
     return dict(held) if isinstance(held, dict) else {}
-
-
-def newer_on_the_node(node: dict | None, since: dict | None) -> tuple[bool, set[str] | None]:
-    """What *node* holds that came after *since*, what it held when the card
-    its source waits on was offered (:func:`held_while_waiting`): whether its
-    code changed since, and the ids its dataset widgets hold that they did
-    not hold then. With *since* None nothing waits on a card, and all of it
-    counts (``True, None``); a record that kept nothing (an empty *since*)
-    counts nothing. A build's grounding counts it once the gate grounds it
-    (``grounding._node_own_source``)."""
-    now = held_by(node)
-    if since is None:
-        return True, None
-    return (since.get("code") not in (None, now["code"]),
-            set(now["datasets"]) - set(since.get("datasets", now["datasets"]) or ()))
 
 
 def mark_candidates_pending(spec: dict, attachment_id: str, *, count: int,
@@ -384,6 +455,64 @@ def source_wait(record: dict | None) -> str | None:
     return None
 
 
+#: What Solve this node tells its row of a source whose install waits for the
+#: dataflow owner's review of an invited editor's request (:func:`reviewer_of`),
+#: which only she applies: the plan's ledger reads such a loader as waiting
+#: for its install.
+WAITS_FOR_REVIEW = "review"
+
+
+def reviewer_of(record: dict | None) -> str | None:
+    """Whom a node's source waits for when its install waits for the review
+    of the dataflow's owner, by its Dataset Finder's *record*: the picks an
+    invited editor asked her to add (``awaitsOwner``: his pick's, or his
+    build's, ``loader_datasets.py``) that she has not added, by her name as
+    the ask kept it (``reviewer``), else an empty name. None when its source
+    waits for no such review."""
+    if source_wait(record) != WAITS_FOR_INSTALL:
+        return None
+    asked = [
+        pick for pick in (record or {}).get("picks") or []
+        if isinstance(pick, dict) and pick.get("awaitsOwner") and not pick.get("installed")
+    ]
+    if not asked:
+        return None
+    return next((str(pick["reviewer"]) for pick in asked if pick.get("reviewer")), "")
+
+
+def owners_review(owner: str | None, what: str, *, drawer: bool = True) -> str:
+    """Whom a wait for the dataflow owner's review waits for, and where she
+    reviews it, after its verb: "for Alice, who owns this dataflow, to add
+    *what* from the requests in the Data Catalog's drawer". The one phrase of
+    a pick's answer, a plan's pause, Solve this node, a plan's Solve and the
+    chat that asked for a loader's build. Without *drawer*, for an editor
+    whose drawer does not list what her own build asked for, it names no
+    drawer."""
+    who = f"{owner}, who owns this dataflow," if owner else "the owner of this dataflow"
+    where = " from the requests in the Data Catalog's drawer" if drawer else ""
+    return f"for {who} to add {what}{where}"
+
+
+#: The evidence kind of a build that waits for the dataflow owner's review of
+#: what its run would read, which no Dataset Finder holds: its run ran
+#: nothing (``loader_datasets._left_unbuilt``).
+AWAITING_OWNER = "awaiting-owner"
+
+
+#: The evidence kind of a build whose run would read, while the dataflow has
+#: editors, a dataset the dataflow does not list by its owner's own record and
+#: that no request asks her for: nothing runs (``loader_datasets.before_the_run``).
+UNLISTED = "unlisted-dataset"
+
+
+def unlisted_said(dataset_ids) -> str:
+    """What every place that says such a build was stopped says of it, the
+    one phrase of its evidence, Solve this node, a plan's pause and the chat
+    that asked: "its run reads *dataset_ids*, which this dataflow does not
+    list"."""
+    return f"its run reads {', '.join(str(dataset_id) for dataset_id in dataset_ids)}, which this dataflow does not list"
+
+
 def waiting_on_user(spec: dict | None) -> dict[str, list[str]]:
     """Who waits for the user to pick a node's source, by attachment id: the
     ids of the nodes it waits on. A node's Dataset Finder waits while its
@@ -398,16 +527,17 @@ def waiting_on_user(spec: dict | None) -> dict[str, list[str]]:
     return _waiting_for(spec, WAITS_FOR_PICK)
 
 
-def waiting_for_search(spec: dict | None) -> dict[str, list[str]]:
+def waiting_for_search(spec: dict | None, listed) -> dict[str, list[str]]:
     """Who waits for the user's ask for another search, by attachment id: the
     ids of the nodes it waits on, as :func:`waiting_on_user` says who waits
     for a pick. A node's Dataset Finder waits while its source waits for
     another search (:func:`source_wait` ``search``: it found no usable
-    source), until the dataflow holds a dataset it did not hold then
-    (:func:`search_ended`), which ends the wait for a build too; and so does
-    each chat that asked for the node's source, while it is on the dataflow.
-    No ledger state of a whole-plan Solve says it: the listing does."""
-    return _waiting_for(spec, WAITS_FOR_SEARCH)
+    source), until the dataflow lists a dataset it did not list then
+    (*listed*, :func:`listed_of`; :func:`search_ended`), which ends the wait
+    for a build too; and so does each chat that asked for the node's source,
+    while it is on the dataflow. No ledger state of a whole-plan Solve says
+    it: the listing does."""
+    return _waiting_for(spec, WAITS_FOR_SEARCH, listed=listed)
 
 
 #: A plan node's ledger states once its code landed, and the run a Solve keeps
@@ -434,16 +564,17 @@ def built_by_a_plan(spec: dict | None) -> set[str]:
     return built
 
 
-def _waiting_for(spec: dict | None, wait: str) -> dict[str, list[str]]:
+def _waiting_for(spec: dict | None, wait: str, *, listed=None) -> dict[str, list[str]]:
     """Who waits for the user on a node's source, by attachment id, while the
     source waits for *wait* (:func:`source_wait`), as the Finder's record
     says it, which the build writes whenever it ends a wait: unless a dataset
-    the dataflow holds since a search found nothing ended it
-    (:func:`search_ended`), or its plan built the node
-    (:func:`built_by_a_plan`). What the person gives the node on the node
-    keeps the wait until a round of the node passes on it. The node's
-    Dataset Finder and every chat that asked for the source (the record's
-    askers, :func:`askers_of`) on the dataflow wait."""
+    the dataflow lists since a search found nothing ended it (*listed*, what
+    it lists, :func:`listed_of`; :func:`search_ended`, which no wait for a
+    pick asks), or its plan built the node (:func:`built_by_a_plan`). What
+    the person gives the node on the node keeps the wait until a round of
+    the node passes on it. The node's Dataset Finder and every chat that
+    asked for the source (the record's askers, :func:`askers_of`) on the
+    dataflow wait."""
     records = attachments.list_attachments(spec or {})
     present = {record.get("attachmentId") for record in records}
     built = built_by_a_plan(spec)
@@ -453,7 +584,7 @@ def _waiting_for(spec: dict | None, wait: str) -> dict[str, list[str]]:
         node_id = target.get("targetId")
         if source_wait(record.get(RECORD_KEY)) != wait or node_id in built:
             continue
-        if search_ended(spec, record):
+        if listed is not None and search_ended(record, listed):
             continue
         if target.get("kind") != "node" or not node_id:
             continue
@@ -838,6 +969,150 @@ def record_selection(spec: dict, attachment_id: str, rows: list[dict], *,
     return record[RECORD_KEY]
 
 
+def record_asked(spec: dict, attachment_id: str, rows: list[dict]) -> dict | None:
+    """Record on the node's Dataset Finder attachment that its source waits
+    for the dataflow owner's review of *rows*, the datasets a loader built for
+    it reads that its dataflow does not list, each a pick that awaits her
+    (``awaitsOwner``): the picks it holds already stay, as do the card it
+    offers, the card a pick was made on and the chats that asked, each of
+    *rows* joining them once. What the node holds now is kept (``held``), so
+    only what it holds since ends the wait (:func:`held_while_waiting`)."""
+    record = attachments.get_attachment(spec, attachment_id)
+    if record is None:
+        return None
+    previous = record.get(RECORD_KEY)
+    previous = previous if isinstance(previous, dict) else {}
+    picks = [pick for pick in previous.get("picks") or [] if isinstance(pick, dict)]
+    asked = {str(row.get("datasetId")) for row in rows}
+    picks = [pick for pick in picks if str(pick.get("datasetId") or "") not in asked] + list(rows)
+    state = {key: value for key, value in previous.items() if key not in ("next", "declined")}
+    state.update({
+        "status": STATE_AWAITING_INSTALL,
+        "picks": picks,
+        "recordedAt": _now(),
+        "held": held_by(_node_of(spec, record)),
+    })
+    _set_askers(state, askers_of(previous))
+    record[RECORD_KEY] = state
+    record["revision"] = int(record.get("revision", 1)) + 1
+    return state
+
+
+def goal_digest(node: dict | None) -> str:
+    """A digest of *node*'s goal, which a declined dataset is kept against:
+    a changed goal asks again."""
+    words = " ".join(str((node or {}).get("goal") or "").split())
+    return hashlib.sha256(words.encode("utf-8")).hexdigest()
+
+
+def _waits_on(pick: object, request: dict) -> bool:
+    """Whether *pick* waits for the dataflow owner's review of *request*, a
+    request for a dataset: the request it was asked by (``requestId``), or,
+    for a pick recorded before picks named their request, its dataset."""
+    if not isinstance(pick, dict) or not pick.get("awaitsOwner") or pick.get("installed"):
+        return False
+    request_id = str(request.get("proposalId") or "")
+    return (str(pick.get("datasetId") or "") == str(request.get("datasetId") or "")
+            and str(pick.get("requestId") or request_id) == request_id)
+
+
+def mark_declined(spec: dict, request: dict, *, owner: str, left: str | None = None,
+                  moved: str | None = None) -> list[str]:
+    """The dataflow's owner, *owner* by name, dismissed *request*, the
+    request for a dataset: each node whose source waited for her review of it
+    waits no longer. Its record keeps what she declined, against the node's
+    goal (``declined``, :func:`declined_of`), and says so to every tab
+    (``next``): nothing asks her for it again until a new pick, or a changed
+    goal. The picks waiting for it are no source (``confirmed_source`` reads
+    none). A pick that waits on another request for the dataset, another
+    editor's copy of it, waits on (:func:`_waits_on`). When her Apply
+    refused the request, which stood no more, the record says why in place
+    of her decline: *left*, the names of the editors who asked for it and
+    left the dataflow, or *moved*, the name of the one whose store it copies
+    from, which is no longer his. Returns the attachment ids whose record
+    changed."""
+    dataset_id = str(request.get("datasetId") or "")
+    changed: list[str] = []
+    for record in attachments.list_attachments(spec):
+        state = record.get(RECORD_KEY)
+        if not isinstance(state, dict) or state.get("status") != STATE_AWAITING_INSTALL:
+            continue
+        picks = [pick for pick in state.get("picks") or [] if isinstance(pick, dict)]
+        waiting = [pick for pick in picks if _waits_on(pick, request)]
+        if not waiting:
+            continue
+        state["status"] = STATE_UNRESOLVED
+        state["declined"] = {"datasetId": dataset_id, "name": str(waiting[0].get("name") or dataset_id),
+                             "by": owner, "goal": goal_digest(_node_of(spec, record)),
+                             **({"moved": moved} if moved else {"left": left} if left else {})}
+        state["next"] = declined_said(state["declined"])
+        state["recordedAt"] = _now()
+        record["revision"] = int(record.get("revision", 1)) + 1
+        changed.append(record.get("attachmentId"))
+    return changed
+
+
+def declined_said(declined: dict) -> str:
+    """What every place that says a dataset was declined says of it: who
+    declined adding which, or, for a request her Apply refused since it stood
+    no more, why: the editors who asked for it left the dataflow (``left``),
+    or the store it copies from is no longer its asker's (``moved``); and
+    what the user may do instead."""
+    name = declined.get("name") or declined.get("datasetId")
+    if declined.get("moved"):
+        return (f"{name} was not added to this dataflow, since the Data Catalog {declined['moved']} asked for it "
+                f"from is no longer {declined['moved']}'s: pick another source, or change the loader's goal")
+    if declined.get("left"):
+        left = str(declined["left"])
+        return (f"{left[:1].upper()}{left[1:]}, who asked for {name}, left this dataflow, so it was not added: "
+                "pick another source, or change the loader's goal")
+    return (f"{declined.get('by') or 'The owner'} declined adding {name} "
+            "to this dataflow: pick another source, or change the loader's goal")
+
+
+def declined_of(record: dict | None, node: dict | None) -> dict | None:
+    """What the dataflow's owner declined to add for *node*, by its Dataset
+    Finder's *record* (:func:`mark_declined`), while the node's goal is the
+    one it was declined against; None once a pick or a changed goal asks
+    anew."""
+    declined = (record or {}).get("declined") if isinstance(record, dict) else None
+    if not isinstance(declined, dict) or record.get("status") != STATE_UNRESOLVED:
+        return None
+    return declined if declined.get("goal") == goal_digest(node) else None
+
+
+def release_awaited(spec: dict, request: dict, *, nodes: set | None = None) -> list[str]:
+    """What a build of the owner's asked her for (*request*, ``herBuild``)
+    needs her review no more: the dataflow has no editors left, and her runs
+    read her store, as on main. Each pick waiting on that request is a source
+    as it is, held in her store (``imported``), and a record none of whose
+    picks waits any more is resolved, as an install resolves it
+    (:func:`mark_dataset_installed`): with *nodes*, only the records of those
+    nodes, hers. Returns the attachment ids whose record changed."""
+    changed: list[str] = []
+    for record in attachments.list_attachments(spec):
+        state = record.get(RECORD_KEY)
+        if not isinstance(state, dict) or state.get("status") != STATE_AWAITING_INSTALL:
+            continue
+        if nodes is not None and str((_node_of(spec, record) or {}).get("id") or "") not in nodes:
+            continue
+        picks = [pick for pick in state.get("picks") or [] if isinstance(pick, dict)]
+        waiting = [pick for pick in picks if _waits_on(pick, request)]
+        if not waiting:
+            continue
+        for pick in waiting:
+            pick.pop("awaitsOwner", None)
+            pick.pop("reviewer", None)
+            pick["imported"] = True
+        if not any(_needs_install(pick) for pick in picks):
+            state["status"] = STATE_RESOLVED
+            state.pop("next", None)
+        state["recordedAt"] = _now()
+        record["revision"] = int(record.get("revision", 1)) + 1
+        changed.append(record.get("attachmentId"))
+    return changed
+
+
 def mark_dataset_installed(spec: dict, dataset_id: str) -> list[str]:
     """An applied ``dataset.install`` resolves every node awaiting exactly that
     dataset: every attachment whose source record waits for it. Returns the
@@ -864,10 +1139,34 @@ def mark_dataset_installed(spec: dict, dataset_id: str) -> list[str]:
     return changed
 
 
+def listed_of(user_key: str, project_id: str, spec: dict | None = None) -> set[str]:
+    """What the dataflow *project_id*, which the store *user_key*, its
+    owner's, holds, lists: the one rule every reader of it reads. While the
+    dataflow has editors (``repo.editors_of``), its owner's own record
+    (``installed.listed_by_the_owner``), of the folders its refs still name
+    (those of *spec* when given), never a ref of its doc alone, which an
+    editor's tab writes too. With none, its doc's refs (:func:`held_datasets`,
+    of *spec* when given, else of the dataflow as it is now), which only she
+    and agents working for her write: a legacy ref with no folder counts, as
+    on main."""
+    from utk_curio.backend.app.projects import repositories as projects_repo
+
+    if projects_repo.editors_of(project_id):
+        from utk_curio.backend.app.datasets.repositories.installed import listed_by_the_owner
+
+        return listed_by_the_owner(user_key, project_id, spec=spec)
+    if spec is None:
+        from utk_curio.backend.app.collaboration import dataflow_docs
+
+        spec = dataflow_docs.read(user_key, project_id)
+    return held_datasets(spec)
+
+
 def held_datasets(spec: dict | None) -> set[str]:
-    """The ids of the datasets the dataflow of *spec* holds: the refs Add to
-    project, an applied install and an owner's Apply of an editor's request
-    write."""
+    """The ids of the datasets the dataflow of *spec*'s doc holds: the refs
+    Add to project, an applied install and an owner's Apply of an editor's
+    request write, and any ref a tab wrote. What the dataflow lists is
+    :func:`listed_of`."""
     refs = ((spec or {}).get("dataflow") or {}).get("datasets") or []
     return {
         str(ref.get("datasetId") or ref.get("id"))
@@ -929,13 +1228,15 @@ def installs_awaited(spec: dict | None) -> set[str]:
     return awaited
 
 
-def settle_installs(spec: dict) -> list[str]:
+def settle_installs(spec: dict, listed: set[str]) -> list[str]:
     """Resolve every pick that waits for the install of a dataset the
-    dataflow of *spec* holds now, however it got there: Add to project from
-    the Data Catalog, the owner's Apply of an editor's request, or an applied
-    ``dataset.install``. Returns the attachment ids whose record resolved."""
+    dataflow of *spec* lists now (*listed*, :func:`listed_of`), however she
+    added it: Add to project from the Data Catalog, her Apply of an editor's
+    request, or an applied ``dataset.install``. While the dataflow has
+    editors, a ref an editor's tab wrote settles nothing. Returns the
+    attachment ids whose record resolved."""
     changed: list[str] = []
-    for dataset_id in sorted(installs_awaited(spec) & held_datasets(spec)):
+    for dataset_id in sorted(installs_awaited(spec) & set(listed)):
         changed += mark_dataset_installed(spec, dataset_id)
     return changed
 
@@ -1415,7 +1716,7 @@ def found_nothing_said(finder_name: str | None, *, rounds: int = 0) -> str:
             "then pick a source on its card")
 
 
-def mark_found_nothing(spec: dict, attachment_id: str, *, detail: str, asked_by: str | None = None,
+def mark_found_nothing(spec: dict, attachment_id: str, *, detail: str, listed, asked_by: str | None = None,
                        rounds: int = 0) -> dict | None:
     """Record that the node's Dataset Finder *attachment_id*, asked before
     the node's first round, found no usable source while nothing is tied to
@@ -1423,8 +1724,9 @@ def mark_found_nothing(spec: dict, attachment_id: str, *, detail: str, asked_by:
     :func:`source_wait` reads as ``search``), with why (*detail*), the chat
     that asked (*asked_by*) beside the chats that asked before, which the
     card a search in the Finder's chat offers next reaches (:func:`offer_from_chat`),
-    and the datasets the dataflow holds now, so that one it holds since ends
-    the wait (:func:`search_ended`). The few rounds another source gave the
+    and the datasets the dataflow lists now (*listed*, :func:`listed_of`), so
+    that one it lists since ends the wait (:func:`search_ended`). The few
+    rounds another source gave the
     node, when they failed first (*rounds*), are kept as ``roundsFailed``,
     which a plan's pause says. A card the record named, offered while nothing
     waited, stays named, so a pick on it is read against it. A pick, or
@@ -1440,7 +1742,7 @@ def mark_found_nothing(spec: dict, attachment_id: str, *, detail: str, asked_by:
         return None
     state: dict = {
         "status": STATE_FOUND_NOTHING, "detail": str(detail or "")[:300], "recordedAt": _now(),
-        "dataflowDatasets": sorted(held_datasets(spec)),
+        "dataflowDatasets": sorted(str(dataset_id) for dataset_id in listed or ()),
     }
     offered = current.get("discoveryId") if isinstance(current, dict) else None
     if isinstance(offered, str) and offered:
@@ -1453,19 +1755,22 @@ def mark_found_nothing(spec: dict, attachment_id: str, *, detail: str, asked_by:
     return state
 
 
-def search_ended(spec: dict | None, finder: dict | None) -> bool:
+def search_ended(finder: dict | None, listed) -> bool:
     """Whether the wait of the node of the Dataset Finder *finder*, whose
-    search found no usable source, ended since, by what the dataflow holds:
-    a dataset it did not hold when the Finder found nothing (Add to project),
-    which is tied to every loader of it (``grounding.datasets_tied_to``), so
-    the node's rounds may load it. The plan's ledger and a Solve's resolver
-    read it alike: the node waits for nothing, and its rounds run. False for
-    any other record."""
+    search found no usable source, ended since, by what the dataflow lists
+    (*listed*, :func:`listed_of`): a dataset it did not list when the Finder
+    found nothing (her Add to project), which is tied to every loader of it
+    (``grounding.datasets_tied_to``), so the node's rounds may load it. While
+    the dataflow has editors, a ref an editor's tab wrote into its doc ends
+    no wait. The plan's ledger and a Solve's resolver read it alike: the node
+    waits for nothing, and its rounds run. False for any other record."""
     state = (finder or {}).get(RECORD_KEY)
     if not isinstance(state, dict) or state.get("status") != STATE_FOUND_NOTHING:
         return False
     then = state.get("dataflowDatasets")
-    return isinstance(then, list) and bool(held_datasets(spec) - {str(dataset_id) for dataset_id in then})
+    return isinstance(then, list) and bool(
+        {str(dataset_id) for dataset_id in listed or ()} - {str(dataset_id) for dataset_id in then}
+    )
 
 
 def rounds_failed(finder: dict | None) -> int:
@@ -1478,10 +1783,10 @@ def rounds_failed(finder: dict | None) -> int:
     return count if isinstance(count, int) and not isinstance(count, bool) and count > 0 else 0
 
 
-def searches_ended(spec: dict | None) -> bool:
-    """Whether the wait of any node of *spec* for another search ended
-    (:func:`search_ended`)."""
-    return any(search_ended(spec, record) for record in attachments.list_attachments(spec or {}))
+def searches_ended(spec: dict | None, listed) -> bool:
+    """Whether the wait of any node of *spec* for another search ended, by
+    what the dataflow lists (*listed*, :func:`listed_of`; :func:`search_ended`)."""
+    return any(search_ended(record, listed) for record in attachments.list_attachments(spec or {}))
 
 
 def wait_for_another_search(user_key: str, project_id: str, node: dict, *, asked_by: str | None = None,
@@ -1508,7 +1813,9 @@ def wait_for_another_search(user_key: str, project_id: str, node: dict, *, asked
         if finder is None:
             return None
         detail = found_nothing_said(_finder_name(user_key, finder), rounds=rounds)
-        if mark_found_nothing(spec, finder["attachmentId"], detail=detail, asked_by=asked_by, rounds=rounds) is None:
+        if mark_found_nothing(spec, finder["attachmentId"], detail=detail,
+                              listed=listed_of(user_key, project_id, spec), asked_by=asked_by,
+                              rounds=rounds) is None:
             return None
         dataflow_docs.write(user_key, project_id, spec, dataflow_docs.by_curio(user_key, "dataset"))
         builder = spec_reads._node_attachment_declaring(spec, "node.content.generate", node_id, user_key=user_key)

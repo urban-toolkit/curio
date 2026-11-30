@@ -20,6 +20,7 @@ from utk_curio.backend.app.agents.domain import map_edits
 from utk_curio.backend.app.agents.domain import node_settings
 from utk_curio.backend.app.agents.domain import widget_grammar
 from utk_curio.backend.app.agents.domain.counts import count_label
+from utk_curio.backend.app.agents.application import loader_datasets as agents_loader_datasets
 from utk_curio.backend.app.agents.application import tool_rounds as agents_tool_rounds
 from utk_curio.backend.app.agents.application.proposals import acquire as agents_acquire
 from utk_curio.backend.app.agents.application.proposals import cards as agents_cards
@@ -700,6 +701,12 @@ def _mint_node_content_write(
     unpublishable = dashboards.refusal(user_key, project_id, node, proposed)
     if unpublishable:
         return agents_tool_rounds._refuse_params(unpublishable)
+    # An editor's write of a loader whose code reads a dataset the dataflow
+    # does not list waits for the owner's review; hers asks or adds once it
+    # landed.
+    held = agents_loader_datasets.before_a_write(user_key, project_id, loop_ctx, node, proposed)
+    if held is not None:
+        return held
     # The node as the user knows it, the way node.create names one: its kind,
     # and its title when it has one (#506).
     node_name = _node_display_name(node, entry)
@@ -714,7 +721,10 @@ def _mint_node_content_write(
     }
     if verdict.source:
         part["source"] = verdict.source
-    return agents_changes.land(user_key, project_id, loop_ctx, spec, change, part)
+    landed = agents_changes.land(user_key, project_id, loop_ctx, spec, change, part)
+    if landed[0] == agents_changes.LANDED:
+        agents_loader_datasets.after_a_write(user_key, project_id, loop_ctx, node, proposed)
+    return landed
 
 
 #: What node.settings.write changes, in the order its schema lists them: the
@@ -958,6 +968,10 @@ def _mint_node_create(
     unreadable = None if starter is not None else map_edits.refusal(user_key, project_id, entry["id"], proposed)
     if unreadable:
         return agents_tool_rounds._refuse_params(unreadable)
+    loader = {"type": entry["id"], "metadata": {"widgets": widgets}}
+    held = agents_loader_datasets.before_a_write(user_key, project_id, loop_ctx, loader, proposed, created=True)
+    if held is not None:
+        return held
     goal = params.get("goal")
     goal = goal.strip() if isinstance(goal, str) and goal.strip() else None
     # dev/105 A2 (additive): the node's HEADER. The note behavior renders
@@ -1022,6 +1036,7 @@ def _mint_node_create(
     outcome = agents_changes.land(user_key, project_id, loop_ctx, spec, landing, part)
     if outcome[0] == agents_changes.LANDED:
         loop_ctx["_note_creates"] = loop_ctx.get("_note_creates", 0) + 1  # A13 index
+        agents_loader_datasets.after_a_write(user_key, project_id, loop_ctx, loader, proposed)
     return outcome
 
 

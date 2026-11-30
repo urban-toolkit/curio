@@ -77,9 +77,9 @@ class TestReachability:
     ):
         driver = _driver(client, user_and_token, monkeypatch)
         # A plan names the datasets its loaders read: a loader reading one
-        # the attempt does not install (data-pool-vega-2's shipped ones) asks
-        # its Dataset Finder first otherwise, which the oracle answers with
-        # no card, and is then built only from a dataset tied to it.
+        # the attempt does not install asks its Dataset Finder first
+        # otherwise, which the oracle answers with no card, and is then built
+        # only from a dataset tied to it.
         result = oracle_attempt(
             fixture, driver, templates=TEMPLATES, example=_example(fixture), name_uninstalled_reads=True,
         )
@@ -862,11 +862,13 @@ class TestResolutionModePackageDependencies:
 
 
 class TestResolutionModeDataset:
-    """A declared dataset left uninstalled. The route may be a reviewed
-    ``dataset.install`` or grounding by catalog id; the report says which, and
-    either way nothing is invented."""
+    """A declared dataset the dataflow does not hold yet. The route may be a
+    reviewed ``dataset.install`` or grounding by catalog id; the report says
+    which, and either way nothing is invented. A dataset Curio ships that the
+    loader a plan's Solve builds reads joins the dataflow, as a pick of it
+    does (``loader_datasets``)."""
 
-    def test_a_catalog_dataset_grounds_by_id_without_being_installed(
+    def test_a_catalog_dataset_grounded_by_id_joins_the_dataflow_its_loader_reads_it_in(
         self, client, user_and_token, tmp_curio, monkeypatch
     ):
         driver = _driver(client, user_and_token, monkeypatch)
@@ -878,20 +880,21 @@ class TestResolutionModeDataset:
             ONE, driver, templates=TEMPLATES, example=_example(ONE),
             provision_datasets=False, name_uninstalled_reads=True,
         )
-        # The loader still landed: the catalog resolves the id, so the source is
-        # grounded (dev/114) even though the project never installed it.
+        # The loader landed: the catalog resolves the id, so the source is
+        # grounded (dev/114) though no one added the dataset before.
         loader = [
             node for node in attempt_mod.spec_nodes(result.spec)
             if node.get("type") == "curio.builtin/data-loading"
         ]
         assert loader and (loader[0].get("content") or "").strip()
         assert "curio_data_path" in loader[0]["content"]
-        # And the harness reports the unresolved DECLARATION rather than
-        # pretending the dependency was satisfied.
-        assert result.scored.comparison.dependencies.datasets_missing == tuple(
-            ONE.required["datasets"]
-        )
-        assert "dependency-unresolved" in result.score.categories
+        # The plan's Solve that built it added the dataset Curio ships to the
+        # dataflow, so the declaration holds, as the harness reports.
+        refs = {ref.get("datasetId") for ref in (result.spec.get("dataflow") or {}).get("datasets") or []
+                if isinstance(ref, dict)}
+        assert set(ONE.required["datasets"]) <= refs, refs
+        assert result.scored.comparison.dependencies.datasets_missing == ()
+        assert "dependency-unresolved" not in result.score.categories
 
     def test_a_reviewed_dataset_install_resolves_the_declaration(
         self, client, user_and_token, tmp_curio, monkeypatch

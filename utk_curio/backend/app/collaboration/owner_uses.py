@@ -26,6 +26,12 @@ which tells each change to :func:`noted` with the transaction that made it).
   stays out of it, so an editor's run reads it from the editor's own store or
   the shared catalog, as any item the owner's store does not hold, until the
   owner names it herself.
+* A transaction that took in more than its own input carried, what another
+  input left waiting for it, is no one's, whatever its origin: an editor's
+  tab can make a change wait for the owner's next one and land in its
+  transaction (``dataflow_docs._its_own``). It names nothing anew on the
+  record, and with the owner's origin what it takes out leaves the record
+  (:func:`noted_taking_out`).
 
 The record is ``owner-uses.json`` beside the spec, which the doc does not
 carry and no tab receives. A dataflow without one, made before the record was
@@ -68,7 +74,16 @@ _FIELDS = frozenset({
 #: The key of a node's map that holds its ``metadata``, and the keys a change
 #: of which may change the items the node names: its type and its metadata.
 _METADATA = next(name for name, place in _LAYOUT["node"].items() if place == doc_mapping.METADATA)
-_NODE_KEYS = frozenset({_LAYOUT["node"]["type"], _METADATA})
+_TYPE = _LAYOUT["node"]["type"]
+_NODE_KEYS = frozenset({_TYPE, _METADATA})
+#: The keys of a node's map no change of which changes what the node names:
+#: the layout's own but its type and its metadata (its code, place, size,
+#: title, goal, ports, pin and widgets, which a drag, typing and a widget's
+#: value write). Any other key, its type or its metadata's bound models, or a
+#: key the layout does not give a node, which the doc reads over the node's
+#: fields (``doc_mapping._node_out``: an "id" key is read as the node's id),
+#: is noted.
+_UNNAMING_NODE_KEYS = doc_mapping.NODE_DOC_KEYS - _NODE_KEYS
 #: The setting of a node's ``metadata`` that binds models to it.
 _MODEL_REFS = "modelRefs"
 #: The entry, in :func:`entries`, of each package a lockfile names.
@@ -116,7 +131,12 @@ def entries(dataflow) -> Counter:
     the folder it names, each lockfile entry, the package of each node's type,
     and each model a node binds (``spec_packages.named_package``,
     ``named_model_package``). An entry written anew is another entry: a ref
-    written again, a node added, a model bound to another node."""
+    written again, one more node of a type, one more node binding a model.
+    A node is counted by its type and its bindings alone, never by its id or
+    its place among the nodes: an editor's tab writes a node's id, and an
+    owner's write of the nodes, which the doc holds whole when their ids
+    cannot each key them, may move a node or drop its key, which named
+    nothing anew."""
     from utk_curio.backend.app.packages.domain.spec_packages import named_model_package, named_package
 
     out: Counter = Counter()
@@ -132,25 +152,54 @@ def entries(dataflow) -> Counter:
         if isinstance(entry, str) and entry:
             out[(PACKAGES, entry, _LOCKFILE)] += 1
     nodes = dataflow.get("nodes")
-    for index, node in enumerate(nodes if isinstance(nodes, list) else ()):
+    for node in nodes if isinstance(nodes, list) else ():
         if not isinstance(node, dict):
             continue
-        node_id = node.get("id") if isinstance(node.get("id"), str) else f"#{index}"
         package = named_package(node.get("type"))
         if package:
-            out[(PACKAGES, package, f"node {node_id} {node.get('type')}")] += 1
+            out[(PACKAGES, package, f"node {node.get('type')}")] += 1
         metadata = node.get("metadata")
         bound = metadata.get(_MODEL_REFS) if isinstance(metadata, dict) else None
         for ref in bound if isinstance(bound, list) else ():
             model = named_model_package(ref.get("id") if isinstance(ref, dict) else None)
             if model:
-                out[(PACKAGES, model, f"node {node_id} model {_text(ref)}")] += 1
+                out[(PACKAGES, model, f"node model {_text(ref)}")] += 1
     return out
 
 
 def _items(named: Iterable) -> frozenset:
     """The items *named*, entries of :func:`entries`, name."""
     return frozenset((kind, item) for kind, item, _entry in named)
+
+
+def _an_add(entry: tuple, before: Counter, after: Counter) -> bool:
+    """Whether *entry*, a ``datasets`` ref an owner's change wrote that
+    *before* did not hold, adds its folder to her record: more refs name the
+    folder than before, or it is an install's ref, stamped anew
+    (``installedAt``), which takes the place of the refs of its dataset
+    (``mutations.install_dataset``). A ref written again in place keeps its
+    stamp, as her Unpublish keeps it (``mutations.clearing_published``)."""
+    folder = entry[1]
+    if _refs_naming(folder, after) > _refs_naming(folder, before):
+        return True
+    return _installed_at(entry) not in {_installed_at(held) for held in before
+                                        if held[0] == DATASETS and held[1] == folder}
+
+
+def _refs_naming(folder: str, named: Counter) -> int:
+    """How many ``datasets`` refs of the entries *named* name *folder*."""
+    return sum(count for (kind, item, _entry), count in named.items() if kind == DATASETS and item == folder)
+
+
+def _installed_at(entry: tuple) -> Optional[str]:
+    """When the ``datasets`` ref of *entry* says it was installed, if it says
+    it as text, as an install writes it: any other value is none."""
+    try:
+        ref = json.loads(entry[2])
+    except (TypeError, ValueError):
+        return None
+    stamp = ref.get("installedAt") if isinstance(ref, dict) else None
+    return stamp if isinstance(stamp, str) else None
 
 
 def _dataflow_of(spec) -> dict:
@@ -238,22 +287,41 @@ def changed(user_key: str, project_id: str, before: Counter, after: Counter, *, 
     item it named anew and takes off it each item the dataflow names nowhere
     now; anyone else's leaves it as it is. *backfilled*: the packages the
     change named in a lockfile that named none, which read as them already,
-    from the dataflow's nodes; their lockfile entries name nothing anew. A
-    dataflow with no record yet is first recorded with *before*."""
+    from the dataflow's nodes; their lockfile entries name nothing anew. Only
+    her adds name a dataset's folder anew (:func:`_an_add`): a ref she writes
+    again in place, as her Unpublish rewrites one
+    (``mutations.clearing_published``), names nothing anew, so the folder of a
+    ref an editor wrote stays off the record. A dataflow with no record yet
+    is first recorded with *before*. Never raises: what a ref holds never
+    fails the change that wrote it, which the record then leaves as it was."""
     try:
         path = _path(user_key, project_id)
     except (OSError, ValueError):
         return
     with _record_lock(user_key, project_id):
         held = _read(path)
-        record = held if held is not None else Record(_items(before))
-        if by_owner:
-            anew = after - before
-            for package in backfilled:
-                anew.pop((PACKAGES, package, _LOCKFILE), None)
-            record = Record((record.items | _items(anew)) - (_items(before) - _items(after)))
+        try:
+            record = _recorded_after(held, before, after, by_owner=by_owner, backfilled=backfilled)
+        except Exception:  # noqa: BLE001 - the change stands; the record stays as it was
+            logger.exception("dataflow %s: what its change names does not read; its record stays", project_id)
+            return
         if record != held:
             _write(path, record)
+
+
+def _recorded_after(held: Optional[Record], before: Counter, after: Counter, *, by_owner: bool,
+                    backfilled: Iterable[str]) -> Record:
+    """The record *held* (none yet: what *before* names) once a change named
+    *after* in place of *before* (:func:`changed`)."""
+    record = held if held is not None else Record(_items(before))
+    if not by_owner:
+        return record
+    anew = after - before
+    for package in backfilled:
+        anew.pop((PACKAGES, package, _LOCKFILE), None)
+    for entry in [entry for entry in anew if entry[0] == DATASETS and not _an_add(entry, before, after)]:
+        anew.pop(entry)
+    return Record((record.items | _items(anew)) - (_items(before) - _items(after)))
 
 
 def forget(user_key: str, project_id: str) -> None:
@@ -290,6 +358,26 @@ def packages_put_in(user_key: str, project_id: str, packages: Iterable[str]) -> 
             _write(path, record)
 
 
+def noted_taking_out(entry) -> None:
+    """After a transaction on the open doc *entry*, under its lock, whose
+    origin is the owner's but that is no one's own: it took in what another
+    input left waiting for it (``dataflow_docs._its_own``). What it names
+    anew stays off the record, and each item the dataflow names nowhere
+    after it leaves the record, as her own change takes it off: in doubt, an
+    item leaves her editors' reach, and never comes into it. Never raises:
+    the doc's change stands."""
+    if not entry.uses_touched:
+        return
+    entry.uses_touched = False
+    before, entry.uses = entry.uses, _named_in(entry)
+    if before is None or entry.uses is None or before == entry.uses:
+        return
+    named = _items(entry.uses)
+    # The entries it found whose items the dataflow names still: nothing anew.
+    left = Counter({held: count for held, count in before.items() if (held[0], held[1]) in named})
+    changed(entry.user_key, entry.project_id, before, left, by_owner=True)
+
+
 # ---------------------------------------------------------------------------
 # An open doc's changes
 # ---------------------------------------------------------------------------
@@ -298,22 +386,27 @@ def watch(entry) -> None:
     """Start knowing what the open doc *entry* (``dataflow_docs._OpenDoc``)
     names (``entry.uses``), and note each transaction on it that may change
     that (``entry.uses_touched``): one that changes the ``dataflow`` map's
-    datasets, lockfile or nodes held whole, that adds, removes or replaces a
-    node, or that changes a node's type, its metadata or the models bound to
-    it. Typing in a node's code, a drag and a widget's value are none. Called
-    as the doc is attached to the entry, under its lock."""
+    datasets, lockfile or nodes held whole, or anything nested in them, as a
+    tab may hold them, that adds, removes or replaces a node, or that changes
+    a node's type, its metadata or the models bound to it, however deep. Each
+    transaction is then noted as its origin's (:func:`noted`), so a ref an
+    editor's tab put inside a nested list is his. Typing in a node's code, a
+    drag and a widget's value are none. Called as the doc is attached to the
+    entry, under its lock."""
     doc = entry.doc
     entry.uses = _named_in(entry)
     entry.uses_touched = False
     fields = doc.get("dataflow", type=Map)
     nodes = doc.get("nodes", type=Map)
 
-    def on_fields(event) -> None:
+    def on_fields(events) -> None:
         try:
-            touched = bool(_FIELDS & set(getattr(event, "keys", None) or {}))
+            for event in events:
+                path = list(event.path)
+                if (path[0] in _FIELDS) if path else bool(_FIELDS & set(getattr(event, "keys", None) or {})):
+                    entry.uses_touched = True
+                    return
         except Exception:  # noqa: BLE001 - an event that does not read is taken as a change
-            touched = True
-        if touched:
             entry.uses_touched = True
 
     def on_nodes(events) -> None:
@@ -322,14 +415,16 @@ def watch(entry) -> None:
                 path = list(event.path)
                 keys = set(getattr(event, "keys", None) or {})
                 if (not path
-                        or (len(path) == 1 and keys & _NODE_KEYS)
-                        or (len(path) == 2 and path[1] == _METADATA and _MODEL_REFS in keys)):
+                        or (len(path) == 1 and keys - _UNNAMING_NODE_KEYS)
+                        or (len(path) > 1 and path[1] not in _UNNAMING_NODE_KEYS and path[1] != _METADATA)
+                        or (len(path) == 2 and path[1] == _METADATA and _MODEL_REFS in keys)
+                        or (len(path) > 2 and path[1] == _METADATA and path[2] == _MODEL_REFS)):
                     entry.uses_touched = True
                     return
         except Exception:  # noqa: BLE001 - an event that does not read is taken as a change
             entry.uses_touched = True
 
-    entry.uses_watching = (fields, nodes, fields.observe(on_fields), nodes.observe_deep(on_nodes))
+    entry.uses_watching = (fields, nodes, fields.observe_deep(on_fields), nodes.observe_deep(on_nodes))
 
 
 def _named_in(entry) -> Optional[Counter]:
@@ -356,4 +451,7 @@ def noted(entry, *, by_owner: bool, backfilled: Iterable[str] = ()) -> None:
     before, entry.uses = entry.uses, _named_in(entry)
     if before is None or entry.uses is None or before == entry.uses:
         return
-    changed(entry.user_key, entry.project_id, before, entry.uses, by_owner=by_owner, backfilled=backfilled)
+    try:
+        changed(entry.user_key, entry.project_id, before, entry.uses, by_owner=by_owner, backfilled=backfilled)
+    except Exception:  # noqa: BLE001 - the doc's change stands whatever its record makes of it
+        logger.exception("dataflow %s: the record of what its owner put in was not kept", entry.project_id)
