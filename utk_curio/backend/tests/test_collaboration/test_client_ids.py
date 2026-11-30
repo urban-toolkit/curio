@@ -414,6 +414,35 @@ def test_no_tab_writes_or_sets_a_presence_under_the_servers_own_id(room):
     assert _refused([ack]), ack
 
 
+def test_a_doc_that_opens_again_under_a_client_id_a_tab_holds_takes_another(room, monkeypatch):
+    """No person ever holds the server's id: a doc that opens again and draws
+    the client id one of its tabs writes under takes another, so that tab's
+    next keys are hers and land, never the server's, which the door refuses
+    from a tab."""
+    from pycrdt import Doc
+
+    from utk_curio.backend.app.collaboration import doc_mapping
+
+    alice = room.tab("alice")
+    _typed(alice, "a")
+    drawn = [alice.doc.client_id]
+    made = doc_mapping.new_doc
+
+    def new_doc():
+        if drawn:
+            return Doc(allow_multithreading=True, client_id=drawn.pop())
+        return made()
+
+    monkeypatch.setattr(doc_mapping, "new_doc", new_doc)
+    room.restart()
+    assert alice.sync()["ok"] is True
+    acks = _typed(alice, "b")
+
+    assert room.server_id() != alice.doc.client_id, "the server's doc writes under her client id"
+    assert all(ack.get("ok") for ack in acks), acks
+    assert _code(room.flow(), "hers") == CODE["hers"] + "ab"
+
+
 def test_his_presence_under_her_id_is_dropped_while_she_is_here_and_once_she_left(room):
     """(h) His presence, or its removal, under her client id is dropped while
     her socket is here. Once it left, the doc took his state under her id,
@@ -680,6 +709,64 @@ def test_a_person_holds_a_capped_count_of_ids_with_no_structs_the_least_recently
     assert named[1] not in states, "another person took an id bob still holds"
     assert states[bob.doc.client_id]["pointer"] == OWN, "the id of bob's tab here went"
     assert states[10 ** 7]["user"]["user_id"] == room.users["bob"].id
+
+
+def test_a_bindings_file_a_crash_cut_short_reads_to_its_last_whole_line(room):
+    """A crash in the middle of a line leaves it cut short: the doc opens on
+    the lines before it, and its tabs type on."""
+    alice, bob = room.tab("alice"), room.tab("bob")
+    _typed(alice, "a")
+    path = room.bindings_file()
+    with open(path, "a", encoding="utf-8") as file:
+        file.write('{"client": 12345, "hol')
+    room.restart()
+    for tab in (alice, bob):
+        assert tab.sync()["ok"] is True
+
+    acks = _typed(alice, "b") + _typed(bob, "z", node="his")
+
+    assert all(ack.get("ok") for ack in acks), acks
+    assert _code(room.flow(), "hers") == CODE["hers"] + "ab"
+    assert all(line.endswith("}") for line in path.read_text(encoding="utf-8").splitlines())
+
+
+def test_a_doc_whose_bindings_cannot_be_written_does_not_open_and_opens_once_they_can(room):
+    """A doc never opens with client ids it cannot keep: its tabs are told it
+    is not available now, and ask again. Once the file can be written, the
+    same doc opens, never one built anew."""
+    alice = room.tab("alice")
+    _typed(alice, "a")
+    doc_id = alice.doc_id
+    path = room.bindings_file()
+    path.unlink(missing_ok=True)
+    path.mkdir()
+    room.restart()
+
+    assert alice.sync() == {"ok": False, "error": "unavailable"}
+    path.rmdir()
+    assert alice.sync()["ok"] is True
+    assert alice.doc_id == doc_id
+
+
+def test_a_copy_of_a_dataflow_takes_its_history_but_not_who_held_its_client_ids(room):
+    """A copy's doc is built anew from its spec: who held the client ids of
+    the dataflow it copies stays the dataflow's."""
+    from utk_curio.backend.app.collaboration import history
+    from utk_curio.backend.app.projects import storage
+
+    alice = room.tab("alice")
+    _typed(alice, "a")
+    entry = room.entry()
+    with entry.lock:
+        history.close_typing(entry)  # her typing is a point of the live doc's log
+    copy_id = make_project(room.users["alice"])
+    storage.write_spec(room.owner_key, copy_id, SPEC)
+
+    assert history.copy_history(room.owner_key, room.project_id, room.owner_key, copy_id) is True
+
+    copied = storage.project_dir(room.owner_key, copy_id) / room.docs.LOG_DIR
+    assert any(copied.rglob("*.updates")), "the copy took no log"
+    assert not any(copied.rglob(BINDINGS)), "the copy took who held the dataflow's client ids"
 
 
 def test_a_new_ids_binding_reaches_the_disk_before_the_log_record_of_its_first_struct(room, monkeypatch):
