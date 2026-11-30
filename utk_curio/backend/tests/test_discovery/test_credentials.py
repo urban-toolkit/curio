@@ -14,13 +14,16 @@ import json
 import logging
 import re
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 
+from utk_curio.backend.app.common import egress_policy
 from utk_curio.backend.app.common.user_storage import users_base
 from utk_curio.backend.app.discovery.domain import manifest as M
 from utk_curio.backend.app.discovery.domain.manifest import load_source_manifest
 from utk_curio.backend.app.discovery.infrastructure import credentials, transport as T
+from utk_curio.backend.tests._support.url_readings import dialed, misread_as, recorded_urls
 from utk_curio.backend.tests.test_discovery.conftest import (
     SHIPPED_ROOT,
     a_manifest,
@@ -438,6 +441,80 @@ class TestItReachesThePortalAndNowhereElse:
         # Names the slot and where to get one; never a value.
         assert "socrata.app-token" in str(exc.value)
         assert "help.example" in str(exc.value)
+
+
+def _shipped_with_a_key() -> list[str]:
+    """The shipped sources that send a key, read as plain JSON so that
+    collecting this module never depends on the parser."""
+    return sorted(
+        path.name for path in SHIPPED_ROOT.iterdir()
+        if (path / "manifest.json").is_file()
+        and (json.loads((path / "manifest.json").read_text(encoding="utf-8")).get("auth") or {}).get("mode")
+        in ("optional-token", "required-token")
+    )
+
+
+def _public(_host):
+    return ["93.184.216.34"]
+
+
+class _Bound:
+    """The transport a source's key is bound to: keeps each URL it is asked,
+    with the key it was handed for it."""
+
+    def __init__(self):
+        self.seen = []
+
+    def json_get(self, url, *, credential=None, headers=None):
+        self.seen.append((url, credential))
+        return "{}"
+
+    def get_page(self, url, *, credential=None, headers=None):
+        self.seen.append((url, credential))
+        return "{}", {}
+
+    def download(self, url, sink, *, max_bytes, credential=None, **kwargs):
+        self.seen.append((url, credential))
+
+
+class TestAKeyGoesOnlyWhereTheClientSendsTheUrl:
+    """A source's key goes with a URL only when the HTTP client sends the URL
+    to the source's own origin; every URL the recorded corpus holds for the
+    source still gets it, and passes the address policy."""
+
+    KEY = "X-Test-Key:fake-key-0123456789"
+
+    def test_the_shipped_sources_with_a_key_are_listed(self):
+        """Guards the parametrized tests below against passing vacuously."""
+        assert _shipped_with_a_key(), f"no shipped manifest under {SHIPPED_ROOT} sends a key"
+
+    @pytest.mark.parametrize("dir_name", _shipped_with_a_key())
+    def test_a_url_the_client_sends_off_the_sources_origin_gets_no_key(self, dir_name):
+        manifest = load_source_manifest(SHIPPED_ROOT / dir_name)
+        base = manifest.provider.base_url
+        inner = _Bound()
+        bound = T.CredentialedTransport.for_source(inner, self.KEY, manifest)
+        for url in (f"{base}/x", *misread_as(urlsplit(base).hostname)):
+            bound.json_get(url)
+            bound.get_page(url)
+            bound.download(url, lambda chunk: None, max_bytes=10)
+        own = dialed(base)
+        assert [(url, dialed(url)) for url, key in inner.seen if key and dialed(url) != own] == []
+        assert [url for url, key in inner.seen if key] == [f"{base}/x"] * 3
+
+    @pytest.mark.parametrize("dir_name", _shipped_with_a_key())
+    def test_every_recorded_url_of_the_source_gets_its_key_and_passes_the_address_policy(self, dir_name):
+        manifest = load_source_manifest(SHIPPED_ROOT / dir_name)
+        base = manifest.provider.base_url
+        urls = [url for url in recorded_urls() if url == base or url.startswith((f"{base}/", f"{base}?"))]
+        assert urls, f"the corpus records no URL of {dir_name}"
+        inner = _Bound()
+        bound = T.CredentialedTransport.for_source(inner, self.KEY, manifest)
+        for url in urls:
+            bound.json_get(url)
+        assert [url for url, key in inner.seen if key != self.KEY] == []
+        answers = {url: egress_policy.check_url(url, resolver=_public) for url in urls}
+        assert {url: answer for url, answer in answers.items() if not answer[0]} == {}
 
 
 class TestNoResponseOrLogCarriesIt:

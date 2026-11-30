@@ -10,6 +10,7 @@ from __future__ import annotations
 import pytest
 
 from utk_curio.backend.app.agents.application import source_grounding as sg
+from utk_curio.backend.tests._support.url_readings import dialed, misread_as
 
 ISSUE_298 = 'import pandas as pd\ndf = pd.read_csv("bras_ibge_data.csv")\nreturn df'
 CATALOG_PATH = "/curio/users/4242/datasets/census-acs@1/census_acs.parquet"
@@ -634,6 +635,31 @@ class TestConnectionKeys:
         assert sg.secret_for_host(ctx, "https://API.census.gov/data/2022?x=1") is self.CENSUS
         assert sg.secret_for_host(ctx, "https://other.gov/") is None
         assert sg.secret_for_host(ctx, "not a url") is None
+
+    @pytest.mark.parametrize("url", misread_as("api.census.gov", "/data/2022?x=1"))
+    def test_a_key_is_picked_by_the_host_the_client_sends_the_url_to(self, url):
+        saved = sg.secret_for_host(_ctx(secrets={"census": self.CENSUS}), url)
+        sent = dialed(url)
+        assert saved is None or (sent is not None and sent[1] == saved.host), (url, sent)
+
+    def test_a_keyed_probe_sends_the_key_only_to_its_host(self):
+        from utk_curio.backend.app.agents.application.solve import rounds
+
+        value = "fake-census-key-0123456789"
+        probes = []
+
+        def _probe(url, **kwargs):
+            probes.append((url, kwargs))
+            return {"status": "verified", "httpStatus": 200, "contentType": "application/json"}
+
+        ctx = _ctx(
+            secrets={"census": sg.SecretRef("census", "api.census.gov", "header:X-Api-Key")},
+            secret_values=lambda names: {"census": value}, probe=_probe,
+        )
+        for url in ("https://api.census.gov/data", *misread_as("api.census.gov", "/data")):
+            rounds._keyed_probe('k = curio_secret("census")', url, "composed", ctx)
+        keyed = [dialed(url) for url, kwargs in probes if value in repr(kwargs)]
+        assert keyed == [("https", "api.census.gov", 443)], keyed
 
     def test_known_name_is_a_grounded_ref_with_its_label(self):
         ctx = _ctx(is_data_loading=True, secrets={"census": self.CENSUS},

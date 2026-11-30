@@ -3,9 +3,13 @@ redirects and bodies, auditable. No test touches the network."""
 
 from __future__ import annotations
 
+import contextlib
+import types
+
 import pytest
 
 from utk_curio.backend.app.agents.infrastructure import egress
+from utk_curio.backend.tests._support.url_readings import ELSEWHERE, dialed, misread_as
 
 
 def _resolver(mapping):
@@ -49,6 +53,31 @@ class TestCheckUrl:
 
     def test_public_hosts_pass(self):
         ok, reason = egress.check_url("https://api.example.org/data", resolver=PUBLIC)
+        assert ok, reason
+
+    @pytest.mark.parametrize("url", [
+        *misread_as("api.example.org"),
+        "https://127.0.0.1\\@api.example.org/x",
+        "https://straße.example/x",
+        "https://api.example.org/x",
+    ])
+    def test_the_name_it_resolves_is_the_host_the_client_sends_to(self, url):
+        """The addresses it checks are those of the host the client connects
+        to: a URL the client could read otherwise is refused before anything
+        is resolved, and the name resolved is the one the client asks DNS."""
+        asked = []
+
+        def _resolve(host):
+            asked.append(host)
+            return ["93.184.216.34"]
+
+        ok = egress.check_url(url, resolver=_resolve)[0]
+        sent = dialed(url)
+        assert not ok or (sent is not None and asked == [sent[1]]), (url, asked, sent)
+
+    def test_a_host_in_another_script_still_passes(self):
+        public = _resolver({name: ["93.184.216.34"] for name in ("münchen.example", "xn--mnchen-3ya.example")})
+        ok, reason = egress.check_url("https://münchen.example/x", resolver=public)
         assert ok, reason
 
 
@@ -160,6 +189,40 @@ class TestTrustedHost:
                 resolver=self.LOCAL,
                 trusted_host=("localhost", 8888),
             )
+
+    @pytest.mark.parametrize("url", [
+        "http://localhost:8888/search?q=x",
+        f"http://{ELSEWHERE}\\@localhost:8888/search?q=x",
+    ])
+    def test_only_the_host_the_client_sends_to_is_exempt(self, url):
+        """The exemption holds for the operator's host as the client reads
+        the URL: a URL it sends elsewhere gets the full policy."""
+        asked = []
+
+        def _resolve(host):
+            asked.append(host)
+            return ["10.0.0.9"]
+
+        trusted = ("localhost", 8888)
+        exempt = egress.check_url(url, resolver=_resolve, trusted_host=trusted)[0] and not asked
+        sent = dialed(url)
+        assert not exempt or (sent is not None and sent[1:] == trusted), (url, sent)
+
+    def test_the_peer_check_exempts_only_the_host_the_client_sends_to(self):
+        trusted = ("localhost", 8888)
+        egress.confirm_peer(_ConnectedTo("10.0.0.9"), "http://localhost:8888/search?q=x", trusted)
+        with pytest.raises(egress.EgressRefused, match="non-public address"):
+            egress.confirm_peer(
+                _ConnectedTo("10.0.0.9"), f"http://{ELSEWHERE}\\@localhost:8888/search?q=x", trusted,
+            )
+
+
+class _ConnectedTo:
+    """A response whose connection is to *address*, as the peer check reads it."""
+
+    def __init__(self, address: str) -> None:
+        sock = types.SimpleNamespace(getpeername=lambda: (address, 80))
+        self.raw = types.SimpleNamespace(_connection=types.SimpleNamespace(sock=sock))
 
 
 # ---------------------------------------------------------------------------
@@ -378,6 +441,48 @@ class TestASecretStaysOnItsOrigin:
         assert seen[0][1] == KEY
         assert seen[1] == ("https://cdn.example.net/blob", {})
         assert b"".join(out) == b"abc"
+
+    @pytest.mark.parametrize("location", [
+        f"https://{ELSEWHERE}\\@api.example.org/next",
+        f"https://{ELSEWHERE}\\@api.example.org:443/next",
+    ])
+    def test_no_hop_the_client_sends_elsewhere_carries_the_key(self, location):
+        seen = []
+        with contextlib.suppress(egress.EgressRefused):
+            egress.fetch(
+                "https://api.example.org/file", resolver=TWO_HOSTS,
+                request_fn=self._redirecting(seen, location), secret_headers=KEY,
+            )
+        own = dialed("https://api.example.org/file")
+        assert seen[0] == ("https://api.example.org/file", KEY)
+        assert [(url, dialed(url)) for url, headers in seen[1:] if "X-Api-Key" in headers and dialed(url) != own] == []
+
+    @pytest.mark.parametrize("location", [
+        f"https://{ELSEWHERE}\\@api.example.org/next",
+        f"https://{ELSEWHERE}\\@api.example.org:443/next",
+    ])
+    def test_no_download_hop_the_client_sends_elsewhere_carries_the_key(self, location):
+        seen = []
+
+        def _fn(method, url, **kwargs):
+            seen.append((url, dict(kwargs.get("headers") or {})))
+            if url.startswith("https://api.example.org/"):
+                return 302, {}, location, _NoBody()
+            return 200, {"Content-Length": "3"}, None, iter([b"abc"])
+
+        with contextlib.suppress(egress.EgressRefused):
+            egress.download(
+                "https://api.example.org/file", sink=[].append, max_bytes=10,
+                request_fn=_fn, resolver=TWO_HOSTS, secret_headers=KEY,
+            )
+        own = dialed("https://api.example.org/file")
+        assert seen[0] == ("https://api.example.org/file", KEY)
+        assert [(url, dialed(url)) for url, headers in seen[1:] if "X-Api-Key" in headers and dialed(url) != own] == []
+
+    def test_the_key_is_kept_by_the_origin_the_client_sends_to(self):
+        first = "https://api.example.org/file"
+        assert egress._hop_headers({}, KEY, "https://api.example.org/next", first) == KEY
+        assert [hop for hop in misread_as("api.example.org", "/next") if egress._hop_headers({}, KEY, hop, first)] == []
 
 
 class TestFetchReportsTheResponseHeaders:

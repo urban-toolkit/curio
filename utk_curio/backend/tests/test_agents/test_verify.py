@@ -124,6 +124,28 @@ class TestGenericGate:
         assert seen == [("https://data.example.gov/data?key=s3cr3t-value-0123",
                          {**verify.PROBE_HEADERS, "X-Api-Key": "hdr-value-0123"})]
 
+    def test_a_keyed_probes_header_goes_only_to_its_own_origin(self):
+        """A redirect elsewhere, a CDN's say, gets the headers every probe
+        sends and not the key's, as a source's key stays on its origin."""
+        seen = []
+
+        def _fn(method, url, headers=None):
+            seen.append((url, dict(headers or {})))
+            if url.startswith("https://data.example.gov/"):
+                return 302, {}, b"", "https://cdn.example.net/blob.json"
+            return 200, {"Content-Type": "application/json"}, b"[]", None
+
+        outcome = verify.verify_external_source(
+            "https://data.example.gov/data", request_fn=_fn,
+            resolver=_resolver({"data.example.gov": ["93.184.216.34"], "cdn.example.net": ["93.184.216.35"]}),
+            headers={"X-Api-Key": "hdr-value-0123"},
+        )
+        assert outcome["status"] == "verified"
+        assert seen == [
+            ("https://data.example.gov/data", {**verify.PROBE_HEADERS, "X-Api-Key": "hdr-value-0123"}),
+            ("https://cdn.example.net/blob.json", dict(verify.PROBE_HEADERS)),
+        ]
+
     def test_no_url_is_loudly_unverified(self):
         outcome = verify.verify_external_source(None)
         assert outcome["status"] == "unverified"

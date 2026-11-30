@@ -19,10 +19,13 @@ from utk_curio.backend.app.discovery.domain.errors import DiscoveryError, Provid
 from utk_curio.backend.app.discovery.domain.manifest import load_source_manifest
 from utk_curio.backend.app.discovery.infrastructure.transport import FixtureDiscoveryTransport
 from utk_curio.backend.app.discovery.providers import build_service, mapillary
+from utk_curio.backend.tests._support.url_readings import ELSEWHERE, dialed, misread_as, recorded_urls
 from utk_curio.backend.tests.test_discovery.conftest import FIXTURES, SHIPPED_ROOT, a_manifest
 from utk_curio.backend.tests.test_discovery.test_acquire import acquire, wait_for
 
 SOURCE = "source.mapillary.imagery@1"
+#: The other shipped source whose files must be on hosts it lists.
+OVERTURE = "source.overture.maps@1"
 LINCOLN_PARK = {"box": [-87.642, 41.918, -87.639, 41.92], "label": "Lincoln Park"}
 #: What the recorded corpus was asked; see SERVICE_PLAN in the recorder.
 RECORDED = {"area": LINCOLN_PARK, "size": "256", "maxImages": 6}
@@ -238,6 +241,59 @@ class TestTheImageHosts:
             service.load(_manifest().resource("images"),
                          {"area": LINCOLN_PARK, "size": "256", "maxImages": 1}, tmp_path)
         assert not list(tmp_path.rglob("*.jpg"))
+
+    @pytest.mark.parametrize("thumb", [
+        f"https://{ELSEWHERE}\\.fbcdn.net/2.jpg",
+        *misread_as("scontent.xx.fbcdn.net", "/2.jpg"),
+    ])
+    def test_an_image_the_client_sends_off_the_listed_hosts_is_skipped(self, tmp_path, thumb):
+        def answer(url):
+            if "image_ids" in parse_qs(urlsplit(url).query):
+                return {"data": [
+                    {"id": "1", "thumb_256_url": "https://scontent.xx.fbcdn.net/1.jpg"},
+                    {"id": "2", "thumb_256_url": thumb},
+                ]}
+            return {"data": [{"id": "1", "captured_at": 2}, {"id": "2", "captured_at": 1}]}
+
+        transport = _Answers(answer)
+        service = mapillary.MapillaryService(_manifest(), transport=transport)
+        loaded = service.load(_manifest().resource("images"),
+                              {"area": LINCOLN_PARK, "size": "256", "maxImages": 5}, tmp_path)
+        assert [i.image_id for i in loaded.images] == ["1"] and loaded.skipped == 1
+        assert transport.downloads == ["https://scontent.xx.fbcdn.net/1.jpg"]
+
+
+def _listed_hosts(dir_name: str) -> tuple[str, ...]:
+    """The hosts a shipped source's files must be on: Mapillary's image hosts,
+    Overture's data hosts."""
+    options = load_source_manifest(SHIPPED_ROOT / dir_name).provider.options
+    return tuple(options.get("imageHosts") or options.get("dataHosts"))
+
+
+def _on_one_of(host: str, hosts) -> bool:
+    return any(host == h or host.endswith("." + h) for h in hosts)
+
+
+class TestAListedHostIsTheOneTheClientSendsTo:
+    """``host_allowed``, which Mapillary's images and Overture's files pass,
+    takes a URL only when the client sends it to a listed host."""
+
+    @pytest.mark.parametrize("dir_name, url", [
+        (SOURCE, f"https://{ELSEWHERE}\\.fbcdn.net/x.jpg"),
+        *[(SOURCE, url) for url in misread_as("scontent.xx.fbcdn.net", "/x.jpg")],
+        *[(OVERTURE, url) for url in misread_as("overturemaps-us-west-2.s3.us-west-2.amazonaws.com", "/x.parquet")],
+    ])
+    def test_a_url_the_client_sends_elsewhere_is_on_no_listed_host(self, dir_name, url):
+        hosts = _listed_hosts(dir_name)
+        sent = dialed(url)
+        assert not mapillary.host_allowed(url, hosts) or (sent is not None and _on_one_of(sent[1], hosts)), (url, sent)
+
+    @pytest.mark.parametrize("dir_name", [SOURCE, OVERTURE])
+    def test_every_recorded_url_on_a_listed_host_is_taken(self, dir_name):
+        hosts = _listed_hosts(dir_name)
+        on_them = [url for url in recorded_urls() if _on_one_of(urlsplit(url).hostname or "", hosts)]
+        assert on_them, f"the corpus records no file of {dir_name}"
+        assert [url for url in on_them if not mapillary.host_allowed(url, hosts)] == []
 
 
 class TestTheRecordedCorpus:
