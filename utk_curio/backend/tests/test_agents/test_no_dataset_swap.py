@@ -436,3 +436,72 @@ class TestALoaderIsNeverBuiltOnAnotherDataset:
         assert asked.of_the_loader() == {"the loader's Node Builder": 1, "its Dataset Finder": 0}, asked.counts()
         assert done.get("status") == "completed", done
         assert h.node_content(h.load) == _reads(listed)
+
+
+#: The loader's code when it writes the values the user typed in the chat.
+TYPED = 'import pandas as pd\nreturn pd.DataFrame({"rent": [2450, 1500]}, index=["Loop", "Pilsen"])'
+
+
+class TestNothingStandsInAfterItsFinder:
+    """Step 5.17 of the agent chat plan: the two gaps #1673 left in "a loader
+    is built on no dataset but the one it names", each a way another source
+    still stood in for what a loader names."""
+
+    @pytest.fixture(autouse=True)
+    def _six_actions(self, monkeypatch):
+        monkeypatch.setattr(budgets, "SIMULATE_MAX_ACTIONS", 6)
+
+    def test_a_finder_that_could_not_run_gives_a_loader_naming_an_id_no_listing_holds_no_round(
+        self, client, user_and_token, tmp_curio, monkeypatch
+    ):
+        """The loader's Data widget holds an id no listing holds, the user
+        typed values in the chat that asked, and the first run of its Dataset
+        Finder fails, as when its model's endpoint is down. No round runs, so
+        the typed values build nothing, and the Finder is asked again, as
+        after rounds refused for their source; finding nothing then, the build
+        pauses on the loader, which holds no code. On main a Finder that could
+        not run gave the rounds their whole budget, and the first built the
+        loader on the typed values."""
+        from utk_curio.backend.tests.test_agents.test_dataset_discovery_routes import _the_finders_first_run_fails
+
+        user, token = user_and_token
+        h = _Harness(client, user, token, monkeypatch, discover_replies=[EMPTY],
+                     message="plan it. Rents: Loop 2450, Pilsen 1500", dl_replies=[TYPED])
+        _the_loader_names(h, h.ukey, widget=TYPO)
+        failed = _the_finders_first_run_fails(monkeypatch)
+        asked = _Asked(h)
+        done = h.simulate("auto")[-1][1]
+        assert asked.of_the_loader() == {"the loader's Node Builder": 0, "its Dataset Finder": 1}, (
+            asked.counts(), len(failed))
+        assert len(failed) == 1, failed
+        assert h.node_content(h.load) == "" and h.exec_payloads == []
+        assert done.get("status") == "paused", done
+
+    def test_after_a_url_is_picked_for_it_no_dataset_of_its_dataflow_stands_in(
+        self, client, user_and_token, tmp_curio, monkeypatch
+    ):
+        """The loader's Data widget holds an id no listing holds, and the
+        dataflow lists L. Its Dataset Finder offers a URL, which the user
+        picks. A round that loads L in the URL's place is refused, and the
+        next one builds the loader on the URL. On main the pick released the
+        loader from what it names, and the tie of a pick then held every
+        dataset of the dataflow, so the round on L passed."""
+        from utk_curio.backend.tests.test_agents.test_dataset_discovery_routes import CANDIDATES, FETCHABLE, URL
+
+        user, token = user_and_token
+        listed = _a_dataset(user, "Bilby counts")
+        fetch = f'import pandas as pd\nreturn pd.read_json("{URL}")'
+        h = _Harness(client, user, token, monkeypatch, discover_replies=[CANDIDATES], dl_replies=[_reads(listed), fetch])
+        monkeypatch.setattr("utk_curio.backend.app.agents.application.verify.verify_external_source",
+                            lambda url, **k: dict(FETCHABLE))
+        monkeypatch.setattr("utk_curio.backend.app.agents.application.solve.node_solve.solve_node_stream",
+                            lambda *a, **k: None)
+        _in_the_dataflow(h, listed)
+        _the_loader_names(h, h.ukey, widget=TYPO)
+        h.simulate("auto")
+        assert h.recorded_urls()[0] == dr.STATE_CANDIDATES_PENDING, h.recorded_urls()
+        picked = h.select(URL)
+        assert picked["status"] == dr.STATE_RESOLVED, picked
+        done = h.simulate("auto")[-1][1]
+        assert URL in h.node_content(h.load), (h.node_content(h.load), done)
+        assert not _ran(h, listed)

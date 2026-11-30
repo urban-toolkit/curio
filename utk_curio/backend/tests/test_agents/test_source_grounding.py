@@ -987,3 +987,27 @@ class TestValuesACallMakesUp:
         verdict = sg.check_grounding('df = pd.DataFrame({"x": np.random.rand(5)})\nreturn df', "python",
                                      _ctx(is_data_loading=True, synthetic_requested=True))
         assert verdict.ok and verdict.source["refs"] == [{"kind": "synthetic"}], verdict.violations
+
+
+class TestTheLanguageACodeTemplateIsReadIn:
+    """Step 5.17, from the last review of #1659: the agents read a node's
+    code in its template's language (``code_engine``), by which a wait
+    compares a change of code, Python's by its tokens and any other's by its
+    lines. A code template that names no engine read as Python, whatever
+    language its nodes run in."""
+
+    JS = "curio.builtin/js-computation"
+
+    def test_a_code_template_that_names_no_engine_is_read_in_the_language_its_nodes_run_in(self):
+        from utk_curio.backend.app.execution import workflow_spec
+
+        # A run of a node of it runs JavaScript.
+        assert workflow_spec._classify_with_roster(self.JS, {self.JS: {"executable": True}}) == ("code", "javascript")
+        assert sg.code_engine({"id": self.JS, "contentKind": "code"}) == "javascript"
+
+    def test_a_template_that_names_its_engine_and_one_that_holds_no_code_are_read_as_before(self):
+        """A guard, which passes on main."""
+        assert sg.code_engine({"id": self.JS, "contentKind": "code", "engine": "javascript"}) == "javascript"
+        assert sg.code_engine({"id": "curio.builtin/python-computation", "contentKind": "code"}) == "python"
+        assert sg.code_engine({"id": "curio.builtin/vis-vega", "contentKind": "grammar", "engine": "python"}) is None
+        assert sg.code_engine(None) is None
