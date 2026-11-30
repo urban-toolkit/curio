@@ -276,22 +276,23 @@ class Shape:
     by its origin when that origin is a deleted item of a type that lives.
     A deleted type takes out everything in it, its types' contents too:
     yrs collects them, and lands as collected a struct in a deleted type or
-    after an item it collected, of which the shape then keeps nothing. With
-    *under*, what is not kept here is read from that shape: an update's
-    own, placed over the doc's."""
+    after an item it collected, of which the shape then keeps nothing. So
+    its size follows the doc's own, each run of clocks in arrays of 32-bit
+    clocks, with no Python object of its own. With *under*, what is not
+    kept here is read from that shape: an update's own, placed over the
+    doc's."""
 
     __slots__ = ("contents", "seconds", "places", "inside", "types", "depths", "under")
 
     def __init__(self, under: Optional[Shape] = None) -> None:
-        self.contents: dict[int, list[tuple[int, int]]] = {}
+        self.contents: dict[int, _Runs] = {}
         self.seconds: dict[int, array] = {}
-        #: Each client's spans ``(first, past the last, type)`` of the items
-        #: it made, with the id of the type they are in (:data:`_ROOT` for a
-        #: root type).
-        self.places: dict[int, list[tuple]] = {}
-        #: The same spans by the type they are in, each client's, a root
+        #: Each client's runs of the items it made, with the id of the type
+        #: they are in (:data:`_ROOT` for a root type).
+        self.places: dict[int, _Places] = {}
+        #: The same runs by the type they are in, each client's, a root
         #: type's left out: what a deleted type takes out.
-        self.inside: dict[tuple[int, int], dict[int, list[tuple[int, int]]]] = {}
+        self.inside: dict[tuple[int, int], dict[int, _Runs]] = {}
         #: Each client's clocks of its types, and how deep each lies.
         self.types: dict[int, array] = {}
         self.depths: dict[tuple[int, int], int] = {}
@@ -353,12 +354,15 @@ class Shape:
         if depth is None:
             return None
         if struct.content:
-            _add_span(self.contents.setdefault(struct.client, []), struct.clock, struct.end)
+            _runs_of(self.contents, struct.client).add(struct.clock, struct.end)
         if struct.seconds:
             _add_clocks(self.seconds, struct.client, struct.seconds)
-        _add_place(self.places.setdefault(struct.client, []), struct.clock, struct.end, container)
+        places = self.places.get(struct.client)
+        if places is None:
+            places = self.places[struct.client] = _Places()
+        places.add(struct.clock, struct.end, container)
         if container != _ROOT:
-            _add_span(self.inside.setdefault(container, {}).setdefault(struct.client, []), struct.clock, struct.end)
+            _runs_of(self.inside.setdefault(container, {}), struct.client).add(struct.clock, struct.end)
         if struct.shared:
             _add_clocks(self.types, struct.client, (struct.clock,))
             self.depths[(struct.client, struct.clock)] = depth + 1
@@ -371,16 +375,18 @@ class Shape:
         for client, spans in deletes.items():
             for start, end in spans:
                 _cut_clocks(self.seconds, client, start, end)
-                _cut_span(self.contents.get(client), start, end)
+                _cut_runs(self.contents.get(client), start, end)
                 deleted += _cut_types(self.types, client, start, end)
         while deleted:  # no recursion: a doc may hold types nested deep from before the door
             kind = deleted.pop()
             self.depths.pop(kind, None)
-            for client, spans in self.inside.pop(kind, {}).items():
-                for start, end in spans:
-                    _cut_place(self.places.get(client), start, end)
+            for client, runs in self.inside.pop(kind, {}).items():
+                places = self.places.get(client)
+                for start, end in runs:
+                    if places is not None:
+                        places.cut(start, end)
                     _cut_clocks(self.seconds, client, start, end)
-                    _cut_span(self.contents.get(client), start, end)
+                    _cut_runs(self.contents.get(client), start, end)
                     deleted += _cut_types(self.types, client, start, end)
 
     def _container(self, struct: Struct) -> Optional[tuple]:
@@ -397,12 +403,11 @@ class Shape:
 
     def container_at(self, client: int, clock: int) -> Optional[tuple]:
         """The id of the type the item at *client*'s *clock* is in."""
-        spans = self.places.get(client)
-        if spans:
-            at = bisect.bisect_right(spans, (clock, _LIMIT)) - 1
-            if at >= 0 and spans[at][0] <= clock < spans[at][1]:
-                return spans[at][2]
-        return self.under.container_at(client, clock) if self.under is not None else None
+        places = self.places.get(client)
+        found = places.at(clock) if places is not None else None
+        if found is None and self.under is not None:
+            return self.under.container_at(client, clock)
+        return found
 
     def depth_in(self, container: tuple) -> Optional[int]:
         """How deep the type *container* lies: a root type one less than its
@@ -417,9 +422,8 @@ class Shape:
     def holds_content(self, client: int, clock: int) -> bool:
         """Whether the item at *client*'s *clock* holds a string, values or
         bytes."""
-        spans = self.contents.get(client)
-        at = bisect.bisect_right(spans, (clock, _LIMIT)) - 1 if spans else -1
-        return at >= 0 and spans[at][0] <= clock < spans[at][1]
+        runs = self.contents.get(client)
+        return runs is not None and runs.holds(clock)
 
     def second(self, client: int, clock: int) -> bool:
         """Whether *client*'s *clock* is the second half of a surrogate pair."""
@@ -428,42 +432,151 @@ class Shape:
         return bool(clocks) and at < len(clocks) and clocks[at] == clock
 
     def size(self) -> int:
-        """How many entries it keeps: spans, clocks and depths."""
+        """How many entries it keeps: runs, clocks and depths."""
         return (sum(map(len, self.contents.values())) + sum(map(len, self.seconds.values()))
                 + sum(map(len, self.places.values()))
-                + sum(len(spans) for clients in self.inside.values() for spans in clients.values())
+                + sum(len(runs) for clients in self.inside.values() for runs in clients.values())
                 + sum(map(len, self.types.values())) + len(self.depths))
 
 
-def _add_span(spans: list[tuple[int, int]], start: int, end: int) -> None:
-    """Add the clocks from *start* to before *end* to *spans*, sorted and
-    disjoint, joining those they touch."""
-    at = bisect.bisect_left(spans, (start, end))
-    if at and spans[at - 1][1] >= start:
-        at -= 1
-        start, end = spans[at][0], max(end, spans[at][1])
-        del spans[at]
-    while at < len(spans) and spans[at][0] <= end:
-        end = max(end, spans[at][1])
-        del spans[at]
-    spans.insert(at, (start, end))
+class _Runs:
+    """Sorted, disjoint runs of one client's clocks, each from a first clock
+    to before a last, in two arrays of 32-bit clocks."""
+
+    __slots__ = ("starts", "ends")
+
+    def __init__(self) -> None:
+        self.starts, self.ends = array("I"), array("I")
+
+    def __len__(self) -> int:
+        return len(self.starts)
+
+    def __iter__(self):
+        return zip(self.starts, self.ends)
+
+    def holds(self, clock: int) -> bool:
+        at = bisect.bisect_right(self.starts, clock) - 1
+        return at >= 0 and clock < self.ends[at]
+
+    def add(self, start: int, end: int) -> None:
+        """Add the clocks from *start* to before *end*, joining the runs they
+        touch."""
+        starts, ends = self.starts, self.ends
+        at = bisect.bisect_left(starts, start)
+        if at and ends[at - 1] >= start:
+            at -= 1
+            start, end = starts[at], max(end, ends[at])
+            del starts[at], ends[at]
+        while at < len(starts) and starts[at] <= end:
+            end = max(end, ends[at])
+            del starts[at], ends[at]
+        starts.insert(at, start)
+        ends.insert(at, end)
+
+    def cut(self, start: int, end: int) -> None:
+        """Take the clocks from *start* to before *end* out."""
+        starts, ends = self.starts, self.ends
+        at = max(bisect.bisect_right(starts, start) - 1, 0)
+        while at < len(starts) and starts[at] < end:
+            first, past = starts[at], ends[at]
+            if past <= start:
+                at += 1
+            elif first < start and past > end:  # the cut lies inside the run
+                ends[at] = start
+                starts.insert(at + 1, end)
+                ends.insert(at + 1, past)
+                return
+            elif first < start:
+                ends[at] = start
+                at += 1
+            elif past > end:
+                starts[at] = end
+                return
+            else:
+                del starts[at], ends[at]
 
 
-def _cut_span(spans: Optional[list[tuple[int, int]]], start: int, end: int) -> None:
-    """Take the clocks from *start* to before *end* out of *spans*."""
-    if not spans:
-        return
-    at = max(bisect.bisect_right(spans, (start, _LIMIT)) - 1, 0)
-    while at < len(spans) and spans[at][0] < end:
-        first, past = spans[at]
-        if past <= start:
+def _runs_of(runs: dict[int, _Runs], client: int) -> _Runs:
+    found = runs.get(client)
+    if found is None:
+        found = runs[client] = _Runs()
+    return found
+
+
+def _cut_runs(runs: Optional[_Runs], start: int, end: int) -> None:
+    if runs is not None:
+        runs.cut(start, end)
+
+
+#: The client a place names for a root type, which no client id reaches.
+_ROOT_OWNER = 2 ** 64 - 1
+
+
+class _Places:
+    """One client's places: sorted, disjoint runs of the items it made, each
+    with the id of the type they are in, in arrays: the runs' 32-bit clocks
+    and the type's client (64 bits) and clock."""
+
+    __slots__ = ("starts", "ends", "owners", "kinds")
+
+    def __init__(self) -> None:
+        self.starts, self.ends = array("I"), array("I")
+        self.owners, self.kinds = array("Q"), array("I")
+
+    def __len__(self) -> int:
+        return len(self.starts)
+
+    def at(self, clock: int) -> Optional[tuple]:
+        """The id of the type the item at *clock* is in, or ``None``."""
+        at = bisect.bisect_right(self.starts, clock) - 1
+        if at < 0 or clock >= self.ends[at]:
+            return None
+        return _ROOT if self.owners[at] == _ROOT_OWNER else (self.owners[at], self.kinds[at])
+
+    def add(self, start: int, end: int, container: tuple) -> None:
+        """Add the clocks from *start* to before *end*, in the type
+        *container*, joined to the runs they touch in the same type."""
+        owner, kind = (_ROOT_OWNER, 0) if container == _ROOT else container
+        starts, ends, owners, kinds = self.starts, self.ends, self.owners, self.kinds
+        at = bisect.bisect_right(starts, start) - 1
+        if at >= 0 and end <= ends[at]:
+            return  # kept already
+        if at >= 0 and ends[at] == start and owners[at] == owner and kinds[at] == kind:
+            ends[at] = end
+        else:
             at += 1
-            continue
-        kept = [(first, start)] if first < start else []
-        if past > end:
-            kept.append((end, past))
-        spans[at:at + 1] = kept
-        at += len(kept)
+            starts.insert(at, start)
+            ends.insert(at, end)
+            owners.insert(at, owner)
+            kinds.insert(at, kind)
+        after = at + 1
+        if after < len(starts) and starts[after] == ends[at] and owners[after] == owner and kinds[after] == kind:
+            ends[at] = ends[after]
+            del starts[after], ends[after], owners[after], kinds[after]
+
+    def cut(self, start: int, end: int) -> None:
+        """Take the clocks from *start* to before *end* out."""
+        starts, ends, owners, kinds = self.starts, self.ends, self.owners, self.kinds
+        at = max(bisect.bisect_right(starts, start) - 1, 0)
+        while at < len(starts) and starts[at] < end:
+            first, past = starts[at], ends[at]
+            if past <= start:
+                at += 1
+            elif first < start and past > end:  # the cut lies inside the run
+                ends[at] = start
+                starts.insert(at + 1, end)
+                ends.insert(at + 1, past)
+                owners.insert(at + 1, owners[at])
+                kinds.insert(at + 1, kinds[at])
+                return
+            elif first < start:
+                ends[at] = start
+                at += 1
+            elif past > end:
+                starts[at] = end
+                return
+            else:
+                del starts[at], ends[at], owners[at], kinds[at]
 
 
 def _taken_in(its: Read, clocks: dict[int, int]) -> Read:
@@ -486,23 +599,6 @@ def _past(struct: Struct, clock: int) -> Struct:
                            needs=((struct.client, clock - 1), *struct.needs))
 
 
-def _cut_place(spans: Optional[list[tuple]], start: int, end: int) -> None:
-    """Take the clocks from *start* to before *end* out of the places *spans*."""
-    if not spans:
-        return
-    at = max(bisect.bisect_right(spans, (start, _LIMIT)) - 1, 0)
-    while at < len(spans) and spans[at][0] < end:
-        first, past, container = spans[at]
-        if past <= start:
-            at += 1
-            continue
-        kept = [(first, start, container)] if first < start else []
-        if past > end:
-            kept.append((end, past, container))
-        spans[at:at + 1] = kept
-        at += len(kept)
-
-
 def _cut_types(types: dict[int, array], client: int, start: int, end: int) -> list[tuple[int, int]]:
     """Take *client*'s types from *start* to before *end* out of *types*; their ids."""
     held = types.get(client)
@@ -512,23 +608,6 @@ def _cut_types(types: dict[int, array], client: int, start: int, end: int) -> li
     ids = [(client, clock) for clock in held[first:past]]
     del held[first:past]
     return ids
-
-
-def _add_place(spans: list[tuple], start: int, end: int, container: tuple) -> None:
-    """Add the clocks from *start* to before *end*, in the type *container*,
-    to *spans*, joined to the span before when that one ends at *start* in
-    the same type."""
-    at = bisect.bisect_right(spans, (start, _LIMIT)) - 1
-    if at >= 0 and spans[at][0] <= start and end <= spans[at][1]:
-        return  # kept already
-    if at >= 0 and spans[at][1] == start and spans[at][2] == container:
-        spans[at] = (spans[at][0], end, container)
-    else:
-        at += 1
-        spans.insert(at, (start, end, container))
-    if at + 1 < len(spans) and spans[at + 1][0] == spans[at][1] and spans[at + 1][2] == container:
-        spans[at] = (spans[at][0], spans[at + 1][1], container)
-        del spans[at + 1]
 
 
 def _add_clocks(kept: dict[int, array], client: int, clocks: tuple) -> None:
@@ -567,7 +646,7 @@ def _taken_otherwise(its: Read, shape: Optional[Shape], clocks: dict[int, int]) 
     own = Shape()
     for struct in its.structs:
         if struct.content:
-            _add_span(own.contents.setdefault(struct.client, []), struct.clock, struct.end)
+            _runs_of(own.contents, struct.client).add(struct.clock, struct.end)
         if struct.seconds:
             _add_clocks(own.seconds, struct.client, struct.seconds)
     shapes = (own,) if shape is None else (own, shape)
