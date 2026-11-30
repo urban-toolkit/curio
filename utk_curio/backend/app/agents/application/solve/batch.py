@@ -1549,13 +1549,19 @@ class SolveBatch:
         """The nodes of *spec* whose source waits, as the dock reads them
         (``nodesWaitingForSource``, ``components/agents/attach/upstreamGraph.ts``):
         those the listing says wait for the user's pick or for another search
-        (``dataset_resolution.waiting_on_user``, ``waiting_for_search``), a
+        (``dataset_resolution.waiting_on_user``, ``waiting_for_search``, by
+        what the dataflow lists, ``listed_of``, as the listing reads it), a
         plan's nodes its ledger keeps waiting for a source
         (``validate.SOURCE_WAITS``), and those this Solve found waiting for the
         user's pick or search; none a plan counts as built
-        (``dataset_resolution.built_by_a_plan``)."""
+        (``dataset_resolution.built_by_a_plan``). What the dataflow lists is
+        read from the database as the batch's other reads are, one at a time
+        (``dataset_lookups``)."""
         waiting: set[str] = set()
-        for waits in (agents_dataset_resolution.waiting_on_user(spec), agents_dataset_resolution.waiting_for_search(spec)):
+        with self.dataset_lookups:
+            listed = agents_dataset_resolution.listed_of(self.user_key, self.project_id, spec)
+        for waits in (agents_dataset_resolution.waiting_on_user(spec),
+                      agents_dataset_resolution.waiting_for_search(spec, listed)):
             for node_ids in waits.values():
                 waiting.update(node_ids)
         for record in attachments.list_attachments(spec):
