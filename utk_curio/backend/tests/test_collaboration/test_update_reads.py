@@ -13,7 +13,8 @@ every kind of value and nested types, and arrays.
 An update yrs reads otherwise than this module would, or that holds what no
 tab of Curio sends, does not read at all: each such kind has its test below,
 which shows what yrs makes of it. So does each reason an update would wait
-(``update_reads.waits``). New names are imported inside each test, so the
+(``update_reads.waits``), what the doc's door keeps of a doc's structs
+(``update_reads.Shape``) among them, and how deep a value may nest. New names are imported inside each test, so the
 module imports on a checkout without them and each test fails on its own.
 """
 
@@ -533,18 +534,129 @@ def test_structs_that_need_each_other_wait():
     assert why is not None and "needs" in why, why
 
 
+def _deep(depth: int, *, keyed: bool = False) -> bytes:
+    """An update of one value of client 77: *depth* arrays, or objects of
+    one entry each, within one another, around a null."""
+    level = bytes([118, 1]) + _string("a") if keyed else bytes([117, 1])
+    return _update(_in_root(77, 0, 8, _number(1) + level * depth + bytes([126])))
+
+
+@pytest.mark.parametrize("keyed", [False, True], ids=["arrays", "objects"])
+def test_a_value_nests_as_deep_as_the_door_reads_and_no_deeper(keyed):
+    """yrs reads both; this module reads a value nested ``VALUE_DEPTH``
+    levels deep, and not one nested one level deeper."""
+    from utk_curio.backend.app.collaboration import update_reads
+
+    at, past = _deep(update_reads.VALUE_DEPTH, keyed=keyed), _deep(update_reads.VALUE_DEPTH + 1, keyed=keyed)
+    assert _clocks(_yrs_takes(at)) == {77: 1} and _clocks(_yrs_takes(past)) == {77: 1}
+    assert update_reads.read(at) is not None
+    assert update_reads.read(past) is None
+    assert update_reads.VALUE_DEPTH == 100
+
+
+def _shape_of(update: bytes):
+    """What the doc's door keeps of a doc that took *update*."""
+    from utk_curio.backend.app.collaboration import update_reads
+
+    shape = update_reads.Shape()
+    assert shape.took(update), "the doc's update does not read"
+    return shape
+
+
+def test_a_struct_whose_type_holds_a_string_waits_and_yrs_raises_on_it():
+    """A struct whose type it is in is a character of the text "abcd": yrs
+    raises on it, after it landed what came before it. The door refuses it
+    by what it keeps of the doc; a struct in a type of the doc lands."""
+    from pycrdt import Doc, Map
+
+    from utk_curio.backend.app.collaboration import update_reads
+
+    in_a_char = _update(_number(1) + _number(99) + _number(0) + bytes([4 | 0x20]) + _number(0) + _number(WRITER)
+                        + _number(1) + _string("k") + _string("x"))
+    with pytest.raises(RuntimeError):
+        _yrs_takes(in_a_char, on_abcd=True)
+    why = update_reads.waits(update_reads.read(in_a_char), {WRITER: 4}, _shape_of(_abcd()))
+    assert why is not None and "holds no type" in why, why
+
+    typed = Doc(client_id=WRITER)
+    typed.get("m", type=Map)["inner"] = Map()  # the type at WRITER:0
+    in_a_type = _update(_number(1) + _number(99) + _number(0) + bytes([4 | 0x20]) + _number(0) + _number(WRITER)
+                        + _number(0) + _string("k") + _string("x"))
+    assert update_reads.waits(update_reads.read(in_a_type), {WRITER: 1}, _shape_of(typed.get_update())) is None
+    taken = Doc()
+    taken.apply_update(typed.get_update())
+    taken.apply_update(in_a_type)
+    assert _clocks(taken) == {WRITER: 1, 99: 1}
+
+
+def _with_a_pair() -> bytes:
+    """The update of a doc of the client :data:`WRITER` that typed "a😀b":
+    the pair's halves at its clocks 1 and 2."""
+    from pycrdt import Doc, Text
+
+    doc = Doc(client_id=WRITER)
+    doc.get("t", type=Text).insert(0, "a\U0001F600b")
+    return doc.get_update()
+
+
+@pytest.mark.parametrize("deleted, refused", [
+    ((2, 1), True), ((1, 1), True), ((0, 2), True), ((2, 2), True), ((1, 2), False), ((0, 4), False), ((3, 1), False),
+], ids=["the second half", "the first half", "to the second half", "from the second half", "the pair", "it all",
+        "past the pair"])
+def test_a_deletion_from_or_to_the_second_half_of_a_surrogate_pair_waits(deleted, refused):
+    """The door keeps where each pair's second half is, and refuses a
+    deletion that starts or ends there: yrs splits the pair wrongly."""
+    from utk_curio.backend.app.collaboration import update_reads
+
+    shape = _shape_of(_with_a_pair())
+    assert shape.second(WRITER, 2) and not shape.second(WRITER, 1)
+    start, length = deleted
+    why = update_reads.waits(update_reads.read(_update(deletes=_deleting((WRITER, start, length)))), {WRITER: 4}, shape)
+    assert (why is not None and "second half" in why) if refused else why is None, why
+
+
+def test_a_shape_keeps_the_strings_values_and_bytes_a_doc_holds_and_no_type():
+    from pycrdt import Array, Doc, Map, Text
+
+    from utk_curio.backend.app.collaboration import update_reads
+
+    doc = Doc(client_id=WRITER)
+    doc.get("t", type=Text).insert(0, "ab")          # WRITER:0 and 1
+    doc.get("m", type=Map)["inner"] = Map()          # WRITER:2, a type
+    doc.get("m", type=Map)["value"] = 5              # WRITER:3
+    doc.get("arr", type=Array).append(b"\x01\x02")   # WRITER:4
+    shape = update_reads.Shape()
+    assert shape.took(doc.get_update())
+    assert [shape.holds_content(WRITER, clock) for clock in range(6)] == [True, True, False, True, True, False]
+
+
+def test_a_struct_whose_origin_is_its_right_origin_does_not_read():
+    """No tab writes one; yrs takes it, and its clocks may then run otherwise
+    than this module reads them."""
+    from utk_curio.backend.app.collaboration import update_reads
+
+    same = _update(_number(1) + _number(99) + _number(0) + bytes([4 | 0x80 | 0x40]) + _number(WRITER) + _number(2)
+                   + _number(WRITER) + _number(2) + _string("Z"))
+    _yrs_takes(same, on_abcd=True)
+    assert update_reads.read(same) is None
+
+
 def test_honest_traffic_never_waits_and_lands_whole():
     """Three tabs edit at random through a server's doc, each taking what the
     server holds before it edits; each sends its update as it makes it, or
     holds it while offline and later sends what it held merged. No update
-    waits on the server's doc, and each lands whole: the server's clocks
-    hold every struct it carried."""
+    waits on the server's doc, with what the door keeps of its structs as the
+    doc's door keeps it (its strings with emoji among them, and nested
+    types), and each lands whole: the server's clocks hold every struct it
+    carried."""
     from pycrdt import Doc, merge_updates
 
     from utk_curio.backend.app.collaboration import update_reads
 
     rng = random.Random(3)
     server = Doc()
+    shape = update_reads.Shape()
+    server.observe(lambda event: shape.took(event.update))
     tabs = [Doc() for _ in range(3)]
     held: dict = {id(tab): [] for tab in tabs}
     sent = merged = 0
@@ -565,7 +677,8 @@ def test_honest_traffic_never_waits_and_lands_whole():
             merged += len(waiting) > 1
             its = update_reads.read(update)
             assert its is not None, "an honest update does not read"
-            assert update_reads.waits(its, _clocks(server)) is None, update_reads.waits(its, _clocks(server))
+            why = update_reads.waits(its, _clocks(server), shape)
+            assert why is None, why
             server.apply_update(update)
             sent += 1
             now = _clocks(server)
