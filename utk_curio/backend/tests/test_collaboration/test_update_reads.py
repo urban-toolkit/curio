@@ -615,6 +615,51 @@ def test_a_deletion_from_or_to_the_second_half_of_a_surrogate_pair_waits(deleted
     assert (why is not None and "second half" in why) if refused else why is None, why
 
 
+@pytest.mark.parametrize("info, at, refused", [
+    (4 | 0x40, 2, True), (4 | 0x80, 1, True), (4 | 0x80, 2, False), (4 | 0x40, 1, False), (4 | 0x40, 3, False),
+], ids=["right origin at the second half", "origin at the first half", "origin at the second half",
+        "right origin at the first half", "right origin past the pair"])
+def test_a_struct_cutting_a_surrogate_pair_by_its_origin_or_right_origin_waits(info, at, refused):
+    """A struct of another client typed as if between the halves of the pair
+    "a😀b" holds: its right origin the pair's second half, or its origin
+    the first. yrs cuts the pair there wrongly; with the right origin, the
+    pair's client's next key lands uncounted, its clock stuck. The door
+    refuses both, by the second halves it keeps; a struct on either side of
+    the whole pair lands."""
+    from utk_curio.backend.app.collaboration import update_reads
+
+    struct = _update(_after(99, 0, (WRITER, at), "Z", info=info))
+    if (info, at) == (4 | 0x40, 2):
+        doc = _yrs_takes(_with_a_pair())
+        doc.apply_update(struct)
+        doc.apply_update(_update(_after(WRITER, 4, (WRITER, 3), "c")))
+        assert _clocks(doc)[WRITER] == 4, "yrs counted the pair's client's next key"
+    why = update_reads.waits(update_reads.read(struct), {WRITER: 4}, _shape_of(_with_a_pair()))
+    assert (why is not None and "pair" in why) if refused else why is None, why
+
+
+def test_a_struct_going_on_past_its_clients_clock_from_its_own_pairs_second_half_waits():
+    """The doc holds its client's clocks to 2, "ab"; an update of the client
+    from clock 1 brings "😀", so its part past the doc's clock is the pair's
+    second half. yrs takes none of it, and the client's clock stays, so what
+    the update holds after it would wait. The door refuses it; one whose
+    part past the clock starts on a whole character lands."""
+    from utk_curio.backend.app.collaboration import update_reads
+
+    ab = _update(_number(1) + _number(WRITER) + _number(0) + bytes([4]) + _number(1) + _string("t") + _string("ab"))
+    overlap = _update(_after(WRITER, 1, (WRITER, 0), "\U0001F600"))
+    doc = _yrs_takes(ab)
+    doc.apply_update(overlap)
+    assert _clocks(doc)[WRITER] == 2, "yrs took the part past the doc's clock"
+    shape = _shape_of(ab)
+    why = update_reads.waits(update_reads.read(overlap), {WRITER: 2}, shape)
+    assert why is not None and "pair" in why, why
+    whole = _update(_after(WRITER, 1, (WRITER, 0), "x\U0001F600"))
+    assert update_reads.waits(update_reads.read(whole), {WRITER: 2}, shape) is None
+    doc.apply_update(whole)
+    assert _clocks(doc)[WRITER] == 4
+
+
 def test_a_shape_keeps_the_strings_values_and_bytes_a_doc_holds_and_no_type():
     from pycrdt import Array, Doc, Map, Text
 

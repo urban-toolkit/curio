@@ -1836,6 +1836,65 @@ def test_his_deletion_of_half_her_emojis_pair_is_refused_and_her_keys_reach_the_
     assert _refused([ack]), f"the doc took a deletion of half her emoji's pair: {ack}"
 
 
+def test_his_character_cutting_her_emojis_pair_is_refused_and_her_keys_reach_the_room(app, flow):
+    """alice types a line with an emoji; bob's tab sends a character as if
+    typed between its pair's halves, its right origin the second half. yrs
+    cuts the pair there wrongly and her clock on the server sticks. The doc
+    refuses his character at the door: each of her next keys reaches
+    another tab of the room, and the server's code is hers."""
+    from utk_curio.backend.app.collaboration import dataflow_docs
+
+    alice, bob, other = _tab(app, flow, "alice"), _tab(app, flow, "bob"), _tab(app, flow, "bob")
+    assert alice.edit(_typed("helpers", WITH_A_PAIR))[0].get("ok") is True
+    entry = dataflow_docs._open_entry(flow.pid)
+    with entry.lock:
+        clocks = dataflow_docs._clocks(entry.doc)
+    first = clocks[alice.doc.client_id] - len(WITH_A_PAIR.encode("utf-16-le")) // 2
+    his = clocks.get(bob.doc.client_id, 0)
+    ack = bob.release(_number(1) + _number(1) + _number(bob.doc.client_id) + _number(his) + bytes([4 | 0x40])
+                      + _number(alice.doc.client_id) + _number(first + 5) + _text("Z") + b"\x00")
+    alice.pump()
+    acks = []
+    for key in "123":
+        acks += alice.edit(_typed("helpers", key))
+    other.pump()
+
+    assert _code_in(other.dataflow(), "helpers").endswith(" é 中文\n123"), (
+        f"her keys did not reach the room: {_code_in(other.dataflow(), 'helpers')!r}"
+    )
+    assert _code_in(_on_the_server(flow), "helpers") == _code_in(alice.dataflow(), "helpers")
+    assert all(each.get("ok") is True for each in acks), acks
+    assert _refused([ack]), f"the doc took a character cutting her emoji's pair: {ack}"
+
+
+def test_her_updates_sent_merged_again_leave_the_door_keeping_nothing_she_deleted(app, flow):
+    """alice's tab types a line with an emoji and then deletes it; then it
+    sends the two merged, as its provider sends what it held, all of which
+    the doc holds already, so yrs takes in none of it. What the door keeps
+    follows what the doc keeps: nothing of her line, the second half of its
+    pair among it."""
+    from pycrdt import merge_updates
+
+    from utk_curio.backend.app.collaboration import dataflow_docs
+
+    alice = _tab(app, flow, "alice")
+    entry = dataflow_docs._open_entry(flow.pid)
+    with entry.lock:
+        start = dataflow_docs._clocks(entry.doc).get(alice.doc.client_id, 0)
+    held = [alice.hold(_typed("helpers", WITH_A_PAIR))]
+    assert alice.release(held[0]).get("ok") is True
+    held.append(alice.hold(_erased("helpers", WITH_A_PAIR)))
+    assert alice.release(held[1]).get("ok") is True
+
+    assert alice.release(merge_updates(*held)).get("ok") is True
+
+    end = start + len(WITH_A_PAIR.encode("utf-16-le")) // 2
+    with entry.lock:
+        kept = [clock for clock in range(start, end) if entry.shape.holds_content(alice.doc.client_id, clock)]
+        halves = [clock for clock in range(start, end) if entry.shape.second(alice.doc.client_id, clock)]
+    assert (kept, halves) == ([], []), f"the door keeps her deleted line: strings at {kept}, second halves at {halves}"
+
+
 #: One level past the deepest a struct may lie in the doc's shared types at
 #: its door (``update_reads.TYPE_DEPTH``, 16): the layout nests a few.
 PAST_THE_TYPES = 17
