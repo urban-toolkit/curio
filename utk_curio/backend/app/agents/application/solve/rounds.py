@@ -9,6 +9,7 @@ and import order between siblings cannot matter.
 from __future__ import annotations
 
 import ast
+import contextlib
 import logging
 import hashlib
 import io
@@ -24,6 +25,7 @@ from utk_curio.backend.app.agents.domain import dashboards
 from utk_curio.backend.app.agents.domain import failure_text
 from utk_curio.backend.app.agents.domain import map_edits
 from utk_curio.backend.app.agents.infrastructure.providers import ProviderConfig
+from utk_curio.backend.app.agents.application import loader_datasets as agents_loader_datasets
 from utk_curio.backend.app.agents.application import spec_reads as agents_spec_reads
 from utk_curio.backend.app.agents.application.solve import budgets as agents_budgets
 from utk_curio.backend.app.agents.application.solve import verified_loop
@@ -585,6 +587,8 @@ def _verified_content_rounds(
     acting_user=None,
     download_failures: dict | None = None,
     start_source: str = "current content",
+    joins_the_dataflow: bool = False,
+    lookups=None,
 ):
     """dev/115 (DEC-073): the ONE generate → gate → execute → correct loop.
 
@@ -630,6 +634,18 @@ def _verified_content_rounds(
     delegations, roundsTrace, attempts}`` (``outcome = yield from …``).
     ``attempts`` is the bounded trail the cards render: one row per round
     with the content digest, verdict, kind, detail, stderr tail, and output.
+
+    *joins_the_dataflow* (Build & validate, a plan row's Solve, Solve this node
+    and a plan's Solve, which build a loader as *acting_user*): what a
+    loader's code reads that its dataflow does not list joins it or is asked
+    for (``loader_datasets``). Her build adds a dataset Curio ships once the
+    code passes, and, while the dataflow has editors, runs no code that reads
+    one of her own store the dataflow does not list: she is asked for it and
+    the loader waits for her answer, ``awaiting-source`` with nothing run. An
+    editor's build asks her for each of his own and each Curio ships once the
+    code passes, and the loader waits for her review. While her review
+    waits, the loader's rounds do not run. *lookups*, a plan's Solve's lock
+    over the database reads of its pool's threads, is held around them.
     """
     loop = verified_loop.VerifiedRounds(
         user_key, project_id,
@@ -647,4 +663,20 @@ def _verified_content_rounds(
         carry_forward=carry_forward, result_summary_fn=result_summary_fn,
         acting_user=acting_user, download_failures=download_failures, start_source=start_source,
     )
-    return (yield from loop.run())
+    if not joins_the_dataflow:
+        return (yield from loop.run())
+    held = lookups if lookups is not None else contextlib.nullcontext()
+    with held:
+        waits = agents_loader_datasets.wait_before_the_rounds(loop, asker=acting_user, parent_coord=parent_coord)
+    if waits is not None:
+        return waits
+
+    def before_run(current):
+        with held:
+            return agents_loader_datasets.before_the_run(current, asker=acting_user, parent_coord=parent_coord)
+
+    loop.before_run = before_run
+    outcome = yield from loop.run()
+    with held:
+        return agents_loader_datasets.join_after_the_rounds(loop, outcome, asker=acting_user,
+                                                            parent_coord=parent_coord)

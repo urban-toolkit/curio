@@ -22,6 +22,7 @@ from utk_curio.backend.app.agents.repositories import sessions
 from utk_curio.backend.app.agents.application import catalog as agents_catalog
 from utk_curio.backend.app.agents.application import dataset_resolution as agents_dataset_resolution
 from utk_curio.backend.app.agents.application import in_the_room as agents_room
+from utk_curio.backend.app.agents.application import loader_datasets as agents_loader_datasets
 from utk_curio.backend.app.agents.application import spec_reads as agents_spec_reads
 from utk_curio.backend.app.agents.application.proposals import acquire as agents_acquire
 from utk_curio.backend.app.agents.application.proposals import changes as agents_changes
@@ -56,21 +57,23 @@ AWAITING_INSTALL = "awaiting-install"
 SOURCE_WAITS = (AWAITING_SOURCE, AWAITING_SEARCH, AWAITING_DOWNLOAD, AWAITING_INSTALL)
 
 
-def plan_wait_state(spec: dict, node_id: str | None, user_key: str) -> str:
+def plan_wait_state(spec: dict, node_id: str | None, user_key: str, *, listed=frozenset()) -> str:
     """The state a plan node whose source waited is in now, as its Dataset
     Finder's record in *spec* says (``dataset_resolution.source_wait``): it
     waits for the user's pick, for the user's ask for another search (with
     no card, until the card that search offers), for a download or for an
     install, or, when its source waits for nothing more, it is placed again
     (``created``): the pick resolved it, the download landed, the install was
-    applied, the dataflow holds a dataset since its Finder found nothing
+    applied, the dataflow lists a dataset (*listed*,
+    ``dataset_resolution.listed_of``) since its Finder found nothing
     (``dataset_resolution.search_ended``), or the record went and the next
-    validation asks the Finder again."""
+    validation asks the Finder again. With no *listed*, a wait for another
+    search stands."""
     finder = agents_dataset_resolution.finder_attachment(spec, node_id, user_key=user_key) if node_id else None
     record = (finder or {}).get(agents_dataset_resolution.RECORD_KEY)
     record = record if isinstance(record, dict) else None
     wait = agents_dataset_resolution.source_wait(record)
-    if wait == agents_dataset_resolution.WAITS_FOR_SEARCH and agents_dataset_resolution.search_ended(spec, finder):
+    if wait == agents_dataset_resolution.WAITS_FOR_SEARCH and agents_dataset_resolution.search_ended(finder, listed):
         return "created"
     return {
         agents_dataset_resolution.WAITS_FOR_PICK: AWAITING_SOURCE,
@@ -276,6 +279,8 @@ def _validate_events(
                 collections_fn=lambda codes: agents_grounding._exec_collections(project_id, user_key, *codes),
                 exec_user_key=user_key,
                 acting_user=acting_user,
+                # The datasets the loader it builds reads join its dataflow.
+                joins_the_dataflow=True,
                 secrets_fn=agents_grounding._exec_secrets_resolver(
                     agents_grounding._keys_of(None, user_key, acting_user)),
                 resolve_source=agents_grounding._source_resolver(
@@ -289,6 +294,7 @@ def _validate_events(
                 user_key, project_id, home_attachment_id, home_session_id, label,
                 parent_name=agents_spec_reads._agent_name(user_key, coord) or coord,
             ))
+            _say_she_was_asked(user_key, project_id, attachment_id, session_id, label, outcome)
             rounds_used = outcome["rounds"]
             candidate = outcome["candidate"]
             rounds_trace = outcome["roundsTrace"]
@@ -352,6 +358,24 @@ def _handed_to_the_builder(rounds, announce):
             yield event
     finally:
         rounds.close()
+
+
+def _say_she_was_asked(user_key, project_id, attachment_id, session_id, label, outcome: dict) -> None:
+    """When this build asked the dataflow's owner to add the datasets its
+    loader reads (the outcome's ``askedOwner``, ``loader_datasets``), the chat
+    that asked says so once, in a turn people see: whom the loader waits for,
+    and where she reviews it; and when she declined the dataset it was to
+    read, it says that. Nothing else there says the loader waits: the plan's
+    line does."""
+    evidence = outcome.get("evidence") or {}
+    asked = evidence.get("askedOwner")
+    kind = evidence.get("kind")
+    said = (f"{agents_loader_datasets.asked_said(label, asked)}." if isinstance(asked, dict)
+            else f"{evidence.get('detail')}." if kind == agents_loader_datasets.DECLINED
+            else f"{label}: {evidence.get('detail')}, so nothing ran." if kind == agents_dataset_resolution.UNLISTED
+            else None)
+    if said and isinstance(session_id, str):
+        sessions.append_turns(user_key, project_id, session_id, attachment_id, [sessions.make_turn("agent", said)])
 
 
 def _announce_delegated_solve(user_key, project_id, home_attachment_id, home_session_id, label,
@@ -733,7 +757,10 @@ def _settle_node_state(user_key, project_id, attachment_id, ref, verdict: str, *
                 # source picked while it was checked places it again, so the
                 # run builds it.
                 node_id = (fresh_session.get("nodeIds") or {}).get(ref)
-                fresh_session["nodeStates"][ref] = plan_wait_state(fresh, node_id, user_key)
+                fresh_session["nodeStates"][ref] = plan_wait_state(
+                    fresh, node_id, user_key,
+                    listed=agents_dataset_resolution.listed_of(user_key, project_id, fresh),
+                )
             if fresh_session["nodeStates"].get(ref) in SOURCE_WAITS:
                 fresh_session.setdefault("sourceWaitBy", {})[ref] = by
             elif verdict != "infrastructure":

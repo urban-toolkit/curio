@@ -990,7 +990,7 @@ class CatalogListing:
         return art_id
 
     def dataset_usage(
-        self, dataset_id: str, *, include_code_refs: bool = True
+        self, dataset_id: str, *, include_code_refs: bool = True, dir_name: str | None = None
     ) -> list[dict[str, Any]]:
         """Dataflows across the user's projects that use *dataset_id*.
 
@@ -1019,6 +1019,9 @@ class CatalogListing:
         and the promise that uninstalling removes every trace stopped being
         true. The gate asks about bindings and refs only; the UI warns about the
         code mentions first instead (see ``uninstall_dataset``).
+
+        *dir_name*: only a ref naming that folder, or a legacy ref with none,
+        uses the dataset (the folder uninstall's orphan gate would delete).
         """
         if self.user is None:
             raise DatasetCatalogError("Authorization required", 401)
@@ -1030,7 +1033,8 @@ class CatalogListing:
 
         def uses(spec: dict, project_id: str) -> tuple[list[dict[str, Any]], bool] | None:
             consumers = _dataset_consumer_nodes_in_spec(
-                spec, dataset_id, project_id, include_code_refs=include_code_refs, packages=packages
+                spec, dataset_id, project_id, include_code_refs=include_code_refs, packages=packages,
+                dir_name=dir_name,
             )
             if consumers is None:
                 return None

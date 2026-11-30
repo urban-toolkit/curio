@@ -658,10 +658,12 @@ class TestAPlanWaitsAsItsSourceDoes:
         assert len(h.dl_calls) == tried + 1
         assert f'curio_data_path("{dataset_id}")' in h.node_content(h.load)
 
-    def _downloading(self, client, user, token, monkeypatch):
+    def _downloading(self, client, user, token, monkeypatch, plan=None):
         """A plan whose loader Build & validate left waiting for its source,
         whose candidates are a row Curio downloads, and the dataset that
-        download lands as. Returns ``(harness, dataset_id)``."""
+        download lands as; *plan* in place of the harness's one loader, each
+        of whose loaders' candidates are that row. Returns ``(harness,
+        dataset_id)``."""
         dataset_id = routes_turns.TestDatasetFinderTools()._seed_dataset(user, filename="wards.csv")
         fake = _FakeDiscovery(started={"jobId": "job-1", "status": "queued"}, job={"status": "running"})
         roster = packages_roster._LazyRoster
@@ -670,7 +672,7 @@ class TestAPlanWaitsAsItsSourceDoes:
         monkeypatch.setattr(acquire, "_DISCOVERY_APPLY_WAIT_S", 0)
         loader = f'import pandas as pd\nreturn pd.read_csv(curio_data_path("{dataset_id}"))'
         h = _Harness(client, user, token, monkeypatch, discover_replies=[DISCOVERY_CANDIDATES],
-                     dl_replies=[loader])
+                     dl_replies=[loader], plan=plan)
         h.simulate("auto")
         assert h.dl_calls == [], "the loader's builder was asked before its Finder"
         return h, dataset_id
@@ -683,8 +685,10 @@ class TestAPlanWaitsAsItsSourceDoes:
         download's landing by itself: the pick's answer and the Source
         recorded turn, in the Finder's chat and in the Dataflow Builder's, say
         to press Resume in the Dataflow Builder's chat once it lands, or Build
-        & validate plan on a line that holds no Resume while another loader's
-        pick waits (step 7.1's line), and never ask for a Solve of the node.
+        & validate plan on a line that holds no Resume, and never ask for a
+        Solve of the node. While another loader's pick waits, which holds
+        Resume off step 7.1's line, they name the row's Solve
+        (``TestTheRecordSaysWhatComesNext``).
         On main they said "Solve the node once it lands", and that Solve built
         the loader outside its plan; on 04d7e8c03f they said the Dataflow
         Builder's Build & validate builds the loader once it lands, which no
@@ -778,8 +782,9 @@ class TestAPlanWaitsAsItsSourceDoes:
         """Since step 5.4 the owner's own pick of a Data Catalog dataset the
         dataflow does not hold adds it at once ("Pick adds it", 11-26), so the
         pick that waits for its install is an editor's: he asks the owner, as
-        his Add to project does. The pick, the plan's row and its pause say it
-        waits for the install, and the owner's Apply of his request puts the
+        his Add to project does. The pick and the plan's row say it waits for
+        the install, its pause says whose review that install waits for and
+        where she gives it, and the owner's Apply of his request puts the
         row back. Before step 5.4 the owner's pick waited so, and the
         Finder's applied dataset.install put it back, which
         ``test_the_finders_applied_install_puts_a_waiting_row_back`` keeps."""
@@ -801,7 +806,9 @@ class TestAPlanWaitsAsItsSourceDoes:
         session = _plan_session(h)
         assert session["nodeStates"]["load"] == "awaiting-install", session
         message = (session.get("pauseReason") or {}).get("message") or ""
-        assert "install" in message and "asks you" not in message, session
+        assert message == (
+            "Load boundaries waits for Alice, who owns this dataflow, to add its dataset from the requests in "
+            "the Data Catalog's drawer"), session
         # The owner applies his request: the dataset is in her dataflow.
         listed = client.get(f"/api/dataflows/{h.pid}/datasets/requests", headers=_auth(alice_token))
         assert listed.status_code == 200, listed.get_data(as_text=True)
@@ -976,7 +983,7 @@ class TestTheRecordSaysWhatComesNext:
         Curio downloads. Nothing settles the download's landing by itself, so
         the pick's answer and the record say to press Resume in the Dataflow
         Builder's chat once it lands, or Build & validate plan on a line that
-        holds no Resume while another loader's pick waits (step 7.1's line).
+        holds no Resume; no other loader waits for a pick here.
         On 04d7e8c03f they said the Dataflow Builder's Build & validate builds
         the loader once it lands, which no build did: the paused plan waited
         for a Resume."""
@@ -990,6 +997,36 @@ class TestTheRecordSaysWhatComesNext:
         assert press in (delegated.get("reason") or ""), delegated
         record = dr.source_record(h.spec(), h.load) or {}
         assert press in (record.get("next") or ""), record
+
+    def test_a_download_picked_while_another_loader_waits_for_a_pick_names_its_rows_solve(
+        self, client, user_and_token, tmp_curio, monkeypatch
+    ):
+        """Build & validate paused on two loaders, each waiting for a pick,
+        and the user picks a row Curio downloads for one of them. While the
+        other waits for its pick, the plan's line holds no Resume (step 7.1's
+        line): so the pick names the loader's row's Solve, on the plan's card,
+        in its answer, on the record and in both chats' Source recorded turns.
+        On 06f885c859 it named Resume, or Build & validate plan for a line
+        that holds no Resume."""
+        from utk_curio.backend.tests.test_agents.test_dataset_discovery_routes import TWO_LOADERS
+
+        user, token = user_and_token
+        h, _dataset_id = TestAPlanWaitsAsItsSourceDoes()._downloading(
+            client, user, token, monkeypatch, plan=TWO_LOADERS,
+        )
+        parks = h.ref_ids()["parks"]
+        picked = h.select(URL, node_id=parks)
+        delegated = picked.get("delegated") or {}
+        assert delegated.get("status") == "acquiring", picked
+        states = _plan_session(h)["nodeStates"]
+        assert (states["parks"], states["schools"]) == ("awaiting-download", "awaiting-source"), states
+        press = "once it lands, press its row's Solve in the Dataflow Builder's chat to build the loader"
+        record = dr.source_record(h.spec(), parks) or {}
+        for said in (delegated.get("reason") or "", record.get("next") or "", *[
+            (h.session_turns(chat)[-1].get("text") or "") for chat in (h.finder_attachment_id(parks), h.att)
+        ]):
+            assert press in said, said
+            assert "Resume" not in said, said
 
 
 class TestTheAskingChatHearsWhatHappens:

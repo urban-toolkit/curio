@@ -283,12 +283,16 @@ def install_dataset(dataflow_id: str):
         source_item=body.get("sourceItem") or None,
         node_title=body.get("nodeTitle") or None,
     )
-    # What waited for a dataset of the dataflow stops waiting, as the agents
-    # registered (``owner_operations.when_added_to_a_dataflow``): the dataflow
-    # the add wrote, under the store it wrote it in, a hosted guest's own copy.
+    # Her own Add to project settles an editor's request for the dataset,
+    # which asks for what the dataflow lists now, as her Apply of it would.
+    from utk_curio.backend.app.projects import editor_requests as projects_editor_requests
     from utk_curio.backend.app.projects import visitor_copies
     from utk_curio.backend.app.projects.services import _user_dir_key
 
+    projects_editor_requests.settle_listed(g.user, dataflow_id, "datasets", dataset_id)
+    # What waited for a dataset of the dataflow stops waiting, as the agents
+    # registered (``owner_operations.when_added_to_a_dataflow``): the dataflow
+    # the add wrote, under the store it wrote it in, a hosted guest's own copy.
     tell_added_to_a_dataflow(_user_dir_key(g.user), visitor_copies.for_request(g.user, dataflow_id, make=False))
     return jsonify(payload), 200
 
