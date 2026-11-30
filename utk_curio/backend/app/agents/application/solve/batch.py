@@ -513,10 +513,10 @@ class SolveBatch:
             if c is not None:
                 self.delegations.append(c)
         if outcome.get("verdict") == agents_verified_loop.STOPPED:
-            # The Solve's Stop ended the node's rounds before their next:
-            # nothing of the node is written or said, and it is left as it
-            # was, pending, for the next Solve, as a node the Stop kept from
-            # being dispatched is.
+            # The Solve's Stop ended the node's rounds before their next: no
+            # code of the node is written and no failure of it said, and it
+            # is left as it was, pending, for the next Solve, as a node the
+            # Stop kept from being dispatched is.
             if node_id not in self.unstarted:
                 self.unstarted.append(node_id)
             return None
@@ -1493,8 +1493,9 @@ class SolveBatch:
                     self.persist_wave(list(wave))
         except GeneratorExit:
             # Client gone (dev/63): stop dispatch, let in-flight children
-            # finish, fold their results in WITHOUT yielding — the finally
-            # persist keeps everything that completed.
+            # end their rounds at their next one, fold their results in
+            # WITHOUT yielding: the finally persist keeps everything that
+            # completed.
             self.stop.set()
             pool.shutdown(wait=True)
             while not self.outcome_queue.empty():

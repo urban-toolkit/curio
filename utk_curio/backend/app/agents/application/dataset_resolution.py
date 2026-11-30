@@ -1360,20 +1360,35 @@ def downloads_failed(spec: dict | None) -> dict[str, dict[str, str]]:
         state = record.get(RECORD_KEY)
         card = state.get("pickedFrom") if isinstance(state, dict) else None
         for pick in (state.get("picks") or []) if card else []:
-            if isinstance(pick, dict) and pick.get("lane") == "external" and pick.get("acquireError"):
-                failed.setdefault(str(card), {})[row_key("external", pick)] = str(pick["acquireError"])
+            key = row_key("external", pick) if isinstance(pick, dict) else ""
+            if key and pick.get("lane") == "external" and pick.get("acquireError"):
+                failed.setdefault(str(card), {})[key] = str(pick["acquireError"])
     return failed
 
 
 def _coordinate_of(row: dict) -> str:
     """An external *row*'s Discovery coordinate as a key, ``sourceId/resourceId``,
-    or an empty one: how a card's row is found by a pick whose download
-    failed after its confirmation's wait, recorded before picks kept their
-    row (:func:`settle_failed_downloads`), which names its row by that
-    coordinate alone (:func:`row_key`). A row with a link is found by its
-    link alone, so a row of the same resource in another format is not
-    taken for it."""
+    or an empty one."""
     return f"{row['sourceId']}/{row['resourceId']}" if row.get("sourceId") and row.get("resourceId") else ""
+
+
+def _failures_of_rows(rows: list, errors: dict[str, str]) -> list[str | None]:
+    """Why each of *rows*, a card's external rows, failed to download, or
+    None, by *errors*, its failed picks' keys (:func:`downloads_failed`): a
+    row by its own key (:func:`row_key`). A key no row holds is a pick
+    recorded before picks kept their row, which names its resource alone
+    (:func:`settle_failed_downloads`): it is the card's one row of that
+    resource, and no row when the card offers that resource twice, so that
+    no other row of it is marked for a download nobody tried."""
+    keys = [row_key("external", row) if isinstance(row, dict) else "" for row in rows]
+    coordinates = [_coordinate_of(row) if isinstance(row, dict) else "" for row in rows]
+    orphans = {key for key in errors if key not in keys}
+    return [
+        errors.get(key) if key and key in errors
+        else errors.get(coordinate) if coordinate in orphans and coordinates.count(coordinate) == 1
+        else None
+        for key, coordinate in zip(keys, coordinates)
+    ]
 
 
 def card_as_held(part: dict, held: set[str], *, failed: dict[str, dict[str, str]] | None = None) -> dict:
@@ -1395,9 +1410,8 @@ def card_as_held(part: dict, held: set[str], *, failed: dict[str, dict[str, str]
     errors = (failed or {}).get(str(part.get("discoveryId") or ""))
     if errors and isinstance(lanes.get("external"), list):
         changed["external"] = [
-            _with_its_failure(row, errors.get(row_key("external", row)) or errors.get(_coordinate_of(row)))
-            if isinstance(row, dict) else row
-            for row in lanes["external"]
+            _with_its_failure(row, error) if isinstance(row, dict) else row
+            for row, error in zip(lanes["external"], _failures_of_rows(lanes["external"], errors))
         ]
     return {**part, "lanes": changed}
 
