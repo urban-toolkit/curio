@@ -338,9 +338,10 @@ class TestNothingUsableAndNothingTiedSpendsNoRound:
         self, client, user_and_token, tmp_curio, monkeypatch, said
     ):
         """Over the session's two passes the Finder is asked once (twice for
-        a block that does not parse), and no pass writes a round. Every other
-        model call is the dependent node's own, which a Solve writes in each
-        pass while its upstream waits, as for any loader that waits."""
+        a block that does not parse), and no pass writes a round. No other
+        model is asked: since step 5.16 the upstream rule holds the dependent
+        node back while the loader waits, so its builder is asked in no pass
+        (test_solve_waits_upstream.py). On main it was asked in each."""
         user, token = user_and_token
         replies, asks = _finder_says(user, said)
         h = _Harness(client, user, token, monkeypatch, discover_replies=replies, dl_replies=INVENTED)
@@ -348,7 +349,7 @@ class TestNothingUsableAndNothingTiedSpendsNoRound:
         body = h.solve()
         load = body["results"][h.load]
         dependents = [call for call in h.model_calls[before:] if f'"nodeId": "{h.stats}"' in (call or "")]
-        assert _asked(h, before) == (asks, 0, asks + len(dependents)), (_asked(h, before), len(dependents), load)
+        assert dependents == [] and _asked(h, before) == (asks, 0, asks), (_asked(h, before), len(dependents), load)
         assert (load.get("status"), load.get("reason")) == ("pending", f"awaiting a source: {FOUND_NOTHING}"), load
         assert body["results"][h.stats]["status"] == "pending"
 
