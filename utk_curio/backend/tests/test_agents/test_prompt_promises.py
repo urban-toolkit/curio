@@ -129,6 +129,42 @@ def test_the_dataflow_builder_is_told_the_candidates_appear_in_its_chat():
         assert "this chat" in step and "Use this source" in step, step
 
 
+def test_the_dataflow_builder_promises_candidates_only_for_a_loader_whose_source_is_not_settled():
+    """The dev check of 11-30 (ci-reports/owner-editor-dev-1130/SUMMARY.md,
+    side finding 1): the Builder told the user that a loader's own Dataset
+    Finder would offer candidates in its chat for the id the loader's Data
+    widget named, and none came, since a dataset of the dataflow grounded the
+    build. A build asks a loader's Finder first only when nothing settles its
+    source (``grounding._first_attempt_literals``). A dataset whose id the
+    loader's Data widget holds or its intent writes settles it, and ties its
+    rounds to it, so a round that loads another dataset in its place is
+    refused (``grounding.datasets_named_by``, ``GroundingContext.named``); one
+    the Data Catalog does not hold settles nothing, so the Finder's card comes,
+    and only the user's pick on it builds the loader on another dataset:
+    ``test_no_dataset_swap.py::TestALoaderIsNeverBuiltOnAnotherDataset`` checks
+    both. A title settles a source and ties no round to its dataset. A loader
+    whose source is settled gets no card. So the Builder promises candidates
+    only for a loader whose source is not settled, says what settles one, and
+    never tells the user that every loader's candidates will appear."""
+    instruction = _prompt(DATAFLOW_BUILDER)
+    assert "each data-loading node's candidates will appear here" not in instruction
+    promise = _sentence(instruction, "its candidates appear in this chat")
+    assert "whose source is not settled" in promise, promise
+    settled = _sentence(instruction, "Its source is settled when")
+    for words in ("the id of a dataset the Data Catalog holds", "never from another in its place"):
+        assert words in settled, (words, settled)
+    unnamed = _sentence(instruction, "When it names no dataset by its id")
+    for words in ("a dataset this dataflow lists", "whose title its intent names"):
+        assert words in unnamed, (words, unnamed)
+    never = _sentence(instruction, "never built from another dataset in its place")
+    for words in ("the id of a dataset the Data Catalog does not hold", "unless the user picks one on its card"):
+        assert words in never, (words, never)
+    told = _sentence(instruction, "So: write the plan")
+    assert "never promise candidates for a data-loading node whose source is settled" in told, told
+    asked = _sentence(instruction, "When the user asks about data sources")
+    assert "whose source is not settled" in asked, asked
+
+
 def test_no_agent_is_told_to_declare_a_synthetic_flag_the_gate_ignores():
     """``source_grounding.synthetic_requested`` reads only the user's own words;
     a ``"synthetic": true`` param changes nothing. Neither the Node Builder nor a

@@ -1213,7 +1213,11 @@ class TestResearcher:
         # Finder, and the user picks one with Use this source; asked about data
         # sources, it says so, and that the node's Dataset Finder owns its
         # discovery and holds the same card (PR #1635, the plan's step 5).
-        "4c4966de3a48e58272daf0a6c1ae69baf6ab77411b9f0fb3d503dc13495809f4"
+        # 2026-11-30: candidates appear only for a loader whose source is not
+        # settled; an id its Data widget holds or its intent writes settles
+        # it, and one the Data Catalog does not hold is never built on
+        # another dataset but the user's pick (the plan's step 5.19).
+        "3a3458fe14297c490f4149f240c7290edf3773604f10d228b59ab82188456b45"
     )
 
     def test_manifest_surface(self):
