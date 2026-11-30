@@ -186,7 +186,10 @@ class TestTheDevChecksShape:
     reads the count. The session makes four turns, as a test bounds it: on
     main each one was a pass that asked the count's builder again."""
 
-    def _solved(self, client, user_and_token, monkeypatch):
+    def _solved(self, client, user_and_token, monkeypatch) -> dict:
+        """The Solve's run: the harness (``h``), the plan's nodes by ref
+        (``ids``), how many times each of the count's and the chart's builders
+        was asked (``asked``), and the stream's events (``events``)."""
         user, token = user_and_token
         _bound_session_by_passes(monkeypatch, 4)
         h = _Harness(client, user, token, monkeypatch, plan=UNICORN_STABLES, prepare=_with_a_chart,
@@ -196,13 +199,14 @@ class TestTheDevChecksShape:
         r = client.post(f"/api/agents/projects/{h.pid}/attachments/{h.att}/solve/stream", json={},
                         headers=_auth(token))
         assert r.status_code == 200, r.get_data(as_text=True)
-        return h, ids, asked, _sse_events(r)
+        return {"h": h, "ids": ids, "asked": asked, "events": _sse_events(r)}
 
     def test_the_counts_builder_is_asked_at_most_once_and_the_chart_is_not_written(
         self, client, user_and_token, tmp_curio, monkeypatch,
     ):
-        h, ids, asked, events = self._solved(client, user_and_token, monkeypatch)
-        assert asked.get(ids["count"], 0) <= 1, (asked, [name for name, _ in events])
+        run = self._solved(client, user_and_token, monkeypatch)
+        h, ids, asked = run["h"], run["ids"], run["asked"]
+        assert asked.get(ids["count"], 0) <= 1, (asked, [event[0] for event in run["events"]])
         assert asked.get(ids["chart"], 0) == 0, asked
         assert h.node_content(ids["count"]) == "" and h.node_content(ids["chart"]) == ""
         assert h.exec_payloads == []
@@ -212,8 +216,9 @@ class TestTheDevChecksShape:
         for the user's ask for another search, the count after the loader, the
         chart after the count. The done payload and the plan's ledger, which
         every tab reads, say the same."""
-        h, ids, _asked, events = self._solved(client, user_and_token, monkeypatch)
-        names = [name for name, _ in events]
+        run = self._solved(client, user_and_token, monkeypatch)
+        h, ids, events = run["h"], run["ids"], run["events"]
+        names = [event[0] for event in events]
         assert names.count("solve_pass") == 1 and names.count("solve_waiting") == 3, names
         waiting = {w["nodeId"]: w for w in [p for name, p in events if name == "solve_waiting"][-1]["waiting"]}
         assert (waiting[ids["stables"]]["kind"], waiting[ids["stables"]].get("sourceWait")) == (
@@ -234,7 +239,8 @@ class TestTheDevChecksShape:
         """The count and the chart are not worked on: the stream says each is
         pending, and never that it started, so no row of theirs reads
         Building."""
-        _h, ids, _asked, events = self._solved(client, user_and_token, monkeypatch)
+        run = self._solved(client, user_and_token, monkeypatch)
+        ids, events = run["ids"], run["events"]
         started = [p["nodeId"] for name, p in events if name == "node_started"]
         assert ids["count"] not in started and ids["chart"] not in started, started
         held = {p["nodeId"]: p for name, p in events if name == "node_result" and p["nodeId"] in (ids["count"], ids["chart"])}
