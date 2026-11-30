@@ -72,12 +72,13 @@ def _provider(transport=None):
 
 
 def _asks_again_at_once(monkeypatch, *, within: float | None = None) -> None:
-    """A download asks a portal that makes its file again with no pause, and
-    gives up after *within* seconds when given."""
+    """A download asks a portal that makes its file again after a short
+    pause, under the source's limit of requests a minute, and gives up after
+    *within* seconds when given."""
     from utk_curio.backend.app.discovery.application import acquire as acquire_mod
 
-    monkeypatch.setattr(acquire_mod, "FIRST_PAUSE_S", 0.01, raising=False)
-    monkeypatch.setattr(acquire_mod, "LONGEST_PAUSE_S", 0.01, raising=False)
+    monkeypatch.setattr(acquire_mod, "FIRST_PAUSE_S", 0.05, raising=False)
+    monkeypatch.setattr(acquire_mod, "LONGEST_PAUSE_S", 0.05, raising=False)
     if within is not None:
         monkeypatch.setattr(acquire_mod, "MADE_WITHIN_S", within, raising=False)
 

@@ -5,10 +5,23 @@ ArcGIS Hub's v3 API is JSON:API shaped - ``data[]`` of
 ``{id, type, attributes}`` - which is why the parsing here looks different
 from Socrata's and CKAN's even though the job is the same.
 
-Downloads go through ArcGIS Hub's own export endpoint rather than the
-underlying FeatureServer, because that endpoint is what produces a single
-complete file; querying a FeatureServer directly means paging and stitching,
-which is a different feature.
+Downloads go through ArcGIS Hub's own export rather than the underlying
+FeatureServer, because the export is what produces a single complete file;
+querying a FeatureServer directly means paging and stitching, which is a
+different feature.
+
+ArcGIS Hub makes that file on request, through its Download API, as Esri's own
+client asks it (hub.js, ``fetchHubApiDownloadFile.ts``):
+``/api/download/v1/items/<item>/<format>?redirect=false&layers=<layer>``
+answers where the file stands, Pending while ArcGIS Hub makes it, asked again
+with ``trackCacheUpdate=true``, and then where it is (``resultUrl``), which is
+what is downloaded (:meth:`ArcgisProvider.download_url`, ``made``). The file
+``/api/v3/datasets/<id>/downloads/data`` serves is only one the Download API
+made: asked there first, a layer's file answered 404 (dev, 11-28). The
+Download API makes the file of a layer of a map or feature service alone
+(hub.js ``canUseHubDownloadSystem.ts`` and ``canUseCreateReplica.ts``), so an
+item of any other kind is described as one with no download
+(:func:`no_export`).
 """
 
 from __future__ import annotations
@@ -40,6 +53,18 @@ _ITEM_RE = re.compile(r"\b([0-9a-f]{32})(?:_(\d{1,4}))?\b")
 DATA_LINK_RE = re.compile(r"/api/(?:v3|download)/", re.I)
 
 _EXT = {"geojson": "geojson", "csv": "csv"}
+
+#: The formats ArcGIS Hub's Download API makes in WGS 84 alone, for which its
+#: ask names that spatial reference, as Esri's client does.
+_WGS84_ONLY = frozenset({"geojson", "kml"})
+
+#: What a Download API answer's ``status`` says when it could not make the
+#: file (hub.js ``toDownloadOperationStatus``): it says so with a 200.
+_NOT_MADE = frozenset({"Failed", "CompletedWithErrors"})
+
+#: The services ArcGIS Hub's Download API makes a file of (hub.js
+#: ``isMapOrFeatureServerUrl``).
+_SERVICE_RE = re.compile(r"/(map|feature)server", re.I)
 
 #: The attributes a search row is built from (``_row``), asked for by name.
 #: Unasked, hub.arcgis.com's v3 search sends every attribute of every row, and
@@ -158,11 +183,12 @@ class ArcgisProvider(BaseProvider):
             for f in (attributes.get("fields") or [])
             if isinstance(f, dict) and f.get("name")
         )
+        name = str(attributes.get("name") or resource_id)
         return DiscoveryResourceDetail(
             resource=DiscoveryResource(
                 source_id=self.manifest.id,
                 resource_id=resource_id,
-                name=str(attributes.get("name") or resource_id),
+                name=name,
                 description=_strip_html(str(attributes.get("description") or ""))[:600],
                 publisher=str(attributes.get("owner") or self.manifest.publisher),
                 formats=tuple(self.manifest.capabilities.formats),
@@ -172,20 +198,63 @@ class ArcgisProvider(BaseProvider):
             ),
             fields=fields,
             license=str(attributes.get("license") or ""),
+            unavailable_reason=no_export(resource_id, name, attributes),
         )
 
     def download_url(self, resource_id: str, fmt: str | None, *, values: dict | None = None) -> DownloadTarget:
+        """The export ArcGIS Hub makes of the layer *resource_id* in *fmt*: the
+        Download API's first ask, which names the file nothing yet, and
+        ``made``, which asks it until the file is made (the module's
+        docstring). It makes no request itself. An id with no layer of its
+        own names its item's first."""
         resource_id = self.validate_resource_id(resource_id)
         chosen = self.pick_format(fmt)
         ext = _EXT.get(chosen)
         if ext is None:
             raise self.unsupported(f"{chosen} export")
-        url = self.assert_on_base(
-            f"{self.api}/{resource_id}/downloads/data?format={ext}&spatialRefId=4326"
+        item, _, layer = resource_id.partition("_")
+        asked = (
+            f"{self.base}{self.option('downloadPath', '/api/download/v1/items')}/{item}/{ext}"
+            f"?redirect=false&layers={layer or 0}" + ("&spatialRefId=4326" if ext in _WGS84_ONLY else "")
         )
+        asked = self.assert_on_base(asked)
         return DownloadTarget(
-            url=url, declared_format=chosen, filename_hint=f"{resource_id}.{ext}"
+            url=asked, declared_format=chosen, filename_hint=f"{resource_id}.{ext}",
+            made=lambda again: self._made(asked, again),
         )
+
+    def _made(self, asked: str, again: bool) -> str | None:
+        """Where the file ArcGIS Hub's Download API was *asked* for is, once
+        it is made, else None while it makes it; each ask after the first
+        (*again*) follows the making as Esri's client does
+        (``trackCacheUpdate``). The answer's status and address decide, as
+        they do for Esri's client, whatever its code (202 while Pending).
+        Raises when ArcGIS Hub says it could not make the file, and for an
+        address off its own site."""
+        answer = _json(self.transport.json_get(f"{asked}&trackCacheUpdate=true" if again else asked))
+        if not isinstance(answer, dict):
+            raise ProviderError(f"{self.manifest.name} did not say where its file stands")
+        status = str(answer.get("status") or "")
+        if status in _NOT_MADE:
+            said = str(answer.get("message") or "").strip().rstrip(".")
+            raise ProviderError(f"{self.manifest.name} could not make the file ({said or status})")
+        where = answer.get("resultUrl")
+        return self.assert_on_base(str(where)) if isinstance(where, str) and where else None
+
+
+def no_export(resource_id: str, name: str, attributes: dict) -> str | None:
+    """Why ArcGIS Hub makes no file of the item it describes with
+    *attributes*, or None: its Download API makes one of a layer of a map or
+    feature service alone (hub.js ``canUseHubDownloadSystem.ts``), so the
+    item's service is one (``url``), and the item is one of its layers, by
+    its id or by its ``layer``."""
+    service = str(attributes.get("url") or "")
+    layered = "_" in resource_id or isinstance(attributes.get("layer"), dict)
+    if _SERVICE_RE.search(service) and layered:
+        return None
+    kind = str(attributes.get("type") or attributes.get("hubType") or "").strip()
+    what = f"{'an' if kind[:1].lower() in 'aeiou' else 'a'} {kind}" if kind else "no layer"
+    return f"ArcGIS Hub makes a file of a layer of a map or feature service alone, and {name} is {what}"
 
 
 def _strip_html(text: str) -> str:

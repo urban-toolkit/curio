@@ -155,9 +155,11 @@ def request_solve_cancel(user_key: str, project_id: str, attachment_id: str) -> 
 
     Sets BOTH signals: the persisted ``cancelRequested`` flag (durable —
     honored by any worker at the next node boundary) and the in-process stop
-    event (immediate). In-flight children are never aborted; undispatched
-    targets revert to ``pending``. Idempotent while a solve runs; 409 when
-    nothing is running.
+    event (immediate), which a node in flight reads before each of its
+    rounds: its round in flight ends, and code that passed in it lands, else
+    the node is left as it was (``batch.SolveBatch._record_verified``), as a
+    build's Stop leaves it. Undispatched targets revert to ``pending``.
+    Idempotent while a solve runs; 409 when nothing is running.
     """
     spec = agents_spec_reads._live_spec_or_404(user_key, project_id)
     record = agents_spec_reads._record_or_404(spec, attachment_id)
@@ -173,8 +175,9 @@ def request_solve_cancel(user_key: str, project_id: str, attachment_id: str) -> 
 
 def stop_solve_execution(execution_id: object) -> bool:
     """Set the in-process stop event of the Solve running as *execution_id*:
-    it dispatches no more nodes, and the nodes in flight finish. False when no
-    Solve with that id runs in this process."""
+    it dispatches no more nodes, and the nodes in flight end their rounds
+    once the round in flight ends. False when no Solve with that id runs in
+    this process."""
     event = _SOLVE_CANCEL_EVENTS.get(str(execution_id or ""))
     if event is None:
         return False

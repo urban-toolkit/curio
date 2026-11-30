@@ -154,19 +154,25 @@ class DiscoveryAcquire:
                 title=title, held=held, cancelled=cancelled, stage=stage,
             )
 
+        def check() -> None:
+            if cancelled is not None and cancelled():
+                raise _Cancelled()
+
+        # A file the portal makes on request is downloaded from where the
+        # portal says it is, once it is made: never the portal's word on it.
+        url = target.url
+        if getattr(target, "made", None) is not None:
+            url = _once_it_is_made(manifest, target.made, check, stage)
+
         # An archive Curio does not unpack, named as one, costs no request.
         refuse_archives("", target.filename_hint)
-        refuse_archives("", _url_name(target.url))
+        refuse_archives("", _url_name(url))
 
         def before_body(headers: dict, final_url: str) -> None:
             # Named or labelled as one by the response: refused before its body.
             refuse_archives(
                 content_type_of(headers), disposition_filename(headers) or _url_name(final_url)
             )
-
-        def check() -> None:
-            if cancelled is not None and cancelled():
-                raise _Cancelled()
 
         bound = min(manifest.capabilities.max_download_bytes, MAX_DISCOVERY_DOWNLOAD_BYTES)
         transport = self._transport_for(manifest)
@@ -188,7 +194,7 @@ class DiscoveryAcquire:
         try:
             with open(tmp_path, "wb") as handle:
                 result = transport.download(
-                    target.url,
+                    url,
                     sink_factory(handle),
                     max_bytes=bound,
                     progress=progress,
@@ -196,7 +202,7 @@ class DiscoveryAcquire:
                 )
 
             headers = dict(result.headers or {})
-            final_url = getattr(result, "final_url", target.url)
+            final_url = getattr(result, "final_url", url)
             allowed = tuple(manifest.capabilities.formats)
             discovery_source = {
                 "sourceId": manifest.dir_name,
@@ -435,6 +441,58 @@ class DiscoveryAcquire:
         path = users_base() / user_key_segment(self.user_key) / "discovery" / "tmp"
         path.mkdir(parents=True, exist_ok=True)
         return path
+
+
+#: How long a download waits for a file its portal makes on request, and its
+#: pauses between asks: the first, doubled after each ask up to the longest.
+MADE_WITHIN_S = 10 * 60
+FIRST_PAUSE_S = 2.0
+LONGEST_PAUSE_S = 30.0
+
+
+def _once_it_is_made(
+    manifest: DiscoverySourceManifest,
+    made: Callable[[bool], str | None],
+    check: Callable[[], None],
+    stage: Callable[[str], None] | None,
+) -> str:
+    """Where the file a portal makes on request is, once it is made: its
+    portal is asked (*made*, ``DownloadTarget.made``), then asked again after
+    each pause while it makes the file, for at most :data:`MADE_WITHIN_S`,
+    and a cancelled download (*check*) ends at once. What the portal answers
+    meanwhile is its word on the file, never the file."""
+    deadline = time.monotonic() + MADE_WITHIN_S
+    pause, again = FIRST_PAUSE_S, False
+    while True:
+        check()
+        where = made(again)
+        if where:
+            return where
+        if time.monotonic() + pause > deadline:
+            raise DiscoveryError(
+                f"{manifest.name} was still making the file after {_minutes(MADE_WITHIN_S)}: download it again later"
+            )
+        if stage is not None:
+            stage(f"{manifest.name} is making the file…")
+        _pause(pause, check)
+        pause, again = min(pause * 2, LONGEST_PAUSE_S), True
+
+
+def _pause(seconds: float, check: Callable[[], None]) -> None:
+    """Wait *seconds*, ending at once when the download is cancelled."""
+    until = time.monotonic() + seconds
+    while True:
+        check()
+        left = until - time.monotonic()
+        if left <= 0:
+            return
+        time.sleep(min(left, 0.25))
+
+
+def _minutes(seconds: float) -> str:
+    """*seconds* in the words a person reads: "10 minutes", "1 minute"."""
+    minutes = max(1, round(seconds / 60))
+    return f"{minutes} minute{'' if minutes == 1 else 's'}"
 
 
 class _Cancelled(Exception):

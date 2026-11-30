@@ -64,6 +64,7 @@ from utk_curio.backend.app.agents.application.solve import budgets as agents_bud
 from utk_curio.backend.app.agents.application.solve import rounds as agents_rounds
 from utk_curio.backend.app.agents.application.solve import session as agents_session
 from utk_curio.backend.app.agents.application.solve import validate as agents_validate
+from utk_curio.backend.app.agents.application.solve import verified_loop as agents_verified_loop
 from utk_curio.backend.app.agents.application.turns import delegates as agents_delegates
 from utk_curio.backend.app.agents.application.turns import grounding as agents_grounding
 from utk_curio.backend.app.agents.application.turns import policy as agents_policy
@@ -511,6 +512,14 @@ class SolveBatch:
         for c in outcome.get("delegations") or []:
             if c is not None:
                 self.delegations.append(c)
+        if outcome.get("verdict") == agents_verified_loop.STOPPED:
+            # The Solve's Stop ended the node's rounds before their next:
+            # nothing of the node is written or said, and it is left as it
+            # was, pending, for the next Solve, as a node the Stop kept from
+            # being dispatched is.
+            if node_id not in self.unstarted:
+                self.unstarted.append(node_id)
+            return None
         trail = {
             "verdict": outcome.get("verdict"),
             "rounds": outcome.get("rounds"),
@@ -1891,6 +1900,11 @@ class SolveBatch:
             # the database one pool thread at a time.
             joins_the_dataflow=True,
             lookups=self.dataset_lookups,
+            # The Solve's Stop ends the node's rounds before their next, as a
+            # build's does (``SimulationDriver._validate``): the event the
+            # Stop sets in this process, which a pool thread reads with no
+            # read of the dataflow.
+            stopped=self.stop.is_set,
         )
         try:
             while True:
