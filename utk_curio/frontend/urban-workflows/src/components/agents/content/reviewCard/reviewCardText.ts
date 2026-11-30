@@ -472,7 +472,9 @@ export function planNodeRowState(
     afterLabel: shownWait?.name ?? null,
     afterHint: shownWait ? upstreamWaitHint(shownWait) : null,
     reason: view === "failed" && nodeId ? planNodeState?.failures?.[nodeId] ?? null : null,
-    notice: nodeId ? planNodeState?.notices?.[nodeId] ?? null : null,
+    // A row that says after which node it waits says its wait there, and on
+    // its tooltip: what a Solve kept of that wait is not said again under it.
+    notice: nodeId && view !== "after" ? planNodeState?.notices?.[nodeId] ?? null : null,
     nodeId,
     changeHomeId,
   };

@@ -314,6 +314,18 @@ def _ended_on_an_answer(outcome: dict | None) -> bool:
     return str((outcome or {}).get("stoppedBy") or "") in _ANSWER_STOPS
 
 
+def _answered_in_one_line(result: dict | None) -> bool:
+    """Whether a node's last outcome is the content builder's one-line answer
+    in place of its code (``stoppedBy`` ``answer``): why the node cannot be
+    done as it stands, such as two inputs that cannot be joined, or an
+    upstream that holds no code. Asked again with the same inputs, the
+    builder only repeats it, so a Solve session asks it again only once
+    something the node reads changed (``SolveBatch._pass_targets``). A
+    loader's decline is not one: what it names may come from its Dataset
+    Finder, which a later attempt brings in."""
+    return str((result or {}).get("stoppedBy") or "") == "answer"
+
+
 def _correction_url_evidence(candidate: str, error_text: str, ctx) -> list[dict]:
     """dev/115: when a failed run names an HTTP problem, re-probe the URLs the
     candidate fetches (DEC-053, budgeted through the grounding context) so the

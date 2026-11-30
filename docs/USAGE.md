@@ -2543,9 +2543,11 @@ the dock at the top of the canvas.
 Click an agent to open its chat panel, on the window's right under the top bar.
 Down its left side, the agents rail lists every agent on the dataflow by name,
 with what it is attached to under it, the open one marked, one at work with a
-dot, and one that waits for you to pick a node's source with a dot of its own,
-as its badge on the canvas has: click one to open its chat, and hover it to see
-its conversation and what it is attached to. An agent attached to three nodes or more is one entry, which
+dot, and one that waits for you with a dot of its own, as its badge on the
+canvas has, to pick a node's source or, its Dataset Finder having found no
+usable source, to ask for another search or add a dataset: click one to open
+its chat, and hover it to see its conversation, what it is attached to and
+what it waits for you to do. An agent attached to three nodes or more is one entry, which
 lists its nodes. The header names the conversation, as *Node Builder: Heat
 colors* once it has a title, which Curio gives it from your first message; on
 the rail, two of one agent on one place whose conversations read the same are
