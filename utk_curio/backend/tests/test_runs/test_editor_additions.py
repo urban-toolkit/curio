@@ -1869,6 +1869,51 @@ def test_maps_nested_past_the_doors_depth_are_refused_before_anything_applies_th
     assert _refused([ack]), f"the doc took maps nested past its door's depth: {ack}"
 
 
+def _maps_nested_under(parent: tuple, client: int, clock: int, levels: int) -> bytes:
+    """An update of *client* from *clock*: *levels* maps, each within the one
+    before, the first under the key "k" of the map whose id is *parent*."""
+    parents = [parent] + [(client, clock + level) for level in range(levels - 1)]
+    structs = b"".join(bytes([7 | 0x20]) + _number(0) + _number(owner) + _number(at) + _text("k") + _number(1)
+                       for owner, at in parents)
+    return _number(1) + _number(levels) + _number(client) + _number(clock) + structs + b"\x00"
+
+
+def test_maps_nested_under_a_map_deleted_in_the_same_batch_are_refused_before_anything_applies_them(
+        app, flow, applied, monkeypatch):
+    """bob's tab puts a map in alice's helpers node; then, in one batch, as
+    the doc's thread takes the updates that queued while it was busy, it
+    deletes the map and sends maps nested under it one level deeper than
+    the doc's door lets shared types nest. yrs keeps a type deleted in a
+    transaction until the transaction ends, and takes in what lands in it
+    meanwhile. The door reads the batch's later update against the map the
+    earlier one deletes, and refuses the maps before anything applies them;
+    his deletion lands."""
+    from types import SimpleNamespace
+
+    from pycrdt import Map
+
+    from utk_curio.backend.app.collaboration import dataflow_docs
+    from utk_curio.backend.tests.test_collaboration.test_doc_batches import _Burst
+
+    alice, bob = _tab(app, flow, "alice"), _tab(app, flow, "bob")
+    start = dataflow_docs._clocks(bob.doc).get(bob.doc.client_id, 0)
+    assert bob.edit(lambda doc: doc.get("nodes", type=Map)["helpers"].__setitem__("doomed", Map()))[0].get("ok") is True
+    nested = _maps_nested_under((bob.doc.client_id, start), bob.doc.client_id, start + 1, PAST_THE_TYPES)
+
+    burst = _Burst(SimpleNamespace(docs=dataflow_docs, project_id=flow.pid), monkeypatch)
+    held = burst.hold(lambda: alice.edit(_typed("flood", "a")))
+    try:
+        acks = bob.edit(lambda doc: doc.get("nodes", type=Map)["helpers"].pop("doomed")) + [bob.release(nested)]
+    finally:
+        burst.let_go(held)
+    assert acks == [{"ok": True, "queued": True}] * 2, f"his two updates did not wait for one batch: {acks}"
+
+    assert nested not in applied, "maps nested under a map deleted in the same batch were applied"
+    entry = dataflow_docs._open_entry(flow.pid)
+    with entry.lock:
+        assert "doomed" not in entry.doc.get("nodes", type=Map)["helpers"].keys(), "his deletion did not land"
+
+
 def test_a_doc_that_holds_maps_nested_deep_still_reads_saves_and_lists_its_versions(app, flow, door_open):
     """The door open, as a doc could take them before the door bounded them:
     bob's tab nests maps far deeper than the door lets in, under alice's
