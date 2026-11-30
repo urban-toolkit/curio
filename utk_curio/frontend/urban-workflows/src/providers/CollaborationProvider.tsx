@@ -37,7 +37,9 @@
  *
  * Once joined, the tab syncs the dataflow's doc, which ``DataflowDocContext``
  * hands the canvas. A change of the tab's role, either way, and a doc the
- * server built anew, start the doc again from the server's. A Curio with no
+ * server built anew, start the doc again from the server's. A change the
+ * server refused for good (``DataflowDocProvider.refused``) is said in a toast
+ * that stays, with a Reload, on every tab that writes the doc. A Curio with no
  * sign-in (``curio_no_auth``, where the shared guest is signed in for
  * everyone) syncs its saved dataflows' docs as any signed-in tab does.
  *
@@ -72,7 +74,8 @@ import {
     subscribeDataflowNames,
 } from "../utils/requestHeaders";
 import { roleIn, writesDoc, type RoomRole } from "./collab/participants";
-import { DataflowDocProvider, KEPT_WAIT_MS } from "./collab/docProvider";
+import { CHANGE_REFUSED_MESSAGE, DataflowDocProvider, KEPT_WAIT_MS } from "./collab/docProvider";
+import { useOptionalToastContext } from "./ToastProvider";
 import {
     ATTACHMENTS_CHANGED_EVENT,
     CONNECTION_DROPPED_EVENT,
@@ -304,6 +307,11 @@ export const CollaborationProvider: React.FC<{ children: React.ReactNode }> = ({
     const refusedNameRef = useRef<string | undefined>(undefined);
     const remoteHandlersRef = useRef<Map<string, Set<RemoteHandler>>>(new Map());
     const docProviderRef = useRef<DataflowDocProvider | null>(null);
+    // The page's toasts, for a change the server refused for good: none on a
+    // page rendered without them.
+    const toast = useOptionalToastContext();
+    const toastRef = useRef(toast);
+    toastRef.current = toast;
 
     // ------------------------------------------------------------------
     // Read the namespace once.
@@ -364,6 +372,16 @@ export const CollaborationProvider: React.FC<{ children: React.ReactNode }> = ({
             onReadOnly: () => {
                 if (docProviderRef.current !== provider || socketRef.current !== socket) return;
                 startDoc(socket, projectId, "watcher", true, roomId);
+            },
+            // The server refused this tab's change again once a new sync
+            // carried it: the tab says so, an editor's too, which has no save
+            // status, and offers the reload that ends it.
+            onRefused: () => {
+                if (docProviderRef.current !== provider) return;
+                toastRef.current?.showToast(CHANGE_REFUSED_MESSAGE, "error", {
+                    action: { label: "Reload", onClick: () => window.location.reload() },
+                    stay: true,
+                });
             },
         });
         docProviderRef.current = provider;

@@ -9,7 +9,7 @@ import * as encoding from "lib0/encoding";
 import * as syncProtocol from "y-protocols/sync";
 import * as awarenessProtocol from "y-protocols/awareness";
 
-import { DataflowDocProvider } from "../../../providers/collab/docProvider";
+import { DataflowDocProvider, type DocProviderOptions } from "../../../providers/collab/docProvider";
 import { dataflowToDoc, docToDataflow } from "../../../providers/collab/docMapping";
 
 const PROJECT = "3fd026a7-ef31-4fb6-ac24-2d1b099ff7cf";
@@ -308,9 +308,12 @@ const KEPT = "yjs_kept";
 
 /** A tab synced with *server*, its answer to the server's step 1 answered too,
  *  so it holds nothing in flight. */
-function syncedTab(server: FakeServer): { socket: FakeSocket; provider: DataflowDocProvider } {
+function syncedTab(
+    server: FakeServer,
+    options: Partial<DocProviderOptions> = {},
+): { socket: FakeSocket; provider: DataflowDocProvider } {
     const socket = new FakeSocket();
-    const provider = new DataflowDocProvider(PROJECT, { canWrite: true });
+    const provider = new DataflowDocProvider(PROJECT, { canWrite: true, ...options });
     provider.attach(socket);
     server.start(socket, socket.messages()[0]);
     for (const step2 of socket.messages().filter((m) => kindOf(m) === "step2")) server.take(step2);
@@ -425,4 +428,161 @@ test("a change the server took before the socket dropped is kept once the next s
     // Nothing was missing: the change is kept, and the server holds it once.
     expect(provider.isKept()).toBe(true);
     expect(docToDataflow(server.doc).nodes[0].content).toBe("# taken\nx = 1\n");
+});
+
+/** What *socket* sent of the doc's protocol of one *kind* (`kindOf`). */
+function sentOf(socket: FakeSocket, kind: string): Sent[] {
+    return socket.messages().filter((m) => kindOf(m) === kind);
+}
+
+/*
+ * A change the server's door refuses (`invalid_message`, `_at_the_door` in
+ * `dataflow_docs.py`) is not the server's, and the tab's doc no longer matches
+ * the server's, so its next changes would be refused too. One new sync carries
+ * what the server lacks; a refusal of what that sync carried is the end.
+ */
+
+test("a change the server refuses is not kept, and one new sync carries what the server lacks", async () => {
+    const server = new FakeServer(DATAFLOW);
+    const { socket, provider } = syncedTab(server);
+
+    typeInto(provider.doc, "# refused\n");
+    const [update] = sentOf(socket, "update");
+    const kept = provider.whenKept(1000);
+    update.ack?.({ ok: false, error: "invalid_message" });
+
+    expect(provider.isKept()).toBe(false);
+    const starts = sentOf(socket, "step1");
+    expect(starts).toHaveLength(2);
+    server.start(socket, starts[1]);
+    // The tab's answer to the server's step 1 carries the change again.
+    const carried = sentOf(socket, "step2").slice(1);
+    expect(carried).toHaveLength(1);
+    expect(provider.isKept()).toBe(false);
+    server.take(carried[0]);
+
+    await expect(kept).resolves.toBe(true);
+    expect(provider.isKept()).toBe(true);
+    expect(docToDataflow(server.doc).nodes[0].content).toBe("# refused\nx = 1\n");
+    // The tab's changes go as they are made again.
+    typeInto(provider.doc, "# next\n");
+    expect(sentOf(socket, "update")).toHaveLength(2);
+});
+
+test("a kept message that refuses one of this tab's queued updates does the same", () => {
+    const server = new FakeServer(DATAFLOW);
+    const { socket, provider } = syncedTab(server);
+
+    typeInto(provider.doc, "# queued\n");
+    const [update] = sentOf(socket, "update");
+    update.ack?.({ ok: true, queued: true });
+    socket.deliver(KEPT, { projectId: PROJECT, answered: 1, kept: {}, refused: { invalid_message: 1 } });
+
+    expect(provider.isKept()).toBe(false);
+    const starts = sentOf(socket, "step1");
+    expect(starts).toHaveLength(2);
+    server.start(socket, starts[1]);
+    for (const step2 of sentOf(socket, "step2").slice(1)) server.take(step2);
+    expect(provider.isKept()).toBe(true);
+    expect(docToDataflow(server.doc).nodes[0].content).toBe("# queued\nx = 1\n");
+});
+
+test("the updates sent before it start no other sync: it waits for their answers, and changes made meanwhile go after it", () => {
+    const server = new FakeServer(DATAFLOW);
+    const onRefused = jest.fn();
+    const { socket, provider } = syncedTab(server, { onRefused });
+
+    typeInto(provider.doc, "a");
+    typeInto(provider.doc, "b");
+    typeInto(provider.doc, "c");
+    const [first, second, third] = sentOf(socket, "update");
+    first.ack?.({ ok: false, error: "invalid_message" });
+    // The two sent after it do not land either, and their answers are still
+    // to come: what the tab changes now waits in it.
+    typeInto(provider.doc, "d");
+    expect(sentOf(socket, "update")).toHaveLength(3);
+    expect(sentOf(socket, "step1")).toHaveLength(1);
+    second.ack?.({ ok: false, error: "invalid_message" });
+    third.ack?.({ ok: true, queued: true });
+    socket.deliver(KEPT, { projectId: PROJECT, answered: 1, kept: {}, refused: { invalid_message: 1 } });
+
+    // Every answer is in: one new sync, and none of those refusals ended it.
+    const starts = sentOf(socket, "step1");
+    expect(starts).toHaveLength(2);
+    expect(onRefused).not.toHaveBeenCalled();
+    server.start(socket, starts[1]);
+    for (const step2 of sentOf(socket, "step2").slice(1)) server.take(step2);
+    const waited = sentOf(socket, "update").slice(3);
+    expect(waited).toHaveLength(1);
+    server.take(waited[0]);
+
+    expect(provider.isKept()).toBe(true);
+    expect(docToDataflow(server.doc).nodes[0].content).toBe("dcbax = 1\n");
+    expect(sentOf(socket, "step1")).toHaveLength(2);
+    expect(onRefused).not.toHaveBeenCalled();
+});
+
+test("a socket that drops before the new sync starts it on the next socket, once", () => {
+    const server = new FakeServer(DATAFLOW);
+    const { socket, provider } = syncedTab(server);
+
+    typeInto(provider.doc, "a");
+    typeInto(provider.doc, "b");
+    sentOf(socket, "update")[0].ack?.({ ok: false, error: "invalid_message" });
+    typeInto(provider.doc, "c");
+    expect(sentOf(socket, "update")).toHaveLength(2);
+    // The second's answer never comes: its socket drops.
+    socket.connected = false;
+    provider.detach();
+
+    const again = new FakeSocket();
+    provider.attach(again);
+    const starts = sentOf(again, "step1");
+    expect(starts).toHaveLength(1);
+    server.start(again, starts[0]);
+    for (const step2 of sentOf(again, "step2")) server.take(step2);
+    for (const update of sentOf(again, "update")) server.take(update);
+
+    expect(provider.isKept()).toBe(true);
+    expect(docToDataflow(server.doc).nodes[0].content).toBe("cbax = 1\n");
+    expect(sentOf(again, "step1")).toHaveLength(1);
+});
+
+test("a refusal of what the new sync carried ends it: the tab says so once, sends none of its changes, and starts no sync again", async () => {
+    const server = new FakeServer(DATAFLOW);
+    const onRefused = jest.fn();
+    const { socket, provider } = syncedTab(server, { onRefused });
+
+    typeInto(provider.doc, "# needs what the server lost\n");
+    sentOf(socket, "update")[0].ack?.({ ok: false, error: "invalid_message" });
+    const starts = sentOf(socket, "step1");
+    expect(starts).toHaveLength(2);
+    server.start(socket, starts[1]);
+    const carried = sentOf(socket, "step2").slice(1);
+    expect(carried).toHaveLength(1);
+    carried[0].ack?.({ ok: false, error: "invalid_message" });
+
+    expect(onRefused).toHaveBeenCalledTimes(1);
+    expect(provider.refused).toBe(true);
+    expect(provider.isKept()).toBe(false);
+    await expect(provider.whenKept(1000)).resolves.toBe(false);
+
+    // What it changes from now on stays in the tab, and a refusal starts
+    // nothing: two syncs in all.
+    typeInto(provider.doc, "# more\n");
+    expect(sentOf(socket, "update")).toHaveLength(1);
+    socket.deliver(KEPT, { projectId: PROJECT, answered: 1, kept: {}, refused: { invalid_message: 1 } });
+    expect(sentOf(socket, "step1")).toHaveLength(2);
+
+    // A socket that drops and comes back takes the server's doc again and
+    // still sends none of the tab's: the tab stays not kept.
+    socket.connected = false;
+    provider.detach();
+    const again = new FakeSocket();
+    provider.attach(again);
+    server.start(again, sentOf(again, "step1")[0]);
+    expect(sentOf(again, "step2")).toEqual([]);
+    expect(sentOf(again, "update")).toEqual([]);
+    expect(provider.isKept()).toBe(false);
+    expect(onRefused).toHaveBeenCalledTimes(1);
 });
