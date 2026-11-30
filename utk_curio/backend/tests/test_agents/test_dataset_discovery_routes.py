@@ -1664,10 +1664,11 @@ def _no_solve_job(monkeypatch) -> list:
         started.append(kw.get("kind"))
         return _NoJob()
 
-    def _taken_back(job):
-        if not isinstance(job, _NoJob):
-            return release(job)
-        started.append("taken back")
+    def _taken_back(job) -> None:
+        if isinstance(job, _NoJob):
+            started.append("taken back")
+        else:
+            release(job)
 
     monkeypatch.setattr(agent_jobs, "start_job", _asked)
     monkeypatch.setattr(agent_jobs, "register_job", _asked)
