@@ -59,6 +59,8 @@ class TestCheckUrl:
         *misread_as("api.example.org"),
         "https://127.0.0.1\\@api.example.org/x",
         "https://straße.example/x",
+        "https://%61pi.example.org/x",
+        "http://api.ex%61mple.org:8080/x",
         "https://api.example.org/x",
     ])
     def test_the_name_it_resolves_is_the_host_the_client_sends_to(self, url):
