@@ -19,9 +19,11 @@ every pass targeted the count again (``SolveBatch._pass_targets``), up to
   and holds none.
 - A Solve of the whole plan reads it before it asks a node's builder for
   code: a node it holds back is pending, saying after which node and why,
-  and its builder is not asked. A later pass asks for it only once what it
-  waits on can change: something it reads changed, or a node upstream of it
-  is in that pass.
+  and its builder is not asked. Each later pass reads the rule again, on the
+  dataflow it starts from, and asks for a node the rule no longer holds; a
+  node it still holds joins any pass that targets a node upstream of it, and
+  its wave reads the rule again. So no node stays held once what it waits on
+  is built, even with a join holding its starter or a pool between them.
 - A node whose builder answered in one line instead of writing code is asked
   again only once something it reads changed: asked again with the same
   inputs, the builder only repeats its answer.
@@ -46,7 +48,7 @@ from utk_curio.backend.tests._support.agent_routes import _auth
 from utk_curio.backend.tests.test_agents import test_routes_proposals as routes_proposals
 from utk_curio.backend.tests.test_agents import test_verified_rounds as verified_rounds
 from utk_curio.backend.tests.test_agents._solve_session import _bound_session_by_passes
-from utk_curio.backend.tests.test_agents.test_dataset_discovery_routes import CA, DL, _Harness, _sse_events
+from utk_curio.backend.tests.test_agents.test_dataset_discovery_routes import CA, DL, URL, _Harness, _sse_events
 
 #: The cases both sides run.
 CASES_FILE = (
@@ -152,11 +154,12 @@ def _with_a_chart(h) -> None:
     routes_proposals.TestNodeCreate()._write_builtin_package(h.ukey, templates=[*verified_rounds.TEMPLATES, VEGA_TEMPLATE])
 
 
-def _asked_by_node(h, monkeypatch, answers: dict) -> dict:
+def _asked_by_node(h, monkeypatch, answers: dict, order: list | None = None) -> dict:
     """How many times the builder of each node of *answers* is asked, by node
     id, from now on, each answered with the node's reply: a call whose framed
     task carries the node's id as its own (an upstream row carries it under
-    ``id``). Every other call goes to the harness."""
+    ``id``). Each call's node id goes on *order*, when given, as it is made.
+    Every other call goes to the harness."""
     run = providers.run_chat_turn
     asked: dict = {}
 
@@ -165,6 +168,8 @@ def _asked_by_node(h, monkeypatch, answers: dict) -> dict:
         for node_id, reply in answers.items():
             if "[delegated task" in frame and f'"nodeId": "{node_id}"' in frame:
                 asked[node_id] = asked.get(node_id, 0) + 1
+                if order is not None:
+                    order.append(node_id)
                 h.model_calls.append(frame)
                 return reply
         return run(config, messages, **kwargs)
@@ -315,3 +320,199 @@ class TestAHeldNodeGoesOnWhenItsUpstreamIsBuilt:
         assert (load["status"], count["status"], body["passes"]) == ("solved", "solved", 2), (load, count, body["passes"])
         assert "describe" in helper._node_content(ctx, ctx["stats"])
         assert body["builderSession"]["phase"] == "ready"
+
+
+# ── 4. No node stays held once what it waits on is built ────────────────────
+#
+# The review of #1668 (I1). A pass's waves rank a node by the targets it reads
+# directly (``session._solve_waves``), so a node that reads its blocker through
+# a node the Solve does not target (a join holding its starter, a pool already
+# solved) shares its blocker's wave, or runs before it. That wave's read of
+# the upstream rule held it, and the next pass took its signature from the
+# dataflow with its blocker built, so no pass targeted it again: it stayed
+# pending to the session's deadline, its plan still solving.
+
+
+JOIN = "curio.builtin/spatial-join"
+#: A join whose template's starter is a node's whole code, as
+#: ``curio.builtin@1`` declares Spatial Join: it lands with its plan holding
+#: its starter, so no Solve targets it, and it runs code.
+JOIN_TEMPLATE = {
+    "id": "spatial-join", "label": "Spatial Join", "category": "data", "engine": "python", "editor": "code",
+    "hasCode": True, "description": "Pairs the rows of its inputs whose shapes meet.",
+    "inputPorts": [{"types": ["DATAFRAME", "GEODATAFRAME", "JSON"], "cardinality": "[1,n]"}],
+    "outputPorts": [{"types": ["DATAFRAME", "GEODATAFRAME"], "cardinality": "1"}],
+    "source": "sources/spatial-join.py", "starterIsContent": True,
+}
+#: The join's starter, the code its node lands with.
+JOIN_STARTER = "import geopandas as gpd\n\nreturn gpd.sjoin(input_0[0], input_0[-1], how='inner', predicate='intersects')\n"
+POOL = "curio.builtin/data-pool"
+#: A Data Pool, as ``curio.builtin@1`` declares it: a node Solve writes nothing
+#: into, which passes its input on.
+POOL_TEMPLATE = {
+    "id": "data-pool", "label": "Data Pool", "category": "data", "engine": "python", "editor": "none",
+    "hasCode": False, "description": "Store data for interactions.",
+    "inputPorts": [{"types": ["DATAFRAME", "GEODATAFRAME", "JSON"], "cardinality": "1"}],
+    "outputPorts": [{"types": ["DATAFRAME", "GEODATAFRAME", "JSON"], "cardinality": "1"}],
+}
+#: A loader of the dataset :func:`_a_plan_of_tracts` seeds, which its intent
+#: names by its title, so it has a source and is built in its first round.
+TRACTS = {"ref": "tracts", "nodeType": DL, "title": "Heat tracts", "intent": "load the heat tracts"}
+#: Code each Python node's builder writes when it is asked.
+CODE = "df = input_0[0]\nreturn df.describe()"
+
+
+def _with(*templates):
+    """A ``prepare`` of the harness's project: its templates, the Vega-Lite
+    chart's and *templates*, and the join's starter as its source file, as
+    ``_starters_are_code`` (``test_plan_undo_asks_first.py``) writes one."""
+    from utk_curio.backend.app.packages.repositories.store import user_packages_dir
+
+    def _prepare(h):
+        sources = user_packages_dir(h.ukey) / "curio.builtin@1" / "sources"
+        sources.mkdir(parents=True, exist_ok=True)
+        (sources / "spatial-join.py").write_text(JOIN_STARTER, encoding="utf-8")
+        routes_proposals.TestNodeCreate()._write_builtin_package(
+            h.ukey, templates=[*verified_rounds.TEMPLATES, VEGA_TEMPLATE, *templates])
+
+    return _prepare
+
+
+def _a_plan_of_tracts(client, user_and_token, monkeypatch, plan):
+    """The harness with *plan* landed, whose loader :data:`TRACTS` reads a
+    dataset of the Data Catalog its intent names, Heat Tracts."""
+    from utk_curio.backend.tests.test_agents import test_routes_turns as routes_turns
+
+    user, token = user_and_token
+    dataset_id = routes_turns.TestDatasetFinderTools()._seed_dataset(user, filename="heat_tracts.csv")
+    loader = verified_rounds.TestVerifiedSolve.LOADER.replace("{DATASET}", dataset_id)
+    return _Harness(client, user, token, monkeypatch, plan=plan, prepare=_with(JOIN_TEMPLATE, POOL_TEMPLATE),
+                    dl_replies=[loader])
+
+
+def _code_of(ref: str) -> str:
+    """The code the builder of the Python node *ref* writes when it is asked,
+    which names the node."""
+    return f"# {ref}\n{CODE}"
+
+
+#: A loader of the heat tracts, a join of them holding its starter, and two
+#: charts and a count of the join: example 25's shape, and 10's and 15's.
+A_JOIN_BETWEEN = {
+    "goal": "chart the heat of the tracts in each area",
+    "nodes": [
+        TRACTS,
+        {"ref": "join", "nodeType": JOIN, "title": "Tracts in each area", "intent": "join the tracts to their areas"},
+        {"ref": "bars", "nodeType": VEGA, "title": "Heat by area", "intent": "a bar chart of the heat of each area"},
+        {"ref": "dots", "nodeType": VEGA, "title": "Heat and size", "intent": "a scatter of the heat of each area"},
+        {"ref": "count", "nodeType": CA, "title": "Tracts per area", "intent": "count the tracts in each area"},
+    ],
+    "edges": [{"from": "tracts", "to": "join"}, {"from": "join", "to": "bars"}, {"from": "join", "to": "dots"},
+              {"from": "join", "to": "count"}],
+}
+
+#: A loader whose source waits for the user's pick, a count of what it loads,
+#: a pool of the count and two charts of the pool: the plan of this PR's own
+#: dev check, after the pick.
+A_POOL_BETWEEN = {
+    "goal": "count the community areas on each side of the city",
+    "nodes": [
+        {"ref": "load", "nodeType": DL, "title": "Load boundaries", "intent": "load the community area boundaries"},
+        {"ref": "count", "nodeType": CA, "title": "Areas per side", "intent": "count the areas on each side"},
+        {"ref": "pool", "nodeType": POOL, "title": "Counts", "intent": "keep the counts for the charts"},
+        {"ref": "bars", "nodeType": VEGA, "title": "Areas by side", "intent": "a bar chart of the areas of each side"},
+        {"ref": "dots", "nodeType": VEGA, "title": "Areas and sides", "intent": "a scatter of the areas of each side"},
+    ],
+    "edges": [{"from": "load", "to": "count"}, {"from": "count", "to": "pool"},
+              {"from": "pool", "to": "bars"}, {"from": "pool", "to": "dots"}],
+}
+
+#: Example 32's depths: the occupancy reads the loader itself, which ranks it
+#: in the second wave, and through a join holding its starter the points,
+#: which the third wave builds.
+DEEPER_THROUGH_A_JOIN = {
+    "goal": "count the tracts in each zone by minute",
+    "nodes": [
+        TRACTS,
+        {"ref": "clean", "nodeType": CA, "title": "Tracts of the day", "intent": "keep the tracts of the day"},
+        {"ref": "points", "nodeType": CA, "title": "Tracts as points", "intent": "turn the tracts into points"},
+        {"ref": "join", "nodeType": JOIN, "title": "Points in each zone", "intent": "join the points to the zones"},
+        {"ref": "minutes", "nodeType": CA, "title": "Occupancy by minute", "intent": "count the points by minute"},
+    ],
+    "edges": [{"from": "tracts", "to": "clean"}, {"from": "clean", "to": "points"},
+              {"from": "points", "to": "join"}, {"from": "tracts", "to": "minutes"},
+              {"from": "join", "to": "minutes"}],
+}
+
+
+class TestNoNodeStaysHeldOnceItsUpstreamIsBuilt:
+    """Each pass reads the upstream rule again, on the dataflow the pass
+    starts from, and asks for a node the rule held whose upstream is built
+    now: in the same Solve, its builder asked once, and the Solve ends by
+    itself. The session makes three turns, as a test bounds it: two passes
+    and the turn that finds nothing left."""
+
+    def test_the_charts_behind_a_join_holding_its_starter_are_built(
+        self, client, user_and_token, tmp_curio, monkeypatch,
+    ):
+        _bound_session_by_passes(monkeypatch, 3)
+        h = _a_plan_of_tracts(client, user_and_token, monkeypatch, A_JOIN_BETWEEN)
+        ids = h.ref_ids()
+        # The premise: the join landed holding its starter, so no Solve targets it.
+        assert "gpd.sjoin" in h.node_content(ids["join"])
+        asked = _asked_by_node(h, monkeypatch, {ids["bars"]: CHART, ids["dots"]: CHART, ids["count"]: _code_of("count")})
+        body = h.solve()
+        assert body["results"][ids["tracts"]]["status"] == "solved", body["results"][ids["tracts"]]
+        for ref in ("bars", "dots", "count"):
+            assert asked.get(ids[ref], 0) == 1, (ref, asked, body.get("passes"), body["results"].get(ids[ref]))
+            assert body["results"][ids[ref]]["status"] == "solved", body["results"][ids[ref]]
+        for ref in ("bars", "dots"):
+            assert json.loads(h.node_content(ids[ref]))["encoding"] == json.loads(CHART)["encoding"]
+        assert "# count" in h.node_content(ids["count"])
+        assert body["endedBy"] == "complete", (body.get("endedBy"), body.get("passes"))
+        assert body["builderSession"]["phase"] == "ready"
+
+    def test_the_charts_behind_a_pool_are_built_once_the_pick_builds_the_loader(
+        self, client, user_and_token, tmp_curio, monkeypatch,
+    ):
+        """The first Solve finds the loader waiting for the user's pick: the
+        count and the charts wait, the pool is written as wired. After the
+        pick, the next Solve's waves rank the charts beside the loader, the
+        pool being solved."""
+        user, token = user_and_token
+        _bound_session_by_passes(monkeypatch, 3)
+        h = _Harness(client, user, token, monkeypatch, plan=A_POOL_BETWEEN, prepare=_with(POOL_TEMPLATE),
+                     dl_replies=[f'import pandas as pd\nreturn pd.read_json("{URL}")'])
+        ids = h.ref_ids()
+        asked = _asked_by_node(h, monkeypatch, {ids["count"]: _code_of("count"), ids["bars"]: CHART, ids["dots"]: CHART})
+        first = h.solve()
+        assert first["results"][ids["load"]]["status"] == "pending", first["results"][ids["load"]]
+        assert first["results"][ids["pool"]]["status"] == "solved", first["results"][ids["pool"]]
+        assert asked == {}, asked  # nothing asked while the loader waits for the pick
+        h.record_selection(URL)
+        body = h.solve()
+        assert body["results"][ids["load"]]["status"] == "solved", body["results"][ids["load"]]
+        assert asked.get(ids["count"], 0) == 1, asked
+        for ref in ("bars", "dots"):
+            assert asked.get(ids[ref], 0) == 1, (ref, asked, body.get("passes"), body["results"].get(ids[ref]))
+            assert body["results"][ids[ref]]["status"] == "solved", body["results"][ids[ref]]
+            assert json.loads(h.node_content(ids[ref]))["encoding"] == json.loads(CHART)["encoding"]
+        assert body["endedBy"] == "complete", (body.get("endedBy"), body.get("passes"))
+
+    def test_a_node_whose_wave_comes_before_what_it_reads_through_a_join_is_built_after_it(
+        self, client, user_and_token, tmp_curio, monkeypatch,
+    ):
+        _bound_session_by_passes(monkeypatch, 3)
+        h = _a_plan_of_tracts(client, user_and_token, monkeypatch, DEEPER_THROUGH_A_JOIN)
+        ids = h.ref_ids()
+        order: list = []
+        asked = _asked_by_node(h, monkeypatch, {ids[ref]: _code_of(ref) for ref in ("clean", "points", "minutes")},
+                               order=order)
+        body = h.solve()
+        assert body["results"][ids["tracts"]]["status"] == "solved", body["results"][ids["tracts"]]
+        minutes = body["results"][ids["minutes"]]
+        assert asked.get(ids["minutes"], 0) == 1, (asked, body.get("passes"), minutes)
+        assert order.index(ids["points"]) < order.index(ids["minutes"]), order
+        assert minutes["status"] == "solved", minutes
+        assert "# minutes" in h.node_content(ids["minutes"])
+        assert body["endedBy"] == "complete", (body.get("endedBy"), body.get("passes"))
