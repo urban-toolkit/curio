@@ -45,6 +45,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Mapping, Protocol
 
+from utk_curio.backend.app.common.egress_policy import on_base
 from utk_curio.backend.app.execution.code_references import references_as_names
 from utk_curio.backend.app.packages.application import python_modules as packages_python_modules
 from utk_curio.backend.app.packages.builder.models import PackageBuildRequest
@@ -246,8 +247,9 @@ class RegistryFetcher(Protocol):
 
 
 class HttpRegistryFetcher:
-    """Fetches from ONE operator-approved https registry — registry egress
-    only (dev/89 §3.4): every URL must live under the configured base."""
+    """Fetches from ONE operator-approved https registry, registry egress
+    only (dev/89 §3.4): every URL must live under the configured base, by
+    the one check of a URL against a base (``egress_policy.on_base``)."""
     def __init__(self, registry_url: str):
         base = registry_url.rstrip("/")
         if not base.startswith("https://"):
@@ -255,7 +257,7 @@ class HttpRegistryFetcher:
         self._base = base
 
     def _open(self, url: str, max_bytes: int) -> bytes:
-        if not url.startswith(self._base + "/") and url != self._base:
+        if not on_base(url, self._base):
             raise DependencyResolutionError(
                 f"refusing non-registry egress to {url!r}"
             )
