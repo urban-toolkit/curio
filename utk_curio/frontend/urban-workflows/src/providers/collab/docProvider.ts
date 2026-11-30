@@ -27,16 +27,18 @@
  *   not kept until the next start's sync has carried what the server lacks.
  * - A change any answer but `ok` names is not the server's. One the doc's
  *   door refused (`invalid_message`) leaves the tab's doc unlike the
- *   server's, so its next changes would be refused too; one whose batch
- *   raised or whose log write failed (`not_kept`), or one a hosted guest's
- *   copy could not be made for (`unavailable`), may be kept by a sync. The
- *   tab's changes wait in it while the answers to what it sent before come
- *   in, refused too as they come; then one new sync carries what the server
- *   lacks, and they go after it. A refusal of what that sync carried ends
- *   it: the tab says so (`onRefused`), and sends none of its changes again
- *   until the page reloads (`refused`). Any other refusal ends it at once,
- *   since no sync on that socket keeps a change: the room no longer has the
- *   socket (`not_joined`), or the socket has no sign-in (`unauthorized`).
+ *   server's, so its next changes would be refused too; one a hosted
+ *   guest's copy could not be made for (`unavailable`) is not in the
+ *   server's doc either. The tab's changes wait in it while the answers to
+ *   what it sent before come in, refused too as they come; then one new sync
+ *   carries what the server lacks, and they go after it. A refusal of what
+ *   that sync carried ends it: the tab says so (`onRefused`), and sends none
+ *   of its changes again until the page reloads (`refused`). Any other
+ *   refusal ends it at once, since no sync on that socket keeps the change
+ *   or can tell it kept: one whose batch raised or whose log write failed
+ *   (`not_kept`) may be in the server's doc with no log of it, which a sync
+ *   would read as kept; the room no longer has the socket (`not_joined`); or
+ *   the socket has no sign-in (`unauthorized`).
  * - A start answered with another doc (`reload`) while the tab holds a
  *   change the server does not have ends it too: the change lands on that
  *   doc no more. A tab that holds none starts again from the server's.
@@ -117,11 +119,13 @@ export const CHANGE_REFUSED_MESSAGE =
     + "Reload the page to continue from the saved dataflow. Changes not kept are lost.";
 /** How long after a start that failed the tab asks again. */
 const RETRY_MS = 1000;
-/** The refusals of a change that a new sync may keep: the doc's door refused
- *  it (`invalid_message`), its batch raised or the log's write failed
- *  (`not_kept`), or a hosted guest's copy could not be made for it
- *  (`unavailable`). */
-const SYNCED_AGAIN: ReadonlySet<string> = new Set(["invalid_message", "not_kept", "unavailable"]);
+/** The refusals of a change that a new sync may keep, which leave it out of
+ *  the server's doc: the doc's door refused it (`invalid_message`), or a
+ *  hosted guest's copy could not be made for it (`unavailable`). A change
+ *  whose batch raised or whose log write failed (`not_kept`) is not one: the
+ *  server's doc may hold it with no log of it, and a new sync would then
+ *  carry nothing and read it as kept. */
+const SYNCED_AGAIN: ReadonlySet<string> = new Set(["invalid_message", "unavailable"]);
 /** The refusals a kept message's other refusals give way to: the tab's role
  *  first, then a lost sync, which starts a new one at once. */
 const FIRST_REFUSALS = ["read_only", "not_synced"];
@@ -394,8 +398,8 @@ export class DataflowDocProvider {
      *    what it lacks (`lostSync`);
      *  - one a new sync may keep (`SYNCED_AGAIN`): the tab's changes wait for
      *    it (`refusedChange`);
-     *  - any other: no sync on the socket keeps a change, so none of the
-     *    tab's is kept (`refuse`).
+     *  - any other: no sync on the socket keeps the change or can tell it
+     *    kept, so none of the tab's is kept (`refuse`).
      *  A watcher's provider sends no change, so a refusal it hears answers the
      *  provider before it on the same socket, and is not its to act on. */
     private refusedBy(error: string | undefined, socket: DocSocket | null): void {
