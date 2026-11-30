@@ -1374,9 +1374,9 @@ class TestAPickIsNeverLost:
         nothing goes on: the pause stands, naming parks as added, beside
         schools, which still needs a pick (review of #1664's round 6, finding
         C). While schools needs a pick the line holds no Resume, so the pick
-        says parks' row's Solve builds it, once the Solve running on the plan
+        says to press parks' row's Solve once the Solve running on the plan
         ends: a row's Solve of parks waits for the plan's one validation
-        (review of #1664's round 7, N1)."""
+        (review of #1664's round 7, N1, and its words, round 8)."""
         user, token = user_and_token
         h = _Harness(client, user, token, monkeypatch, plan=TWO_LOADERS)
         ids = h.ref_ids()
@@ -1389,8 +1389,8 @@ class TestAPickIsNeverLost:
         delegated = (inside.answer.get("body") or {}).get("delegated") or {}
         assert (delegated.get("status"), delegated.get("continueWith")) == ("plan-waiting", None), inside.answer
         assert delegated.get("reason") == (
-            "its row's Solve in the Dataflow Builder's chat builds Load parks from it once the Solve running on the "
-            "plan ends"
+            "once the Solve running on the plan ends, press its row's Solve in the Dataflow Builder's chat to build "
+            "Load parks from it"
         ), delegated
         session = h.cards()[h.att]["builderSession"]
         assert (session["nodeStates"]["parks"], session["nodeStates"]["schools"]) == (
@@ -2773,7 +2773,8 @@ class TestAPickWhileAnotherNodeOfThePlanIsSolved:
         pick ended the pause and went on with Build & validate, which the tab
         asked for and the server refused (409): the plan was left neither
         paused nor running. The pause stands, and the line holds its Resume,
-        which the pick names."""
+        which the pick says to press once the Solve running on the plan
+        ends."""
         h = self._a_harness(client, user_and_token, monkeypatch)
         paused = h.simulate("auto")[-1][1]
         assert (paused.get("reason") or {}).get("kind") == "awaiting-source", paused
@@ -2791,9 +2792,10 @@ class TestAPickWhileAnotherNodeOfThePlanIsSolved:
             if held is not None:
                 held.thread.join(timeout=5)
         assert (delegated.get("status"), delegated.get("continueWith")) == ("plan-waiting", None), delegated
-        assert delegated.get("reason") == "Resume builds Load boundaries from it once the Solve running on the plan ends", (
-            delegated
-        )
+        assert delegated.get("reason") == (
+            "once the Solve running on the plan ends, press Resume in the Dataflow Builder's chat to build Load "
+            "boundaries from it"
+        ), delegated
         assert reason.get("kind") == "awaiting-source", reason
         assert [entry.get("ref") for entry in reason.get("nodes") or [] if entry.get("added")] == ["load"], reason
         if held is None:
@@ -2840,11 +2842,11 @@ class TestAPickWhileAnotherNodeOfThePlanIsSolved:
         waiting, and Stats' row's Solve runs, which takes the plan's one
         validation; or a build left it waiting, its pause gone, and Solve
         this node runs on Stats, so a build would be refused. The pick starts
-        nothing, and says the loader's row's Solve builds it: once the Solve
+        nothing, and says to press the loader's row's Solve: once the Solve
         running on the plan ends, or now, which nothing refuses. On
         6244ac3f3d it said "Resume builds Load boundaries from it once the
         Solve on another node of the plan ends". Review of #1664's round 7,
-        N1."""
+        N1, and its words, round 8."""
         h = self._a_harness(client, user_and_token, monkeypatch)
         held = None
         gate = threading.Event()
@@ -2864,9 +2866,9 @@ class TestAPickWhileAnotherNodeOfThePlanIsSolved:
             if held is not None:
                 held.thread.join(timeout=5)
         assert (delegated.get("status"), delegated.get("continueWith")) == ("plan-waiting", None), delegated
-        said = "its row's Solve in the Dataflow Builder's chat builds Load boundaries from it"
+        said = "press its row's Solve in the Dataflow Builder's chat to build Load boundaries from it"
         if held_by == "a row's solve":
-            said += " once the Solve running on the plan ends"
+            said = f"once the Solve running on the plan ends, {said}"
         assert delegated.get("reason") == said, delegated
         assert not session.get("pauseReason"), session
         assert session["nodeStates"]["load"] == "created", session
