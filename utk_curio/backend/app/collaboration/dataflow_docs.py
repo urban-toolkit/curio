@@ -2200,10 +2200,12 @@ def _at_the_door(entry: _OpenDoc, data: bytes, held: dict[int, int]) -> tuple[Op
 
 @contextmanager
 def _taken_at_the_door(entry: _OpenDoc) -> Iterator[None]:
-    """While a socket's updates apply: each the door let in, its shape took
-    already, so of the change they make only its delete set is read, yrs
-    deleting more than their deletions name as it takes them in (a value set
-    at a key another tab's value took) (:meth:`_OpenDoc.on_update`)."""
+    """While a socket's updates apply: what each the door let in brings, its
+    shape took already, so of the change they make only its delete set is
+    read, as the transaction ends (:meth:`_OpenDoc.on_update`). Until then
+    yrs keeps a type the batch deletes, and takes in what a later update of
+    the batch puts in it; and it deletes more than their deletions name as
+    it takes them in (a value set at a key another tab's value took)."""
     entry.taken_at_the_door = True
     try:
         yield
@@ -2802,7 +2804,10 @@ def _apply_updates(entry: _OpenDoc, updates: dict[str, list[_Queued]], answers: 
                 brought = update_reads.carried_by(its).structs
                 for client, spans in brought.items():
                     carried.setdefault(client, []).extend(spans)
-                entry.shape.take(its)
+                # What it deletes leaves the shape as the transaction ends
+                # (on_update): until then yrs keeps a type it deletes, and
+                # takes in what the batch's later updates put in it.
+                entry.shape.add(its)
                 try:
                     entry.doc.apply_update(item.data)
                 except (ValueError, RuntimeError, IndexError, AssertionError):
