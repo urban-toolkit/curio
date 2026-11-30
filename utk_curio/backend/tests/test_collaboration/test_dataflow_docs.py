@@ -908,3 +908,25 @@ def test_a_read_of_another_processs_doc_kept_from_before_reads_the_join_converte
     join = read["dataflow"]["nodes"][0]
     assert join == saved_joins.converted_node(SAVED_JOIN)
     assert join["content"] != "" and "spatialJoin" not in join["metadata"]
+
+
+def test_a_tab_that_leaves_a_dataflow_whose_folder_went_is_no_tab_of_it_any_more(room):
+    """A tab that typed in a dataflow whose folder went meanwhile (the
+    dataflow deleted, a test's reset) leaves it all the same as its socket
+    goes: its typing cannot become a point of the history, but the doc no
+    longer counts the tab, nor holds its presence. The history's error ended
+    the leave before it took the tab out, and the doc kept the tab for good."""
+    import shutil
+
+    alice = room.tab("alice")
+    alice.sync()
+    alice.edit(_type("# typing\n"))
+    assert alice.set_presence({"pointer": {"x": 1, "y": 1, "t": 1}}) == {"ok": True}
+    entry = room.server_doc()
+    assert alice.doc.client_id in entry.awareness.states
+    shutil.rmtree(room.folder())
+
+    alice.socket.disconnect(namespace=NAMESPACE)
+
+    assert not room.docs.has_tabs(room.project_id), "the tab that left is still a tab of the doc"
+    assert alice.doc.client_id not in entry.awareness.states, "the presence of the tab that left stayed"
