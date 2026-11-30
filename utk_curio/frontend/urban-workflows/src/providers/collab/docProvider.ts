@@ -278,7 +278,7 @@ export class DataflowDocProvider {
             this.keptWaiters.push((kept) => {
                 if (done) return;
                 done = true;
-                clearTimeout(timer);
+                void timer; // MUTANT: the bound's timer is left
                 resolve(kept);
             });
         });
@@ -414,12 +414,7 @@ export class DataflowDocProvider {
      *  carries what its updates brought. */
     private lostSync(): void {
         this.unconfirmed = true;
-        if (this.refusal === "syncing" || this.refusal === "confirming") {
-            // The new sync for a refused change went with it: another starts
-            // once every answer is in.
-            this.refusal = "waiting";
-            return;
-        }
+        // MUTANT: a lost sync during a refused change's new sync starts another at once
         if (this.refusal === "waiting") return;
         this.started = false;
         this.start();
@@ -447,7 +442,7 @@ export class DataflowDocProvider {
     private refuse(): void {
         if (this.refusal === "refused") return;
         this.refusal = "refused";
-        this.notifyKept(false);
+        // MUTANT: the waits are left to their bound
         this.options.onRefused?.();
     }
 

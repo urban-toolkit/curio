@@ -191,9 +191,9 @@ class Bindings:
             if sid is not None and sid in here:
                 continue
             self._append({"client": client, "gone": True})
+            self._compact()  # MUTANT: written again before the id leaves memory
             del names[client]
             self.holders.pop(client, None)
-            self._compact()
             return True
         return False
 
