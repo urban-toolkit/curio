@@ -516,3 +516,58 @@ class TestNoNodeStaysHeldOnceItsUpstreamIsBuilt:
         assert minutes["status"] == "solved", minutes
         assert "# minutes" in h.node_content(ids["minutes"])
         assert body["endedBy"] == "complete", (body.get("endedBy"), body.get("passes"))
+
+
+# ── 5. No node stays held once its upstream's source waits no more ──────────
+
+
+class TestAHeldNodeGoesOnOnceItsUpstreamsSourceWaitsNoMore:
+    """The review of #1668 (N1). The loader of plan P waits for another
+    search, its Finder having found nothing, and the person filled it: what
+    the person gave it keeps that wait, and no Solve targets it then. The
+    count waits after it. A held node's signature reads its own code, the
+    code upstream of it and its own source, not its upstream's source, so a
+    dataset the person adds, which ends the loader's wait (``search_ended``),
+    changed nothing it read: on c9312b1ab4 the count stayed held. Each pass
+    reads the rule again now, with the source waits as they are then."""
+
+    def test_a_dataset_added_while_the_solve_waits_lets_the_count_go(
+        self, client, user_and_token, tmp_curio, monkeypatch,
+    ):
+        from utk_curio.backend.app.agents.application.solve import session as solve_session
+        from utk_curio.backend.tests.test_agents.test_dataset_discovery_routes import (
+            _a_dataset,
+            _in_the_dataflow,
+            _reads,
+            _the_loader_holds,
+        )
+
+        user, token = user_and_token
+        h = _Harness(client, user, token, monkeypatch, plan=UNICORN_STABLES, prepare=_with_a_chart,
+                     discover_replies=[NOTHING_FOUND])
+        ids = h.ref_ids()
+        asked = _asked_by_node(h, monkeypatch, {ids["count"]: _code_of("count"), ids["chart"]: CHART})
+        first = h.solve()
+        assert first["results"][ids["count"]].get("reason") == COUNT_WAITS, first["results"][ids["count"]]
+        dataset_id = _a_dataset(user, "Ward offices")
+        _the_loader_holds(h, content=_reads(dataset_id))
+        # The premise: what the person gave the loader keeps its wait.
+        assert h.cards()[h.att].get("waitsForSearch") == [ids["stables"]]
+        _bound_session_by_passes(monkeypatch, 4)
+        wait = solve_session._wait_for_stop
+        added: list = []
+
+        def _while_it_waits(stop, seconds):
+            if not added:
+                added.append(dict(asked))
+                _in_the_dataflow(h, dataset_id)
+            return wait(stop, seconds)
+
+        monkeypatch.setattr(solve_session, "_wait_for_stop", _while_it_waits)
+        body = h.solve()
+        assert added == [{}], added  # added while the Solve waited, no builder asked yet
+        assert body["results"][ids["stables"]]["status"] == "skipped", body["results"][ids["stables"]]
+        for ref in ("count", "chart"):
+            assert asked.get(ids[ref], 0) == 1, (ref, asked, body.get("passes"), body["results"].get(ids[ref]))
+            assert body["results"][ids[ref]]["status"] == "solved", body["results"][ids[ref]]
+        assert body["endedBy"] == "complete", (body.get("endedBy"), body.get("passes"))
