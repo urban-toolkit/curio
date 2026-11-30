@@ -7,7 +7,9 @@
  * this tab made, Saving... while some are on their way, and Offline while the
  * tab cannot reach the server and changes wait in it. Saving... and Offline
  * show only once a change has waited a moment, so typing does not make the
- * bar flicker. A canvas bound to no doc (a dataflow not saved yet, the
+ * bar flicker. Once the server refused a change of this tab's for good
+ * (`DataflowDocProvider.refused`), it reads Not kept at once, and until the
+ * page reloads. A canvas bound to no doc (a dataflow not saved yet, the
  * dashboard) reads Unsaved while it holds changes no one keeps. A hosted
  * guest's canvas of an example is bound to its own copy's doc, as an
  * account's is to its dataflow's.
@@ -19,7 +21,7 @@ import { useEffect, useRef, useState } from "react";
 
 import type { DataflowDocProvider } from "../collab/docProvider";
 
-export type SaveState = "saved" | "saving" | "offline" | "unsaved";
+export type SaveState = "saved" | "saving" | "offline" | "unsaved" | "refused";
 
 type KeptState = Exclude<SaveState, "unsaved">;
 
@@ -69,6 +71,15 @@ export function useSaveState({ provider, connected, projectDirty, projectSavedAt
         };
         const check = () => {
             if (!alive) return;
+            if (provider.refused) {
+                // Nothing the server answers now keeps this tab's changes, so
+                // there is nothing to wait for.
+                if (timer) clearTimeout(timer);
+                timer = null;
+                note(true);
+                show("refused");
+                return;
+            }
             if (provider.isKept()) {
                 if (timer) clearTimeout(timer);
                 timer = null;
@@ -82,7 +93,7 @@ export function useSaveState({ provider, connected, projectDirty, projectSavedAt
             else if (!timer) {
                 timer = setTimeout(() => {
                     timer = null;
-                    if (alive && !provider.isKept()) show(connected ? "saving" : "offline");
+                    if (alive && !provider.isKept()) show(provider.refused ? "refused" : connected ? "saving" : "offline");
                 }, SAVING_SHOWN_AFTER_MS);
             }
             if (waiting || !connected) return;

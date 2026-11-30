@@ -72,7 +72,7 @@ describe("the save status indicator", () => {
     expect(SAVE_STATE).toMatch(
       /if \(!provider\) \{[\s\S]{0,80}state: projectDirty \|\| !projectSavedAt \? "unsaved" : "saved"/,
     );
-    expect(saveBlock()).toMatch(/done \? styles\.savedIcon : styles\.unsavedIcon/);
+    expect(saveBlock()).toMatch(/done \? styles\.savedIcon : refused \? styles\.refusedIcon : styles\.unsavedIcon/);
     expect(SAVE_STATUS).toContain('const done = shown === "saved";');
   });
 
