@@ -1921,6 +1921,34 @@ def test_a_node_key_holding_json_text_nested_deep_still_reads_saves_and_lists_it
     assert acks and acks[0].get("ok") is True, acks
 
 
+def test_two_tabs_setting_one_key_at_once_leave_the_door_keeping_only_the_value_that_stays(app, flow):
+    """Alice's and bob's tabs set the same new key of the helpers node at
+    once, each to a map holding a text of emoji. yrs keeps one value and
+    deletes the other as it takes the second in, which neither update's
+    deletions name. What the door keeps follows what the doc keeps: the
+    second halves of the value that stays, and none of the other's."""
+    from pycrdt import Map, Text
+
+    from utk_curio.backend.app.collaboration import dataflow_docs
+
+    alice, bob = _tab(app, flow, "alice"), _tab(app, flow, "bob")
+    entry = dataflow_docs._open_entry(flow.pid)
+    with entry.lock:
+        before = sum(len(clocks) for clocks in entry.shape.seconds.values())
+
+    def setting(emoji):
+        return lambda doc: doc.get("nodes", type=Map)["helpers"].__setitem__("k", Map({"t": Text(emoji * 50)}))
+
+    assert alice.edit(setting("\U0001F600"))[0].get("ok") is True
+    assert bob.edit(setting("\U0001F601"))[0].get("ok") is True  # his tab has not taken hers
+
+    with entry.lock:
+        kept = str(entry.doc.get("nodes", type=Map)["helpers"]["k"]["t"])
+        halves = sum(len(clocks) for clocks in entry.shape.seconds.values()) - before
+    assert kept in ("\U0001F600" * 50, "\U0001F601" * 50), kept
+    assert halves == 50, f"the door keeps {halves} second halves where the doc keeps 50"
+
+
 def test_a_doc_opened_anew_holding_a_value_the_door_does_not_read_still_refuses_half_a_pair(app, flow, monkeypatch):
     """alice types a line with an emoji; then a value nested past the door's
     depth lands past the door, as one could before the door bounded values.

@@ -667,6 +667,67 @@ def test_a_shape_kept_through_inserts_and_deletes_holds_no_more_than_the_live_co
     assert shape.size() <= 4, shape.size()
 
 
+def test_a_shape_kept_through_types_made_and_deleted_keeps_nothing_of_what_lay_in_them():
+    """A tab sets a key to a map holding a text and a map, then deletes the
+    key, again and again; then sets one key to a map holding many maps, each
+    holding a text of an emoji, and deletes it. yrs collects what lay in
+    each deleted map. The shape, fed as a doc's door feeds it each change,
+    keeps of each only the deleted map itself, which yrs keeps as deleted
+    and places the key's next value by."""
+    from pycrdt import Doc, Map, Text
+
+    from utk_curio.backend.app.collaboration import update_reads
+
+    doc = Doc()
+    shape = update_reads.Shape()
+    doc.observe(lambda event: shape.took(event.update))
+    root = doc.get("m", type=Map)
+    for _ in range(200):
+        root["k"] = Map({"t": Text("ab"), "inner": Map({"u": 1})})
+        del root["k"]
+    assert shape.size() <= 200, shape.size()
+    root["many"] = Map({f"m{n}": Map({"t": Text("\U0001F600")}) for n in range(500)})
+    del root["many"]
+    assert shape.size() <= 201, shape.size()
+
+
+def test_what_a_tab_puts_in_a_type_another_tab_deleted_leaves_nothing_in_the_shape():
+    """Bob's tab deletes a node's map while alice's, not yet synced with his
+    deletion, types emoji in the node's code and sets a key of it. yrs takes
+    each of hers as collected, and her clock moves on; the door lets each
+    in. The shape, which takes each update the door lets in as it reads,
+    keeps nothing of them."""
+    from pycrdt import Doc, Map, Text
+
+    from utk_curio.backend.app.collaboration import update_reads
+
+    server = Doc()
+    with server.transaction():
+        server.get("nodes", type=Map)["n1"] = Map({"code": Text("abc")})
+    shape = update_reads.Shape()
+    assert shape.took(server.get_update())
+    alice, bob = Doc(client_id=10), Doc(client_id=20)
+    alice.apply_update(server.get_update())
+    bob.apply_update(server.get_update())
+
+    def through_the_door(tab, change):
+        before = tab.get_state()
+        change(tab)
+        update = tab.get_update(before)
+        its = update_reads.read(update)
+        assert update_reads.waits(its, _clocks(server), shape) is None
+        shape.take(its)
+        server.apply_update(update)
+
+    through_the_door(bob, lambda doc: doc.get("nodes", type=Map).pop("n1"))
+    size = shape.size()
+    through_the_door(alice, lambda doc: doc.get("nodes", type=Map)["n1"]["code"].insert(3, "\U0001F600" * 100))
+    through_the_door(alice, lambda doc: doc.get("nodes", type=Map)["n1"].__setitem__("new", "v"))
+    assert _clocks(server)[10] == 201, "yrs did not take her changes"
+    assert server.get("nodes", type=Map).to_py() == {}
+    assert shape.size() == size, shape.size()
+
+
 #: The deepest a struct may lie in the doc's shared types at the door
 #: (``update_reads.TYPE_DEPTH``).
 DEEPEST = 16
