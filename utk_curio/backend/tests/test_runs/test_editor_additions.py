@@ -1901,6 +1901,26 @@ def test_a_doc_that_holds_maps_nested_deep_still_reads_saves_and_lists_its_versi
     assert again is not None and "deep" in _node_in(again["dataflow"], "helpers"), "it does not read opened anew"
 
 
+def test_a_node_key_holding_json_text_nested_deep_still_reads_saves_and_lists_its_versions(app, flow):
+    """bob's tab sets a key of alice's helpers node to JSON text nested far
+    deeper than any writer of Curio's nests a value: a string, which the
+    door lets in. The dataflow still reads, a writer reads it, it saves and
+    its versions list: a text that does not read as JSON is kept as it is."""
+    from pycrdt import Map
+
+    from utk_curio.backend.app.collaboration import dataflow_docs, history
+
+    deep = "[" * 200_000 + "]" * 200_000
+    acks = _tab(app, flow, "bob").edit(lambda doc: doc.get("nodes", type=Map)["helpers"].__setitem__("deep", deep))
+
+    spec = dataflow_docs.read(flow.key, flow.pid)
+    assert spec is not None and _node_in(spec["dataflow"], "helpers").get("deep") == deep, "the dataflow does not read"
+    assert dataflow_docs.live(flow.key, flow.pid) is not None, "a writer cannot read the dataflow"
+    assert dataflow_docs.flush(flow.pid), "the dataflow does not save"
+    assert history.versions(flow.key, flow.pid) is not None, "its versions do not list"
+    assert acks and acks[0].get("ok") is True, acks
+
+
 def test_a_doc_opened_anew_holding_a_value_the_door_does_not_read_still_refuses_half_a_pair(app, flow, monkeypatch):
     """alice types a line with an emoji; then a value nested past the door's
     depth lands past the door, as one could before the door bounded values.
