@@ -175,6 +175,22 @@ def _attach_builder(session, project_id: str) -> str:
     return attachment["attachmentId"]
 
 
+#: The example's loader, keeping the columns its first analysis reads. The
+#: example's own returns every column of the dataset, and two of them,
+#: ``description`` and ``camera_roll``, hold nothing in the rows Solve's check
+#: samples, which it refuses as rows with no data in them
+#: (``result_shape.created_null_columns``). A scripted builder repeats itself,
+#: so that loader is never built, and a Solve asks for nothing that reads it.
+LOADER_KEEPING_ITS_COLUMNS = (
+    "import geopandas as gpd\n\n"
+    'dataset_path = curio_data_path("data.projectsidewalk.chicago-labels")\n'
+    "gdf = gpd.read_parquet(dataset_path)\n"
+    "gdf = gdf[['label_type', 'severity', 'neighborhood', 'agree_count', 'disagree_count', 'geometry']]\n\n"
+    "gdf.metadata = {\n    'name': 'accessibility_features'\n}\n\n"
+    "return gdf\n"
+)
+
+
 def _script_the_oracle(session, project_id: str, *, solve_content: bool = True) -> dict:
     """Script the plan and, optionally, one content reply per node.
 
@@ -183,7 +199,8 @@ def _script_the_oracle(session, project_id: str, *, solve_content: bool = True) 
     wave order and interleaved with dataset discovery, so a position in the
     queue cannot know which node it answers. The plan is what this module is
     about; a Solve that fills nodes with the example's own code is scripted
-    only so the browser has something real to render.
+    only so the browser has something real to render, its loader's code
+    keeping the columns its analysis reads (:data:`LOADER_KEEPING_ITS_COLUMNS`).
     """
     example = _example()
     graph = canonical_graph_from_spec(example, templates=TEMPLATES)
@@ -202,6 +219,9 @@ def _script_the_oracle(session, project_id: str, *, solve_content: bool = True) 
         FIXTURE.expected, example=example, origins=graph.origins,
         only_executable=False,
     )
+    for node in FIXTURE.expected["nodes"]:
+        if node.get("type") == "curio.builtin/data-loading" and node["ref"] in contents:
+            contents[node["ref"]] = LOADER_KEEPING_ITS_COLUMNS
     script_agent_replies(
         session["backend"], plan.as_reply(),
         by_intent=dict(contents) if solve_content else None,
