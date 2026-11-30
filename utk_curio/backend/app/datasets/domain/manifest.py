@@ -100,6 +100,16 @@ def _require_str(raw: object, field_name: str) -> str:
     return raw.strip()
 
 
+def _optional_count(raw: object, field_name: str, *, where: str) -> int | None:
+    """A count such as ``rowCount``: None when absent, else an integer."""
+    if raw is None:
+        return None
+    try:
+        return int(raw)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ManifestError(f"{where}.{field_name} must be an integer") from exc
+
+
 def _parse_download_on_first_use(raw: dict[str, Any], *, where: str) -> tuple[str, ...]:
     """The optional ``downloadOnFirstUse``, checked as the package manifests'
     reader checks it (``packages/domain/download_on_first_use.py``, imported
@@ -131,10 +141,12 @@ def _parse_manifest(raw: dict[str, Any], *, where: str) -> DatasetManifest:
     dataset_id = _require_str(raw.get("id"), "id")
 
     compatibility = raw.get("compatibility") or {}
+    if not isinstance(compatibility, dict):
+        raise ManifestError(f"{where}.compatibility must be an object")
     major_raw = compatibility.get("major", 1)
     try:
         major = int(major_raw)
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         raise ManifestError(f"{where}.compatibility.major must be an integer") from exc
 
     try:
@@ -182,12 +194,8 @@ def _parse_manifest(raw: dict[str, Any], *, where: str) -> DatasetManifest:
     if fmt == "collection" and not collection:
         raise ManifestError(f"{where}.collection is required for a collection dataset")
 
-    feature_count = raw.get("featureCount")
-    row_count = raw.get("rowCount")
-    if feature_count is not None:
-        feature_count = int(feature_count)
-    if row_count is not None:
-        row_count = int(row_count)
+    feature_count = _optional_count(raw.get("featureCount"), "featureCount", where=where)
+    row_count = _optional_count(raw.get("rowCount"), "rowCount", where=where)
 
     return DatasetManifest(
         id=dataset_id,
@@ -341,17 +349,22 @@ def replace_manifest(manifest: DatasetManifest, dataset_root: Path) -> None:
         partial.unlink(missing_ok=True)
 
 
-def load_dataset_manifest(dataset_root: Path) -> DatasetManifest:
+def _read_manifest_json(dataset_root: Path) -> dict[str, Any]:
+    """The object in *dataset_root*'s manifest.json, read as UTF-8 JSON."""
     manifest_path = dataset_root / "manifest.json"
     if not manifest_path.is_file():
         raise ManifestError(f"missing manifest.json in {dataset_root}")
     try:
         raw = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ManifestError(f"manifest.json is not valid JSON: {exc}") from exc
     if not isinstance(raw, dict):
         raise ManifestError("manifest.json must be a JSON object")
-    manifest = _parse_manifest(raw, where="manifest.json")
+    return raw
+
+
+def load_dataset_manifest(dataset_root: Path) -> DatasetManifest:
+    manifest = _parse_manifest(_read_manifest_json(dataset_root), where="manifest.json")
     expected_dir = f"{manifest.id}@{manifest.major}"
     if dataset_root.name != expected_dir:
         raise ManifestError(
@@ -362,10 +375,4 @@ def load_dataset_manifest(dataset_root: Path) -> DatasetManifest:
 
 def load_dataset_manifest_from_dir(dataset_root: Path) -> DatasetManifest:
     """Load manifest without enforcing directory-name match (staging/catalog scan)."""
-    manifest_path = dataset_root / "manifest.json"
-    if not manifest_path.is_file():
-        raise ManifestError(f"missing manifest.json in {dataset_root}")
-    raw = json.loads(manifest_path.read_text(encoding="utf-8"))
-    if not isinstance(raw, dict):
-        raise ManifestError("manifest.json must be a JSON object")
-    return _parse_manifest(raw, where="manifest.json")
+    return _parse_manifest(_read_manifest_json(dataset_root), where="manifest.json")
