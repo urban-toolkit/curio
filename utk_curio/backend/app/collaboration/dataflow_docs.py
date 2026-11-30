@@ -3237,7 +3237,6 @@ def leave(sid: str) -> None:
         with entry.lock:
             if entry.closed:
                 continue
-            history.close_typing(entry, sid=sid)
             entry.tabs.pop(sid, None)
             entry.named_ids.pop(sid, None)
             ids = [client for client, owner in entry.awareness_owners.items() if owner == sid]
@@ -3246,6 +3245,13 @@ def leave(sid: str) -> None:
             if ids:
                 entry.awareness.remove_awareness_states(ids, sid)
                 _relay_awareness(entry, skip_sid=sid)
+            # The tab is gone whatever its history does: a dataflow whose
+            # folder went meanwhile cannot make its typing a point.
+            try:
+                history.close_typing(entry, sid=sid)
+            except Exception:  # noqa: BLE001 - logged; the tab has left
+                logger.exception("dataflow %s: the typing of a tab that left could not be made a point",
+                                 project_id)
             if not entry.tabs:
                 with _lock:
                     entry.idle_since = _clock()
