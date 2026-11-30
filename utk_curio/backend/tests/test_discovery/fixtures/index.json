@@ -12445,6 +12445,27 @@
     },
     "status": 200
   },
+  "https://hub.arcgis.com/api/download/v1/items/855a63a958ec4eb9b39b89c11edb1b8a/geojson?redirect=false&layers=0&spatialRefId=4326": {
+    "file": "arcgis/03.json",
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 200
+  },
+  "https://hub.arcgis.com/api/download/v1/items/855a63a958ec4eb9b39b89c11edb1b8a/geojson?redirect=false&layers=0&spatialRefId=4326&trackCacheUpdate=true": {
+    "file": "arcgis/04.json",
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 200
+  },
+  "https://hub.arcgis.com/api/v3/datasets/855a63a958ec4eb9b39b89c11edb1b8a_0/downloads/data?format=geojson&spatialRefId=4326&where=1%3D1": {
+    "file": "download/chicago-zip-boundary.geojson",
+    "headers": {
+      "Content-Type": "application/geo+json"
+    },
+    "status": 200
+  },
   "https://hub.arcgis.com/api/v3/datasets/a971ab89a5ca4da2ae44b5f55b06edfd": {
     "file": "arcgis/02.json",
     "headers": {

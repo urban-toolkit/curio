@@ -27,6 +27,7 @@ from utk_curio.backend.app.agents.application.turns import roster as packages_ro
 from utk_curio.backend.app.agents.application.turns import titles
 from utk_curio.backend.app.agents.domain import content
 from utk_curio.backend.app.agents.infrastructure import providers
+from utk_curio.backend.app.discovery.application import jobs as discovery_jobs
 from utk_curio.backend.tests._support.agent_routes import _auth
 from utk_curio.backend.tests.test_agents import test_routes_turns as routes_turns
 from utk_curio.backend.tests.test_agents.test_dataset_discovery_routes import URL, _Harness, _sse_events
@@ -492,7 +493,8 @@ class TestAnAcquirableRowIsDownloaded:
             {"lane": "external", "key": f"{CHICAGO}/sp34-6z76"},
         ]).get_json()
         assert fake.calls == [(CHICAGO, "sp34-6z76", None)]
-        assert body["picks"][0]["acquiring"] == {"jobId": "job-1"}
+        # The job, and the process's store of download jobs that runs it.
+        assert body["picks"][0]["acquiring"] == {"jobId": "job-1", "start": discovery_jobs.START}
 
     def test_a_slow_download_waits_and_is_settled_once_it_lands(
         self, app, client, user_and_token, tmp_curio, monkeypatch
@@ -505,7 +507,7 @@ class TestAnAcquirableRowIsDownloaded:
             {"lane": "external", "key": "https://data.example.org/areas.geojson"},
         ]).get_json()
         assert body["status"] == dr.STATE_AWAITING_INSTALL
-        assert body["picks"][0]["acquiring"] == {"jobId": "job-1"}
+        assert body["picks"][0]["acquiring"] == {"jobId": "job-1", "start": discovery_jobs.START}
         assert body["delegated"]["status"] == "acquiring"
         assert "downloading into your Data Catalog" in body["delegated"]["reason"]
         assert agent_jobs.latest_job(h.ukey, h.load) is None

@@ -150,9 +150,10 @@ def _attachment_card(spec: dict, record: dict, user_key: str, *, project_id: str
         # source, for the Finder and the chats that asked: the same waits, of
         # a search. Empty when it waits for none.
         "waitsForSearch": list(searches.get(record.get("attachmentId"), [])),
-        # A Dataset Finder's record of its node's source, or null.
+        # A Dataset Finder's record of its node's source, as every reader
+        # reads it (``dataset_resolution.record_as_read``), or null.
         "sourceRecord": (
-            record.get(agents_dataset_resolution.RECORD_KEY)
+            agents_dataset_resolution.record_as_read(record.get(agents_dataset_resolution.RECORD_KEY))
             if isinstance(record.get(agents_dataset_resolution.RECORD_KEY), dict) else None
         ),
         # Whether a node's Solve from this agent's chat goes ahead.
