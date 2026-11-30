@@ -125,6 +125,14 @@ function retire(socket: Socket | null, provider: DataflowDocProvider | null): vo
     provider.listenAgain();
     void provider.whenKept(KEPT_WAIT_MS).then(close, close);
 }
+/** The sign-in *socket*'s handshake names: the token of its `auth`. */
+function signInOf(socket: Socket): string | undefined {
+    const auth: unknown = (socket as { auth?: unknown }).auth;
+    if (!auth || typeof auth !== "object") return undefined;
+    const token = (auth as { token?: unknown }).token;
+    return typeof token === "string" ? token : undefined;
+}
+
 /** The style element that colors everyone else's cursor in the code editors. */
 const CURSOR_STYLE_ID = "curio-remote-cursors";
 /** How many of the room's events a tab keeps, as the server does
@@ -289,6 +297,8 @@ export const CollaborationProvider: React.FC<{ children: React.ReactNode }> = ({
     const socketRef = useRef<Socket | null>(null);
     // The id the socket's handshake named its dataflow by (`dataflowName`).
     const socketNameRef = useRef<string | undefined>(undefined);
+    // The sign-in of the socket the doc started on (`signInOf`).
+    const providerSignInRef = useRef<string | undefined>(undefined);
     const namespaceRef = useRef<string>(DEFAULT_NAMESPACE);
     // The room's list as this tab last drew it, which a change to the editors
     // is read against.
@@ -343,11 +353,15 @@ export const CollaborationProvider: React.FC<{ children: React.ReactNode }> = ({
     ) => {
         const prior = docProviderRef.current;
         const writes = writesDoc(role);
-        if (!fresh && prior && prior.projectId === projectId && prior.roomId === roomId && prior.canWrite === writes) {
+        // The doc's client id is bound on the server to the person who first
+        // named it: a socket of another sign-in starts a doc of its own.
+        if (!fresh && prior && prior.projectId === projectId && prior.roomId === roomId && prior.canWrite === writes
+            && providerSignInRef.current === signInOf(socket)) {
             prior.attach(socket);
             return;
         }
         dropDoc();
+        providerSignInRef.current = signInOf(socket);
         const provider: DataflowDocProvider = new DataflowDocProvider(projectId, {
             canWrite: writes,
             roomId,

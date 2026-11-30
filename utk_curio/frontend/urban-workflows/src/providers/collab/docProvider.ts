@@ -27,6 +27,9 @@
  *   sent at every change and every renewal, everyone else's comes from the
  *   server, and a disconnect clears them. A provider that is destroyed while
  *   its socket stays (the doc started again) clears its own for the others.
+ *   The tab's presence keeps the client id its awareness was made with, which
+ *   the server binds to this tab's person: Yjs gives the doc another one when
+ *   someone else's struct under it comes in, and the presence stays.
  */
 import * as Y from "yjs";
 import * as decoding from "lib0/decoding";
@@ -160,7 +163,7 @@ export class DataflowDocProvider {
         this.started = false;
         if (this.inFlight > 0) this.unconfirmed = true;
         this.settleInFlight();
-        const others = Array.from(this.awareness.getStates().keys()).filter((id) => id !== this.doc.clientID);
+        const others = Array.from(this.awareness.getStates().keys()).filter((id) => id !== this.awareness.clientID);
         if (others.length) awarenessProtocol.removeAwarenessStates(this.awareness, others, this);
     }
 
@@ -313,7 +316,7 @@ export class DataflowDocProvider {
         origin: unknown,
     ): void => {
         if (origin === this) return;
-        const own = this.doc.clientID;
+        const own = this.awareness.clientID;
         if ([...added, ...updated, ...removed].includes(own)) this.sendAwareness();
     };
 
@@ -361,7 +364,7 @@ export class DataflowDocProvider {
     private sendAwareness(): void {
         const socket = this.socket;
         if (!socket || !this.synced || !this.joined || this.destroyed) return;
-        const update = awarenessProtocol.encodeAwarenessUpdate(this.awareness, [this.doc.clientID]);
+        const update = awarenessProtocol.encodeAwarenessUpdate(this.awareness, [this.awareness.clientID]);
         const encoder = encoding.createEncoder();
         encoding.writeVarUint(encoder, MESSAGE_AWARENESS);
         encoding.writeVarUint8Array(encoder, update);

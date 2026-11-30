@@ -148,6 +148,18 @@ carried (:func:`_its_own`); one that took in more is no one's
 with her origin leaves her record, its point of the history names no one, and
 its update goes to every tab.
 
+**Whose client id.** yrs takes a struct at a clock it holds as one it has, so
+a struct a tab sent under another's client id, at that id's next clock, took
+the clock from the tab that writes under it: the server dropped that tab's
+next keys and landed the one after where the struct lay. Each client id of
+the doc is bound once, to the server, to the person whose socket named it
+first, or, held before its binding was kept, to no one (``client_ids.py``,
+kept beside the log and on the disk before the log holds a struct of it).
+The door refuses an update that moves the clock of a client another holds
+(:func:`_not_its_holders`), but in the owner's sync answer, which may restore
+another's change the server relayed and lost; a presence under another
+person's client id is dropped (:func:`_accepted_awareness`).
+
 **Locks**, in this order: the spec lock (``storage.spec_write_lock``), then a
 doc's lock, then this module's own; storage's history lock, a doc's queue
 of updates (:attr:`_OpenDoc.queue`) and ``owner_uses``' lock are leaves. The spec
@@ -198,6 +210,7 @@ from pycrdt import (
 )
 
 from utk_curio.backend.app.collaboration import (
+    client_ids,
     doc_mapping,
     history,
     owner_guard,
@@ -295,14 +308,38 @@ class _Queued:
     """A tab's message for its doc (:func:`_take`): its sync step 2 or an
     update, as bytes, or its awareness, as the entries it sets."""
 
-    __slots__ = ("sid", "me", "kind", "data")
+    __slots__ = ("sid", "me", "kind", "data", "answer")
 
-    def __init__(self, sid: str, me: dict, kind: str, data):
+    def __init__(self, sid: str, me: dict, kind: str, data, *, answer: bool = False):
         self.sid = sid
         #: The participant the socket is, as the room knows it.
         self.me = me
         self.kind = kind
         self.data = data
+        #: Whether the update is the tab's sync answer (step 2), which the
+        #: owner's tab may restore another's lost change in (:func:`_at_the_door`).
+        self.answer = answer
+
+
+class _Sender(NamedTuple):
+    """Who sends an update to the doc's door: the socket, its person
+    (``client_ids.person``), whether its tab is the room's owner now, and
+    whether the update is its sync answer."""
+
+    sid: str
+    person: str
+    owner: bool
+    answer: bool
+
+
+def _sender(sid: str, me: dict, answer: bool) -> _Sender:
+    return _Sender(sid, _person_of(sid, me), me.get("role") == _OWNER_ROLE, answer)
+
+
+def _person_of(sid: str, me: dict) -> str:
+    """The person the socket *sid*, the participant *me*, is to the doc's
+    client ids: an account, or a sign-in on the guest account."""
+    return client_ids.person(room_state.get_identity(sid), me.get("user_id"))
 
 
 class _DocLock:
@@ -361,6 +398,11 @@ class _OpenDoc:
         self.tabs: dict[str, dict] = {}
         #: Each awareness client id, and the socket that set it.
         self.awareness_owners: dict[int, str] = {}
+        #: Who holds each client id of the doc (``client_ids.py``), and the
+        #: client ids each socket named as its own: in its presence or in an
+        #: update that is no sync answer.
+        self.clients = client_ids.Bindings()
+        self.named_ids: dict[str, set[int]] = {}
         self.updates: list[bytes] = []
         #: What the doc's door keeps of the structs the doc holds
         #: (:func:`_at_the_door`): read from the doc as it is attached, from
@@ -574,6 +616,7 @@ def _write_pointer(entry: _OpenDoc) -> None:
 
 def _start_segment(entry: _OpenDoc, day: str) -> None:
     """Start the log's segment of *day*, the doc's state now its checkpoint."""
+    entry.clients.sync()
     log_dir = entry.log_dir()
     log_dir.mkdir(parents=True, exist_ok=True)
     checkpoint, updates = _segment_files(log_dir, day)
@@ -583,8 +626,10 @@ def _start_segment(entry: _OpenDoc, day: str) -> None:
 
 
 def _begin_log(entry: _OpenDoc) -> None:
-    """A log for a doc built anew, its first segment today."""
+    """A log for a doc built anew, its first segment today, and the file of
+    its client ids, with those bound so far (``client_ids.py``)."""
     _start_segment(entry, _today())
+    entry.clients.start_file(entry.log_dir() / client_ids.FILE)
     entry.folded = {"segment": entry.segment, "offset": 0}
     _write_pointer(entry)
 
@@ -669,6 +714,7 @@ def restart_log(entry: _OpenDoc) -> None:
     log_dir = entry.log_dir()
     day = _today()
     log_dir.mkdir(parents=True, exist_ok=True)
+    entry.clients.sync()
     checkpoint, updates = _segment_files(log_dir, day)
     _write_atomically(checkpoint, entry.doc.get_update())
     _write_atomically(updates, b"")
@@ -787,8 +833,20 @@ def _catch_up(entry: _OpenDoc, file: "storage.SpecFile") -> None:
 # ---------------------------------------------------------------------------
 
 def _attach(entry: _OpenDoc, doc) -> None:
-    entry.doc = doc
+    """Make *doc* the open doc's, with the client ids its log's folder binds
+    (``client_ids.py``), when it has one: a doc built anew or a hosted guest's
+    copy not made yet starts its file as its log begins (:func:`_begin_log`).
+    Raises ``OSError`` when the file cannot be read or written, so the doc
+    never opens with ids it cannot keep."""
     entry.doc_id = doc_mapping.doc_id(doc)
+    entry.clients = client_ids.Bindings()
+    entry.named_ids = {}
+    logged = entry.folder() / LOG_DIR / entry.doc_id
+    if logged.is_dir():
+        entry.clients.load(logged / client_ids.FILE, _clocks(doc))
+    doc = _with_a_client_of_its_own(entry, doc)
+    entry.clients.bind(doc.client_id, client_ids.SERVER)
+    entry.doc = doc
     entry.updates = []
     entry.shape = update_reads.Shape()
     if not entry.shape.took(doc.get_update()):
@@ -801,6 +859,18 @@ def _attach(entry: _OpenDoc, doc) -> None:
     history.observe(entry)
     owner_uses.watch(entry)
     _watch_datasets(entry)
+
+
+def _with_a_client_of_its_own(entry: _OpenDoc, doc):
+    """*doc*, or the same doc under another client id while someone holds the
+    random one it took: no person ever holds the server's id."""
+    while entry.clients.holder(doc.client_id) is not None:
+        logger.warning("dataflow %s: its doc's new client id %s is held already; it takes another",
+                       entry.project_id, doc.client_id)
+        fresh = doc_mapping.new_doc()
+        fresh.apply_update(doc.get_update())
+        doc = fresh
+    return doc
 
 
 #: The field of the doc's ``dataflow`` map that holds the dataflow's datasets.
@@ -2171,8 +2241,8 @@ def _state_vector(data: bytes) -> dict[int, int]:
     return clocks
 
 
-def _at_the_door(entry: _OpenDoc, data: bytes, held: dict[int, int]) -> tuple[Optional[update_reads.Read],
-                                                                              Optional[str]]:
+def _at_the_door(entry: _OpenDoc, data: bytes, held: dict[int, int],
+                 sender: _Sender) -> tuple[Optional[update_reads.Read], Optional[str]]:
     """A tab's update *data* at the open doc's door, before it applies: read
     as yrs reads it (``update_reads.read``), and why it is refused, or
     ``None``. Nothing another socket sent may wait inside the doc for an
@@ -2187,15 +2257,77 @@ def _at_the_door(entry: _OpenDoc, data: bytes, held: dict[int, int]) -> tuple[Op
     start or end on the second half of a surrogate pair, and no struct may
     lie deeper in shared types than the layout ever nests. One that does not
     read as yrs reads it, a value nested too deep among them, is refused
-    too. Every tab's update comes here before anything applies it, a hosted
-    guest's first change among them (:func:`_update`)."""
+    too. Last, no struct may move the clock of a client another holds, the
+    *sender* being who sent it (:func:`_not_its_holders`). Every tab's update
+    comes here before anything applies it, a hosted guest's first change
+    among them (:func:`_update`)."""
     its = update_reads.read(data)
     if its is None:
         return None, "it does not read as yrs reads it"
     own = entry.doc.client_id
     if any(struct.client == own for struct in its.structs):
         return its, "it holds structs of the server's own client"
-    return its, update_reads.waits(its, held, entry.shape)
+    why = update_reads.waits(its, held, entry.shape)
+    if why is not None:
+        return its, why
+    return its, _not_its_holders(entry, its, held, sender)
+
+
+def _moved(its: update_reads.Read, held: dict[int, int]) -> list[int]:
+    """The clients whose clocks the update *its* moves, in a doc holding each
+    client's clocks before *held*: those it holds a struct of past them,
+    collected and deleted content among them."""
+    return list(dict.fromkeys(struct.client for struct in its.structs
+                              if struct.held and struct.end > held.get(struct.client, 0)))
+
+
+def _not_its_holders(entry: _OpenDoc, its: update_reads.Read, held: dict[int, int], sender: _Sender) -> Optional[str]:
+    """Why the update *its* moves the clock of a client the *sender* does not
+    hold (``client_ids.py``), or ``None``. yrs takes a struct at a clock it
+    holds as one it has, so another's struct at a client's next clock would
+    take that clock from the tab that writes under it, which then lost its
+    next keys. A client no one named yet is the sender's, but an update names
+    at most one new client: a tab writes under one. The owner's tab is the
+    one exception: its sync answer may carry structs of another person's
+    client or of a past server's, a change the server relayed and then lost,
+    which no byte tells from a forgery, though never of a client no one
+    holds, nor of the one its own socket names (:attr:`_OpenDoc.named_ids`)."""
+    fresh = []
+    for client in _moved(its, held):
+        holder = entry.clients.holder(client)
+        if holder is None:
+            fresh.append(client)
+        elif holder == sender.person:
+            continue
+        elif holder == client_ids.NO_ONE:
+            return f"it moves the clock of client {client}, which no one holds"
+        elif sender.answer and sender.owner and client not in entry.named_ids.get(sender.sid, ()):
+            continue
+        elif holder == client_ids.SERVER:
+            return f"it moves the clock of client {client}, the server's"
+        elif sender.answer:
+            return f"its sync answer carries client {client}, another member's"
+        else:
+            return f"it moves the clock of client {client}, another member's"
+    if len(fresh) > 1:
+        return f"it names {len(fresh)} new clients, {fresh[0]} first: a tab writes under one"
+    return None
+
+
+def _bind_what_lands(entry: _OpenDoc, its: update_reads.Read, held: dict[int, int], sender: _Sender) -> None:
+    """Bind each client the update *its*, which the door let in, names first
+    to its *sender*, before it applies: every client that lands is held. Its
+    clients' clocks moved, the doc holds structs under them; one that is no
+    sync answer names them as its socket's own. Raises ``OSError`` when a
+    binding cannot be kept, before anything applies."""
+    moved = _moved(its, held)
+    for client in moved:
+        if entry.clients.holder(client) is None:
+            entry.clients.bind(client, sender.person, sender.sid)
+    for client in moved:
+        entry.clients.wrote(client)
+    if not sender.answer:
+        entry.named_ids.setdefault(sender.sid, set()).update(moved)
 
 
 @contextmanager
@@ -2280,6 +2412,8 @@ def _logged_and_relayed(entry: _OpenDoc, changes: list[tuple[Optional[str], list
     logged = True
     span = None
     try:
+        # A struct's client id is bound on the disk before the log holds it.
+        entry.clients.sync()
         span = _append(entry, updates)
     except OSError:
         logged = False
@@ -2426,12 +2560,20 @@ def _accepted_awareness(entry: _OpenDoc, sid: str, me: dict,
                         entries: list[tuple[int, int, str]]) -> tuple[bytes, set[int]]:
     """The states among awareness *entries* a socket may set, as the server
     relays them, and their client ids. An agent's client id is never a
-    socket's (:func:`set_agent_state`), not even to clear it, and a client id
-    another socket set is this one's only as :func:`_may_take` says."""
+    socket's (:func:`set_agent_state`), not even to clear it; a client id
+    another person, the server or no one holds (``client_ids.py``) is never
+    this one's, even once their socket left; and one another socket of the
+    same person set is this one's only as :func:`_may_take` says. A state
+    under a client id no one named yet binds it to the socket's person, while
+    she holds fewer than ``client_ids.UNWRITTEN_CAP`` ids with no struct."""
     agents = _agent_clients(entry.project_id)
+    person = _person_of(sid, me)
     accepted = []
     for client_id, clock, text in entries:
         if client_id in agents:
+            continue
+        holder = entry.clients.holder(client_id)
+        if holder is not None and holder != person:
             continue
         owner = entry.awareness_owners.get(client_id)
         if owner is not None and owner != sid and not _may_take(entry, owner, sid, me):
@@ -2444,6 +2586,18 @@ def _accepted_awareness(entry: _OpenDoc, sid: str, me: dict,
             entry.awareness_owners.pop(client_id, None)
             accepted.append((client_id, clock, None))
         elif isinstance(state, dict):
+            if holder is None:
+                if not entry.clients.room_for(person, entry.tabs):
+                    continue
+                try:
+                    entry.clients.bind(client_id, person, sid)
+                except OSError:
+                    logger.error("dataflow %s: the client id of a presence from %s could not be kept",
+                                 entry.project_id, sid, exc_info=True)
+                    continue
+            else:
+                entry.clients.named(client_id, sid)
+            entry.named_ids.setdefault(sid, set()).add(client_id)
             entry.awareness_owners[client_id] = sid
             accepted.append((client_id, clock, _named(state, me)))
     return _encoded_states(accepted), {client_id for client_id, _clock, _state in accepted}
@@ -2556,13 +2710,14 @@ def _update(sid: str, me: dict, project_id: str, message: bytes) -> dict:
     if entry is None:
         return _refused("not_synced")
     data = _framed(message[2:])
+    answer = message[1] == YSyncMessageType.SYNC_STEP2
     if entry.unmade is not None:
         # A hosted guest's copy not made yet: a tab that only looks sends
         # updates that bring nothing, and makes nothing; its first change
         # makes the copy, which it is then applied to. It comes to the door
         # before anything applies it, even to a doc of its own.
         with entry.lock:
-            _its, why = _at_the_door(entry, data, _clocks(entry.doc))
+            _its, why = _at_the_door(entry, data, _clocks(entry.doc), _sender(sid, me, answer))
         if why is not None:
             logger.warning("dataflow %s: an update from %s was refused: %s", project_id, sid, why)
             return _refused("invalid_message")
@@ -2573,7 +2728,7 @@ def _update(sid: str, me: dict, project_id: str, message: bytes) -> dict:
             return {"ok": True, "kept": {}}
         if not _made_for_its_tabs(entry):
             return _refused("unavailable")
-    answers = _take(entry, _Queued(sid, me, _UPDATE, data))
+    answers = _take(entry, _Queued(sid, me, _UPDATE, data, answer=answer))
     if answers is None:
         return {"ok": True, "queued": True}
     answer = answers.get(sid) or _answer()
@@ -2794,9 +2949,17 @@ def _apply_updates(entry: _OpenDoc, updates: dict[str, list[_Queued]], answers: 
             for item in items:
                 if item.data == b"\x00\x00":
                     continue
-                its, why = _at_the_door(entry, item.data, holds)
+                sender = _sender(sid, item.me, item.answer)
+                its, why = _at_the_door(entry, item.data, holds, sender)
                 if why is not None:
                     logger.warning("dataflow %s: an update from %s was refused: %s", entry.project_id, sid, why)
+                    _refuse(answers, sid, "invalid_message")
+                    continue
+                try:
+                    _bind_what_lands(entry, its, holds, sender)
+                except OSError:
+                    logger.error("dataflow %s: the client ids of an update from %s could not be kept; it is "
+                                 "refused", entry.project_id, sid, exc_info=True)
                     _refuse(answers, sid, "invalid_message")
                     continue
                 # What the door read is what lands: whole, or, should yrs raise
@@ -3074,6 +3237,7 @@ def leave(sid: str) -> None:
                 continue
             history.close_typing(entry, sid=sid)
             entry.tabs.pop(sid, None)
+            entry.named_ids.pop(sid, None)
             ids = [client for client, owner in entry.awareness_owners.items() if owner == sid]
             for client in ids:
                 del entry.awareness_owners[client]
@@ -3171,15 +3335,17 @@ def _put_agents_back(entry: _OpenDoc) -> None:
     _apply_agents(entry, list(_agent_clients(entry.project_id)), step=1)
 
 
-def _apply_agents(entry: _OpenDoc, client_ids: list, *, step: int = 0) -> None:
+def _apply_agents(entry: _OpenDoc, agents: list, *, step: int = 0) -> None:
     """Apply agents' states, as this module holds them now, to the open doc's
     awareness, under its lock: each at a clock above the one the awareness
     holds for its client id (0 for one it has not seen, which y-protocols and
-    pycrdt take only a higher clock of), which no socket then holds."""
+    pycrdt take only a higher clock of), which no socket then holds. Each
+    agent's client id is the server's while the doc is open, so no tab's
+    presence takes it once the agent left (``client_ids.py``)."""
     rows = []
     with _lock:
         held = _agent_states.get(entry.project_id) or {}
-        for client_id in client_ids:
+        for client_id in agents:
             kept = held.get(client_id)
             if kept is None:
                 continue
@@ -3188,5 +3354,7 @@ def _apply_agents(entry: _OpenDoc, client_ids: list, *, step: int = 0) -> None:
             rows.append((client_id, kept[0], copy.deepcopy(kept[1])))
     for client_id, _clock_at, _state in rows:
         entry.awareness_owners.pop(client_id, None)
+        if entry.clients.holder(client_id) is None:
+            entry.clients.bind(client_id, client_ids.SERVER, keep=False)
     if rows:
         entry.awareness.apply_awareness_update(_encoded_states(rows), AGENT_ORIGIN)
