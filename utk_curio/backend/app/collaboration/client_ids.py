@@ -81,6 +81,8 @@ class Bindings:
         #: Each person's bound ids the doc holds no struct under, the one she
         #: named least recently first, each with the socket that named it last.
         self.unwritten: dict[str, OrderedDict] = {}
+        #: The ids bound in memory alone: agents' presence ids.
+        self.unkept: set[int] = set()
         #: The file, once the doc has a log.
         self.path: Optional[Path] = None
         self.lines = 0
@@ -147,6 +149,8 @@ class Bindings:
         binding holds, so one that cannot be written binds nothing (``OSError``)."""
         if keep:
             self._append({"client": client, "holder": holder})
+        else:
+            self.unkept.add(client)
         self.holders[client] = holder
         if holder not in (SERVER, NO_ONE) and client not in self.written:
             self.unwritten.setdefault(holder, OrderedDict())[client] = sid
@@ -204,8 +208,10 @@ class Bindings:
             self._rewrite()
 
     def _rewrite(self) -> None:
-        """Write the file again, every binding but no one's a line, on the disk."""
-        rows = [{"client": client, "holder": holder} for client, holder in self.holders.items() if holder != NO_ONE]
+        """Write the file again, every binding but no one's and those kept in
+        memory alone a line, on the disk."""
+        rows = [{"client": client, "holder": holder} for client, holder in self.holders.items()
+                if holder != NO_ONE and client not in self.unkept]
         partial = self.path.with_name(f".{self.path.name}.{os.getpid()}.tmp")
         try:
             with open(partial, "w", encoding="utf-8") as file:
