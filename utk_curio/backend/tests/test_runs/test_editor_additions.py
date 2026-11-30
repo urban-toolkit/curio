@@ -1896,7 +1896,7 @@ def test_a_doc_that_holds_maps_nested_deep_still_reads_saves_and_lists_its_versi
     assert dataflow_docs.live(flow.key, flow.pid) is not None, "a writer cannot read the dataflow"
     assert dataflow_docs.flush(flow.pid), "the dataflow does not save"
     assert history.versions(flow.key, flow.pid) is not None, "its versions do not list"
-    dataflow_docs.close(flow.pid)
+    dataflow_docs.close_all()  # as at a stop: every open doc written and out of memory
     again = dataflow_docs.read(flow.key, flow.pid)
     assert again is not None and "deep" in _node_in(again["dataflow"], "helpers"), "it does not read opened anew"
 
@@ -1921,8 +1921,7 @@ def test_a_doc_opened_anew_holding_a_value_the_door_does_not_read_still_refuses_
                      lambda _entry, data, _held: (update_reads.read(data) or update_reads.Read((), {}), None))
         planted = bob.release(_a_deep_value(bob.doc.client_id, clocks.get(bob.doc.client_id, 0), PAST_THE_DEPTH))
     assert planted.get("ok") is True, planted
-    assert dataflow_docs.flush(flow.pid)
-    dataflow_docs.close(flow.pid)
+    dataflow_docs.close_all()  # as at a stop: every open doc written and out of memory
 
     ack = _tab(app, flow, "bob").release(b"\x00" + _deleting((alice.doc.client_id, second, 1)))
 
