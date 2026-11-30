@@ -76,6 +76,9 @@ _RUN_IDS = re.compile(
     r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b|\b[0-9a-f]{32}\b"
     r"|\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?"
 )
+#: A field of an event, as JSON writes it, whose value is a clock's reading or
+#: a time span, which two builds that ought to read alike may differ by.
+_TIMED_FIELDS = re.compile(r'"(\w*(?:At|Since|Ms|Seconds|[Dd]uration|[Ee]lapsed)\w*)": (?:"[^"]*"|-?[0-9.eE+]+)')
 
 
 def _the_loader_names(h, writer: str, *, widget: str | None = None, goal: str | None = None) -> None:
@@ -160,7 +163,8 @@ def _his_build_naming(client, alice, alice_token, bob, monkeypatch, *, named: st
     h.token = BOB_TOKEN
     finder_asked = len(h.discover_calls)
     sent = _every_model_message(monkeypatch)
-    done = h.simulate("auto")[-1][1]
+    events = h.simulate("auto")
+    done = events[-1][1]
     record = dr.source_record(h.spec(), h.load) or {}
     chats = [card for card in (h.att, h.node_builder_attachment_id(), h.finder_attachment_id()) if card]
     roles = {h.pid: "<dataflow>", **{card: f"<chat {at}>" for at, card in enumerate(chats)},
@@ -170,7 +174,7 @@ def _his_build_naming(client, alice, alice_token, bob, monkeypatch, *, named: st
         text = str(text or "").replace(named, "<id>")
         for value, role in roles.items():
             text = text.replace(value, role)
-        return _RUN_IDS.sub("<run id>", text)
+        return _TIMED_FIELDS.sub(r'"\1": "<time>"', _RUN_IDS.sub("<run id>", text))
 
     turns = [turn for card in chats for turn in h.session_turns(card)]
     reason = done.get("reason") or {}
@@ -188,6 +192,7 @@ def _his_build_naming(client, alice, alice_token, bob, monkeypatch, *, named: st
                   for turn in turns for part in turn.get("content") or []
                   if isinstance(part, dict) and part.get("type") in ("datasetCandidates", "sourcePick")],
         "ledger": _plan_session(h).get("nodeStates"),
+        "events": [(name, unnamed(json.dumps(payload, sort_keys=True, default=str))) for name, payload in events],
         "finder was sent": [unnamed(frame) for frame in h.discover_calls[finder_asked:]],
         "models were sent": sent,
     }
@@ -214,9 +219,9 @@ class TestALoaderIsNeverBuiltOnAnotherDataset:
         before any round, builds nothing on L and calls nothing built, runs
         nothing on H, files no request and tells no model H's title, and
         everything he sees of it is what a build naming an id that exists
-        nowhere shows him: the pause and its words, the Finder's record, the
-        model calls and what the Finder was sent, the chats' words, the cards
-        and the plan's ledger. What his build reads of her store is what any
+        nowhere shows him: the build's events, the pause and its words, the
+        Finder's record, the model calls and what the Finder was sent, the
+        chats' words, the cards and the plan's ledger. What his build reads of her store is what any
         build of his reads, the datasets she listed, so nothing there tells
         the two apart (#1659's invariant)."""
         alice, alice_token = user_and_token
@@ -241,8 +246,9 @@ class TestALoaderIsNeverBuiltOnAnotherDataset:
         assert seen[hers]["requests"] == ([], []), seen[hers]["requests"]
         assert not any(HERS in said for said in seen[hers]["said"]), seen[hers]["said"]
         assert not any(HERS in message for message in seen[hers]["models were sent"])
+        assert not any(HERS in payload for _name, payload in seen[hers]["events"]), seen[hers]["events"]
         for what in ("build", "record", "calls", "requests", "said", "cards", "ledger", "loader", "ran",
-                     "finder was sent"):
+                     "events", "finder was sent"):
             assert seen[hers][what] == seen[NOWHERE][what], (what, seen[hers][what], seen[NOWHERE][what])
 
     @pytest.mark.parametrize("where", ["widget", "goal"])
