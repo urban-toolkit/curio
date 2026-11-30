@@ -271,13 +271,16 @@ class Shape:
     in; the clocks of the second halves of the surrogate pairs its strings
     hold, where no deletion may start or end; the type each item is in, by
     which a struct that names its origin is placed; and how deep each type
-    lies. A deletion takes out what it deletes but the type each item is in:
-    yrs keeps a deleted string as a length, takes a deleted type's items as
-    deleted, and places an item by its origin, deleted or not. With *under*,
-    what is not kept here is read from that shape: an update's own, placed
-    over the doc's."""
+    lies. A deletion takes out what it deletes but the type each deleted
+    item is in: yrs keeps a deleted string as a length, and places an item
+    by its origin when that origin is a deleted item of a type that lives.
+    A deleted type takes out everything in it, its types' contents too:
+    yrs collects them, and lands as collected a struct in a deleted type or
+    after an item it collected, of which the shape then keeps nothing. With
+    *under*, what is not kept here is read from that shape: an update's
+    own, placed over the doc's."""
 
-    __slots__ = ("contents", "seconds", "places", "types", "depths", "under")
+    __slots__ = ("contents", "seconds", "places", "inside", "types", "depths", "under")
 
     def __init__(self, under: Optional[Shape] = None) -> None:
         self.contents: dict[int, list[tuple[int, int]]] = {}
@@ -286,6 +289,9 @@ class Shape:
         #: it made, with the id of the type they are in (:data:`_ROOT` for a
         #: root type).
         self.places: dict[int, list[tuple]] = {}
+        #: The same spans by the type they are in, each client's, a root
+        #: type's left out: what a deleted type takes out.
+        self.inside: dict[tuple[int, int], dict[int, list[tuple[int, int]]]] = {}
         #: Each client's clocks of its types, and how deep each lies.
         self.types: dict[int, array] = {}
         self.depths: dict[tuple[int, int], int] = {}
@@ -305,6 +311,20 @@ class Shape:
         self.take(its)
         return its.whole
 
+    def took_deletions(self, delete_set: bytes) -> None:
+        """Take out what a transaction of the doc deleted, by its delete set
+        as yrs encodes it (pycrdt's ``TransactionEvent.delete_set``): what
+        the updates the door let in delete, and what yrs deleted as it took
+        them in, which their deletions do not name (a value set at a key
+        another tab's value took among it)."""
+        deletes: dict[int, list[tuple[int, int]]] = {}
+        try:
+            _read_deletes(_Reader(bytes(delete_set), lenient=True), deletes, {})
+        except (UnreadUpdate, ValueError):
+            # yrs wrote it: what read before the end is what it deleted.
+            pass
+        self.drop(joined(deletes))
+
     def add(self, its: Read) -> None:
         """Keep each struct of the update *its*, in an order yrs lands them in."""
         first: dict[int, int] = {}
@@ -318,35 +338,44 @@ class Shape:
                     self.land(struct)
 
     def land(self, struct: Struct) -> Optional[int]:
-        """Keep *struct*, landed; how deep it lies, when its type is known."""
+        """Keep *struct*, landed; how deep it lies, or ``None`` when it lies
+        in no type the shape holds: in a deleted type or after an item yrs
+        collected, so yrs collects it as it lands, and the shape keeps
+        nothing of it."""
+        container = self._container(struct)
+        depth = None if container is None else self.depth_in(container)
+        if depth is None:
+            return None
         if struct.content:
             _add_span(self.contents.setdefault(struct.client, []), struct.clock, struct.end)
         if struct.seconds:
             _add_clocks(self.seconds, struct.client, struct.seconds)
-        container = self._container(struct)
-        if container is None:
-            return None
         _add_place(self.places.setdefault(struct.client, []), struct.clock, struct.end, container)
-        depth = self.depth_in(container)
-        if depth is None:
-            return None
+        if container != _ROOT:
+            _add_span(self.inside.setdefault(container, {}).setdefault(struct.client, []), struct.clock, struct.end)
         if struct.shared:
             _add_clocks(self.types, struct.client, (struct.clock,))
             self.depths[(struct.client, struct.clock)] = depth + 1
         return depth + 1
 
     def drop(self, deletes: dict[int, list[tuple[int, int]]]) -> None:
-        """Take out what *deletes* deletes, but the type each item is in."""
+        """Take out what *deletes* deletes, but the type each deleted item is
+        in, and everything in each type it deletes, which yrs collects."""
+        deleted: list[tuple[int, int]] = []
         for client, spans in deletes.items():
             for start, end in spans:
                 _cut_clocks(self.seconds, client, start, end)
                 _cut_span(self.contents.get(client), start, end)
-                types = self.types.get(client)
-                if types:
-                    first, past = bisect.bisect_left(types, start), bisect.bisect_left(types, end)
-                    for clock in types[first:past]:
-                        self.depths.pop((client, clock), None)
-                    del types[first:past]
+                deleted += _cut_types(self.types, client, start, end)
+        while deleted:  # no recursion: a doc may hold types nested deep from before the door
+            kind = deleted.pop()
+            self.depths.pop(kind, None)
+            for client, spans in self.inside.pop(kind, {}).items():
+                for start, end in spans:
+                    _cut_place(self.places.get(client), start, end)
+                    _cut_clocks(self.seconds, client, start, end)
+                    _cut_span(self.contents.get(client), start, end)
+                    deleted += _cut_types(self.types, client, start, end)
 
     def _container(self, struct: Struct) -> Optional[tuple]:
         if struct.root:
@@ -395,7 +424,9 @@ class Shape:
     def size(self) -> int:
         """How many entries it keeps: spans, clocks and depths."""
         return (sum(map(len, self.contents.values())) + sum(map(len, self.seconds.values()))
-                + sum(map(len, self.places.values())) + sum(map(len, self.types.values())) + len(self.depths))
+                + sum(map(len, self.places.values()))
+                + sum(len(spans) for clients in self.inside.values() for spans in clients.values())
+                + sum(map(len, self.types.values())) + len(self.depths))
 
 
 def _add_span(spans: list[tuple[int, int]], start: int, end: int) -> None:
@@ -427,6 +458,34 @@ def _cut_span(spans: Optional[list[tuple[int, int]]], start: int, end: int) -> N
             kept.append((end, past))
         spans[at:at + 1] = kept
         at += len(kept)
+
+
+def _cut_place(spans: Optional[list[tuple]], start: int, end: int) -> None:
+    """Take the clocks from *start* to before *end* out of the places *spans*."""
+    if not spans:
+        return
+    at = max(bisect.bisect_right(spans, (start, _LIMIT)) - 1, 0)
+    while at < len(spans) and spans[at][0] < end:
+        first, past, container = spans[at]
+        if past <= start:
+            at += 1
+            continue
+        kept = [(first, start, container)] if first < start else []
+        if past > end:
+            kept.append((end, past, container))
+        spans[at:at + 1] = kept
+        at += len(kept)
+
+
+def _cut_types(types: dict[int, array], client: int, start: int, end: int) -> list[tuple[int, int]]:
+    """Take *client*'s types from *start* to before *end* out of *types*; their ids."""
+    held = types.get(client)
+    if not held:
+        return []
+    first, past = bisect.bisect_left(held, start), bisect.bisect_left(held, end)
+    ids = [(client, clock) for clock in held[first:past]]
+    del held[first:past]
+    return ids
 
 
 def _add_place(spans: list[tuple], start: int, end: int, container: tuple) -> None:

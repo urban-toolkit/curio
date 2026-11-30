@@ -418,7 +418,9 @@ class _OpenDoc:
 
     def on_update(self, event) -> None:
         self.updates.append(event.update)
-        if not self.taken_at_the_door:
+        if self.taken_at_the_door:
+            self.shape.took_deletions(event.delete_set)
+        else:
             self.shape.took(event.update)
 
     def on_awareness(self, topic, change) -> None:
@@ -2199,7 +2201,9 @@ def _at_the_door(entry: _OpenDoc, data: bytes, held: dict[int, int]) -> tuple[Op
 @contextmanager
 def _taken_at_the_door(entry: _OpenDoc) -> Iterator[None]:
     """While a socket's updates apply: each the door let in, its shape took
-    already, so the change they make is not read again (:meth:`_OpenDoc.on_update`)."""
+    already, so of the change they make only its delete set is read, yrs
+    deleting more than their deletions name as it takes them in (a value set
+    at a key another tab's value took) (:meth:`_OpenDoc.on_update`)."""
     entry.taken_at_the_door = True
     try:
         yield
