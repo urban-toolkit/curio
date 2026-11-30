@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import io
 import json
 
 import pytest
@@ -289,6 +290,38 @@ class TestHttpFetcherGuards:
             fetcher._open("https://evil.test/steal", 100)
         with pytest.raises(DependencyResolutionError, match="non-registry egress"):
             fetcher._open("https://reg.test.evil.test/npm/x", 100)
+
+    @pytest.mark.parametrize("url", [
+        "https://reg.test/npm/../other/x.tgz",
+        "https://reg.test/npm/%2e%2e/other/x.tgz",
+        "https://reg.test/npmx/x.tgz",
+        "https://reg.test@other.test/npm/x.tgz",
+        "https://reg.test:8443/npm/x.tgz",
+    ])
+    def test_a_url_off_the_registry_is_refused_before_it_is_asked(self, url, monkeypatch):
+        """A tarball's URL comes from the registry's answer, so it is held to
+        the registry's base by its parts, as a Discovery source's URLs are,
+        before anything asks it."""
+        def urlopen(request, **_kwargs):
+            raise AssertionError(f"asked {request.full_url}")
+
+        monkeypatch.setattr("urllib.request.urlopen", urlopen)
+        with pytest.raises(DependencyResolutionError, match="non-registry egress"):
+            HttpRegistryFetcher("https://reg.test/npm")._open(url, 100)
+
+    def test_a_scoped_packages_metadata_is_on_the_registry(self, monkeypatch):
+        """npm names a scoped package in one segment, its slash encoded
+        (``@scope%2Fname``), so that segment stays under the registry's path."""
+        asked = []
+
+        def urlopen(request, **_kwargs):
+            asked.append(request.full_url)
+            return io.BytesIO(b'{"name": "@scope/name"}')
+
+        monkeypatch.setattr("urllib.request.urlopen", urlopen)
+        fetcher = HttpRegistryFetcher("https://reg.test/npm")
+        assert fetcher.fetch_metadata("@scope/name") == {"name": "@scope/name"}
+        assert asked == ["https://reg.test/npm/@scope%2Fname"]
 
 
 class TestPythonReview:
