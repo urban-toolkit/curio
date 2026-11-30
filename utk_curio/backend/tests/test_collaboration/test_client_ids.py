@@ -279,6 +279,14 @@ def _keys_stay_hers(room, tab, typed: str, *, name: str = "alice", node: str = "
             assert _points_naming(room, name, other) == [], f"a point named after {name} holds a change of {other}"
 
 
+def _back(room, tab, name: str) -> dict:
+    """*tab*'s connection, which dropped, comes back, as the canvas's does: a
+    new socket of *name*'s, joined to the room, and a new sync of the doc the
+    tab holds, under its client id; the sync's ack."""
+    tab.socket = room.socket(name)
+    return tab.sync()
+
+
 def _drop_bindings(room, client=None) -> None:
     """The bindings file as a doc logged before it was kept leaves it: with
     no line for *client*, or with none at all. Main keeps no such file."""
@@ -364,11 +372,11 @@ def test_his_struct_at_her_next_clock_while_she_is_away_is_refused_and_her_held_
     bob.pump()
     ack = bob.release(_forged(room, alice.doc.client_id))
 
-    assert alice.reconnect(room.application, room.tokens["alice"])["ok"] is True
+    assert _back(room, alice, "alice")["ok"] is True
     _answer, answered = alice.answers[-1]
-    assert answered.get("ok") is True, answered
 
     _keys_stay_hers(room, alice, "abcd")
+    assert answered.get("ok") is True, answered
     assert _refused([ack]), f"the doc took a struct under her client id while she was away: {ack}"
     assert _refusals_naming(caplog, alice.doc.client_id)
 
@@ -459,7 +467,7 @@ def test_his_presence_under_her_id_is_dropped_while_she_is_here_and_once_she_lef
     bob.send(_presence({her: (60, {"pointer": FORGED})}))
     assert her not in carol.others(), "his state under her id reached a tab once she left"
 
-    assert alice.reconnect(room.application, room.tokens["alice"])["ok"] is True
+    assert _back(room, alice, "alice")["ok"] is True
     assert alice.set_presence({"pointer": OWN}) == {"ok": True}
     seen = carol.others()[her]
     assert seen["pointer"] == OWN and seen["user"]["user_id"] == room.users["alice"].id, seen
@@ -475,7 +483,7 @@ def test_his_presence_under_a_watchers_id_is_dropped_once_the_watcher_left(room)
     bob.send(_presence({hers: (60, {"pointer": FORGED})}))
     assert hers not in alice.others(), "his state under a watcher's id reached a tab"
 
-    assert carol.reconnect(room.application, room.tokens["carol"])["ok"] is True
+    assert _back(room, carol, "carol")["ok"] is True
     assert carol.set_presence({"pointer": OWN}) == {"ok": True}
     assert alice.others()[hers]["pointer"] == OWN
 
@@ -585,7 +593,11 @@ def test_two_tabs_of_one_person_type_in_turns_and_in_one_batch(room, monkeypatch
     from .test_doc_batches import _Burst
 
     first, second = room.tab("alice"), room.tab("alice")
-    acks = _typed(first, "a") + _typed(second, "b") + _typed(first, "c")
+    acks = _typed(first, "a")
+    second.pump()
+    acks += _typed(second, "b")
+    first.pump()
+    acks += _typed(first, "c")
     assert acks and all(ack.get("ok") for ack in acks), acks
     second.pump()
     burst = _Burst(SimpleNamespace(docs=room.docs, project_id=room.project_id), monkeypatch)
