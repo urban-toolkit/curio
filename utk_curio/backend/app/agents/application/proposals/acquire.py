@@ -119,7 +119,7 @@ def _acquire_confirmed_picks(rows: list[dict], roster: "_LazyRoster | None" = No
                 row["sourceId"], row["resourceId"], fmt=_acquire_format(row), title=_portal_title(row, roster),
             )
         except DiscoveryError as exc:
-            row["acquireError"] = str(exc)[:200]
+            _download_failed(row, str(exc))
             summaries.append({**summary, "status": "failed", "error": row["acquireError"]})
             continue
         origin = _picked_from(service, row)
@@ -140,12 +140,23 @@ def _acquire_confirmed_picks(rows: list[dict], roster: "_LazyRoster | None" = No
             rows[index] = agents_dataset_resolution.acquired_pick(row, dataset_id, origin=origin)
             summaries.append({**summary, "status": "acquired", "datasetId": dataset_id})
         elif status in ("failed", "refused", "cancelled"):
-            row["acquireError"] = str(outcome.get("error") or f"the download was {status}")[:200]
+            _download_failed(row, str(outcome.get("error") or f"the download was {status}"))
             summaries.append({**summary, "status": "failed", "error": row["acquireError"]})
         else:
             rows[index] = agents_dataset_resolution.acquiring_pick(row, job_id, origin=origin)
             summaries.append({**summary, "status": "acquiring", "jobId": job_id})
     return summaries
+
+
+def _download_failed(row: dict, error: str) -> None:
+    """*row*, a confirmed row whose download failed, keeps why
+    (``acquireError``) and claims no download any more: its other fields say
+    what it is, such as a portal's page a person downloads by hand. So the
+    pick is no source of its node (``dataset_resolution.record_selection``),
+    no builder is told Curio downloads it, and its card in every tab offers
+    no Download of it (``dataset_resolution.cards_as_held``)."""
+    row["acquireError"] = error[:200]
+    row.pop("acquirable", None)
 
 
 def _portal_title(row: dict, roster: "_LazyRoster | None" = None) -> str | None:

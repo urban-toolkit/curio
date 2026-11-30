@@ -155,7 +155,8 @@ def simulate(project_id: str, attachment_id: str):
 @require_auth
 def cancel_simulate(project_id: str, attachment_id: str):
     """Cancel a running simulation (dev/67-9): stops at the next action
-    boundary; everything already done stays done."""
+    boundary, or before the next round of the node being built, which is left
+    as it was; everything already done stays done."""
     try:
         flow = _dataflow(project_id)
         payload = agents_services.request_simulate_cancel(

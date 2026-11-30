@@ -1423,6 +1423,10 @@ once the Solve running on the plan ends, press its row's Solve in the {name}'s c
 
 press its row's Solve in the {name}'s chat to build {node} from it
 
+## dataset.pick-download-failed
+
+{failed} Pick another row.
+
 ## delegate.content-not-written
 
 the generated content could not be written into the node ({error}). Report this honestly: nothing was changed

@@ -281,8 +281,9 @@ class GroundingContext:
     #: node the content would create.
     current_content: str | None = None
     #: For a data-loading node whose Dataset Finder, asked before its first
-    #: round, found nothing to pick: whether a dataset of the Data Catalog
-    #: listing is tied to the node, so that its rounds may load it
+    #: round, found nothing to pick, or whose source the user picked: whether
+    #: a dataset of the Data Catalog listing is tied to the node, so that its
+    #: rounds may load it
     #: (``grounding.datasets_tied_to``). The listing holds every dataset
     #: Curio ships, which says nothing about the node, so a dataset of it no
     #: tie holds is refused, unless the user asked for datasets by id, whose

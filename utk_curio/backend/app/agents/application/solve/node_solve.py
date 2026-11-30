@@ -715,12 +715,15 @@ def _awaiting_source_text(user_key, project_id, attachment_id, node_id, label, o
     return text
 
 
-def _not_fixed(label: str, outcome: dict, done: dict) -> str:
+def _not_fixed(label: str, outcome: dict, done: dict, *, attempts_in: str | None = None) -> str:
     """What the per-node Solve says when nothing was written, read by the
     failure's kind as the batch reads it. The builder's one-line answer on a
     node that loads no data is Solve's answer for the node, in the builder's
     words. A decline for the node's source ends with its remedy, as written.
-    Writes the remedy, when the outcome carries one, into *done*."""
+    Every attempt is listed below the line; in a chat that holds none of
+    them, the line says where they are instead (*attempts_in*, such as "the
+    node's Node Builder"). Writes the remedy, when the outcome carries one,
+    into *done*."""
     rounds = outcome["rounds"]
     evidence = outcome.get("evidence") or {}
     head = (
@@ -743,10 +746,9 @@ def _not_fixed(label: str, outcome: dict, done: dict) -> str:
         # row says the same (``notRun``).
         done["notRun"] = str(evidence.get("detail") or "")
         return f"Not run: {done['notRun']}. Nothing was written."
-    text = (
-        f"{head}: {label!r} still fails. Every attempt is listed below with the code it ran; "
-        "nothing was written."
-    )
+    listed = (f"Every attempt, with the code it ran, is in {attempts_in}" if attempts_in
+              else "Every attempt is listed below with the code it ran")
+    text = f"{head}: {label!r} still fails. {listed}; nothing was written."
     remedy_payload = evidence.get("remedy")
     if isinstance(remedy_payload, dict):
         done["remedy"] = remedy_payload

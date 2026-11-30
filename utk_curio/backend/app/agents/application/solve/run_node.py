@@ -30,15 +30,16 @@ from utk_curio.backend.app.execution import node_names
 
 def _validate_node_inline(
     user_key: str, project_id: str, attachment_id: str, config: ProviderConfig,
-    ref: str, exec_fn, *, by: str = "auto",
+    ref: str, exec_fn, *, by: str = "auto", stopped=None,
 ):
     """The 67-7 validation loop, driven inline by the simulator: its ``done``
     payload is consumed (transformed into an ``action_result``), everything
     else re-yields verbatim. *by* is the build's mode, ``auto`` or ``step``:
     the build's own validation, which no build running on the plan holds
-    back."""
+    back. *stopped*, the build's Stop, is asked before each of the node's
+    rounds."""
     yield from agents_validate.validate_node_stream(
-        user_key, project_id, attachment_id, config, ref=ref, exec_fn=exec_fn, by=by,
+        user_key, project_id, attachment_id, config, ref=ref, exec_fn=exec_fn, by=by, stopped=stopped,
     )
 
 
