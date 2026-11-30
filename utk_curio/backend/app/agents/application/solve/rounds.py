@@ -643,7 +643,8 @@ def _verified_content_rounds(
     - *stopped*, when given, is asked before each round and after a last
       round that failed: once it answers yes, a Stop ended the rounds there
       (``verified_loop.STOPPED``), with nothing written (Build & validate's
-      Stop, ``simulation.SimulationDriver._cancelled``).
+      Stop, ``simulation.SimulationDriver._cancelled``, and a Solve's of the
+      whole plan, ``batch.SolveBatch``).
 
     A generator: yields ``("generation_round", …)``, ``("node_executed", …)``,
     ``("node_download", …)`` and ``("round_verdict", …)`` exactly as the

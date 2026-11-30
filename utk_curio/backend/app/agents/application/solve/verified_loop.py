@@ -87,7 +87,8 @@ class VerifiedRounds:
     ``delegations``, ``roundsTrace``, ``attempts``, ``stoppedBy``). *stopped*,
     when given, is asked before each round, and after a last round that
     failed: whether a Stop ended the rounds (Build & validate's,
-    ``simulation.SimulationDriver._cancelled``)."""
+    ``simulation.SimulationDriver._cancelled``, or a Solve's of the whole
+    plan, ``batch.SolveBatch``)."""
 
     #: The few rounds only another source than a dataset tied to the node gave
     #: it, when its Dataset Finder found nothing usable before the first round

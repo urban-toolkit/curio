@@ -16,6 +16,7 @@ is bounded explicitly rather than left to chance:
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from typing import Any, Callable
 
 from utk_curio.backend.app.agents.infrastructure import egress
@@ -90,8 +91,20 @@ class DiscoveryBrowse:
         fmt: str | None,
         values: dict | None = None,
     ):
+        """Where *resource_id*'s file is. A file its portal makes on request
+        (``made``) spends the source's limit at each ask, as every other
+        request to the portal does."""
         self._spend(manifest)
-        return self._provider(manifest).download_url(resource_id, fmt, values=values or {})
+        target = self._provider(manifest).download_url(resource_id, fmt, values=values or {})
+        if target.made is None:
+            return target
+        ask = target.made
+
+        def _made(again: bool):
+            self._spend(manifest)
+            return ask(again)
+
+        return replace(target, made=_made)
 
     # ── every source ───────────────────────────────────────────────────────
 

@@ -343,3 +343,21 @@ def test_a_guests_copy_named_by_its_own_id_is_that_copy_never_a_copy_of_it(guest
         assert InstalledDatasetRepository(guest).lands_on(guests.example) == own
 
     assert not storage.project_dir(GUEST_KEY, nested).exists()
+
+
+def test_a_hosted_guests_tab_types_on_in_its_copy_after_a_reconnect_and_a_restart(guests):
+    """The guest's first change makes its copy, and its tab's client id stays
+    the guest's: the tab types on once its socket comes back, and once the
+    backend started again."""
+    from utk_curio.backend.app.collaboration import dataflow_docs
+
+    tab = guests.tab("A")
+    acks = tab.edit(_type("# mine\n"))
+    assert tab.reconnect(guests.application, guests.tokens["A"])["ok"] is True
+    acks += tab.edit(_type("# again\n"))
+    dataflow_docs.reset_for_tests()
+    assert tab.sync()["ok"] is True
+    acks += tab.edit(_type("# after\n"))
+
+    assert acks and all(ack.get("ok") for ack in acks), acks
+    assert _code(guests.live(guests.own("A"))) == "# after\n# again\n# mine\nx = 1\n"

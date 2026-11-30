@@ -127,6 +127,36 @@ def test_a_guest_cannot_set_another_guests_state(doc_app, monkeypatch, no_sign_i
     assert ana.awareness.get_local_state()["pointer"] == OWN, "another guest's forged state reached its owner"
 
 
+def test_two_tabs_of_a_curio_with_no_sign_in_each_type_under_its_own_id(doc_app, monkeypatch):
+    """Every tab of a Curio with no sign-in is the guest account, which owns
+    the dataflow, each sign-in a person of its own: each types on under its
+    own client id."""
+    from pycrdt import Map
+
+    from ._ydoc_client import synced_tab
+
+    application, _socketio = doc_app
+    project_id, _guest, (ana_token, ben_token), _onlooker = _guests_room(application, monkeypatch, no_sign_in=True)
+    ana = synced_tab(application, ana_token, project_id)
+    ben = synced_tab(application, ben_token, project_id)
+
+    def typed(text: str):
+        def change(doc):
+            content = doc.get("nodes", type=Map)["loader"]["content"]
+            content.insert(len(str(content)), text)
+
+        return change
+
+    acks = ana.edit(typed("a"))
+    ben.pump()
+    acks += ben.edit(typed("b"))
+    ana.pump()
+    acks += ana.edit(typed("c"))
+
+    assert acks and all(ack.get("ok") for ack in acks), acks
+    assert ana.dataflow()["nodes"][0]["content"] == ben.dataflow()["nodes"][0]["content"] == "x = 1\nabc"
+
+
 def test_a_guest_tab_whose_socket_reconnected_sets_its_own_state_again(doc_app, monkeypatch):
     """A tab keeps its client id when its socket reconnects, and its new
     socket may come before the server has seen the old one go: one sign-in's

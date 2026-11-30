@@ -16,19 +16,31 @@ Three things it holds to:
 Honest about what it is not: process-local, and lost on restart. A job in
 flight when the backend stops is simply gone, and the page reports that rather
 than waiting forever. Surviving a restart means a table and a worker, which is
-a bigger change than this bound is worth today.
+a bigger change than this bound is worth today. :data:`START` names this
+process's store, so whoever keeps a job's id can tell a job of an earlier
+start, which is gone with the process that ran it.
+
+Whoever asks is told when a job ends (:meth:`JobStore.when_finished`), once:
+the agents settle a pick whose download outlasted its confirmation's wait so.
 """
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 import uuid
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
+log = logging.getLogger(__name__)
+
 #: Terminal states. Anything else is still moving.
 TERMINAL = frozenset({"completed", "failed", "refused", "cancelled"})
+
+#: This process's job store, one per start of the process: a job recorded
+#: under another is gone with the process that ran it.
+START = uuid.uuid4().hex
 
 #: How long a finished record stays readable. Long enough for a page that was
 #: backgrounded to come back and collect its result.
@@ -68,6 +80,8 @@ class DownloadJob:
     created_at: float = field(default_factory=time.monotonic)
     finished_at: float | None = None
     _cancel: threading.Event = field(default_factory=threading.Event, repr=False)
+    #: Who asked to be told of its end (:meth:`JobStore.when_finished`).
+    _told_at_the_end: list = field(default_factory=list, repr=False)
 
     @property
     def cancelled(self) -> bool:
@@ -134,11 +148,33 @@ class JobStore:
         job.stage_message = "Cancelling…"
         return True
 
+    def when_finished(self, user_key: str, job_id: str, told: Callable[[dict[str, Any]], None]) -> bool:
+        """Tell *told* the row of this user's job *job_id* once the job ends:
+        at its end, or at once when it ended already. False when this store
+        holds no such job of this user: another's, one swept, or one an
+        earlier start ran (:data:`START`)."""
+        with self._lock:
+            self._sweep_locked()
+            job = self._jobs.get((user_key, job_id))
+            if job is None:
+                return False
+            if job.status not in TERMINAL:
+                job._told_at_the_end.append(told)
+                return True
+        _tell(told, job)
+        return True
+
     def finish(self, job: DownloadJob, status: str, **fields: Any) -> None:
+        """End *job* with *status* and *fields*, and tell whoever asked
+        (:meth:`when_finished`), once."""
         for key, value in fields.items():
             setattr(job, key, value)
-        job.status = status
-        job.finished_at = time.monotonic()
+        with self._lock:
+            job.status = status
+            job.finished_at = time.monotonic()
+            waiting, job._told_at_the_end = job._told_at_the_end, []
+        for told in waiting:
+            _tell(told, job)
 
     def _sweep_locked(self) -> None:
         now = time.monotonic()
@@ -153,6 +189,15 @@ class JobStore:
     def reset(self) -> None:
         with self._lock:
             self._jobs.clear()
+
+
+def _tell(told: Callable[[dict[str, Any]], None], job: DownloadJob) -> None:
+    """Tell *told* the row of *job*, which ended; what it raises is logged,
+    and keeps no one else from being told."""
+    try:
+        told(job.to_row())
+    except Exception:  # noqa: BLE001 - one listener's failure is not the job's
+        log.warning("Could not tell of the end of download job %s", job.job_id, exc_info=True)
 
 
 #: Process-wide, like the store it is modelled on. The docstring says why.
