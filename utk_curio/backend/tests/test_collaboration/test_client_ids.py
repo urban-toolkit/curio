@@ -760,6 +760,83 @@ def test_a_doc_whose_bindings_cannot_be_written_does_not_open_and_opens_once_the
     assert alice.doc_id == doc_id
 
 
+def test_the_binding_whose_line_has_the_file_written_again_is_in_it_after_a_restart(room, monkeypatch):
+    """The bindings file is written again, without the lines of ids let go,
+    once it holds enough lines: here at every line. The binding whose line
+    brought it there is in the file written, so once the doc opens again (a
+    restart, or her last tab away for a minute) her tab types on under its id."""
+    from utk_curio.backend.app.collaboration import client_ids
+
+    monkeypatch.setattr(client_ids, "SPARE_LINES", -10 ** 6)  # the file is written again at every line
+    alice = room.tab("alice")
+    assert alice.set_presence({"pointer": OWN}) == {"ok": True}
+    acks = _typed(alice, "a")
+    room.restart()
+    assert alice.sync()["ok"] is True
+
+    acks += _typed(alice, "b")
+
+    assert all(ack.get("ok") for ack in acks), f"a key of hers was refused once the doc opened again: {acks}"
+    _keys_stay_hers(room, alice, "ab")
+
+
+def test_a_binding_after_the_cap_let_an_id_go_is_in_the_file_after_a_restart(room, monkeypatch):
+    """Past the cap, a page load of hers lets her oldest id go and binds its
+    own, a line each, which bring the file to be written again: here with the
+    cap at 1 and no spare lines. Her new id is in the file written, so once
+    the doc opens again her tab types on under it."""
+    from utk_curio.backend.app.collaboration import client_ids
+
+    monkeypatch.setattr(client_ids, "UNWRITTEN_CAP", 1)
+    monkeypatch.setattr(client_ids, "SPARE_LINES", 0)
+    first = room.tab("alice")
+    assert first.set_presence({"pointer": OWN}) == {"ok": True}
+    first.socket.disconnect(namespace=NAMESPACE)
+    alice = room.tab("alice")
+    assert alice.set_presence({"pointer": OWN}) == {"ok": True}
+    acks = _typed(alice, "a")
+    room.restart()
+    assert alice.sync()["ok"] is True
+
+    acks += _typed(alice, "b")
+
+    assert all(ack.get("ok") for ack in acks), f"a key of hers was refused once the doc opened again: {acks}"
+    _keys_stay_hers(room, alice, "ab")
+
+
+def test_a_presence_past_the_cap_while_the_bindings_cannot_be_written_is_dropped(room, monkeypatch, caplog):
+    """Past the cap, a page load's presence lets her oldest id go, a line of
+    the bindings file. When the file cannot be written just then, that
+    presence is dropped and logged, as one whose own line cannot be written,
+    and the doc goes on: her tab and bob's type on."""
+    from utk_curio.backend.app.collaboration import client_ids
+
+    monkeypatch.setattr(client_ids, "UNWRITTEN_CAP", 1)
+    first = room.tab("alice")
+    assert first.set_presence({"pointer": OWN}) == {"ok": True}
+    first.socket.disconnect(namespace=NAMESPACE)
+    bob, alice = room.tab("bob"), room.tab("alice")
+    path = room.bindings_file()
+    kept = path.read_text(encoding="utf-8")
+    path.unlink()
+    path.mkdir()  # the file cannot be written now
+    try:
+        told = alice.set_presence({"pointer": OWN})
+    except OSError as error:
+        pytest.fail(f"a presence past the cap took its batch down: {error!r}")
+    finally:
+        path.rmdir()
+        path.write_text(kept, encoding="utf-8")
+
+    assert told == {"ok": True}, told
+    assert alice.doc.client_id not in _server_states(room), "a presence whose id could not be kept was relayed"
+    assert any("could not be kept" in record.getMessage() for record in caplog.records)
+    acks = _typed(alice, "a") + _typed(bob, "z", node="his")
+    assert all(ack.get("ok") for ack in acks), acks
+    flow = room.flow()
+    assert (_code(flow, "hers"), _code(flow, "his")) == (CODE["hers"] + "a", CODE["his"] + "z")
+
+
 def test_a_copy_of_a_dataflow_takes_its_history_but_not_who_held_its_client_ids(room):
     """A copy's doc is built anew from its spec: who held the client ids of
     the dataflow it copies stays the dataflow's."""
