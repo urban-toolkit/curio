@@ -302,7 +302,7 @@ def _drop_bindings(room, client=None) -> None:
             if json.loads(line).get("client") == client:
                 continue
         except ValueError:
-            pass
+            pass  # a line that does not read stays, as the doc's own reader leaves it
         kept.append(line + "\n")
     path.write_text("".join(kept), encoding="utf-8")
 
