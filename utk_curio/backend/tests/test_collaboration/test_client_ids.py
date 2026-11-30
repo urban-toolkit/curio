@@ -837,6 +837,100 @@ def test_a_presence_past_the_cap_while_the_bindings_cannot_be_written_is_dropped
     assert (_code(flow, "hers"), _code(flow, "his")) == (CODE["hers"] + "a", CODE["his"] + "z")
 
 
+def test_a_binding_whose_line_a_full_disk_cut_short_leaves_the_next_line_whole(tmp_path, monkeypatch):
+    """A full disk can cut a binding's line short: the binding does not hold,
+    and nothing of its line stays in the file. On main what it had written
+    stayed, with no end, so the next binding's line joined it, and the file,
+    read again (a restart, her last tab away for a minute), dropped both: an
+    id memory held bound read as no one's."""
+    import errno
+    from pathlib import Path
+
+    from utk_curio.backend.app.collaboration import client_ids
+
+    path = tmp_path / client_ids.FILE
+    bindings = client_ids.Bindings()
+    bindings.load(path, [])
+    bindings.bind(1, "account:1", "sid-1")
+    cut: list = []
+
+    class _FullDisk:
+        """The file as a disk that fills up writes it: half of the first
+        write, then no room."""
+
+        def __init__(self, file):
+            self._file = file
+
+        def write(self, data):
+            if cut:
+                return self._file.write(data)
+            self._file.write(data[: len(data) // 2])
+            cut.append(data)
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        def __getattr__(self, name):
+            return getattr(self._file, name)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *raised):
+            return self._file.__exit__(*raised)
+
+    real_open = open
+
+    def opened(file, mode="r", *args, **kwargs):
+        handle = real_open(file, mode, *args, **kwargs)
+        return _FullDisk(handle) if Path(file) == path and "a" in mode and not cut else handle
+
+    monkeypatch.setattr(client_ids, "open", opened, raising=False)
+
+    with pytest.raises(OSError):
+        bindings.bind(2, "account:2", "sid-2")
+    assert cut, "the disk never filled up"
+    assert bindings.holder(2) is None
+    bindings.bind(3, "account:3", "sid-3")
+
+    again = client_ids.Bindings()
+    again.load(path, [])
+    assert (again.holder(1), again.holder(2), again.holder(3)) == ("account:1", None, "account:3"), (
+        path.read_text(encoding="utf-8")
+    )
+
+
+def test_the_cap_letting_an_id_go_has_the_file_written_again_without_it(tmp_path):
+    """Past the cap, her id named least recently goes, and the line that lets
+    it go can bring the file to be written again. It is written once the id
+    left memory too, so the file written holds every binding but that one,
+    and the doc read again holds the id bound to no one. Written before, it
+    would bind the id to her again at every reopen."""
+    from utk_curio.backend.app.collaboration import client_ids
+
+    cap = client_ids.UNWRITTEN_CAP
+    hers = list(range(1, cap + 1))
+    path = tmp_path / client_ids.FILE
+    # Her ids, then ids bound and let go, as many lines as the file holds
+    # before the next line has it written again, whichever way it counts.
+    lines = [{"client": client, "holder": "account:1"} for client in hers]
+    other = 10 ** 6
+    while len(lines) < client_ids.SPARE_LINES + 2 * cap:
+        lines += [{"client": other, "holder": "account:2"}, {"client": other, "gone": True}]
+        other += 1
+    path.write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
+    bindings = client_ids.Bindings()
+    bindings.load(path, [])
+    assert bindings.holder(hers[0]) == "account:1"
+
+    assert bindings.room_for("account:1", here=set())
+
+    assert bindings.holder(hers[0]) is None
+    assert bindings.lines == cap - 1, "the line letting her id go did not have the file written again"
+    again = client_ids.Bindings()
+    again.load(path, [])
+    assert again.holder(hers[0]) is None, "the file written again binds the id the cap let go"
+    assert [again.holder(client) for client in hers[1:]] == ["account:1"] * (cap - 1)
+
+
 def test_a_copy_of_a_dataflow_takes_its_history_but_not_who_held_its_client_ids(room):
     """A copy's doc is built anew from its spec: who held the client ids of
     the dataflow it copies stays the dataflow's."""
