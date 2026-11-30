@@ -63,6 +63,7 @@ from utk_curio.backend.app.agents.application import attachments
 from utk_curio.backend.app.agents.application.proposals import plans
 from utk_curio.backend.app.agents.application.turns import delegates
 from utk_curio.backend.app.agents.application import delegation
+from utk_curio.backend.app.agents.application import source_grounding
 from utk_curio.backend.app.agents.application import spec_reads
 from utk_curio.backend.app.agents.application import tools
 from utk_curio.backend.app.agents.application import verify
@@ -600,7 +601,7 @@ def _waiting_for(spec: dict | None, wait: str, *, listed=None) -> dict[str, list
         node_id = target.get("targetId")
         if source_wait(record.get(RECORD_KEY)) != wait or node_id in built:
             continue
-        if listed is not None and search_ended(record, listed):
+        if listed is not None and search_ended(record, listed, spec=spec):
             continue
         if target.get("kind") != "node" or not node_id:
             continue
@@ -1827,7 +1828,7 @@ def mark_found_nothing(spec: dict, attachment_id: str, *, detail: str, listed, a
     return state
 
 
-def search_ended(finder: dict | None, listed) -> bool:
+def search_ended(finder: dict | None, listed, *, spec: dict | None = None) -> bool:
     """Whether the wait of the node of the Dataset Finder *finder*, whose
     search found no usable source, ended since, by what the dataflow lists
     (*listed*, :func:`listed_of`): a dataset it did not list when the Finder
@@ -1835,14 +1836,22 @@ def search_ended(finder: dict | None, listed) -> bool:
     (``grounding.datasets_tied_to``), so the node's rounds may load it. While
     the dataflow has editors, a ref an editor's tab wrote into its doc ends
     no wait. The plan's ledger and a Solve's resolver read it alike: the node
-    waits for nothing, and its rounds run. False for any other record."""
+    waits for nothing, and its rounds run. A loader that names datasets, as
+    *spec* holds it now (``source_grounding.dataset_ids_named_by``), is tied
+    to those alone, so only one of those listed since ends its wait,
+    whatever it named when its Finder found nothing. False for any other
+    record."""
     state = (finder or {}).get(RECORD_KEY)
     if not isinstance(state, dict) or state.get("status") != STATE_FOUND_NOTHING:
         return False
     then = state.get("dataflowDatasets")
-    return isinstance(then, list) and bool(
-        {str(dataset_id) for dataset_id in listed or ()} - {str(dataset_id) for dataset_id in then}
-    )
+    if not isinstance(then, list):
+        return False
+    since = {str(dataset_id) for dataset_id in listed or ()} - {str(dataset_id) for dataset_id in then}
+    named = source_grounding.dataset_ids_named_by(_node_of(spec, finder)) if spec is not None else set()
+    if named:
+        since = source_grounding.named_dataset_ids(sorted(named), dict.fromkeys(since))
+    return bool(since)
 
 
 def rounds_failed(finder: dict | None) -> int:
@@ -1858,7 +1867,7 @@ def rounds_failed(finder: dict | None) -> int:
 def searches_ended(spec: dict | None, listed) -> bool:
     """Whether the wait of any node of *spec* for another search ended, by
     what the dataflow lists (*listed*, :func:`listed_of`; :func:`search_ended`)."""
-    return any(search_ended(record, listed) for record in attachments.list_attachments(spec or {}))
+    return any(search_ended(record, listed, spec=spec) for record in attachments.list_attachments(spec or {}))
 
 
 def wait_for_another_search(user_key: str, project_id: str, node: dict, *, asked_by: str | None = None,
