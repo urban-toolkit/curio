@@ -108,11 +108,13 @@ def verify_endpoint(url: str, *, request_fn=None, resolver=None, budget=None,
                     headers=None, params=None) -> dict:
     """The GENERIC probe — the universal gate for any dataset API URL.
     ``headers``/``params`` (dev/116): a keyed probe sends a saved connection
-    key the way the API expects it; the caller redacts the outcome. Every
-    probe sends :data:`PROBE_HEADERS` too."""
+    key the way the API expects it; the caller redacts the outcome. A key's
+    header goes only to hops on *url*'s origin, as a source's key does
+    (``egress.fetch``'s ``secret_headers``). Every probe sends
+    :data:`PROBE_HEADERS` too."""
     try:
         result = egress.fetch(url, request_fn=request_fn, resolver=resolver, budget=budget,
-                              headers={**PROBE_HEADERS, **(headers or {})}, params=params)
+                              headers=PROBE_HEADERS, secret_headers=headers or None, params=params)
     except egress.EgressRefused as exc:
         return {"status": "refused", "detail": str(exc)[:_DETAIL_MAX], "checkedAt": _now()}
     except Exception as exc:  # transport: unreachable, never a policy claim
