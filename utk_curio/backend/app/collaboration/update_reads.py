@@ -325,8 +325,14 @@ class Shape:
             pass
         self.drop(joined(deletes))
 
-    def add(self, its: Read) -> None:
-        """Keep each struct of the update *its*, in an order yrs lands them in."""
+    def add(self, its: Read, held: Optional[dict[int, int]] = None) -> None:
+        """Keep each struct of the update *its*, in an order yrs lands them in.
+        With *held*, each client's clock the doc holds its structs before,
+        only what lies from there on: yrs takes in nothing it holds already
+        (a tab's held updates, merged, carry some), and of a struct that
+        starts before its client's clock only the part from there."""
+        if held is not None:
+            its = _taken_in(its, held)
         first: dict[int, int] = {}
         for struct in its.structs:
             first.setdefault(struct.client, struct.clock)
@@ -460,6 +466,26 @@ def _cut_span(spans: Optional[list[tuple[int, int]]], start: int, end: int) -> N
         at += len(kept)
 
 
+def _taken_in(its: Read, clocks: dict[int, int]) -> Read:
+    """The update *its* as yrs takes it in on a doc that holds each client's
+    clocks before *clocks*: nothing of a struct the doc holds already, and
+    of one that starts before its client's clock only the part from there,
+    which yrs puts after the doc's own item at the clock before, in that
+    item's type, whatever the struct names."""
+    return its._replace(structs=tuple(_past(struct, clocks.get(struct.client, 0)) for struct in its.structs
+                                      if struct.end > clocks.get(struct.client, 0)))
+
+
+def _past(struct: Struct, clock: int) -> Struct:
+    """The part of *struct* from *clock* on, as yrs takes it in: all of it,
+    when it starts there or later."""
+    if struct.clock >= clock:
+        return struct
+    return struct._replace(clock=clock, seconds=tuple(second for second in struct.seconds if second >= clock),
+                           origin=(struct.client, clock - 1), parent=None, root=False,
+                           needs=((struct.client, clock - 1), *struct.needs))
+
+
 def _cut_place(spans: Optional[list[tuple]], start: int, end: int) -> None:
     """Take the clocks from *start* to before *end* out of the places *spans*."""
     if not spans:
@@ -526,13 +552,18 @@ def _cut_clocks(kept: dict[int, array], client: int, start: int, end: int) -> No
             del held[first:past]
 
 
-def _taken_otherwise(its: Read, shape: Optional[Shape]) -> Optional[str]:
+def _taken_otherwise(its: Read, shape: Optional[Shape], clocks: dict[int, int]) -> Optional[str]:
     """Why yrs would take the update *its* otherwise than as it is written,
-    on a doc whose structs *shape* keeps, or ``None``: a struct that names as
-    the type it is in an item holding a string, values or bytes (yrs lands
-    what comes before it, then raises), or a range of its deletions that
-    starts or ends on the second half of a surrogate pair (yrs splits it
-    wrongly there, and the deleting client's later clocks no longer land)."""
+    on a doc whose structs *shape* keeps and that holds each client's clocks
+    before *clocks*, or ``None``: a struct that names as the type it is in
+    an item holding a string, values or bytes (yrs lands what comes before
+    it, then raises); a struct whose right origin is the second half of a
+    surrogate pair, or whose origin is the first, and a range of its
+    deletions that starts or ends on a second half (yrs cuts the pair there
+    wrongly, and the pair's client's later clocks no longer land); or a
+    struct that starts before its client's clock and goes on from there with
+    the second half of a pair of its own (yrs takes none of it, so what
+    follows it would wait)."""
     own = Shape()
     for struct in its.structs:
         if struct.content:
@@ -544,6 +575,16 @@ def _taken_otherwise(its: Read, shape: Optional[Shape]) -> Optional[str]:
         if struct.parent is not None and any(kept.holds_content(*struct.parent) for kept in shapes):
             return (f"a struct of client {struct.client} names {struct.parent[0]}:{struct.parent[1]} as the type "
                     "it is in, which holds no type")
+        if struct.right is not None and any(kept.second(*struct.right) for kept in shapes):
+            return (f"a struct of client {struct.client} names {struct.right[0]}:{struct.right[1]}, the second half "
+                    "of a surrogate pair, as its right origin")
+        if struct.origin is not None and any(kept.second(struct.origin[0], struct.origin[1] + 1) for kept in shapes):
+            return (f"a struct of client {struct.client} names {struct.origin[0]}:{struct.origin[1]}, the first half "
+                    "of a surrogate pair, as its origin")
+        start = clocks.get(struct.client, 0)
+        if struct.clock < start < struct.end and start in struct.seconds:
+            return (f"a struct of client {struct.client} goes on past its clock {start} from the second half of a "
+                    "surrogate pair of its own")
     for client, cuts in (its.cuts or {}).items():
         for clock in sorted(cuts):
             if any(kept.second(client, clock) for kept in shapes):
@@ -622,10 +663,10 @@ def waits(its: Read, clocks: dict[int, int], shape: Optional[Shape] = None) -> O
     take it otherwise than as it is written (:func:`_taken_otherwise`), and
     a struct that would lie more than :data:`TYPE_DEPTH` shared types deep,
     which the doc's layout never holds (:func:`_landing`)."""
-    otherwise = _taken_otherwise(its, shape)
+    otherwise = _taken_otherwise(its, shape, clocks)
     if otherwise is not None:
         return otherwise
-    _landed, why = _landing(its, clocks, 0, Shape(under=shape))
+    _landed, why = _landing(_taken_in(its, clocks), clocks, 0, Shape(under=shape))
     if why is not None:
         return why
     after = dict(clocks)  # each client's clocks once the update landed whole

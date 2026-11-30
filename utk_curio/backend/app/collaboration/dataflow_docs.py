@@ -2807,7 +2807,7 @@ def _apply_updates(entry: _OpenDoc, updates: dict[str, list[_Queued]], answers: 
                 # What it deletes leaves the shape as the transaction ends
                 # (on_update): until then yrs keeps a type it deletes, and
                 # takes in what the batch's later updates put in it.
-                entry.shape.add(its)
+                entry.shape.add(its, holds)
                 try:
                     entry.doc.apply_update(item.data)
                 except (ValueError, RuntimeError, IndexError, AssertionError):
