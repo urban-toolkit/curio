@@ -585,7 +585,11 @@ def test_two_tabs_of_one_person_type_in_turns_and_in_one_batch(room, monkeypatch
     from .test_doc_batches import _Burst
 
     first, second = room.tab("alice"), room.tab("alice")
-    acks = _typed(first, "a") + _typed(second, "b") + _typed(first, "c")
+    acks = _typed(first, "a")
+    second.pump()
+    acks += _typed(second, "b")
+    first.pump()
+    acks += _typed(first, "c")
     assert acks and all(ack.get("ok") for ack in acks), acks
     second.pump()
     burst = _Burst(SimpleNamespace(docs=room.docs, project_id=room.project_id), monkeypatch)
