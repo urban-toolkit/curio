@@ -88,7 +88,9 @@ class TestADatasetAddedSinceEndsTheSearchWait:
         _in_the_dataflow(h, _a_dataset(user, "Ward offices"))
         cards = h.cards()
         assert (cards[h.att].get("waitsForSearch"), cards[finder].get("waitsForSearch")) == ([], []), cards
-        assert validate.plan_wait_state(h.spec(), h.load, h.ukey) == "created"
+        # What the dataflow lists, as every caller hands it (``dataset_resolution.listed_of``).
+        listed = dr.listed_of(h.ukey, h.pid, h.spec())
+        assert validate.plan_wait_state(h.spec(), h.load, h.ukey, listed=listed) == "created"
 
     def test_while_a_build_paused_on_the_search(self, client, user_and_token, tmp_curio, monkeypatch):
         """Scenario B: Build & validate paused on the loader's search. The
