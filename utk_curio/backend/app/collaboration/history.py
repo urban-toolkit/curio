@@ -759,9 +759,10 @@ def _close_each_before(entry) -> None:
     state = _kept(entry)
     if state is None:
         return
-    for key, typing in list(state.typing.items()):
-        place = (typing.doc, typing.day, typing.end)
-        flow = _dataflows_at(entry.folder(), [place]).get(place)
+    typings = list(state.typing.items())
+    flows = _dataflows_at(entry.folder(), [(typing.doc, typing.day, typing.end) for _key, typing in typings])
+    for key, typing in typings:
+        flow = flows.get((typing.doc, typing.day, typing.end))
         _close(entry, key, end=typing.end, code=_node_code(flow, typing.node) if flow is not None else None)
 
 
