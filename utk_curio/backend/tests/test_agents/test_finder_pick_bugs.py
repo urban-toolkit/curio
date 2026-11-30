@@ -160,7 +160,8 @@ class TestAPickWhoseDownloadFailedIsNoSource:
         failed row is recorded with why, as no row Curio downloads, so the
         builder is not told Curio downloads it."""
         user, token = user_and_token
-        dataset_id = routes_turns.TestDatasetFinderTools()._seed_dataset(user, filename="areas.csv")
+        # A file the loader's goal does not name, so its Finder is asked first.
+        dataset_id = routes_turns.TestDatasetFinderTools()._seed_dataset(user, filename="wards.csv")
 
         class _OneLandsOneFails(_FakeDiscovery):
             def start_acquire(self, source_id, resource_id, fmt=None, title=None):
