@@ -63,6 +63,10 @@ log = logging.getLogger(__name__)
 
 CONTINUE = "continue"
 BREAK = "break"
+#: The verdict, and the ``stoppedBy``, of rounds a Stop ended before their
+#: next round (``VerifiedRounds.stopped``): nothing is written, and the node
+#: is left as it was.
+STOPPED = "stopped"
 
 
 def _takes(fn, name: str) -> bool:
@@ -80,7 +84,10 @@ def _takes(fn, name: str) -> bool:
 class VerifiedRounds:
     """One node's verified-content loop; :meth:`run` streams it and returns
     the outcome dict (``verdict``, ``evidence``, ``rounds``, ``candidate``,
-    ``delegations``, ``roundsTrace``, ``attempts``, ``stoppedBy``)."""
+    ``delegations``, ``roundsTrace``, ``attempts``, ``stoppedBy``). *stopped*,
+    when given, is asked before each round, and after a last round that
+    failed: whether a Stop ended the rounds (Build & validate's,
+    ``simulation.SimulationDriver._cancelled``)."""
 
     #: The few rounds only another source than a dataset tied to the node gave
     #: it, when its Dataset Finder found nothing usable before the first round
@@ -119,10 +126,11 @@ class VerifiedRounds:
         result_summary_fn=None,
         acting_user=None,
         download_failures: dict | None = None,
-        start_source: str = "current content",
+        start_source: str = "current content", stopped=None,
     ):
         self.user_key = user_key
         self.project_id = project_id
+        self.stopped = stopped
         self.spec = spec
         self.node = node
         self.exec_fn = exec_fn
@@ -291,6 +299,9 @@ class VerifiedRounds:
                 # The code the node holds is the user's own, which round 0 may
                 # run: a call in it that makes values up is not one a round adds.
                 current=str(self.node.get("content") or ""),
+                # A loader's rounds load what it names, until the user picks
+                # its source.
+                names_of=agents_grounding._names_unless_picked(self.spec, self.node, user_key=self.user_key),
             )
         except Exception:
             log.warning("Grounding context unavailable for node %s", self.node_id, exc_info=True)
@@ -341,6 +352,10 @@ class VerifiedRounds:
             return early
         self.loop_started = self.clock()
         for round_index in range(self.max_rounds):
+            if self.stopped is not None and self.stopped():
+                # A Stop ends the rounds before the next one: the round in
+                # flight finished and is recorded, as at the budget's end.
+                return self._stopped()
             if round_index and (self.clock() - self.loop_started) >= self.node_budget_s:
                 # dev/127: the budget is checked BEFORE a new round is dispatched,
                 # so a round in flight always finishes and is recorded. dev/129:
@@ -389,6 +404,10 @@ class VerifiedRounds:
                 return token
             if token == BREAK:
                 break
+        if (self.verdict_result or {}).get("verdict", "fail") == "fail" and self.stopped is not None and self.stopped():
+            # A Stop during the last round, or one that ended the rounds:
+            # stopped all the same. Code that passed lands as it passed.
+            return self._stopped()
         return self._finish()
 
     # ── stage: generation ───────────────────────────────────────────────────
@@ -1224,17 +1243,28 @@ class VerifiedRounds:
             self.grounding_ctx.requested_dataset_ids |= source_grounding.confirmed_dataset_ids(
                 self.confirmed_source
             )
+        if self.confirmed_source is not None:
+            # The user's pick is the loader's source: its rounds load a
+            # dataset of the listing only when it is tied to the loader, the
+            # pick's own among them, as after its Finder found nothing, and a
+            # refusal of another names the pick.
+            self._tie_to_the_node()
+            if self.grounding_ctx is not None:
+                self.grounding_ctx.picked = True
         if source_state.get("detail"):
             self.rounds_trace.append(f"source: {str(source_state['detail'])[:160]}")
         return None
 
     def _tie_to_the_node(self) -> None:
         """The node's Dataset Finder, asked before the first round, found
-        nothing to pick: its rounds build it only from a dataset tied to it
-        (``grounding.datasets_tied_to``: the dataflow's, one its goal or the
-        dataflow's task names, one picked for it, its widget's or its code's),
-        and its builder is handed only those. The Data Catalog listing holds
-        every dataset Curio ships, which says nothing about this node."""
+        nothing to pick, or the user's pick resolved the node: its rounds
+        build it only from a dataset tied to it (``grounding.datasets_tied_to``:
+        the dataflow's, one its goal or the dataflow's task names, one picked
+        for it, its widget's or its code's), and its builder is handed only
+        those. The Data Catalog listing holds every dataset Curio ships, which
+        says nothing about this node. A pick of a Data Catalog dataset is a
+        dataset the user asked for, whose own check holds the code to it
+        (``source_grounding._not_tied``)."""
         if self.grounding_ctx is None:
             return
         task = str(((self.spec or {}).get("dataflow") or {}).get("task") or "")
@@ -1279,6 +1309,26 @@ class VerifiedRounds:
         self.rounds_trace.append(f"awaiting another search: {str(state.get('detail') or '')[:160]}")
         return self._awaiting_source(state, rounds=self.rounds_used, after=str(evidence.get("detail") or "")[:600],
                                      stopped_by=self.stopped_by or "rounds")
+
+    def _stopped(self) -> dict:
+        """The outcome of rounds a Stop ended, before their next round or
+        after a last one that failed: the rounds that ran stay in their
+        trail, and no code is a candidate, so
+        nothing is written, and the node is left as it was
+        (``validate._settle_node_state``). No source is asked for, and no
+        wait is recorded."""
+        self.stopped_by = STOPPED
+        self.rounds_trace.append(f"stopped after round {self.rounds_used}: Stop was pressed")
+        return {
+            "verdict": STOPPED,
+            "evidence": {"kind": STOPPED, "detail": "Stop was pressed"},
+            "rounds": self.rounds_used,
+            "candidate": "",
+            "delegations": self.delegations,
+            "roundsTrace": self.rounds_trace,
+            "attempts": self.attempts,
+            "stoppedBy": STOPPED,
+        }
 
     def _finish(self) -> dict:
         final_evidence = (self.verdict_result or {}).get("evidence") or {}

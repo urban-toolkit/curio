@@ -2,9 +2,10 @@
 
 ``common/record_clock.py`` is the system clock until an e2e test that
 photographs catalog ages sets it, through ``/api/testing/clock``, to the date
-its browser runs on. These pin both halves: what the clock reads once set, and
-that the route sets it, refuses a time it cannot place, and gives the system
-clock back, as ``reset-db`` does between tests.
+its browser runs on, or stops it there when its captures show times to the
+second. These pin both halves: what the clock reads once set or stopped, and
+that the route sets and stops it, refuses what it cannot place, and gives the
+system clock back, as ``reset-db`` does between tests.
 """
 from __future__ import annotations
 
@@ -59,6 +60,17 @@ class TestTheRecordClock:
         record_clock.set_now(None)
         assert _on_the_system_clock(record_clock)
 
+    def test_stopped_it_reads_that_moment_until_set_again(self, record_clock):
+        record_clock.set_now(CALENDAR, stopped=True)
+        assert record_clock.utc_now() == CALENDAR
+        assert record_clock.utc_now() == CALENDAR, "a stopped clock moved"
+        # Another process's offset, as DELETE sends it, starts it again.
+        record_clock.set_offset(timedelta(0))
+        assert _on_the_system_clock(record_clock)
+        record_clock.set_now(CALENDAR, stopped=True)
+        record_clock.set_now(None)
+        assert _on_the_system_clock(record_clock)
+
     def test_catalog_stamps_read_it(self, record_clock):
         from utk_curio.backend.app.datasets.infrastructure.catalog_utils import iso_from_timestamp
 
@@ -79,9 +91,21 @@ class TestTheTestingRoute:
         assert CALENDAR <= _read(resp.get_json()["now"]) < CALENDAR + SOON
         assert CALENDAR <= record_clock.utc_now() < CALENDAR + SOON
 
+    def test_stopped_it_stands_at_the_given_time(self, client, record_clock):
+        resp = client.post(
+            "/api/testing/clock",
+            data=json.dumps({"now": "2026-10-07T06:00:00Z", "stopped": True}),
+            content_type="application/json",
+        )
+        assert resp.status_code == 200, resp.get_data(as_text=True)
+        assert resp.get_json()["now"] == "2026-10-07T06:00:00Z"
+        assert record_clock.utc_now() == CALENDAR
+        assert record_clock.utc_now() == CALENDAR, "a stopped clock moved"
+
+    @pytest.mark.parametrize("stopped", [False, True], ids=["running", "stopped"])
     @pytest.mark.parametrize("give_back", ["delete", "reset-db"])
-    def test_delete_and_reset_db_give_the_system_clock_back(self, client, record_clock, give_back):
-        record_clock.set_now(CALENDAR)
+    def test_delete_and_reset_db_give_the_system_clock_back(self, client, record_clock, give_back, stopped):
+        record_clock.set_now(CALENDAR, stopped=stopped)
         if give_back == "delete":
             resp = client.delete("/api/testing/clock")
         else:
@@ -97,4 +121,14 @@ class TestTheTestingRoute:
             "/api/testing/clock", data=json.dumps(body), content_type="application/json"
         )
         assert resp.status_code == 400
+        assert _on_the_system_clock(record_clock)
+
+    @pytest.mark.parametrize("stopped", ["yes", 1, None])
+    def test_a_stopped_that_is_not_true_or_false_is_refused(self, client, record_clock, stopped):
+        resp = client.post(
+            "/api/testing/clock",
+            data=json.dumps({"now": "2026-10-07T06:00:00Z", "stopped": stopped}),
+            content_type="application/json",
+        )
+        assert resp.status_code == 400, resp.get_data(as_text=True)
         assert _on_the_system_clock(record_clock)

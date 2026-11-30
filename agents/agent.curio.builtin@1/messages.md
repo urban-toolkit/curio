@@ -1143,6 +1143,14 @@ edges[{i}].{field} {view}: no map or plot of {endpoint} has an id; name the view
 
 {read_at}: loads {dataset} ({title}), a dataset of the Data Catalog that this dataflow does not hold, that neither this loader's goal nor the dataflow's task names, and that nobody picked for this loader, whose Dataset Finder found nothing to pick; load a dataset of the dataflow, one the goal or the task names, or one picked for this loader, or say in one line which source this loader needs
 
+## grounding.not-tied-to-the-picked-loader
+
+{read_at}: loads {dataset} ({title}), a dataset of the Data Catalog that this dataflow does not hold, that neither this loader's goal nor the dataflow's task names, and that is not the source the user picked for this loader; load that source (sourceGrounding.confirmedSource), and beside it only a dataset of the dataflow or one the goal or the task names
+
+## grounding.not-tied-to-the-named-loader
+
+{read_at}: loads {dataset} ({title}), a dataset of the Data Catalog that this loader does not name: its Data widget or its goal names {named}, and no other dataset may stand in for it; load {named}, or say in one line which source this loader needs
+
 ## grounding.path-from-prefix
 
 {where}: the file name is composed at run time from a prefix; write the complete path as one literal so it can be grounded
@@ -1422,6 +1430,10 @@ once the Solve running on the plan ends, press its row's Solve in the {name}'s c
 ## dataset.pick-press-row-solve
 
 press its row's Solve in the {name}'s chat to build {node} from it
+
+## dataset.pick-download-failed
+
+{failed} Pick another row.
 
 ## delegate.content-not-written
 

@@ -5,9 +5,10 @@
  * moves a new dataflow to its own address.
  *
  * The status reads, on a dataflow bound to its doc, Saved once the server has
- * every change, Saving... once a change has waited a moment, and Offline while
- * the tab cannot reach the server; on a canvas bound to no doc, Unsaved while
- * it holds changes no one keeps.
+ * every change, Saving... once a change has waited a moment, Offline while
+ * the tab cannot reach the server, and Not kept once the server refused a
+ * change for good; on a canvas bound to no doc, Unsaved while it holds
+ * changes no one keeps.
  *
  * The bar's children that need providers of their own are stubbed; what is
  * left is UpMenu's own code and its menus.
@@ -107,14 +108,24 @@ function flow(over: Record<string, unknown> = {}) {
 function boundDoc() {
   const listeners = new Set<(update: Uint8Array, origin: unknown) => void>();
   let kept = true;
+  let refused = false;
+  let refusedAnswers = 0;
   let waiters: Array<(kept: boolean) => void> = [];
   const provider: any = {
     doc: {
       on: (_event: string, listener: any) => listeners.add(listener),
       off: (_event: string, listener: any) => listeners.delete(listener),
     },
+    get refused() {
+      return refused;
+    },
     isKept: () => kept,
-    whenKept: () => (kept ? Promise.resolve(true) : new Promise<boolean>((resolve) => waiters.push(resolve))),
+    // Once refused for good, a wait answers false at once: a few times here,
+    // so a bar that asks again at each answer shows as a count, not a hang.
+    whenKept: jest.fn(() => {
+      if (refused) return refusedAnswers++ < 3 ? Promise.resolve(false) : new Promise<boolean>(() => undefined);
+      return kept ? Promise.resolve(true) : new Promise<boolean>((resolve) => waiters.push(resolve));
+    }),
   };
   return {
     provider,
@@ -129,6 +140,14 @@ function boundDoc() {
       const answered = waiters;
       waiters = [];
       answered.forEach((resolve) => resolve(true));
+    },
+    /** The server refused a change for good: nothing this tab makes is kept. */
+    refuse() {
+      kept = false;
+      refused = true;
+      const answered = waiters;
+      waiters = [];
+      answered.forEach((resolve) => resolve(false));
     },
   };
 }
@@ -283,6 +302,24 @@ describe("the save status of a dataflow bound to its doc", () => {
 
     expect(state()).toBe("saved");
   });
+
+  test("reads Not kept once the server refused a change for good, says why, and waits no more", async () => {
+    const doc = boundDoc();
+    mockFlow = flow({ boundDoc: doc.provider });
+    renderMenu();
+
+    act(() => { doc.change(); });
+    const asked = doc.provider.whenKept.mock.calls.length;
+    await act(async () => { doc.refuse(); });
+
+    expect(state()).toBe("refused");
+    expect(pending()).toBe("true");
+    expect(saveStatus().textContent).toBe("Not kept");
+    expect(saveStatus().getAttribute("data-tooltip")).toMatch(/could not be kept/);
+    expect(saveStatus().hasAttribute("title")).toBe(false);
+    // Nothing the server says now makes it kept: the bar asks no more.
+    expect(doc.provider.whenKept.mock.calls.length).toBe(asked);
+  });
 });
 
 /** The shared guest account every visitor signs in to. */
@@ -335,6 +372,19 @@ describe("the save status of a hosted guest's canvas, bound to its own copy's do
     await act(async () => { doc.keep(); });
     expect(state()).toBe("saved");
     expect(saveStatus().textContent).toBe("Kept for this visit");
+  });
+
+  test("reads Not kept once the server refused a change for good, and its tooltip says why", async () => {
+    const doc = boundDoc();
+    mockFlow = flow({ boundDoc: doc.provider });
+    renderAsAHostedGuest();
+
+    act(() => { doc.change(); });
+    await act(async () => { doc.refuse(); });
+
+    expect(state()).toBe("refused");
+    expect(saveStatus().textContent).toBe("Not kept");
+    expect(saveStatus().getAttribute("data-tooltip")).toMatch(/could not be kept/);
   });
 
   test("an account's bar reads Saved where a hosted guest's reads Kept for this visit", () => {

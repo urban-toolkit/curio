@@ -27,6 +27,7 @@ from utk_curio.backend.app.agents.application.solve import node_work as agents_n
 from utk_curio.backend.app.agents.application.solve import run_node as agents_run_node
 from utk_curio.backend.app.agents.application.solve import session as agents_session
 from utk_curio.backend.app.agents.application.solve import validate as agents_validate
+from utk_curio.backend.app.agents.application.solve import verified_loop as agents_verified_loop
 from utk_curio.backend.app.agents.domain import document_validation
 from utk_curio.backend.app.agents.domain import plan_topology
 from utk_curio.backend.app.agents.domain.counts import count_label
@@ -576,7 +577,9 @@ def built_outside_the_plan(user_key: str, project_id: str, node_id: str, *, chan
 def request_simulate_cancel(user_key: str, project_id: str, attachment_id: str) -> dict:
     """Cancel a running simulation (dev/67-9): both dev/63 signals, the
     durable session flag plus the in-process event; the run stops at the next
-    action boundary with everything already done persisted.
+    action boundary with everything already done persisted, and a node it is
+    building stops once its round in flight ends (``SimulationDriver._validate``):
+    code that passed in that round stays, else the node is left as it was.
 
     A build no driver of this process holds (the process that drove it is
     gone, or its stream ended without clearing it) has nobody to stop: its
@@ -1007,13 +1010,18 @@ class SimulationDriver:
         lands as the agent's change, and its ``change`` event rides this
         stream. A failure pauses the run: nothing downstream is written, and
         the attempts, each with its code, are in the node's agent chat. A
-        node that waits for its source is noted, and the run goes on."""
+        node that waits for its source is noted, and the run goes on. A Stop
+        pressed while the node's rounds run ends them once the round in
+        flight ends, and the run with them: code that passed in that round
+        lands, else the node is left as it was."""
         validate_done: dict | None = None
         # The build's own validation: stamped with its mode, so it is no
         # row's Solve, and a node it leaves waiting records that this build
-        # left it so (``sourceWaitBy``).
+        # left it so (``sourceWaitBy``). Its Stop is asked between the node's
+        # rounds, so a Stop ends them once the round in flight ends.
         for kind, payload in agents_run_node._validate_node_inline(
             self.user_key, self.project_id, self.attachment_id, self.config, ref, self.exec_fn, by=self.mode,
+            stopped=self._cancelled,
         ):
             if kind == "done":
                 validate_done = payload
@@ -1036,6 +1044,10 @@ class SimulationDriver:
             "action": "validate", "ref": ref, "outcome": verdict,
             **({"changeId": change_id} if change_id else {}),
         }
+        if verdict == agents_verified_loop.STOPPED:
+            # The Stop ended the node's rounds: the build ends, and the node
+            # is left as it was, for the next build.
+            return {"status": "cancelled", "mode": self.mode}
         if verdict == agents_validate.AWAITING_SOURCE:
             # The node waits for its source: the run goes on with every node
             # that does not read from it, and pauses, naming it, when none

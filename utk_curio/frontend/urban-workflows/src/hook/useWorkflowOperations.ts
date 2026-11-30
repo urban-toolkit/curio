@@ -19,6 +19,7 @@ import {
 } from "reactflow";
 import { useProvenanceContext } from "../providers/ProvenanceProvider";
 import { noteSaved, setServerHistory } from "../providers/history/serverHistory";
+import { CHANGE_REFUSED_MESSAGE } from "../providers/collab/docProvider";
 import { useToastContext } from "../providers/ToastProvider";
 import { useUserContext } from "../providers/UserProvider";
 import { isHostedGuest } from "../components/apiSettings/useHostedGuest";
@@ -112,6 +113,9 @@ export interface DocBridgeForSaves {
      *  none (the dashboard's). */
     whenBound(timeoutMs?: number): Promise<boolean>;
     whenKept(): Promise<boolean>;
+    /** Whether the server refused a change of this tab's for good: none is
+     *  kept until the page reloads. */
+    refused?(): boolean;
     /** The canvas as the doc would hold it now: what a new dataflow is made
      *  from, so its bind writes only what changed after. */
     canvasNow(): Record<string, any>;
@@ -1418,7 +1422,9 @@ export function useWorkflowOperations(deps: WorkflowOperationsDeps) {
         await recordOutputs();
         // The bridge of the render after the bind: one read before it holds no doc.
         if (!(await deps.docBridgeRef?.current?.whenBound())) throw new Error(SAVE_OFFLINE_MESSAGE);
-        if (!(await deps.docBridgeRef?.current?.whenKept())) throw new Error(SAVE_OFFLINE_MESSAGE);
+        if (!(await deps.docBridgeRef?.current?.whenKept())) {
+            throw new Error(deps.docBridgeRef?.current?.refused?.() ? CHANGE_REFUSED_MESSAGE : SAVE_OFFLINE_MESSAGE);
+        }
         const saved = await noteSaved();
         if (saved?.categories) setServerCategories(saved.categories);
         setProjectSavedAt(new Date());

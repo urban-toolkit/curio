@@ -168,6 +168,11 @@ def record_dataset_selection(
     if delegated is not None:
         payload["delegated"] = delegated
     after = _what_comes_next(user_key, rows, state, delegated, waiting_plan)
+    failed = [summary for summary in acquisitions if summary.get("status") == "failed"]
+    if failed and (delegated or {}).get("status") != "acquire-failed":
+        # A download that failed beside a source the node is built from,
+        # said before what comes of the pick.
+        after = f"{_sentence(agents_acquire._acquisition_outcome(failed)['reason'])} {after}"
     if (added or {}).get("status") == ADD_FAILED and delegated is not added:
         # A dataset the pick downloaded or imported that the dataflow would
         # not take, said beside what comes of the pick.
@@ -551,6 +556,10 @@ def _what_comes_next(user_key: str, rows: list[dict], state: dict, delegated: di
     promises a build nobody starts."""
     status = (delegated or {}).get("status")
     reason = str((delegated or {}).get("reason") or "")
+    if status == "acquire-failed" and state["status"] == agents_dataset_resolution.STATE_CANDIDATES_PENDING:
+        # Nothing the node can be built from was picked: the card waits for
+        # another pick, and says why.
+        return agent_text.message("dataset.pick-download-failed", failed=_sentence(reason))
     if status in (PLAN_WAITING, "no-builder", "acquire-failed", OWNER_REVIEW, ADD_FAILED):
         return _sentence(reason)
     if status == "delegating":
@@ -663,13 +672,14 @@ def _verdict_words(verification: dict | None) -> str:
 
 #: dev/132: the two rows worth delegating a fetch for — an external row the
 #: probe could read, and a catalog row already installed (its path exists).
-#: A row Curio downloads is never one: it becomes a catalog pick instead.
+#: A row Curio downloads is never one: it becomes a catalog pick instead, and
+#: one whose download failed is no source (``acquireError``).
 def _fetchable_picks(rows: list[dict]) -> list[dict]:
     out = []
     for row in rows or []:
         if not isinstance(row, dict):
             continue
-        if row.get("lane") == "external" and row.get("acquirable"):
+        if row.get("lane") == "external" and (row.get("acquirable") or row.get("acquireError")):
             continue
         if row.get("lane") == "external" and row.get("access") == verify.ACCESS_FETCHABLE:
             out.append(row)

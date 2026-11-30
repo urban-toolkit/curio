@@ -406,7 +406,16 @@ def _first_attempt_literals(
     its Finder before any round. Any other node is grounded by the Data
     Catalog its builder is handed (:func:`_project_grounded_literal`), and
     discovery, which gives it a Finder, starts once its rounds are refused
-    for its source."""
+    for its source.
+
+    A data-loading node that names datasets of which the asker's listing
+    holds none (``GroundingContext.named``, :func:`_names_none_held`) is
+    grounded by neither rank: nothing it does not name stands in for what it
+    names, so its Finder is asked before any round, with or without one of
+    its own, and the user's pick on its card, or a change of what the node
+    names, is the way on."""
+    if _names_none_held(ctx):
+        return None, None
     literal = _node_grounded_literal(node, ctx, extra_texts=extra_texts)
     node_id = str(node.get("id") or "")
     finder = agents_dataset_resolution.finder_attachment(spec, node_id, user_key=user_key)
@@ -414,6 +423,66 @@ def _first_attempt_literals(
         return literal, _project_grounded_literal(ctx)
     since = agents_dataset_resolution.held_while_waiting(finder.get(agents_dataset_resolution.RECORD_KEY))
     return literal or _node_own_source(node, ctx, since=since), _dataflow_grounded_literal(node, ctx)
+
+
+def _names_none_held(ctx) -> bool:
+    """Whether the node of the round's grounding context *ctx* names datasets
+    (``GroundingContext.named``) of which its listing holds none, as for a
+    mistyped id, or for an editor the dataflow owner's dataset that it does
+    not list."""
+    named = getattr(ctx, "named", None) or frozenset()
+    return bool(named) and not source_grounding.named_dataset_ids(sorted(named), getattr(ctx, "catalog_ids", None) or {})
+
+
+def datasets_named_by(node: dict | None, catalog_ids: dict | None) -> tuple[set[str], set[str]]:
+    """The Data Catalog datasets *node* names, ``(held, unheld)`` by the
+    listing *catalog_ids* (``GroundingContext.catalog_ids``): what it names in
+    its own words (``source_grounding.dataset_ids_named_by``: the ids its
+    dataset widgets hold, and the ids its goal writes as Curio gives them to
+    an account's datasets and layer groups), and any id of the listing its
+    goal writes (``source_grounding.named_dataset_ids``), a dataset Curio
+    ships among them. *held* are ids of the listing as it gives them;
+    *unheld*, the ids the node names that the listing does not hold, as the
+    node writes them.
+
+    *catalog_ids* is the asker's own listing, and nothing else is read, so a
+    dataset the asker's runs cannot read, one of the dataflow owner's that
+    the dataflow does not list among them, is unheld exactly as an id that
+    exists nowhere is. A title names nothing here: one no listing of the
+    asker's holds cannot be told from other words, and one it holds may be a
+    shipped dataset's that an ordinary goal says in passing ("Chicago
+    community area boundaries"). A title grounds a first attempt
+    (:func:`_dataflow_grounded_literal`) and ties a loader whose Finder found
+    nothing (:func:`datasets_tied_to`), and holds no round to its dataset."""
+    node = node if isinstance(node, dict) else {}
+    catalog = catalog_ids or {}
+    own = source_grounding.dataset_ids_named_by(node)
+    held = source_grounding.named_dataset_ids([str(node.get("goal") or ""), *sorted(own)], catalog)
+    unheld = {dataset_id for dataset_id in own if not source_grounding.named_dataset_ids([dataset_id], catalog)}
+    return held, unheld
+
+
+def _named_ids(node: dict | None, catalog_ids: dict | None) -> set[str]:
+    """Every dataset *node* names (:func:`datasets_named_by`), held by the
+    listing *catalog_ids* or not; none for no node."""
+    if not isinstance(node, dict):
+        return set()
+    held, unheld = datasets_named_by(node, catalog_ids)
+    return held | unheld
+
+
+def _names_unless_picked(spec: dict | None, node: dict | None, *, user_key: str) -> dict | None:
+    """What a build's round of *node* is tied by, as :func:`_grounding_context`'s
+    *names_of*: *node*, whose named datasets tie it, unless the user's pick
+    resolved its source (``dataset_resolution.confirmed_source`` in *spec*),
+    which is its source then, whatever the node names: None. A pick that
+    waits for its download or install leaves the node named; it waits
+    either way. The one test of a build's verified rounds and of a Solve's
+    unverified write."""
+    node_id = str((node or {}).get("id") or "")
+    if node_id and agents_dataset_resolution.confirmed_source(spec, node_id, user_key=user_key) is not None:
+        return None
+    return node
 
 
 def _node_own_source(node: dict, ctx, *, since: dict | None = None) -> str | None:
@@ -615,8 +684,9 @@ def _title_named(said: list[str], ref) -> bool:
 
 def datasets_tied_to(node: dict | None, ctx, *, texts=()):
     """For a data-loading node whose Dataset Finder, asked before its first
-    round, found nothing to pick, whether a dataset of the Data Catalog
-    listing (a ``CatalogRef``) is tied to it, so that its rounds may build it
+    round, found nothing to pick, or whose source the user picked, whether a
+    dataset of the Data Catalog listing (a ``CatalogRef``) is tied to it, so
+    that its rounds may build it
     from that dataset (``GroundingContext.tied``), by the ties its first
     attempt reads (:func:`_first_attempt_literals`): a dataset of its
     dataflow (Add to project); one its goal or *texts* (the dataflow's task)
@@ -626,14 +696,24 @@ def datasets_tied_to(node: dict | None, ctx, *, texts=()):
     the code it holds names. The listing holds every dataset Curio ships,
     which says nothing about the node: on dev, the 100-year loader's Finder
     found nothing (its card was voided) and its Node Builder, handed the
-    whole listing, built it from a shipped dataset nobody picked."""
+    whole listing, built it from a shipped dataset nobody picked.
+
+    A data-loading node a build writes that names datasets, while the user
+    has picked no source for it (*ctx*'s ``named``, :func:`datasets_named_by`),
+    is tied to those alone, and to what the user asked for: no dataset of its
+    dataflow, of the task or of its code stands in for one it names, so a
+    loader whose named datasets no listing of the asker's holds is tied to
+    nothing its rounds may load."""
     node = node if isinstance(node, dict) else {}
     named_in = " ".join([str(node.get("goal") or ""), *(str(text or "") for text in texts)])
     said = _title_words(named_in)
     held = set(_dataset_widget_ids(node)) | set(dataset_ids_in_code(str(node.get("content") or "")))
+    named = getattr(ctx, "named", None) or frozenset()
 
     def tied(ref) -> bool:
         dataset_id = str(getattr(ref, "dataset_id", "") or "")
+        if named:
+            return dataset_id in named or dataset_id in (getattr(ctx, "requested_dataset_ids", None) or set())
         return bool(
             getattr(ref, "installed", False)
             or dataset_id in held
@@ -692,9 +772,13 @@ def _rounds_at_most(node: dict | None, ctx, *, texts=()) -> int | None:
     few, ``budgets.FOUND_NOTHING_MAX_ATTEMPTS``, when only another source
     the check accepts is in reach (:func:`_another_source_in`), which is
     often none of this loader's; none (0) when nothing is, and it waits for
-    another search."""
+    another search. A loader that names datasets none of which is tied to it
+    (*ctx*'s ``named``) gets none either: no other source stands in for what
+    it names."""
     if ctx is None or _tied_to(node, ctx, texts=texts):
         return None
+    if getattr(ctx, "named", None):
+        return 0
     return agents_budgets.FOUND_NOTHING_MAX_ATTEMPTS if _another_source_in(ctx) else 0
 
 
@@ -708,9 +792,15 @@ def _rounds_since_found_nothing(spec: dict | None, node: dict, ctx, *, user_key:
     it since (the dataflow's task names its title, or the chat asked for it by
     its id); a few for another source the check accepts, such as made-up data
     asked for in the chat; none while nothing came. While the dataflow has
-    editors, a ref an editor's tab wrote into its doc is nothing that came."""
+    editors, a ref an editor's tab wrote into its doc is nothing that came.
+    A loader that names datasets (*ctx*'s ``named``) none of which its
+    listing holds gets none: a dataset listed since stands in for nothing it
+    names, and one it names, once listed, grounds it before any wait."""
+    if getattr(ctx, "named", None):
+        return _rounds_at_most(node, ctx, texts=texts)
     finder = agents_dataset_resolution.finder_attachment(spec, str(node.get("id") or ""), user_key=user_key)
-    if agents_dataset_resolution.search_ended(finder, agents_dataset_resolution.listed_of(user_key, project_id, spec)):
+    listed = agents_dataset_resolution.listed_of(user_key, project_id, spec)
+    if agents_dataset_resolution.search_ended(finder, listed, spec=spec):
         return None
     return _rounds_at_most(node, ctx, texts=texts)
 
@@ -818,7 +908,10 @@ def _source_resolver(
     round, found nothing usable waits for another search in that chat when no
     round of it could pass, else gets the rounds :func:`_rounds_at_most`
     gives it, and waits so once the few it gives fail; a node already
-    awaiting the user spends nothing at all.
+    awaiting the user spends nothing at all. A pick the user made while the
+    Finder searched, on a card it offered before, is the node's source
+    whatever the Finder answered: its rounds are handed the pick, or it waits
+    for the pick's download or install (:func:`_came_while_it_ran`).
 
     *asker* is whoever the Solve runs for (its ``acting_user``): its job's
     thread holds no request, so the Dataset Finder's run is handed it, and an
@@ -859,21 +952,7 @@ def _source_resolver(
             return {"state": "awaiting" if waits else state["state"],
                     "offer": _card_on_offer(spec, node_id, user_key=user_key)}
         if state["state"] == agents_dataset_resolution.STATE_RESOLVED:
-            skip_literal = literal or project_literal
-            if skip_literal and state.get("attachmentId"):
-                with projects_storage.spec_write_lock(user_key, project_id):
-                    fresh = dataflow_docs.live(user_key, project_id)
-                    if fresh is not None and agents_dataset_resolution.mark_skipped(
-                        fresh, state["attachmentId"], literal=skip_literal
-                    ):
-                        dataflow_docs.write(user_key, project_id, fresh, dataflow_docs.by_curio(user_key, "dataset"))
-            return {
-                "state": "resolved",
-                "detail": state["detail"] or (skip_literal or ""),
-                "confirmedSource": agents_dataset_resolution.confirmed_source(
-                    spec, node_id, user_key=user_key,
-                ),
-            }
+            return _resolved(user_key, project_id, spec, node_id, state, literal or project_literal)
         since = (_rounds_since_found_nothing(spec, node, grounding_ctx, user_key=user_key,
                                              project_id=project_id, texts=extra_texts)
                  if state["state"] == agents_dataset_resolution.STATE_FOUND_NOTHING and stage == "pre" else 0)
@@ -914,6 +993,9 @@ def _source_resolver(
             )
             if waiting is not None:
                 return waiting
+        came = _came_while_it_ran(user_key, project_id, node, attachment_id)
+        if came is not None:
+            return came
         # Discovery ran and found nothing usable, or the specialist could not
         # run at all. "Awaiting your selection" would be a lie (there is
         # nothing to select), so the node keeps its own honest outcome and the
@@ -926,6 +1008,51 @@ def _source_resolver(
                 **({"roundsAtMost": at_most} if at_most else {})}
 
     return _resolve
+
+
+def _resolved(user_key: str, project_id: str, spec: dict | None, node_id: str, state: dict,
+              skip_literal: str | None) -> dict:
+    """The source resolver's answer for a node whose source is settled
+    (*state*): the user's pick, handed to the rounds (``confirmedSource``),
+    or the literal that grounds it, *skip_literal*, recorded as why discovery
+    was skipped."""
+    from utk_curio.backend.app.projects import storage as projects_storage
+
+    if skip_literal and state.get("attachmentId"):
+        with projects_storage.spec_write_lock(user_key, project_id):
+            fresh = dataflow_docs.live(user_key, project_id)
+            if fresh is not None and agents_dataset_resolution.mark_skipped(
+                fresh, state["attachmentId"], literal=skip_literal
+            ):
+                dataflow_docs.write(user_key, project_id, fresh, dataflow_docs.by_curio(user_key, "dataset"))
+    return {
+        "state": "resolved",
+        "detail": state["detail"] or (skip_literal or ""),
+        "confirmedSource": agents_dataset_resolution.confirmed_source(
+            spec, node_id, user_key=user_key,
+        ),
+    }
+
+
+def _came_while_it_ran(user_key: str, project_id: str, node: dict, asker_id: str | None) -> dict | None:
+    """What came for *node* while its Dataset Finder searched and found no
+    card to offer, read from the dataflow as it is now: the user's pick on a
+    card the Finder offered before, which is the node's source and is handed
+    to its rounds, or waits for its download or install; or candidates
+    another ask left waiting for the pick, which the chat of *asker_id*
+    waits for too (:func:`_waits_on_the_user`). None when nothing came, and
+    the Finder's answer stands."""
+    from utk_curio.backend.app.projects import storage as projects_storage
+
+    node_id = str(node.get("id") or "")
+    spec = projects_storage.read_spec(user_key, project_id)
+    state = agents_dataset_resolution.node_source_state(spec, node_id, user_key=user_key)
+    if state["state"] == agents_dataset_resolution.STATE_RESOLVED:
+        return _resolved(user_key, project_id, spec, node_id, state, None)
+    if state["state"] in (agents_dataset_resolution.STATE_CANDIDATES_PENDING,
+                          agents_dataset_resolution.STATE_AWAITING_INSTALL):
+        return _waits_on_the_user(user_key, project_id, spec, node, state, asker_id)
+    return None
 
 
 def _card_on_offer(spec: dict | None, node_id: str, *, user_key: str) -> str | None:
@@ -1248,6 +1375,7 @@ def _grounding_context(
     code_engine: str | None = None,
     chips: dict | None = None,
     current: str | None = None,
+    names_of: dict | None = None,
 ) -> "source_grounding.GroundingContext":
     """dev/114 (DEC-072): everything the gate needs for ONE mint — catalog
     paths, the conversation's evidence, the run-budgeted prober, and the
@@ -1263,7 +1391,7 @@ def _grounding_context(
 
     #411: the datasets the content must read are ``_requested_dataset_ids``
     plus ``requested_ids`` (the catalog rows the user confirmed for a Solve
-    node).
+    node). *names_of*, a loader, is tied to what it names (:func:`_tie_to_what_it_names`).
 
     *code_engine* is the engine the node's code runs in
     (``source_grounding.code_engine``), None for content that is no code: the
@@ -1355,7 +1483,7 @@ def _grounding_context(
             )
         )
     secret_values = _exec_secrets_resolver(keys)
-    return source_grounding.GroundingContext(
+    ctx = source_grounding.GroundingContext(
         catalog_paths=catalog_paths,
         catalog_ids=catalog_ids,
         read_catalog=read_catalog,
@@ -1380,6 +1508,21 @@ def _grounding_context(
         user_messages=messages,
         current_content=current,
     )
+    return _tie_to_what_it_names(ctx, names_of) if is_data_loading else ctx
+
+
+def _tie_to_what_it_names(ctx: "source_grounding.GroundingContext", node: dict | None):
+    """*ctx*, the grounding context of a build's round of *node*, a
+    data-loading node the user picked no source for (:func:`_names_unless_picked`),
+    tied to the datasets *node* names (:func:`datasets_named_by`) from its
+    first round, when it names any (``GroundingContext.named``,
+    :func:`datasets_tied_to`): a read of another dataset is refused, naming
+    them, so no round builds it on another."""
+    named = _named_ids(node, ctx.catalog_ids)
+    if named:
+        ctx.named = frozenset(named)
+        ctx.tied = datasets_tied_to(node, ctx)
+    return ctx
 
 
 def _delegates_discovery(user_key: str, project_id: str, manifest) -> bool:
@@ -1429,6 +1572,7 @@ def _gate_generated_content(
     node_id: str | None = None,
     widgets: list | None = None,
     current: str | None = None,
+    names_of: dict | None = None,
 ) -> tuple["source_grounding.GroundingVerdict", str | None]:
     """The ONE call every agent-authored-content boundary makes (dev/114):
     ``(verdict, refusal_text | None)``. The refusal is model-correctable
@@ -1436,7 +1580,10 @@ def _gate_generated_content(
     the node's code runs in (``source_grounding.code_engine``), None for
     content that is no code, which is read as a document; *chips*, what a
     run resolves the node's chips with (:func:`_chip_context`); *current*,
-    the content the node holds now, the user's own. Content whose
+    the content the node holds now, the user's own; *names_of*, the node a
+    build writes while the user has picked no source for it, which the
+    datasets a data-loading node names tie (:func:`_grounding_context`).
+    Content whose
     sources are grounded and that is a chart's or a map's document is then
     checked as Solve checks one (:func:`_document_refusal`), for *node_id*'s
     saved node, or for the node a node.create adds with the *widgets* it
@@ -1446,7 +1593,7 @@ def _gate_generated_content(
         user_key, project_id, loop_ctx, node_type=node_type, params=params,
         extra_texts=extra_texts, base=base, is_data_loading=is_data_loading,
         request_texts=request_texts, requested_ids=requested_ids, code_engine=code_engine, chips=chips,
-        current=current,
+        current=current, names_of=names_of,
     )
     verdict = source_grounding.check_grounding(code, code_engine or "python", ctx)
     if not verdict.ok:
@@ -1586,8 +1733,8 @@ def _source_grounding_inputs(ctx: "source_grounding.GroundingContext") -> dict:
     DEC-063 pattern — evidence as inputs): the catalog datasets with their
     real paths, the paths the user typed, the URLs already verified, and the
     rule. Bounded; plain data. A loader whose Dataset Finder found nothing to
-    pick is handed only the datasets tied to it (``ctx.tied``), the ones the
-    gate lets it load."""
+    pick, or whose source the user picked, is handed only the datasets tied to
+    it (``ctx.tied``), the ones the gate lets it load."""
     datasets = [
         {
             "datasetId": ref.dataset_id,

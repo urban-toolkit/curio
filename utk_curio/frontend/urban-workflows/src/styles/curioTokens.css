@@ -31,9 +31,11 @@
      Sign out, the drawer header's icon buttons. */
   --curio-top-bar-control-border: #444;
   /* The save state on the top bar. The light-page status accents are too dark
-     to read on --curio-top-bar-bg, so the bar has its own pair. */
+     to read on --curio-top-bar-bg, so the bar has its own: saved, unsaved,
+     and not kept (a change the server refused for good). */
   --curio-top-bar-saved: #6FCF8E;
   --curio-top-bar-unsaved: #F2B14C;
+  --curio-top-bar-refused: #FF8A80;
   /* Neutral chip / tile surfaces on a light page. */
   --curio-surface-muted: #ECEEF2;
   --curio-surface-alt: #F0EFEB;

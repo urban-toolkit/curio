@@ -29,6 +29,10 @@
   color: var(--curio-top-bar-saved);
 }
 
+.refusedIcon {
+  color: var(--curio-top-bar-refused);
+}
+
 @keyframes pulse {
   0%, 100% { opacity: 1; }
   50%       { opacity: 0.4; }
