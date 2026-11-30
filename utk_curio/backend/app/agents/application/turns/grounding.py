@@ -406,14 +406,63 @@ def _first_attempt_literals(
     its Finder before any round. Any other node is grounded by the Data
     Catalog its builder is handed (:func:`_project_grounded_literal`), and
     discovery, which gives it a Finder, starts once its rounds are refused
-    for its source."""
+    for its source.
+
+    A node that names a dataset the asker's listing does not hold
+    (:func:`datasets_named_by`) has no second rank: no dataset of its
+    dataflow and no Data Catalog stands in for the one it names, so its
+    Finder is asked before any round, with or without one of its own."""
     literal = _node_grounded_literal(node, ctx, extra_texts=extra_texts)
     node_id = str(node.get("id") or "")
     finder = agents_dataset_resolution.finder_attachment(spec, node_id, user_key=user_key)
+    named_elsewhere = ctx is not None and bool(datasets_named_by(node, getattr(ctx, "catalog_ids", None))[1])
     if finder is None:
-        return literal, _project_grounded_literal(ctx)
+        return literal, None if named_elsewhere else _project_grounded_literal(ctx)
     since = agents_dataset_resolution.held_while_waiting(finder.get(agents_dataset_resolution.RECORD_KEY))
-    return literal or _node_own_source(node, ctx, since=since), _dataflow_grounded_literal(node, ctx)
+    return (literal or _node_own_source(node, ctx, since=since),
+            None if named_elsewhere else _dataflow_grounded_literal(node, ctx))
+
+
+def datasets_named_by(node: dict | None, catalog_ids: dict | None) -> tuple[set[str], set[str]]:
+    """The Data Catalog datasets *node* names, ``(held, unheld)`` by the
+    listing *catalog_ids* (``GroundingContext.catalog_ids``): the ids its
+    dataset widgets hold, the ids its goal writes, those of the listing
+    (``source_grounding.named_dataset_ids``) and those written as the ids
+    Curio gives an account's own datasets and layer groups
+    (``source_grounding.written_dataset_ids``), and every dataset of the
+    listing whose title its goal names (:func:`_title_named`). *held* are
+    ids of the listing as it gives them; *unheld*, the ids the node names
+    that the listing does not hold, as the node writes them.
+
+    A loader is built on what it names: a round that loads another dataset
+    is refused (``GroundingContext.requested_dataset_ids``), and one whose
+    named dataset the listing does not hold asks its Finder first
+    (:func:`_first_attempt_literals`). *catalog_ids* is the asker's own
+    listing, and nothing else is read, so a dataset the asker's runs cannot
+    read, one of the dataflow's owner that the dataflow does not list among
+    them, is unheld exactly as an id that exists nowhere is. A title no
+    listing of the asker's holds cannot be told from other words, so it
+    names nothing."""
+    node = node if isinstance(node, dict) else {}
+    catalog = catalog_ids or {}
+    goal = str(node.get("goal") or "")
+    widgets = _dataset_widget_ids(node)
+    said = _title_words(goal)
+    held = source_grounding.named_dataset_ids([goal, *widgets], catalog) | {
+        str(ref.dataset_id) for ref in catalog.values() if _title_named(said, ref)
+    }
+    written = [*widgets, *sorted(source_grounding.written_dataset_ids([goal]))]
+    unheld = {dataset_id for dataset_id in written if not source_grounding.named_dataset_ids([dataset_id], catalog)}
+    return held, unheld
+
+
+def _named_ids(node: dict | None, catalog_ids: dict | None) -> set[str]:
+    """Every dataset *node* names (:func:`datasets_named_by`), held by the
+    listing *catalog_ids* or not; none for no node."""
+    if not isinstance(node, dict):
+        return set()
+    held, unheld = datasets_named_by(node, catalog_ids)
+    return held | unheld
 
 
 def _node_own_source(node: dict, ctx, *, since: dict | None = None) -> str | None:
@@ -626,14 +675,23 @@ def datasets_tied_to(node: dict | None, ctx, *, texts=()):
     the code it holds names. The listing holds every dataset Curio ships,
     which says nothing about the node: on dev, the 100-year loader's Finder
     found nothing (its card was voided) and its Node Builder, handed the
-    whole listing, built it from a shipped dataset nobody picked."""
+    whole listing, built it from a shipped dataset nobody picked.
+
+    A node that names datasets (:func:`datasets_named_by`) is tied to those
+    alone, and to what the user picked for it or asked for: no dataset of its
+    dataflow, of the task or of its code stands in for one it names, so a
+    loader whose named dataset no listing of the asker's holds is tied to
+    nothing its rounds may load."""
     node = node if isinstance(node, dict) else {}
     named_in = " ".join([str(node.get("goal") or ""), *(str(text or "") for text in texts)])
     said = _title_words(named_in)
     held = set(_dataset_widget_ids(node)) | set(dataset_ids_in_code(str(node.get("content") or "")))
+    named = _named_ids(node, getattr(ctx, "catalog_ids", None))
 
     def tied(ref) -> bool:
         dataset_id = str(getattr(ref, "dataset_id", "") or "")
+        if named:
+            return dataset_id in named or dataset_id in (getattr(ctx, "requested_dataset_ids", None) or set())
         return bool(
             getattr(ref, "installed", False)
             or dataset_id in held
@@ -1248,6 +1306,7 @@ def _grounding_context(
     code_engine: str | None = None,
     chips: dict | None = None,
     current: str | None = None,
+    names_of: dict | None = None,
 ) -> "source_grounding.GroundingContext":
     """dev/114 (DEC-072): everything the gate needs for ONE mint — catalog
     paths, the conversation's evidence, the run-budgeted prober, and the
@@ -1263,7 +1322,8 @@ def _grounding_context(
 
     #411: the datasets the content must read are ``_requested_dataset_ids``
     plus ``requested_ids`` (the catalog rows the user confirmed for a Solve
-    node).
+    node), plus every dataset *names_of*, the node a build's round writes,
+    names (:func:`datasets_named_by`), so no round builds it on another.
 
     *code_engine* is the engine the node's code runs in
     (``source_grounding.code_engine``), None for content that is no code: the
@@ -1371,6 +1431,7 @@ def _grounding_context(
         ),
         requested_dataset_ids=(
             _requested_dataset_ids(loop_ctx, request_texts, catalog_ids) | set(requested_ids)
+            | _named_ids(names_of, catalog_ids)
         ),
         code_engine=code_engine,
         models=models,
@@ -1429,6 +1490,7 @@ def _gate_generated_content(
     node_id: str | None = None,
     widgets: list | None = None,
     current: str | None = None,
+    names_of: dict | None = None,
 ) -> tuple["source_grounding.GroundingVerdict", str | None]:
     """The ONE call every agent-authored-content boundary makes (dev/114):
     ``(verdict, refusal_text | None)``. The refusal is model-correctable
@@ -1436,7 +1498,9 @@ def _gate_generated_content(
     the node's code runs in (``source_grounding.code_engine``), None for
     content that is no code, which is read as a document; *chips*, what a
     run resolves the node's chips with (:func:`_chip_context`); *current*,
-    the content the node holds now, the user's own. Content whose
+    the content the node holds now, the user's own; *names_of*, the node a
+    build writes, whose named datasets the content must read
+    (:func:`_grounding_context`). Content whose
     sources are grounded and that is a chart's or a map's document is then
     checked as Solve checks one (:func:`_document_refusal`), for *node_id*'s
     saved node, or for the node a node.create adds with the *widgets* it
@@ -1446,7 +1510,7 @@ def _gate_generated_content(
         user_key, project_id, loop_ctx, node_type=node_type, params=params,
         extra_texts=extra_texts, base=base, is_data_loading=is_data_loading,
         request_texts=request_texts, requested_ids=requested_ids, code_engine=code_engine, chips=chips,
-        current=current,
+        current=current, names_of=names_of,
     )
     verdict = source_grounding.check_grounding(code, code_engine or "python", ctx)
     if not verdict.ok:

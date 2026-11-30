@@ -703,8 +703,9 @@ class SolveBatch:
     def _gate_unverified(self, node_id: str, code: str) -> str | None:
         """dev/114 (DEC-072): the gate on content written without running it.
         #867: it holds the content to the datasets a verified Solve holds it
-        to, the ids the node's goal names and the catalog rows the user
-        confirmed for the node. The error the node fails with, or None: an
+        to, the ids the node's goal names, the catalog rows the user
+        confirmed for the node and every dataset the node names
+        (``grounding.datasets_named_by``). The error the node fails with, or None: an
         ungrounded source with its remedy, the code's own violations, or a
         chart's or a map's document that does not validate, as the verified
         loop names that round."""
@@ -724,6 +725,8 @@ class SolveBatch:
             # The code the node holds is the user's own: a call in it that
             # makes values up is not one the new content adds.
             current=str(node.get("content") or ""),
+            # The datasets the node names are what its content loads.
+            names_of=node,
         )
         if refusal is None:
             return None

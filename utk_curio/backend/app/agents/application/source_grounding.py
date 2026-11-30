@@ -1193,6 +1193,44 @@ def named_dataset_ids(texts, catalog_ids) -> set[str]:
     return named
 
 
+def _id_families() -> tuple[str, ...]:
+    """The first segments, each with its dot, of the Data Catalog ids Curio
+    gives an account's own datasets (``constants.ACCOUNT_FOLDER_ORIGINS``:
+    an import's ``imported.``, a saved output's ``computed.``) and its layer
+    groups (``constants.LAYER_GROUP_ID_PREFIXES``)."""
+    from utk_curio.backend.app.datasets.domain.constants import ACCOUNT_FOLDER_ORIGINS, LAYER_GROUP_ID_PREFIXES
+
+    return tuple(sorted({*ACCOUNT_FOLDER_ORIGINS, *LAYER_GROUP_ID_PREFIXES}))
+
+
+def written_dataset_ids(texts) -> set[str]:
+    """The words of *texts* written as a Data Catalog id Curio gives an
+    account's own dataset or a layer group, whether any listing holds it or
+    not: a whole token, read as :func:`named_dataset_ids` reads one (its
+    version suffix and trailing punctuation left out), that starts with one
+    of those ids' first segments (:func:`_id_families`) and goes on after it
+    in a lowercase letter or a digit, as such an id does. A URL or a path a
+    text holds is no such word, though its host or its file name may start
+    the same way. The id a dataset Curio ships goes by is read only by
+    :func:`named_dataset_ids`, against a listing, since the same words also
+    write a portal's host."""
+    families = _id_families()
+    written: set[str] = set()
+    for text in texts or ():
+        if not isinstance(text, str):
+            continue
+        for word in _TOKEN_SPLIT_RE.split(text):
+            if classify_literal(word.strip().rstrip(_TRAILING_PUNCT)) in ("url", "path"):
+                continue
+            for token in _DATASET_TOKEN_RE.findall(word):
+                bare = _bare_dataset_id(token)
+                for family in families:
+                    after = bare[len(family):len(family) + 1] if bare.startswith(family) else ""
+                    if after.isdigit() or after.islower():
+                        written.add(bare)
+    return written
+
+
 def confirmed_dataset_ids(confirmed: object) -> set[str]:
     """#411: the catalog datasets among the sources the user confirmed for a
     node (the shape ``dataset_resolution.confirmed_source`` returns)."""

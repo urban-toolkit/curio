@@ -291,6 +291,8 @@ class VerifiedRounds:
                 # The code the node holds is the user's own, which round 0 may
                 # run: a call in it that makes values up is not one a round adds.
                 current=str(self.node.get("content") or ""),
+                # The datasets the node names are what its rounds load.
+                names_of=self.node,
             )
         except Exception:
             log.warning("Grounding context unavailable for node %s", self.node_id, exc_info=True)

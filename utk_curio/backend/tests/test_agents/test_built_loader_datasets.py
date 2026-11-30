@@ -2653,16 +2653,17 @@ class TestEveryWaitComparesWhatTheNodeHeldAndTheRecordCountsNodes:
     ):
         """R8-1: Stats reads her dataset through its Data widget, and her
         Solve's code read it too, which asked her. Once its widget holds a
-        dataset the dataflow lists, the request holds it no more."""
+        dataset the dataflow lists, the request holds it no more. Its builder
+        then reads the dataset its widget names: one that read another in its
+        place would be refused (step 5.19, ``test_no_dataset_swap.py``)."""
         def through_its_widget(h, hers):
             _bob_changes(h, h.user, h.stats, content=CHIP, metadata=_with_its_widget(h, h.stats, hers))
 
-        h, _token, hers, asked = _her_stats_build_asked_her(client, db, user_and_token, monkeypatch,
-                                                            setup=through_its_widget)
+        h = _her_stats_build_asked_her(client, db, user_and_token, monkeypatch, setup=through_its_widget)[0]
         _bob_changes(h, h.user, h.stats, metadata=_with_its_widget(h, h.stats, SHIPPED))
-        before = len(asked)
+        asked = _the_stats_builder_reads(h, monkeypatch, SHIPPED)
         h.validate("stats")
-        assert len(asked) == before + 1, "the request held a node whose widget reads another dataset now"
+        assert len(asked) == 1, "the request held a node whose widget reads another dataset now"
 
     @pytest.mark.parametrize("folder", [{"not": "text"}, ["not", "text"]], ids=["a map", "a list"])
     def test_her_unpublish_goes_on_beside_a_ref_whose_folder_is_no_text(
