@@ -736,6 +736,37 @@ def test_a_shape_kept_through_types_made_and_deleted_keeps_nothing_of_what_lay_i
     assert shape.size() <= 201, shape.size()
 
 
+def test_a_shape_keeps_each_deleted_item_of_a_live_type_in_a_few_bytes():
+    """A key set 5,000 times to a map holding a value, each map deleted by
+    the next set: the doc keeps each deleted map, by which the key's next
+    value is placed, and so does the shape, so its size follows the doc's
+    own. It keeps each in arrays of 32-bit clocks, a few bytes, with no
+    Python object of its own."""
+    import gc
+    import tracemalloc
+
+    from pycrdt import Doc, Map
+
+    from utk_curio.backend.app.collaboration import update_reads
+
+    doc = Doc()
+    root = doc.get("m", type=Map)
+    for n in range(5000):
+        root["k"] = Map({"v": n})
+    update = doc.get_update()
+    gc.collect()
+    tracemalloc.start()
+    try:
+        before = tracemalloc.get_traced_memory()[0]
+        shape = update_reads.Shape()
+        assert shape.took(update)
+        gc.collect()  # what reading the update left behind, out
+        kept = tracemalloc.get_traced_memory()[0] - before
+    finally:
+        tracemalloc.stop()
+    assert kept < 5000 * 40, f"the shape keeps {kept / 5000:.0f} bytes for each deleted map"
+
+
 def test_what_a_tab_puts_in_a_type_another_tab_deleted_leaves_nothing_in_the_shape():
     """Bob's tab deletes a node's map while alice's, not yet synced with his
     deletion, types emoji in the node's code and sets a key of it. yrs takes
