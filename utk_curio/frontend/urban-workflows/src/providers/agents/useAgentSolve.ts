@@ -206,11 +206,29 @@ export function useAgentSolve(opts: {
     };
   }, []);
 
-  /** The live overlay is display-only: gone on the terminal event. */
+  /** The live overlay is display-only: gone on the terminal event. So is what
+   * the session waited on the person for, however it ended (finished,
+   * stopped, out of time): its list, and its remedies that wait for a pick or
+   * a search (`dataset-selection`). What still waits once it ended is the
+   * plan's ledger's and the listing's to say (`waitsForYou`), which the
+   * refresh after it reads. Kept past the end, they held back the nodes below
+   * a loader built since, and the plan line named it as needing a source. A
+   * key's remedy stays: its Add key is the fix. */
   const clearLiveOverlay = useCallback((attachmentId: string) => {
     solveAbortRef.current.delete(attachmentId);
     setSolveProgress((prev) => without(prev, attachmentId));
     setSolveWave((prev) => without(prev, attachmentId));
+    setSolveWaiting((prev) => without(prev, attachmentId));
+    setSolveRemedies((prev) => {
+      const forAttachment = prev[attachmentId];
+      if (!forAttachment || !Object.values(forAttachment).some((remedy) => remedy?.kind === "dataset-selection")) {
+        return prev;
+      }
+      const kept = Object.fromEntries(
+        Object.entries(forAttachment).filter(([, remedy]) => remedy?.kind !== "dataset-selection"),
+      );
+      return Object.keys(kept).length > 0 ? { ...prev, [attachmentId]: kept } : without(prev, attachmentId);
+    });
   }, []);
 
   const solveAttachment = useCallback(
@@ -232,14 +250,8 @@ export function useAgentSolve(opts: {
         if (typeof endedBy === "string" && endedBy) {
           setSolveEndedBy((prev) => ({ ...prev, [attachmentId]: endedBy }));
         }
-        const waiting = (result as { waiting?: unknown } | undefined)?.waiting;
-        if (endedBy === "complete") {
-          // dev/137: a session that finished everything waits for nothing.
-          setSolveWaiting((prev) => without(prev, attachmentId));
-        } else if (Array.isArray(waiting)) {
-          // Stopped, out of budget or blocked: those nodes DO still wait.
-          setSolveWaiting((prev) => ({ ...prev, [attachmentId]: readWaiting(waiting) }));
-        }
+        // dev/137: a session that ended waits for nothing, however it ended
+        // (`clearLiveOverlay`, below).
         return result;
       } finally {
         clearLiveOverlay(attachmentId);
@@ -271,7 +283,14 @@ export function useAgentSolve(opts: {
       solveAbortRef.current.set(attachmentId, controller);
       try {
         if (job.kind === "solve-batch") {
-          await agentsApi.attachJobStream(pid, attachmentId, solveEventHandler(attachmentId), controller.signal);
+          const result = await agentsApi.attachJobStream(pid, attachmentId, solveEventHandler(attachmentId), controller.signal);
+          // How the session ended, as the tab that started it reads it: the
+          // line's words and its action after a Stop or a timeout. None for a
+          // job that errored.
+          const endedBy = (result as { endedBy?: unknown } | null)?.endedBy;
+          if (typeof endedBy === "string" && endedBy) {
+            setSolveEndedBy((prev) => ({ ...prev, [attachmentId]: endedBy }));
+          }
         } else {
           await agentsApi.attachJobStream(
             pid, attachmentId,

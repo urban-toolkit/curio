@@ -1737,10 +1737,16 @@ _PLAN_ROW_OFFSET = _NODE_HEIGHT + _NODE_V_GUTTER
 def _plan_depths(nodes: list[dict], edges: list[dict]) -> dict[str, int]:
     """Longest-path depth per plan ref (plans are small DAGs; a cycle — which
     the grammar allows structurally — degrades to BFS-capped depths, never an
-    infinite loop)."""
+    infinite loop), over the plan's data connections: the column each node is
+    laid out in, and its place in a build (``simulation._ordered_plan_refs``).
+    An interaction link carries a selection, often from a view below back up
+    to one above, and runs nothing, as a node's run reads its upstream
+    (``run_plan.ancestors``)."""
     refs = [n["ref"] for n in nodes]
     incoming: dict[str, list[str]] = {r: [] for r in refs}
     for e in edges:
+        if plan_topology.is_interaction_edge(e):
+            continue
         # dev/59: endpoints may name EXISTING nodes — only plan-local wiring
         # contributes to layout depth (existing nodes keep their positions).
         if e["to"] in incoming and e["from"] in incoming:

@@ -46,6 +46,7 @@ jest.mock("reactflow", () => ({
   ...jest.requireActual("reactflow"),
   useReactFlow: () => ({ getNodes: () => [], getEdges: () => [] }),
   useStore: (selector: (state: unknown) => unknown) => selector(mockFlowState),
+  useStoreApi: () => ({ getState: () => mockFlowState, subscribe: () => () => undefined }),
 }));
 let mockWorkflowGoal = "";
 const mockSetWorkflowGoal = jest.fn();

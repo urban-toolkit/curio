@@ -28,6 +28,7 @@ from utk_curio.backend.app.agents.application.solve import run_node as agents_ru
 from utk_curio.backend.app.agents.application.solve import session as agents_session
 from utk_curio.backend.app.agents.application.solve import validate as agents_validate
 from utk_curio.backend.app.agents.domain import document_validation
+from utk_curio.backend.app.agents.domain import plan_topology
 from utk_curio.backend.app.agents.domain.counts import count_label
 from utk_curio.backend.app.agents.repositories import sessions
 from utk_curio.backend.app.collaboration import dataflow_docs
@@ -44,10 +45,6 @@ _IN_FLIGHT = (
     "simulatingSince", "simulateExecutionId", "simulateMode", "simulateCancelRequested", "currentRef",
     "simulateBootId",
 )
-
-
-#: A plan node's ledger states once its code landed.
-_BUILT_STATES = ("validated", "approved")
 
 
 def _listed(names: list[str]) -> str:
@@ -109,8 +106,9 @@ def built_sentence(nodes: list[tuple], agent: str | None) -> str:
 
 
 def _ordered_plan_refs(plan: dict) -> list[str]:
-    """Plan refs in topological order (mint's depth math), stable within a
-    level by plan order — upstream validates before downstream generates."""
+    """Plan refs in topological order over the plan's data connections
+    (mint's depth math), stable within a level by plan order: upstream
+    validates before downstream generates."""
     depths = agents_plans._plan_depths(plan.get("nodes", []), plan.get("edges", []))
     return [
         n["ref"]
@@ -123,8 +121,12 @@ def _ordered_plan_refs(plan: dict) -> list[str]:
 
 def _reading_from(plan: dict, refs) -> set[str]:
     """*refs* and every node of *plan* that reads from one of them, through
-    the plan's connections."""
-    edges = [(e.get("from"), e.get("to")) for e in plan.get("edges") or [] if isinstance(e, dict)]
+    the plan's data connections: an interaction link carries a selection and
+    runs nothing (``run_plan.ancestors``)."""
+    edges = [
+        (e.get("from"), e.get("to")) for e in plan.get("edges") or []
+        if isinstance(e, dict) and not plan_topology.is_interaction_edge(e)
+    ]
     reached = set(refs)
     frontier = list(reached)
     while frontier:
@@ -296,6 +298,18 @@ def _in_flight(session: dict) -> str | None:
     return agents_node_work.build_running(session)
 
 
+def _line_resumes(session: dict) -> bool:
+    """Whether the plan's line holds Resume now, by its plan agent's record
+    *session*: a pause stands, and no loader of the plan waits for the
+    user's pick or ask for another search, as its ledger says, while which
+    the line holds no Resume and names an added loader's row's Solve
+    (``awaiting_source_reason``'s ``picks_wait``)."""
+    person_waits = (agents_validate.AWAITING_SOURCE, agents_validate.AWAITING_SEARCH)
+    return bool(session.get("pauseReason")) and not any(
+        state in person_waits for state in (session.get("nodeStates") or {}).values()
+    )
+
+
 def _pause_follows(user_key: str, spec: dict, record: dict, session: dict, added=()) -> None:
     """A pause for loaders' sources names those of its loaders that still wait,
     each as it waits now, and ends when none does. A loader whose source came
@@ -341,6 +355,11 @@ def follow_the_sources(user_key: str, spec: dict, *, keeps_the_pause: bool = Fal
     (``proposals/apply._apply_dataset_install``). A pause that named a node
     placed again then stands, saying its source was added, so that its
     Resume builds it (:func:`_pause_follows`).
+    It stands so too while a build of the plan would be refused, a row's
+    Solve or Solve this node running on one of its nodes, and each entry
+    names that hold (``held``, ``node_work.held_back``, else None), what
+    would refuse its node's row's Solve now (``rowHeld``, else None), and
+    whether the plan's line holds Resume (``resumes``, :func:`_line_resumes`).
 
     Returns one entry per plan node that moved: its plan's agent
     (``attachmentId``, ``coord``), its ``ref``, ``nodeId`` and new
@@ -373,8 +392,17 @@ def follow_the_sources(user_key: str, spec: dict, *, keeps_the_pause: bool = Fal
             if states[ref] not in agents_validate.SOURCE_WAITS:
                 (session.get("sourceWaitBy") or {}).pop(ref, None)
         paused_on = _paused_on(session)
+        # A build of the plan would be refused now, a node of it being solved
+        # on its own (a row's Solve, Solve this node): nothing goes on, and the
+        # pause stands with the source recorded, so its Resume builds the node
+        # once that Solve ended. A Solve of the whole plan picks the node up.
+        running = _in_flight(session)
+        plan_agent = str(record.get("attachmentId") or "")
+        held = None if running else agents_node_work.held_back(agents_node_work.BUILD, user_key, spec, plan_agent)
+        held = held if held == agents_node_work.ROW_SOLVING else None
         _pause_follows(user_key, spec, record, session,
-                       added=[ref for ref in refs if states[ref] == "created"] if keeps_the_pause else ())
+                       added=[ref for ref in refs if states[ref] == "created"]
+                       if keeps_the_pause or held is not None else ())
         moved += [{
             "attachmentId": record.get("attachmentId"),
             "coord": str(record.get("coord") or ""),
@@ -384,7 +412,11 @@ def follow_the_sources(user_key: str, spec: dict, *, keeps_the_pause: bool = Fal
             "pausedOn": ref in paused_on,
             "waitedBy": waited_by.get(ref),
             "paused": bool(session.get("pauseReason")),
-            "running": _in_flight(session),
+            "running": running,
+            "held": held,
+            # What a row's Solve of the node meets now, as its start checks it.
+            "rowHeld": agents_node_work.held_back(agents_node_work.ROW, user_key, spec, plan_agent, node_ids.get(ref)),
+            "resumes": _line_resumes(session),
         } for ref in refs]
     return moved
 
@@ -459,15 +491,19 @@ def built_outside_the_plan(user_key: str, project_id: str, node_id: str, *, chan
     made, *check* (``validate.check_of``), on the code it ran,
     *checked_code*, never code typed into the node since; and the node's run
     (``nodeRuns``) says it solved, over an earlier batch's word, whose reason
-    for the node goes, this check being newer. Written under the spec lock,
-    on the dataflow as it is now, by *actor*.
+    for the node goes, this check being newer. Whatever its Dataset Finder's
+    record waited for is over, in a plan or not
+    (``dataset_resolution.mark_built_by_its_rounds``). Written under the spec
+    lock, on the dataflow as it is now, by *actor*.
     Returns ``{attachmentId, ref}`` for each plan row that moved."""
     moved: list[dict] = []
     with projects_storage.spec_write_lock(user_key, project_id):
         spec = dataflow_docs.live(user_key, project_id)
         if spec is None:
             return moved
-        changed = False
+        # Its round passed: whatever its Dataset Finder's record waited for is
+        # over, plan or no plan, and the record says so.
+        changed = agents_dataset_resolution.mark_built_by_its_rounds(spec, node_id, user_key=user_key) is not None
         for record in attachments.list_attachments(spec):
             session = record.get("builderSession")
             states = session.get("nodeStates") if isinstance(session, dict) else None
@@ -570,7 +606,7 @@ def simulate_stream(
         raise AgentServiceError(
             "the plan is complete: nothing to build", 409
         )
-    _refuse_over_work(session)
+    _refuse_over_work(user_key, spec, attachment_id, session)
     now = _time.time()
     agents_session._check_delegate_llms(
         user_key, project_id, agents_catalog._resolve_definition(user_key, record.get("coord", "")), config,
@@ -593,30 +629,36 @@ def simulate_stream(
     )
 
 
-def _refuse_over_work(session: dict) -> None:
-    """Refuse a Build & validate over work on the plan of *session* (409): a
-    build already running on it, or a row's Solve of one of its nodes
-    (``node_work``). A build an earlier start left, or one older than its
-    bound, holds nothing."""
+def _refuse_over_work(user_key: str, spec: dict, attachment_id: str, session: dict) -> None:
+    """Refuse a Build & validate over work on the plan of *session*, the
+    record of the agent *attachment_id* in *spec* (409): a build already
+    running on it, or what holds a build back (``node_work.held_back``), a
+    row's Solve or Solve this node of one of its nodes, or a Solve of the
+    whole plan. A build an earlier start left, or one older than its bound,
+    holds nothing."""
     if agents_node_work.build_running(session):
         raise AgentServiceError("a simulation is already running for this attachment", 409)
-    if agents_node_work.row_solve_running(session):
-        raise AgentServiceError(agents_node_work.ROW_SOLVING, 409)
+    held = agents_node_work.held_back(agents_node_work.BUILD, user_key, spec, attachment_id)
+    if held is not None:
+        raise AgentServiceError(held, 409)
 
 
 def _start_the_run(user_key: str, project_id: str, attachment_id: str, simulate_execution_id: str,
                    mode: str, now: float) -> None:
     """Mark the run in flight, with its mode and the start it runs in
     (``simulateBootId``), and drop the pause it resumes from, on the plan's
-    record as the dataflow holds it now, under its spec lock: a pick that
-    moved the plan's ledger since the run's checks read it keeps its move. A
-    run already in flight, or a row's Solve running on the plan, refuses this
-    one (409)."""
-    with projects_storage.spec_write_lock(user_key, project_id):
-        spec = agents_spec_reads._live_spec_or_404(user_key, project_id)
+    record as the dataflow holds it now, under its spec lock, once nothing
+    holds it (``node_work.claimed``): a pick that moved the plan's ledger
+    since the run's checks read it keeps its move. A run already in flight,
+    a row's Solve or Solve this node running on the plan, or a Solve of the
+    whole plan refuses this one (409), a start that claimed since the run's
+    checks among them."""
+
+    def _in_flight_now(spec: dict) -> None:
         record = agents_spec_reads._record_or_404(spec, attachment_id)
         session = record.get("builderSession") or {}
-        _refuse_over_work(session)
+        if agents_node_work.build_running(session):
+            raise AgentServiceError("a simulation is already running for this attachment", 409)
         session["simulatingSince"] = now
         session["simulateExecutionId"] = simulate_execution_id
         session["simulateMode"] = mode
@@ -625,6 +667,8 @@ def _start_the_run(user_key: str, project_id: str, attachment_id: str, simulate_
         session.pop("pauseReason", None)
         record["builderSession"] = session
         dataflow_docs.write(user_key, project_id, spec, agents_spec_reads._agent_actor(user_key, spec, attachment_id, "simulate"))
+
+    agents_node_work.claimed(agents_node_work.BUILD, user_key, project_id, attachment_id, mark=_in_flight_now)
 
 
 def _simulate_events(
@@ -810,7 +854,7 @@ class SimulationDriver:
         node_ids = session.get("nodeIds") or {}
         nodes = [n for n in plan.get("nodes") or [] if isinstance(n, dict) and n.get("ref") in node_ids]
         states = session.get("nodeStates") or {}
-        if not nodes or any(states.get(n["ref"]) not in _BUILT_STATES for n in nodes):
+        if not nodes or any(states.get(n["ref"]) not in agents_dataset_resolution.PLAN_BUILT_STATES for n in nodes):
             return
         # Only the checks that still hold: a node whose code changed after its
         # check, by anyone, is said with none.

@@ -55,7 +55,20 @@ const listeners = new Set<() => void>();
 /** When >0, {@link pulseRegistryListeners} is a no-op (used during package reload bursts). */
 let registryNotifyDepth = 0;
 
+/** How many times the registry told its listeners it changed. */
+let revision = 0;
+
+/**
+ * The registry's revision: one more each time it tells its listeners it
+ * changed, a burst once at its end. A store over what a kind says reads it
+ * in its snapshot, so a change that came before the store listened counts.
+ */
+export function registryRevision(): number {
+  return revision;
+}
+
 function flushRegistryListeners(): void {
+  revision += 1;
   for (const listener of listeners) {
     try {
       listener();

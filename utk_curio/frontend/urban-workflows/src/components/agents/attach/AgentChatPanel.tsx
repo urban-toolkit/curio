@@ -15,7 +15,7 @@ import {
   type AgentRunStatus,
   type RunSkill,
 } from "../../../services/agents";
-import { buildRunningOn, holdsSourceCardFor } from "../../../services/agents/planBuild";
+import { buildRunningOn, holdsSourceCardFor, type UpstreamGraph } from "../../../services/agents/planBuild";
 import { agentCategoryKey } from "../../menus/nodes/agentsPalette/agentCategoryStyle";
 import { AgentBuilderStrip, SHOW_SOURCES_HINT, searchInFinderHint, showSourcesInFinderHint } from "./AgentBuilderStrip";
 import type { RowSources } from "../content/reviewCard/PlanNodeRow";
@@ -28,7 +28,7 @@ import { usePackageInstallReview } from "./usePackageInstallReview";
 // dev/84: genuine cross-feature reuse: agent package proposals apply through
 // the SAME install review the Nodes Catalog drawer uses, never a duplicate.
 import { InstallPermissionsModal } from "../../packages/publishing/InstallPermissionsDialog";
-import { escapeAnswered, modalStackDepth } from "../../ModalShell";
+import { escapeAnswered, modalDrawerOpen, modalStackDepth } from "../../ModalShell";
 import styles from "./AgentChatPanel.module.css";
 import { PlanningTemplates } from "./builderStrip/PlanningTemplates";
 import { AgentRail } from "./chat/AgentRail";
@@ -184,8 +184,19 @@ export const AgentChatPanel: React.FC<{
    * re-runs, and lands an executed review. Omitted → no row. */
   onSolveNode?: () => Promise<unknown>;
   /** Why the per-node Solve may not start now: a build runs on the node's
-   * plan, or its plan's row Solves it. */
+   * plan, its plan's row Solves it, or a node upstream of it is not ready. */
   solveNodeBlocker?: string | null;
+  /** For a node upstream that is not ready, what the per-node Solve's line
+   * says: "after X", as the node's row on its plan card says it. */
+  solveNodeWaitsFor?: string | null;
+  /** The dock's reading of the canvas (`upstreamWaitOf`), which the rows of
+   * this chat's plan cards wait on, as Solve this node does, and which the
+   * plan line reads to say whether the waits left hold back every node. */
+  upstream?: UpstreamGraph | null;
+  /** Why the plan line's Solve of the whole plan, its builds and its Resume
+   * may not start now: a node of the plan is being solved on its own
+   * (`planSolveHoldFor`). */
+  planSolveHold?: string | null;
   /** dev/115: the running per-node Solve's narration. */
   solveNodeActivity?: string | null;
   /** dev/72: opens ANOTHER attachment's chat: the rail's entries, and the
@@ -271,6 +282,9 @@ export const AgentChatPanel: React.FC<{
   onSolve,
   onSolveNode,
   solveNodeBlocker = null,
+  solveNodeWaitsFor = null,
+  upstream = null,
+  planSolveHold = null,
   solveNodeActivity = null,
   solveProgress,
   solveErrors,
@@ -436,7 +450,15 @@ export const AgentChatPanel: React.FC<{
       // so the modal cannot stop it firing. It has to stand down itself, or
       // dismissing the dialog closed the chat behind it as well.
       if (modalStackDepth() > 0) return;
-      if (e.key === "Escape" && !title.editing && !goalLine.editing) onClose();
+      if (e.key !== "Escape" || title.editing || goalLine.editing) return;
+      // A drawer open over the chat as a modal (the Data Catalog's, unpinned)
+      // owns Escape too, though it holds no layer of the stack. Its listener
+      // answers the Escape, but runs after this one whenever this one was
+      // added first: this effect adds it again only when it runs again, on a
+      // new close, a rename or a goal edit starting or ending, or the panel
+      // presented again.
+      if (modalDrawerOpen()) return;
+      onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -592,7 +614,7 @@ export const AgentChatPanel: React.FC<{
     // No plan row's Solve starts while a build runs on this agent's plan.
     buildRunning: buildRunningOn(attachment, simulating) !== null,
     // What runs on the plan now: each row of its card says its node's.
-    planLive: { solveProgress, solveErrors, solveNotices, solveWaiting, simulationActivity },
+    planLive: { solveProgress, solveErrors, solveNotices, solveWaiting, simulationActivity, upstream: upstream ?? undefined },
     // A plan row's name opens its node's own agent, the one that writes its
     // code, from the live list.
     nodeChatOf: (nodeId: string) => {
@@ -670,6 +692,7 @@ export const AgentChatPanel: React.FC<{
             activity={solveNodeActivity}
             live={attachment.liveJob?.status === "running" && attachment.liveJob.kind === "solve-node"}
             blocker={solveNodeBlocker}
+            waitsFor={solveNodeWaitsFor}
             onShowCard={showSourceCard}
           />
         ) : null}
@@ -696,6 +719,8 @@ export const AgentChatPanel: React.FC<{
             onCancelSimulate={onCancelSimulate}
             simulationActivity={simulationActivity}
             simulating={simulating}
+            upstream={upstream ?? undefined}
+            solveHold={planSolveHold}
           />
         ) : null}
 

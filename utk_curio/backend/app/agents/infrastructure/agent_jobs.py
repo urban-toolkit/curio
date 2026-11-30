@@ -205,6 +205,13 @@ def fail_job(job: Job, message: str) -> None:
     _REGISTRY.fail(job, message)
 
 
+def release_job(job: Job) -> None:
+    """Take back a registered *job* its caller refused to run, as if it never
+    was: no listing, stream or check finds it, and the attachment's earlier
+    job is its latest again."""
+    _REGISTRY.release(job)
+
+
 def heartbeat(job: Job) -> None:
     """Touch the job's liveness clock without an event (a long sandbox run)."""
     JobRegistry.heartbeat(job)

@@ -73,8 +73,10 @@ def solve_node_stream(
     ``node_executed`` / ``round_verdict``, a ``change`` when corrected code
     lands, and ``done {verdict, rounds, attempts, unchanged?, written?,
     changeId?, changeAttachmentId?, sourceWait?}``. It does not start while
-    a build runs on a plan that holds the node, or while a plan row's Solve
-    runs on it (409, ``node_work``).
+    a build or a Solve of the whole plan runs on a plan that holds the node,
+    or while a plan row's Solve runs on it (409, ``node_work``): it claims its
+    job, then checks again, and takes the job back when one of them started
+    since its first check (``node_work.claimed``).
     """
     # Only the process that owns the dataflow runs its Solves, refused before
     # anything is read or repaired.
@@ -94,13 +96,12 @@ def solve_node_stream(
     node = next((n for n in nodes if isinstance(n, dict) and n.get("id") == node_id), None)
     if node is None:
         raise AgentServiceError(f"node {node_id!r} not found in the saved spec", 404)
-    # Work on the node holds this Solve back (``node_work``): a build of a
-    # plan that holds the node would build it beside this one, and so would a
-    # row's Solve of it.
-    if agents_node_work.build_over(spec, node_id):
-        raise AgentServiceError(agents_node_work.BUILD_RUNNING, 409)
-    if agents_node_work.row_solve_over(spec, node_id):
-        raise AgentServiceError(agents_node_work.NODE_SOLVING, 409)
+    # Work on the node holds this Solve back (``node_work``): a build or a
+    # Solve of the whole plan of a plan that holds the node would build it
+    # beside this one, and so would a row's Solve of it.
+    held = agents_node_work.held_back(agents_node_work.NODE, user_key, spec, attachment_id, node_id)
+    if held is not None:
+        raise AgentServiceError(held, 409)
     manifest = agents_catalog._resolve_definition(user_key, record.get("coord", ""))
     resolution = delegation.resolve(
         user_key, project_id, manifest, "node.content.generate"
@@ -136,11 +137,22 @@ def solve_node_stream(
         # Who asked, as the room names them, read here: the job's thread holds no request.
         room_asker=agents_room.asker(),
     )
-    job = agent_jobs.start_job(
-        user_key=user_key, project_id=project_id, attachment_id=attachment_id,
-        kind="solve-node", job_id=execution_id, events=events,
-        redact_values={"llm-api-key": config.api_key},
+
+    def _the_job():
+        try:
+            return agent_jobs.register_job(
+                user_key=user_key, project_id=project_id, attachment_id=attachment_id,
+                kind="solve-node", job_id=execution_id, redact_values={"llm-api-key": config.api_key},
+            )
+        except agent_jobs.JobRefused as exc:
+            raise AgentServiceError(str(exc), exc.status)
+
+    # Claimed, then checked again: a build, a row's Solve or a Solve of the
+    # whole plan that started since the checks above refuses this one.
+    job = agents_node_work.claimed(
+        agents_node_work.NODE, user_key, project_id, attachment_id, node_id=node_id, claim=_the_job,
     )
+    agent_jobs.run_job(job, events)
     return agent_jobs.subscribe(job)
 
 
