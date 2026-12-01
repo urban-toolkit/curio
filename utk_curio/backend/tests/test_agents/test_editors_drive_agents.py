@@ -382,7 +382,11 @@ def test_an_editors_chat_reads_the_datasets_the_dataflow_lists_and_no_other_of_t
         datasets = dataflow_block.read_datasets(flow.pid)
     assert status == "ok", text
     found = {row["id"]: row for row in json.loads(text)["datasets"]}
-    assert listed in found and found[listed]["installed"] is True and found[listed]["path"]
+    # Its file resolved, as its row's line says, which loads it by its id:
+    # no row shows bob a path on the server, hers least of all (step 5.24).
+    assert listed in found and found[listed]["installed"] is True
+    assert found[listed]["loader"] == f'df = curio_load_data("{listed}")', found[listed]
+    assert "path" not in found[listed] and "/.curio/" not in text, found[listed]
     assert kept_out not in found
     assert [dataset.id for dataset in datasets] == [listed]
 

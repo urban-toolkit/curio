@@ -347,15 +347,23 @@ class TestEveryCheckOfAUrlAgainstABaseIsTheSame:
     def test_the_file_arcgis_hub_says_it_made_is_taken_by_the_base_check(self, result_url, taken):
         """ArcGIS Hub's Download API answers where the file it made is
         (``resultUrl``), and the download then asks there, so that address is
-        held to the source's base."""
+        held to the source's base. One off the base is taken only on the
+        layer's own service, which the layer's metadata on the base names
+        (step 5.24, ``test_arcgis_export.TestAFileOffTheSiteAndTheLayersServiceIsRefused``):
+        here every ask answers the same document, which names no layer's
+        ``url``, so each one off the base is refused after that one ask, in
+        words that say what Curio refused."""
         answers = _Answers(json.dumps({"status": "Completed", "resultUrl": result_url}))
         target = build_provider(load_source_manifest(SHIPPED_ROOT / ARCGIS), answers).download_url(HUB_LAYER, "geojson")
         if taken:
             assert target.made(False) == result_url
+            assert answers.calls == [target.url]
         else:
-            with pytest.raises(ResourceNotFound, match="outside its own site"):
+            with pytest.raises(ResourceNotFound, match="^Curio refused to download the file ArcGIS Hub Open Data made: it is "):
                 target.made(False)
-        assert answers.calls == [target.url]
+            assert answers.calls == [
+                target.url, f"https://hub.arcgis.com/api/v3/datasets/{HUB_LAYER}?fields[datasets]=url",
+            ]
 
     @pytest.mark.parametrize("url,on_the_portal", [
         ("https://ckan.publishing.service.gov.uk/dataset/pkg/resource/file/download/file.csv", True),

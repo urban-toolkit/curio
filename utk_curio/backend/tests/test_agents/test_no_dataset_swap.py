@@ -268,8 +268,12 @@ class TestALoaderIsNeverBuiltOnAnotherDataset:
         this source: then the next Build & validate builds the loader on it."""
         user, token = user_and_token
         listed = _a_dataset(user, "Bilby counts")
+        # The builder's first round after the pick reads the id the loader
+        # named, which the pick's tie refuses. A round that reads the Data
+        # widget no longer reads that id: the pick sets the widget to the
+        # picked dataset (step 5.24, ``test_a_pick_names_its_source.py``).
         h = _Harness(client, user, token, monkeypatch, discover_replies=[_catalog_candidates((listed, "Bilby counts", 90))],
-                     dl_replies=[CHIP if where == "widget" else _reads(TYPO), _reads(listed)])
+                     dl_replies=[_reads(TYPO), _reads(listed)])
         _in_the_dataflow(h, listed)
         if where == "widget":
             _the_loader_names(h, h.ukey, widget=TYPO)
