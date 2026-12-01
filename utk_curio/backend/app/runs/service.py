@@ -363,6 +363,16 @@ def _event_for(kind: str, payload: dict, text, ran_by) -> dict:
         reply is not None and any(reply.get(key) for key in ("stdout", "stderr"))
     )
     if not printed or text.may_read({"reads": (reply or {}).get("reads")}, ran_by=ran_by or ""):
+        # What it printed names no path into Curio's state folders, as a
+        # record a reader reads does (``RunText.shown``).
+        reads = (reply or {}).get("reads")
+        read = reads.get("datasets") if isinstance(reads, dict) else ()
+        for key in run_text.TEXT_FIELDS:
+            if key in out:
+                out[key] = run_text.without_server_paths(out[key], read)
+        if reply is not None:
+            out["reply"] = {key: run_text.without_server_paths(value, read) if key in ("stdout", "stderr") else value
+                            for key, value in out["reply"].items()}
         return out
     for key in run_text.TEXT_FIELDS:
         if key in out:

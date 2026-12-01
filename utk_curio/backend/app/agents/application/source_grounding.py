@@ -1271,9 +1271,21 @@ def dataset_ids_named_by(node: dict | None) -> set[str]:
     (:func:`written_dataset_ids`). The one reader of what a node names:
     ``grounding.datasets_named_by`` splits it by a listing, and the end of a
     loader's wait for another search reads it of the loader as it is now
-    (``dataset_resolution.search_ended``)."""
+    (``dataset_resolution.search_ended``).
+
+    A widget an input picks for (``options.pickedBy``) names none of its
+    choices: the node loads whichever of them its input picks, so none of
+    them is what the node names, and none ties it, sends it to its Dataset
+    Finder or gives way to a pick on its card."""
     node = node if isinstance(node, dict) else {}
-    return set(dataset_widget_ids(node)) | written_dataset_ids([str(node.get("goal") or "")])
+    metadata = node.get("metadata") if isinstance(node.get("metadata"), dict) else {}
+    widgets = metadata.get("widgets") if isinstance(metadata.get("widgets"), list) else []
+    own = {**node, "metadata": {**metadata, "widgets": [
+        widget for widget in widgets
+        if not (isinstance(widget, dict) and isinstance(widget.get("options"), dict)
+                and "pickedBy" in widget["options"])
+    ]}}
+    return set(dataset_widget_ids(own)) | written_dataset_ids([str(node.get("goal") or "")])
 
 
 #: The words :data:`_TOKEN_SPLIT_RE` splits a text into.

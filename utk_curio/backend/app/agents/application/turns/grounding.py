@@ -434,6 +434,41 @@ def _names_none_held(ctx) -> bool:
     return bool(named) and not source_grounding.named_dataset_ids(sorted(named), getattr(ctx, "catalog_ids", None) or {})
 
 
+def unlisted_named(ctx) -> list[str]:
+    """The ids a loader's Dataset Finder is told its listing holds no dataset
+    by (``delegates.named_not_listed``): the datasets the loader of the
+    grounding context *ctx* names (``GroundingContext.named``), when the
+    listing *ctx* was read with holds none of them (:func:`_names_none_held`);
+    none else. The one reading of them, for the ask a build or a Solve makes
+    of the Finder (``dataset_resolution.initiate``), and through
+    :func:`unlisted_for` for a chat's ask of it and for its own chat."""
+    return sorted(getattr(ctx, "named", None) or ()) if _names_none_held(ctx) else []
+
+
+def unlisted_for(user_key: str, project_id: str, node_id: object, *, asker=None) -> list[str]:
+    """:func:`unlisted_named` of the node *node_id*, read as a build's round
+    of it is (:func:`_grounding_context`): a data-loading node, tied to what
+    it names unless the user's pick resolved its source
+    (:func:`_names_unless_picked`, :func:`_tie_to_what_it_names`), against
+    the Data Catalog listing of *asker*, else of the request's account, the
+    dataflow's datasets as it lists them (:func:`_catalog_listing_items`).
+    None for no such node, or when the listing cannot be read: then nothing
+    is said of it."""
+    if not isinstance(node_id, str) or not node_id:
+        return []
+    spec = dataflow_docs.read(user_key, project_id) or {}
+    node = next((n for n in (spec.get("dataflow") or {}).get("nodes") or []
+                 if isinstance(n, dict) and n.get("id") == node_id), None)
+    if node is None or not source_grounding.loads_dataset(node.get("type"), agents_roster._roster_templates(
+            user_key, project_id)):
+        return []
+    items = _catalog_listing_items(project_id, user=asker)
+    if items is None:
+        return []
+    ctx = source_grounding.GroundingContext(catalog_ids=_catalog_grounding_refs(project_id, items)[1])
+    return unlisted_named(_tie_to_what_it_names(ctx, _names_unless_picked(spec, node, user_key=user_key)))
+
+
 def datasets_named_by(node: dict | None, catalog_ids: dict | None) -> tuple[set[str], set[str]]:
     """The Data Catalog datasets *node* names, ``(held, unheld)`` by the
     listing *catalog_ids* (``GroundingContext.catalog_ids``): what it names in
@@ -996,7 +1031,7 @@ def _source_resolver(
             lookups=lookups,
             # What it names that the asker's listing holds none of, which its
             # Finder is told the listing holds no dataset by.
-            unlisted=sorted(getattr(grounding_ctx, "named", None) or ()) if _names_none_held(grounding_ctx) else (),
+            unlisted=unlisted_named(grounding_ctx),
         )
         if started["status"] == "awaiting":
             return {"state": "awaiting", "detail": started["detail"],

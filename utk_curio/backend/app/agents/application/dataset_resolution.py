@@ -347,7 +347,12 @@ def replaced_by_the_pick(node: dict | None, listing) -> set[str]:
     (``source_grounding.dataset_ids_named_by``, ``named_dataset_ids``);
     or, when it names none of those, as for a card its Finder's own chat
     offered, the one id it names, when it names one. A dataset of the
-    listing the loader names beside them stays."""
+    listing the loader names beside them stays. None of them when the
+    listing could not be read (*listing* None): nothing then tells what sent
+    the loader to its card, so the pick names itself on the loader's one Data
+    widget alone (:func:`name_the_pick`)."""
+    if listing is None:
+        return set()
     own = source_grounding.dataset_ids_named_by(node)
     unheld = {dataset_id for dataset_id in own if not source_grounding.named_dataset_ids([dataset_id], listing or ())}
     if unheld:
@@ -1615,10 +1620,11 @@ def initiate(
     (:func:`_mirror_candidates_turn`).
 
     *unlisted* are the ids the node names that the asker's listing holds
-    none of (``grounding._names_none_held``), which its Finder's task names
-    as ones its listing holds no dataset by (``delegates.named_not_listed``):
-    told nothing, it took a row of the listing for what the node names (dev
-    check of 11-30, side finding 2).
+    none of (``grounding.unlisted_named``), which its Finder's task names
+    as ones its listing holds no dataset by (``delegates.named_not_listed``,
+    through the enrichment every ask of a Finder goes through,
+    ``delegates._dataset_discover_inputs``): told nothing, it took a row of
+    the listing for what the node names (dev check of 11-30, side finding 2).
 
     *asker* is the person the run is for, which a Solve's thread names (its
     ``acting_user``) where no request does: the delegated run holds the
@@ -1692,9 +1698,8 @@ def initiate(
         inputs["nodeContext"] = composed
     inputs = delegates._enriched_delegate_inputs(
         user_key, project_id, loop_ctx, DISCOVER, inputs, catalog_rows=catalog_rows, delegate=resolution.manifest,
+        unlisted=list(unlisted or ()),
     )
-    if unlisted:
-        inputs[delegates.NAMED_NOT_LISTED] = delegates.named_not_listed(unlisted)
     status, text, _child, _home = delegates._run_delegate_traced(
         user_key, project_id, resolution.coord, DISCOVER, inputs, config,
         parent_execution_id=parent_execution_id,

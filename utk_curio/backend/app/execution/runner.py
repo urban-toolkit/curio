@@ -682,14 +682,20 @@ def run_through_node(
             }
         except Exception as exc:
             # Sandbox down / transport error: infrastructure, never the node.
-            report["infrastructure"] = str(exc)[:300]
-            report["error"] = f"sandbox unreachable: {str(exc)[:300]}"
+            # Its words name no path into Curio's state folders, as a run's.
+            failure = run_text.without_server_paths(str(exc), dataset_paths)
+            report["infrastructure"] = failure[:300]
+            report["error"] = f"sandbox unreachable: {failure[:300]}"
             return report
         duration_ms = int((time.monotonic() - t0) * 1000)
         out = result.get("output") or {}
         ok = bool(str(out.get("path") or ""))
-        stderr_text = str(result.get("stderr") or "")
-        stdout_raw = result.get("stdout")
+        # What the run printed, as every reader of the report and the journal
+        # reads it, a Solve's rounds, its card and its builder among them: no
+        # path into Curio's state folders, a dataset the run was handed by its
+        # id (``run_text.without_server_paths``), before any tail is cut.
+        stderr_text = run_text.without_server_paths(str(result.get("stderr") or ""), dataset_paths)
+        stdout_raw = run_text.without_server_paths(result.get("stdout"), dataset_paths)
         stdout_text = (
             "\n".join(str(line) for line in stdout_raw)
             if isinstance(stdout_raw, list)
