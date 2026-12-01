@@ -130,11 +130,18 @@ def _told(path: str, inside: list[str], paths: dict[str, str], ids: set[str]) ->
     """What *path*, a path into a state folder whose folders under it are
     *inside*, is told as: a dataset its run was handed, the file it was
     handed by its id alone, another file of its folder by its place there and
-    its id; else :data:`A_FILE`."""
+    its id; else :data:`A_FILE`. A file a pip install of Curio downloads on
+    first use (``left_out_files.FETCHED``) stays as it is: no account holds
+    it, and the message of a download that failed says where to save it by
+    hand."""
+    from utk_curio.backend.app.datasets.infrastructure.left_out_files import FETCHED
+
     for dataset_id, handed in paths.items():
         if path == handed:
             return f"the dataset {dataset_id}"
     rest = inside[1:] if inside[:1] == ["test"] else inside
+    if rest[:1] == [FETCHED]:
+        return path
     if len(rest) >= 4 and rest[0] == "users" and rest[2] == "datasets":
         folder = _DATASET_FOLDER.match(rest[3])
         if folder is not None and folder.group("id") in ids:
