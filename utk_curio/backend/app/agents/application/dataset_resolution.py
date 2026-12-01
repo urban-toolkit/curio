@@ -432,10 +432,12 @@ def pick_plan(node: dict | None, picks, replaced) -> dict | None:
     The picks that name a dataset count in the order they were picked, a
     download still running among them. The loader's one widget takes the
     first of them whatever it holds; with several, each that holds a
-    replaced id takes one, one pick to each in their order when there are
-    as many (``paired``), else the first. So a pick lands on its own widget
-    beside a download, and the download, which names its dataset only when
-    it lands, lands on its own (:func:`name_the_pick`)."""
+    replaced id takes one, one pick to each in their order while there are
+    picks enough (``paired``), else the first. So a pick lands on its own
+    widget beside a download, and the download, which names its dataset only
+    when it lands, lands on its own (:func:`name_the_pick`). A download that
+    fails is no pick any more: the plan is read again from the picks left
+    (:func:`settle_failed_downloads`)."""
     if not isinstance(node, dict):
         return None
     sources = _dataset_picks(picks)
@@ -447,7 +449,7 @@ def pick_plan(node: dict | None, picks, replaced) -> dict | None:
     targets = list(range(len(held))) if len(held) == 1 else [
         at for at, value in enumerate(held) if isinstance(value, str) and value in gone
     ]
-    paired = len(targets) == len(sources) > 1
+    paired = len(sources) >= len(targets) > 1
     return {"paired": paired, "targets": [
         {"at": at, "held": held[at], "pick": _pick_key(sources[order] if paired else sources[0])}
         for order, at in enumerate(targets)
@@ -1140,8 +1142,12 @@ def settle_failed_downloads(spec: dict, failed: dict[str, str]) -> list[str]:
     what comes of the pick says why (:func:`download_failed_next`); beside
     another source it says why alone. A pick recorded before picks kept
     their row is its resource's row, by its coordinate, which the card finds
-    it by (:func:`downloads_failed`). Returns the attachment ids that
-    changed."""
+    it by (:func:`downloads_failed`). What waited on the loader for the
+    download, a Data widget and its goal's word for what the pick replaced,
+    is named by the picks left, as if it had never been picked
+    (:func:`pick_plan`, :func:`name_the_pick`), unless the user changed the
+    loader's code or widgets since the pick, as a landing does
+    (:func:`settle_acquisitions`). Returns the attachment ids that changed."""
     changed: list[str] = []
     for record in attachments.list_attachments(spec):
         state = record.get(RECORD_KEY)
@@ -1161,6 +1167,18 @@ def settle_failed_downloads(spec: dict, failed: dict[str, str]) -> list[str]:
             ended.append(picks[index])
         if not ended:
             continue
+        node = _node_of(spec, record)
+        since = held_since(state.get("held"), node)
+        downloading = any(_names_no_dataset_yet(p) for p in picks)
+        if not (since.code or since.datasets):
+            plan = pick_plan(node, picks, state.get("replaces"))
+            if name_the_pick(node, picks, state.get("replaces"), plan):
+                state["held"] = held_by(node)
+            if plan is not None and downloading:
+                state["plan"] = plan
+        if not downloading:
+            state.pop("replaces", None)
+            state.pop("plan", None)
         state["status"] = selection_status(picks)
         # What came next was the download: it failed.
         state["next"] = download_failed_next(ended[0]) if state["status"] == STATE_CANDIDATES_PENDING else sentence(
