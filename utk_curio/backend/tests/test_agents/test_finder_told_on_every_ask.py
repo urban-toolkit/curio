@@ -361,15 +361,16 @@ class TestAListingThatCouldNotBeRead:
     def test_a_loader_naming_an_id_asks_its_finder_before_any_round_while_another_source_is_at_hand(
         self, client, people, tmp_curio, monkeypatch, asked_by
     ):
-        """Step 5.33 of the agent chat plan, from #1693's review, a guard: with
-        the listing unread, no round can load the id the loader names (the
-        gate finds no dataset by it), and a round that loads anything else
-        builds the loader on another source, which #1673 forbids. So bob's
-        Build & validate, and his Solve, of the loader ask its Dataset Finder
-        before any round, as #1673's rule does for an id the listing holds
-        none of, though the loader's goal also names a URL a round's check
-        would accept; nothing is built or run, and the Finder is told nothing
-        of the id."""
+        """Step 5.33 of the agent chat plan, from #1693's review, a guard:
+        while no read of the listing works, no round can load the id the
+        loader names (the gate finds no dataset by it, and a Solve's gate
+        reads the listing again to no avail), and a round that loads anything
+        else builds the loader on another source, which #1673 forbids. So
+        bob's Build & validate, and his Solve, of the loader ask its Dataset
+        Finder before any round, as #1673's rule does for an id the listing
+        holds none of, though the loader's goal also names a URL a round's
+        check would accept; nothing is built or run, and the Finder is told
+        nothing of the id."""
         from utk_curio.backend.app.agents.application.turns import grounding
         from utk_curio.backend.tests.test_agents.test_dataset_discovery_routes import URL, _Asked
 
@@ -388,3 +389,45 @@ class TestAListingThatCouldNotBeRead:
         assert h.node_content(h.load) == "" and h.exec_payloads == []
         told = _inputs(h.discover_calls[-1]).get("namedNotListed")
         assert told is None, told
+
+    def test_a_solve_whose_first_read_of_the_listing_failed_decides_on_a_read_that_works(
+        self, client, people, tmp_curio, monkeypatch
+    ):
+        """From this step's review: a Solve reads the listing once when it
+        starts, and its gate reads it again for a round's code. When that
+        first read failed and a read now works, its first attempt at the
+        loader decides on the listing as it reads now, as a build's does on
+        each of its rounds: the dataset the loader names is listed, so its
+        builder is asked, the loader is built on that dataset, and its
+        Dataset Finder is not asked. Main decided on the failed read and sent
+        the loader to its Finder."""
+        from utk_curio.backend.app.agents.application.turns import grounding
+        from utk_curio.backend.tests.test_agents.test_dataset_discovery_routes import _Asked
+        from utk_curio.backend.tests.test_agents.test_no_dataset_swap import _ran
+        from utk_curio.backend.tests.test_agents.test_solve_waits_upstream import _asked_by_node
+
+        listed = people[3]
+        h = _his_dataflow(client, people, monkeypatch, named=listed)
+        # The node that reads the loader is answered by its own task, so the
+        # loader's builder counts only the loader's rounds.
+        _asked_by_node(h, monkeypatch, {h.stats: "df = input_0[0]\nreturn df.describe()"})
+        items, base = grounding._catalog_listing_items, grounding._solve_grounding_base
+        down = {"now": False}
+
+        def _items(project_id, user=None):
+            return None if down["now"] else items(project_id, user=user)
+
+        def _its_start_cannot_read_the_listing(*args, **kwargs):
+            down["now"] = True
+            try:
+                return base(*args, **kwargs)
+            finally:
+                down["now"] = False
+
+        monkeypatch.setattr(grounding, "_catalog_listing_items", _items)
+        monkeypatch.setattr(grounding, "_solve_grounding_base", _its_start_cannot_read_the_listing)
+        asked = _Asked(h)
+        load = h.solve()["results"][h.load]
+        assert asked.of_the_loader() == {"the loader's Node Builder": 1, "its Dataset Finder": 0}, asked.counts()
+        assert load["status"] == "solved", load
+        assert _ran(h, listed), h.exec_payloads

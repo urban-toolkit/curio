@@ -219,9 +219,10 @@ describe("AgentDatasetCandidatesCard — dev/114 the Node Builder chat variant",
       "Build the data-loading node. Fetch from: NOAA Climate Data API (https://api.noaa.gov).",
     );
     fireEvent.click(screen.getByRole("checkbox", { name: "Select Cities" }));
+    // The rows in the order they were ticked, across both lanes (step 5.33).
     expect(onComposePrompt).toHaveBeenLastCalledWith(
-      "Build the data-loading node. Load from the Data Catalog: Cities (imported.abc@1); " +
-        "fetch from: NOAA Climate Data API (https://api.noaa.gov).",
+      "Build the data-loading node. Fetch from: NOAA Climate Data API (https://api.noaa.gov); " +
+        "load from the Data Catalog: Cities (imported.abc@1).",
     );
     // Still only the read-only buttons, How to get it and View details; the
     // prompt stays the vehicle (docs/06).
