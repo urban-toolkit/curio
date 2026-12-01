@@ -567,7 +567,10 @@ def name_the_pick(node: dict | None, picks, replaced, plan: dict | None = None) 
     sources = _dataset_picks(picks)
     named = list(dict.fromkeys(str(pick["datasetId"]) for pick in sources if pick.get("datasetId")))
     downloading = any(_names_no_dataset_yet(pick) for pick in sources)
-    gone = {str(dataset_id) for dataset_id in replaced or ()} - set(named)
+    # An id as its words and widgets may write it, with its version or
+    # without (``source_grounding.bare_dataset_id``), read one way.
+    bare = source_grounding.bare_dataset_id
+    gone = {bare(str(dataset_id)) for dataset_id in replaced or ()} - {bare(dataset_id) for dataset_id in named}
     plain = _plain_dataset_widgets(node)
     # What each widget that held a replaced id holds once named, by the id it
     # held, in the widgets' order; None for one whose pick names no dataset yet.
@@ -588,22 +591,24 @@ def name_the_pick(node: dict | None, picks, replaced, plan: dict | None = None) 
             widget["value"] = holds = dataset_id
             changed = True
         if plan.get("paired"):
-            took.setdefault(str(target.get("held")), []).append(None if dataset_id is None else holds)
+            took.setdefault(bare(str(target.get("held"))), []).append(None if dataset_id is None else holds)
     goal = node.get("goal")
     if isinstance(goal, str):
         renamed = goal
-        for dataset_id in sorted(gone):
-            if dataset_id in took:
-                held = took[dataset_id]
+        for word in sorted(gone):
+            if word in took:
+                values = took[word]
+                kept = [value is not None and bare(str(value)) == word for value in values]
                 # A word that a widget keeping the id still writes after its
                 # renaming waits until nothing downloads, so that it is renamed
-                # once: the record lets go of what the pick replaced then.
-                waits = None in held or (downloading and dataset_id in held)
-                new = None if waits else " and ".join(dict.fromkeys(str(value) for value in held))
+                # once: the record lets go of what the pick replaced then. One
+                # every widget of which keeps the id stays as the goal wrote it.
+                waits = None in values or all(kept) or (downloading and any(kept))
+                new = None if waits else " and ".join(dict.fromkeys(str(value) for value in values))
             else:
                 new = None if downloading else " and ".join(named)
-            if new and new != dataset_id:
-                renamed = source_grounding.renamed_dataset_ids(renamed, {dataset_id}, new)
+            if new:
+                renamed = source_grounding.renamed_dataset_ids(renamed, {word}, new)
         if renamed != goal:
             node["goal"] = renamed
             changed = True

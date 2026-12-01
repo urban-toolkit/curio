@@ -1233,7 +1233,11 @@ _DATASET_TOKEN_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@-]*")
 _VERSION_SUFFIX_RE = re.compile(r"@\d+$")
 
 
-def _bare_dataset_id(value: str) -> str:
+def bare_dataset_id(value: str) -> str:
+    """*value*, a dataset id as a text writes it, without the punctuation
+    that ends it or its ``@<version>``: the one form every reading of an id
+    here compares, so ``x@1`` and ``x`` name one dataset, as a pick's renaming
+    of the words that write it (:func:`renamed_dataset_ids`) reads them."""
     return _VERSION_SUFFIX_RE.sub("", value.rstrip("._-@"))
 
 
@@ -1243,13 +1247,13 @@ def named_dataset_ids(texts, catalog_ids) -> set[str]:
     that only begins a longer one is not named by it."""
     by_bare: dict[str, set[str]] = {}
     for dataset_id in catalog_ids or {}:
-        by_bare.setdefault(_bare_dataset_id(str(dataset_id)), set()).add(str(dataset_id))
+        by_bare.setdefault(bare_dataset_id(str(dataset_id)), set()).add(str(dataset_id))
     named: set[str] = set()
     for text in texts or ():
         if not isinstance(text, str):
             continue
         for token in _DATASET_TOKEN_RE.findall(text):
-            named |= by_bare.get(_bare_dataset_id(token), set())
+            named |= by_bare.get(bare_dataset_id(token), set())
     return named
 
 
@@ -1288,7 +1292,7 @@ def written_dataset_ids(texts) -> set[str]:
         for word in _TOKEN_SPLIT_RE.split(text):
             if classify_literal(word.strip().rstrip(_TRAILING_PUNCT)) in ("url", "path"):
                 continue
-            written |= {bare for bare in map(_bare_dataset_id, _DATASET_TOKEN_RE.findall(word))
+            written |= {bare for bare in map(bare_dataset_id, _DATASET_TOKEN_RE.findall(word))
                         if _written_as_an_id(bare)}
     return written
 
@@ -1334,16 +1338,18 @@ def renamed_dataset_ids(text: str, gone, new: str) -> str:
     :func:`written_dataset_ids` reads a word (a whole token, its version
     suffix and trailing punctuation left out; a URL or a path holds none),
     written as *new* instead: a pick names its dataset in the goal of the
-    loader it is for (``dataset_resolution.name_the_pick``). The punctuation
-    after such a word and every other word stay as they were, so an id that
-    begins another, longer one renames only itself."""
-    gone = {str(dataset_id) for dataset_id in gone or ()}
+    loader it is for (``dataset_resolution.name_the_pick``). An id of *gone*
+    is read the same way (:func:`bare_dataset_id`), so ``x@1`` renames the
+    words ``x`` and ``x@1`` alike. The punctuation after such a word and every
+    other word stay as they were, so an id that begins another, longer one
+    renames only itself."""
+    gone = {bare_dataset_id(str(dataset_id)) for dataset_id in gone or ()}
     if not gone or not isinstance(text, str):
         return text
 
     def _token(found: re.Match) -> str:
         token = found.group(0)
-        if _bare_dataset_id(token) not in gone:
+        if bare_dataset_id(token) not in gone:
             return token
         return new + token[len(token.rstrip("._-@")):]
 
