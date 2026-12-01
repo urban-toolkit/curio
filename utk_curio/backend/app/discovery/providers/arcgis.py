@@ -270,10 +270,11 @@ class ArcgisProvider(BaseProvider):
         service = service_root(self._layer_url(resource_id))
         if service is not None and on_base(where, service):
             return where
+        host = url_host(where)
         raise ResourceNotFound(
-            f"Curio refused to download the file {self.manifest.name} made from "
-            f"{url_host(where) or 'an address with no single reading'}: it downloads such a file only from "
-            f"{url_host(self.base) or self.base} or from the layer's own service"
+            f"Curio refused to download the file {self.manifest.name} made: it is "
+            f"{f'on {host}' if host else 'at an address with no single reading'}, and Curio downloads such a file "
+            f"only from {url_host(self.base) or self.base} or from the layer's own service"
         )
 
     def _layer_url(self, resource_id: str) -> str:

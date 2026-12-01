@@ -340,20 +340,39 @@ def held_since(kept: dict | None, node: dict | None, *, engine: str | None = Non
     return Since(changed, now - held, held - now)
 
 
-def name_the_pick(node: dict | None, picks) -> bool:
+def replaced_by_the_pick(node: dict | None, listing) -> set[str]:
+    """The ids the loader *node* names that a pick on its card takes the
+    place of: what sent it to its card, the ids it names that the asker's
+    listing *listing* (its ids) holds none of, as #1673's rule reads them
+    (``source_grounding.dataset_ids_named_by``, ``named_dataset_ids``);
+    or, when it names none of those, as for a card its Finder's own chat
+    offered, the one id it names, when it names one. A dataset of the
+    listing the loader names beside them stays."""
+    own = source_grounding.dataset_ids_named_by(node)
+    unheld = {dataset_id for dataset_id in own if not source_grounding.named_dataset_ids([dataset_id], listing or ())}
+    if unheld:
+        return unheld
+    goal = str((node or {}).get("goal") or "") if isinstance(node, dict) else ""
+    named = own | source_grounding.named_dataset_ids([goal], listing or ())
+    return named if len(named) == 1 else set()
+
+
+def name_the_pick(node: dict | None, picks, replaced) -> bool:
     """Name on the loader *node* the Data Catalog datasets *picks*, the user's
-    pick on its card, names: the ids the node names that the pick does not
-    (``source_grounding.dataset_ids_named_by``) give way to the picked ones.
-    Each of its dataset widgets that holds such an id, a widget an input
-    picks for excepted, takes the first picked dataset, and so does its one
-    such widget whatever it holds; each word its goal writes as such an id
-    gives way to the picked ids (``source_grounding.renamed_dataset_ids``).
-    The batched dev check of 11-30 found the widget and the goal still naming
-    the old id after a pick, while the loader's code loaded the pick (side
-    finding 4). Changes *node* in place, for its caller to write with what
-    the pick changes beside it, as one change; False, changing nothing, when
-    the pick names no Data Catalog dataset yet, as a download still running
-    does, or the node already names it alone."""
+    pick on its card, names, in place of *replaced* (:func:`replaced_by_the_pick`).
+    The loader's one dataset widget, a widget an input picks for excepted,
+    takes the first picked dataset whatever it holds; with several, each that
+    holds a replaced id takes one, one picked dataset to each when there are
+    as many, else the first. Each word its goal writes as a replaced id gives
+    way to the one dataset its widget took when the picks went one to each
+    widget, else to all the picked ones
+    (``source_grounding.renamed_dataset_ids``). The batched dev check of
+    11-30 found the widget and the goal still naming the old id after a
+    pick, while the loader's code loaded the pick (side finding 4). Changes
+    *node* in place, for its caller to write with what the pick changes
+    beside it, as one change; False, changing nothing, when the pick names
+    no Data Catalog dataset yet, as a download still running does, or the
+    node names it already."""
     if not isinstance(node, dict):
         return False
     picked = list(dict.fromkeys(
@@ -362,8 +381,7 @@ def name_the_pick(node: dict | None, picks) -> bool:
     ))
     if not picked:
         return False
-    gone = source_grounding.dataset_ids_named_by(node) - set(picked)
-    changed = False
+    gone = {str(dataset_id) for dataset_id in replaced or ()} - set(picked)
     metadata = node.get("metadata") if isinstance(node.get("metadata"), dict) else {}
     widgets = metadata.get("widgets") if isinstance(metadata.get("widgets"), list) else []
     plain = [
@@ -371,16 +389,28 @@ def name_the_pick(node: dict | None, picks) -> bool:
         if isinstance(widget, dict) and widget.get("type") == "dataset"
         and "pickedBy" not in (widget.get("options") if isinstance(widget.get("options"), dict) else {})
     ]
-    for widget in plain:
-        held = widget["value"] if "value" in widget else widget.get("default")
-        if held != picked[0] and ((isinstance(held, str) and held in gone) or len(plain) == 1):
-            widget["value"] = picked[0]
+    held = [widget["value"] if "value" in widget else widget.get("default") for widget in plain]
+    targets = list(range(len(plain))) if len(plain) == 1 else [
+        at for at, value in enumerate(held) if isinstance(value, str) and value in gone
+    ]
+    paired = len(targets) == len(picked) > 1
+    took: dict[str, str] = {}
+    changed = False
+    for order, at in enumerate(targets):
+        dataset_id = picked[order] if paired else picked[0]
+        if paired:
+            took[held[at]] = dataset_id
+        if held[at] != dataset_id:
+            plain[at]["value"] = dataset_id
             changed = True
     goal = node.get("goal")
-    renamed = source_grounding.renamed_dataset_ids(goal, gone, " and ".join(picked)) if isinstance(goal, str) else goal
-    if renamed != goal:
-        node["goal"] = renamed
-        changed = True
+    if isinstance(goal, str):
+        renamed = goal
+        for dataset_id in sorted(gone):
+            renamed = source_grounding.renamed_dataset_ids(renamed, {dataset_id}, took.get(dataset_id, " and ".join(picked)))
+        if renamed != goal:
+            node["goal"] = renamed
+            changed = True
     return changed
 
 
@@ -1084,14 +1114,18 @@ def settle_acquisitions(spec: dict, held: dict) -> list[str]:
                 settled = True
         if not settled:
             continue
-        # The dataset the download landed as is named on the loader, as a
-        # pick names its dataset (:func:`name_the_pick`), unless the user
-        # changed the loader since the pick, and what the record keeps of the
-        # loader holds it, so the landing reads as no change of the user's.
+        # The dataset the download landed as is named on the loader in place
+        # of what the pick replaced (``replaces``, :func:`record_selection`),
+        # as a pick names its dataset (:func:`name_the_pick`), unless the user
+        # changed the loader's code or widgets since the pick; what the record
+        # keeps of the loader then holds it, so the landing reads as no change
+        # of the user's.
         node = _node_of(spec, record)
         since = held_since(state.get("held"), node)
-        if not (since.code or since.datasets) and name_the_pick(node, picks):
+        if not (since.code or since.datasets) and name_the_pick(node, picks, state.get("replaces")):
             state["held"] = held_by(node)
+        if not any(_names_no_dataset_yet(p) for p in picks):
+            state.pop("replaces", None)
         if not any(_needs_install(p) for p in picks if isinstance(p, dict)):
             state["status"] = STATE_RESOLVED
         # What the pick said came next was the download: it landed.
@@ -1122,8 +1156,13 @@ def _catalog_row(catalog_rows: list[dict] | None, dataset_id: str) -> dict | Non
 
 
 def record_selection(spec: dict, attachment_id: str, rows: list[dict], *,
-                     picked_from: str | None = None) -> dict | None:
+                     picked_from: str | None = None, listing=None) -> dict | None:
     """Record the confirmed selection on the node's Dataset Finder attachment.
+
+    The pick is named on the node (:func:`name_the_pick`) in place of what
+    sent it to its card, read against *listing*, the ids of the picker's
+    Data Catalog listing (:func:`replaced_by_the_pick`); while a pick names
+    no dataset yet, the record keeps what it replaces (``replaces``).
 
     A catalog pick that is not installed yet leaves the node
     ``awaiting-install`` — the reviewed ``dataset.install`` lane owns that
@@ -1137,11 +1176,14 @@ def record_selection(spec: dict, attachment_id: str, rows: list[dict], *,
     record = attachments.get_attachment(spec, attachment_id)
     if record is None:
         return None
-    # The pick is the loader's source: its dataset widget and the id its goal
-    # writes name it from now on (:func:`name_the_pick`), in the same spec,
-    # which its caller writes as one change, before what the record keeps of
-    # the loader is read, so the record holds the loader as the pick left it.
-    name_the_pick(_node_of(spec, record), rows)
+    # The pick is the loader's source: it names its dataset on the loader in
+    # place of what sent the loader to its card (:func:`name_the_pick`), in
+    # the same spec, which its caller writes as one change, before what the
+    # record keeps of the loader is read, so the record holds the loader as
+    # the pick left it.
+    node = _node_of(spec, record)
+    replaced = replaced_by_the_pick(node, listing)
+    name_the_pick(node, rows, replaced)
     # dev/132: a dataset the user brought in themselves after the card was
     # minted (the Import button under a portal row's download steps) is
     # ``imported``: its file is in their own account store and
@@ -1162,12 +1204,21 @@ def record_selection(spec: dict, attachment_id: str, rows: list[dict], *,
         **({"pickedFrom": picked_from} if picked_from else {}),
         # A pick that waits, for its install or for another pick, waits on
         # what the node holds now: the pick came after it.
-        "held": held_by(_node_of(spec, record)),
+        "held": held_by(node),
+        # What a pick that names no dataset yet, a download still running,
+        # takes the place of once it lands (``settle_acquisitions``).
+        **({"replaces": sorted(replaced)} if replaced and any(_names_no_dataset_yet(row) for row in rows) else {}),
     }
     _set_askers(state, askers_of(previous))
     record[RECORD_KEY] = state
     record["revision"] = int(record.get("revision", 1)) + 1
     return record[RECORD_KEY]
+
+
+def _names_no_dataset_yet(pick: object) -> bool:
+    """Whether *pick* is a Data Catalog pick whose download still runs: it
+    names its dataset once that lands (:func:`settle_acquisitions`)."""
+    return isinstance(pick, dict) and pick.get("lane") == "catalog" and bool(pick.get("acquiring"))
 
 
 def record_asked(spec: dict, attachment_id: str, rows: list[dict]) -> dict | None:

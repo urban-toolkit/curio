@@ -86,12 +86,12 @@ def listed_of(project_id: str, user=None) -> set[str]:
 def datasets_in(items, listed=None) -> tuple[block.Dataset, ...]:
     """The rows of a Data Catalog listing read for a dataflow that the
     dataflow has installed, each with the line that loads it by its id, as
-    catalog.search gives a row its line (``tools._loader_line``): with
-    *listed* (:func:`listed_of`), only those the dataflow lists by the one
-    rule. A dataset whose id no code can name is left out: its line would
+    catalog.search gives a row its line (``catalog_item.loader_line_by_id``):
+    with *listed* (:func:`listed_of`), only those the dataflow lists by the
+    one rule. A dataset whose id no code can name is left out: its line would
     name its file's path on the server, which no agent is shown (dev check
     of 11-30, side finding 5)."""
-    from utk_curio.backend.app.agents.application import tools as agents_tools
+    from utk_curio.backend.app.datasets.domain.catalog_item import loader_line_by_id
 
     rows = []
     for item in items or ():
@@ -99,7 +99,7 @@ def datasets_in(items, listed=None) -> tuple[block.Dataset, ...]:
             continue
         if listed is not None and str(item["id"]) not in listed:
             continue
-        loader = agents_tools._loader_line(item)
+        loader = loader_line_by_id(item)
         if loader is None:
             continue
         rows.append(block.Dataset(id=str(item["id"]), title=str(item.get("title") or item["id"]),
