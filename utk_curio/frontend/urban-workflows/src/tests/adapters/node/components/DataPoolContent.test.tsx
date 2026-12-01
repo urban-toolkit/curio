@@ -351,6 +351,58 @@ describe('DataPoolContent', () => {
     expect(screen.queryByTestId('tabular-preview-row-notice')).toBeNull();
   });
 
+  // ---- a duration column reads in words, its count in the cell's tooltip ---
+
+  // A trip time (dropoff minus pickup) as the envelope sends it (#1685):
+  // counts of its unit, which its schema names, beside an int64 column of the
+  // same numbers.
+  const TRIPS = {
+    dataType: 'dataframe',
+    data: {
+      trip: [1, 2, 3],
+      trip_time: [1530000000, 3660000000, null],
+      counted: [1530000000, 3660000000, null],
+    },
+    schema: { trip: 'int64', trip_time: 'timedelta64[us]', counted: 'int64' },
+  };
+  const TRIP_ROWS = [
+    { trip: 1, trip_time: 1530000000, counted: 1530000000 },
+    { trip: 2, trip_time: 3660000000, counted: 3660000000 },
+    { trip: 3, trip_time: null, counted: null },
+  ];
+  /** Each body row's cells, as [text, tooltip]. */
+  const cellsOf = (container: HTMLElement) =>
+    Array.from(container.querySelectorAll('tbody tr')).map((tr) =>
+      Array.from(tr.querySelectorAll('td')).map((td) => [td.textContent, td.getAttribute('data-tooltip')]),
+    );
+  const TRIP_CELLS = [
+    [['1', null], ['25 min 30 s', '1530000000 microseconds'], ['1530000000', null]],
+    [['2', null], ['1 h 1 min', '3660000000 microseconds'], ['3660000000', null]],
+    [['3', null], ['null', null], ['null', null]],
+  ];
+
+  test("the server's preview: a timedelta64[us] column reads in words with its count in the tooltip, an int64 column stays a number", async () => {
+    mockFetchPreviewData.mockResolvedValue({ ...TRIPS, filename: 'trips-artifact' } as any);
+    const { container } = render(
+      <DataPoolContent
+        {...defaultProps}
+        tabData={[{ col: 1 }]}
+        data={{ nodeId: 'test-node', input: { filename: 'trips-artifact', dataType: 'dataframe' } }}
+      />
+    );
+
+    await screen.findByText('25 min 30 s');
+    expect(mockFetchPreviewData).toHaveBeenCalledWith('trips-artifact');
+    expect(cellsOf(container)).toEqual(TRIP_CELLS);
+  });
+
+  test("the pool's own rows: a duration column reads in words as its tab's envelope names it", () => {
+    const { container } = render(
+      <DataPoolContent {...defaultProps} tabData={[TRIPS]} tableData={TRIP_ROWS} />
+    );
+    expect(cellsOf(container)).toEqual(TRIP_CELLS);
+  });
+
   test("each select is labelled, and each mode worded, as contracts/nodeSettings.json says", () => {
     // The words an agent's review card and the backend say a pool's modes in;
     // read when the test runs, so a checkout without the file fails here alone.

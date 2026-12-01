@@ -125,6 +125,17 @@ const SUMMARY_SOURCE: InputSource = { title: "Summarize", type: "Python Computat
 const SHADOW_NOT_RUN: InputSource = { title: "Shadow over the ground", type: "Raster Calculator", status: "not-run" };
 const SHADOW_DONE: InputSource = { ...SHADOW_NOT_RUN, status: "done" };
 
+// A trip time (dropoff minus pickup) as `/get-preview` sends it (#1685):
+// counts of its unit, which its schema names, beside an int64 column of the
+// same numbers. The third trip has no dropoff.
+const TRIPS = {
+  dataType: "dataframe",
+  data: { counted: [1530000000, 3660000000, null], trip: [1, 2, 3], trip_time: [1530000000, 3660000000, null] },
+  schema: { counted: "int64", trip: "int64", trip_time: "timedelta64[us]" },
+  columns: ["trip", "trip_time", "counted"],
+};
+const TRIPS_SOURCE: InputSource = { title: "Trips", type: "Python Computation", status: "done" };
+
 let poolPreview: InputPreview;
 let tuplePreview: InputPreview;
 let loopPreviews: InputPreview[];
@@ -421,6 +432,29 @@ describe("caps and formatting", () => {
     expect(footOf(root)).toEqual(["first 5 of 73 rows, 6 of 9 columns"]);
   });
 
+  test("a duration column reads in words under its dtype, as a node's table reads it; an int64 column of the same numbers stays numbers", async () => {
+    const preview = await readInputPreview(TRIPS);
+    const root = show({
+      inner: "input_0",
+      scope: scopeOf([{ slot: 0, label: "Python Computation" }]),
+      data: { inputs: { 0: state(TRIPS_SOURCE, preview) } },
+    });
+    const [table] = tablesOf(root);
+    expect(table.columns).toEqual([
+      ["trip", "int64"],
+      ["trip_time", "timedelta64[us]"],
+      ["counted", "int64"],
+    ]);
+    expect(table.rows).toEqual([
+      ["1", "25 min 30 s", "1530000000"],
+      ["2", "1 h 1 min", "3660000000"],
+      ["3", "null", "null"],
+    ]);
+    // The preview is a tooltip already: its cells ask for none of their own,
+    // and the dtype under the column's name says what the count is.
+    expect(root.querySelector("td[data-tooltip]")).toBeNull();
+  });
+
   test("each cell ends in an ellipsis at its column's share of the card, so the columns it says it shows fit", () => {
     // The card's 480 px, less its padding and border, holds n shares and the gaps between them.
     for (let columns = 1; columns <= 6; columns += 1) {
@@ -497,6 +531,27 @@ describe("a column", () => {
     expect(headOf(root)).toBe("mean column of input_0");
     expect(linesOf(root)).toEqual(["Not run yet. Its type and values come after a run of Shadow over the ground."]);
   });
+
+  test("a duration column: its first values and its range in words, as the table's cells read; an int64 column stays numbers", async () => {
+    const preview = await readInputPreview(TRIPS);
+    const data = { inputs: { 0: state(TRIPS_SOURCE, preview) } };
+    const scope = scopeOf([{ slot: 0, label: "Python Computation", columns: TRIPS.columns, dtypes: TRIPS.schema }]);
+
+    const tripTime = show({ inner: "input_0.trip_time", scope, data });
+    expect(headOf(tripTime)).toBe("trip_time column of input_0 · timedelta64[us]");
+    expect(linesOf(tripTime)).toEqual([
+      "25 min 30 s, 1 h 1 min, null",
+      "range 25 min 30 s to 1 h 1 min in all 3 rows · 1 empty value",
+    ]);
+    cleanup();
+
+    const counted = show({ inner: "input_0.counted", scope, data });
+    expect(headOf(counted)).toBe("counted column of input_0 · int64");
+    expect(linesOf(counted)).toEqual([
+      "1530000000, 3660000000, null",
+      "range 1530000000 to 3660000000 in all 3 rows · 1 empty value",
+    ]);
+  });
 });
 
 describe("the stacked inputs", () => {
@@ -563,6 +618,20 @@ describe("the stacked inputs", () => {
     const root = show({ inner: "inputs.scenario_name", scope: scopeOf(LOOP_INPUTS), data: loopRun() });
     expect(headOf(root)).toBe("scenario_name field of inputs · str");
     expect(linesOf(root)).toEqual(["Existing, Towers removed", "2 distinct values in all 2 rows · no empty values"]);
+  });
+
+  test("inputs.trip_time, a duration field over both boxes' trips: its values and its range in words", async () => {
+    const trips = await readInputPreview(TRIPS);
+    const root = show({
+      inner: "inputs.trip_time",
+      scope: scopeOf(LOOP_INPUTS),
+      data: { inputs: { 0: state(TRIPS_SOURCE, trips), 1: state(TRIPS_SOURCE, trips) } },
+    });
+    expect(headOf(root)).toBe("trip_time field of inputs · timedelta64[us]");
+    expect(linesOf(root)).toEqual([
+      "25 min 30 s, 1 h 1 min, null, 25 min 30 s, 1 h 1 min, ...",
+      "range 25 min 30 s to 1 h 1 min in all 6 rows · 2 empty values",
+    ]);
   });
 });
 

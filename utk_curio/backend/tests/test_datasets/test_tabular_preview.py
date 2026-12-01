@@ -76,6 +76,45 @@ def test_dataset_preview_service_parquet(tmp_path: Path):
     assert payload["totalRows"] == 1
 
 
+def _saved_trips(tmp_path: Path) -> dict:
+    """The catalog's preview of a saved output: a trip table whose
+    ``trip_time`` is dropoff minus pickup, in microseconds, with a NaT for the
+    trip that has no dropoff, written as the store writes a node's table."""
+    from utk_curio.sandbox.util.codec import _write_dataframe_parquet
+
+    pickup = pd.to_datetime(["2024-03-01 08:00:00", "2024-03-01 09:00:00", "2024-03-01 10:00:00"]).as_unit("us")
+    dropoff = pd.to_datetime(["2024-03-01 08:25:30", "2024-03-01 10:01:00", None]).as_unit("us")
+    path = tmp_path / "trips.parquet"
+    _write_dataframe_parquet(pd.DataFrame({"trip": [1, 2, 3], "trip_time": dropoff - pickup}), path)
+    return DatasetPreviewService().preview(
+        {"format": "parquet", "path": path.as_posix(), "schema": {"fields": []}},
+        row_limit=10,
+        offset=0,
+    )
+
+
+def test_a_saved_outputs_preview_names_each_columns_dtype(tmp_path: Path):
+    """The Data Catalog's preview of a saved output names each column's pandas
+    dtype, as the envelope's ``schema`` names it: its table reads a duration
+    column (``timedelta64[us]``) in words. The cells keep the counts of the
+    column's unit that the next node and the charts read."""
+    payload = _saved_trips(tmp_path)
+
+    assert payload.get("dtypes") == {"trip": "int64", "trip_time": "timedelta64[us]"}
+    assert [row["trip_time"] for row in payload["rows"]] == [1530000000, 3660000000, None]
+
+
+def test_a_saved_outputs_schema_names_a_duration_column_by_its_unit(tmp_path: Path):
+    """The Schema tab of a saved output names a duration column's type
+    ``duration[<unit>]``, the unit its counts are of, where its sample alone,
+    a count, would make it a number."""
+    fields = _fields_by_name(_saved_trips(tmp_path))
+
+    assert fields["trip_time"]["type"] == "duration[us]"
+    assert fields["trip_time"]["nullable"] is True
+    assert fields["trip"]["type"] == "integer"
+
+
 def test_rows_from_parse_output_renders_secondary_geometry_as_wkt():
     """A secondary geometry column previews as WKT, matching the parquet path (C6).
 
