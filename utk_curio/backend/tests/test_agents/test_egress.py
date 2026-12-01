@@ -7,6 +7,7 @@ import contextlib
 import threading
 import types
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import quote, quote_plus
 
 import pytest
 
@@ -257,6 +258,13 @@ class _HandedToTheResponse:
         )
 
 
+class _NoPeer:
+    """A response whose connection holds no socket the peer check can read."""
+
+    def __init__(self) -> None:
+        self.raw = types.SimpleNamespace(_connection=types.SimpleNamespace(sock=None))
+
+
 class TestThePeerCheck:
     """The address a response is connected to is checked once it is
     connected, however the response treats its connection."""
@@ -276,22 +284,62 @@ class TestThePeerCheck:
     def test_a_public_peer_of_a_response_that_closes_its_connection_passes(self):
         egress.confirm_peer(_HandedToTheResponse("93.184.216.34"), self.URL)
 
+    def test_a_response_whose_peer_cannot_be_read_is_refused(self):
+        """Refused in words of its own, never "non-public address": the
+        checks over a real connection below tell a peer read and refused
+        from one never read by that phrase."""
+        with pytest.raises(egress.EgressRefused) as refused:
+            egress.confirm_peer(_NoPeer(), self.URL)
+        assert "non-public address" not in str(refused.value)
+
+    def test_the_operators_own_url_needs_no_peer(self):
+        """The one URL the address policy exempts (dev/90 A2) is exempt here too."""
+        trusted = egress.trusted_host_of("http://localhost:8888/search")
+        egress.confirm_peer(_NoPeer(), "http://localhost:8888/search?q=x", trusted)
+
+
+#: Each shape of answer a transport reads, by the path that asks for it.
+_SHAPES = {
+    "kept": "/kept",
+    "closed": "/close",
+    "chunked": "/chunked",
+    "no length": "/no-length",
+    "empty": "/empty",
+    "no content": "/no-content",
+    "redirect": "/redirect",
+    "redirect, closed": "/redirect-close",
+}
+_CLOSES = ("/close", "/no-length", "/redirect-close")
+
 
 class _Answer(BaseHTTPRequestHandler):
-    """A 200 with a small JSON body, over HTTP/1.1: the connection kept, or
-    closed after the answer for a path under ``/close``."""
+    """A small JSON answer over HTTP/1.1, of the shape its path asks for
+    (:data:`_SHAPES`): a 200 whose connection is kept or closed after it,
+    sent in chunks, with no length (it ends with the connection) or no body,
+    a 204, or a 302 whose connection is kept or closed."""
 
     protocol_version = "HTTP/1.1"
 
     def do_GET(self):  # noqa: N802 - the handler's name for a GET
-        body = b"{}"
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        if self.path.startswith("/close"):
+        path = self.path.split("?", 1)[0]
+        status = 302 if path.startswith("/redirect") else 204 if path == "/no-content" else 200
+        body = b"" if path in ("/empty", "/no-content") else b"{}"
+        self.send_response(status)
+        if status == 302:
+            self.send_header("Location", "/kept")
+        if status != 204:
+            self.send_header("Content-Type", "application/json")
+            if path == "/chunked":
+                self.send_header("Transfer-Encoding", "chunked")
+            elif path != "/no-length":
+                self.send_header("Content-Length", str(len(body)))
+        if path in _CLOSES:
             self.send_header("Connection", "close")
         self.end_headers()
-        self.wfile.write(body)
+        if path == "/chunked":
+            self.wfile.write(b"%x\r\n%s\r\n0\r\n\r\n" % (len(body), body))
+        elif body:
+            self.wfile.write(body)
 
     def log_message(self, *args):
         pass
@@ -301,6 +349,37 @@ class _AnswerOverHttp10(_Answer):
     """The same answer over HTTP/1.0, which closes the connection after it."""
 
     protocol_version = "HTTP/1.0"
+
+
+class _Loopback(ThreadingHTTPServer):
+    """A server on 127.0.0.1 that keeps its handlers' errors out of the
+    test's output: a transport that refuses an answer closes the
+    connection while the answer is still being sent."""
+
+    def handle_error(self, request, client_address):
+        """Nothing to report: the client closed its connection."""
+
+
+def _serve(*handlers):
+    """A :class:`_Loopback` server per handler, each serving on a thread of
+    its own; stop them with :func:`_stop`."""
+    servers = [_Loopback(("127.0.0.1", 0), handler) for handler in handlers]
+    for server in servers:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+    return servers
+
+
+def _stop(servers) -> None:
+    for server in servers:
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.fixture
+def no_proxy(monkeypatch):
+    """No proxy between a transport and the loopback servers."""
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
+        monkeypatch.delenv(name, raising=False)
 
 
 def _transports():
@@ -317,32 +396,98 @@ def _transports():
 
 class TestThePeerCheckOverARealConnection:
     """Each transport reads the peer of a real connection on 127.0.0.1, which
-    the address policy refuses, whatever the response does with the
-    connection: so a URL whose name the check saw public but whose connection
-    reached loopback is refused."""
+    the address policy refuses, for every shape of answer: a 200 whose
+    connection is kept or closed after it, over HTTP/1.0, sent in chunks,
+    with no length or no body, a 204, and a 302 whose connection is kept or
+    closed. So a URL whose name the check saw public but whose connection
+    reached loopback is refused. Each refusal names the address it read
+    ("non-public address"): a peer the check could not read is refused in
+    other words, so none of these passes on a peer left unread."""
 
     @pytest.fixture
-    def urls(self, monkeypatch):
-        for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
-            monkeypatch.delenv(name, raising=False)
-        servers = [ThreadingHTTPServer(("127.0.0.1", 0), handler) for handler in (_Answer, _AnswerOverHttp10)]
-        for server in servers:
-            threading.Thread(target=server.serve_forever, daemon=True).start()
+    def urls(self, no_proxy):
+        servers = _serve(_Answer, _AnswerOverHttp10)
         one_one, one_oh = (server.server_address[1] for server in servers)
         yield {
-            "kept": f"http://127.0.0.1:{one_one}/kept",
-            "closed": f"http://127.0.0.1:{one_one}/close",
+            **{shape: f"http://127.0.0.1:{one_one}{path}" for shape, path in _SHAPES.items()},
             "http/1.0": f"http://127.0.0.1:{one_oh}/one-oh",
         }
-        for server in servers:
-            server.shutdown()
-            server.server_close()
+        _stop(servers)
 
     @pytest.mark.parametrize("transport", ["fetch", "download", "metadata"])
-    @pytest.mark.parametrize("answer", ["kept", "closed", "http/1.0"])
+    @pytest.mark.parametrize("answer", [
+        "kept", "closed", "http/1.0", "chunked", "no length", "empty", "no content", "redirect", "redirect, closed",
+    ])
     def test_each_transport_checks_the_peer_of_each_answer(self, urls, transport, answer):
         with pytest.raises(egress.EgressRefused, match="non-public address"):
             _transports()[transport]("GET", urls[answer])
+
+
+class _HeldRedirect(BaseHTTPRequestHandler):
+    """A 302 whose ``Content-Length`` is far past every transport's bound:
+    it sends a little more than the largest bound, then holds the rest back
+    until the test ends. A transport that read further than its bound would
+    wait for bytes that never come, and end on its read timeout."""
+
+    protocol_version = "HTTP/1.1"
+    #: What the answer says its body is, and what it sends of it.
+    DECLARED = 64 * 1024 * 1024
+    SENT = 2 * 1024 * 1024
+
+    def do_GET(self):  # noqa: N802 - the handler's name for a GET
+        self.send_response(302)
+        self.send_header("Location", "/next")
+        self.send_header("Content-Length", str(self.DECLARED))
+        self.end_headers()
+        chunk = b"x" * (64 * 1024)
+        try:
+            for _ in range(self.SENT // len(chunk)):
+                self.wfile.write(chunk)
+        except OSError:
+            return  # the transport closed the connection: what it should do
+        self.server.held.wait(30)
+        self.close_connection = True
+
+    def log_message(self, *args):
+        pass
+
+
+class TestARedirectIsReadNoFurtherThanTheBound:
+    """A transport reads a redirect's body no further than its own byte
+    bound, as it reads any other answer: the 256 KiB of a fetch, the 1 MiB of
+    the Discovery Catalog's metadata, and none at all for a download, which
+    only follows the redirect. The answer comes from the operator's own URL
+    (dev/90 A2), which the address policy exempts, so the transports read
+    it."""
+
+    @pytest.fixture
+    def held(self, no_proxy, monkeypatch):
+        from utk_curio.backend.app.discovery.infrastructure import transport
+
+        # A transport that read past its bound waits this long, then fails.
+        monkeypatch.setattr(egress, "TIMEOUT_S", 5)
+        monkeypatch.setattr(transport, "METADATA_TIMEOUT_S", 5)
+        servers = _serve(_HeldRedirect)
+        servers[0].held = threading.Event()
+        yield f"http://127.0.0.1:{servers[0].server_address[1]}/moved"
+        servers[0].held.set()
+        _stop(servers)
+
+    @pytest.mark.parametrize("transport", ["fetch", "download", "metadata"])
+    def test_each_transport_reads_a_redirect_no_further_than_its_bound(self, held, transport):
+        from utk_curio.backend.app.discovery.infrastructure.transport import MAX_METADATA_BYTES
+
+        trusted = egress.trusted_host_of(held)
+        if transport == "download":
+            status, _headers, location, chunks = egress._default_stream_request(
+                "GET", held, trusted_host=trusted, timeout_s=5,
+            )
+            chunks.close()
+        else:
+            status, _headers, body, location = _transports()[transport]("GET", held, trusted_host=trusted)
+            bound = egress.MAX_BODY_BYTES if transport == "fetch" else MAX_METADATA_BYTES
+            assert len(body) <= bound + 1
+        assert (status, location) == (302, "/next")
 
 
 # ---------------------------------------------------------------------------
@@ -473,6 +618,26 @@ TWO_HOSTS = _resolver({
     "cdn.example.net": ["93.184.216.35"],
 })
 KEY = {"X-Api-Key": "s3cr3t-value-0123"}
+#: A fake key with characters a URL escapes: no test holds a real key.
+ESCAPED = "fake+hdr/key=0123456789"
+#: Origins other than ``https://api.example.org``'s: another host, and the
+#: same host over http or on another port.
+ELSEWHERE_ORIGINS = ["https://cdn.example.net/c", "http://api.example.org/c", "https://api.example.org:8443/c"]
+#: How a URL may write a key.
+WRITTEN = ["as written", "quote", "quote_plus", "small escapes", "twice"]
+
+
+def _written(value: str, how: str) -> str:
+    """*value* as a URL may write it (:data:`WRITTEN`)."""
+    once = quote(value, safe="")
+    head, *escapes = once.split("%")
+    return {
+        "as written": value,
+        "quote": once,
+        "quote_plus": quote_plus(value),
+        "small escapes": head + "".join("%" + escape[:2].lower() + escape[2:] for escape in escapes),
+        "twice": quote(once, safe=""),
+    }[how]
 
 
 class TestASecretStaysOnItsOrigin:
@@ -603,6 +768,70 @@ class TestASecretStaysOnItsOrigin:
         first = "https://api.example.org/file"
         assert egress._hop_headers({}, KEY, "https://api.example.org/next", first) == KEY
         assert [hop for hop in misread_as("api.example.org", "/next") if egress._hop_headers({}, KEY, hop, first)] == []
+
+    @pytest.mark.parametrize("elsewhere", ELSEWHERE_ORIGINS)
+    @pytest.mark.parametrize("how", WRITTEN)
+    def test_a_redirect_to_another_origin_whose_url_carries_the_header_key_is_not_followed(self, elsewhere, how):
+        seen = []
+        with pytest.raises(egress.EgressRefused):
+            egress.fetch(
+                "https://api.example.org/file", resolver=TWO_HOSTS,
+                request_fn=self._redirecting(seen, f"{elsewhere}?k={_written(ESCAPED, how)}"),
+                secret_headers={"X-Api-Key": ESCAPED},
+            )
+        assert [url for url, _headers in seen] == ["https://api.example.org/file"]
+
+    @pytest.mark.parametrize("elsewhere", ELSEWHERE_ORIGINS)
+    @pytest.mark.parametrize("how", WRITTEN)
+    def test_a_download_redirect_to_another_origin_whose_url_carries_the_header_key_is_not_followed(self, elsewhere, how):
+        seen = []
+
+        def _fn(method, url, **kwargs):
+            seen.append(url)
+            if url.startswith("https://api.example.org/"):
+                return 302, {}, f"{elsewhere}?k={_written(ESCAPED, how)}", _NoBody()
+            return 200, {"Content-Length": "3"}, None, iter([b"abc"])
+
+        with pytest.raises(egress.EgressRefused):
+            egress.download(
+                "https://api.example.org/file", sink=[].append, max_bytes=10,
+                request_fn=_fn, resolver=TWO_HOSTS, secret_headers={"X-Api-Key": ESCAPED},
+            )
+        assert seen == ["https://api.example.org/file"]
+
+    def test_the_token_of_a_header_key_is_the_key_too(self):
+        """``Authorization: Bearer <token>``: a redirect elsewhere whose URL
+        carries the token alone is not followed either."""
+        token = "fake-bearer-token-0123456789"
+        seen = []
+        with pytest.raises(egress.EgressRefused):
+            egress.fetch(
+                "https://api.example.org/file", resolver=TWO_HOSTS,
+                request_fn=self._redirecting(seen, f"https://cdn.example.net/c?t={token}"),
+                secret_headers={"Authorization": f"Bearer {token}"},
+            )
+        assert [url for url, _headers in seen] == ["https://api.example.org/file"]
+
+    @pytest.mark.parametrize("elsewhere", ELSEWHERE_ORIGINS)
+    def test_a_query_key_never_follows_a_redirect_to_another_origin(self, elsewhere):
+        """The key's own host over http, or on another port, is another
+        origin, as another host is."""
+        seen = []
+        with pytest.raises(egress.EgressRefused):
+            egress.fetch(
+                "https://api.example.org/file", resolver=TWO_HOSTS, params={"key": ESCAPED},
+                request_fn=self._redirecting(seen, f"{elsewhere}?key={quote_plus(ESCAPED)}"),
+            )
+        assert [dialed(url) for url, _headers in seen] == [("https", "api.example.org", 443)]
+
+    def test_a_redirect_on_the_keys_own_origin_still_carries_it(self):
+        seen = []
+        egress.fetch(
+            "https://api.example.org/file", resolver=TWO_HOSTS, secret_headers={"X-Api-Key": ESCAPED},
+            request_fn=self._redirecting(seen, f"https://api.example.org:443/next?k={quote_plus(ESCAPED)}"),
+        )
+        assert [dialed(url) for url, _headers in seen] == [("https", "api.example.org", 443)] * 2
+        assert seen[1][1] == {"X-Api-Key": ESCAPED}
 
 
 class TestFetchReportsTheResponseHeaders:

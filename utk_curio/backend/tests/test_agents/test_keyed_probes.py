@@ -1,0 +1,190 @@
+"""A Solve's probes that send a saved key (``solve/rounds.py``), through the
+real probe (``verify.verify_external_source``) and egress (``egress.fetch``),
+over a stand-in for the key's host: no request leaves the process, and every
+key is fake.
+
+A key goes only to the origin it is saved for, its host over https on the
+default port, on the first request and on every redirect. The evidence a
+probe gives holds no part of the key, in any form a URL or JSON writes it,
+wherever the probe cuts a text short."""
+
+from __future__ import annotations
+
+import json
+from urllib.parse import quote, quote_plus
+
+import pytest
+
+from utk_curio.backend.app.agents.application import source_grounding as sg
+from utk_curio.backend.app.agents.application import verify
+from utk_curio.backend.app.agents.application.solve import rounds
+from utk_curio.backend.tests._support.url_readings import dialed
+
+HOME = "api.census.gov"
+#: The one origin a key saved for :data:`HOME` goes to.
+HOME_ORIGIN = ("https", HOME, 443)
+#: A fake key with characters a URL escapes: no test holds a real key.
+KEY = "fAkE+k3y/V4lu3=9q8w7e6r5t"
+#: The placeholder a composed request holds where its code sends the key.
+PLACEHOLDER = quote_plus(sg.SECRET_SENTINEL.format(name="census"))
+CANDIDATE = 'k = curio_secret("census")'
+#: The probes that send the key: the composed request's, and the keyed
+#: probe's with each delivery.
+PROBES = ["placeholder", "keyed query", "keyed header"]
+#: Origins of the key's host other than its own.
+OTHER_ORIGINS = [f"http://{HOME}", f"https://{HOME}:8443"]
+
+
+def _resolver(host):
+    if host == HOME:
+        return ["93.184.216.34"]
+    raise OSError(f"unknown host {host}")
+
+
+def _forms(value: str) -> set[str]:
+    """*value* as written, as a URL writes it (``quote``, ``quote_plus``,
+    either with its escapes in small letters), and as JSON may write it
+    (``\\/`` for ``/``)."""
+    forms = {value.replace("/", "\\/")}
+    for encoded in (value, quote(value, safe=""), quote_plus(value)):
+        head, *escapes = encoded.split("%")
+        forms |= {encoded, head + "".join("%" + escape[:2].lower() + escape[2:] for escape in escapes)}
+    return forms
+
+
+def _parts_of_the_key(entry) -> list[str]:
+    """Each run of 8 characters of a form of :data:`KEY` that *entry* holds."""
+    texts = (repr(entry), json.dumps(entry, ensure_ascii=False))
+    return sorted({
+        form[start:start + 8]
+        for form in _forms(KEY)
+        for start in range(len(form) - 7)
+        if any(form[start:start + 8] in text for text in texts)
+    })
+
+
+def _json(body: str) -> tuple:
+    return 200, {"Content-Type": "application/json"}, body.encode(), None
+
+
+def _moved(url: str) -> tuple:
+    """A redirect on the key's own origin to a long path whose query holds
+    the key, so the final URL is cut short inside the key."""
+    if "/moved/" in url:
+        return _json("{}")
+    return 301, {}, b"", f"/moved/{'p' * 150}?k={quote_plus(KEY)}"
+
+
+def _unreachable(url: str) -> tuple:
+    """The transport's error, which names the request with the key in it,
+    cut short inside the key."""
+    head = f"HTTPSConnectionPool(host='{HOME}', port=443): Max retries exceeded with url: /"
+    raise ConnectionError(head + "p" * (190 - len(head)) + quote_plus(KEY))
+
+
+#: What the key's host answers, each echoing the key in another place of the
+#: answer, and the texts the probe keeps of it cut short inside the key.
+ANSWERS = {
+    "a redirect": _moved,
+    "an error": _unreachable,
+    "a json key": lambda url: _json(json.dumps({KEY: None})),
+    "a json key, escaped": lambda url: _json(json.dumps({KEY: None}).replace("/", "\\/")),
+    "a text": lambda url: (400, {"Content-Type": "text/plain"}, f"{'x' * 110}{KEY} is no key".encode(), None),
+    "a page title": lambda url: (200, {"Content-Type": "text/html"}, f"<title>{'t' * 70}{KEY}</title>".encode(), None),
+    "a content type": lambda url: (200, {"Content-Type": f"application/json; p={'p' * 70}{KEY}"}, b"{}", None),
+}
+
+
+class _Portal:
+    """The key's host, as the transport ``egress.fetch`` sends through: it
+    keeps each request and answers as *answer* does (a JSON ``{}`` when none)."""
+
+    def __init__(self, answer=None) -> None:
+        self.answer = answer or (lambda url: _json("{}"))
+        self.seen: list[tuple[str, dict]] = []
+
+    def __call__(self, method, url, headers=None):
+        self.seen.append((url, dict(headers or {})))
+        return self.answer(url)
+
+    def keyed(self) -> list:
+        """Where each request that carried the key went (:func:`dialed`)."""
+        return [
+            dialed(url) for url, headers in self.seen
+            if any(form in text for form in _forms(KEY) for text in (url, *headers.values()))
+        ]
+
+
+def _ctx(portal: _Portal, delivery: str = "query:k") -> sg.GroundingContext:
+    return sg.GroundingContext(
+        secrets={"census": sg.SecretRef("census", HOME, delivery)},
+        secret_values=lambda names: {name: KEY for name in names if name == "census"},
+        probe=lambda url, **kwargs: verify.verify_external_source(
+            url, request_fn=portal, resolver=_resolver, **kwargs,
+        ),
+    )
+
+
+def _probe(kind: str, portal: _Portal, base: str = f"https://{HOME}/data") -> dict | None:
+    """The evidence entry of one probe of *kind* that sends the key with a
+    request to *base*."""
+    if kind == "placeholder":
+        return rounds._placeholder_probe(f"{base}?k={PLACEHOLDER}", _ctx(portal))
+    delivery = "query:k" if kind == "keyed query" else "header:X-Api-Key"
+    return rounds._keyed_probe(CANDIDATE, base, "composed", _ctx(portal, delivery))
+
+
+class TestTheEvidenceHoldsNoPartOfTheKey:
+    """Whatever the key's host answers, and wherever it echoes the key, the
+    evidence entry holds no run of 8 characters of the key in any form a URL
+    or JSON writes it."""
+
+    @pytest.mark.parametrize("answer", list(ANSWERS))
+    @pytest.mark.parametrize("kind", PROBES)
+    def test_the_entry_holds_no_part_of_the_key(self, kind, answer):
+        portal = _Portal(ANSWERS[answer])
+        entry = _probe(kind, portal)
+        assert portal.keyed() and set(portal.keyed()) == {HOME_ORIGIN}, portal.seen
+        assert _parts_of_the_key(entry) == [], entry
+
+
+class TestAKeyGoesOnlyToItsOrigin:
+    """A key saved for :data:`HOME` goes to ``https://api.census.gov`` on its
+    default port and nowhere else: not over http, not to another port of its
+    host, and not after a redirect there."""
+
+    @pytest.mark.parametrize("origin", OTHER_ORIGINS)
+    def test_a_placeholder_probe_sends_nothing_to_another_origin_of_its_host(self, origin):
+        portal = _Portal()
+        entry = _probe("placeholder", portal, f"{origin}/data")
+        assert portal.seen == []
+        assert entry["verification"]["status"] == "unverified"
+        detail = entry["verification"]["detail"]
+        assert f"saved for https://{HOME}, " in detail and f"goes to {origin}:" in detail, detail
+
+    @pytest.mark.parametrize("kind", ["keyed query", "keyed header"])
+    @pytest.mark.parametrize("origin", OTHER_ORIGINS)
+    def test_a_keyed_probe_sends_no_key_to_another_origin_of_its_host(self, kind, origin):
+        portal = _Portal()
+        _probe(kind, portal, f"{origin}/data")
+        assert portal.keyed() == [], portal.seen
+
+    @pytest.mark.parametrize("kind", PROBES)
+    @pytest.mark.parametrize("origin", OTHER_ORIGINS)
+    def test_no_redirect_takes_the_key_to_another_origin_of_its_host(self, kind, origin):
+        def _answer(url):
+            if url.startswith(f"https://{HOME}/"):
+                return 302, {}, b"", f"{origin}/next?k={quote_plus(KEY)}"
+            return _json("{}")
+
+        portal = _Portal(_answer)
+        entry = _probe(kind, portal)
+        assert set(portal.keyed()) == {HOME_ORIGIN}, portal.seen
+        verification = entry.get("verification") or entry.get("keyedVerification")
+        assert verification["status"] == "refused", entry
+
+    @pytest.mark.parametrize("kind", PROBES)
+    def test_its_host_with_the_default_port_written_out_is_its_origin(self, kind):
+        portal = _Portal()
+        _probe(kind, portal, f"https://{HOME}:443/data")
+        assert portal.keyed() and set(portal.keyed()) == {HOME_ORIGIN}, portal.seen
