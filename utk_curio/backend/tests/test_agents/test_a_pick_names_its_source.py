@@ -296,6 +296,10 @@ class TestTwoWidgetsTwoPicks:
 #: Two more datasets a pick names.
 PICK2 = "imported.xd1d2d3d4d5d6"
 PICK3 = "imported.xe1e2e3e4e5e6"
+#: The dataset another pick's download lands as.
+LANDED2 = "imported.xf1f2f3f4f5f6"
+#: A third id no listing holds.
+THIRD = "imported.x0f0e0d0c0b0a"
 
 
 class TestMorePicksThanWidgets:
@@ -383,6 +387,26 @@ class TestADownloadThatFailsAfterThePick:
         held = _held(node)
         assert sorted(held) == sorted([PICK, PICK2]), node["metadata"]
         assert node["goal"] == f"Load {held[0]} and {held[1]}", node["goal"]
+
+    @pytest.mark.parametrize("picks", ["three downloads", "a download, a dataset, a download"])
+    def test_widgets_whose_picks_live_keep_them_when_another_download_fails(self, picks):
+        """From the second delta review: three widgets, one pick each in the
+        order picked, and the first pick's download fails while the others
+        still run. Each widget whose own pick lives keeps it, its download's
+        dataset once it lands; the widget whose download failed takes a pick
+        left; and the goal's word for each widget names what it holds."""
+        spec = _spec(f"Load {TYPO} and {OTHER} and {THIRD}",
+                     widgets=[("data", TYPO), ("more", OTHER), ("third", THIRD)])
+        second = _downloading("b") if picks == "three downloads" else _catalog_pick(PICK)
+        third = _downloading("c") if picks == "three downloads" else _downloading("b")
+        dr.record_selection(spec, "f1", [_downloading("a"), second, third], listing=set())
+        dr.settle_failed_downloads(spec, {"job-a": "the portal answered 404"})
+        dr.settle_acquisitions(spec, {(CHICAGO, "b"): LANDED, (CHICAGO, "c"): LANDED2})
+        held = _held(_loader(spec, "n1"))
+        own = [LANDED, LANDED2] if picks == "three downloads" else [PICK, LANDED]
+        assert held[1:] == own, held
+        assert held[0] in own, held
+        assert _loader(spec, "n1")["goal"] == f"Load {held[0]} and {held[1]} and {held[2]}"
 
     def test_a_loader_the_user_changed_since_the_pick_keeps_what_the_user_gave_it(self):
         """Guard: as a landing does, a failure names nothing on a loader whose
