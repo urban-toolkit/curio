@@ -583,7 +583,7 @@ class TestTheBatchsReaderOfTheListing:
     (``SolveBatch._read_again_one_at_a_time``) had no test of its own."""
 
     @staticmethod
-    def _batch(monkeypatch, base):
+    def _batch(monkeypatch, base, **batch):
         import threading
 
         from utk_curio.backend.app.agents.application.solve import batch as batch_mod
@@ -591,8 +591,35 @@ class TestTheBatchsReaderOfTheListing:
         monkeypatch.setattr(batch_mod.agents_roster, "_roster_templates", lambda user_key, project_id: {})
         return batch_mod.SolveBatch(
             "u", "p", "a", None, [], {}, None, "agent.curio.dataflow-builder@1", None, "x", threading.Event(),
-            grounding_base=base, verify=False, collections={}, dataset_paths={},
+            grounding_base=base, verify=False, collections={}, dataset_paths={}, **batch,
         )
+
+    def test_a_read_again_whose_rows_cannot_be_read_is_kept_for_nothing(self, monkeypatch, tmp_curio):
+        """From this PR's review: a Solve whose start could read neither its
+        grounding base nor its Finders' rows reads both again before a node's
+        work. When the listing reads but the rows do not, nothing of that read
+        is kept, so the next node's start reads both again and the Finders
+        are shown the rows. The review's branch kept the listing with no rows,
+        so no later node read again and every Finder of the pass was told the
+        catalog was unavailable."""
+        from utk_curio.backend.app.agents.application.turns import grounding
+
+        item = {"id": "imported.x0b0b0b0b0b01", "title": "Rows", "format": "csv", "installed": True}
+        # The rows read fails once, then works.
+        rows_failing = [True, False]
+
+        def _rows(user_key, project_id, *, user=None):
+            return [] if rows_failing.pop(0) else [{"id": item["id"], "name": "Rows"}]
+
+        monkeypatch.setattr(grounding, "_catalog_listing_items", lambda project_id, user=None: [dict(item)])
+        monkeypatch.setattr(grounding, "_catalog_rows_for_discovery", _rows)
+        batch = self._batch(monkeypatch, {"read_catalog": lambda: None, "catalog_read": False},
+                            catalog_rows=[], acting_user=object())
+        batch._the_listing_before_the_rounds()
+        assert (batch.solve_ground.get("catalog_read"), batch.catalog_rows) == (False, []), batch.solve_ground
+        batch._the_listing_before_the_rounds()
+        assert batch.solve_ground.get("catalog_read") is True, batch.solve_ground
+        assert [row.get("id") for row in batch.catalog_rows] == [item["id"]], batch.catalog_rows
 
     def test_it_reads_holding_the_batchs_lock(self, monkeypatch, tmp_curio):
         """While the reader reads, another thread cannot take the batch's lock
