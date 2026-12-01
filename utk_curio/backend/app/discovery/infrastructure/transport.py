@@ -122,6 +122,9 @@ class HttpDiscoveryTransport:
                 headers=headers,
                 secret_headers=_merge(None, credential),
             )
+        except egress.EgressDeadlinePassed as exc:
+            # No answer came in time: none this time, as a portal not reached.
+            failure = DiscoveryTransportError(_redact(str(exc), keys), unanswered=True)
         except egress.EgressRefused as exc:
             if not keys:
                 raise
@@ -186,6 +189,9 @@ class HttpDiscoveryTransport:
             failure = type(exc).__new__(type(exc))
             failure.args = (_redact(str(exc), keys),)
             vars(failure).update({name: value for name, value in vars(exc).items() if name != "__notes__"})
+        except egress.EgressDeadlinePassed as exc:
+            # No answer came in time: none this time, as a portal not reached.
+            failure = DiscoveryTransportError(_redact(str(exc), keys), unanswered=True)
         except egress.EgressTooLarge as exc:
             if not keys:
                 raise DownloadTooLarge(str(exc)) from exc

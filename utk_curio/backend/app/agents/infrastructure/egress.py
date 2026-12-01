@@ -140,6 +140,13 @@ class DownloadResult:
     audit: dict = field(default_factory=dict)
 
 
+class EgressDeadlinePassed(EgressRefused):
+    """The request was still running at its deadline (:class:`Deadline`): no
+    answer came in time, which asking again later may get. A subclass, so
+    every ``except EgressRefused`` keeps catching it, while a caller that
+    tells "no answer this time" from "refused" can."""
+
+
 class Deadline:
     """When one egress request must have ended: every hop of it, a redirect's
     included, and its body's read, together.
@@ -173,7 +180,7 @@ class Deadline:
     def check(self) -> None:
         """Refuse the request once its deadline has passed."""
         if self.passed:
-            raise EgressRefused(
+            raise EgressDeadlinePassed(
                 f"the request was still running at its deadline of {round(self.seconds, 1):g} seconds, "
                 "every hop and its body together: refused"
             )
@@ -719,6 +726,8 @@ def _policy_hop(url: str, *, resolver, trusted_host, budget, deadline: Deadline)
     """
     ok, reason = check_url(url, resolver=_resolver_within(resolver, deadline), trusted_host=trusted_host)
     if not ok:
+        # A lookup the deadline cut short is the deadline's refusal.
+        deadline.check()
         raise EgressRefused(reason)
     # Charged per hop, so a redirect chain costs what it actually costs.
     if budget is not None:
