@@ -244,7 +244,7 @@ class SolveBatch:
         self.download_again: dict[str, str] = {}
         # Re-entrant: what its pool's threads look up of who may read a run's
         # text takes it too (``run_text.carrying``), inside another hold or not.
-        self.dataset_lookups = threading.RLock()
+        self.dataset_lookups = threading.Lock()
         # A round reads the Data Catalog again when the base is still unread
         # (``grounding._grounding_catalog``; the batch reads it before a
         # node's rounds first, :meth:`_the_listing_before_the_rounds`) or its
