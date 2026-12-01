@@ -594,14 +594,18 @@ class TestTheBatchsReaderOfTheListing:
             grounding_base=base, verify=False, collections={}, dataset_paths={}, **batch,
         )
 
-    def test_a_read_again_whose_rows_cannot_be_read_is_kept_for_nothing(self, monkeypatch, tmp_curio):
-        """From this PR's review: a Solve whose start could read neither its
-        grounding base nor its Finders' rows reads both again before a node's
-        work. When the listing reads but the rows do not, nothing of that read
-        is kept, so the next node's start reads both again and the Finders
-        are shown the rows. The review's branch kept the listing with no rows,
-        so no later node read again and every Finder of the pass was told the
-        catalog was unavailable."""
+    @pytest.mark.parametrize("base_read", [False, True], ids=["the base unread too", "the base read"])
+    def test_rows_that_cannot_be_read_are_read_again_before_the_next_nodes_work(
+        self, monkeypatch, tmp_curio, base_read
+    ):
+        """From this PR's reviews: a Solve whose start could not read its
+        Finders' rows, and perhaps its grounding base, reads the listing again
+        before a node's work while either is unavailable. A read whose rows
+        read fails keeps the listing and leaves the rows unavailable, so the
+        next node's start reads them again, and its Finder is shown them. The
+        first review's head kept the listing and read no more, so every
+        Finder of the pass was told the catalog was unavailable; main read
+        neither again in the pass."""
         from utk_curio.backend.app.agents.application.turns import grounding
 
         item = {"id": "imported.x0b0b0b0b0b01", "title": "Rows", "format": "csv", "installed": True}
@@ -613,13 +617,36 @@ class TestTheBatchsReaderOfTheListing:
 
         monkeypatch.setattr(grounding, "_catalog_listing_items", lambda project_id, user=None: [dict(item)])
         monkeypatch.setattr(grounding, "_catalog_rows_for_discovery", _rows)
-        batch = self._batch(monkeypatch, {"read_catalog": lambda: None, "catalog_read": False},
+        batch = self._batch(monkeypatch, {"read_catalog": lambda: None, "catalog_read": base_read},
                             catalog_rows=[], acting_user=object())
         batch._the_listing_before_the_rounds()
-        assert (batch.solve_ground.get("catalog_read"), batch.catalog_rows) == (False, []), batch.solve_ground
+        assert (batch.solve_ground.get("catalog_read"), batch.catalog_rows) == (True, []), batch.solve_ground
         batch._the_listing_before_the_rounds()
-        assert batch.solve_ground.get("catalog_read") is True, batch.solve_ground
         assert [row.get("id") for row in batch.catalog_rows] == [item["id"]], batch.catalog_rows
+        assert rows_failing == [], "the rows were not read again before the next node's work"
+
+    @pytest.mark.parametrize("start", ["read", "unread"])
+    def test_a_later_pass_keeps_the_listing_when_its_rows_cannot_be_read(self, monkeypatch, tmp_curio, start):
+        """From this PR's delta review: from its second pass on, a Solve
+        reads the listing again for each pass, and keeps what the listing
+        holds now whatever its Finders' rows read gives, as main does; rows
+        that cannot be read stay as they were. The delta review's branch kept
+        nothing when the rows read failed, so the pass decided on the base its
+        start left, without a dataset added since."""
+        from utk_curio.backend.app.agents.application.turns import grounding
+
+        first = {"id": "imported.x0b0b0b0b0b01", "title": "Rows", "format": "csv", "installed": True}
+        added = {"id": "imported.x0b0b0b0b0b02", "title": "More rows", "format": "csv", "installed": True}
+        monkeypatch.setattr(grounding, "_catalog_listing_items",
+                            lambda project_id, user=None: [dict(first), dict(added)])
+        monkeypatch.setattr(grounding, "_catalog_rows_for_discovery", lambda user_key, project_id, *, user=None: [])
+        base = {"read_catalog": lambda: None, "catalog_read": start == "read",
+                "catalog_ids": {first["id"]: "ref"} if start == "read" else {}}
+        batch = self._batch(monkeypatch, base, catalog_rows=[], acting_user=object())
+        batch._read_the_data_catalog_again()
+        assert batch.solve_ground.get("catalog_read") is True, batch.solve_ground
+        assert sorted(batch.solve_ground.get("catalog_ids") or {}) == [first["id"], added["id"]], batch.solve_ground
+        assert batch.catalog_rows == [], batch.catalog_rows
 
     def test_it_reads_holding_the_batchs_lock(self, monkeypatch, tmp_curio):
         """While the reader reads, another thread cannot take the batch's lock
