@@ -756,6 +756,36 @@ class TestKeptTails:
         )
         self._holds_none(inputs[0]["validationError"], "the error the correction is told")
 
+    def test_what_each_correction_and_a_repeat_say_of_a_failure_holds_no_key_its_code_was_handed(
+        self, app, tmp_curio,
+    ):
+        from utk_curio.backend.app.agents.domain import agent_text
+        from utk_curio.backend.app.execution import runner
+        from utk_curio.backend.tests._support.short_keys import PLAIN_SHORT, cut_after_it
+        from utk_curio.common import redaction
+
+        # The round's stderr, which its runner keeps whole: the correction is
+        # told its start, a repeat says its start after its own words, and the
+        # trail keeps the start of what the repeat says.
+        said = agent_text.message("solve.repeated-attempt", previous_error="ERROR").index("ERROR")
+        stderr = cut_after_it(runner._STDERR_TAIL_CHARS, 2000, 400, budgets.ATTEMPT_DETAIL_CHARS - said)
+        repeat = agent_text.message("solve.repeated-attempt", previous_error=stderr[:400])
+        assert not redaction.holds(stderr, [PLAIN_SHORT])
+        assert all(redaction.holds(cut, [PLAIN_SHORT]) for cut in (
+            stderr[:2000], stderr[:400], repeat[:budgets.ATTEMPT_DETAIL_CHARS],
+        ))
+        failing = "df = input_0[0]\nreturn df.bad_column"
+        node = {"id": "n1", "type": CA, "goal": "stats", "content": failing}
+        _events, outcome, inputs = _rounds(
+            app, node, replies=["# once more\n" + failing, "df = input_0[0]\nreturn df"],
+            exec_fn=_Exec(fail_markers=("bad_column",), stderr=stderr), start_from_current=True,
+            secrets_fn=self._keys,
+        )
+        assert [a["kind"] for a in outcome["attempts"]][:2] == ["execution-error", "repeated-attempt"]
+        self._holds_none(inputs[0]["validationError"], "the error the first correction is told")
+        self._holds_none(outcome["attempts"][1]["detail"], "what the trail keeps of the repeat")
+        self._holds_none(inputs[1]["validationError"], "the error the correction after the repeat is told")
+
 
 class TestNotExecutableKinds:
     """dev/118 (DEC-075): the loop returns the runner's honest outcome for a

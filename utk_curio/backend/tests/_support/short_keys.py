@@ -65,6 +65,20 @@ def cut_on_it(size: int, *ends: int, key: str = PLAIN_SHORT) -> str:
     return "".join(chars)
 
 
+def cut_after_it(size: int, *heads: int, key: str = PLAIN_SHORT) -> str:
+    """A text of *size* characters that holds *key* only within longer
+    words, and whose first *head* characters, for each of *heads*, end with
+    it: a cut that keeps that start of the text leaves the key standing
+    whole at its end."""
+    chars = list(("filler " * size)[:size])
+    for head in heads:
+        at = head - len(key)
+        chars[at - 1] = " "
+        chars[at:head] = key
+        chars[head] = "x"
+    return "".join(chars)
+
+
 def pieces_word(size: int = 64 * 1024) -> str:
     """A text of *size* characters that starts with :data:`SHORT` before a
     ``.`` and goes on as a URL of many pieces, each a nested one, then holds

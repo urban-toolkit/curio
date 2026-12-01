@@ -883,7 +883,7 @@ class TestAWholePathWindowsHolds:
     folder, is refused in Curio's words before its first file is fetched."""
 
     @staticmethod
-    def _fetching(tmp_path, monkeypatch, path, *, long_paths_off):
+    def _fetching(tmp_path, monkeypatch, path, *, long_paths_off, target=None):
         from utk_curio.backend.app.discovery.application import model_acquire
 
         fetched = []
@@ -897,7 +897,7 @@ class TestAWholePathWindowsHolds:
         provider = _provider()
         provider.transport = Writes()
         acquire_ = model_acquire.ModelAcquire(user=None, user_key="alice", provider_for=lambda m: provider)
-        target = tmp_path / "model" / "files"
+        target = target or tmp_path / "model" / "files"
         plan = hfm.ModelPlan(repo="a/b", revision="0" * 40, runtime="transformers",
                              files=(("config.json", 4), (path, 4)), graph="", license="")
 
@@ -949,3 +949,59 @@ class TestAWholePathWindowsHolds:
 
         if sys.platform != "win32":
             assert model_acquire._long_paths_off() is False
+
+    @pytest.mark.parametrize("kind", ["a short link to a long folder", "a long link to a short folder"])
+    def test_the_path_measured_is_the_one_the_download_is_written_to(self, tmp_path, monkeypatch, kind):
+        """Windows takes a path as it is written, its links unread (a
+        junction, a drive subst made): so is the path measured."""
+        from utk_curio.backend.app.discovery.application import model_acquire
+
+        if kind == "a short link to a long folder":
+            real, link = tmp_path / ("d" * 120), tmp_path / "l"
+        else:
+            real, link = tmp_path / "d", tmp_path / ("l" * 120)
+        real.mkdir()
+        link.symlink_to(real, target_is_directory=True)
+        target = link / "model" / "files"
+        written = len(str(target)) + 1 + len(hfm.PART_SUFFIX)
+        resolved = len(str(target.resolve())) + 1 + len(hfm.PART_SUFFIX)
+        name_chars = model_acquire.WINDOWS_PATH_CHARS - min(written, resolved)
+        path = "w" * (name_chars - len(".safetensors")) + ".safetensors"
+        assert min(written, resolved) + len(path) == model_acquire.WINDOWS_PATH_CHARS
+        assert max(written, resolved) + len(path) > model_acquire.WINDOWS_PATH_CHARS
+        assert len(str(target)) <= model_acquire.WINDOWS_FOLDER_CHARS
+        fetch, fetched, _target = self._fetching(tmp_path, monkeypatch, path, long_paths_off=True, target=target)
+        if written <= resolved:
+            fetch()
+            assert len(fetched) == 2
+        else:
+            with pytest.raises(CapabilityUnsupported, match="long paths are off"):
+                fetch()
+            assert fetched == []
+
+    def test_windows_says_whether_long_paths_are_on_in_one_byte(self, monkeypatch):
+        """``RtlAreLongPathsEnabled`` answers a BOOLEAN, one byte: what the
+        rest of the register it answers in holds says nothing."""
+        import ctypes
+        from types import SimpleNamespace
+
+        from utk_curio.backend.app.discovery.application import model_acquire
+
+        class Answer:
+            """A function of ntdll as ctypes calls it: the register it
+            answers in, read as its ``restype`` says, ``c_int`` unless set."""
+
+            restype = ctypes.c_int
+            argtypes = None
+
+            def __init__(self, register):
+                self.register = register
+
+            def __call__(self, *args):
+                return self.restype(self.register).value
+
+        monkeypatch.setattr(model_acquire, "sys", SimpleNamespace(platform="win32"))
+        for register, off in ((0x7FFE0300, True), (0x7FFE0301, False), (0, True), (1, False)):
+            ntdll = SimpleNamespace(RtlAreLongPathsEnabled=Answer(register))
+            monkeypatch.setattr(ctypes, "WinDLL", lambda name, ntdll=ntdll: ntdll, raising=False)
+            assert model_acquire._long_paths_off() is off, hex(register)
