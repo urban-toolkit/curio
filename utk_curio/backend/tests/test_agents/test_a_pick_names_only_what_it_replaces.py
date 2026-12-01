@@ -14,7 +14,8 @@ loader, from #1682's review.
   replaced those of them its listing does not hold, and one its listing holds
   hid the id the loader's own widget holds that the listing does not: the
   loader was not sent to its Dataset Finder. The choices are no id the loader
-  names; the widget's own id stays its tie to what it loads.
+  names, and they still tie its rounds, its builder and its wait for another
+  search, as on main, since it loads one of them.
 
 The order picks pair with Data widgets in is the order they were picked, a
 Jest test's (``picksInTheOrderPicked.test.tsx``).
@@ -39,6 +40,9 @@ from utk_curio.backend.tests.test_agents.test_a_pick_names_its_source import (
     _spec,
 )
 from utk_curio.backend.tests.test_agents.test_no_dataset_swap import INTENT, TYPO
+
+#: A dataset of the listing no loader here names, as Curio ships one.
+SHIPPED = "data.test.street-lights"
 
 
 def _picked_by_an_input(spec: dict, *choices: str) -> dict:
@@ -111,3 +115,43 @@ class TestAWidgetAnInputPicksFor:
         assert dr.replaced_by_the_pick(_loader(spec, "n1"), {LISTED}) == {TYPO}
         state = dr.record_selection(spec, "f1", [_downloading("a")], listing={LISTED})
         assert state.get("replaces") == [TYPO], state
+
+    def test_a_build_of_it_sends_it_to_its_finder_and_names_its_own_id_alone(self):
+        """A build's round of the loader, read against a listing that holds
+        one of the choices: #1673's rule reads what the loader names itself,
+        so it is sent to its Dataset Finder, which is told of its own id
+        alone. The choice the listing holds ties its rounds all the same."""
+        from utk_curio.backend.app.agents.application import source_grounding
+        from utk_curio.backend.app.agents.application.turns import grounding
+
+        spec = _picked_by_an_input(_spec("Load the rows", widgets=[("data", TYPO)]), LISTED, OTHER)
+        listed = source_grounding.CatalogRef(LISTED, "Listed rows", "csv", "")
+        ctx = grounding._tie_to_what_it_names(
+            source_grounding.GroundingContext(catalog_ids={LISTED: listed}), _loader(spec, "n1"))
+        assert grounding._names_none_held(ctx)
+        assert grounding.unlisted_named(ctx) == [TYPO]
+        assert ctx.tied is not None and ctx.tied(listed)
+
+    def test_its_choices_still_tie_a_loader_whose_only_widget_it_is(self):
+        """Guard, green on main (the review of step 5.28): a loader whose one
+        Data widget its input picks for names no id, and its choices tie it.
+        Its builder is handed the choices the listing holds and no other
+        dataset of the listing, a read of another is refused, and its wait
+        for another search ends only for a choice listed since."""
+        from utk_curio.backend.app.agents.application import source_grounding
+        from utk_curio.backend.app.agents.application.turns import grounding
+
+        spec = _picked_by_an_input(_spec("Load the rows"), LISTED, OTHER)
+        node = _loader(spec, "n1")
+        refs = {dataset_id: source_grounding.CatalogRef(dataset_id, title, "csv", "")
+                for dataset_id, title in ((LISTED, "Listed rows"), (SHIPPED, "Street lights"))}
+        ctx = grounding._tie_to_what_it_names(source_grounding.GroundingContext(catalog_ids=refs), node)
+        assert ctx.tied is not None and ctx.tied(refs[LISTED]) and not ctx.tied(refs[SHIPPED])
+        handed = [row["datasetId"] for row in grounding._source_grounding_inputs(ctx)["catalogDatasets"]]
+        assert handed == [LISTED], handed
+        verdict = source_grounding.check_grounding(f'data = curio_load_data("{SHIPPED}")\nreturn data', "python", ctx)
+        assert not verdict.ok, verdict
+        finder = spec["dataflow"]["agentAttachments"][0]
+        finder[dr.RECORD_KEY] = {"status": dr.STATE_FOUND_NOTHING, "dataflowDatasets": []}
+        assert not dr.search_ended(finder, [SHIPPED], spec=spec)
+        assert dr.search_ended(finder, [LISTED], spec=spec)
