@@ -636,6 +636,20 @@ class TestConnectionKeys:
         assert sg.secret_for_host(ctx, "https://other.gov/") is None
         assert sg.secret_for_host(ctx, "not a url") is None
 
+    @pytest.mark.parametrize("url, sent", [
+        ("https://api.census.gov/data", True),
+        ("https://api.census.gov:443/data", True),
+        ("http://api.census.gov/data", False),
+        ("http://api.census.gov:443/data", False),
+        ("https://api.census.gov:8443/data", False),
+    ])
+    def test_a_key_goes_only_to_its_host_over_https_on_the_default_port(self, url, sent):
+        """A key is saved with its host alone, so it binds to that host's
+        https origin: never over http, never to another port of the host."""
+        ctx = _ctx(secrets={"census": self.CENSUS})
+        assert (sg.key_for(ctx, "census", url) is self.CENSUS) is sent
+        assert (sg.secret_for_host(ctx, url) is self.CENSUS) is sent
+
     @pytest.mark.parametrize("url", misread_as("api.census.gov", "/data/2022?x=1"))
     def test_a_key_is_picked_by_the_host_the_client_sends_the_url_to(self, url):
         saved = sg.secret_for_host(_ctx(secrets={"census": self.CENSUS}), url)

@@ -1703,9 +1703,9 @@ the URL composed from the code's url + params; the saved key was sent in place o
 
 no connection key named {names} is saved; not probed
 
-## solve.key-saved-for-another-host
+## solve.key-saved-for-another-origin
 
-the connection key {name} is saved for {host}, and this request goes to {target}: a saved key goes only to the host it is saved for, so the probe sent nothing
+the connection key {name} is saved for {origin}, and this request goes to {target}: a saved key goes only to its host over https on the default port, so the probe sent nothing
 
 ## solve.key-saved-for-no-host
 

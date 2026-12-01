@@ -21,6 +21,7 @@ from utk_curio.backend.app.discovery.domain.manifest import load_source_manifest
 from utk_curio.backend.app.discovery.infrastructure import credentials
 from utk_curio.backend.app.discovery.infrastructure import transport as T
 from utk_curio.backend.app.discovery.providers import build_service, google_streetview as gsv
+from utk_curio.backend.tests._support.peers import connected_to
 from utk_curio.backend.tests.test_discovery.conftest import FIXTURES, SHIPPED_ROOT, a_manifest
 from utk_curio.backend.tests.test_discovery.test_acquire import acquire, wait_for
 
@@ -163,6 +164,8 @@ class _Wire:
 
 
 class _Response:
+    raw = connected_to()
+
     def __init__(self, status, headers, body):
         self.status_code, self.headers, self._body = status, dict(headers), body
 
@@ -175,15 +178,14 @@ class _Response:
 
 @pytest.fixture()
 def wire(monkeypatch):
-    import requests
-
+    from utk_curio.backend.app.agents.infrastructure import egress
     from utk_curio.backend.app.common import egress_policy
 
     monkeypatch.setattr(egress_policy, "_default_resolver", lambda host: ["93.184.216.34"])
 
     def _install(routes):
         fake = _Wire(routes)
-        monkeypatch.setattr(requests, "request", fake)
+        monkeypatch.setattr(egress, "_session_request", fake)
         return fake
 
     return _install
@@ -224,6 +226,7 @@ class TestTheKeyOnTheWire:
     def test_a_failure_does_not_name_it(self, monkeypatch):
         import requests
 
+        from utk_curio.backend.app.agents.infrastructure import egress
         from utk_curio.backend.app.common import egress_policy
 
         monkeypatch.setattr(egress_policy, "_default_resolver", lambda host: ["93.184.216.34"])
@@ -231,7 +234,7 @@ class TestTheKeyOnTheWire:
         def unreachable(method, url, **kwargs):
             raise requests.ConnectionError(f"Max retries exceeded with url: {url}")
 
-        monkeypatch.setattr(requests, "request", unreachable)
+        monkeypatch.setattr(egress, "_session_request", unreachable)
         with pytest.raises(T.DiscoveryTransportError) as exc:
             T.HttpDiscoveryTransport().download(self.URL, lambda b: None, max_bytes=100, credential=self.KEY)
         assert SECRET not in str(exc.value) and "<key>" in str(exc.value)

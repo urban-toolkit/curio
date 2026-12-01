@@ -111,8 +111,10 @@ def url_origin(url: str) -> tuple[str, str, int | None] | None:
     nothing).
 
     Where a key may go is decided by this one comparison: a redirect keeps a
-    secret header only on the origin it started at, and a Discovery source's
-    token goes only to its own origin.
+    secret header only on the origin it started at, a redirect elsewhere
+    never carries a request's key in its URL, a Discovery source's token goes
+    only to its own origin, and a saved connection key only to the one it is
+    saved for (``source_grounding.key_for``).
     """
     read = _read(url)
     if read is None or not read[0].scheme:
@@ -121,14 +123,22 @@ def url_origin(url: str) -> tuple[str, str, int | None] | None:
     return (scheme, host, port if port is not None else DEFAULT_PORTS.get(scheme))
 
 
+def origin_text(origin: tuple[str, str, int | None]) -> str:
+    """*origin* (:func:`url_origin`) as a URL writes it: ``https://host``,
+    with its port only when it is not its scheme's."""
+    scheme, host, port = origin
+    shown = f"[{host}]" if ":" in host else host
+    default = port is None or port == DEFAULT_PORTS.get(scheme)
+    return f"{scheme}://{shown}" + ("" if default else f":{port}")
+
+
 def url_host(url: str) -> str | None:
     """The host of *url*, lowercased, in the form DNS is asked it, as every
     HTTP client Curio sends through reads it (:func:`_read`); None for a URL
     with no host or no single reading.
 
     The host a check that keeps a URL to a list of hosts compares
-    (``mapillary.host_allowed``), and the host a saved key is picked for
-    (``source_grounding.secret_for_host``).
+    (``mapillary.host_allowed``).
     """
     read = _read(url)
     return None if read is None else read[1]
@@ -366,9 +376,9 @@ def _peer_address(resp) -> str | None:
     Reaches through requests into the socket: urllib3's connection holds it,
     unless the response closes the connection (HTTP/1.0, or ``Connection:
     close``), when http.client hands the socket to the response and the
-    stream the response reads from holds it. Best-effort by nature: the
-    attribute chains are private and vary by version, so a None means "could
-    not confirm" rather than "not connected".
+    stream the response reads from holds it. The attribute chains are
+    private and vary by version, so a None means "could not confirm", which
+    :func:`confirm_peer` refuses.
     """
     for reach in (_connection_socket, _response_socket):
         try:
@@ -397,6 +407,9 @@ def confirm_peer(resp, url: str, trusted_host=None) -> None:
     prevented, only its response is withheld. Closing that needs the
     connection-factory work.
 
+    A response whose peer cannot be read (:func:`_peer_address`) is refused
+    too: the check passes only an address it read and found public.
+
     The operator's URL is exempt only as :func:`check_url` reads *url*
     (:func:`_read`, :func:`_trusted_key`): a URL with no single reading is
     exempt from nothing.
@@ -407,7 +420,7 @@ def confirm_peer(resp, url: str, trusted_host=None) -> None:
         return
     peer = _peer_address(resp)
     if peer is None:
-        return
+        raise EgressRefused("the address this answer came from could not be read - refused")
     ok, reason = _address_is_public(peer, host)
     if not ok:
         raise EgressRefused(

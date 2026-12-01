@@ -49,6 +49,7 @@ from utk_curio.backend.app.discovery.domain.errors import ResourceNotFound
 from utk_curio.backend.app.discovery.domain.manifest import load_source_manifest
 from utk_curio.backend.app.discovery.infrastructure.transport import FixtureDiscoveryTransport
 from utk_curio.backend.app.discovery.providers import build_provider
+from utk_curio.backend.tests._support.peers import connected_to
 from utk_curio.backend.tests.test_discovery.conftest import FIXTURES, SHIPPED_ROOT
 from utk_curio.backend.tests.test_discovery.test_acquire import acquire, wait_for
 
@@ -360,8 +361,9 @@ class TestAFileOffTheSiteAndTheLayersServiceIsRefused:
 
 
 class _Wire:
-    """``requests.request`` for the real transport: answers by URL, and
-    records what was asked. No socket is opened."""
+    """The egress session's request (``egress._session_request``) for the
+    real transport: answers by URL, from a public peer, and records what was
+    asked. No socket is opened."""
 
     def __init__(self, routes: dict) -> None:
         self.routes = routes
@@ -374,6 +376,8 @@ class _Wire:
 
 
 class _WireResponse:
+    raw = connected_to()
+
     def __init__(self, status, headers, body):
         self.status_code = status
         self.headers = dict(headers)
@@ -394,8 +398,7 @@ class TestTheFileOnTheLayersServiceStillPassesTheAddressPolicy:
     @pytest.mark.parametrize("address,lands", [("93.184.216.34", True), ("10.0.0.7", False)],
                              ids=["public", "private"])
     def test_its_host_is_resolved_and_held_to_the_policy(self, monkeypatch, address, lands):
-        import requests
-
+        from utk_curio.backend.app.agents.infrastructure import egress
         from utk_curio.backend.app.common import egress_policy
         from utk_curio.backend.app.discovery.infrastructure import transport as discovery_transport
 
@@ -406,7 +409,7 @@ class TestTheFileOnTheLayersServiceStillPassesTheAddressPolicy:
             SANTA_FE_META: (200, {"Content-Type": "application/json"}, _layer_at(f"{SANTA_FE_SERVICE}/0").encode()),
             SANTA_FE_MADE: (200, {"Content-Type": "application/geo+json"}, b'{"type": "FeatureCollection"}'),
         })
-        monkeypatch.setattr(requests, "request", wire)
+        monkeypatch.setattr(egress, "_session_request", wire)
         live_transport = discovery_transport.HttpDiscoveryTransport()
         where = _provider(live_transport)[0].download_url(SANTA_FE, "geojson").made(False)
         assert where == SANTA_FE_MADE

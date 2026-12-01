@@ -9,11 +9,14 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from urllib.parse import quote_plus
 
 import pytest
 
+from utk_curio.backend.app.agents.infrastructure import egress
 from utk_curio.backend.app.discovery.domain.errors import DownloadTooLarge
 from utk_curio.backend.app.discovery.infrastructure import transport as T
+from utk_curio.backend.tests._support.peers import connected_to
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
@@ -246,8 +249,9 @@ class TestTheCorpusAnswersWhatTheAppAsks:
 
 
 class _Wire:
-    """``requests.request`` for the real transport: answers by URL, records
-    what each hop sent. No socket is opened."""
+    """The egress session's request (``egress._session_request``) for the
+    real transport: answers by URL, from a public peer, and records what each
+    hop sent. No socket is opened."""
 
     def __init__(self, routes):
         self.routes = routes
@@ -260,6 +264,8 @@ class _Wire:
 
 
 class _FakeResponse:
+    raw = connected_to()
+
     def __init__(self, status, headers, body):
         self.status_code = status
         self.headers = dict(headers)
@@ -274,15 +280,13 @@ class _FakeResponse:
 
 @pytest.fixture()
 def wire(monkeypatch):
-    import requests
-
     from utk_curio.backend.app.common import egress_policy
 
     monkeypatch.setattr(egress_policy, "_default_resolver", lambda host: ["93.184.216.34"])
 
     def _install(routes):
         fake = _Wire(routes)
-        monkeypatch.setattr(requests, "request", fake)
+        monkeypatch.setattr(egress, "_session_request", fake)
         return fake
 
     return _install
@@ -332,7 +336,7 @@ class TestTheRealTransport:
         def _refused(method, url, **kwargs):
             raise requests.ConnectionError("connection refused")
 
-        monkeypatch.setattr(requests, "request", _refused)
+        monkeypatch.setattr(egress, "_session_request", _refused)
         with pytest.raises(T.DiscoveryTransportError, match="could not reach") as raised:
             T.HttpDiscoveryTransport().get_page("https://portal.example/api/views/abcd-1234.json")
         assert raised.value.unanswered is True
@@ -361,6 +365,41 @@ class TestTheRealTransport:
         assert b"".join(out) == b"a,b\n1,2\n"
         assert fake.sent[0][1]["X-App-Token"] == "s3cr3t-value-0123"
         assert "X-App-Token" not in fake.sent[1][1]
+
+    #: A fake key with characters a URL escapes, sent as a query key or a header.
+    ESCAPED = "s3cr3t+value/0123=="
+    CREDENTIALS = [f"?key={ESCAPED}", f"X-App-Token:{ESCAPED}"]
+
+    @pytest.mark.parametrize("credential", CREDENTIALS, ids=["query-key", "header-key"])
+    def test_a_listing_never_follows_a_redirect_elsewhere_whose_url_carries_its_key(self, wire, credential):
+        url = "https://portal.example/api/x"
+        sent = T._keyed(url, credential)[0]
+        elsewhere = f"https://cdn.example/x?k={quote_plus(self.ESCAPED)}"
+        fake = wire({sent: (302, {"Location": elsewhere}, b""), elsewhere: (200, {}, b"{}")})
+        with pytest.raises(egress.EgressRefused):
+            T.HttpDiscoveryTransport().get_page(url, credential=credential)
+        assert [hop[0] for hop in fake.sent] == [sent]
+
+    @pytest.mark.parametrize("credential", CREDENTIALS, ids=["query-key", "header-key"])
+    def test_a_download_never_follows_a_redirect_elsewhere_whose_url_carries_its_key(self, wire, credential):
+        url = "https://portal.example/file.csv"
+        sent = T._keyed(url, credential)[0]
+        elsewhere = f"https://cdn.example/signed?k={quote_plus(self.ESCAPED)}"
+        fake = wire({sent: (302, {"Location": elsewhere}, b""),
+                     elsewhere: (200, {"Content-Length": "8"}, b"a,b\n1,2\n")})
+        with pytest.raises(egress.EgressRefused):
+            T.HttpDiscoveryTransport().download(url, [].append, max_bytes=100, credential=credential)
+        assert [hop[0] for hop in fake.sent] == [sent]
+
+    def test_a_query_key_follows_a_redirect_on_its_own_origin(self, wire):
+        url = "https://portal.example/api/x"
+        credential = f"?key={self.ESCAPED}"
+        sent = T._keyed(url, credential)[0]
+        moved = sent.replace("/api/x?", "/api/x/?")
+        fake = wire({sent: (301, {"Location": moved}, b""), moved: (200, {}, b"{}")})
+        body = T.HttpDiscoveryTransport().get_page(url, credential=credential)[0]
+        assert body == "{}"
+        assert [hop[0] for hop in fake.sent] == [sent, moved]
 
 
 def _cancels():
