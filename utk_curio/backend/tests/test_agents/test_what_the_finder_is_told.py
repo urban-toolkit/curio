@@ -216,6 +216,28 @@ class TestNoAgentIsShownAPathOfTheServer:
         assert "path" not in row, row
         assert _names_the_server(text, (alice, bob), tmp_curio) == []
 
+    def test_the_dataflow_block_gives_each_dataset_the_line_that_loads_it_by_its_id(self):
+        """The block a run that writes code reads beside its task lists the
+        dataflow's datasets with the line that loads each, as catalog.search
+        gives a row its line: by the dataset's id, never by a line that names
+        its file on the server, and a dataset whose id no code can name, whose
+        line would name its file, is left out."""
+        from utk_curio.backend.app.agents.application import dataflow_block
+
+        rows = dataflow_block.datasets_in([
+            {"id": "imported.xa1a2a3a4a5a6", "title": "Wards", "format": "csv", "installed": True,
+             "path": "/srv/.curio/users/7/datasets/wards/wards.csv",
+             "loaderSnippet": {"code": 'dataset_path = "/srv/.curio/users/7/datasets/wards/wards.csv"'}},
+            {"id": "imported.xb1b2b3b4b5b6", "title": "Parks", "format": "geojson", "installed": True,
+             "path": "/srv/.curio/users/7/datasets/parks/parks.geojson"},
+            {"id": 'odd "id', "title": "Odd", "format": "csv", "installed": True,
+             "path": "/srv/.curio/users/7/datasets/odd/odd.csv"},
+        ])
+        assert [(row.id, row.title, row.loader) for row in rows] == [
+            ("imported.xa1a2a3a4a5a6", "Wards", 'df = curio_load_data("imported.xa1a2a3a4a5a6")'),
+            ("imported.xb1b2b3b4b5b6", "Parks", 'gdf = curio_load_data("imported.xb1b2b3b4b5b6")'),
+        ], rows
+
     def test_his_loaders_builder_is_handed_the_dataflows_dataset_by_its_id_alone(
         self, client, db, user_and_token, tmp_curio, monkeypatch
     ):
