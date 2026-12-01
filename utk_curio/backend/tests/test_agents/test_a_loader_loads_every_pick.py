@@ -64,14 +64,20 @@ def _offered(user, count: int = 3) -> tuple[list[str], str]:
     return picked, _catalog_candidates(*rows)
 
 
-def _picks(h, dataset_ids) -> None:
+def _picks(h, dataset_ids, monkeypatch) -> None:
     """The user's pick of the Data Catalog rows *dataset_ids* on the card of
-    the loader's Dataset Finder, ticked in that order."""
-    r = h.client.post(
-        f"/api/agents/projects/{h.pid}/attachments/{h.finder_attachment_id()}/dataset-selection",
-        json={"picks": [{"lane": "catalog", "key": dataset_id} for dataset_id in dataset_ids]},
-        headers=_auth(h.token),
-    )
+    the loader's Dataset Finder, ticked in that order. The pick records the
+    source and starts no build of its own (``_delegate_confirmed_fetch``), so
+    the place each test names builds the loader."""
+    from utk_curio.backend.app.agents.application import dataset_selection
+
+    with monkeypatch.context() as no_build:
+        no_build.setattr(dataset_selection, "_delegate_confirmed_fetch", lambda *args, **kwargs: None)
+        r = h.client.post(
+            f"/api/agents/projects/{h.pid}/attachments/{h.finder_attachment_id()}/dataset-selection",
+            json={"picks": [{"lane": "catalog", "key": dataset_id} for dataset_id in dataset_ids]},
+            headers=_auth(h.token),
+        )
     assert r.status_code == 200, r.get_data(as_text=True)
 
 
@@ -116,7 +122,7 @@ class TestALoaderLoadsEveryPick:
                      dl_replies=[_reads_each(picked[:1]), _reads_each(picked)])
         ENTRIES[entry](h)
         assert h.dl_calls == [], "the loader's builder was asked before the pick"
-        _picks(h, picked)
+        _picks(h, picked, monkeypatch)
         ENTRIES[entry](h)
         assert h.node_content(h.load) == _reads_each(picked), h.node_content(h.load)
         assert len(h.dl_calls) == 2, len(h.dl_calls)
@@ -138,7 +144,7 @@ class TestALoaderLoadsEveryPick:
         _the_loader_holds(h, content=CHIP, datasets={"data": TYPO})
         solve = ENTRIES["Solve this node"]
         solve(h)
-        _picks(h, picked)
+        _picks(h, picked, monkeypatch)
         node = next(n for n in h.spec()["dataflow"]["nodes"] if n.get("id") == h.load)
         assert dataset_widget_ids(node) == picked[:1], node.get("metadata")
         done = solve(h)
@@ -158,7 +164,7 @@ class TestALoaderLoadsEveryPick:
         _the_loader_holds(h, content=CHIP, datasets={"data": TYPO})
         solve = ENTRIES["Solve this node"]
         solve(h)
-        _picks(h, picked)
+        _picks(h, picked, monkeypatch)
         done = solve(h)
         assert (done.get("verdict"), h.node_content(h.load), h.dl_calls) == ("pass", CHIP, []), done
 
@@ -180,7 +186,7 @@ class TestALoaderLoadsEveryPick:
         h.solve()
         with monkeypatch.context() as unread:
             unread.setattr(dataset_selection, "_listing_ids", lambda project_id: None)
-            _picks(h, picked)
+            _picks(h, picked, monkeypatch)
         node = next(n for n in h.spec()["dataflow"]["nodes"] if n.get("id") == h.load)
         assert dataset_widget_ids(node) == [TYPO, OTHER], node.get("metadata")
         h.solve()
@@ -199,7 +205,7 @@ class TestALoaderLoadsEveryPick:
         picked, offer = _offered(user)
         h = _Harness(client, user, token, monkeypatch, discover_replies=[offer], dl_replies=[_reads_each(picked[:1])])
         h.solve()
-        _picks(h, picked)
+        _picks(h, picked, monkeypatch)
         r = client.post(f"/api/agents/projects/{h.pid}/attachments/{h.att}/solve", json={"verify": False},
                         headers=_auth(token))
         assert r.status_code == 200, r.get_data(as_text=True)
