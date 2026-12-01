@@ -273,8 +273,8 @@ def test_a_short_value_that_holds_separators_is_taken_out_where_it_stands_whole(
 @pytest.mark.parametrize("key, text", [
     ("a/k3", "https://cdn.example.net/v.a/k3/file"),
     ("a/k3", "https://cdn.example.net/a/k3.csv"),
-    ("k3 y4", "the key v.k3 y4 is not valid."),
-    ("k3 y4", "the key k3 y4.z is not valid."),
+    ("k3,y4", "the key v.k3,y4 is not valid."),
+    ("k3,y4", "the key k3,y4.z is not valid."),
 ], ids=["starts within a segment", "ends within a segment", "starts within a word", "ends within a word"])
 def test_a_short_value_that_holds_separators_is_kept_where_a_longer_piece_holds_it(key, text):
     assert redaction.redact_text(text, {"k": key}) == text

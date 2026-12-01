@@ -947,7 +947,7 @@ class TestAShortKeyIsTakenOutByTheProbesRule:
             assert not any(form in said for form in forms(SHORT)), said
 
     @pytest.mark.parametrize("location", WHOLE)
-    def test_an_error_says_no_short_token_of_a_scheme_and_a_token(self, monkeypatch, location):
+    def test_an_error_says_no_short_token_of_a_scheme_and_a_token(self, wire, monkeypatch, location):
         """A header key sent as a scheme and a token (``Bearer <token>``),
         whose token is under 8 characters: the token alone is taken out
         where it stands whole."""
