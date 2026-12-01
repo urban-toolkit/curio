@@ -2111,9 +2111,9 @@ def search_ended(finder: dict | None, listed, *, spec: dict | None = None) -> bo
     no wait. The plan's ledger and a Solve's resolver read it alike: the node
     waits for nothing, and its rounds run. A loader that names datasets, as
     *spec* holds it now (``source_grounding.dataset_ids_named_by``), is tied
-    to those alone, so only one of those listed since ends its wait,
-    whatever it named when its Finder found nothing. False for any other
-    record."""
+    to those alone, the choices of a widget an input picks for among them,
+    so only one of those listed since ends its wait, whatever it named when
+    its Finder found nothing. False for any other record."""
     state = (finder or {}).get(RECORD_KEY)
     if not isinstance(state, dict) or state.get("status") != STATE_FOUND_NOTHING:
         return False
@@ -2121,7 +2121,8 @@ def search_ended(finder: dict | None, listed, *, spec: dict | None = None) -> bo
     if not isinstance(then, list):
         return False
     since = {str(dataset_id) for dataset_id in listed or ()} - {str(dataset_id) for dataset_id in then}
-    named = source_grounding.dataset_ids_named_by(_node_of(spec, finder)) if spec is not None else set()
+    named = (source_grounding.dataset_ids_named_by(_node_of(spec, finder), choices=True)
+             if spec is not None else set())
     if named:
         since = source_grounding.named_dataset_ids(sorted(named), dict.fromkeys(since))
     return bool(since)

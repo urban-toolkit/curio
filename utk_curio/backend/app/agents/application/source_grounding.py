@@ -301,11 +301,17 @@ class GroundingContext:
     #: pick's): such a refusal names the pick as what to load.
     picked: bool = False
     #: The Data Catalog ids a data-loading node a build writes names, by its
-    #: dataset widgets and by ids its goal writes, while the user has picked
-    #: no source for it (``grounding.datasets_named_by``): ``tied`` is then
-    #: those alone, so a read of another dataset is refused, naming them.
-    #: Empty for any other node, which no name ties.
+    #: dataset widgets and by ids its goal writes, with the choices of a widget
+    #: an input picks for, while the user has picked no source for it
+    #: (``grounding.datasets_named_by``): ``tied`` is then those alone, so a
+    #: read of another dataset is refused, naming them. Empty for any other
+    #: node, which no name ties.
     named: frozenset[str] = frozenset()
+    #: Of ``named``, those the node names itself: a widget an input picks for
+    #: names none of its choices, which only tie it. #1673's rule reads these
+    #: (``grounding._names_none_held``): a loader that names datasets none of
+    #: which the listing holds is sent to its Dataset Finder, and told so.
+    named_itself: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -1263,7 +1269,7 @@ def written_dataset_ids(texts) -> set[str]:
     return written
 
 
-def dataset_ids_named_by(node: dict | None) -> set[str]:
+def dataset_ids_named_by(node: dict | None, *, choices: bool = False) -> set[str]:
     """The Data Catalog ids a data-loading *node* names in its own words,
     whatever listing holds them: what its dataset widgets hold
     (``code_refs.dataset_widget_ids``) and the ids its goal writes as Curio
@@ -1275,9 +1281,15 @@ def dataset_ids_named_by(node: dict | None) -> set[str]:
 
     A widget an input picks for (``options.pickedBy``) names none of its
     choices: the node loads whichever of them its input picks, so none of
-    them is what the node names, and none ties it, sends it to its Dataset
-    Finder or gives way to a pick on its card."""
+    them sends it to its Dataset Finder (#1673's rule) or gives way to a pick
+    on its card. They tie it all the same, since it loads one of them: with
+    *choices*, they are read too, as what ties the node's rounds
+    (``grounding._tie_to_what_it_names``), ends its wait for another search
+    (``dataset_resolution.search_ended``) and marks a Solve's progress on it
+    (``session._blocker_signature``)."""
     node = node if isinstance(node, dict) else {}
+    if choices:
+        return set(dataset_widget_ids(node)) | written_dataset_ids([str(node.get("goal") or "")])
     metadata = node.get("metadata") if isinstance(node.get("metadata"), dict) else {}
     widgets = metadata.get("widgets") if isinstance(metadata.get("widgets"), list) else []
     own = {**node, "metadata": {**metadata, "widgets": [

@@ -575,7 +575,7 @@ def _what_it_read(user, run: NodeRun, names, *, owners, journal_on, dataset_ids=
     them: its owner's store's (*owners*' for an editor she invited), on the
     dataflow or a hosted guest's copy of it (*journal_on*). None, not known,
     when an output it reads was made by a run that says nothing of it."""
-    from utk_curio.backend.app.execution import run_text, runtime_journal
+    from utk_curio.backend.app.execution import runtime_journal
 
     store = owners.store_key if owners is not None else exec_user_key(user)
     upstream = runtime_journal.reads_of_outputs(

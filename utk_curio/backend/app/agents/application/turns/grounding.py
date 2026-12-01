@@ -427,22 +427,24 @@ def _first_attempt_literals(
 
 def _names_none_held(ctx) -> bool:
     """Whether the node of the round's grounding context *ctx* names datasets
-    (``GroundingContext.named``) of which its listing holds none, as for a
-    mistyped id, or for an editor the dataflow owner's dataset that it does
-    not list."""
-    named = getattr(ctx, "named", None) or frozenset()
+    (``GroundingContext.named_itself``) of which its listing holds none, as
+    for a mistyped id, or for an editor the dataflow owner's dataset that it
+    does not list. The choices of a widget an input picks for, which only
+    tie the node, are none of them: one the listing holds hides no id the
+    node names, and one it does not sends the node nowhere."""
+    named = getattr(ctx, "named_itself", None) or frozenset()
     return bool(named) and not source_grounding.named_dataset_ids(sorted(named), getattr(ctx, "catalog_ids", None) or {})
 
 
 def unlisted_named(ctx) -> list[str]:
     """The ids a loader's Dataset Finder is told its listing holds no dataset
     by (``delegates.named_not_listed``): the datasets the loader of the
-    grounding context *ctx* names (``GroundingContext.named``), when the
-    listing *ctx* was read with holds none of them (:func:`_names_none_held`);
+    grounding context *ctx* names (``GroundingContext.named_itself``), when
+    the listing *ctx* was read with holds none of them (:func:`_names_none_held`);
     none else. The one reading of them, for the ask a build or a Solve makes
     of the Finder (``dataset_resolution.initiate``), and through
     :func:`unlisted_for` for a chat's ask of it and for its own chat."""
-    return sorted(getattr(ctx, "named", None) or ()) if _names_none_held(ctx) else []
+    return sorted(getattr(ctx, "named_itself", None) or ()) if _names_none_held(ctx) else []
 
 
 def unlisted_for(user_key: str, project_id: str, node_id: object, *, asker=None) -> list[str]:
@@ -469,7 +471,8 @@ def unlisted_for(user_key: str, project_id: str, node_id: object, *, asker=None)
     return unlisted_named(_tie_to_what_it_names(ctx, _names_unless_picked(spec, node, user_key=user_key)))
 
 
-def datasets_named_by(node: dict | None, catalog_ids: dict | None) -> tuple[set[str], set[str]]:
+def datasets_named_by(node: dict | None, catalog_ids: dict | None, *,
+                      choices: bool = False) -> tuple[set[str], set[str]]:
     """The Data Catalog datasets *node* names, ``(held, unheld)`` by the
     listing *catalog_ids* (``GroundingContext.catalog_ids``): what it names in
     its own words (``source_grounding.dataset_ids_named_by``: the ids its
@@ -478,7 +481,8 @@ def datasets_named_by(node: dict | None, catalog_ids: dict | None) -> tuple[set[
     goal writes (``source_grounding.named_dataset_ids``), a dataset Curio
     ships among them. *held* are ids of the listing as it gives them;
     *unheld*, the ids the node names that the listing does not hold, as the
-    node writes them.
+    node writes them. With *choices*, the choices of a widget an input picks
+    for too, which tie the node though it names none of them.
 
     *catalog_ids* is the asker's own listing, and nothing else is read, so a
     dataset the asker's runs cannot read, one of the dataflow owner's that
@@ -491,18 +495,19 @@ def datasets_named_by(node: dict | None, catalog_ids: dict | None) -> tuple[set[
     nothing (:func:`datasets_tied_to`), and holds no round to its dataset."""
     node = node if isinstance(node, dict) else {}
     catalog = catalog_ids or {}
-    own = source_grounding.dataset_ids_named_by(node)
+    own = source_grounding.dataset_ids_named_by(node, choices=choices)
     held = source_grounding.named_dataset_ids([str(node.get("goal") or ""), *sorted(own)], catalog)
     unheld = {dataset_id for dataset_id in own if not source_grounding.named_dataset_ids([dataset_id], catalog)}
     return held, unheld
 
 
-def _named_ids(node: dict | None, catalog_ids: dict | None) -> set[str]:
+def _named_ids(node: dict | None, catalog_ids: dict | None, *, choices: bool = False) -> set[str]:
     """Every dataset *node* names (:func:`datasets_named_by`), held by the
-    listing *catalog_ids* or not; none for no node."""
+    listing *catalog_ids* or not, with *choices* the choices of a widget an
+    input picks for too; none for no node."""
     if not isinstance(node, dict):
         return set()
-    held, unheld = datasets_named_by(node, catalog_ids)
+    held, unheld = datasets_named_by(node, catalog_ids, choices=choices)
     return held | unheld
 
 
@@ -1576,12 +1581,16 @@ def _tie_to_what_it_names(ctx: "source_grounding.GroundingContext", node: dict |
     """*ctx*, the grounding context of a build's round of *node*, a
     data-loading node the user picked no source for (:func:`_names_unless_picked`),
     tied to the datasets *node* names (:func:`datasets_named_by`) from its
-    first round, when it names any (``GroundingContext.named``,
+    first round, when it names any, and to the choices of a widget an input
+    picks for, one of which it loads (``GroundingContext.named``,
     :func:`datasets_tied_to`): a read of another dataset is refused, naming
-    them, so no round builds it on another."""
-    named = _named_ids(node, ctx.catalog_ids)
-    if named:
-        ctx.named = frozenset(named)
+    them, so no round builds it on another. What it names itself, those
+    choices left out, is what #1673's rule reads
+    (``GroundingContext.named_itself``, :func:`_names_none_held`)."""
+    tying = _named_ids(node, ctx.catalog_ids, choices=True)
+    if tying:
+        ctx.named = frozenset(tying)
+        ctx.named_itself = frozenset(_named_ids(node, ctx.catalog_ids))
         ctx.tied = datasets_tied_to(node, ctx)
     return ctx
 

@@ -89,9 +89,11 @@ _STATE_FOLDER = ".curio"
 def _state_roots() -> tuple[str, ...]:
     """Curio's state folders as a path in a run's text begins with them, the
     longest first: ``CURIO_STATE_DIR``, else ``.curio`` in the folder Curio
-    was started from (``user_storage.curio_root``), and the sandbox's data
-    folder (``CURIO_SHARED_DATA``), each as configured and as resolved. Read
-    from the environment at each call, as ``curio_root`` reads it."""
+    was started from (``user_storage.curio_root``), the sandbox's data folder
+    (``CURIO_SHARED_DATA``), and the folders of each account's isolated runs
+    and node libraries beside it (``supervisor.user_work_dir``,
+    ``user_overlay_dir``), each as configured and as resolved. Read from the
+    environment at each call, as ``curio_root`` reads it."""
     return _roots_of(os.environ.get("CURIO_STATE_DIR") or "", os.environ.get("CURIO_LAUNCH_CWD") or os.getcwd(),
                      os.environ.get("CURIO_SHARED_DATA") or "")
 
@@ -99,8 +101,12 @@ def _state_roots() -> tuple[str, ...]:
 @lru_cache(maxsize=8)
 def _roots_of(override: str, launch: str, shared: str) -> tuple[str, ...]:
     """:func:`_state_roots` for these settings: resolved once for each."""
+    from utk_curio.sandbox.isolation.supervisor import OVERLAY_SUBDIR, SCRATCH_SUBDIR
+
+    beside = Path(shared).absolute().parent if shared else None
     forms: set[str] = set()
-    for root in (Path(override) if override else Path(launch) / _STATE_FOLDER, Path(shared) if shared else None):
+    for root in (Path(override) if override else Path(launch) / _STATE_FOLDER, Path(shared) if shared else None,
+                 beside / SCRATCH_SUBDIR if beside else None, beside / OVERLAY_SUBDIR if beside else None):
         if root is None:
             continue
         forms.add(str(root))

@@ -383,8 +383,8 @@ export const AgentDatasetCandidatesCard: React.FC<{
    * (`dataset_resolution.name_the_pick`). */
   const picksFor = (keys: Set<string>): AgentDatasetPick[] => {
     const out: AgentDatasetPick[] = [];
-    keys.forEach((selected) => {
-      const [lane, index] = selected.split(":");
+    keys.forEach((ticked) => {
+      const [lane, index] = ticked.split(":");
       if (lane !== "catalog" && lane !== "external") return;
       const row = (part.lanes[lane] ?? [])[Number(index)];
       const key = row ? pickKey(lane, row) : null;
