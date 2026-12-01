@@ -51,6 +51,23 @@ class JobRefused(ValueError):
         self.job_id = job_id
 
 
+#: How much of a failure's text a job's ``error`` event keeps, and so does a
+#: dataflow run's record (``runs/service.py``).
+FAILURE_TEXT_CHARS = 300
+
+
+def failure_text(text: object, redact_values: dict | None) -> str:
+    """*text*, what a failure says, as a job's ``error`` event keeps it: each
+    of *redact_values* taken out (``redaction.redact``), then cut to
+    :data:`FAILURE_TEXT_CHARS`. Taken out before the cut, so no part of a
+    value outlives it. Every text of a failure a job's work keeps goes
+    through it: the events of :meth:`JobRegistry.fail` and of a generator
+    that raised, and a dataflow run's error (``runs/service.py``)."""
+    from utk_curio.common.redaction import redact
+
+    return (redact("" if text is None else str(text), redact_values) or "")[:FAILURE_TEXT_CHARS]
+
+
 def app_context_at_hand() -> Callable | None:
     """The ``app_context`` of the app the calling thread runs in, for work it
     hands to a thread of its own: Flask keeps the app's context in a context
@@ -306,9 +323,7 @@ class JobRegistry:
         """End a registered *job* that never ran, its caller having failed
         before :meth:`run`: a terminal ``error`` event, as a failed generator
         ends with, and the key may start a job again."""
-        from utk_curio.common.redaction import redact
-
-        self.publish(job, ("error", (redact(message, job.redact_values) or "")[:300]))
+        self.publish(job, ("error", failure_text(message, job.redact_values)))
         self._end(job, "error")
 
     def release(self, job: Job) -> None:
@@ -366,7 +381,7 @@ class JobRegistry:
 
             log.error("%s job %s (%s) failed:\n%s", self.name, job.job_id, job.kind,
                       redact(traceback.format_exc(), job.redact_values))
-            self.publish(job, ("error", f"job failed: {(redact(str(exc), job.redact_values) or '')[:300]}"))
+            self.publish(job, ("error", f"job failed: {failure_text(exc, job.redact_values)}"))
             status = "error"
         finally:
             self._end(job, status)

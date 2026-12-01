@@ -32,6 +32,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Iterator, Optional
 
 from utk_curio.backend.extensions import commit_with_retry, db
+from utk_curio.backend.app.common.job_registry import failure_text
 from utk_curio.backend.app.runs import jobs
 from utk_curio.backend.app.runs import repositories as runs_repo
 from utk_curio.backend.app.runs.models import (
@@ -477,16 +478,24 @@ def start_run(
             kind="run", job_id=run_id, events=events,
             app_context=app.app_context,
             # A failure's text never carries the token into an event or a log.
-            redact_values={"session": token} if token else None,
+            redact_values=_token_taken_out(token),
         )
     except jobs.JobRefused as exc:
         # Lost a race with another start between the check and here.
         runs_repo.update_run(
-            run_id, status="cancelled", error=str(exc),
+            run_id, status="cancelled", error=failure_text(exc, _token_taken_out(token)),
             finished_at=datetime.now(timezone.utc),
         )
         raise RunError(str(exc), exc.status, runId=exc.job_id) from exc
     return runs_repo.get_run(run_id)
+
+
+def _token_taken_out(token: Optional[str]) -> Optional[dict]:
+    """What a run's failure is kept without, its job's error event and its
+    record's error alike (``job_registry.failure_text``): the sign-in token
+    it runs with, which every reader of the run reads it without, the owner
+    of the dataflow among them."""
+    return {"session": token} if token else None
 
 
 def _run_thread(
@@ -677,7 +686,7 @@ def _run_thread(
             monitor_usage.record("run", ms=(time.perf_counter() - started) * 1000.0, failed=True)
         runs_repo.update_run(
             run_id, status="failed", finished_at=datetime.now(timezone.utc),
-            error=f"The run stopped: {type(exc).__name__}: {str(exc)[:300]}",
+            error=f"The run stopped: {type(exc).__name__}: {failure_text(exc, _token_taken_out(token))}",
         )
         raise
     finally:
