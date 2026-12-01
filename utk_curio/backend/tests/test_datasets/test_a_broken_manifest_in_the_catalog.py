@@ -3,9 +3,10 @@
 A shipped dataset's manifest is written by hand. The registry skips a
 dataset whose manifest the parser refuses with a ``ManifestError``
 (``repositories/registry.py``), and every other caller of the parser
-relies on that error too. A manifest that is not JSON, not UTF-8, or holds
-a field of the wrong type made the parser raise another error, which the
-registry let through: the whole catalog listing failed, for every account.
+relies on that error too. A manifest that is not JSON, not UTF-8, nested
+deeper than Python's JSON reader goes, or holds a field of the wrong type
+made the parser raise another error, which the registry let through: the
+whole catalog listing failed, for every account.
 
 Here each such manifest is refused with a ``ManifestError`` that names
 what is wrong, and a catalog of it beside a copy of a shipped manifest
@@ -65,6 +66,13 @@ UNREADABLE = {
     "not-utf-8": json.dumps({**_shipped(), "id": BROKEN_ID, "name": "Bogotá"}, ensure_ascii=False).encode("latin-1"),
 }
 
+#: A manifest.json nested deeper than Python's JSON reader goes: it raises
+#: RecursionError, not a JSON error.
+NESTED_TOO_DEEP = (
+    b'{"id": "' + BROKEN_ID.encode("ascii") + b'", "tags": '
+    + b"[" * 100_000 + b"]" * 100_000 + b"}"
+)
+
 #: Each broken manifest, as the bytes of its file.
 BROKEN = {
     **{
@@ -72,6 +80,7 @@ BROKEN = {
         for name, (field, value, _named) in zip(WRONG_TYPE_IDS, WRONG_TYPES)
     },
     **UNREADABLE,
+    "nested-too-deep": NESTED_TOO_DEEP,
 }
 
 
@@ -105,6 +114,13 @@ def test_a_manifest_no_reader_reads_is_refused(tmp_path, name):
             load(folder)
 
 
+def test_a_manifest_nested_too_deep_is_refused(tmp_path):
+    folder = _write(tmp_path / f"{BROKEN_ID}@1", NESTED_TOO_DEEP)
+    for load in (load_dataset_manifest_from_dir, load_dataset_manifest):
+        with pytest.raises(ManifestError, match="manifest.json is nested too deep"):
+            load(folder)
+
+
 def test_the_shipped_copy_is_read():
     """The good dataset of each catalog below reads as it ships."""
     assert load_dataset_manifest(SHIPPED).id == GOOD_ID
@@ -123,7 +139,7 @@ def test_the_registry_lists_the_good_dataset_beside_a_broken_one(tmp_path, monke
     assert registry.get_catalog_dir(BROKEN_ID) is None
 
 
-@pytest.mark.parametrize("name", ["compatibility-0", "featureCount-3", "not-json"])
+@pytest.mark.parametrize("name", ["compatibility-0", "featureCount-3", "not-json", "nested-too-deep"])
 def test_the_catalog_route_lists_the_good_dataset_beside_a_broken_one(
     client, user_and_token, tmp_path, monkeypatch, name,
 ):
