@@ -1979,6 +1979,10 @@ describe("AgentAttachmentsProvider — dev/115 verified Solve as a background jo
       (_p: string, _a: string, onEvent: (n: string, pl: Record<string, unknown>) => void) => {
         onEvent("job", { executionId: "e9", kind: "solve-batch", status: "running" });
         onEvent("solve_started", { executionId: "e9", targets: ["n1"] });
+        // The batch starts the node it works on before its runs, as its
+        // stream replays it: a run of a node it has not started is a run
+        // upstream of the one it works on (step 5.24), which is not at work.
+        onEvent("node_started", { nodeId: "n1" });
         onEvent("node_executed", { nodeId: "n1", index: 0, total: 1 });
         return new Promise((res) => {
           finish = res;
