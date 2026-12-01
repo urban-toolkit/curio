@@ -11,7 +11,10 @@ then stands alone.
 A tab says how a node it ran went: to a run whose node waited for the
 canvas, and to the runtime journal, whose record of the node's render its
 last failure reads. What it says is what the node showed, which Play's run
-printed, and each keeps its start.
+printed, and each keeps its start, read no further than that start reaches.
+
+The keys a text is kept without are looked up with no mark of their use:
+a key's last use is a run it was handed.
 
 The sandbox is a fake behind ``node_exec.sandbox_request``, as in
 ``test_editor_runs.py``, and the keys a run is handed come from a stand-in
@@ -80,7 +83,7 @@ def keyed(monkeypatch):
     it is."""
     from utk_curio.backend.app.execution import node_exec
 
-    monkeypatch.setattr(node_exec, "resolve_secrets", lambda code, user: {"pin": PLAIN_SHORT})
+    monkeypatch.setattr(node_exec, "resolve_secrets", lambda code, user, **_: {"pin": PLAIN_SHORT})
 
 
 @pytest.fixture()
@@ -91,14 +94,55 @@ def named(monkeypatch):
 
     monkeypatch.setattr(
         node_exec, "resolve_secrets",
-        lambda code, user: {"pin": PLAIN_SHORT} if 'curio_secret("pin")' in str(code or "") else {},
+        lambda code, user, **_: {"pin": PLAIN_SHORT} if 'curio_secret("pin")' in str(code or "") else {},
     )
 
 
-def _project(client, token):
+@pytest.fixture()
+def saved(user_and_token):
+    """The short key saved in the account's API Settings, never used yet:
+    the store, read as a run reads it, and the key's name there."""
+    from utk_curio.backend.app.users import connection_keys
+
+    user, _token = user_and_token
+    store_key = connection_keys.storage_key_for(user)
+    connection_keys.default_store().put(store_key, "pin", "api.example.org", PLAIN_SHORT)
+    assert connection_keys.default_store().get(store_key, "pin").last_used_at is None
+    return connection_keys.default_store(), store_key
+
+
+def _touches(monkeypatch):
+    """The names each mark of keys as used marks, in order."""
+    from utk_curio.backend.app.users import connection_keys
+
+    touched = []
+    mark = connection_keys.ConnectionKeyStore._touch
+
+    def counted(self, user_key, names):
+        touched.append(list(names))
+        mark(self, user_key, names)
+
+    monkeypatch.setattr(connection_keys.ConnectionKeyStore, "_touch", counted)
+    return touched
+
+
+def _reading(monkeypatch):
+    """The length of each text the redactor reads for a value, as written
+    and once its escapes are read (``redact_text``, ``_held_name``)."""
+    lengths = []
+    for name in ("redact_text", "_held_name"):
+        def measured(text, *args, _real=getattr(redaction, name), **kwargs):
+            lengths.append(len(text or ""))
+            return _real(text, *args, **kwargs)
+
+        monkeypatch.setattr(redaction, name, measured)
+    return lengths
+
+
+def _project(client, token, code="return 1"):
     resp = client.post("/api/projects", data=json.dumps({
         "name": "Keyed",
-        "spec": {"dataflow": {"name": "Keyed", "nodes": [{"id": "a", "type": CODE, "content": "return 1"}],
+        "spec": {"dataflow": {"name": "Keyed", "nodes": [{"id": "a", "type": CODE, "content": code}],
                               "edges": []}},
         "outputs": [],
     }), headers=auth_headers(token))
@@ -179,11 +223,25 @@ def test_the_journal_keeps_no_key_a_play_was_handed(client, user_and_token, sand
         assert not redaction.holds(record[name], [PLAIN_SHORT]), f"{name}: {record[name][:40]!r}"
 
 
+def test_a_run_marks_the_key_its_node_is_handed_used_once(client, user_and_token, sandbox, saved, monkeypatch):
+    store, store_key = saved
+    touched = _touches(monkeypatch)
+    _user, token = user_and_token
+    run_id = _run(client, token, _project(client, token, NAMES_IT))
+    assert sandbox and sandbox[0].get("secrets") == {"pin": PLAIN_SHORT}
+
+    for name, text in _kept(client, token, run_id).items():
+        assert text, name
+        assert not redaction.holds(text, [PLAIN_SHORT]), f"{name}: {text[:40]!r}"
+    assert store.get(store_key, "pin").last_used_at is not None
+    assert touched == [["pin"]]
+
+
 def test_a_step_of_a_run_handed_no_key_keeps_the_last_characters(client, user_and_token, sandbox, monkeypatch):
     from utk_curio.backend.app.execution import node_exec
     from utk_curio.backend.app.runs import repositories as runs
 
-    monkeypatch.setattr(node_exec, "resolve_secrets", lambda code, user: {})
+    monkeypatch.setattr(node_exec, "resolve_secrets", lambda code, user, **_: {})
     _user, token = user_and_token
     run_id = _run(client, token, _project(client, token))
 
@@ -256,15 +314,15 @@ def test_what_a_tab_says_of_a_node_handed_no_key_is_kept_from_its_start(client, 
         assert text == REPORT[:runs.TAIL_CHARS], name
 
 
-def _render_failed(client, token, user, code):
-    """What the runtime journal keeps of REPORT, which a tab said of node
+def _render_failed(client, token, user, code, message=REPORT):
+    """What the runtime journal keeps of *message*, which a tab said of node
     a's failure, *code* on it: its render's record, and its last failure."""
     from utk_curio.backend.app.execution import runtime_journal
     from utk_curio.backend.app.projects.services import _user_dir_key
 
     project_id = _project(client, token)
     resp = client.post("/nodeRuntime", data=json.dumps({
-        "dataflowId": project_id, "nodeId": "a", "status": "error", "message": REPORT, "code": code,
+        "dataflowId": project_id, "nodeId": "a", "status": "error", "message": message, "code": code,
     }), headers=auth_headers(token))
     assert resp.status_code == 204, resp.get_data(as_text=True)
     key = _user_dir_key(user)
@@ -291,3 +349,61 @@ def test_what_a_tab_says_of_the_failure_of_a_node_handed_no_key_is_kept_from_its
 
     for name, text in _render_failed(client, token, user, "return 1").items():
         assert text == REPORT[:runtime_journal.BROWSER_MESSAGE_CHARS], name
+
+
+def test_what_a_tab_says_of_a_node_marks_no_key_used(client, user_and_token, sandbox, saved):
+    store, store_key = saved
+    user, token = user_and_token
+    run_id = _waiting(client, token, NAMES_IT)
+    assert store.get(store_key, "pin").last_used_at is None
+
+    kept = {**_reported(client, token, run_id, REPORT), **_render_failed(client, token, user, NAMES_IT)}
+    for name, text in kept.items():
+        assert text, name
+        assert not redaction.holds(text, [PLAIN_SHORT]), f"{name}: {text[-40:]!r}"
+    assert store.get(store_key, "pin").last_used_at is None
+
+
+def test_what_a_tab_says_is_kept_from_its_start_however_long_it_is(
+    client, user_and_token, sandbox, named, monkeypatch,
+):
+    from utk_curio.backend.app.execution import runtime_journal
+    from utk_curio.backend.app.runs import repositories as runs
+
+    user, token = user_and_token
+    run_id = _waiting(client, token, NAMES_IT)
+    message = "filler " * 300_000
+    lengths = _reading(monkeypatch)
+
+    for name, text in _reported(client, token, run_id, message).items():
+        assert text == message[:runs.TAIL_CHARS], name
+    for name, text in _render_failed(client, token, user, NAMES_IT, message).items():
+        assert text == message[:runtime_journal.BROWSER_MESSAGE_CHARS], name
+    # Read no further than its start and the longest form of the key.
+    reach = max(len(form) for form in redaction.written_forms(PLAIN_SHORT))
+    bound = max(runs.TAIL_CHARS, runtime_journal.BROWSER_MESSAGE_CHARS) + reach
+    assert all(length <= bound for length in lengths), max(lengths)
+
+
+def test_a_tabs_report_settles_its_step_when_its_dataflow_cannot_be_read(
+    client, user_and_token, sandbox, named, monkeypatch,
+):
+    from utk_curio.backend.app.collaboration import dataflow_docs
+    from utk_curio.backend.app.runs.models import DataflowRunStep
+    from utk_curio.backend.extensions import db
+
+    _user, token = user_and_token
+    run_id = _waiting(client, token, NAMES_IT)
+
+    def unreadable(*_args, **_kwargs):
+        raise OSError("the dataflow cannot be read")
+
+    monkeypatch.setattr(dataflow_docs, "read", unreadable)
+    resp = client.post(f"/api/runs/{run_id}/steps/a", data=json.dumps({"status": "error", "message": REPORT}),
+                       headers=auth_headers(token))
+    assert resp.status_code == 200, resp.get_data(as_text=True)
+    db.session.rollback()
+    step = DataflowRunStep.query.filter_by(run_id=run_id, node_id="a").one()
+    assert step.status == "error"
+    assert _said(client, token, run_id, resp.get_json())["status"] == "error"
+    assert not redaction.holds(step.stderr_tail or "", [PLAIN_SHORT])
