@@ -1617,16 +1617,16 @@ class SolveBatch:
     def _read_the_data_catalog_again(self) -> None:
         """The batch's grounding base, read again for a pass after its first
         (``grounding._solve_grounding_base``), and before a node's rounds while
-        no read has worked (:meth:`_the_listing_before_the_rounds`): the Data
-        Catalog's datasets, those the dataflow lists among them, and the
-        dataflow's datasets its builders' dataflow block lists, as the person
-        the Solve runs for reads them now, and the rows its Dataset Finders
-        are shown when its start could not read them
-        (``grounding._listing_read_again``). A dataset added to the dataflow
-        while the session waited is the dataflow's then, tied to the loaders
-        that read it, as a build reads it. With no such person, or a read that
-        fails, the base stays. One pool thread at a time
-        (``dataset_lookups``)."""
+        it or the Finders' rows are unavailable
+        (:meth:`_the_listing_before_the_rounds`): the Data Catalog's datasets,
+        those the dataflow lists among them, and the dataflow's datasets its
+        builders' dataflow block lists, as the person the Solve runs for reads
+        them now, and the rows its Dataset Finders are shown while they are
+        unavailable (``grounding._listing_read_again``). A dataset added to the
+        dataflow while the session waited is the dataflow's then, tied to the
+        loaders that read it, as a build reads it. With no such person, or a
+        read of the listing that fails, the base stays. One pool thread at a
+        time (``dataset_lookups``)."""
         if self.acting_user is None:
             return
         with self.dataset_lookups:
@@ -1640,19 +1640,29 @@ class SolveBatch:
 
     def _the_listing_before_the_rounds(self) -> None:
         """Before a node's rounds decide anything, while the batch's listing
-        is unread (its start could not read it, and no read since has worked):
-        read it again (:meth:`_read_the_data_catalog_again`), so that the
-        node's rounds, its builder's dataflow block and its Dataset Finder
-        decide on a read that works, which the batch then keeps for the rest
-        of its pass: a node whose rounds start after it reads it no more. The
-        check is made again holding the batch's lock, with the read, so two
-        nodes' threads never both read, and a node takes no lock once the
-        listing was read."""
-        if self.solve_ground.get("catalog_read", True):
+        is unread or the rows its Dataset Finders are shown are unavailable
+        (its start could not read them, and no read since has worked): read
+        it again (:meth:`_read_the_data_catalog_again`), so that the node's
+        rounds, its builder's dataflow block and its Dataset Finder decide on
+        a read that works, which the batch then keeps for the rest of its
+        pass: a node whose rounds start after it reads it no more. Rows that
+        cannot be read stay unavailable, and the next node's start reads them
+        again. The check is made again holding the batch's lock, with the
+        read, so two nodes' threads never both read, and a node takes no lock
+        once both were read."""
+        if not self._the_listing_unavailable():
             return
         with self.dataset_lookups:
-            if not self.solve_ground.get("catalog_read", True):
+            if self._the_listing_unavailable():
                 self._read_the_data_catalog_again()
+
+    def _the_listing_unavailable(self) -> bool:
+        """Whether the batch's listing is unread, or the rows its Dataset
+        Finders are shown are unavailable: none, as a read that failed gives
+        them (``grounding._catalog_rows_for_discovery``). Rows the batch was
+        not given (None) are read by each ask of a Finder itself."""
+        rows = self.catalog_rows
+        return not self.solve_ground.get("catalog_read", True) or (isinstance(rows, list) and not rows)
 
     def _held_back_in(self, wave: list[str]):
         """The nodes of *wave* to dispatch (returned): each but those the

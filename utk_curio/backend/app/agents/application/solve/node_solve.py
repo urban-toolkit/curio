@@ -198,13 +198,14 @@ def _solve_node_events(
 def _the_listing_before_the_rounds(user_key: str, project_id: str, grounding_base: dict, catalog_rows,
                                    acting_user) -> tuple[dict, object]:
     """``(grounding base, Finder rows)`` for the per-node Solve's rounds: as its
-    start read them, or, when it could not read the Data Catalog listing, as
-    the person the Solve runs for reads it now (``grounding._listing_read_again``),
-    as a Solve's batch reads it before a node's rounds
-    (``SolveBatch._the_listing_before_the_rounds``): for the rounds, the
-    dataflow block, the rows the node's Dataset Finder is shown and what the
-    landed code is checked against alike."""
-    if acting_user is None or (grounding_base or {}).get("catalog_read", True):
+    start read them, or, when it could not read the Data Catalog listing or
+    the rows its Dataset Finder is shown, as the person the Solve runs for
+    reads them now (``grounding._listing_read_again``), as a Solve's batch
+    reads them before a node's rounds (``SolveBatch._the_listing_before_the_rounds``):
+    for the rounds, the dataflow block, the rows the node's Dataset Finder is
+    shown and what the landed code is checked against alike."""
+    rows_unavailable = isinstance(catalog_rows, list) and not catalog_rows
+    if acting_user is None or ((grounding_base or {}).get("catalog_read", True) and not rows_unavailable):
         return grounding_base, catalog_rows
     fresh = agents_grounding._listing_read_again(user_key, project_id, grounding_base, catalog_rows, user=acting_user)
     return fresh if fresh is not None else (grounding_base, catalog_rows)

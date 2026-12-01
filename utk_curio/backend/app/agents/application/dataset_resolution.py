@@ -517,7 +517,7 @@ def _plan_for_the_picks_left(node: dict | None, picks, replaced, plan: object) -
     lives (:func:`_the_pick_of`) keeps it, and each no pick was left for
     keeps what it holds. Each whose download failed takes, in the order
     picked, a pick that no other widget holds and no other widget waits for:
-    what a widget that waits holds is no pick it holds. Once there is none,
+    a pick that only a waiting widget holds counts as unheld. Once there is none,
     a widget of several that the picks went one to each of keeps what it
     holds, as one no pick was left for does; the one widget that took the
     first pick takes the first pick no other widget holds, else the first
