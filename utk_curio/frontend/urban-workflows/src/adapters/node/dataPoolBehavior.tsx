@@ -100,6 +100,12 @@ export const useDataPoolBehavior: NodeBehaviorHook = (data) => {
   // read of it, the latest, has settled. Nothing is read before the first.
   const [readInput, setReadInput] = useState<unknown>(null);
   const reading = data.input != null && data.input !== '' && data.input !== readInput;
+  // Whether a selection has reached the pool since its input did: a chart's,
+  // over an interaction edge, or a linked pool's, propagated here. Its body
+  // then shows the pool's own table, with the flags the selection set, and
+  // the server's preview of its input until then (components/DataPoolContent).
+  // A new input shows its preview again.
+  const [selectionShown, setSelectionShown] = useState(false);
   // True once any feature has been marked interacted="1" so that a subsequent
   // "clear brush" (UNDETERMINED signal) still resets features to "0".
   const anyInteractedRef = useRef(false);
@@ -147,14 +153,17 @@ export const useDataPoolBehavior: NodeBehaviorHook = (data) => {
       setOutput({ code: "", content: "" });
       // Nothing in it to read.
       setReadInput(data.input);
+      setSelectionShown(false);
       return;
     }
 
     const last = lastRunRef.current;
-    const selectionEcho = isSelectionEcho(data.input) || (
-      last != null && last.input === data.input && last.propagation !== data.newPropagation
-    );
+    // Another pool's selection, propagated here: the same input, the toggle flipped.
+    const propagated = last != null && last.input === data.input && last.propagation !== data.newPropagation;
+    const selectionEcho = isSelectionEcho(data.input) || propagated;
     lastRunRef.current = { input: data.input, propagation: data.newPropagation };
+    // A new input shows its preview again.
+    if (!propagated) setSelectionShown(false);
 
     let cancelled = false;
     const input = data.input;
@@ -163,7 +172,11 @@ export const useDataPoolBehavior: NodeBehaviorHook = (data) => {
     (async () => {
       try {
         const result = await p;
-        if (!cancelled) setOutput(result as ICodeData);
+        if (!cancelled) {
+          setOutput(result as ICodeData);
+          // The flags a linked pool's selection set show once they are read.
+          if (propagated) setSelectionShown(true);
+        }
       } finally {
         if (inflightRef.current === p) {
           inflightRef.current = null;
@@ -385,6 +398,8 @@ export const useDataPoolBehavior: NodeBehaviorHook = (data) => {
       anyInteractedRef.current = anyInteractedThisEvent;
 
       setOutput({ code: "success", content: clonedOutput });
+      // The pool's own table shows the flags in place of the preview.
+      setSelectionShown(true);
       if (typeof data.outputCallback === 'function') {
         // The same rows with new flags: linked charts swap them in and
         // highlight, they do not redraw (utils/selectionEcho). The echo names
@@ -488,6 +503,7 @@ export const useDataPoolBehavior: NodeBehaviorHook = (data) => {
         onSelectTab={setActiveTab}
         tabData={tabData}
         tableData={tableData}
+        selectionShown={selectionShown}
         data={data}
         connected={connected}
         upstreamErrored={upstreamErrored}
@@ -504,7 +520,7 @@ export const useDataPoolBehavior: NodeBehaviorHook = (data) => {
     ),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [
-      activeTab, setActiveTab, tabData, tableData, data, connected, upstreamErrored, upstreamRunning, upstreamStopped,
+      activeTab, setActiveTab, tabData, tableData, selectionShown, data, connected, upstreamErrored, upstreamRunning, upstreamStopped,
       downloadsSaid, reading, onDashboard, insideChartMode, betweenChartsMode, onInsideChartModeChange,
       onBetweenChartsModeChange,
     ],
