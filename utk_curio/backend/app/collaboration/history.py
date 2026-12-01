@@ -18,7 +18,9 @@ parent is the version on the canvas when it was made, so after a put-back the
 next change branches from the version put back. A transaction that took in
 what another input left waiting for it is no one's
 (``dataflow_docs.TAKEN_IN_ORIGIN``): its point names no one, and it ends the
-typing under way, so no person's typing point holds it.
+typing under way, so no person's typing point holds it. What a doc built anew
+takes from the doc it replaces as its new log's first change
+(``dataflow_docs.CARRIED_ORIGIN``) is no point: the replaced doc's own hold it.
 
 **Entries.** A node's run or edit is a note on a point: a run names the kinds of
 data it read and returned and its times, an edit its label. Its code is the
@@ -711,6 +713,11 @@ def _remember_codes(entry, touched: Touched) -> None:
 
 def _record_change(entry, change: Change, point: Optional[dict], touched: Touched,
                    before: dict[str, Optional[str]]) -> None:
+    if change.origin == dataflow_docs.CARRIED_ORIGIN:
+        # What a doc built anew took from the doc it replaced: that doc's
+        # own points hold it, so it is no new one. Where it left each node's
+        # code is kept all the same (_record).
+        return
     state = _state(entry)
     if change.origin == dataflow_docs.TAKEN_IN_ORIGIN:
         _close_each_before(entry)

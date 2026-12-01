@@ -45,7 +45,10 @@
  *   socket has no sign-in (`unauthorized`).
  * - A start answered with another doc (`reload`) while the tab holds a
  *   change the server does not have ends it too: the change lands on that
- *   doc no more. A tab that holds none starts again from the server's.
+ *   doc no more. A tab that holds none starts again from the server's. A
+ *   `yjs_reload` message, `{projectId, docId}`, the server's word that it
+ *   built its doc anew since this tab synced it, does the same at once: the
+ *   server relays such a tab nothing of the new doc.
  * - A start refused for a reason no later start on the same socket changes
  *   (any refusal but `unavailable`, a doc the server cannot open now, which
  *   is asked for again) ends it too for a tab whose changes the doc keeps or
@@ -67,7 +70,7 @@ import * as encoding from "lib0/encoding";
 import * as syncProtocol from "y-protocols/sync";
 import * as awarenessProtocol from "y-protocols/awareness";
 
-import { DOC_EVENT, DOC_KEPT_EVENT } from "./docMapping";
+import { DOC_EVENT, DOC_KEPT_EVENT, DOC_RELOAD_EVENT } from "./docMapping";
 
 /** The slice of a socket.io client socket the provider drives. */
 export interface DocSocket {
@@ -95,6 +98,13 @@ export interface KeptMessage {
     kept?: Record<string, number>;
     /** How many of them the server refused, by why. */
     refused?: Record<string, number>;
+}
+
+/** The server's word that it built its doc anew since this tab synced it. */
+export interface ReloadMessage {
+    projectId: string;
+    /** The doc the server holds now. */
+    docId?: string | null;
 }
 
 export interface DocProviderOptions {
@@ -242,9 +252,11 @@ export class DataflowDocProvider {
         if (this.socket !== socket) {
             this.socket?.off(DOC_EVENT, this.onMessage);
             this.socket?.off(DOC_KEPT_EVENT, this.onKept);
+            this.socket?.off(DOC_RELOAD_EVENT, this.onRebuilt);
             this.socket = socket;
             socket.on(DOC_EVENT, this.onMessage);
             socket.on(DOC_KEPT_EVENT, this.onKept);
+            socket.on(DOC_RELOAD_EVENT, this.onRebuilt);
         }
         this.joined = true;
         this.start();
@@ -287,8 +299,10 @@ export class DataflowDocProvider {
         if (!socket || this.destroyed) return;
         socket.off(DOC_EVENT, this.onMessage);
         socket.off(DOC_KEPT_EVENT, this.onKept);
+        socket.off(DOC_RELOAD_EVENT, this.onRebuilt);
         socket.on(DOC_EVENT, this.onMessage);
         socket.on(DOC_KEPT_EVENT, this.onKept);
+        socket.on(DOC_RELOAD_EVENT, this.onRebuilt);
     }
 
     destroy(): void {
@@ -301,6 +315,7 @@ export class DataflowDocProvider {
         if (this.retryTimer) clearTimeout(this.retryTimer);
         this.socket?.off(DOC_EVENT, this.onMessage);
         this.socket?.off(DOC_KEPT_EVENT, this.onKept);
+        this.socket?.off(DOC_RELOAD_EVENT, this.onRebuilt);
         this.doc.off("update", this.onDocUpdate);
         this.awareness.off("update", this.onAwarenessUpdate);
         this.awareness.destroy();
@@ -380,12 +395,7 @@ export class DataflowDocProvider {
         }
         this.started = false;
         if (ack && ack.error === "reload") {
-            // The server built its doc anew: what this tab holds that the
-            // server does not lands on it no more, so a tab holding such a
-            // change says so, where starting again would drop it and read
-            // kept. One holding none starts again from the server's.
-            if (this.canWrite && this.holdsUnkept()) this.refuse();
-            else this.options.onReload?.(ack.docId ?? null);
+            this.reloaded(ack.docId ?? null);
             return;
         }
         if (ack && !STARTS_ASKED_AGAIN.has(ack.error ?? "")) {
@@ -404,6 +414,27 @@ export class DataflowDocProvider {
             this.start();
         }, RETRY_MS);
     }
+
+    /** The server built its doc anew: what this tab holds that the server
+     *  does not lands on it no more, so a tab holding such a change says so,
+     *  where starting again would drop it and read kept. One holding none
+     *  starts again from the server's. */
+    private reloaded(docId: string | null): void {
+        if (this.canWrite && this.holdsUnkept()) this.refuse();
+        else this.options.onReload?.(docId);
+    }
+
+    /** The server's word that it built its doc anew since this tab synced
+     *  it, the doc it names (`yjs_reload`): what a start answered `reload`
+     *  does, at once. A word of another dataflow's doc, or of the doc this
+     *  tab holds, is not for it. */
+    private onRebuilt = (payload: ReloadMessage): void => {
+        if (this.destroyed || !payload || payload.projectId !== this.roomId) return;
+        const docId = payload.docId ?? null;
+        if (docId !== null && docId === this.docId) return;
+        this.started = false;
+        this.reloaded(docId);
+    };
 
     private onMessage = (payload: any): void => {
         if (this.destroyed || !payload || payload.projectId !== this.roomId) return;

@@ -2,6 +2,7 @@
   "layout": 1,
   "event": "yjs",
   "keptEvent": "yjs_kept",
+  "reloadEvent": "yjs_reload",
   "roots": {
     "meta": "map",
     "dataflow": "map",

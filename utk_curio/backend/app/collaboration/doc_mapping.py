@@ -63,6 +63,9 @@ LAYOUT = shared_constants.read("dataflowDoc")
 EVENT: str = LAYOUT["event"]
 #: The event that answers a tab's updates the server queued, once applied.
 KEPT_EVENT: str = LAYOUT["keptEvent"]
+#: The event that tells a tab of a doc the server built anew since the tab
+#: synced it to reload at once.
+RELOAD_EVENT: str = LAYOUT["reloadEvent"]
 #: The ``dataflow`` sections the server keeps beside the doc, never in it: the
 #: dataflow's agents, which a watcher, who receives the doc, does not read.
 OUTSIDE_THE_DOC = frozenset(LAYOUT["outsideTheDoc"])

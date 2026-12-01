@@ -38,6 +38,7 @@ interface Layout {
     layout: number;
     event: string;
     keptEvent: string;
+    reloadEvent: string;
     roots: Record<string, string>;
     meta: string[];
     outsideTheDoc: string[];
@@ -56,6 +57,9 @@ export const LAYOUT: Layout = layoutJson as Layout;
 export const DOC_EVENT: string = LAYOUT.event;
 /** The event that answers a tab's updates the server queued, once applied. */
 export const DOC_KEPT_EVENT: string = LAYOUT.keptEvent;
+/** The event that tells a tab of a doc the server built anew since the tab
+ *  synced it to reload at once. */
+export const DOC_RELOAD_EVENT: string = LAYOUT.reloadEvent;
 /** The `dataflow` sections the server keeps beside the doc, never in it. */
 export const OUTSIDE_THE_DOC: ReadonlySet<string> = new Set(LAYOUT.outsideTheDoc);
 /** The origin of the transaction that builds a doc from Trill. */
