@@ -184,7 +184,8 @@ class TestRegression298:
         def _corrected(calls):
             rows = _rows_from_search_result(calls[-1])
             row = next(r for r in rows if r["id"] == dataset_id)
-            assert row["path"] and row["loader"] == f'df = curio_load_data("{dataset_id}")'  # main's portable recipe
+            # main's portable recipe, by the id; no path of the server (step 5.24)
+            assert "path" not in row and row["loader"] == f'df = curio_load_data("{dataset_id}")'
             return _create_tail(row["loader"] + "\nreturn df", goal="load IBGE demographics")
 
         calls = _script(monkeypatch, [
@@ -229,7 +230,13 @@ class TestRegression298:
 
 
 class TestCatalogGrounding:
-    def test_catalog_search_rows_carry_path_and_loader_for_node_builder(self, client, user_and_token, tmp_curio, project, monkeypatch):
+    def test_catalog_search_rows_carry_the_loader_by_id_and_no_path_for_node_builder(
+        self, client, user_and_token, tmp_curio, project, monkeypatch
+    ):
+        """The row of a dataset whose file the listing resolved carries the
+        line that loads it by its id, and, since step 5.24, nothing of the
+        file's place on the server: no ``path``, nothing under the state
+        folder, nothing of the workspace."""
         user, token = user_and_token
         dataset_id = routes_turns.TestDatasetFinderTools()._seed_dataset(user, filename="tracts.csv")
         _install(client, token, project, NB)
@@ -238,8 +245,9 @@ class TestCatalogGrounding:
         _run(client, token, project, att)
         rows = _rows_from_search_result(calls[-1])
         row = next(r for r in rows if r["id"] == dataset_id)
-        assert row["path"].endswith("tracts.csv")
+        assert "path" not in row, row
         assert row["loader"] == f'df = curio_load_data("{dataset_id}")'
+        assert "/.curio/" not in json.dumps(row) and str(tmp_curio) not in json.dumps(row), row
         # Node Builder's tail now offers catalog.search (granted).
         assert "catalog.search" in calls[0][0]["content"]
 
