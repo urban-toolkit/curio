@@ -609,3 +609,43 @@ class TestARunningNode:
             )
         assert "node-still-drawing" in str(exc.value)
         assert list(expected_dir.iterdir()) == []
+
+
+class _SettlingPage(_StubPage):
+    """A page whose waits for a condition end at once, which records the
+    condition each wait was for."""
+
+    def __init__(self):
+        self.waited: list[str] = []
+
+    def wait_for_function(self, script, *a, **k):
+        self.waited.append(script)
+
+
+class TestWhatACaptureWaitsFor:
+    def test_a_data_pool_reading_its_preview(self, expected_dir, monkeypatch):
+        # Until the server's preview of its input comes, a Data Pool shows its
+        # own table, with its interacted column, under "Loading preview...",
+        # and its body says data-curio-preview="loading": not the pool's frame.
+        monkeypatch.setattr(e2e_utils, "MINT_BASELINES", True)
+        monkeypatch.setattr(e2e_utils, "_wait_for_webfont", lambda page: True)
+        page = _SettlingPage()
+        waited_before: list[list[str]] = []
+
+        def capture(captured):
+            waited_before.append(list(captured.waited))
+            return _painted()
+
+        monkeypatch.setattr(e2e_utils, "_capture_full_page", capture)
+        e2e_utils.save_workflow_test_screenshot(
+            page,
+            "some-scene.json",
+            test_name="a-step",
+            fit_reactflow=False,
+            sweep_toasts=False,
+            allow_running=True,
+        )
+        assert waited_before, "nothing was captured"
+        assert any('[data-curio-preview="loading"]' in script for script in waited_before[0]), (
+            f"the capture did not wait for a Data Pool's preview: it waited for {waited_before[0]!r}"
+        )
