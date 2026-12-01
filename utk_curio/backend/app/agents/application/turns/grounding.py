@@ -409,11 +409,12 @@ def _first_attempt_literals(
     for its source.
 
     A data-loading node that names datasets of which the asker's listing
-    holds none (``GroundingContext.named``, :func:`_names_none_held`) is
-    grounded by neither rank: nothing it does not name stands in for what it
-    names, so its Finder is asked before any round, with or without one of
-    its own, and the user's pick on its card, or a change of what the node
-    names, is the way on."""
+    holds none (``GroundingContext.named_itself``, or, for a node that names
+    none itself, the choices of its widget an input picks for,
+    :func:`_names_none_held`) is grounded by neither rank: nothing it does
+    not name stands in for what it names, so its Finder is asked before any
+    round, with or without one of its own, and the user's pick on its card,
+    or a change of what the node names, is the way on."""
     if _names_none_held(ctx):
         return None, None
     literal = _node_grounded_literal(node, ctx, extra_texts=extra_texts)
@@ -425,16 +426,72 @@ def _first_attempt_literals(
     return literal or _node_own_source(node, ctx, since=since), _dataflow_grounded_literal(node, ctx)
 
 
+def _what_it_loads(ctx) -> frozenset:
+    """The datasets #1673's rule reads of the node of the grounding context
+    *ctx*: those it names itself (``GroundingContext.named_itself``); for a
+    node that names none itself, the choices of its widget an input picks
+    for (``GroundingContext.named``), one of which it loads. Those choices
+    count for nothing beside an id the node names itself: one the listing
+    holds hides no id the node names, and one it does not adds none."""
+    return getattr(ctx, "named_itself", None) or getattr(ctx, "named", None) or frozenset()
+
+
 def _names_none_held(ctx) -> bool:
-    """Whether the node of the round's grounding context *ctx* names datasets
-    (``GroundingContext.named``) of which its listing holds none, as for a
-    mistyped id, or for an editor the dataflow owner's dataset that it does
-    not list."""
-    named = getattr(ctx, "named", None) or frozenset()
+    """Whether the node of the round's grounding context *ctx* loads
+    datasets (:func:`_what_it_loads`) of which its listing holds none, as
+    for a mistyped id, or for an editor the dataflow owner's dataset that it
+    does not list."""
+    named = _what_it_loads(ctx)
     return bool(named) and not source_grounding.named_dataset_ids(sorted(named), getattr(ctx, "catalog_ids", None) or {})
 
 
-def datasets_named_by(node: dict | None, catalog_ids: dict | None) -> tuple[set[str], set[str]]:
+def unlisted_named(ctx) -> list[str]:
+    """The ids a loader's Dataset Finder is told its listing holds no dataset
+    by (``delegates.named_not_listed``): the datasets the loader of the
+    grounding context *ctx* loads (:func:`_what_it_loads`), when the listing
+    *ctx* was read with holds none of them (:func:`_names_none_held`); none
+    else, and none when the listing could not be read
+    (``GroundingContext.catalog_read``): nothing then tells what it holds.
+    The one reading of them, for the ask a build or a Solve makes of the
+    Finder (``dataset_resolution.initiate``), and through
+    :func:`unlisted_for` for a chat's ask of it and for its own chat."""
+    if not getattr(ctx, "catalog_read", True):
+        return []
+    return sorted(_what_it_loads(ctx)) if _names_none_held(ctx) else []
+
+
+#: :func:`unlisted_for`'s *items* when its caller read no listing: it reads one.
+_UNREAD = object()
+
+
+def unlisted_for(user_key: str, project_id: str, node_id: object, *, asker=None, items=_UNREAD) -> list[str]:
+    """:func:`unlisted_named` of the node *node_id*, read as a build's round
+    of it is (:func:`_grounding_context`): a data-loading node, tied to what
+    it names unless the user's pick resolved its source
+    (:func:`_names_unless_picked`, :func:`_tie_to_what_it_names`), against
+    the Data Catalog listing of *asker*, else of the request's account, the
+    dataflow's datasets as it lists them (:func:`_catalog_listing_items`):
+    *items*, when the caller read it already (None: it could not be read),
+    else read here. None for no such node, or when the listing cannot be
+    read: then nothing is said of it."""
+    if not isinstance(node_id, str) or not node_id:
+        return []
+    spec = dataflow_docs.read(user_key, project_id) or {}
+    node = next((n for n in (spec.get("dataflow") or {}).get("nodes") or []
+                 if isinstance(n, dict) and n.get("id") == node_id), None)
+    if node is None or not source_grounding.loads_dataset(node.get("type"), agents_roster._roster_templates(
+            user_key, project_id)):
+        return []
+    if items is _UNREAD:
+        items = _catalog_listing_items(project_id, user=asker)
+    ctx = source_grounding.GroundingContext(
+        catalog_ids=_catalog_grounding_refs(project_id, items or [])[1], catalog_read=items is not None,
+    )
+    return unlisted_named(_tie_to_what_it_names(ctx, _names_unless_picked(spec, node, user_key=user_key)))
+
+
+def datasets_named_by(node: dict | None, catalog_ids: dict | None, *,
+                      choices: bool = False) -> tuple[set[str], set[str]]:
     """The Data Catalog datasets *node* names, ``(held, unheld)`` by the
     listing *catalog_ids* (``GroundingContext.catalog_ids``): what it names in
     its own words (``source_grounding.dataset_ids_named_by``: the ids its
@@ -443,7 +500,8 @@ def datasets_named_by(node: dict | None, catalog_ids: dict | None) -> tuple[set[
     goal writes (``source_grounding.named_dataset_ids``), a dataset Curio
     ships among them. *held* are ids of the listing as it gives them;
     *unheld*, the ids the node names that the listing does not hold, as the
-    node writes them.
+    node writes them. With *choices*, the choices of a widget an input picks
+    for too, which tie the node though it names none of them.
 
     *catalog_ids* is the asker's own listing, and nothing else is read, so a
     dataset the asker's runs cannot read, one of the dataflow owner's that
@@ -456,18 +514,19 @@ def datasets_named_by(node: dict | None, catalog_ids: dict | None) -> tuple[set[
     nothing (:func:`datasets_tied_to`), and holds no round to its dataset."""
     node = node if isinstance(node, dict) else {}
     catalog = catalog_ids or {}
-    own = source_grounding.dataset_ids_named_by(node)
+    own = source_grounding.dataset_ids_named_by(node, choices=choices)
     held = source_grounding.named_dataset_ids([str(node.get("goal") or ""), *sorted(own)], catalog)
     unheld = {dataset_id for dataset_id in own if not source_grounding.named_dataset_ids([dataset_id], catalog)}
     return held, unheld
 
 
-def _named_ids(node: dict | None, catalog_ids: dict | None) -> set[str]:
+def _named_ids(node: dict | None, catalog_ids: dict | None, *, choices: bool = False) -> set[str]:
     """Every dataset *node* names (:func:`datasets_named_by`), held by the
-    listing *catalog_ids* or not; none for no node."""
+    listing *catalog_ids* or not, with *choices* the choices of a widget an
+    input picks for too; none for no node."""
     if not isinstance(node, dict):
         return set()
-    held, unheld = datasets_named_by(node, catalog_ids)
+    held, unheld = datasets_named_by(node, catalog_ids, choices=choices)
     return held | unheld
 
 
@@ -996,7 +1055,7 @@ def _source_resolver(
             lookups=lookups,
             # What it names that the asker's listing holds none of, which its
             # Finder is told the listing holds no dataset by.
-            unlisted=sorted(getattr(grounding_ctx, "named", None) or ()) if _names_none_held(grounding_ctx) else (),
+            unlisted=unlisted_named(grounding_ctx),
         )
         if started["status"] == "awaiting":
             return {"state": "awaiting", "detail": started["detail"],
@@ -1256,6 +1315,18 @@ def _catalog_listing_items(project_id: str, user=None) -> list | None:
     (``dataflow_block.listed_of``): while it has editors, by its owner's own
     record, so that a ref an editor's tab wrote into its doc ties nothing to
     a loader and reaches no builder."""
+    return _catalog_listing(project_id, user=user)[1]
+
+
+def _catalog_listing(project_id: str, user=None) -> tuple[list | None, list | None]:
+    """One read of the Data Catalog listing for this project, as *user*,
+    else as the request's account: ``(as the datasets domain lists it, as the
+    dataflow lists it)``, the second :func:`_catalog_listing_items`. The
+    first is what the catalog.search tool's rows are shaped from
+    (``tools._catalog_rows_of``): a dataset Finder is shown both from one
+    read (:func:`_discovery_listing`). ``(None, None)``, logged, when the
+    catalog cannot be read, and the second None when what the dataflow lists
+    cannot be."""
     try:
         from flask import g, has_request_context
 
@@ -1268,16 +1339,44 @@ def _catalog_listing_items(project_id: str, user=None) -> list | None:
         # No usage counts: the gate grounds no count, and counting reads every
         # dataflow of the account.
         listing = DatasetCatalogService(user).list_catalog(dataflow_id=project_id, consumer_counts=False)
-        listed = agents_dataflow_block.listed_of(project_id, user)
+        items = [item for item in (listing or {}).get("items") or [] if isinstance(item, dict)]
     except Exception:  # a broken catalog is data, never a run error
         log.warning(
             "Could not read the Data Catalog for source grounding (project %s): "
             "catalog paths are treated as unknown this run", project_id, exc_info=True,
         )
-        return None
-    items = [item for item in (listing or {}).get("items") or [] if isinstance(item, dict)]
-    return [{**item, "installed": False} if item.get("installed") and str(item.get("id")) not in listed else item
-            for item in items]
+        return None, None
+    try:
+        listed = agents_dataflow_block.listed_of(project_id, user)
+    except Exception:  # a broken record is data, never a run error
+        log.warning(
+            "Could not read what project %s's dataflow lists for source grounding: "
+            "catalog paths are treated as unknown this run", project_id, exc_info=True,
+        )
+        return items, None
+    return items, [{**item, "installed": False} if item.get("installed") and str(item.get("id")) not in listed
+                   else item for item in items]
+
+
+def _discovery_listing(project_id: str, *, user=None) -> tuple[list[dict], list | None]:
+    """What a ``dataset.discover`` delegation reads of the Data Catalog, from
+    one read of it (:func:`_catalog_listing`), as *user*, else as the
+    request's account: ``(rows, items)``, the rows its Dataset Finder is
+    shown and its candidates are checked against, as
+    :func:`_catalog_rows_for_discovery` gives them, and the listing as the
+    dataflow lists it, which what its node names is read against
+    (:func:`unlisted_for`), as :func:`_catalog_listing_items` gives it.
+    ``([], None)`` when the catalog cannot be read, as each reads one, and
+    no rows when they cannot be shaped, logged, as :func:`_catalog_rows_for_discovery`
+    gives none then."""
+    raw, items = _catalog_listing(project_id, user=user)
+    if raw is None:
+        return [], items
+    try:
+        return tools._catalog_rows_of(raw), items
+    except Exception:  # noqa: BLE001 - the delegate is told the catalog was unavailable
+        log.warning("Data Catalog listing unavailable for project %s", project_id, exc_info=True)
+        return [], items
 
 
 def _catalog_grounding_refs(project_id: str, items: list | None = None) -> tuple[dict, dict]:
@@ -1386,6 +1485,21 @@ def _session_grounding_evidence(
     return texts, verified
 
 
+def _grounding_catalog(project_id: str, base: dict | None) -> tuple[dict, dict, bool, object]:
+    """``(by path, by id, read, read again)``: the Data Catalog a grounding
+    context judges by (:func:`_grounding_context`), a Solve batch's base's
+    when given (:func:`_solve_grounding_base`), else read now as the
+    request's account (:func:`_catalog_listing_items`); whether that listing
+    was read (``GroundingContext.catalog_read``); and the base's reader of it
+    again, None for a catalog read now."""
+    if base is not None:
+        return (base.get("catalog_paths") or {}, base.get("catalog_ids") or {},
+                bool(base.get("catalog_read", True)), base.get("read_catalog"))
+    items = _catalog_listing_items(project_id)
+    by_path, by_id = _catalog_grounding_refs(project_id, items or [])
+    return by_path, by_id, items is not None, None
+
+
 def _grounding_context(
     user_key: str,
     project_id: str,
@@ -1432,17 +1546,13 @@ def _grounding_context(
         )
     base_of = base if base is not None else {}
     keys = _keys_of(base, user_key)
+    catalog_paths, catalog_ids, catalog_read, read_catalog = _grounding_catalog(project_id, base)
     if base is not None:
-        catalog_paths = base.get("catalog_paths") or {}
-        catalog_ids = base.get("catalog_ids") or {}
-        read_catalog = base.get("read_catalog")
         texts = list(base.get("texts") or [])
         verified = dict(base.get("verified") or {})
         secrets = dict(base["secrets"]) if "secrets" in base else _connection_key_refs(keys)
         messages: tuple[str, ...] = ()
     else:
-        catalog_paths, catalog_ids = _catalog_grounding_refs(project_id)
-        read_catalog = None
         texts, verified = _session_grounding_evidence(user_key, project_id, loop_ctx)
         secrets = _connection_key_refs(keys)
         messages = tuple(texts)
@@ -1512,6 +1622,7 @@ def _grounding_context(
     ctx = source_grounding.GroundingContext(
         catalog_paths=catalog_paths,
         catalog_ids=catalog_ids,
+        catalog_read=catalog_read,
         read_catalog=read_catalog,
         user_paths=source_grounding.user_paths(texts),
         verified_urls=verified,
@@ -1541,12 +1652,17 @@ def _tie_to_what_it_names(ctx: "source_grounding.GroundingContext", node: dict |
     """*ctx*, the grounding context of a build's round of *node*, a
     data-loading node the user picked no source for (:func:`_names_unless_picked`),
     tied to the datasets *node* names (:func:`datasets_named_by`) from its
-    first round, when it names any (``GroundingContext.named``,
+    first round, when it names any, and to the choices of a widget an input
+    picks for, one of which it loads (``GroundingContext.named``,
     :func:`datasets_tied_to`): a read of another dataset is refused, naming
-    them, so no round builds it on another."""
-    named = _named_ids(node, ctx.catalog_ids)
-    if named:
-        ctx.named = frozenset(named)
+    them, so no round builds it on another. What it names itself, those
+    choices left out, is what #1673's rule reads
+    (``GroundingContext.named_itself``, :func:`_names_none_held`), the
+    choices only for a node that names nothing itself (:func:`_what_it_loads`)."""
+    tying = _named_ids(node, ctx.catalog_ids, choices=True)
+    if tying:
+        ctx.named = frozenset(tying)
+        ctx.named_itself = frozenset(_named_ids(node, ctx.catalog_ids))
         ctx.tied = datasets_tied_to(node, ctx)
     return ctx
 
@@ -1941,6 +2057,9 @@ def _solve_grounding_base(
     return {
         "catalog_paths": by_path,
         "catalog_ids": by_id,
+        # Whether those were read: a listing that could not be is no word of
+        # what it holds (``GroundingContext.catalog_read``).
+        "catalog_read": items is not None,
         "read_catalog": _catalog_reader(project_id),
         "texts": [t for t in texts if t.strip()],
         "verified": {},

@@ -760,9 +760,12 @@ def _a_libraries_row(kind: str) -> dict:
 def _a_describe_that_meets(monkeypatch, answer: str) -> None:
     """Chicago's describe, its request made by the real transport with no
     socket, meeting *answer*: Curio's rate limit for the asker
-    ("rate-limited"), a portal never reached ("not-reached"), the portal's
+    ("rate-limited"), a portal never reached ("not-reached"), an answer that
+    outlasts the request's deadline ("outlasts-the-deadline"), the portal's
     answer of that status ("503", "404"), or a view document that says the
     dataset is not on the portal ("not-on-the-portal")."""
+    import time
+
     import requests
 
     from utk_curio.backend.app.agents.infrastructure import egress
@@ -774,10 +777,9 @@ def _a_describe_that_meets(monkeypatch, answer: str) -> None:
     class _Answer:
         status_code = int(answer) if answer.isdigit() else 200
         headers = {"Content-Type": "application/json"}
-        raw = connected_to()
 
-        def iter_content(self, chunk_size=8192):
-            yield b'{"code": "not_found", "error": true}'
+        def __init__(self):
+            self.raw = connected_to(body=b'{"code": "not_found", "error": true}')
 
         def close(self):
             pass
@@ -785,7 +787,12 @@ def _a_describe_that_meets(monkeypatch, answer: str) -> None:
     def _request(method, url, **kwargs):
         if answer == "not-reached":
             raise requests.ConnectionError(f"timed out connecting to {url}")
+        if answer == "outlasts-the-deadline":
+            time.sleep(1.0)
         return _Answer()
+
+    if answer == "outlasts-the-deadline":
+        monkeypatch.setattr(egress, "DEADLINE_S", 0.5)
 
     def _describe(self, dir_name, resource_id):
         if answer == "rate-limited":
@@ -858,7 +865,7 @@ class TestTheCardOffersWhatCanBeDone:
         assert (row.get("sourceId"), row.get("resourceId"), row.get("acquirable")) == (DIRECT_URL, url, True), row
         assert described == [], described
 
-    @pytest.mark.parametrize("answer", ["rate-limited", "not-reached", "503"])
+    @pytest.mark.parametrize("answer", ["rate-limited", "not-reached", "outlasts-the-deadline", "503"])
     @pytest.mark.parametrize("kind", ["copied", "coordinate-and-link", "link"])
     def test_a_describe_that_got_no_answer_leaves_the_portals_coordinate_unconfirmed(
         self, app, monkeypatch, kind, answer
@@ -872,7 +879,8 @@ class TestTheCardOffersWhatCanBeDone:
         the link as it is, whose Socrata answer with no ``$limit`` is its
         first 1,000 rows. The row keeps the portal's coordinate, unconfirmed,
         and its pick asks the portal again. (On main a link alone gets Direct
-        URL's coordinate without asking the portal.)"""
+        URL's coordinate without asking the portal.) An answer that outlasts
+        the request's deadline is no answer this time either."""
         _a_describe_that_meets(monkeypatch, answer)
         row = _a_libraries_row(kind)
         with app.app_context():

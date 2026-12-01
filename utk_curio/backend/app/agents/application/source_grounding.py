@@ -314,11 +314,23 @@ class GroundingContext:
     #: pick's): such a refusal names the pick as what to load.
     picked: bool = False
     #: The Data Catalog ids a data-loading node a build writes names, by its
-    #: dataset widgets and by ids its goal writes, while the user has picked
-    #: no source for it (``grounding.datasets_named_by``): ``tied`` is then
-    #: those alone, so a read of another dataset is refused, naming them.
-    #: Empty for any other node, which no name ties.
+    #: dataset widgets and by ids its goal writes, with the choices of a widget
+    #: an input picks for, while the user has picked no source for it
+    #: (``grounding.datasets_named_by``): ``tied`` is then those alone, so a
+    #: read of another dataset is refused, naming them. Empty for any other
+    #: node, which no name ties.
     named: frozenset[str] = frozenset()
+    #: Of ``named``, those the node names itself: a widget an input picks for
+    #: names none of its choices, which only tie it. #1673's rule reads these
+    #: (``grounding._names_none_held``), or ``named`` for a node that names
+    #: none itself: a loader that loads datasets none of which the listing
+    #: holds is sent to its Dataset Finder, and told so.
+    named_itself: frozenset[str] = frozenset()
+    #: Whether the Data Catalog listing ``catalog_ids`` holds was read. When
+    #: it could not be, nothing tells what it holds, so a loader's Dataset
+    #: Finder is told nothing of what the loader names
+    #: (``grounding.unlisted_named``).
+    catalog_read: bool = True
 
 
 @dataclass(frozen=True)
@@ -1281,7 +1293,7 @@ def written_dataset_ids(texts) -> set[str]:
     return written
 
 
-def dataset_ids_named_by(node: dict | None) -> set[str]:
+def dataset_ids_named_by(node: dict | None, *, choices: bool = False) -> set[str]:
     """The Data Catalog ids a data-loading *node* names in its own words,
     whatever listing holds them: what its dataset widgets hold
     (``code_refs.dataset_widget_ids``) and the ids its goal writes as Curio
@@ -1289,9 +1301,28 @@ def dataset_ids_named_by(node: dict | None) -> set[str]:
     (:func:`written_dataset_ids`). The one reader of what a node names:
     ``grounding.datasets_named_by`` splits it by a listing, and the end of a
     loader's wait for another search reads it of the loader as it is now
-    (``dataset_resolution.search_ended``)."""
+    (``dataset_resolution.search_ended``).
+
+    A widget an input picks for (``options.pickedBy``) names none of its
+    choices: the node loads whichever of them its input picks, so none of
+    them gives way to a pick on its card, and beside an id the node names
+    itself none of them counts for #1673's rule, which reads them only for a
+    node that names none itself (``grounding._what_it_loads``). They tie it
+    all the same, since it loads one of them: with *choices*, they are read
+    too, as what ties the node's rounds (``grounding._tie_to_what_it_names``),
+    ends its wait for another search (``dataset_resolution.search_ended``)
+    and marks a Solve's progress on it (``session._blocker_signature``)."""
     node = node if isinstance(node, dict) else {}
-    return set(dataset_widget_ids(node)) | written_dataset_ids([str(node.get("goal") or "")])
+    if choices:
+        return set(dataset_widget_ids(node)) | written_dataset_ids([str(node.get("goal") or "")])
+    metadata = node.get("metadata") if isinstance(node.get("metadata"), dict) else {}
+    widgets = metadata.get("widgets") if isinstance(metadata.get("widgets"), list) else []
+    own = {**node, "metadata": {**metadata, "widgets": [
+        widget for widget in widgets
+        if not (isinstance(widget, dict) and isinstance(widget.get("options"), dict)
+                and "pickedBy" in widget["options"])
+    ]}}
+    return set(dataset_widget_ids(own)) | written_dataset_ids([str(node.get("goal") or "")])
 
 
 #: The words :data:`_TOKEN_SPLIT_RE` splits a text into.

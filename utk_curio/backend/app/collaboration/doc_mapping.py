@@ -243,10 +243,13 @@ def _plain(value: Any) -> Any:
 # Trill to doc
 # ---------------------------------------------------------------------------
 
-def new_doc() -> Doc:
+def new_doc(client_id: Optional[int] = None) -> Doc:
     """An empty doc that any thread may use, one at a time (each open
-    dataflow's lock, ``dataflow_docs.py``)."""
-    return Doc(allow_multithreading=True)
+    dataflow's lock, ``dataflow_docs.py``); its client id *client_id*, when
+    given, else a random one."""
+    if client_id is None:
+        return Doc(allow_multithreading=True)
+    return Doc(client_id=client_id, allow_multithreading=True)
 
 
 def owned(dataflow: dict) -> dict:

@@ -22,6 +22,24 @@ function isRasterRef(value: any): boolean {
     && value.data === undefined && sandboxArtifactId(value) !== null;
 }
 
+/**
+ * A tab's rows. One function for every render: the Data Pool's table, built
+ * with it, then changes only when the pool's output, its tabs or its active
+ * tab do (adapters/node/dataPoolBehavior), and its body shows the server's
+ * preview until that table changes (adapters/node/components/DataPoolContent).
+ * Made anew in each render, it made a new table in each render, and the
+ * preview gave way to the pool's own table whenever the node drew again.
+ */
+function createTableData(parsedOutput: ICodeDataContent) {
+  // Lazy on purpose. DataPoolContent renders the 100-row preview from
+  // /get-preview whenever it has one and falls back to this only when it
+  // does not, so flattening the whole artifact here built 200k row objects
+  // to display 100 of them. `lazyRows` builds a row when one is read: the
+  // table's `rows.slice(0, maxRows)` costs a page, not an artifact.
+  // @ts-ignore - parsedOutput is `any`-shaped through this hook
+  return lazyRows(parsedOutput);
+}
+
 const useTableData = ({ data }: { data: INodeData }) => {
   const [tabData, setTabData] = useState<any[]>([]);
   const [activeTab, setActiveTab] = useState<string>("0");
@@ -63,16 +81,6 @@ const useTableData = ({ data }: { data: INodeData }) => {
 
     dataInputBypass.current = true;
   }, [data.input]);
-
-  const createTableData = (parsedOutput: ICodeDataContent) => {
-    // Lazy on purpose. DataPoolContent renders the 100-row preview from
-    // /get-preview whenever it has one and falls back to this only when it
-    // does not, so flattening the whole artifact here built 200k row objects
-    // to display 100 of them. `lazyRows` builds a row when one is read: the
-    // table's `rows.slice(0, maxRows)` costs a page, not an artifact.
-    // @ts-ignore - parsedOutput is `any`-shaped through this hook
-    return lazyRows(parsedOutput);
-  };
 
   // `selectionEcho`: this run re-emits the same rows because of a selection
   // (another pool's propagation), so linked charts highlight rather than redraw.

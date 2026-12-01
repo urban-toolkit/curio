@@ -949,8 +949,16 @@ def _catalog_listing_rows(user_key: str, project_id: str, params: dict, *, user=
         origin=_param("origin"),
         consumer_counts=False,
     )
+    return _catalog_rows_of(listing.get("items") or [])
+
+
+def _catalog_rows_of(items) -> list[dict]:
+    """Each item of a Data Catalog listing *items* as the catalog.search tool
+    shows a row (:func:`_catalog_listing_rows`)."""
+    from utk_curio.backend.app.datasets.domain.catalog_item import loader_line_by_id
+
     rows = []
-    for item in listing.get("items") or []:
+    for item in items:
         row = {
             "id": item.get("id"),
             "name": item.get("title"),
@@ -970,8 +978,6 @@ def _catalog_listing_rows(user_key: str, project_id: str, params: dict, *, user=
         # finding 5).
         path = item.get("path")
         if isinstance(path, str) and path.strip():
-            from utk_curio.backend.app.datasets.domain.catalog_item import loader_line_by_id
-
             loader = loader_line_by_id(item)
             if loader:
                 row["loader"] = loader
@@ -1770,6 +1776,8 @@ def _execute_web_fetch(params: dict) -> tuple[str, str]:
         return "refused", agent_text.message("tools.url-required")
     try:
         result = egress.fetch(url.strip())
+    except egress.EgressDeadlinePassed:
+        return "error", agent_text.message("tools.request-past-deadline")
     except egress.EgressRefused as exc:
         return "error", f"{agent_text.message("tools.egress-refused")}: {exc}"
     except Exception as exc:
@@ -1820,6 +1828,8 @@ def _execute_web_search(params: dict) -> tuple[str, str]:
             template.replace("{q}", quote(query.strip())),
             trusted_host=egress.trusted_host_of(template),
         )
+    except egress.EgressDeadlinePassed:
+        return "error", agent_text.message("tools.request-past-deadline")
     except egress.EgressRefused as exc:
         return "error", f"{agent_text.message("tools.egress-refused")}: {exc}"
     except Exception as exc:

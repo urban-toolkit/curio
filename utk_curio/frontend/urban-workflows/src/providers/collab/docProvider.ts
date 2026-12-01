@@ -20,28 +20,36 @@
  *   door would refuse it.
  * - An update the server queued behind others is acked `{ok, queued}` at once
  *   and answered once its batch is applied, by a `yjs_kept` message,
- *   `{projectId, answered, kept}`, which answers that many of the tab's
- *   updates. It may come before the `queued` ack of the last one it answers.
+ *   `{projectId, answered, kept}`, which answers that many of the socket's
+ *   updates, the oldest no answer reached yet. It may come before the
+ *   `queued` ack of the last one it answers. A provider counts only its own:
+ *   one that took the socket of a provider that went (the tab's role changed
+ *   twice while that one's updates were queued) hears that one's answers too.
  * - Changes sent on a socket that dropped before the server answered them,
  *   and those of a sync the server lost, may not be the server's: they are
  *   not kept until the next start's sync has carried what the server lacks.
  * - A change any answer but `ok` names is not the server's. One the doc's
  *   door refused (`invalid_message`) leaves the tab's doc unlike the
  *   server's, so its next changes would be refused too; one a hosted
- *   guest's copy could not be made for (`unavailable`) is not in the
- *   server's doc either. The tab's changes wait in it while the answers to
- *   what it sent before come in, refused too as they come; then one new sync
- *   carries what the server lacks, and they go after it. A refusal of what
- *   that sync carried ends it: the tab says so (`onRefused`), and sends none
- *   of its changes again until the page reloads (`refused`). Any other
- *   refusal ends it at once, since no sync on that socket keeps the change
- *   or can tell it kept: one whose batch raised or whose log write failed
- *   (`not_kept`) may be in the server's doc with no log of it, which a sync
- *   would read as kept; the room no longer has the socket (`not_joined`); or
- *   the socket has no sign-in (`unauthorized`).
+ *   guest's copy could not be made for (`unavailable`), or whose batch
+ *   failed before the server's log held it, which the server then took back
+ *   out of its doc (`not_applied`), is not in the server's doc either. The
+ *   tab's changes wait in it while the answers to what it sent before come
+ *   in, refused too as they come; then one new sync carries what the server
+ *   lacks, and they go after it. A refusal of what that sync carried ends it:
+ *   the tab says so (`onRefused`), and sends none of its changes again until
+ *   the page reloads (`refused`). Any other refusal ends it at once, since no
+ *   sync on that socket keeps the change or can tell it kept: one the
+ *   server's doc may hold with no log of it (`not_kept`), which a sync would
+ *   read as kept; the room no longer has the socket (`not_joined`); or the
+ *   socket has no sign-in (`unauthorized`).
  * - A start answered with another doc (`reload`) while the tab holds a
  *   change the server does not have ends it too: the change lands on that
  *   doc no more. A tab that holds none starts again from the server's.
+ * - A start refused for a reason no later start on the same socket changes
+ *   (any refusal but `unavailable`, a doc the server cannot open now, which
+ *   is asked for again) ends it too for a tab whose changes the doc keeps or
+ *   that holds one; a tab bound to no doc yet, or a watcher's, asks no more.
  * - A watcher's tab never sends a change: the server would drop it anyway.
  *   Nor does it act on a refusal, which can only answer the provider before
  *   it on the same socket.
@@ -105,7 +113,8 @@ export interface DocProviderOptions {
     onSynced?: () => void;
     /** No change of this tab's is kept from now on (`refused`): the server
      *  refused one again once a new sync carried it, refused one no sync
-     *  keeps, or holds another doc than the one it was made on. None of the
+     *  keeps, holds another doc than the one it was made on, or refused a
+     *  start for a reason no later start on the socket changes. None of the
      *  tab's changes is sent or kept until the page reloads. Called again
      *  when a save asks it (`sayRefused`). */
     onRefused?: () => void;
@@ -120,15 +129,46 @@ export const CHANGE_REFUSED_MESSAGE =
 /** How long after a start that failed the tab asks again. */
 const RETRY_MS = 1000;
 /** The refusals of a change that a new sync may keep, which leave it out of
- *  the server's doc: the doc's door refused it (`invalid_message`), or a
- *  hosted guest's copy could not be made for it (`unavailable`). A change
- *  whose batch raised or whose log write failed (`not_kept`) is not one: the
- *  server's doc may hold it with no log of it, and a new sync would then
- *  carry nothing and read it as kept. */
-const SYNCED_AGAIN: ReadonlySet<string> = new Set(["invalid_message", "unavailable"]);
+ *  the server's doc: the doc's door refused it (`invalid_message`), a hosted
+ *  guest's copy could not be made for it (`unavailable`), or its batch failed
+ *  before the doc's log held it, and the server took the batch back out of
+ *  its doc (`not_applied`). A change the server's doc may hold with no log of
+ *  it (`not_kept`) is not one: a new sync would then carry nothing and read
+ *  it as kept. */
+const SYNCED_AGAIN: ReadonlySet<string> = new Set(["invalid_message", "unavailable", "not_applied"]);
 /** The refusals a kept message's other refusals give way to: the tab's role
  *  first, then a lost sync, which starts a new one at once. */
 const FIRST_REFUSALS = ["read_only", "not_synced"];
+/** The refusal of a start that a later start on the same socket may not get:
+ *  the server could not open the doc now (`unavailable`). Any other is the
+ *  same at every later start on the socket: the room no longer has it
+ *  (`not_joined`), it has no sign-in (`unauthorized`), another process keeps
+ *  the dataflow (`not_the_owner`), the dataflow is gone (`unknown_project`,
+ *  `no_dataflow`), its doc cannot be built (`unmappable`), or the start does
+ *  not read (`invalid_message` and the like). */
+const STARTS_ASKED_AGAIN: ReadonlySet<string> = new Set(["unavailable"]);
+
+/** An update sent on a socket that no answer has reached yet, and the
+ *  provider that sent it. */
+interface Unanswered {
+    by: DataflowDocProvider;
+}
+
+/** Each socket's updates no answer has reached yet, oldest first. A socket's
+ *  answers come in the order its updates were sent, and a kept message
+ *  answers the oldest of them it counts: those of a provider that went may
+ *  come to the one that took its socket (the tab's role changed twice while
+ *  its updates were queued), so each provider counts only its own. */
+const unansweredOn = new WeakMap<DocSocket, Unanswered[]>();
+
+function unanswered(socket: DocSocket): Unanswered[] {
+    let sent = unansweredOn.get(socket);
+    if (!sent) {
+        sent = [];
+        unansweredOn.set(socket, sent);
+    }
+    return sent;
+}
 
 const MESSAGE_SYNC = 0;
 const MESSAGE_AWARENESS = 1;
@@ -229,6 +269,8 @@ export class DataflowDocProvider {
         this.joined = false;
         this.started = false;
         if (this.inFlight > 0) this.unconfirmed = true;
+        // Nothing answers what the dropped socket carried, any provider's.
+        if (this.socket) unansweredOn.delete(this.socket);
         // The new sync for a refused change went with the socket: the next
         // socket's sync is it.
         if (this.refusal === "syncing" || this.refusal === "confirming") this.refusal = "waiting";
@@ -346,8 +388,16 @@ export class DataflowDocProvider {
             else this.options.onReload?.(ack.docId ?? null);
             return;
         }
-        // The server could not open the doc now (a dataflow being written, a
-        // join that has not landed): ask again in a moment.
+        if (ack && !STARTS_ASKED_AGAIN.has(ack.error ?? "")) {
+            // No later start on this socket is answered otherwise: a tab
+            // whose changes the doc keeps, or that holds one, keeps none
+            // from now on, and says so; any other asks no more, bound to no
+            // doc. Asked again each second, it read Saving... for good.
+            if (this.canWrite && (this.synced || this.holdsUnkept())) this.refuse();
+            return;
+        }
+        // The server could not open the doc now (a disk that failed it):
+        // ask again in a moment.
         if (this.retryTimer) clearTimeout(this.retryTimer);
         this.retryTimer = setTimeout(() => {
             this.retryTimer = null;
@@ -376,18 +426,24 @@ export class DataflowDocProvider {
         }
     };
 
-    /** The server applied a batch that held some of this tab's queued updates. */
+    /** The server applied a batch that held queued updates of this tab's
+     *  socket: the oldest it counts of those no answer reached yet, this
+     *  provider's own alone counted, and its refusals acted on only when it
+     *  answers one of them. One that answers none answers the provider
+     *  before this one on the socket. */
     private onKept = (payload: KeptMessage): void => {
         if (this.destroyed || !payload || payload.projectId !== this.roomId) return;
         const answered = Math.max(0, Number(payload.answered) || 0);
-        this.inFlight = Math.max(0, this.inFlight - answered);
+        const taken = this.socket ? unanswered(this.socket).splice(0, answered) : [];
+        const mine = taken.filter((sent) => sent.by === this).length;
+        this.inFlight = Math.max(0, this.inFlight - mine);
         const refused = payload.refused ?? {};
         const errors = Object.keys(refused).filter((error) => refused[error]);
         // One refusal says what the batch's do: a role or a lost sync first,
         // then one no sync keeps, then one a sync may keep.
         const error = FIRST_REFUSALS.find((first) => errors.includes(first))
             ?? errors.find((other) => !SYNCED_AGAIN.has(other)) ?? errors[0];
-        if (error !== undefined) this.refusedBy(error, this.socket);
+        if (error !== undefined && mine > 0) this.refusedBy(error, this.socket);
         this.afterAnswers();
     };
 
@@ -512,12 +568,18 @@ export class DataflowDocProvider {
         const socket = this.socket;
         if (!socket) return;
         this.inFlight += 1;
+        const sent: Unanswered = { by: this };
+        unanswered(socket).push(sent);
         let answered = false;
         socket.emit(DOC_EVENT, { projectId: this.roomId, message }, (ack: SyncAck) => {
             if (answered) return;
             answered = true;
             // Queued behind others: its yjs_kept message answers it.
             if (ack && ack.ok && ack.queued) return;
+            // Answered here, whether this provider stayed or not.
+            const waiting = unanswered(socket);
+            const at = waiting.indexOf(sent);
+            if (at >= 0) waiting.splice(at, 1);
             this.inFlight = Math.max(0, this.inFlight - 1);
             if (this.destroyed) return;
             // Kept only when the server says so.

@@ -140,6 +140,10 @@ params.url must be a non-empty URL string
 
 the endpoint is unreachable: {exc}
 
+## tools.request-past-deadline
+
+the request ran past its deadline with no answer in time; asking again later may get one
+
 ## tools.query-required
 
 params.q must be a non-empty query string
@@ -1393,7 +1397,7 @@ The Data Catalog listing was empty or unavailable: the catalog lane must stay em
 
 ## dataset.finder-named-not-listed
 
-The node names {ids} by id, and the Data Catalog listing of the person this search is for holds no dataset by {that_id}: no row of the catalog input is {that_dataset}, whatever its title, and whether or not this dataflow lists it. Never say that a row is what the node names, or that the node loads a row: rank each row by the data the node's goal describes, and say that the listing holds no dataset by {that_id}.
+The node names {ids} by id, and the Data Catalog listing of the person this search is for holds no dataset by {that_id}: no row of that listing is {that_dataset}, whether you read the row in the catalog you are handed or in catalog.search's results, whatever its title, and whether or not this dataflow lists it. Never say that a row is what the node names, or that the node loads a row: rank each row by the data the node's goal describes, and say that the listing holds no dataset by {that_id}.
 
 ## dataset.discovery-searched
 

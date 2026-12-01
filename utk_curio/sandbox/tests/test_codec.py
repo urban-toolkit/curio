@@ -143,6 +143,41 @@ class TestObjectColumnEncoding(unittest.TestCase):
         )
         self.assertNotIn("geometry", encoded)
 
+    def test_a_category_duckdb_registers_is_passed_on_as_it_is(self):
+        """A category of text, numbers, booleans, naive timestamps or
+        durations goes to the writer as it is: only a category DuckDB cannot
+        register is written as its plain values."""
+        frame = pd.DataFrame({
+            "text": pd.Series(["a", None, "b"], dtype="category"),
+            "count": pd.Series([1, 2, 1], dtype="category"),
+            "rate": pd.Series([0.5, None, 1.5], dtype="category"),
+            "flag": pd.Series([True, False, True], dtype="category"),
+            "when": pd.Series(pd.to_datetime(["2024-05-01", None, "2024-05-02"]), dtype="category"),
+            "span": pd.Series(pd.to_timedelta([60, None, 90], unit="s"), dtype="category"),
+        })
+        prepared, encoded = codec._prepare_frame_for_parquet(frame)
+        # Untouched means not even copied.
+        self.assertIs(prepared, frame)
+        self.assertEqual(encoded, [])
+
+    def test_a_geodataframes_category_geoparquet_reads_back_is_passed_on_as_it_is(self):
+        """In a GeoDataFrame, a category of text, numbers, booleans, naive
+        timestamps or dates goes to GeoParquet as it is: only one of
+        durations or of zoned timestamps is written as its plain values."""
+        import datetime
+
+        gdf = gpd.GeoDataFrame({
+            "text": pd.Series(["a", None, "b"], dtype="category"),
+            "count": pd.Series([1, 2, 1], dtype="category"),
+            "flag": pd.Series([True, False, True], dtype="category"),
+            "when": pd.Series(pd.to_datetime(["2024-05-01", None, "2024-05-02"]), dtype="category"),
+            "day": pd.Series([datetime.date(2024, 5, 1), None, datetime.date(2024, 5, 3)], dtype="category"),
+        }, geometry=[Point(0, 0), Point(1, 1), Point(2, 2)], crs="EPSG:4326")
+        prepared, encoded = codec._prepare_frame_for_parquet(gdf, geometry_col="geometry")
+        # Untouched means not even copied.
+        self.assertIs(prepared, gdf)
+        self.assertEqual(encoded, [])
+
 
 class TestParquetMeta(unittest.TestCase):
 
@@ -246,6 +281,84 @@ class TestParquetWriting(unittest.TestCase):
             restored = pd.read_parquet(beside)
         pd.testing.assert_frame_equal(restored.drop(columns="trip_time"), expected)
         self.assertEqual(str(restored["trip_time"].dtype), str(with_duration["trip_time"].dtype))
+
+    def test_a_pyarrow_duration_column_round_trips_as_durations(self):
+        """A duration column of pyarrow's type (``pd.ArrowDtype``) reads back
+        as numpy durations in its own unit, with its missing cell, as a numpy
+        duration column does. DuckDB wrote it as a parquet INTERVAL, which
+        pyarrow reads as 12 bytes a cell."""
+        import tempfile
+        from pathlib import Path
+
+        import pyarrow as pa
+
+        frame = pd.DataFrame({
+            "trip": [1, 2, 3],
+            "trip_time": pd.Series(
+                [pd.Timedelta(minutes=25, seconds=30), pd.Timedelta(hours=1, minutes=1), None],
+                dtype=pd.ArrowDtype(pa.duration("us")),
+            ),
+        })
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "out.parquet"
+            codec._write_dataframe_parquet(frame, path)
+            restored = pd.read_parquet(path)
+        self.assertEqual(str(restored["trip_time"].dtype), "timedelta64[us]")
+        self.assertEqual(
+            restored["trip_time"].dt.total_seconds().tolist()[:2], [1530.0, 3660.0]
+        )
+        self.assertTrue(pd.isna(restored["trip_time"].iloc[2]))
+        self.assertEqual(restored["trip"].tolist(), [1, 2, 3])
+
+    def test_an_object_column_of_timedeltas_round_trips_as_durations(self):
+        """A column of ``Timedelta`` cells, a missing one beside them, reads
+        back as numpy durations, as a numpy duration column does. DuckDB
+        wrote it as a parquet INTERVAL, which pyarrow reads as 12 bytes a
+        cell."""
+        import tempfile
+        from pathlib import Path
+
+        frame = pd.DataFrame({
+            "trip": [1, 2, 3],
+            "trip_time": pd.Series(
+                [pd.Timedelta(minutes=25, seconds=30), pd.Timedelta(hours=1, minutes=1), None],
+                dtype=object,
+            ),
+        })
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "out.parquet"
+            codec._write_dataframe_parquet(frame, path)
+            restored = pd.read_parquet(path)
+        self.assertEqual(restored["trip_time"].dtype.kind, "m")
+        self.assertEqual(
+            restored["trip_time"].dt.total_seconds().tolist()[:2], [1530.0, 3660.0]
+        )
+        self.assertTrue(pd.isna(restored["trip_time"].iloc[2]))
+        self.assertEqual(restored["trip"].tolist(), [1, 2, 3])
+
+    def test_a_category_of_durations_round_trips_as_durations(self):
+        """A ``category`` column of durations reads back as numpy durations,
+        as a category of timestamps reads back as timestamps. DuckDB wrote it
+        as a parquet INTERVAL, which pyarrow reads as 12 bytes a cell."""
+        import tempfile
+        from pathlib import Path
+
+        frame = pd.DataFrame({
+            "trip": [1, 2, 3],
+            "trip_time": pd.Series(
+                pd.to_timedelta([1530, 3660, None], unit="s"), dtype="category"
+            ),
+        })
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "out.parquet"
+            codec._write_dataframe_parquet(frame, path)
+            restored = pd.read_parquet(path)
+        self.assertEqual(restored["trip_time"].dtype.kind, "m")
+        self.assertEqual(
+            restored["trip_time"].dt.total_seconds().tolist()[:2], [1530.0, 3660.0]
+        )
+        self.assertTrue(pd.isna(restored["trip_time"].iloc[2]))
+        self.assertEqual(restored["trip"].tolist(), [1, 2, 3])
 
     def test_empty_frame_round_trips(self):
         import tempfile

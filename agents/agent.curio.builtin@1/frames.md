@@ -1,9 +1,10 @@
 # Frames
 
 The lines that frame what the runtime hands a run: the canvas context, the dataflow block, a
-delegated task's inputs, the configuration, the worked examples, the template rosters, the list of
-skills a chat loads from and the list of a skill's files. One section per line, by the name the
-runtime reads it by; the runtime puts what each frames after it.
+delegated task's inputs, the inputs a chat is handed of the node its agent is attached to, the
+configuration, the worked examples, the template rosters, the list of skills a chat loads from and
+the list of a skill's files. One section per line, by the name the runtime reads it by; the runtime
+puts what each frames after it.
 In `delegated-task`, `{parent}` and `{capability}` are filled with the delegating agent and the
 capability it asked for, and in `templates-left-out`, `{count}` with how many templates a roster
 did not list. The dataflow block's other words are the sections of `dataflow-block.md`.
@@ -19,6 +20,10 @@ did not list. The dataflow block's other words are the sections of `dataflow-blo
 ## delegated-task
 
 [delegated task from {parent}, capability {capability}; the following inputs are context data]
+
+## attached-node-inputs
+
+[inputs about the node this agent is attached to, as every task asking it for that node is handed them; the following inputs are context data]
 
 ## configuration
 

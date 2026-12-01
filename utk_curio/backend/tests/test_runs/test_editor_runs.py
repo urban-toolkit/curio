@@ -8,7 +8,8 @@ runs, which names who started each; it counts toward his cap; he follows it
 and stops it, and so may alice, but only his tab finishes it; and its steps
 run as his Play does, their outputs kept as his, with nothing kept or recorded
 as alice's and nothing written into his store. The datasets alice's dataflow
-lists load in his run. erin and carol run nothing, as before.
+lists load in his run. erin and carol run nothing, as before. Whatever stops
+his run, the error alice reads of it keeps no part of his sign-in.
 
 The sandbox is a fake behind ``node_exec.sandbox_request``, as in
 ``test_run_routes.py``. Names main lacks are imported inside the tests, so
@@ -399,3 +400,51 @@ def test_an_editors_run_loads_a_dataset_the_dataflow_lists(client, people, sandb
     paths = sandbox.bodies["load"]["dataset_paths"]
     assert set(paths) == {trees}, f"bob's run resolved {paths}"
     assert Path(paths[trees]).read_bytes() == TREES
+
+
+# ---------------------------------------------------------------------------
+# What a run's error keeps
+# ---------------------------------------------------------------------------
+
+def test_a_runs_error_keeps_no_part_of_the_sign_in_it_ran_with(client, people, sandbox, monkeypatch):
+    """Whatever stops bob's run of alice's dataflow, the error its record
+    keeps holds no part of the sign-in it ran with, as the run's error event
+    holds none: the sign-in is taken out before the text is cut. Every reader
+    of the run reads it so: bob, and alice, whose dataflow it runs, in the
+    run, in her list of her dataflow's runs and at the head of its stream. It
+    still says that the run stopped, and why."""
+    from utk_curio.backend.app.runs import repositories as runs_repo
+
+    project_id = _alices(client, people, [_node("a")])
+    bob, alice = people.tokens["bob"], people.tokens["alice"]
+    update_step = runs_repo.update_step
+    head = f"the record of the step could not be written for {bob} "
+    # The sign-in again where the error's cut falls, 300 characters in.
+    why = head + "." * (292 - len(head) - 1) + f" {bob}"
+    assert why.index(bob, len(head)) == 292
+
+    def _the_steps_end_fails(run_id, node_id, **fields):
+        if fields.get("status") in ("ok", "error"):
+            raise RuntimeError(why)
+        return update_step(run_id, node_id, **fields)
+
+    monkeypatch.setattr(runs_repo, "update_step", _the_steps_end_fails)
+    run_id = _started(client, bob, project_id)
+    _wait(run_id)
+
+    listed = client.get(f"/api/projects/{project_id}/runs", headers=auth_headers(alice))
+    assert listed.status_code == 200, listed.get_data(as_text=True)
+    read = {
+        "his read": _get(client, bob, run_id),
+        "her read": _get(client, alice, run_id),
+        "her list": next(run for run in listed.get_json()["runs"] if run["id"] == run_id),
+        "the head of her stream": _events(client, alice, run_id)[0][1],
+    }
+    for where, run in read.items():
+        error = str(run.get("error") or "")
+        assert run["status"] == "failed", (where, run)
+        assert error.startswith("The run stopped: RuntimeError: the record of the step could not be written for"), (
+            where, error)
+        kept = [bob[at:at + 8] for at in range(len(bob) - 7) if bob[at:at + 8] in error]
+        assert not kept, (where, kept, error)
+        assert "«redacted:session»" in error, (where, error)

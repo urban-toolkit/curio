@@ -903,6 +903,11 @@ input: on circle 1 it is `input_1`, and `input_1[0]` is its first item. Several
 edges into one circle, as a port that takes many has, are that circle's list,
 in edge order.
 
+In JavaScript, a table's dates and timestamps read as ISO text, such as
+`"2024-05-01"` and `"2024-05-01T08:30:00"`, and its durations as counts of
+their unit, such as microseconds for a `timedelta64[us]` column; a missing
+timestamp reads as `"NaT"`, and a missing date or duration as `null`.
+
 [Example 26](examples/26-several-inputs.md) wires several inputs into each of
 these node kinds, with a tuple on one of them.
 

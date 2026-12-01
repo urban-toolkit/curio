@@ -271,3 +271,41 @@ class TestSocrataRefinement:
         assert outcome["status"] == "http-error" and outcome["httpStatus"] == 404
         assert outcome["provider"] == "socrata"
         assert outcome["datasetId"] == "fake-0000"
+
+
+class TestAProbePastItsDeadline:
+    """A probe whose answer outlasts its request's deadline got no answer in
+    time: it reads unreachable, as a probe that got no answer does, and a
+    pick of it alone waits for other candidates. The egress session's
+    request is stood in for, answering from a public peer."""
+
+    def test_it_reads_unreachable_and_its_lone_pick_waits(self, monkeypatch):
+        import time
+
+        from utk_curio.backend.app.agents.application import dataset_resolution
+        from utk_curio.backend.app.agents.infrastructure import egress
+        from utk_curio.backend.tests._support.peers import connected_to
+
+        class _Answer:
+            status_code = 200
+            headers = {"Content-Type": "application/json"}
+
+            def __init__(self):
+                self.raw = connected_to(body=b"{}")
+
+            def close(self):
+                pass
+
+        def _slow(method, url, **kwargs):
+            time.sleep(1.0)
+            return _Answer()
+
+        monkeypatch.setattr(egress, "DEADLINE_S", 0.5)
+        monkeypatch.setattr(egress, "_session_request", _slow)
+        outcome = verify.verify_external_source(
+            "https://data.example.org/data.json", resolver=_resolver({"data.example.org": ["93.184.216.34"]}),
+        )
+        assert outcome["status"] == verify.UNREACHABLE, outcome
+        assert "deadline" in outcome["detail"], outcome
+        pick = {"lane": "external", "verification": outcome}
+        assert dataset_resolution.selection_status([pick]) == "candidates-pending"

@@ -1608,7 +1608,7 @@ class SolveBatch:
         if items is None:
             return
         by_path, by_id = agents_grounding._catalog_grounding_refs(self.project_id, items)
-        self.solve_ground = {**self.solve_ground, "catalog_paths": by_path, "catalog_ids": by_id,
+        self.solve_ground = {**self.solve_ground, "catalog_paths": by_path, "catalog_ids": by_id, "catalog_read": True,
                              "dataflow_datasets": agents_dataflow_block.datasets_in(items)}
         self.dataflow_blocks = {}
 

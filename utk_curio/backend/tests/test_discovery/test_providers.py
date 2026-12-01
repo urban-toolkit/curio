@@ -262,16 +262,10 @@ class _Answer:
     """What the egress session's request returns (``egress._session_request``),
     for the real transport to read: an answer from a public peer."""
 
-    raw = connected_to()
-
     def __init__(self, body: bytes) -> None:
         self.status_code = 200
         self.headers = {"Content-Type": "application/json"}
-        self._body = body
-
-    def iter_content(self, chunk_size=8192):
-        for start in range(0, len(self._body), chunk_size):
-            yield self._body[start:start + chunk_size]
+        self.raw = connected_to(body=body)
 
     def close(self) -> None:
         pass

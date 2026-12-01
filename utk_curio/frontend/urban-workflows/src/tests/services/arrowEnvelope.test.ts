@@ -9,6 +9,7 @@
  */
 import {
     DateDay,
+    DurationMicrosecond,
     makeData,
     makeVector,
     Table,
@@ -226,6 +227,22 @@ describe("tableToEnvelope, dates and timestamps", () => {
 
         expect(envelope.data.nanos).toEqual(["2024-05-01T00:00:00.000000001"]);
         expect(envelope.data.early).toEqual(["1969-12-31T23:59:59.500000"]);
+        expect(() => JSON.stringify(envelope)).not.toThrow();
+    });
+
+    it("sends a duration as a count of its unit, and a missing one as null", () => {
+        // A trip time the Arrow route serves as duration[us]. The JSON path
+        // sends the same counts of microseconds (normalize_dataframe_for_json);
+        // test_arrow_artifact_route.py's DurationCellsTest pins that side.
+        const envelope = envelopeOf({
+            trip_time: column(
+                new DurationMicrosecond(),
+                BigInt64Array.from([1530000000n, 3660000000n, 0n]),
+                [true, true, false],
+            ),
+        });
+
+        expect(envelope.data.trip_time).toEqual([1530000000, 3660000000, null]);
         expect(() => JSON.stringify(envelope)).not.toThrow();
     });
 });

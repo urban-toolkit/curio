@@ -2,11 +2,46 @@
 
 from urllib.parse import quote, quote_plus
 
+import pytest
+
 from utk_curio.common import redaction
 from utk_curio.common.redaction import MIN_REDACT_CHARS, redact, redact_all
 
 #: A fake key with characters a URL escapes: no test holds a real key.
 ESCAPED = "fake+key/v4lue=0123"
+
+
+def _json_escaped(value: str, digits: str = "x") -> str:
+    """*value* with each character in JSON's escape of four hex digits
+    (``u`` after a backslash), in small letters or, with *digits* ``X``, in
+    capitals."""
+    return "".join(chr(92) + "u" + format(ord(character), "04" + digits) for character in value)
+
+
+def _html_referenced(value: str) -> str:
+    """*value* with each character an HTML or XML character reference,
+    decimal and hex in turn."""
+    return "".join(
+        f"&#{ord(character)};" if at % 2 else f"&#x{ord(character):x};" for at, character in enumerate(value)
+    )
+
+
+@pytest.mark.parametrize("digits", ["x", "X"], ids=["small", "capitals"])
+def test_a_text_that_holds_a_value_in_json_escapes_is_replaced_whole(digits):
+    text = f"the key {_json_escaped(ESCAPED, digits)} is not valid"
+    assert redaction.redact_text(text, {"v": ESCAPED}) == "«redacted:v»"
+
+
+def test_a_value_json_escapes_in_part_or_after_a_url_escape_is_found():
+    half = len(ESCAPED) // 2
+    assert redaction.holds(ESCAPED[:half] + _json_escaped(ESCAPED[half:]), [ESCAPED])
+    assert redaction.holds(_json_escaped(quote(ESCAPED, safe="")), [ESCAPED])
+    assert redaction.holds(quote(_json_escaped(ESCAPED), safe=""), [ESCAPED])
+
+
+def test_a_text_that_holds_a_value_in_html_references_is_replaced_whole():
+    text = f"<title>{_html_referenced(ESCAPED)}</title>"
+    assert redaction.redact_text(text, {"v": ESCAPED}) == "«redacted:v»"
 
 
 def test_a_value_is_replaced_as_a_url_writes_it_too():

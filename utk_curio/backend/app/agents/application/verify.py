@@ -139,6 +139,9 @@ def verify_endpoint(url: str, *, request_fn=None, resolver=None, budget=None,
     try:
         result = egress.fetch(url, request_fn=request_fn, resolver=resolver, budget=budget,
                               headers=PROBE_HEADERS, secret_headers=headers or None, params=params)
+    except egress.EgressDeadlinePassed as exc:
+        # No answer came in time: unreachable, as a probe that got none.
+        return {"status": UNREACHABLE, "detail": _cut(str(exc), _DETAIL_MAX, keys), "checkedAt": _now()}
     except egress.EgressRefused as exc:
         return {"status": "refused", "detail": _cut(str(exc), _DETAIL_MAX, keys), "checkedAt": _now()}
     except Exception as exc:  # transport: unreachable, never a policy claim
@@ -234,9 +237,11 @@ def _refine_with(provider_module):
             # and throw the first response away, doubling the request count for
             # every Socrata row and its whole redirect chain with it.
             body = outcome.get("_body") or ""
-            payload = body if provider_module.EVIDENCE_TAKES_TEXT else json.loads(body)
-            # Each text as JSON decodes it, before the provider cuts any.
-            evidence = provider_module.metadata_evidence(redact_tree(payload, _sent_keys(headers, params)))
+            # Each text as the family's format reads it (JSON, or a WFS
+            # capabilities document's XML), redacted before the provider
+            # cuts any.
+            document = provider_module.metadata_document(body)
+            evidence = provider_module.metadata_evidence(redact_tree(document, _sent_keys(headers, params)))
         except Exception:
             pass  # the generic verdict stands; the refinement is best-effort
         if meta_url != url and not _answers_for_its_link(provider_module, url):
