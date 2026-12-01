@@ -427,6 +427,10 @@ class _OpenDoc:
         self.clients = client_ids.Bindings()
         self.named_ids: dict[str, set[int]] = {}
         self.updates: list[bytes] = []
+        #: Each client's clocks the doc held when its log last took a write
+        #: (or as it attached): what a replay of the log holds at least
+        #: (:func:`_put_back`).
+        self.logged: dict[int, int] = {}
         #: What the doc's door keeps of the structs the doc holds
         #: (:func:`_at_the_door`): read from the doc as it is attached, from
         #: each tab's update the door lets in, and from each other change the
@@ -465,8 +469,11 @@ class _OpenDoc:
         self.uses_watching = None
         #: What the owner's changes since the log's last write named anew,
         #: which goes on her record once the log holds them
-        #: (``owner_uses.put_in``, :func:`_logged`).
+        #: (``owner_uses.put_in``, :func:`_logged`), and what they took off
+        #: it, which goes back on should the doc take them back out
+        #: (:func:`_put_back`).
         self.uses_later: list = []
+        self.uses_taken_off: list = []
         #: Whether a transaction since the last commit changed the dataflow's
         #: datasets, and the observer that notes it (:func:`_watch_datasets`).
         self.datasets_touched = False
@@ -564,18 +571,22 @@ def _segment_files(log_dir: Path, day: str) -> tuple[Path, Path]:
 
 
 def _rebuild(folder: Path, doc_id: str, day: str, *, upto: Optional[int] = None, quiet: bool = False,
-             client_id: Optional[int] = None):
+             client_id: Optional[int] = None, trim: bool = False):
     """The doc *doc_id* as its log holds it at the end of *day*'s segment, or
     *upto* bytes into its updates: the day's checkpoint, then its updates.
     *quiet*: another process writes the log (:func:`_records`). *client_id*:
-    the doc's own, else a random one."""
+    the doc's own, else a random one. *trim*: the segment is this process's
+    to write next, so what its replay stops before, a record a crash cut
+    short or one that does not apply, is cut off it (``OSError`` when it
+    cannot be): a record appended after it would never be replayed."""
     checkpoint, updates = _segment_files(folder / LOG_DIR / doc_id, day)
-    doc = doc_mapping.new_doc(client_id)
+    doc = doc_mapping.new_doc() if client_id is None else doc_mapping.new_doc(client_id)
     doc.apply_update(checkpoint.read_bytes())
     try:
         data = updates.read_bytes()
     except FileNotFoundError:
         data = b""
+    replayed = 0
     for end, record in _records(data, quiet=quiet):
         if upto is not None and end > upto:
             break
@@ -584,6 +595,11 @@ def _rebuild(folder: Path, doc_id: str, day: str, *, upto: Optional[int] = None,
         except ValueError:
             logger.warning("the log of doc %s, %s: an update does not apply; the rest is dropped", doc_id, day)
             break
+        replayed = end
+    if trim and upto is None and replayed < len(data):
+        logger.warning("the log of doc %s, %s: %d bytes past its last update that applies are cut off", doc_id,
+                       day, len(data) - replayed)
+        os.truncate(updates, replayed)
     return doc
 
 
@@ -764,6 +780,7 @@ def restart_log(entry: _OpenDoc) -> None:
     _write_atomically(checkpoint, entry.doc.get_update())
     _write_atomically(updates, b"")
     entry.segment = day
+    entry.logged = _clocks(entry.doc)
     entry.folded = {"segment": day, "offset": 0}
     _write_pointer(entry)
     for path in list(log_dir.glob("*.bin")) + list(log_dir.glob("*.updates")):
@@ -858,20 +875,21 @@ def _catch_up(entry: _OpenDoc, file: "storage.SpecFile") -> None:
     graph = _graph_keys(entry.doc)
     notices: list[tuple[str, dict]] = []
     before = _clocks(entry.doc)
-    try:
-        with entry.doc.transaction(origin=SPEC_ORIGIN):
-            refused = doc_mapping.apply_dataflow(entry.doc, entry.base, theirs)
-            notices = _drop_dangling_connections(entry, None, {}, graph, held=True)
-    except doc_mapping.DocMappingError:
-        logger.error("dataflow %s: a spec written outside its doc has a node field the doc has no "
-                     "place for; the doc keeps its own", entry.project_id, exc_info=True)
-        refused = []
-    own = _the_servers_own(entry, before)
-    _noted(entry, SPEC_ORIGIN, own)
-    for node_id in refused:
-        logger.warning("dataflow %s: node %s's code changed outside its doc and in it; the doc's stays",
-                       entry.project_id, node_id)
-    _commit(entry, skip_sid=None, origin=SPEC_ORIGIN if own else TAKEN_IN_ORIGIN)
+    with _logged_or_taken_out(entry):
+        try:
+            with entry.doc.transaction(origin=SPEC_ORIGIN):
+                refused = doc_mapping.apply_dataflow(entry.doc, entry.base, theirs)
+                notices = _drop_dangling_connections(entry, None, {}, graph, held=True)
+        except doc_mapping.DocMappingError:
+            logger.error("dataflow %s: a spec written outside its doc has a node field the doc has no "
+                         "place for; the doc keeps its own", entry.project_id, exc_info=True)
+            refused = []
+        own = _the_servers_own(entry, before)
+        _noted(entry, SPEC_ORIGIN, own)
+        for node_id in refused:
+            logger.warning("dataflow %s: node %s's code changed outside its doc and in it; the doc's stays",
+                           entry.project_id, node_id)
+        _commit(entry, skip_sid=None, origin=SPEC_ORIGIN if own else TAKEN_IN_ORIGIN)
     entry.revision, entry.base = file.revision, _owned(file.spec)
     _tell(notices)
 
@@ -909,6 +927,7 @@ def _attach(entry: _OpenDoc, doc, *, again: bool = False) -> None:
         entry.clients.bind(doc.client_id, client_ids.SERVER)
     entry.doc = doc
     entry.updates = []
+    entry.logged = _clocks(doc)
     entry.shape = update_reads.Shape()
     if not entry.shape.took(doc.get_update()):
         logger.warning("dataflow %s: its doc read in part, leniently; the door keeps what read of it", entry.project_id)
@@ -1024,7 +1043,9 @@ def _load(entry: _OpenDoc) -> None:
     doc = None
     if pointer is not None:
         try:
-            doc = _rebuild(folder, pointer["doc"], pointer["segment"])
+            # Its segment ends at its last update that applies, so the next
+            # append's record is one a replay reads.
+            doc = _rebuild(folder, pointer["doc"], pointer["segment"], trim=True)
             if doc_mapping.doc_id(doc) != pointer["doc"]:
                 logger.warning("the log of dataflow %s holds another doc than its pointer names", entry.project_id)
                 doc = None
@@ -1384,22 +1405,29 @@ def close(project_id: str) -> bool:
 
 def flush_due(now: Optional[float] = None) -> None:
     """Write each doc whose changes are due, and close each that is idle long
-    enough."""
+    enough. A doc whose write fails keeps no other from its own: the first
+    failure is raised once every doc had its turn."""
     now = _clock() if now is None else now
     with _lock:
         entries = list(_docs.values())
+    failed: Optional[BaseException] = None
     for entry in entries:
-        with _lock:
-            close_due, save_due = _close_due(entry), _save_due(entry)
-        typing_due = history.next_due(entry)
-        if typing_due is not None and now >= typing_due:
-            with entry.lock:
-                if not entry.closed:
-                    history.typing_due(entry, now)
-        if close_due is not None and now >= close_due:
-            _close(entry)
-        elif save_due is not None and now >= save_due:
-            _flush(entry)
+        try:
+            with _lock:
+                close_due, save_due = _close_due(entry), _save_due(entry)
+            typing_due = history.next_due(entry)
+            if typing_due is not None and now >= typing_due:
+                with entry.lock:
+                    if not entry.closed:
+                        history.typing_due(entry, now)
+            if close_due is not None and now >= close_due:
+                _close(entry)
+            elif save_due is not None and now >= save_due:
+                _flush(entry)
+        except Exception as exc:  # noqa: BLE001 - raised below, once every doc had its turn
+            failed = failed or exc
+    if failed is not None:
+        raise failed
 
 
 def _ensure_flusher() -> None:
@@ -1442,12 +1470,16 @@ def _run_flusher() -> None:
 
 
 def close_all() -> None:
-    """Write every open doc and take them all out of memory."""
+    """Write every open doc and take them all out of memory. A doc that
+    cannot be written goes all the same, its log holding what it changed."""
     with _lock:
         entries = list(_docs.values())
     for entry in entries:
         if entry.dirty_since is not None:
-            _flush(entry)
+            try:
+                _flush(entry)
+            except Exception:  # noqa: BLE001 - its log holds what the spec lacks; the next open writes it
+                logger.exception("dataflow %s: its doc could not be written as it closed", entry.project_id)
         with entry.lock:
             if not entry.closed:
                 history.close_typing(entry)
@@ -1930,13 +1962,15 @@ def create(user_key: str, project_id: str, spec: dict, actor: Actor) -> Live:
                     _catch_up(entry, file)
                     _roll(entry)
                     before = _clocks(entry.doc)
-                    with entry.doc.transaction(origin=actor):
-                        doc_mapping.apply_dataflow(
-                            entry.doc, doc_mapping.doc_to_dataflow(entry.doc), doc_mapping.owned(_dataflow_of(mine)),
-                        )
-                    own = _the_servers_own(entry, before)
-                    _noted(entry, actor, own)
-                    _commit(entry, skip_sid=None, origin=actor if own else TAKEN_IN_ORIGIN)
+                    with _logged_or_taken_out(entry):
+                        with entry.doc.transaction(origin=actor):
+                            doc_mapping.apply_dataflow(
+                                entry.doc, doc_mapping.doc_to_dataflow(entry.doc),
+                                doc_mapping.owned(_dataflow_of(mine)),
+                            )
+                        own = _the_servers_own(entry, before)
+                        _noted(entry, actor, own)
+                        _commit(entry, skip_sid=None, origin=actor if own else TAKEN_IN_ORIGIN)
                     _written(entry, file, mine, history={
                         key: spec[key] for key in storage.HISTORY_KEYS if key in spec
                     })
@@ -2074,24 +2108,25 @@ def _write(user_key: str, project_id: str, base: dict, mine, actor: Actor, *,
                 graph = _graph_keys(entry.doc)
                 kept: list[str] = []
                 before = _clocks(entry.doc)
-                with entry.doc.transaction(origin=actor):
-                    refused = tuple(doc_mapping.apply_dataflow(
-                        entry.doc, doc_mapping.owned(_dataflow_of(base)), doc_mapping.owned(_dataflow_of(theirs)),
-                        checked=checked, kept=kept,
-                    ))
-                    # Checked again here, under the doc's lock, by the rule a
-                    # tab's change meets: a node removed after the writer read
-                    # the dataflow takes the writer's connections to it out,
-                    # and a node the writer removes takes out those a tab drew
-                    # to it since, whose drawer is told.
-                    dropped = tuple(_dangling(entry.doc, drawn))
-                    _take_out(entry.doc, dropped)
-                    notices = _drop_dangling_connections(entry, None, _writer(entry, actor), graph, held=True)
-                own = _the_servers_own(entry, before)
-                _noted(entry, actor, own, backfilled=backfilled)
-                # A write that took in more than it made is no one's, its own point too.
-                _commit(entry, skip_sid=None, origin=actor if own else TAKEN_IN_ORIGIN,
-                        point=point if own else None)
+                with _logged_or_taken_out(entry):
+                    with entry.doc.transaction(origin=actor):
+                        refused = tuple(doc_mapping.apply_dataflow(
+                            entry.doc, doc_mapping.owned(_dataflow_of(base)),
+                            doc_mapping.owned(_dataflow_of(theirs)), checked=checked, kept=kept,
+                        ))
+                        # Checked again here, under the doc's lock, by the rule a
+                        # tab's change meets: a node removed after the writer read
+                        # the dataflow takes the writer's connections to it out,
+                        # and a node the writer removes takes out those a tab drew
+                        # to it since, whose drawer is told.
+                        dropped = tuple(_dangling(entry.doc, drawn))
+                        _take_out(entry.doc, dropped)
+                        notices = _drop_dangling_connections(entry, None, _writer(entry, actor), graph, held=True)
+                    own = _the_servers_own(entry, before)
+                    _noted(entry, actor, own, backfilled=backfilled)
+                    # A write that took in more than it made is no one's, its own point too.
+                    _commit(entry, skip_sid=None, origin=actor if own else TAKEN_IN_ORIGIN,
+                            point=point if own else None)
                 _tell(notices)
                 if refused:
                     for node_id in refused:
@@ -2467,9 +2502,10 @@ def _noted(entry: _OpenDoc, origin, own: bool, *, backfilled: Iterable[str] = ()
     record as her own change takes it off (``owner_uses.noted_taking_out``)."""
     by_owner = _by_its_owner(entry.user_key, origin)
     if own or not by_owner:
-        owner_uses.noted(entry, by_owner=by_owner, backfilled=backfilled, later=entry.uses_later)
+        owner_uses.noted(entry, by_owner=by_owner, backfilled=backfilled, later=entry.uses_later,
+                         taken_off=entry.uses_taken_off)
     else:
-        owner_uses.noted_taking_out(entry)
+        owner_uses.noted_taking_out(entry, taken_off=entry.uses_taken_off)
 
 
 def _commit(entry: _OpenDoc, *, skip_sid: Optional[str], origin=None,
@@ -2536,7 +2572,9 @@ def _logged(entry: _OpenDoc, changes: list[tuple[Optional[str], list[bytes]]]) -
                          "out", entry.project_id, exc_info=True)
             raise NotLogged(getattr(exc, "errno", None) or errno.EIO,
                             f"dataflow {entry.project_id}: a change could not be added to its update log") from exc
+        entry.logged = _clocks(entry.doc)
     later, entry.uses_later = entry.uses_later, []
+    entry.uses_taken_off = []
     if later:
         owner_uses.put_in(entry.user_key, entry.project_id, later, entry.uses)
     return span
@@ -2556,6 +2594,26 @@ def _relayed(entry: _OpenDoc, changes: list[tuple[Optional[str], list[bytes]]], 
         history.recorded(entry, _spans(changes, taken, span[0]), point=point)
 
 
+@contextmanager
+def _logged_or_taken_out(entry: _OpenDoc) -> Iterator[None]:
+    """The block of a change of the server's own to the open doc *entry*, a
+    writer's, a spec written outside it or a dataflow made anew, from its
+    transaction to its log write (:func:`_commit`): one that fails before its
+    log holds the change takes it back out of the doc (:func:`_put_back`), as
+    a log write that fails does, so the doc never holds a change its log does
+    not. A dataflow the layout has no place for (``DocMappingError``) is left
+    to the caller, which drops the doc."""
+    try:
+        yield
+    except (NotLogged, doc_mapping.DocMappingError):
+        raise
+    except BaseException:
+        logger.exception("dataflow %s: a change failed before its log held it; the doc takes it back out",
+                         entry.project_id)
+        _put_back(entry)
+        raise
+
+
 def _put_back(entry: _OpenDoc) -> None:
     """Take every change the open doc *entry* holds that its log does not
     out of it, under its lock: the doc becomes its log replayed, under the
@@ -2564,23 +2622,36 @@ def _put_back(entry: _OpenDoc) -> None:
     presence and its history's typing under way, whose places are the log's;
     a tab that holds one of the changes taken out was told so
     (:data:`NOT_APPLIED`), and no other got any of them. What the owner's
-    changes named anew goes on her record no more (``owner_uses.put_in``),
-    and who drew or removed what holds only for what the doc still holds. A
-    doc whose log cannot be replayed now leaves memory, writing nothing, and
-    opens again from its files at its next use, as after a restart: its tabs'
-    next message finds no sync (``not_synced``), and a new one carries what
-    the server lacks."""
+    changes named anew goes on her record no more, what they took off it
+    goes back on where the doc still names it (``owner_uses.put_in``), and
+    who drew or removed what holds only for what the doc still holds.
+
+    A doc whose log cannot be replayed now, or replays short of what it took
+    (:attr:`_OpenDoc.logged`), leaves memory instead, writing nothing, and
+    opens again from its files at its next use, as after a restart, under a
+    client id of its own: its tabs' next message finds no sync
+    (``not_synced``), and a new one carries what the server lacks. Kept
+    under the client id it had, it would write anew at clocks the tabs hold
+    already. Either way the segment ends at its last update that applies, so
+    the next append's record is one a replay reads (:func:`_rebuild`)."""
     entry.uses_later = []
+    taken_off, entry.uses_taken_off = entry.uses_taken_off, []
     try:
-        doc = _rebuild(entry.folder(), entry.doc_id, entry.segment, client_id=entry.doc.client_id)
+        doc = _rebuild(entry.folder(), entry.doc_id, entry.segment, client_id=entry.doc.client_id, trim=True)
         if doc_mapping.doc_id(doc) != entry.doc_id:
             raise ValueError(f"the log holds another doc than {entry.doc_id}")
+        held = _clocks(doc)
+        short = [client for client, clock in entry.logged.items() if held.get(client, 0) < clock]
+        if short:
+            raise ValueError(f"the log replays short of what it took, client {short[0]} among others")
         _attach(entry, doc, again=True)
     except Exception:  # noqa: BLE001 - the doc leaves memory, and opens again from its files
         logger.error("dataflow %s: its doc could not be put back to what its log holds; it leaves memory",
                      entry.project_id, exc_info=True)
         _discard(entry)
         return
+    if taken_off:
+        owner_uses.put_in(entry.user_key, entry.project_id, taken_off, entry.uses)
     nodes, edges = _graph_keys(entry.doc)
     for edge_id in [edge_id for edge_id in entry.edge_authors if edge_id not in edges]:
         del entry.edge_authors[edge_id]
@@ -3220,7 +3291,8 @@ def _applied(entry: _OpenDoc, updates: dict[str, list[_Queued]],
         taken.append((tab if own else TAKEN_IN_ORIGIN, history.take_touched(entry)))
         answer["kept"] = {str(client): clock for client, clock in now.items() if clocks.get(client) != clock}
         notices += _drop_dangling_connections(entry, sid, items[-1].me, graph, appeared)
-        owner_uses.noted(entry, by_owner=_by_its_owner(entry.user_key, RULES_ORIGIN), later=entry.uses_later)
+        owner_uses.noted(entry, by_owner=_by_its_owner(entry.user_key, RULES_ORIGIN), later=entry.uses_later,
+                         taken_off=entry.uses_taken_off)
         ruled, entry.updates = entry.updates, []
         if ruled:
             changes.append((None, ruled))
