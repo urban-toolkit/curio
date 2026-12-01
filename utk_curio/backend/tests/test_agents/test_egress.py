@@ -4,7 +4,9 @@ redirects and bodies, auditable. No test touches the network."""
 from __future__ import annotations
 
 import contextlib
+import threading
 import types
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
@@ -273,6 +275,74 @@ class TestThePeerCheck:
 
     def test_a_public_peer_of_a_response_that_closes_its_connection_passes(self):
         egress.confirm_peer(_HandedToTheResponse("93.184.216.34"), self.URL)
+
+
+class _Answer(BaseHTTPRequestHandler):
+    """A 200 with a small JSON body, over HTTP/1.1: the connection kept, or
+    closed after the answer for a path under ``/close``."""
+
+    protocol_version = "HTTP/1.1"
+
+    def do_GET(self):  # noqa: N802 - the handler's name for a GET
+        body = b"{}"
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        if self.path.startswith("/close"):
+            self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+class _AnswerOverHttp10(_Answer):
+    """The same answer over HTTP/1.0, which closes the connection after it."""
+
+    protocol_version = "HTTP/1.0"
+
+
+def _transports():
+    """Each transport that sends a request and checks its peer: the agents'
+    fetch and download, and the Discovery Catalog's metadata."""
+    from utk_curio.backend.app.discovery.infrastructure import transport
+
+    return {
+        "fetch": egress._default_request,
+        "download": egress._default_stream_request,
+        "metadata": transport._metadata_request,
+    }
+
+
+class TestThePeerCheckOverARealConnection:
+    """Each transport reads the peer of a real connection on 127.0.0.1, which
+    the address policy refuses, whatever the response does with the
+    connection: so a URL whose name the check saw public but whose connection
+    reached loopback is refused."""
+
+    @pytest.fixture
+    def urls(self, monkeypatch):
+        for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
+            monkeypatch.delenv(name, raising=False)
+        servers = [ThreadingHTTPServer(("127.0.0.1", 0), handler) for handler in (_Answer, _AnswerOverHttp10)]
+        for server in servers:
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+        one_one, one_oh = (server.server_address[1] for server in servers)
+        yield {
+            "kept": f"http://127.0.0.1:{one_one}/kept",
+            "closed": f"http://127.0.0.1:{one_one}/close",
+            "http/1.0": f"http://127.0.0.1:{one_oh}/one-oh",
+        }
+        for server in servers:
+            server.shutdown()
+            server.server_close()
+
+    @pytest.mark.parametrize("transport", ["fetch", "download", "metadata"])
+    @pytest.mark.parametrize("answer", ["kept", "closed", "http/1.0"])
+    def test_each_transport_checks_the_peer_of_each_answer(self, urls, transport, answer):
+        with pytest.raises(egress.EgressRefused, match="non-public address"):
+            _transports()[transport]("GET", urls[answer])
 
 
 # ---------------------------------------------------------------------------
