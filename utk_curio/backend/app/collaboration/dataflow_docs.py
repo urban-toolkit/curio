@@ -629,7 +629,7 @@ def _rebuild(folder: Path, doc_id: str, day: str, *, upto: Optional[int] = None,
             if updates.stat().st_size > cut_at:
                 os.truncate(updates, cut_at)
         except FileNotFoundError:
-            pass
+            pass  # no updates yet: nothing past the place to cut, and the replay reads none
         except OSError as exc:
             raise _NotCut(exc) from exc
     doc = doc_mapping.new_doc() if client_id is None else doc_mapping.new_doc(client_id)
