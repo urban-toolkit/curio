@@ -2251,7 +2251,7 @@ def test_a_doc_built_anew_tells_each_tab_of_the_doc_it_replaced_though_telling_o
         assert tab.sync()["ok"] is True
     old = alice.doc_id
     entry = room.server_doc()
-    _, path = room.docs._segment_files(entry.log_dir(), entry.segment)
+    path = room.docs._segment_files(entry.log_dir(), entry.segment)[1]
     with open(path, "ab") as log:  # a write cut short, left behind
         log.write(b"\x40\x00\x01")
     named("First")
