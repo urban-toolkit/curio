@@ -2069,7 +2069,8 @@ def _a_roll_and_a_write_beside_the_doc_take_nothing_back(room, monkeypatch, alic
     spec = live(room.owner_key, room.project_id)
     spec["dataflow"]["agents"] = [*spec["dataflow"]["agents"], {"agentId": "agent.curio.other@1"}]
     revision = room.revision()
-    assert write(room.owner_key, room.project_id, spec, by_curio(room.owner_key, "test")).wrote is True
+    written = write(room.owner_key, room.project_id, spec, by_curio(room.owner_key, "test"))
+    assert written.wrote is True
     assert room.revision() > revision and room.on_disk()["dataflow"]["name"] == "Second", (
         "the write beside the doc did not write the file alone"
     )
@@ -2167,6 +2168,40 @@ def test_a_writers_change_the_log_holds_is_written_though_the_write_of_its_file_
     assert room.on_disk()["dataflow"]["name"] == "Renamed"
 
 
+@pytest.mark.parametrize("failing", ["the pointer before the file", "the file"], ids=["pointer", "file"])
+def test_a_put_the_log_holds_is_written_though_the_write_of_its_file_fails(room, monkeypatch, failing):
+    """The whole-dataflow PUT renames the dataflow, and the doc's log holds
+    the change, but the write of its file then fails, as on a full disk:
+    the write of the pointer that names the place the file is written from,
+    or the file's own once its revision moved. The change is kept, so the
+    PUT is told it was written. The doc stays due, and its next write
+    writes the file. Before, the PUT raised once its change was logged and
+    relayed: it was told its change failed."""
+    from utk_curio.backend.app.collaboration.dataflow_docs import by_curio, live, put
+
+    alice = room.tab("alice")
+    assert alice.sync()["ok"] is True
+    over = live(room.owner_key, room.project_id)
+    spec = json.loads(json.dumps(over))
+    spec["dataflow"]["name"] = "Renamed"
+    if failing == "the file":
+        failed = _spec_write_fails_once_its_revision_moved(room, monkeypatch)
+    else:
+        failed = _pointer_writes_fail(room, monkeypatch)
+
+    try:
+        written = put(room.owner_key, room.project_id, spec, over=over, actor=by_curio(room.owner_key, "test"))
+    except OSError as exc:
+        written = exc
+
+    assert failed, f"the PUT never reached {failing}"
+    assert getattr(written, "wrote", None) is True, f"the PUT was told its change failed: {written!r}"
+    assert room.on_disk()["dataflow"]["name"] == "Shared"
+    assert alice.dataflow()["name"] == "Renamed"
+    assert room.docs.flush(room.project_id) is True, "the doc was not due to write its file"
+    assert room.on_disk()["dataflow"]["name"] == "Renamed"
+
+
 def test_a_writers_change_whose_pointer_write_after_its_file_fails_is_written(room, monkeypatch):
     """A writer renames the dataflow and attaches another agent, a section
     kept beside the doc, and the write of the pointer that comes once the
@@ -2195,15 +2230,17 @@ def test_a_writers_change_whose_pointer_write_after_its_file_fails_is_written(ro
     assert {"agentId": "agent.curio.other@1"} in on_disk["agents"]
 
 
-def test_a_writers_change_beside_the_doc_that_its_file_did_not_take_is_told_failed(room, monkeypatch):
+@pytest.mark.parametrize("failing", ["the pointer before the file", "the file"], ids=["pointer", "file"])
+def test_a_writers_change_beside_the_doc_that_its_file_did_not_take_is_told_failed(room, monkeypatch, failing):
     """A writer renames the dataflow and attaches another agent, a section
     kept beside the doc, which only the file keeps, and the write of the
     pointer that names the place the file is written from fails, as on a
-    full disk, so the file is not written. The agent is not attached, so
-    the writer is told its write failed; the rename, which the doc's log
-    holds, is kept, and the doc's next write writes it. A guard of the
-    write that reports a change its log holds as written: it never reports
-    as written what only the file keeps and the file did not take."""
+    full disk, or the file's own once its revision moved, so the file is
+    not written. The agent is not attached, so the writer is told its write
+    failed; the rename, which the doc's log holds, is kept, and the doc's
+    next write writes it. A guard of the write that reports a change its
+    log holds as written: it never reports as written what only the file
+    keeps and the file did not take."""
     from utk_curio.backend.app.collaboration.dataflow_docs import by_curio, live, write
 
     alice = room.tab("alice")
@@ -2211,12 +2248,15 @@ def test_a_writers_change_beside_the_doc_that_its_file_did_not_take_is_told_fail
     spec = live(room.owner_key, room.project_id)
     spec["dataflow"]["name"] = "Renamed"
     spec["dataflow"]["agents"] = [*spec["dataflow"]["agents"], {"agentId": "agent.curio.other@1"}]
-    failed = _pointer_writes_fail(room, monkeypatch)
+    if failing == "the file":
+        failed = _spec_write_fails_once_its_revision_moved(room, monkeypatch)
+    else:
+        failed = _pointer_writes_fail(room, monkeypatch)
 
     with pytest.raises(OSError):
         write(room.owner_key, room.project_id, spec, by_curio(room.owner_key, "test"))
 
-    assert failed, "the write never wrote the pointer"
+    assert failed, f"the write never reached {failing}"
     assert alice.dataflow()["name"] == "Renamed"
     assert room.docs.flush(room.project_id) is True
     on_disk = room.on_disk()["dataflow"]
