@@ -34,7 +34,7 @@ from urllib.parse import urlparse
 
 from utk_curio.backend.app.agents.domain import labels
 from utk_curio.backend.app.agents.infrastructure import egress
-from utk_curio.common.redaction import redact, redact_tree
+from utk_curio.common.redaction import redact_text, redact_tree
 
 _SAMPLE_KEYS_MAX = 12
 _DETAIL_MAX = 200
@@ -120,9 +120,10 @@ def _sent_keys(headers, params) -> dict:
 
 
 def _cut(text: str, limit: int, keys: dict) -> str:
-    """*text* with *keys* redacted, then cut to *limit*: never cut first,
-    which could leave part of a key no redaction recognises."""
-    return (redact(text, keys) or "")[:limit]
+    """*text* with *keys* redacted (``redaction.redact_text``), then cut to
+    *limit*: never cut first, which could leave part of a key no redaction
+    recognises."""
+    return (redact_text(text, keys) or "")[:limit]
 
 
 def verify_endpoint(url: str, *, request_fn=None, resolver=None, budget=None,
@@ -146,8 +147,9 @@ def verify_endpoint(url: str, *, request_fn=None, resolver=None, budget=None,
             "detail": _cut(str(exc), _DETAIL_MAX, keys),
             "checkedAt": _now(),
         }
-    body = redact(result.body, keys) or ""
-    content_type = redact(result.content_type, keys) or ""
+    # Whole texts, before anything is read or cut out of them.
+    body = redact_text(result.body, keys) or ""
+    content_type = redact_text(result.content_type, keys) or ""
     if 200 <= result.status < 300:
         return {
             "status": VERIFIED,
@@ -233,7 +235,8 @@ def _refine_with(provider_module):
             # every Socrata row and its whole redirect chain with it.
             body = outcome.get("_body") or ""
             payload = body if provider_module.EVIDENCE_TAKES_TEXT else json.loads(body)
-            evidence = provider_module.metadata_evidence(payload)
+            # Each text as JSON decodes it, before the provider cuts any.
+            evidence = provider_module.metadata_evidence(redact_tree(payload, _sent_keys(headers, params)))
         except Exception:
             pass  # the generic verdict stands; the refinement is best-effort
         if meta_url != url and not _answers_for_its_link(provider_module, url):

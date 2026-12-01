@@ -116,20 +116,29 @@ def redact_all(texts: Mapping[str, str | None], values: Mapping[str, str] | None
     return {key: redact(text, values) for key, text in texts.items()}
 
 
+def redact_text(text: str | None, values: Mapping[str, str] | None) -> str | None:
+    """:func:`redact`, then *text* replaced whole when it still holds one of
+    *values* once its escapes are decoded (:func:`holds`). The rule for a
+    text that is kept, as what a probe says it saw is, and so for a text
+    before it is cut: cut first, it could keep a part of a value no
+    redaction recognises."""
+    out = redact(text, values)
+    if not isinstance(out, str) or not values:
+        return out
+    for name, secret in values.items():
+        if isinstance(secret, str) and len(secret) >= MIN_REDACT_CHARS and holds(out, [secret]):
+            return REDACTED_TEMPLATE.format(name=name)
+    return out
+
+
 def redact_tree(value, values: Mapping[str, str] | None):
-    """*value* with every text it holds redacted, however deep in dicts,
-    lists and tuples, a dict's keys among them: :func:`redact`, then a text
-    that still holds one of *values* once its escapes are decoded
-    (:func:`holds`) is replaced whole. For what a probe says it saw, whose
-    texts are short."""
+    """*value* with every text it holds redacted by :func:`redact_text`,
+    however deep in dicts, lists and tuples, a dict's keys among them. For
+    what a probe says it saw."""
     if not values:
         return value
     if isinstance(value, str):
-        out = redact(value, values)
-        for name, secret in values.items():
-            if isinstance(secret, str) and len(secret) >= MIN_REDACT_CHARS and holds(out, [secret]):
-                return REDACTED_TEMPLATE.format(name=name)
-        return out
+        return redact_text(value, values)
     if isinstance(value, dict):
         return {redact_tree(key, values): redact_tree(item, values) for key, item in value.items()}
     if isinstance(value, list):

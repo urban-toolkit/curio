@@ -118,8 +118,8 @@ def _session_type():
     It reads no answer as a redirect. :func:`fetch` and :func:`download`
     follow each redirect themselves, every hop through the policy, so an
     answer comes back as it came: its body unread and its connection held,
-    for the peer check to read where it came from, and for the caller's byte
-    bound to be the only read of its body.
+    for the peer check to read where it came from, and for the caller to be
+    the first to read its body, up to the caller's own bound.
     """
     import requests
 

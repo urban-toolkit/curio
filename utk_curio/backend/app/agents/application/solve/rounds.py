@@ -446,12 +446,12 @@ def _keyed_outcome(probe, values: dict) -> dict:
     """What a probe that sends saved keys gives the evidence: its outcome,
     or its failure, with every text in it redacted of *values* (``{name:
     value}``), however deep, before any is cut."""
-    from utk_curio.common.redaction import redact, redact_tree
+    from utk_curio.common.redaction import redact_text, redact_tree
 
     try:
         outcome = probe() or {}
     except Exception as exc:  # a broken prober is absence, never a claim
-        outcome = {"status": "unverified", "detail": (redact(str(exc), values) or "")[:200]}
+        outcome = {"status": "unverified", "detail": (redact_text(str(exc), values) or "")[:200]}
     return redact_tree(outcome, values)
 
 
