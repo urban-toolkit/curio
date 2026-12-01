@@ -344,6 +344,25 @@ def loader_snippet(
     }
 
 
+def loader_line_by_id(item: dict[str, Any]) -> str | None:
+    """The code that loads the Data Catalog listing's *item* by its id, as
+    :func:`loader_snippet` writes it: the listing's own snippet, unless it
+    names the item's file, else the snippet for the id. None for an id the
+    snippet cannot write into code, whose snippet would name the file
+    instead. What agents are shown of a dataset (catalog.search's rows, a
+    Dataset Finder's catalog and a run's dataflow block), since a file's path
+    on the server names the store of the account that holds it."""
+    dataset_id = item.get("id")
+    if not is_safe_dataset_id(dataset_id):
+        return None
+    path = str(item.get("path") or "")
+    snippet = item.get("loaderSnippet")
+    code = snippet.get("code") if isinstance(snippet, dict) else None
+    if not (isinstance(code, str) and code.strip()) or (path.strip() and path in code):
+        code = loader_snippet(item.get("format") or "", None, dataset_id=dataset_id).get("code")
+    return code if isinstance(code, str) and code.strip() else None
+
+
 #: The formats :func:`loader_snippet` writes a loader of: the table's, and a collection.
 _SNIPPET_FORMATS = (*LOADED_VARIABLES, "collection")
 

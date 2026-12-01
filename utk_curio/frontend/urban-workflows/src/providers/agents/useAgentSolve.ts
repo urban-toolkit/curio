@@ -9,6 +9,7 @@
  */
 import { useCallback, useMemo, useRef, useState } from "react";
 
+import { AT_WORK_RUNS } from "../../components/agents/attach/builderStrip/builderStripDerived";
 import { agentsApi, bridgeLandedChangeEvent, notifyAgentCanvasMutation } from "../../services/agents";
 import type { AgentAttachment, AgentRemedy, AgentSolveResult, AgentSolveWave } from "../../services/agents/types";
 import { downloadLine } from "../../utils/downloadLine";
@@ -88,6 +89,21 @@ export function useAgentSolve(opts: {
     const mark = (nodeId: string, status: string) =>
       setSolveProgress((prev) => ({ ...prev, [attachmentId]: { ...(prev[attachmentId] ?? {}), [nodeId]: status } }));
     /**
+     * A run of *nodeId* the Solve's work caused: the node the Solve works on
+     * is verifying; any other is a node upstream of it that its validation
+     * runs again, which is not at work, so it stays as it was, whether this
+     * Solve built it or never worked on it (the batched dev check of 11-30,
+     * side finding 3). The stream names the node that ran, not the node the
+     * Solve works on, so the one at work is the one this Solve's own events
+     * left at work (`AT_WORK_RUNS`, what the Solve line counts).
+     */
+    const markRan = (nodeId: string) =>
+      setSolveProgress((prev) => {
+        const forAttachment = prev[attachmentId] ?? {};
+        if (!AT_WORK_RUNS.has(forAttachment[nodeId] ?? "")) return prev;
+        return { ...prev, [attachmentId]: { ...forAttachment, [nodeId]: "verifying" } };
+      });
+    /**
      * dev/137: drop what an earlier pass said about this node. dev/131 made
      * Solve a SESSION of passes, and these maps were only ever written — so
      * the owner's `7a27b702` showed every pill *solved* beside "not fixed
@@ -148,7 +164,7 @@ export function useAgentSolve(opts: {
       }
       if (name === "node_started") mark(nodeId, "solving");
       else if (name === "node_round") mark(nodeId, "generating");
-      else if (name === "node_executed") mark(nodeId, "verifying");
+      else if (name === "node_executed") markRan(nodeId);
       else if (name === "node_verdict")
         mark(nodeId, payload.verdict === "pass" ? "verified" : payload.verdict === "fail" ? "fixing" : "solving");
       else if (name === "node_result") {
