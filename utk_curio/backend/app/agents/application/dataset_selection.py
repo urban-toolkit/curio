@@ -125,13 +125,14 @@ def record_dataset_selection(
     node_id = str(target.get("targetId") or "")
     # Before the spec lock, which the add's own write takes.
     added = _add_catalog_picks(user_key, project_id, spec, rows, node_id=node_id, owner_reviews=owner_reviews)
+    listing = _listing_ids(project_id)
     with projects_storage.spec_write_lock(user_key, project_id):
         fresh = agents_spec_reads._live_spec_or_404(user_key, project_id)
         if discovery_id is not None:
             # Newer candidates may have come while the picks were checked.
             _still_offered(agents_spec_reads._record_or_404(fresh, attachment_id), discovery_id, name)
         state = agents_dataset_resolution.record_selection(
-            fresh, attachment_id, rows, picked_from=(part or {}).get("discoveryId"),
+            fresh, attachment_id, rows, picked_from=(part or {}).get("discoveryId"), listing=listing,
         )
         if state is None:
             raise AgentServiceError(f"attachment {attachment_id!r} not found", 404)
@@ -212,6 +213,17 @@ def _resolved_picks(user_key: str, project_id: str, part: dict | None, picks: ob
         )
     except agents_dataset_resolution.DatasetResolutionError as exc:
         raise AgentServiceError(str(exc), 422) from exc
+
+
+def _listing_ids(project_id: str) -> set[str] | None:
+    """The ids of the Data Catalog listing of the person picking, read as a
+    build reads which datasets a loader's widget and goal name it holds
+    (``grounding._grounding_base``'s ``catalog_ids``): what sent the loader to
+    its card, which its pick takes the place of, is what that listing does
+    not hold (``dataset_resolution.replaced_by_the_pick``). None when it
+    cannot be read."""
+    items = agents_grounding._catalog_listing_items(project_id)
+    return None if items is None else set(agents_grounding._catalog_grounding_refs(project_id, items)[1])
 
 
 def _probe_the_external_picks_again(rows: list[dict]) -> "agents_roster._LazyRoster":

@@ -66,7 +66,7 @@ Change the settings of ONE node already on the canvas, as picking them in the no
 
 ## catalog.search
 
-Search the project's Data Catalog. Params (all optional): {"q": "<text>", "format": "<fmt>", "origin": "<origin>"}. Returns dataset rows with id, name, format, origin, installed state, and description. Catalog-lane candidates must come from these results only. Rows whose data file is resolved also carry `path` (the absolute file a node may open) and `loader` (the loader code for that path): the ONLY local paths generated node content may reference (dev/114).
+Search the project's Data Catalog. Params (all optional): {"q": "<text>", "format": "<fmt>", "origin": "<origin>"}. Returns dataset rows with id, name, format, origin, installed state, and description. Catalog-lane candidates must come from these results only. Rows whose data file is resolved also carry `loader`, the line that loads the dataset by its id, which the sandbox resolves when the node runs: generated node content loads a Data Catalog dataset by that line, and no row names a file on the server (dev/114).
 
 ### Parameters
 

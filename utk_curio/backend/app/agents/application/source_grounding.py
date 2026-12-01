@@ -1294,6 +1294,37 @@ def dataset_ids_named_by(node: dict | None) -> set[str]:
     return set(dataset_widget_ids(node)) | written_dataset_ids([str(node.get("goal") or "")])
 
 
+#: The words :data:`_TOKEN_SPLIT_RE` splits a text into.
+_WORD_RE = re.compile(r"""[^\s"'`<>()\[\]{},;]+""")
+
+
+def renamed_dataset_ids(text: str, gone, new: str) -> str:
+    """*text* with each word it writes as one of the ids *gone*, read as
+    :func:`written_dataset_ids` reads a word (a whole token, its version
+    suffix and trailing punctuation left out; a URL or a path holds none),
+    written as *new* instead: a pick names its dataset in the goal of the
+    loader it is for (``dataset_resolution.name_the_pick``). The punctuation
+    after such a word and every other word stay as they were, so an id that
+    begins another, longer one renames only itself."""
+    gone = {str(dataset_id) for dataset_id in gone or ()}
+    if not gone or not isinstance(text, str):
+        return text
+
+    def _token(found: re.Match) -> str:
+        token = found.group(0)
+        if _bare_dataset_id(token) not in gone:
+            return token
+        return new + token[len(token.rstrip("._-@")):]
+
+    def _word(found: re.Match) -> str:
+        word = found.group(0)
+        if classify_literal(word.strip().rstrip(_TRAILING_PUNCT)) in ("url", "path"):
+            return word
+        return _DATASET_TOKEN_RE.sub(_token, word)
+
+    return _WORD_RE.sub(_word, text)
+
+
 def confirmed_dataset_ids(confirmed: object) -> set[str]:
     """#411: the catalog datasets among the sources the user confirmed for a
     node (the shape ``dataset_resolution.confirmed_source`` returns)."""
