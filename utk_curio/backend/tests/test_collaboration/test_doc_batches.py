@@ -699,7 +699,9 @@ def _held_nowhere(room, everyone: dict, doc_id: str) -> None:
             f"{name}'s tab got a change the log does not hold: {code!r}"
         )
     held = _code(doc_mapping.doc_to_dataflow(room.docs._open_entry(room.project_id).doc))
-    assert "# ana" not in held and "# bob" not in held, f"the server's doc holds a change its log does not: {held!r}"
+    assert "# ana" not in held and "# bob" not in held, (
+        f"the server's doc holds a change its tab was told was not applied: {held!r}"
+    )
     logged = _code(_as_logged(room, doc_id))
     assert "# alice" in logged and "# ana" not in logged and "# bob" not in logged, logged
 

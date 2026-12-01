@@ -31,6 +31,9 @@ from ._support import NAMESPACE
 EVENT = "yjs"
 #: What answers a tab's updates the server queued, once their batch is applied.
 KEPT_EVENT = "yjs_kept"
+#: What tells a tab of a doc the server built anew since the tab synced it
+#: to reload at once (``reloadEvent`` in ``src/contracts/dataflowDoc.json``).
+RELOAD_EVENT = "yjs_reload"
 
 
 class DocClient:

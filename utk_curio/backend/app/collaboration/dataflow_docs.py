@@ -14,9 +14,12 @@ room (``join_session``, ``events.py``) takes part.
   holds one. The server answers with step 2, with its own step 1 when the tab
   edits, and with everyone's awareness; the ack is ``{ok, docId, role}``. A tab
   holding another doc than the server's, one built anew since, is told
-  ``reload`` and starts again holding none. It sends updates once this ack is
-  in; the server handles each socket's events one at a time, in the order the
-  socket sent them (``extensions.init_socketio``).
+  ``reload`` and starts again holding none. A tab that synced a doc built
+  anew since is told so at once, as the new doc opens (:data:`RELOAD_EVENT`),
+  and gets nothing of the new doc meanwhile: each doc relays to a room of its
+  own (:func:`_relay_room`). It sends updates once this ack is in; the server
+  handles each socket's events one at a time, in the order the socket sent
+  them (``extensions.init_socketio``).
 * The owner's and an editor's step 2 and updates are applied, appended to the
   update log and relayed to the doc's other tabs. When nothing waits for the
   doc, an update is applied at once, and its ack, ``{ok, kept}``, gives for
@@ -86,7 +89,8 @@ doc (:func:`_logged`), the doc replayed from its log in place, with its tabs.
 
 ``ydoc.json`` says where the log is: the doc, its segment of today, and the
 place in the log the spec was last written from, with that write's revision
-(``storage.spec_revision``).
+(``storage.spec_revision``). It names a day's segment before the doc writes
+to it (:func:`_roll`).
 
 * After :data:`SAVE_IDLE_S` with no change, or every :data:`SAVE_EVERY_S` of
   steady changes, the doc is written to ``spec.trill.json`` through
@@ -98,9 +102,16 @@ place in the log the spec was last written from, with that write's revision
 * A spec written outside the doc (its revision moved) becomes a transaction on
   the doc, of what that write changed since the doc last read or wrote the
   file; what the doc changed meanwhile stays (``doc_mapping.apply_dataflow``).
+  When the place in the log the spec was last written from does not read
+  whole, nothing tells the file's changes from the log's: none of the file's
+  is carried in, and the doc keeps every change its log holds
+  (:func:`_base_at_open`).
 * A doc is built anew from Trill, with a new id and a new log, when its state
   is lost, or when no tab holds it and it has grown to :data:`GROWN_TOO_LARGE`
-  times a doc built anew; the old log stays where it is, readable.
+  times a doc built anew; the old log stays where it is, readable. Its log
+  begins with what the file held at the doc's revision, takes what the old
+  doc held past that as its first change, and only then does the pointer
+  name it (:func:`_built_anew`).
 * A doc leaves memory :data:`CLOSE_AFTER_S` after its last tab, written first.
 * Each change a write to the log holds is a point of the dataflow's history,
   named after the change's origin, and a dataflow's first open gives it its
@@ -196,6 +207,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import threading
 import time
 import uuid
@@ -247,6 +259,9 @@ logger = logging.getLogger(__name__)
 EVENT = doc_mapping.EVENT
 #: What answers a tab's queued updates once their batch is applied (:func:`_update`).
 KEPT_EVENT = doc_mapping.KEPT_EVENT
+#: What tells a tab of a doc built anew since it synced to reload at once,
+#: ``{projectId, docId}`` (:func:`_reload_replaced`).
+RELOAD_EVENT = doc_mapping.RELOAD_EVENT
 #: The refusal of a tab's update whose batch failed before the doc's log held
 #: it: the doc took the batch back out (:func:`_put_back`), so it does not hold
 #: the update, and a new sync carries it again (:func:`_apply_updates`).
@@ -269,6 +284,11 @@ RULES_ORIGIN = "rules"
 #: should something land so all the same, its transaction is no one's: its
 #: point names no one, and the owner's record gains nothing from it.
 TAKEN_IN_ORIGIN = "taken in"
+#: The origin of the transaction a doc built anew takes from the doc it
+#: replaces, what that doc held past the file (:func:`_carried_from_its_old_log`):
+#: no one's, as a taken-in change is, and no point of the history, whose
+#: points of the replaced doc hold it already.
+CARRIED_ORIGIN = "carried in"
 #: What a tab whose connection a merge rule took out is told, on its socket.
 CONNECTION_DROPPED_EVENT = "connection_dropped"
 #: What the tabs of a dataflow's owner and editors are told when a write
@@ -545,7 +565,10 @@ _wake = threading.Event()
 #: Guards starting the writing thread (:func:`_ensure_flusher`).
 _flusher_start = threading.Lock()
 _docs: dict[str, _OpenDoc] = {}
-_sid_docs: dict[str, set[str]] = {}
+#: Each socket's syncs: the dataflows whose doc it started a sync of, each
+#: with the id of the doc it synced (:func:`_start`), until it disconnects
+#: (:func:`leave`) or is told that doc was built anew (:func:`_reload_replaced`).
+_sid_docs: dict[str, dict[str, str]] = {}
 #: What the owner's changes took off her record in a doc that left memory
 #: before its log held them (:func:`_put_back`), by dataflow, with the
 #: account whose store holds it: it goes back on as the doc opens again,
@@ -555,9 +578,11 @@ _flusher: Optional[threading.Thread] = None
 _clock = time.monotonic
 
 
-def _relay_room(project_id: str) -> str:
-    """The Socket.IO room of the tabs that sync the dataflow's doc."""
-    return f"doc:{project_id}"
+def _relay_room(project_id: str, doc_id: str) -> str:
+    """The Socket.IO room of the tabs that sync the dataflow's doc *doc_id*:
+    a room a doc, so no relay of a doc built anew reaches a tab of the doc it
+    replaced, whose doc would take in structs of another doc."""
+    return f"doc:{project_id}:{doc_id}"
 
 
 # ---------------------------------------------------------------------------
@@ -608,11 +633,13 @@ def _segment_files(log_dir: Path, day: str) -> tuple[Path, Path]:
 
 def _rebuild(folder: Path, doc_id: str, day: str, *, upto: Optional[int] = None, quiet: bool = False,
              client_id: Optional[int] = None, trim: bool = False,
-             keep: Optional[Callable[[], float]] = None, cut_at: Optional[int] = None):
+             keep: Optional[Callable[[], float]] = None, cut_at: Optional[int] = None, whole: bool = False):
     """The doc *doc_id* as its log holds it at the end of *day*'s segment, or
     *upto* bytes into its updates: the day's checkpoint, then its updates.
     *quiet*: another process writes the log (:func:`_records`). *client_id*:
-    the doc's own, else a random one.
+    the doc's own, else a random one. *whole*: with *upto*, a replay that
+    stops short of it, at a record cut short or one that does not apply,
+    raises ``ValueError``: the place does not read.
 
     *trim*: the segment is this process's to write next, so what its replay
     stops before, a record a crash cut short or one that does not apply, is
@@ -648,6 +675,8 @@ def _rebuild(folder: Path, doc_id: str, day: str, *, upto: Optional[int] = None,
             logger.warning("the log of doc %s, %s: an update does not apply; the rest is dropped", doc_id, day)
             break
         replayed = end
+    if whole and upto is not None and replayed < upto:
+        raise ValueError(f"the log of doc {doc_id}, {day}, replays to {replayed}, short of {upto}")
     if trim and upto is None and replayed < len(data):
         if keep is not None and replayed < keep():
             raise _NamedPastItsReplay(doc, replayed)
@@ -707,17 +736,23 @@ def _read_pointer(folder: Path) -> Optional[dict]:
     return pointer
 
 
-def _write_pointer(entry: _OpenDoc) -> None:
+def _write_pointer(entry: _OpenDoc, *, segment: Optional[str] = None) -> None:
+    """Write the open doc's pointer, naming its segment, or *segment*."""
     _write_atomically(entry.folder() / POINTER_FILE, json.dumps({
         "doc": entry.doc_id,
-        "segment": entry.segment,
+        "segment": segment or entry.segment,
         "specRevision": entry.revision,
         "folded": entry.folded,
     }).encode("utf-8"))
 
 
-def _start_segment(entry: _OpenDoc, day: str) -> None:
-    """Start the log's segment of *day*, the doc's state now its checkpoint."""
+def _start_segment(entry: _OpenDoc, day: str, *, named: bool = False) -> None:
+    """Start the log's segment of *day*, the doc's state now its checkpoint.
+    *named*: the pointer names the segment before the doc writes to it (a
+    day's roll, :func:`_roll`), so a pointer write that fails leaves the doc
+    on the segment the pointer names, and the next change starts the day's
+    again: no roll leaves the doc writing to a segment a restart would not
+    replay."""
     entry.clients.sync()
     log_dir = entry.log_dir()
     log_dir.mkdir(parents=True, exist_ok=True)
@@ -725,6 +760,8 @@ def _start_segment(entry: _OpenDoc, day: str) -> None:
     _write_atomically(checkpoint, entry.doc.get_update())
     updates.touch(exist_ok=True)
     size = updates.stat().st_size
+    if named:
+        _write_pointer(entry, segment=day)
     entry.segment = day
     entry.logged_end = size
 
@@ -733,7 +770,7 @@ def _begin_log(entry: _OpenDoc, *, named: bool = True) -> None:
     """A log for a doc built anew, its first segment today, and the file of
     its client ids, with those bound so far (``client_ids.py``). *named*:
     the pointer names it at once; else the caller writes the pointer once
-    the log holds what it must (:func:`_load`)."""
+    the log holds what it must (:func:`_built_anew`)."""
     _start_segment(entry, _today())
     entry.clients.start_file(entry.log_dir() / client_ids.FILE)
     entry.folded = {"segment": entry.segment, "offset": 0}
@@ -742,13 +779,13 @@ def _begin_log(entry: _OpenDoc, *, named: bool = True) -> None:
 
 
 def _roll(entry: _OpenDoc) -> None:
-    """Start today's segment, if the next change is the day's first. The
-    history's typing points end with the day they began in."""
+    """Start today's segment, if the next change is the day's first, the
+    pointer naming it before the doc writes to it (:func:`_start_segment`).
+    The history's typing points end with the day they began in."""
     day = _today()
     if day != entry.segment:
         history.close_typing(entry)
-        _start_segment(entry, day)
-        _write_pointer(entry)
+        _start_segment(entry, day, named=True)
 
 
 def _append(entry: _OpenDoc, updates: list[bytes]) -> tuple[int, int]:
@@ -957,27 +994,33 @@ def _catch_up(entry: _OpenDoc, file: "storage.SpecFile") -> None:
     _tell(notices)
 
 
-def _carried_from_its_old_log(entry: _OpenDoc, replayed) -> None:
-    """The open doc *entry*, just built anew from what the file held when its
-    old doc last wrote it, takes what the old doc's log holds past that,
-    *replayed* (:func:`_load`): one transaction, no one's, logged as the new
-    log's first change, as a spec written outside the doc is carried in
+def _carried_from_its_old_log(entry: _OpenDoc, theirs: dict) -> None:
+    """The open doc *entry*, just built anew from what the file held at the
+    doc's revision (:func:`_built_anew`), takes what the doc it replaces
+    holds past that, *theirs*, that doc's dataflow as its log holds it: one
+    transaction, no one's (:data:`CARRIED_ORIGIN`), logged as the new log's
+    first change, as a spec written outside the doc is carried in
     (:func:`_catch_up`). The new log then begins with what the file held, as
     the pointer says, so a later open reads only the file's own changes
-    against it. Raises :class:`NotLogged` when the log does not take it."""
+    against it. The change is no point of the history: the replaced doc's
+    own points hold it. Raises :class:`NotLogged` when the log does not take
+    it."""
     mine = doc_mapping.doc_to_dataflow(entry.doc)
-    theirs = doc_mapping.doc_to_dataflow(replayed)
     if doc_mapping.same(mine, theirs):
         return
     graph = _graph_keys(entry.doc)
     notices: list[tuple[str, dict]] = []
     before = _clocks(entry.doc)
     with _logged_or_taken_out(entry):
-        with entry.doc.transaction(origin=TAKEN_IN_ORIGIN):
+        with entry.doc.transaction(origin=CARRIED_ORIGIN):
             doc_mapping.apply_dataflow(entry.doc, mine, theirs)
             notices = _drop_dangling_connections(entry, None, {}, graph, held=True)
-        _noted(entry, TAKEN_IN_ORIGIN, _the_servers_own(entry, before))
-        _commit(entry, skip_sid=None, origin=TAKEN_IN_ORIGIN)
+        # No one's, so it credits nothing to the owner's record: a dataflow
+        # with no record yet is recorded with what the file names, and what
+        # the carried change named stays off it, out of her editors' reach
+        # until a change of hers names it again. The safe way.
+        _noted(entry, CARRIED_ORIGIN, _the_servers_own(entry, before))
+        _commit(entry, skip_sid=None, origin=CARRIED_ORIGIN)
     _tell(notices)
 
 
@@ -1088,14 +1131,30 @@ def _tell_datasets(entry: _OpenDoc) -> None:
     _attachments_word.tell(entry.project_id)
 
 
-def _built_anew(entry: _OpenDoc, dataflow: dict, *, named: bool = True) -> None:
-    """Make the open doc one built anew from *dataflow*, with a new id and a
-    new log; the old doc's log stays where it is. *named*: as
-    :func:`_begin_log`'s."""
+def _built_anew(entry: _OpenDoc, dataflow: dict, *, carrying: Optional[dict] = None) -> None:
+    """Make the open doc one built anew from *dataflow*, what the file held
+    at the doc's revision (:attr:`_OpenDoc.revision`), with a new id and a
+    new log; the old doc's log stays where it is. *carrying*: the dataflow
+    of the doc it replaces, as that doc's log holds it, whose changes the
+    file lacks become the new log's first record
+    (:func:`_carried_from_its_old_log`). Only then does the pointer name the
+    new doc, so the log at the pointer's place is what the file at the
+    pointer's revision holds, as at every open, and a later open reads only
+    the file's own changes against it. A failure before leaves the old doc
+    named, its log as it was, and takes the new log's folder away: no
+    pointer names it, and a start asked again each second would leave one
+    more each time."""
     doc = doc_mapping.new_doc()
     doc_mapping.dataflow_to_doc(dataflow, doc, doc_id=uuid.uuid4().hex)
     _attach(entry, doc)
-    _begin_log(entry, named=named)
+    try:
+        _begin_log(entry, named=False)
+        if carrying is not None:
+            _carried_from_its_old_log(entry, carrying)
+        _write_pointer(entry)
+    except BaseException:
+        shutil.rmtree(entry.log_dir(), ignore_errors=True)
+        raise
 
 
 def _load_unmade(entry: _OpenDoc) -> None:
@@ -1138,19 +1197,32 @@ def _named_places(entry: _OpenDoc, pointer: dict) -> float:
     return furthest
 
 
-def _base_at_open(folder: Path, file, pointer: dict, doc) -> dict:
-    """What the file held when the doc last wrote it, as an open takes it:
-    the file itself while it is that revision, else the log at the place the
-    pointer names, or *doc*'s dataflow when that does not read, so the
-    file's changes take every field."""
+def _base_at_open(folder: Path, file: "storage.SpecFile", pointer: dict, *,
+                  quiet: bool = False) -> tuple[int, dict]:
+    """The revision of the file the doc last read or wrote, and the doc's
+    part of what the file held then, as an open takes them (:func:`_load`),
+    and another process's read (:func:`_replay_doc`, *quiet*): the pointer's
+    revision and the file itself, while the file is that revision; else that
+    revision and the log at the place the pointer names, against which the
+    file's own changes since are carried in (:func:`_catch_up`). When that
+    place does not read, or its replay stops short of it, at a record cut
+    short or one that does not apply, nothing tells what the file changed
+    since from what the log changed, and a change the log holds is never
+    dropped: the file as it is now, with its revision, so nothing of it is
+    carried in, and the doc's next write of the file keeps every change its
+    log holds."""
     if file.revision == pointer["specRevision"]:
-        return _owned(file.spec)
+        return pointer["specRevision"], _owned(file.spec)
+    folded = pointer["folded"]
     try:
-        return doc_mapping.doc_to_dataflow(
-            _rebuild(folder, pointer["doc"], pointer["folded"]["segment"], upto=pointer["folded"]["offset"])
+        return pointer["specRevision"], doc_mapping.doc_to_dataflow(
+            _rebuild(folder, pointer["doc"], folded["segment"], upto=folded["offset"], quiet=quiet, whole=True)
         )
-    except (OSError, ValueError, RuntimeError):
-        return doc_mapping.doc_to_dataflow(doc)
+    except (OSError, ValueError, RuntimeError) as exc:
+        logger.warning("the log of the dataflow in %s does not read whole where its spec was last written from "
+                       "(%s, %d: %s); the spec's changes since are not carried into its doc, which keeps every "
+                       "change its log holds", folder.name, folded["segment"], folded["offset"], exc)
+        return file.revision, _owned(file.spec)
 
 
 def _load(entry: _OpenDoc) -> None:
@@ -1167,10 +1239,10 @@ def _load(entry: _OpenDoc) -> None:
     anew, from the file when the file was written from past where the replay
     stops in that segment. Else its new log begins with what the file held
     when the old doc last wrote it, and takes what the old log holds past
-    that as its first change (:func:`_carried_from_its_old_log`), so the log
-    at the place the pointer names is what the file at the pointer's
-    revision holds, as at any open, and a spec written outside it is carried
-    in. Its tabs are answered ``reload``."""
+    that as its first change (:func:`_built_anew`), so the log at the place
+    the pointer names is what the file at the pointer's revision holds, as
+    at any open, and a spec written outside it is carried in. Its tabs are
+    told to reload (:func:`_reload_replaced`)."""
     if entry.unmade is not None:
         if not _has_spec(entry.user_key, entry.project_id):
             _load_unmade(entry)
@@ -1201,9 +1273,9 @@ def _load(entry: _OpenDoc) -> None:
             doc = None
     if doc is not None:
         _attach(entry, doc)
-        entry.segment, entry.revision, entry.folded = pointer["segment"], pointer["specRevision"], pointer["folded"]
+        entry.segment, entry.folded = pointer["segment"], pointer["folded"]
         entry.logged_end = log_end(entry)[2]
-        entry.base = _base_at_open(folder, file, pointer, doc)
+        entry.revision, entry.base = _base_at_open(folder, file, pointer)
     elif uncut is not None and not (pointer["folded"]["segment"] == pointer["segment"]
                                     and pointer["folded"]["offset"] > uncut.replayed):
         # The file holds nothing the replay does not. The new log begins with
@@ -1211,11 +1283,9 @@ def _load(entry: _OpenDoc) -> None:
         # says, and takes what the old log holds past that as its first
         # change; only then does the pointer name the new doc, so a failure
         # before leaves the old one named, its log as it is.
-        entry.revision = pointer["specRevision"]
-        entry.base = _base_at_open(folder, file, pointer, uncut.doc)
-        _built_anew(entry, _owned(_in_sets({"dataflow": entry.base})), named=False)
-        _carried_from_its_old_log(entry, uncut.doc)
-        _write_pointer(entry)
+        entry.revision, entry.base = _base_at_open(folder, file, pointer)
+        _built_anew(entry, _owned(_in_sets({"dataflow": entry.base})),
+                    carrying=doc_mapping.doc_to_dataflow(uncut.doc))
     else:
         # Built with its scenarios in sets; a file saved before sets is then
         # behind the doc, and written so.
@@ -1241,22 +1311,27 @@ def _load(entry: _OpenDoc) -> None:
 
 def _built_anew_with_saved_joins(entry: _OpenDoc) -> None:
     """Build anew a doc its log kept from before the Spatial Join had code
-    that holds a join saved so: from its dataflow with each such join's code
-    and widgets (``saved_joins``), as a read of the doc gives it, so the doc
-    the tabs edit holds them. A doc built from the spec file holds them
-    already (``storage.read_spec_file``)."""
+    that holds a join saved so, so the doc the tabs edit holds each such
+    join's code and widgets (``saved_joins``), as a read of the doc gives
+    them: from what the file holds, which reads with them
+    (``storage.read_spec_file``), carrying in the doc's dataflow so
+    converted, with what the doc holds that the file lacks
+    (:func:`_built_anew`)."""
     dataflow = doc_mapping.doc_to_dataflow(entry.doc)
     converted = saved_joins.converted_dataflow(dataflow)
     if converted is dataflow:
         return
     logger.info("the doc of dataflow %s holds a Spatial Join saved before its code; it is built anew",
                 entry.project_id)
-    _built_anew(entry, converted)
+    _built_anew(entry, saved_joins.converted_dataflow(_owned(_in_sets({"dataflow": entry.base}))),
+                carrying=converted)
 
 
 def _built_anew_if_grown(entry: _OpenDoc) -> None:
     """Build anew a doc grown too large: each tab downloads its whole state when
-    it joins, deleted items included."""
+    it joins, deleted items included. From what the file holds, carrying in
+    the doc's dataflow, with what the doc holds that the file lacks
+    (:func:`_built_anew`)."""
     size = len(entry.doc.get_update())
     if size <= REBUILD_FLOOR_BYTES:
         return
@@ -1266,7 +1341,7 @@ def _built_anew_if_grown(entry: _OpenDoc) -> None:
     if size <= GROWN_TOO_LARGE * len(fresh.get_update()):
         return
     logger.info("the doc of dataflow %s grew to %d bytes; it is built anew", entry.project_id, size)
-    _built_anew(entry, dataflow)
+    _built_anew(entry, _owned(_in_sets({"dataflow": entry.base})), carrying=dataflow)
 
 
 @contextmanager
@@ -1303,8 +1378,31 @@ def _held(project_id: str, user_key: str, *, unmade: Optional[dict] = None) -> I
                         if _docs.get(project_id) is entry:
                             del _docs[project_id]
                     raise
+                _reload_replaced(entry)
             yield entry
             return
+
+
+def _reload_replaced(entry: _OpenDoc) -> None:
+    """Once the dataflow's doc opened (:func:`_held`): tell each socket that
+    synced another doc of it, one this doc was built anew in place of, to
+    reload at once (:data:`RELOAD_EVENT`, ``{projectId, docId}``), as a start
+    naming that doc is answered (:func:`_start`), and forget its sync. Each
+    doc relays to its own room (:func:`_relay_room`), so nothing of this doc
+    reaches such a socket meanwhile. A socket that synced the very doc that
+    opened again, as after its doc left memory, syncs on: its next message
+    finds no sync, and its new one carries what the server lacks."""
+    with _lock:
+        replaced = [sid for sid, synced in _sid_docs.items()
+                    if synced.get(entry.project_id) not in (None, entry.doc_id)]
+        for sid in replaced:
+            del _sid_docs[sid][entry.project_id]
+    sio = _socketio() if replaced else None
+    if sio is None:
+        return
+    for sid in replaced:
+        sio.emit(RELOAD_EVENT, {"projectId": entry.project_id, "docId": entry.doc_id}, to=sid,
+                 namespace=COLLAB_NAMESPACE)
 
 
 def _open_entry(project_id: str, user_key: Optional[str] = None) -> Optional[_OpenDoc]:
@@ -1620,26 +1718,38 @@ def _run_flusher() -> None:
         _wake.wait(timeout=wait)
 
 
+def _written_and_closed(entry: _OpenDoc) -> None:
+    """Write the open doc *entry* and take it out of memory, as a backend
+    that stops (:func:`close_all`) or hands its dataflow over
+    (:func:`close_others`) does. A doc that cannot be written, or whose
+    typing under way cannot be made its point, goes all the same, its log
+    holding what it changed."""
+    if entry.dirty_since is not None:
+        try:
+            _flush(entry)
+        except Exception:  # noqa: BLE001 - its log holds what the spec lacks; the next open writes it
+            logger.exception("dataflow %s: its doc could not be written as it closed", entry.project_id)
+    with entry.lock:
+        if not entry.closed:
+            try:
+                history.close_typing(entry)
+            except Exception:  # noqa: BLE001 - its log holds the typing; the doc closes all the same
+                logger.exception("dataflow %s: its typing could not be made a point as it closed",
+                                 entry.project_id)
+        entry.closed = True
+        with _lock:
+            if _docs.get(entry.project_id) is entry:
+                del _docs[entry.project_id]
+
+
 def close_all() -> None:
-    """Write every open doc and take them all out of memory. A doc that
-    cannot be written, or whose typing under way cannot be made its point,
-    goes all the same, its log holding what it changed."""
+    """Write every open doc and take them all out of memory, each as
+    :func:`_written_and_closed` says: one that cannot be written goes all
+    the same."""
     with _lock:
         entries = list(_docs.values())
     for entry in entries:
-        if entry.dirty_since is not None:
-            try:
-                _flush(entry)
-            except Exception:  # noqa: BLE001 - its log holds what the spec lacks; the next open writes it
-                logger.exception("dataflow %s: its doc could not be written as it closed", entry.project_id)
-        with entry.lock:
-            if not entry.closed:
-                try:
-                    history.close_typing(entry)
-                except Exception:  # noqa: BLE001 - its log holds the typing; the doc closes all the same
-                    logger.exception("dataflow %s: its typing could not be made a point as it closed",
-                                     entry.project_id)
-            entry.closed = True
+        _written_and_closed(entry)
     with _lock:
         _docs.clear()
         _sid_docs.clear()
@@ -1650,39 +1760,41 @@ def close_others() -> list[str]:
     process owns (``owner_guard.elsewhere``): what the home process holds
     once it has done the startup work alone
     (``owner_guard.before_the_others_serve``), which no tab syncs since
-    nothing served yet. The ids of the dataflows it closed."""
+    nothing served yet. Each goes as :func:`_written_and_closed` says, as
+    at a stop: one that cannot be written goes all the same, so no doc of a
+    dataflow another process owns stays here. The ids of the dataflows it
+    closed."""
     with _lock:
         entries = list(_docs.values())
     closed: list[str] = []
     for entry in entries:
         if entry.closed or owner_guard.elsewhere(entry.project_id) is None:
             continue
-        if entry.dirty_since is not None:
-            _flush(entry)
-        with entry.lock:
-            if not entry.closed:
-                history.close_typing(entry)
-            entry.closed = True
-            with _lock:
-                if _docs.get(entry.project_id) is entry:
-                    del _docs[entry.project_id]
+        _written_and_closed(entry)
         closed.append(entry.project_id)
     return closed
 
 
 def reset_for_tests() -> None:
-    """Forget every open doc, writing nothing, as a backend that stopped does.
-    A doc's thread still draining its queue refuses what is left and ends
-    first."""
-    with _lock:
-        entries = list(_docs.values())
+    """Forget every open doc, writing nothing, as a backend that stopped
+    does: each leaves memory as a doc whose dataflow is gone does
+    (:func:`_discard`), marked closed under its lock, once a thread at work
+    on it is done. A doc's thread still draining its queue refuses what is
+    left and ends first."""
+    forgotten: list[_OpenDoc] = []
+    while True:
+        with _lock:
+            entries = list(_docs.values())
+        if not entries:
+            break
         for entry in entries:
-            entry.closed = True
-        _docs.clear()
+            _discard(entry)
+        forgotten += entries
+    with _lock:
         _sid_docs.clear()
         _agent_states.clear()
         _taken_off_while_closed.clear()
-    for entry in entries:
+    for entry in forgotten:
         with entry.queue:
             drainer = entry.drainer
         if drainer is not None:
@@ -1790,14 +1902,8 @@ def _replay_doc(folder: Path, pointer: dict, file: "storage.SpecFile"):
     doc = _rebuild(folder, pointer["doc"], pointer["segment"], quiet=True)
     if doc_mapping.doc_id(doc) != pointer["doc"]:
         return None
-    if file.revision != pointer["specRevision"]:
-        folded = pointer["folded"]
-        try:
-            base = doc_mapping.doc_to_dataflow(
-                _rebuild(folder, pointer["doc"], folded["segment"], upto=folded["offset"], quiet=True)
-            )
-        except (OSError, ValueError, RuntimeError):
-            base = doc_mapping.doc_to_dataflow(doc)
+    revision, base = _base_at_open(folder, file, pointer, quiet=True)
+    if file.revision != revision:
         with doc.transaction(origin=SPEC_ORIGIN):
             doc_mapping.apply_dataflow(doc, base, _owned(_in_sets(file.spec)))
             _take_out(doc, tuple(_dangling(doc)))
@@ -2876,7 +2982,7 @@ def _relay(entry: _OpenDoc, changes: list[tuple[Optional[str], list[bytes]]]) ->
         return
     senders = list(dict.fromkeys(sid for sid, observed in changes if sid is not None and observed))
     _emit(create_update_message(_merged(everything)), entry.project_id,
-          to=_relay_room(entry.project_id), skip_sid=senders or None)
+          to=_relay_room(entry.project_id, entry.doc_id), skip_sid=senders or None)
     for sid in senders:
         others = [update for other, observed in changes if other != sid for update in observed]
         if others:
@@ -2888,7 +2994,7 @@ def _relay_awareness(entry: _OpenDoc, *, skip_sid: Optional[str]) -> None:
     ids = sorted(set(changed))
     if ids:
         _emit(create_awareness_message(entry.awareness.encode_awareness_update(ids)), entry.project_id,
-              to=_relay_room(entry.project_id), skip_sid=skip_sid)
+              to=_relay_room(entry.project_id, entry.doc_id), skip_sid=skip_sid)
 
 
 def _relay_states(entry: _OpenDoc, own: dict[str, set[int]]) -> None:
@@ -2901,7 +3007,7 @@ def _relay_states(entry: _OpenDoc, own: dict[str, set[int]]) -> None:
     if not ids:
         return
     _emit(create_awareness_message(entry.awareness.encode_awareness_update(ids)), entry.project_id,
-          to=_relay_room(entry.project_id), skip_sid=list(own) or None)
+          to=_relay_room(entry.project_id, entry.doc_id), skip_sid=list(own) or None)
     for sid, mine in own.items():
         others = [client for client in ids if client not in mine]
         if others:
@@ -3095,8 +3201,8 @@ def _start(sid: str, me: dict, project_id: str, message: bytes, held_id) -> dict
             entry.tabs[sid] = me
             with _lock:
                 entry.idle_since = None
-                _sid_docs.setdefault(sid, set()).add(project_id)
-            join_room(_relay_room(project_id), sid=sid, namespace=COLLAB_NAMESPACE)
+                _sid_docs.setdefault(sid, {})[project_id] = entry.doc_id
+            join_room(_relay_room(project_id, entry.doc_id), sid=sid, namespace=COLLAB_NAMESPACE)
             for reply in replies:
                 if reply:
                     _emit(reply, project_id, to=sid)
@@ -3713,7 +3819,7 @@ def leave(sid: str) -> None:
     """The socket *sid* disconnected: its tab leaves each doc it synced, and its
     awareness states are cleared for the others."""
     with _lock:
-        project_ids = _sid_docs.pop(sid, set())
+        project_ids = list(_sid_docs.pop(sid, {}))
     for project_id in project_ids:
         entry = _open_entry(project_id)
         if entry is None:
