@@ -3177,25 +3177,35 @@ def _apply_updates(entry: _OpenDoc, updates: dict[str, list[_Queued]], answers: 
     try:
         changes, taken, notices = _applied(entry, updates, answers)
         _logged_and_relayed(entry, changes, taken)
+    except Exception as exc:  # noqa: BLE001 - the batch is taken back out, and each tab told
+        _taken_back_out(entry, updates, answers, exc)
+        return
     except BaseException as exc:
-        if not isinstance(exc, NotLogged):
-            logger.exception("dataflow %s: a batch of its tabs' updates failed before its log held it; the doc "
-                             "takes it back out", entry.project_id)
-            _put_back(entry)
-        for sid in updates:
-            answer = answers[sid]
-            unanswered = answer["answered"] - sum(answer["refused"].values())
-            if unanswered > 0:
-                _refuse(answers, sid, NOT_APPLIED, unanswered)
-            answer["kept"] = {}
-        if isinstance(exc, Exception):
-            return
+        _taken_back_out(entry, updates, answers, exc)
         raise
     try:
         _tell(notices)
     except Exception:  # noqa: BLE001 - the log holds the batch: its answers stand
         logger.exception("dataflow %s: a batch its log holds could not tell the tabs its rules name",
                          entry.project_id)
+
+
+def _taken_back_out(entry: _OpenDoc, updates: dict[str, list[_Queued]], answers: dict[str, dict],
+                    error: BaseException) -> None:
+    """A batch of tabs' updates that failed with *error* before its log held
+    it (:func:`_apply_updates`): the doc takes it back out, unless its failed
+    log write did so already (:class:`NotLogged`), and each update of it the
+    door let in is refused :data:`NOT_APPLIED`."""
+    if not isinstance(error, NotLogged):
+        logger.error("dataflow %s: a batch of its tabs' updates failed before its log held it; the doc takes it "
+                     "back out", entry.project_id, exc_info=error)
+        _put_back(entry)
+    for sid in updates:
+        answer = answers[sid]
+        unanswered = answer["answered"] - sum(answer["refused"].values())
+        if unanswered > 0:
+            _refuse(answers, sid, NOT_APPLIED, unanswered)
+        answer["kept"] = {}
 
 
 def _applied(entry: _OpenDoc, updates: dict[str, list[_Queued]],
