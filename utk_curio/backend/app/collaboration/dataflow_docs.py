@@ -317,19 +317,36 @@ class _NoDataflow(Exception):
 
 
 class _NotCut(OSError):
-    """A log's segment could not be cut back to its last update that applies
-    (:func:`_rebuild`'s *trim*): :attr:`doc` is the log replayed all the
-    same."""
+    """A log's segment could not be cut back (:func:`_rebuild`'s *trim* or
+    *cut_at*): a record appended after what it holds past the cut would never
+    be replayed, so nothing is appended to it. :attr:`doc` is the log
+    replayed, and :attr:`replayed` the place its replay stopped at, for a
+    cut its replay asked for (*trim*); ``None`` and 0 for a cut before it."""
 
-    def __init__(self, doc, error: OSError):
+    def __init__(self, error: OSError, doc=None, replayed: int = 0):
         super().__init__(error.errno or errno.EIO, f"the log could not be cut back: {error}")
         self.doc = doc
+        self.replayed = replayed
 
 
 class NotLogged(OSError):
     """A change to a dataflow's doc could not be added to its log, as on a
     full disk: the doc took it back out (:func:`_put_back`), and no tab, spec
     or history got any of it. What a writer's :func:`write` raises then."""
+
+
+class _NamedPastItsReplay(Exception):
+    """A log's replay stops below a place in its segment that the pointer or
+    the history names (:func:`_rebuild`'s *keep*), past a record a backend
+    left cut short before each open cut the log back: cut there, the segment
+    would lose what those places read, and the next record would be written
+    where they point. :attr:`doc` is the log replayed, :attr:`replayed` the
+    place its replay stopped at."""
+
+    def __init__(self, doc, replayed: int):
+        super().__init__(f"the log's replay stops at {replayed}, below a place named in it")
+        self.doc = doc
+        self.replayed = replayed
 
 
 #: The kinds of a tab's message to the doc (:class:`_Queued`): its sync step 2
@@ -438,9 +455,13 @@ class _OpenDoc:
         self.named_ids: dict[str, set[int]] = {}
         self.updates: list[bytes] = []
         #: Each client's clocks the doc held when its log last took a write
-        #: (or as it attached): what a replay of the log holds at least
+        #: (or as it attached): what a replay of the log holds
         #: (:func:`_put_back`).
         self.logged: dict[int, int] = {}
+        #: Where the updates of the log's segment end once its last write
+        #: that held ended (or as the segment opened or began): a put back
+        #: cuts the segment back to it (:func:`_put_back`).
+        self.logged_end = 0
         #: What the doc's door keeps of the structs the doc holds
         #: (:func:`_at_the_door`): read from the doc as it is attached, from
         #: each tab's update the door lets in, and from each other change the
@@ -586,15 +607,31 @@ def _segment_files(log_dir: Path, day: str) -> tuple[Path, Path]:
 
 
 def _rebuild(folder: Path, doc_id: str, day: str, *, upto: Optional[int] = None, quiet: bool = False,
-             client_id: Optional[int] = None, trim: bool = False):
+             client_id: Optional[int] = None, trim: bool = False,
+             keep: Optional[Callable[[], float]] = None, cut_at: Optional[int] = None):
     """The doc *doc_id* as its log holds it at the end of *day*'s segment, or
     *upto* bytes into its updates: the day's checkpoint, then its updates.
     *quiet*: another process writes the log (:func:`_records`). *client_id*:
-    the doc's own, else a random one. *trim*: the segment is this process's
-    to write next, so what its replay stops before, a record a crash cut
-    short or one that does not apply, is cut off it (:class:`_NotCut` when it
-    cannot be): a record appended after it would never be replayed."""
+    the doc's own, else a random one.
+
+    *trim*: the segment is this process's to write next, so what its replay
+    stops before, a record a crash cut short or one that does not apply, is
+    cut off it: a record appended after it would never be replayed. Never
+    below the place *keep* returns, asked only then: the furthest place in
+    the segment something kept names (:func:`_named_places`). A replay that
+    stops below it raises :class:`_NamedPastItsReplay` and cuts nothing.
+    *cut_at*: the segment is first cut back to that place, where the open
+    doc's last write that held ended (:func:`_put_back`). A cut that fails
+    raises :class:`_NotCut`."""
     checkpoint, updates = _segment_files(folder / LOG_DIR / doc_id, day)
+    if cut_at is not None:
+        try:
+            if updates.stat().st_size > cut_at:
+                os.truncate(updates, cut_at)
+        except FileNotFoundError:
+            pass
+        except OSError as exc:
+            raise _NotCut(exc) from exc
     doc = doc_mapping.new_doc() if client_id is None else doc_mapping.new_doc(client_id)
     doc.apply_update(checkpoint.read_bytes())
     try:
@@ -612,12 +649,14 @@ def _rebuild(folder: Path, doc_id: str, day: str, *, upto: Optional[int] = None,
             break
         replayed = end
     if trim and upto is None and replayed < len(data):
+        if keep is not None and replayed < keep():
+            raise _NamedPastItsReplay(doc, replayed)
         logger.warning("the log of doc %s, %s: %d bytes past its last update that applies are cut off", doc_id,
                        day, len(data) - replayed)
         try:
             os.truncate(updates, replayed)
         except OSError as exc:
-            raise _NotCut(doc, exc) from exc
+            raise _NotCut(exc, doc, replayed) from exc
     return doc
 
 
@@ -686,6 +725,7 @@ def _start_segment(entry: _OpenDoc, day: str) -> None:
     _write_atomically(checkpoint, entry.doc.get_update())
     updates.touch(exist_ok=True)
     entry.segment = day
+    entry.logged_end = updates.stat().st_size
 
 
 def _begin_log(entry: _OpenDoc) -> None:
@@ -799,6 +839,7 @@ def restart_log(entry: _OpenDoc) -> None:
     _write_atomically(updates, b"")
     entry.segment = day
     entry.logged = _clocks(entry.doc)
+    entry.logged_end = 0
     entry.folded = {"segment": day, "offset": 0}
     _write_pointer(entry)
     for path in list(log_dir.glob("*.bin")) + list(log_dir.glob("*.updates")):
@@ -1044,10 +1085,59 @@ def _load_unmade(entry: _OpenDoc) -> None:
     _ensure_flusher()
 
 
+def _named_places(entry: _OpenDoc, pointer: dict) -> float:
+    """The furthest place in the pointer's segment that something kept names:
+    the place the spec was last written from, and every place a point of the
+    history holds in it. An open never cuts the segment below it
+    (:func:`_rebuild`'s *keep*). Points that cannot be read now name every
+    place: the segment is not cut."""
+    furthest = 0
+    folded = pointer["folded"]
+    if folded["segment"] == pointer["segment"]:
+        furthest = folded["offset"]
+    try:
+        points = history.points(entry.user_key, entry.project_id)
+    except OSError:
+        logger.warning("dataflow %s: its history's points could not be read; its log is not cut as it opens",
+                       entry.project_id, exc_info=True)
+        return float("inf")
+    for point in points:
+        if point.get("doc") == pointer["doc"] and point.get("day") == pointer["segment"]:
+            for place in (point.get("start"), point.get("end")):
+                if isinstance(place, int):
+                    furthest = max(furthest, place)
+    return furthest
+
+
+def _base_at_open(folder: Path, file, pointer: dict, doc) -> dict:
+    """What the file held when the doc last wrote it, as an open takes it:
+    the file itself while it is that revision, else the log at the place the
+    pointer names, or *doc*'s dataflow when that does not read, so the
+    file's changes take every field."""
+    if file.revision == pointer["specRevision"]:
+        return _owned(file.spec)
+    try:
+        return doc_mapping.doc_to_dataflow(
+            _rebuild(folder, pointer["doc"], pointer["folded"]["segment"], upto=pointer["folded"]["offset"])
+        )
+    except (OSError, ValueError, RuntimeError):
+        return doc_mapping.doc_to_dataflow(doc)
+
+
 def _load(entry: _OpenDoc) -> None:
     """Open the doc from its log, or build it anew from the spec when its state
     is lost; then carry in a spec written outside it, and build anew one grown
-    too large."""
+    too large.
+
+    The log's segment is cut back to its last update that applies, so the
+    next append's record is one a replay reads. A segment that cannot be cut
+    back (:class:`_NotCut`), or that would be cut below a place something
+    kept names in it (:class:`_NamedPastItsReplay`, :func:`_named_places`),
+    past a record a backend left cut short before each open cut the log
+    back, is left as it is, and nothing is appended to it: the doc is built
+    anew, from the file when the file was written from past where the replay
+    stops in that segment, else from the log replayed, a spec written outside
+    it carried in as at any open. Its tabs are answered ``reload``."""
     if entry.unmade is not None:
         if not _has_spec(entry.user_key, entry.project_id):
             _load_unmade(entry)
@@ -1059,20 +1149,19 @@ def _load(entry: _OpenDoc) -> None:
         raise _NoDataflow(entry.project_id)
     pointer = _read_pointer(folder)
     doc = None
+    uncut = None
     if pointer is not None:
         try:
-            # Its segment ends at its last update that applies, so the next
-            # append's record is one a replay reads.
-            try:
-                doc = _rebuild(folder, pointer["doc"], pointer["segment"], trim=True)
-            except _NotCut as exc:
-                # Opened from what its log replays, as before the cut was tried.
-                logger.error("the log of dataflow %s could not be cut back to its last update that applies",
-                             entry.project_id, exc_info=True)
-                doc = exc.doc
+            doc = _rebuild(folder, pointer["doc"], pointer["segment"], trim=True,
+                           keep=lambda: _named_places(entry, pointer))
             if doc_mapping.doc_id(doc) != pointer["doc"]:
                 logger.warning("the log of dataflow %s holds another doc than its pointer names", entry.project_id)
                 doc = None
+        except (_NotCut, _NamedPastItsReplay) as exc:
+            logger.error("the log of dataflow %s is not cut back (%s); its doc is built anew, the log kept as it is",
+                         entry.project_id, exc)
+            if exc.doc is not None and doc_mapping.doc_id(exc.doc) == pointer["doc"]:
+                uncut = exc
         except (OSError, ValueError, RuntimeError):
             logger.warning("the log of dataflow %s could not be read; its doc is built anew",
                            entry.project_id, exc_info=True)
@@ -1080,16 +1169,15 @@ def _load(entry: _OpenDoc) -> None:
     if doc is not None:
         _attach(entry, doc)
         entry.segment, entry.revision, entry.folded = pointer["segment"], pointer["specRevision"], pointer["folded"]
-        if file.revision == entry.revision:
-            entry.base = _owned(file.spec)
-        else:
-            # What the file held when the doc last wrote it: the log at that place.
-            try:
-                entry.base = doc_mapping.doc_to_dataflow(
-                    _rebuild(folder, entry.doc_id, entry.folded["segment"], upto=entry.folded["offset"])
-                )
-            except (OSError, ValueError, RuntimeError):
-                entry.base = doc_mapping.doc_to_dataflow(doc)  # the file's changes take every field
+        entry.logged_end = log_end(entry)[2]
+        entry.base = _base_at_open(folder, file, pointer, doc)
+    elif uncut is not None and not (pointer["folded"]["segment"] == pointer["segment"]
+                                    and pointer["folded"]["offset"] > uncut.replayed):
+        # The file holds nothing the replay does not: built from the replay,
+        # which may hold more, the file read as at any open.
+        entry.revision = pointer["specRevision"]
+        entry.base = _base_at_open(folder, file, pointer, uncut.doc)
+        _built_anew(entry, doc_mapping.doc_to_dataflow(uncut.doc))
     else:
         # Built with its scenarios in sets; a file saved before sets is then
         # behind the doc, and written so.
@@ -1496,7 +1584,8 @@ def _run_flusher() -> None:
 
 def close_all() -> None:
     """Write every open doc and take them all out of memory. A doc that
-    cannot be written goes all the same, its log holding what it changed."""
+    cannot be written, or whose typing under way cannot be made its point,
+    goes all the same, its log holding what it changed."""
     with _lock:
         entries = list(_docs.values())
     for entry in entries:
@@ -1507,7 +1596,11 @@ def close_all() -> None:
                 logger.exception("dataflow %s: its doc could not be written as it closed", entry.project_id)
         with entry.lock:
             if not entry.closed:
-                history.close_typing(entry)
+                try:
+                    history.close_typing(entry)
+                except Exception:  # noqa: BLE001 - its log holds the typing; the doc closes all the same
+                    logger.exception("dataflow %s: its typing could not be made a point as it closed",
+                                     entry.project_id)
             entry.closed = True
     with _lock:
         _docs.clear()
@@ -2599,6 +2692,7 @@ def _logged(entry: _OpenDoc, changes: list[tuple[Optional[str], list[bytes]]]) -
             raise NotLogged(getattr(exc, "errno", None) or errno.EIO,
                             f"dataflow {entry.project_id}: a change could not be added to its update log") from exc
         entry.logged = _clocks(entry.doc)
+        entry.logged_end = span[1]
     later, entry.uses_later = entry.uses_later, []
     entry.uses_taken_off = []
     if later:
@@ -2645,7 +2739,10 @@ def _logged_or_taken_out(entry: _OpenDoc) -> Iterator[None]:
 
 def _put_back(entry: _OpenDoc) -> None:
     """Take every change the open doc *entry* holds that its log does not
-    out of it, under its lock: the doc becomes its log replayed, under the
+    out of it, under its lock: the log's segment is cut back to where its
+    last write that held ended (:attr:`_OpenDoc.logged_end`), so nothing of
+    a write that failed stays in it, even one whose own cut failed
+    (:func:`_append`), and the doc becomes its log replayed, under the
     client id the server writes the doc under, so no binding is written
     (:func:`_attach`'s *again*). The doc keeps its id, its tabs, their
     presence and its history's typing under way, whose places are the log's;
@@ -2655,36 +2752,40 @@ def _put_back(entry: _OpenDoc) -> None:
     goes back on where the doc still names it (``owner_uses.put_in``), and
     who drew or removed what holds only for what the doc still holds.
 
-    A doc whose log cannot be replayed now, or replays short of what it took
-    (:attr:`_OpenDoc.logged`), leaves memory instead, writing nothing, and
-    opens again from its files at its next use, as after a restart, under a
-    client id of its own: its tabs' next message finds no sync
-    (``not_synced``), and a new one carries what the server lacks. Kept
-    under the client id it had, it would write anew at clocks the tabs hold
-    already. What the owner's changes took off her record then goes back on
-    as the doc opens again (:func:`_put_taken_off_back`). Either way the
-    segment ends at its last update that applies, so the next append's
-    record is one a replay reads (:func:`_rebuild`)."""
+    A doc whose log cannot be cut back or replayed now, or replays other
+    than what it took (:attr:`_OpenDoc.logged`), leaves memory instead,
+    writing nothing, and opens again from its files at its next use, as
+    after a restart, under a client id of its own: its tabs' next message
+    finds no sync (``not_synced``), and a new one carries what the server
+    lacks. Kept under the client id it had, a doc that replays short would
+    write anew at clocks the tabs hold already. What the owner's changes
+    took off her record is kept aside before the doc leaves memory, and goes
+    back on as it opens again (:func:`_put_taken_off_back`); a backend that
+    stops before that loses it, and those items stay off, out of her
+    editors' reach. A doc that left memory already is not put back: its
+    segment may be another entry's to write now."""
+    if entry.closed:
+        return
     entry.uses_later = []
     taken_off, entry.uses_taken_off = entry.uses_taken_off, []
     try:
-        doc = _rebuild(entry.folder(), entry.doc_id, entry.segment, client_id=entry.doc.client_id, trim=True)
+        doc = _rebuild(entry.folder(), entry.doc_id, entry.segment, client_id=entry.doc.client_id,
+                       cut_at=entry.logged_end)
         if doc_mapping.doc_id(doc) != entry.doc_id:
             raise ValueError(f"the log holds another doc than {entry.doc_id}")
-        held = _clocks(doc)
-        short = [client for client, clock in entry.logged.items() if held.get(client, 0) < clock]
-        if short:
-            raise ValueError(f"the log replays short of what it took, client {short[0]} among others")
+        if _clocks(doc) != entry.logged:
+            raise ValueError("the log replays other than what it took")
         _attach(entry, doc, again=True)
     except Exception:  # noqa: BLE001 - the doc leaves memory, and opens again from its files
         logger.error("dataflow %s: its doc could not be put back to what its log holds; it leaves memory",
                      entry.project_id, exc_info=True)
-        _discard(entry)
         if taken_off:
+            # Before it leaves memory: an open that comes then finds them.
             with _lock:
                 user_key, kept = _taken_off_while_closed.setdefault(entry.project_id, (entry.user_key, []))
                 if user_key == entry.user_key:
                     kept.extend(taken_off)
+        _discard(entry)
         return
     if taken_off:
         owner_uses.put_in(entry.user_key, entry.project_id, taken_off, entry.uses)
