@@ -769,23 +769,45 @@ def _gzip_of_zeros(size: int) -> bytes:
     return b"".join([packer.compress(block) for _ in range(size // len(block))] + [packer.flush()])
 
 
-@functools.cache
-def _coded(path: str) -> tuple[str, bytes]:
-    """The ``Content-Encoding`` and the body of each coded answer
-    :class:`_Compressed` sends, by its path: one gzip layer that expands to
-    :data:`_Compressed.EXPANDED` bytes; three gzip layers; a deflate stream
-    of empty blocks, which decodes to nothing however long it is; and a
-    coding no transport asks for."""
-    if path == "/gzip3":
-        import gzip
+#: The ``Content-Encoding`` lines of the answers, coded otherwise than as one
+#: gzip layer, that urllib3 would decode in more than one layer or as
+#: deflate (:func:`_coded`).
+_LAYERED = {
+    "/identity-gzip": ["identity, gzip"],
+    "/gzip-identity": ["gzip, identity"],
+    "/gzip-comma": ["gzip,"],
+    "/comma-gzip": [", gzip"],
+    "/x-gzip-identity": ["x-gzip, identity"],
+    "/two-lines": ["gzip", "identity"],
+}
 
-        return "gzip, gzip, gzip", gzip.compress(gzip.compress(_gzip_of_zeros(16 * 1024 * 1024)))
+
+@functools.cache
+def _coded(path: str) -> tuple[list[str], bytes]:
+    """The ``Content-Encoding`` lines and the body of each coded answer
+    :class:`_Compressed` sends, by its path:
+    - one gzip layer that expands to :data:`_Compressed.EXPANDED` bytes;
+    - three gzip layers;
+    - a deflate stream of empty blocks, which decodes to nothing however
+      long it is;
+    - a coding no transport asks for;
+    - the codings of :data:`_LAYERED`;
+    - ``/as-is/<word>``: a word urllib3 decodes nothing for, over a body as
+      it is."""
+    import gzip
+
+    if path == "/gzip3":
+        return ["gzip, gzip, gzip"], gzip.compress(gzip.compress(_gzip_of_zeros(16 * 1024 * 1024)))
     if path == "/deflate":
         empty = bytes([0x78, 0x9C]) + bytes([0, 0, 0, 0xFF, 0xFF]) * 13000 + bytes([3, 0])
-        return "deflate", empty + zlib.adler32(b"").to_bytes(4, "big")
+        return ["deflate"], empty + zlib.adler32(b"").to_bytes(4, "big")
     if path == "/br":
-        return "br", b"no brotli stream"
-    return "gzip", _gzip_of_zeros(_Compressed.EXPANDED)
+        return ["br"], b"no brotli stream"
+    if path in _LAYERED:
+        return _LAYERED[path], gzip.compress(b'{"ok": true}')
+    if path.startswith("/as-is/"):
+        return [path.removeprefix("/as-is/")], b'{"ok": true}'
+    return ["gzip"], _gzip_of_zeros(_Compressed.EXPANDED)
 
 
 class _Compressed(BaseHTTPRequestHandler):
@@ -795,10 +817,11 @@ class _Compressed(BaseHTTPRequestHandler):
     EXPANDED = 64 * 1024 * 1024
 
     def do_GET(self):  # noqa: N802 - the handler's name for a GET
-        coding, body = _coded(self.path)
+        codings, body = _coded(self.path)
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Encoding", coding)
+        for coding in codings:
+            self.send_header("Content-Encoding", coding)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         try:
@@ -847,12 +870,21 @@ class TestACompressedAnswerIsDecodedNoFurtherThanTheBound:
         assert peak < 16 * 1024 * 1024, f"decoding took {peak} bytes at its peak: it went past the bound"
 
     @pytest.mark.parametrize("transport", ["fetch", "download", "metadata"])
-    @pytest.mark.parametrize("path", ["/gzip3", "/deflate", "/br"])
+    @pytest.mark.parametrize("path", ["/gzip3", "/deflate", "/br", *_LAYERED])
     def test_an_answer_coded_otherwise_than_one_gzip_layer_is_refused(self, server, transport, path):
-        """Several layers, deflate or a coding no transport asks for: refused
-        before any of the body is read, in Curio's words."""
+        """Several layers, however written (a word urllib3 decodes nothing
+        for among them, an empty one, or two header lines), deflate, or a
+        coding no transport asks for: refused before any of the body is
+        read, in Curio's words."""
         with pytest.raises(egress.EgressRefused, match="is coded as"):
             _answered(transport, f"{server}{path}")
+
+    @pytest.mark.parametrize("transport", ["fetch", "download", "metadata"])
+    @pytest.mark.parametrize("word", ["identity", "utf-8", "binary", "aws-chunked"])
+    def test_an_answer_coded_as_a_word_urllib3_decodes_nothing_for_is_read_as_it_is(self, server, transport, word):
+        """A server's mislabelled coding, one word urllib3 decodes nothing
+        for: the body is read as it came."""
+        assert _answered(transport, f"{server}/as-is/{word}")[2] == b'{"ok": true}'
 
     def test_the_backend_asks_for_a_urllib3_that_decodes_no_further_than_a_read(self):
         """Both lists of the backend's libraries ask for urllib3 2.6 or later."""
