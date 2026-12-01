@@ -1126,7 +1126,7 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
     from utk_curio.backend.app.discovery.infrastructure.media_dirs import kept_media_name
     from utk_curio.common.kept_sessions import new_session_id
 
-    kept_media = run.kept_media or kept_media_name(kept_run.session_id if kept_run is not None else new_session_id())
+    kept_media = run.kept_media or kept_media_name("one folder for every play")
 
     body = {
         "code": run.code,
