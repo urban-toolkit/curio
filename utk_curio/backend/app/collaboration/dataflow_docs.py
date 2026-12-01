@@ -102,9 +102,9 @@ to it (:func:`_roll`).
 * A spec written outside the doc (its revision moved) becomes a transaction on
   the doc, of what that write changed since the doc last read or wrote the
   file; what the doc changed meanwhile stays (``doc_mapping.apply_dataflow``).
-  When the place in the log the spec was last written from does not read,
-  nothing tells the file's changes from the log's: none of the file's is
-  carried in, and the doc keeps every change its log holds
+  When the place in the log the spec was last written from does not read
+  whole, nothing tells the file's changes from the log's: none of the file's
+  is carried in, and the doc keeps every change its log holds
   (:func:`_base_at_open`).
 * A doc is built anew from Trill, with a new id and a new log, when its state
   is lost, or when no tab holds it and it has grown to :data:`GROWN_TOO_LARGE`
@@ -633,11 +633,13 @@ def _segment_files(log_dir: Path, day: str) -> tuple[Path, Path]:
 
 def _rebuild(folder: Path, doc_id: str, day: str, *, upto: Optional[int] = None, quiet: bool = False,
              client_id: Optional[int] = None, trim: bool = False,
-             keep: Optional[Callable[[], float]] = None, cut_at: Optional[int] = None):
+             keep: Optional[Callable[[], float]] = None, cut_at: Optional[int] = None, whole: bool = False):
     """The doc *doc_id* as its log holds it at the end of *day*'s segment, or
     *upto* bytes into its updates: the day's checkpoint, then its updates.
     *quiet*: another process writes the log (:func:`_records`). *client_id*:
-    the doc's own, else a random one.
+    the doc's own, else a random one. *whole*: with *upto*, a replay that
+    stops short of it, at a record cut short or one that does not apply,
+    raises ``ValueError``: the place does not read.
 
     *trim*: the segment is this process's to write next, so what its replay
     stops before, a record a crash cut short or one that does not apply, is
@@ -673,6 +675,8 @@ def _rebuild(folder: Path, doc_id: str, day: str, *, upto: Optional[int] = None,
             logger.warning("the log of doc %s, %s: an update does not apply; the rest is dropped", doc_id, day)
             break
         replayed = end
+    if whole and upto is not None and replayed < upto:
+        raise ValueError(f"the log of doc {doc_id}, {day}, replays to {replayed}, short of {upto}")
     if trim and upto is None and replayed < len(data):
         if keep is not None and replayed < keep():
             raise _NamedPastItsReplay(doc, replayed)
@@ -747,7 +751,8 @@ def _start_segment(entry: _OpenDoc, day: str, *, named: bool = False) -> None:
     *named*: the pointer names the segment before the doc writes to it (a
     day's roll, :func:`_roll`), so a pointer write that fails leaves the doc
     on the segment the pointer names, and the next change starts the day's
-    again: the doc never writes to a segment a restart would not replay."""
+    again: no roll leaves the doc writing to a segment a restart would not
+    replay."""
     entry.clients.sync()
     log_dir = entry.log_dir()
     log_dir.mkdir(parents=True, exist_ok=True)
@@ -1200,21 +1205,23 @@ def _base_at_open(folder: Path, file: "storage.SpecFile", pointer: dict, *,
     revision and the file itself, while the file is that revision; else that
     revision and the log at the place the pointer names, against which the
     file's own changes since are carried in (:func:`_catch_up`). When that
-    place does not read, nothing tells what the file changed since from what
-    the log changed, and a change the log holds is never dropped: the file
-    as it is now, with its revision, so nothing of it is carried in, and the
-    doc's next write of the file keeps every change its log holds."""
+    place does not read, or its replay stops short of it, at a record cut
+    short or one that does not apply, nothing tells what the file changed
+    since from what the log changed, and a change the log holds is never
+    dropped: the file as it is now, with its revision, so nothing of it is
+    carried in, and the doc's next write of the file keeps every change its
+    log holds."""
     if file.revision == pointer["specRevision"]:
         return pointer["specRevision"], _owned(file.spec)
     folded = pointer["folded"]
     try:
         return pointer["specRevision"], doc_mapping.doc_to_dataflow(
-            _rebuild(folder, pointer["doc"], folded["segment"], upto=folded["offset"], quiet=quiet)
+            _rebuild(folder, pointer["doc"], folded["segment"], upto=folded["offset"], quiet=quiet, whole=True)
         )
-    except (OSError, ValueError, RuntimeError):
-        logger.warning("the log of the dataflow in %s does not read where its spec was last written from (%s, "
-                       "%d); the spec's changes since are not carried into its doc, which keeps every change its "
-                       "log holds", folder.name, folded["segment"], folded["offset"], exc_info=True)
+    except (OSError, ValueError, RuntimeError) as exc:
+        logger.warning("the log of the dataflow in %s does not read whole where its spec was last written from "
+                       "(%s, %d: %s); the spec's changes since are not carried into its doc, which keeps every "
+                       "change its log holds", folder.name, folded["segment"], folded["offset"], exc)
         return file.revision, _owned(file.spec)
 
 
@@ -1716,7 +1723,7 @@ def _written_and_closed(entry: _OpenDoc) -> None:
     that stops (:func:`close_all`) or hands its dataflow over
     (:func:`close_others`) does. A doc that cannot be written, or whose
     typing under way cannot be made its point, goes all the same, its log
-    holding what it changed, so it keeps no other doc from its own."""
+    holding what it changed."""
     if entry.dirty_since is not None:
         try:
             _flush(entry)
