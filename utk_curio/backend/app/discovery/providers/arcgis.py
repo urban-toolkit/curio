@@ -89,10 +89,10 @@ _SERVICE_SEGMENT_RE = re.compile(r"(?:map|feature)server", re.I)
 SEARCH_FIELDS = ("name", "description", "owner", "orgName", "modified")
 
 
-#: The verify.py refinement contract: what this family is called, and
-#: whether its metadata is text rather than JSON.
+#: The verify.py refinement contract: what this family is called, and how
+#: the text of its metadata reads as a document (JSON).
 PROVIDER_TYPE = "arcgis"
-EVIDENCE_TAKES_TEXT = False
+metadata_document = json.loads
 
 
 def recognize(url: str) -> str | None:

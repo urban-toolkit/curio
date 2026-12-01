@@ -774,10 +774,9 @@ def _a_describe_that_meets(monkeypatch, answer: str) -> None:
     class _Answer:
         status_code = int(answer) if answer.isdigit() else 200
         headers = {"Content-Type": "application/json"}
-        raw = connected_to()
 
-        def iter_content(self, chunk_size=8192):
-            yield b'{"code": "not_found", "error": true}'
+        def __init__(self):
+            self.raw = connected_to(body=b'{"code": "not_found", "error": true}')
 
         def close(self):
             pass

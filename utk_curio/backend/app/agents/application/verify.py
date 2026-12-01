@@ -234,9 +234,11 @@ def _refine_with(provider_module):
             # and throw the first response away, doubling the request count for
             # every Socrata row and its whole redirect chain with it.
             body = outcome.get("_body") or ""
-            payload = body if provider_module.EVIDENCE_TAKES_TEXT else json.loads(body)
-            # Each text as JSON decodes it, before the provider cuts any.
-            evidence = provider_module.metadata_evidence(redact_tree(payload, _sent_keys(headers, params)))
+            # Each text as the family's format reads it (JSON, or a WFS
+            # capabilities document's XML), redacted before the provider
+            # cuts any.
+            document = provider_module.metadata_document(body)
+            evidence = provider_module.metadata_evidence(redact_tree(document, _sent_keys(headers, params)))
         except Exception:
             pass  # the generic verdict stands; the refinement is best-effort
         if meta_url != url and not _answers_for_its_link(provider_module, url):

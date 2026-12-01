@@ -664,8 +664,8 @@ class TestEveryRequestEndsByItsDeadline:
 
     @pytest.fixture
     def drip(self, no_proxy, monkeypatch):
-        monkeypatch.setattr(egress, "DEADLINE_S", self.DEADLINE, raising=False)
-        monkeypatch.setattr(egress, "DOWNLOAD_DEADLINE_S", self.DEADLINE, raising=False)
+        monkeypatch.setattr(egress, "DEADLINE_S", self.DEADLINE)
+        monkeypatch.setattr(egress, "DOWNLOAD_DEADLINE_S", self.DEADLINE)
         servers = _serve(_Drip)
         yield f"http://127.0.0.1:{servers[0].server_address[1]}"
         _stop(servers)

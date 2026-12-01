@@ -51,10 +51,9 @@ DATA_LINK_RE = _URL_RE
 CAPABILITIES_TTL_S = 15 * 60
 
 
-#: The verify.py refinement contract: what this family is called, and
-#: whether its metadata is text rather than JSON.
+#: The verify.py refinement contract: what this family is called, and how
+#: the text of its metadata reads as a document (:func:`metadata_document`).
 PROVIDER_TYPE = "wfs"
-EVIDENCE_TAKES_TEXT = True
 
 
 def recognize(url: str) -> str | None:
@@ -71,18 +70,18 @@ def metadata_url(url: str, _resource_id: str) -> str | None:
     return f"{base}?service=WFS&request=GetCapabilities&version=2.0.0"
 
 
-def metadata_evidence(payload) -> dict:
-    """Evidence from a capabilities document. Takes TEXT, not a dict - this is
-    the one provider whose metadata is XML, and ``verify.py`` hands over
-    whatever the body was."""
-    out: dict = {"provider": "wfs"}
-    try:
-        types = _parse_capabilities(payload if isinstance(payload, str) else "")
-    except ProviderError:
-        return out
-    out["columns"] = [t["name"] for t in types[:12]]
-    out["rows"] = len(types)
-    return out
+def metadata_document(text: str) -> list[str]:
+    """The names of the feature types a capabilities document lists, as its
+    XML reads them: the one provider whose metadata is XML. ``verify.py``
+    redacts them before :func:`metadata_evidence` makes its evidence of
+    them; raises :class:`ProviderError` for a document that is not one."""
+    return [t["name"] for t in _parse_capabilities(text if isinstance(text, str) else "")]
+
+
+def metadata_evidence(names: list) -> dict:
+    """Evidence from a capabilities document's feature type names
+    (:func:`metadata_document`)."""
+    return {"provider": "wfs", "columns": list(names[:12]), "rows": len(names)}
 
 
 class WfsProvider(BaseProvider):

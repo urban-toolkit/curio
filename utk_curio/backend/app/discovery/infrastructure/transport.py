@@ -109,7 +109,7 @@ class HttpDiscoveryTransport:
         return self.get_page(url, credential=credential, headers=headers)[0]
 
     def get_page(self, url, *, credential=None, headers=None):
-        key = _keyed(url, credential)[1]
+        keys = _keys(credential)
         failure = None
         try:
             result = egress.fetch(
@@ -122,14 +122,15 @@ class HttpDiscoveryTransport:
                 secret_headers=_merge(None, credential),
             )
         except egress.EgressRefused as exc:
-            if not key:
+            if not keys:
                 raise
-            failure = egress.EgressRefused(_redact(str(exc), key))
+            failure = egress.EgressRefused(_redact(str(exc), keys))
         except Exception as exc:  # transport: unreachable, never a policy claim
-            message = f"could not reach {_host(url)}: {exc}"
-            if not key:
-                raise DiscoveryTransportError(message, unanswered=True) from exc
-            failure = DiscoveryTransportError(_redact(message, key), unanswered=True)
+            if not keys:
+                raise DiscoveryTransportError(f"could not reach {_host(url)}: {exc}", unanswered=True) from exc
+            failure = DiscoveryTransportError(
+                f"could not reach {_host(url)}: {_redact(str(exc), keys)}", unanswered=True
+            )
         if failure is not None:
             # Raised outside the handler, so it holds no original exception:
             # that one names the URL that carried the key.
@@ -146,7 +147,8 @@ class HttpDiscoveryTransport:
     def download(self, url, sink, *, max_bytes, credential=None, headers=None, progress=None,
                  ceiling=None, before_body=None):
         bound = min(int(max_bytes), int(ceiling or MAX_DISCOVERY_DOWNLOAD_BYTES))
-        sent, key = _keyed(url, credential)
+        sent = _keyed(url, credential)[0]
+        keys = _keys(credential)
         failure = None
         raised: list[BaseException] = []
 
@@ -173,22 +175,25 @@ class HttpDiscoveryTransport:
             # The caller's own refusal from ``before_body``: its answer as it is.
             raise
         except egress.EgressTooLarge as exc:
-            if not key:
+            if not keys:
                 raise DownloadTooLarge(str(exc)) from exc
-            failure = DownloadTooLarge(_redact(str(exc), key))
+            failure = DownloadTooLarge(_redact(str(exc), keys))
         except egress.EgressRefused as exc:
-            if not key:
+            if not keys:
                 raise
-            failure = egress.EgressRefused(_redact(str(exc), key))
+            failure = egress.EgressRefused(_redact(str(exc), keys))
         except Exception as exc:
             if raised and exc is raised[-1]:
                 # The caller's own sink stopped it (a cancelled job): its
                 # exception, as it is, so the job ends the way it asked.
                 raise
-            message = f"could not download from {_host(url)}: {exc}"
-            if not key:
-                raise DiscoveryTransportError(message, unanswered=True) from exc
-            failure = DiscoveryTransportError(_redact(message, key), unanswered=True)
+            if not keys:
+                raise DiscoveryTransportError(
+                    f"could not download from {_host(url)}: {exc}", unanswered=True
+                ) from exc
+            failure = DiscoveryTransportError(
+                f"could not download from {_host(url)}: {_redact(str(exc), keys)}", unanswered=True
+            )
         if failure is not None:
             raise failure  # outside the handler: see get_page
         if not (200 <= result.status < 300):
@@ -197,11 +202,13 @@ class HttpDiscoveryTransport:
             # always refused one.
             raise DiscoveryTransportError(f"{_host(url)} answered {result.status}",
                                           unanswered=_unanswered(result.status))
-        if key:
+        if keys:
             # What a dataset records as where it came from, and the audit:
-            # the URL as the provider built it.
+            # the URL as the provider built it, or the final one with the
+            # keys taken out, or the provider's again when no key can be
+            # taken out of it where it stands.
             result.url = url
-            result.final_url = _redact(result.final_url, key) if result.final_url != sent else url
+            result.final_url = url if result.final_url == sent else _redact(result.final_url, keys, whole=url)
             result.audit = {**result.audit, "url": url, "finalUrl": result.final_url}
         return result
 
@@ -439,37 +446,50 @@ def _keyed(url: str, credential: str | None) -> tuple[str, str | None]:
     return egress.with_params(url, params), next(iter(params.values()))
 
 
-def _redact(text: str | None, key: str | None) -> str | None:
-    """*text* with *key* taken out, as written and as a URL or JSON writes it
-    (``redaction.written_forms``)."""
-    if not text or not key:
-        return text
-    from utk_curio.common.redaction import written_forms
+def _keys(credential: str | None) -> list[str]:
+    """The keys *credential* sends: its query key's value
+    (:func:`_query_key`) or its header's (:func:`_merge`)."""
+    return [*(_query_key(credential) or {}).values(), *_merge(None, credential).values()]
 
-    for form in sorted(written_forms(key), key=lambda form: (len(form), form), reverse=True):
-        text = text.replace(form, "<key>")
-    return text
+
+#: What stands where :func:`_redact` took a key out.
+KEY_MARK = "<key>"
+
+
+def _redact(text: str | None, keys: list[str], *, whole: str = KEY_MARK) -> str | None:
+    """*text* with each of *keys* (:func:`_keys`) taken out where it stands,
+    as written and as a URL or JSON writes it (``redaction.written_forms``),
+    or *whole* in its place when it still holds one once its escapes are
+    read (``redaction.holds``): escaped twice, say, or in JSON's escapes.
+    A key shorter than the redactor's floor is a source's key all the same,
+    and is taken out too."""
+    if not text or not keys:
+        return text
+    from utk_curio.common.redaction import holds, redact, written_forms
+
+    for key in keys:
+        for form in sorted(written_forms(key), key=lambda form: (len(form), form), reverse=True):
+            text = text.replace(form, KEY_MARK)
+    text = redact(text, {f"key{at}": key for at, key in enumerate(keys)}, template=KEY_MARK)
+    return whole if holds(text, keys) else text
 
 
 def _metadata_request(method: str, url: str, *, trusted_host=None, headers=None):
     """An ``egress.fetch`` transport for metadata: the catalog's timeout, an
     unencoded body read to :data:`MAX_METADATA_BYTES`, and the headers ``fetch``
     sends on this hop (a source's key only while the hop is on its origin).
-    Sent as every egress request is (``egress.send``)."""
-    resp = egress.send(
-        method, url, trusted_host=trusted_host, timeout=METADATA_TIMEOUT_S,
-        headers={**(headers or {}), "Accept-Encoding": "identity"},
-    )
-    try:
-        body = b""
-        for chunk in resp.iter_content(chunk_size=8192):
-            if len(body) + len(chunk) > MAX_METADATA_BYTES:
-                body += chunk[: max(0, MAX_METADATA_BYTES + 1 - len(body))]
-                break
-            body += chunk
-        return resp.status_code, dict(resp.headers), body, resp.headers.get("Location")
-    finally:
-        resp.close()
+    Sent, and its body read, as every egress request is (``egress.send``,
+    ``egress.read_body``), within the deadline of the ``fetch`` it runs in."""
+    with egress.deadline_of(egress.DEADLINE_S) as deadline:
+        resp = egress.send(
+            method, url, deadline=deadline, trusted_host=trusted_host, timeout=METADATA_TIMEOUT_S,
+            headers={**(headers or {}), "Accept-Encoding": "identity"},
+        )
+        try:
+            body = egress.read_body(resp, MAX_METADATA_BYTES, deadline)
+            return resp.status_code, dict(resp.headers), body, resp.headers.get("Location")
+        finally:
+            resp.close()
 
 
 def _host(url: str) -> str:
