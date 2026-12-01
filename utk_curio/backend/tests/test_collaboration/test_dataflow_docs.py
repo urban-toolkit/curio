@@ -1837,6 +1837,55 @@ def test_an_open_whose_spec_place_does_not_read_keeps_every_change_its_log_holds
     assert _code(room.live()["dataflow"]) == "# two\n# one\nx = 1\n", "the open took out a change its log holds"
 
 
+def test_an_open_whose_spec_place_replays_short_keeps_every_change_its_log_holds(room, monkeypatch):
+    """The file was last written from the doc's segment of a day where a
+    record cut short sits below that place, as a backend before each open cut
+    its log back left one and wrote on after it: a writer's rename, logged
+    after the record cut short, is in the file, but a replay of that place
+    stops before it. alice's rename of the next day is logged, not yet in
+    the file, when the backend stops, and a write of the sections beside the
+    doc moved the file's revision. Another process's read, and the doc's
+    next open, keep her rename. Before, they took the replay that stopped
+    short for what the file held, so the file's rename, which that replay
+    lacked, took the name back from hers."""
+    from pycrdt import Map
+
+    from utk_curio.backend.app.collaboration import doc_mapping
+    from utk_curio.backend.app.collaboration.dataflow_docs import by_curio, live, write
+
+    from ._processes import as_process, owner_of
+
+    def renamed(doc) -> None:
+        doc.get("dataflow", type=Map)["name"] = doc_mapping.encode("Second")
+
+    alice = room.tab("alice")
+    assert alice.sync()["ok"] is True
+    entry = room.server_doc()
+    _, path = room.docs._segment_files(entry.log_dir(), entry.segment)
+    with open(path, "ab") as log:  # a record cut short, the log going on after it
+        log.write(b"\x40\x00\x01")
+    spec = live(room.owner_key, room.project_id)
+    spec["dataflow"]["name"] = "First"
+    write(room.owner_key, room.project_id, spec, by_curio(room.owner_key, "test"))  # logged after it, and written
+    assert room.on_disk()["dataflow"]["name"] == alice.dataflow()["name"] == "First"
+    written_from = room.day
+    room.day = "2026-10-29"
+    assert alice.edit(renamed)[0]["ok"] is True  # the next day's, logged, not in the file
+    assert room.pointer()["folded"]["segment"] == written_from, "the file was not written from the day before"
+    room.docs.reset_for_tests()  # the backend stopped before it wrote the file
+    spec = room.on_disk()
+    spec["dataflow"]["agents"] = SPEC["dataflow"]["agents"] + [{"agentId": "agent.curio.dataflow-builder@1"}]
+    room.write_elsewhere(spec)  # the sections beside the doc, written to the file alone
+
+    owner = owner_of(room.project_id)
+    as_process(monkeypatch, 1 - owner)  # another process reads it, replaying its log
+    assert room.live()["dataflow"]["name"] == "Second", "another process's read took out a change the log holds"
+    as_process(monkeypatch, owner)
+    carol = room.tab("carol")
+    assert carol.sync()["ok"] is True
+    assert room.live()["dataflow"]["name"] == "Second", "the open took out a change its log holds"
+
+
 def test_a_doc_built_anew_relays_nothing_to_a_tab_of_the_doc_it_replaced_and_tells_it_to_reload(
         room, monkeypatch):
     """A write cut short and left behind ends the doc's segment, a writer's
