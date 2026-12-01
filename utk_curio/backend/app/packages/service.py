@@ -145,6 +145,7 @@ from utk_curio.backend.app.packages.domain.spec_packages import (
 )
 from utk_curio.backend.app.packages.domain.versions import merge_python_deps
 from utk_curio.backend.app.packages.repositories.archive import (
+    member_refusal,
     refresh_package_integrity,
 )
 from utk_curio.backend.app.packages.repositories.manifests import (
@@ -178,6 +179,7 @@ __all__ = [
     "set_project_packages",
     "unversioned_node_type",
     "merge_python_deps",
+    "member_refusal",
     "refresh_package_integrity",
     "load_package_manifest",
     "package_dir",

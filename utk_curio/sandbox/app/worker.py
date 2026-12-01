@@ -29,7 +29,7 @@ import time
 
 from utk_curio.common.backend_address import backend_base_url
 from utk_curio.common.exec_pool import js_parallelism
-from utk_curio.common.redaction import redact
+from utk_curio.common.redaction import redact, redact_text
 from utk_curio.sandbox import run_place
 from utk_curio.sandbox.util.node_runtime import (
     OVERPASS_USER_AGENT,
@@ -714,12 +714,14 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
             )
 
         # dev/116: a printed key must not ride the response into the runtime
-        # journal, the validation trail or a card.
+        # journal, the validation trail or a card. stderr, which holds the
+        # traceback, is kept by the rule for a kept text, as the isolated
+        # child keeps it (``redaction.redact_text``).
         stdout_text = redact(captured_stdout.getvalue(), secrets)
         stdout_lines = [line for line in stdout_text.split('\n') if line]
         return {
             'stdout': stdout_lines,
-            'stderr': redact(captured_stderr.getvalue(), secrets),
+            'stderr': redact_text(captured_stderr.getvalue(), secrets),
             'output': result,
         }
 

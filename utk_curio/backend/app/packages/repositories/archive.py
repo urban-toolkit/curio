@@ -135,6 +135,16 @@ def _safe_member_path(raw_name: str) -> tuple[str, ...]:
     return tuple(parts)
 
 
+def member_refusal(name: str) -> str | None:
+    """Why a package archive refuses a member named *name*
+    (:func:`_safe_member_path`), or None when it takes it."""
+    try:
+        _safe_member_path(name)
+    except InstallerError as exc:
+        return str(exc)
+    return None
+
+
 def _check_allowed_layout(segments: tuple[str, ...], *, kind: str = "node") -> None:
     """Reject members that don't belong in any of the allowed buckets.
     ``models/`` is a bucket of a model package (*kind* ``model``) only."""

@@ -17,6 +17,9 @@ and an add lands in the Model Catalog rather than the Data Catalog.
     A repo whose only weights are ``pytorch_model.bin`` is refused: loading
     one runs Python pickles, and Curio does not run a stranger's code to read
     weights.
+  - A repo whose chosen files the model's folder cannot each hold under a
+    name of its own, on every system Curio runs on, is refused before
+    anything is fetched (:func:`unwritable_file`).
 - Files come from ``/<repo>/resolve/<commit>/<path>``, which redirects to the
   Hub's CDN. The transport sends a person's Hugging Face token to
   ``huggingface.co`` only.
@@ -27,7 +30,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Iterable
 from urllib.parse import parse_qs, quote, urlencode, urlsplit
 
 from utk_curio.backend.app.discovery.domain.errors import (
@@ -87,6 +90,46 @@ def _safe_path(path: str) -> bool:
     return bool(path) and "\\" not in path and not path.startswith("/") and all(
         part not in ("", ".", "..") for part in path.split("/")
     )
+
+
+#: What a file's name ends with while it downloads, beside its own name.
+PART_SUFFIX = ".part"
+
+#: The names Windows keeps for its devices, whatever follows a dot in a name.
+_DEVICES = frozenset({"con", "prn", "aux", "nul", *(f"com{n}" for n in range(10)), *(f"lpt{n}" for n in range(10))})
+
+
+def unwritable_file(paths: Iterable[str]) -> str | None:
+    """The first of a model's files, by its repo path, that the model's
+    folder cannot hold under a name of its own on every system Curio runs
+    on, or None.
+
+    A file's name is refused when it would leave the folder
+    (:func:`_safe_path`), when the package archive refuses it
+    (``packages.service.member_refusal``: only letters, digits, ``.``,
+    ``_`` and ``-``, each part starting with a letter or a digit), when a
+    part of it is a name Windows keeps for a device (``nul``,
+    ``nul.onnx``) or ends with a dot, which Windows drops; and when, once
+    case is folded, it is another file's name, the name of a folder another
+    file is in, or the name either downloads under (:data:`PART_SUFFIX`)."""
+    from utk_curio.backend.app.packages import service as packages
+
+    names: set[str] = set()
+    folders: set[str] = set()
+    for path in paths:
+        parts = path.split("/")
+        if not _safe_path(path) or packages.member_refusal(path) is not None or any(
+            part.split(".", 1)[0].casefold() in _DEVICES or part.endswith(".") for part in parts
+        ):
+            return path
+        folded = path.casefold()
+        own = {folded, folded + PART_SUFFIX}
+        above = {"/".join(parts[:at]).casefold() for at in range(1, len(parts))}
+        if own & names or own & folders or above & names:
+            return path
+        names |= own
+        folders |= above
+    return None
 
 
 def _license(info: dict[str, Any]) -> str:
@@ -210,7 +253,7 @@ class HuggingFaceModels(BaseProvider):
             index = ["model.safetensors.index.json"] if "model.safetensors.index.json" in sizes else []
             paths = ["config.json", "preprocessor_config.json", *index, *shards]
             runtime = "transformers"
-        unsafe = next((path for path in paths if not _safe_path(path)), None)
+        unsafe = unwritable_file(paths)
         if unsafe is not None:
             raise unwritable(repo, unsafe)
         plan = ModelPlan(
@@ -261,4 +304,4 @@ def _next_cursor(headers: dict[str, Any]) -> str | None:
     return None
 
 
-__all__ = ["HuggingFaceModels", "ModelPlan", "MAX_MODEL_BYTES", "unwritable"]
+__all__ = ["HuggingFaceModels", "ModelPlan", "MAX_MODEL_BYTES", "PART_SUFFIX", "unwritable", "unwritable_file"]
