@@ -4,8 +4,12 @@ probe covers ANY dataset API; Socrata is a refinement, not the gate."""
 from __future__ import annotations
 
 import json
+from urllib.parse import unquote_plus
+
+import pytest
 
 from utk_curio.backend.app.agents.application import verify
+from utk_curio.backend.tests._support.url_readings import dialed
 
 
 def _resolver(host_map=None):
@@ -150,6 +154,90 @@ class TestGenericGate:
         outcome = verify.verify_external_source(None)
         assert outcome["status"] == "unverified"
         assert outcome["detail"] == "no probeable URL, so the identifier was never checked"
+
+
+class TestAKeyedQueryStaysOnItsHost:
+    """A keyed probe's query, which carries a saved key, goes only to the host
+    of the URL the probe was given: a redirect elsewhere never carries it."""
+
+    #: A fake key's value: no test holds a real key.
+    KEY = "fake-query-key-0123456789"
+    HOSTS = {
+        "data.example.gov": ["93.184.216.34"],
+        "elsewhere.example": ["93.184.216.35"],
+        "cdn.example.net": ["93.184.216.36"],
+    }
+
+    @staticmethod
+    def _sent_elsewhere(seen: list[str], key: str, home: str) -> list:
+        """Each request of *seen* that holds *key* and goes to another host than *home*."""
+        return [url for url in seen if key in unquote_plus(url) and (dialed(url) or ("", "", 0))[1] != home]
+
+    @pytest.mark.parametrize("key", [KEY, "fake+query/key=0123456789"])
+    def test_a_redirect_elsewhere_never_carries_the_query_key(self, key):
+        seen: list[str] = []
+
+        def _fn(method, url, headers=None):
+            seen.append(url)
+            if url.startswith("https://data.example.gov/"):
+                return 302, {}, b"", "https://elsewhere.example/collect?" + url.split("?", 1)[1]
+            return 200, {"Content-Type": "application/json"}, b"[]", None
+
+        outcome = verify.verify_external_source(
+            "https://data.example.gov/data", request_fn=_fn, resolver=_resolver(self.HOSTS),
+            params={"key": key},
+        )
+        assert self._sent_elsewhere(seen, key, "data.example.gov") == []
+        assert outcome["status"] == "refused"
+        assert key not in unquote_plus(json.dumps(outcome))
+
+    def test_a_redirect_elsewhere_that_carries_no_key_is_followed(self):
+        seen: list[str] = []
+
+        def _fn(method, url, headers=None):
+            seen.append(url)
+            if url.startswith("https://data.example.gov/"):
+                return 302, {}, b"", "https://cdn.example.net/blob.json?sig=signed-0123"
+            return 200, {"Content-Type": "application/json"}, b"[]", None
+
+        outcome = verify.verify_external_source(
+            "https://data.example.gov/data", request_fn=_fn, resolver=_resolver(self.HOSTS),
+            params={"key": self.KEY},
+        )
+        assert outcome["status"] == "verified"
+        assert seen == [f"https://data.example.gov/data?key={self.KEY}", "https://cdn.example.net/blob.json?sig=signed-0123"]
+
+    def test_a_redirect_on_the_keys_own_host_keeps_the_key(self):
+        seen: list[str] = []
+
+        def _fn(method, url, headers=None):
+            seen.append(url)
+            if url.startswith("https://data.example.gov/data?"):
+                return 301, {}, b"", "/data/?" + url.split("?", 1)[1]
+            return 200, {"Content-Type": "application/json"}, b"[]", None
+
+        outcome = verify.verify_external_source(
+            "https://data.example.gov/data", request_fn=_fn, resolver=_resolver(self.HOSTS),
+            params={"key": self.KEY},
+        )
+        assert outcome["status"] == "verified"
+        assert seen == [f"https://data.example.gov/data?key={self.KEY}", f"https://data.example.gov/data/?key={self.KEY}"]
+
+    def test_a_recognised_source_gets_the_key_only_on_its_own_host(self):
+        seen: list[str] = []
+
+        def _fn(method, url, headers=None):
+            seen.append(url)
+            body = {"name": "Chicago Heat Deaths 2024", "columns": []} if "/api/views/" in url else []
+            return 200, {"Content-Type": "application/json"}, json.dumps(body).encode(), None
+
+        outcome = verify.verify_external_source(
+            "https://data.cityofchicago.org/resource/abcd-1234.json", request_fn=_fn,
+            resolver=_resolver({"data.cityofchicago.org": ["93.184.216.34"]}), params={"key": self.KEY},
+        )
+        assert outcome["status"] == "verified" and outcome["provider"] == "socrata"
+        keyed = [dialed(url) for url in seen if self.KEY in url]
+        assert keyed and all(to == ("https", "data.cityofchicago.org", 443) for to in keyed), keyed
 
 
 class TestSocrataRefinement:
