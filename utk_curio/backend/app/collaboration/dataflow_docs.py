@@ -90,7 +90,8 @@ doc (:func:`_logged`), the doc replayed from its log in place, with its tabs.
 ``ydoc.json`` says where the log is: the doc, its segment of today, and the
 place in the log the spec was last written from, with that write's revision
 (``storage.spec_revision``). It names a day's segment before the doc writes
-to it (:func:`_roll`).
+to it (:func:`_roll`, :func:`restart_log`), and the place a write of the spec
+is from before the spec is written (:func:`_written`).
 
 * After :data:`SAVE_IDLE_S` with no change, or every :data:`SAVE_EVERY_S` of
   steady changes, the doc is written to ``spec.trill.json`` through
@@ -105,7 +106,9 @@ to it (:func:`_roll`).
   When the place in the log the spec was last written from does not read
   whole, nothing tells the file's changes from the log's: none of the file's
   is carried in, and the doc keeps every change its log holds
-  (:func:`_base_at_open`).
+  (:func:`_base_at_open`). Nor is a file the doc wrote whose pointer write
+  failed after it: it reads as the log where the pointer says that write
+  was from.
 * A doc is built anew from Trill, with a new id and a new log, when its state
   is lost, or when no tab holds it and it has grown to :data:`GROWN_TOO_LARGE`
   times a doc built anew; the old log stays where it is, readable. Its log
@@ -638,8 +641,10 @@ def _rebuild(folder: Path, doc_id: str, day: str, *, upto: Optional[int] = None,
     *upto* bytes into its updates: the day's checkpoint, then its updates.
     *quiet*: another process writes the log (:func:`_records`). *client_id*:
     the doc's own, else a random one. *whole*: with *upto*, a replay that
-    stops short of it, at a record cut short or one that does not apply,
-    raises ``ValueError``: the place does not read.
+    does not end exactly there raises ``ValueError``: the place does not
+    read. So does a place past a record cut short or one that does not
+    apply, a place inside a record, and a place past the segment's end (no
+    updates read as none).
 
     *trim*: the segment is this process's to write next, so what its replay
     stops before, a record a crash cut short or one that does not apply, is
@@ -733,17 +738,33 @@ def _read_pointer(folder: Path) -> Optional[dict]:
         and isinstance(folded.get("offset"), int)
     ):
         return None
+    if not _a_place(pointer.get("writing")):
+        pointer.pop("writing", None)
     return pointer
 
 
-def _write_pointer(entry: _OpenDoc, *, segment: Optional[str] = None) -> None:
-    """Write the open doc's pointer, naming its segment, or *segment*."""
-    _write_atomically(entry.folder() / POINTER_FILE, json.dumps({
+def _a_place(place) -> bool:
+    """Whether *place* names a place in a doc's log: a day's segment and a
+    place in its updates."""
+    return (isinstance(place, dict) and isinstance(place.get("segment"), str)
+            and bool(_DAY_RE.match(place["segment"])) and isinstance(place.get("offset"), int))
+
+
+def _write_pointer(entry: _OpenDoc, *, segment: Optional[str] = None, folded: Optional[dict] = None,
+                   writing: Optional[dict] = None) -> None:
+    """Write the open doc's pointer, naming its segment, or *segment*, the
+    place in the log the spec was last written from, its own or *folded*,
+    and the revision the doc last read or wrote. *writing*: the place a
+    write of the spec now under way is from (:func:`_written`)."""
+    pointer = {
         "doc": entry.doc_id,
         "segment": segment or entry.segment,
         "specRevision": entry.revision,
-        "folded": entry.folded,
-    }).encode("utf-8"))
+        "folded": folded or entry.folded,
+    }
+    if writing is not None:
+        pointer["writing"] = writing
+    _write_atomically(entry.folder() / POINTER_FILE, json.dumps(pointer).encode("utf-8"))
 
 
 def _start_segment(entry: _OpenDoc, day: str, *, named: bool = False) -> None:
@@ -870,32 +891,56 @@ def live_doc_id(folder: Path) -> Optional[str]:
 def restart_log(entry: _OpenDoc) -> None:
     """Start the open doc's log again, today's segment its first, from the
     doc as it is now: its earlier segments go. The doc keeps its id, so its
-    tabs sync on. Under the doc's lock, its spec written first."""
+    tabs sync on. Under the doc's lock, its spec written first.
+
+    The day's checkpoint is written first, then the pointer naming the
+    segment begun again, and only then does the doc move to it and do the
+    segment's updates go: the pointer names the segment before the doc
+    writes to it, as it names a day's (:func:`_start_segment`). A pointer
+    write that fails leaves the doc writing to the segment the pointer
+    names, and every segment where it was. On the day the doc writes to
+    already, that segment then holds the doc as it is now and the updates
+    it held, which change none of it: the place the pointer names in it,
+    their end, where the file was written from, reads as before, so an
+    open neither cuts the log below a change logged after it nor reads the
+    file against another place."""
     log_dir = entry.log_dir()
     day = _today()
     log_dir.mkdir(parents=True, exist_ok=True)
     entry.clients.sync()
     checkpoint, updates = _segment_files(log_dir, day)
+    begun = {"segment": day, "offset": 0}
     _write_atomically(checkpoint, entry.doc.get_update())
+    _write_pointer(entry, segment=day, folded=begun)
+    entry.segment, entry.folded, entry.logged = day, begun, _clocks(entry.doc)
+    entry.logged_end = log_end(entry)[2]
     _write_atomically(updates, b"")
-    entry.segment = day
-    entry.logged = _clocks(entry.doc)
     entry.logged_end = 0
-    entry.folded = {"segment": day, "offset": 0}
-    _write_pointer(entry)
     for path in list(log_dir.glob("*.bin")) + list(log_dir.glob("*.updates")):
         if path.stem != day:
             path.unlink(missing_ok=True)
 
 
-def _mark_written(entry: _OpenDoc) -> None:
-    """The spec now holds the doc as the log holds it here."""
-    _, path = _segment_files(entry.log_dir(), entry.segment)
-    try:
-        offset = path.stat().st_size
-    except FileNotFoundError:
-        offset = 0
-    entry.folded = {"segment": entry.segment, "offset": offset}
+def _log_place(entry: _OpenDoc) -> dict:
+    """Where the open doc's log ends now, as the pointer names a place."""
+    end = log_end(entry)
+    return {"segment": end[1], "offset": end[2]}
+
+
+def _mark_written(entry: _OpenDoc, place: dict) -> None:
+    """The spec now holds the doc as the log holds it at *place*, under the
+    revision the doc took as the one it wrote: the doc takes *place* as the
+    one the spec was last written from, and the pointer names both.
+
+    The doc takes them once the file holds them, whether or not this
+    pointer write holds: kept at the place and revision before, its next
+    write would read its own file as one written outside it, against the
+    older place, and take back a field it changed since (:func:`_catch_up`).
+    The pointer write that came before the file's named *place* as the one
+    a write was under way from (:func:`_written`), so a failure here leaves
+    an open, or another process's read, the file as the doc's own write
+    (:func:`_base_at_open`)."""
+    entry.folded = place
     _write_pointer(entry)
 
 
@@ -1197,32 +1242,69 @@ def _named_places(entry: _OpenDoc, pointer: dict) -> float:
     return furthest
 
 
+class _Base(NamedTuple):
+    """The file the doc last read or wrote, as an open takes it
+    (:func:`_base_at_open`): its revision, the doc's part of what it held,
+    and the place in the log it was written from."""
+
+    revision: int
+    base: dict
+    folded: dict
+
+
 def _base_at_open(folder: Path, file: "storage.SpecFile", pointer: dict, *,
-                  quiet: bool = False) -> tuple[int, dict]:
-    """The revision of the file the doc last read or wrote, and the doc's
-    part of what the file held then, as an open takes them (:func:`_load`),
-    and another process's read (:func:`_replay_doc`, *quiet*): the pointer's
-    revision and the file itself, while the file is that revision; else that
-    revision and the log at the place the pointer names, against which the
-    file's own changes since are carried in (:func:`_catch_up`). When that
+                  quiet: bool = False) -> _Base:
+    """The revision of the file the doc last read or wrote, the doc's part
+    of what the file held then, and the place in the log it was written
+    from, as an open takes them (:func:`_load`), and another process's read
+    (:func:`_replay_doc`, *quiet*): the pointer's revision and place and the
+    file itself, while the file is that revision; else that revision and
+    place and the log there, against which the file's own changes since are
+    carried in (:func:`_catch_up`). When that
     place does not read, or its replay stops short of it, at a record cut
     short or one that does not apply, nothing tells what the file changed
     since from what the log changed, and a change the log holds is never
     dropped: the file as it is now, with its revision, so nothing of it is
     carried in, and the doc's next write of the file keeps every change its
-    log holds."""
-    if file.revision == pointer["specRevision"]:
-        return pointer["specRevision"], _owned(file.spec)
+    log holds.
+
+    A file that reads as the log at the place the pointer names as one a
+    write of the spec was under way from (``writing``, :func:`_written`) is
+    that write, the doc's own, whose pointer write failed after it: the
+    file as it is now, with its revision, and that place, so nothing of it
+    is carried in, and the doc's next pointer names the place the file was
+    written from. Read against the older place, it would take back a field
+    the log changed since. A file that does not read so is read as
+    before."""
     folded = pointer["folded"]
+    if file.revision == pointer["specRevision"]:
+        return _Base(pointer["specRevision"], _owned(file.spec), folded)
+    if _the_docs_own_write(folder, pointer, file, quiet=quiet):
+        return _Base(file.revision, _owned(file.spec), pointer["writing"])
     try:
-        return pointer["specRevision"], doc_mapping.doc_to_dataflow(
+        return _Base(pointer["specRevision"], doc_mapping.doc_to_dataflow(
             _rebuild(folder, pointer["doc"], folded["segment"], upto=folded["offset"], quiet=quiet, whole=True)
-        )
+        ), folded)
     except (OSError, ValueError, RuntimeError) as exc:
         logger.warning("the log of the dataflow in %s does not read whole where its spec was last written from "
                        "(%s, %d: %s); the spec's changes since are not carried into its doc, which keeps every "
                        "change its log holds", folder.name, folded["segment"], folded["offset"], exc)
-        return file.revision, _owned(file.spec)
+        return _Base(file.revision, _owned(file.spec), folded)
+
+
+def _the_docs_own_write(folder: Path, pointer: dict, file: "storage.SpecFile", *, quiet: bool) -> bool:
+    """Whether *file* is the doc's own write from the place the pointer
+    names as one a write of the spec was under way from (``writing``): it
+    reads as the log there, as a doc reads it back."""
+    writing = pointer.get("writing")
+    if writing is None or not isinstance(file.spec, dict):
+        return False
+    try:
+        held = _rebuild(folder, pointer["doc"], writing["segment"], upto=writing["offset"], quiet=quiet,
+                        whole=True)
+        return doc_mapping.same(_normalized(_owned(file.spec)), doc_mapping.doc_to_dataflow(held))
+    except (OSError, ValueError, RuntimeError):
+        return False
 
 
 def _load(entry: _OpenDoc) -> None:
@@ -1273,9 +1355,9 @@ def _load(entry: _OpenDoc) -> None:
             doc = None
     if doc is not None:
         _attach(entry, doc)
-        entry.segment, entry.folded = pointer["segment"], pointer["folded"]
+        entry.segment = pointer["segment"]
         entry.logged_end = log_end(entry)[2]
-        entry.revision, entry.base = _base_at_open(folder, file, pointer)
+        entry.revision, entry.base, entry.folded = _base_at_open(folder, file, pointer)
     elif uncut is not None and not (pointer["folded"]["segment"] == pointer["segment"]
                                     and pointer["folded"]["offset"] > uncut.replayed):
         # The file holds nothing the replay does not. The new log begins with
@@ -1283,7 +1365,8 @@ def _load(entry: _OpenDoc) -> None:
         # says, and takes what the old log holds past that as its first
         # change; only then does the pointer name the new doc, so a failure
         # before leaves the old one named, its log as it is.
-        entry.revision, entry.base = _base_at_open(folder, file, pointer)
+        opened = _base_at_open(folder, file, pointer)
+        entry.revision, entry.base = opened.revision, opened.base
         _built_anew(entry, _owned(_in_sets({"dataflow": entry.base})),
                     carrying=doc_mapping.doc_to_dataflow(uncut.doc))
     else:
@@ -1391,7 +1474,10 @@ def _reload_replaced(entry: _OpenDoc) -> None:
     doc relays to its own room (:func:`_relay_room`), so nothing of this doc
     reaches such a socket meanwhile. A socket that synced the very doc that
     opened again, as after its doc left memory, syncs on: its next message
-    finds no sync, and its new one carries what the server lacks."""
+    finds no sync, and its new one carries what the server lacks. A word
+    that cannot be sent to one socket is logged, and the next has its turn,
+    and the open goes on: that socket's next message finds no sync, and its
+    start naming the doc it holds is answered ``reload``."""
     with _lock:
         replaced = [sid for sid, synced in _sid_docs.items()
                     if synced.get(entry.project_id) not in (None, entry.doc_id)]
@@ -1401,8 +1487,12 @@ def _reload_replaced(entry: _OpenDoc) -> None:
     if sio is None:
         return
     for sid in replaced:
-        sio.emit(RELOAD_EVENT, {"projectId": entry.project_id, "docId": entry.doc_id}, to=sid,
-                 namespace=COLLAB_NAMESPACE)
+        try:
+            sio.emit(RELOAD_EVENT, {"projectId": entry.project_id, "docId": entry.doc_id}, to=sid,
+                     namespace=COLLAB_NAMESPACE)
+        except Exception:  # noqa: BLE001 - one socket's word keeps no other from its own
+            logger.warning("dataflow %s: a tab of the doc it was built anew in place of could not be told to "
+                           "reload", entry.project_id, exc_info=True)
 
 
 def _open_entry(project_id: str, user_key: Optional[str] = None) -> Optional[_OpenDoc]:
@@ -1493,17 +1583,26 @@ def _written(entry: _OpenDoc, file: "storage.SpecFile", spec: dict, *,
     write changes only what changed (:func:`_as_the_file_holds`). The history
     stays out: a section a write leaves out stays on record (``write_spec``),
     so no write of the doc reads or rewrites it, but the sections *history*
-    puts on record (the PUT's). Under the spec lock and the doc's."""
+    puts on record (the PUT's). Under the spec lock and the doc's.
+
+    The pointer names the place in the log the write is from before the
+    file is written, as one a write is under way from (``writing``), and
+    names it as the place the spec was last written from once the file
+    holds it (:func:`_mark_written`). A pointer write that fails before
+    the file's writes nothing; one that fails after it leaves an open able
+    to tell the file for the doc's own write (:func:`_base_at_open`)."""
     out = _writable(spec)
     out["dataflow"] = _as_the_file_holds(
         doc_mapping.doc_to_dataflow(entry.doc), _dataflow_of(file.spec), _dataflow_of(spec),
     )
     if history:
         out.update(history)
+    place = _log_place(entry)
+    _write_pointer(entry, writing=place)
     storage.write_spec(entry.user_key, entry.project_id, out)
     entry.revision = storage.spec_revision(entry.user_key, entry.project_id)
     entry.base = doc_mapping.owned(out["dataflow"])
-    _mark_written(entry)
+    _mark_written(entry, place)
     with _lock:
         entry.dirty_since = entry.changed_at = None
         if not entry.tabs:
@@ -1902,10 +2001,10 @@ def _replay_doc(folder: Path, pointer: dict, file: "storage.SpecFile"):
     doc = _rebuild(folder, pointer["doc"], pointer["segment"], quiet=True)
     if doc_mapping.doc_id(doc) != pointer["doc"]:
         return None
-    revision, base = _base_at_open(folder, file, pointer, quiet=True)
-    if file.revision != revision:
+    opened = _base_at_open(folder, file, pointer, quiet=True)
+    if file.revision != opened.revision:
         with doc.transaction(origin=SPEC_ORIGIN):
-            doc_mapping.apply_dataflow(doc, base, _owned(_in_sets(file.spec)))
+            doc_mapping.apply_dataflow(doc, opened.base, _owned(_in_sets(file.spec)))
             _take_out(doc, tuple(_dangling(doc)))
     return doc
 
