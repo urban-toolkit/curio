@@ -1138,14 +1138,25 @@ def _host_of(url: str) -> str:
     return url_host(url) or ""
 
 
-def secret_for_host(ctx: "GroundingContext", url: str) -> "SecretRef | None":
-    """The saved key bound to *url*'s host, if any: the host every HTTP client
-    reads in *url*, so a URL with no single reading has none."""
+def key_for(ctx: "GroundingContext", name: str, url: str) -> "SecretRef | None":
+    """The saved key *name* when it may be sent to *url*, else None.
+
+    The one rule of where a saved key goes: only to the host it is saved for,
+    *url*'s host as every HTTP client Curio sends through reads it
+    (:func:`_host_of`). So a key saved for no host goes to none, a URL with no
+    single reading takes none, and a name the run's saved keys do not list
+    (``ctx.secrets``) is sent nowhere."""
+    ref = (getattr(ctx, "secrets", None) or {}).get(name)
     host = _host_of(url)
-    if not host:
-        return None
-    for ref in (ctx.secrets or {}).values():
-        if ref.host == host:
+    return ref if ref is not None and host and ref.host == host else None
+
+
+def secret_for_host(ctx: "GroundingContext", url: str) -> "SecretRef | None":
+    """The saved key bound to *url*'s host, if any: the first of the run's
+    saved keys that :func:`key_for` sends to *url*."""
+    for name in getattr(ctx, "secrets", None) or {}:
+        ref = key_for(ctx, name, url)
+        if ref is not None:
             return ref
     return None
 

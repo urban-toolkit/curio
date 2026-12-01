@@ -1699,6 +1699,18 @@ the URL composed from the code's url + params; the saved key was sent in place o
 
 no connection key named {names} is saved; not probed
 
+## solve.key-saved-for-another-host
+
+the connection key {name} is saved for {host}, and this request goes to {target}: a saved key goes only to the host it is saved for, so the probe sent nothing
+
+## solve.key-saved-for-no-host
+
+the connection key {name} is saved for no host, so it goes to none: the probe sent nothing
+
+## solve.key-request-host-unread
+
+HTTP clients read this request's host in different ways, so no saved key goes to it: the probe sent nothing
+
 ## solve.keyed-note-code-delivery
 
 a connection key {name} is saved for this host{not_used}; the code decides how the API receives it
