@@ -15,6 +15,7 @@ without any access to the artifact store can import this module alone.
 ``detect_kind`` and friends from there keep working unchanged.
 """
 
+import base64
 import contextlib
 import datetime
 import json
@@ -351,15 +352,60 @@ def _writer_config(env=None):
     return {"threads": 1, "memory_limit": f"{_writer_memory_limit_mb(env)}MB"}
 
 
+def _is_duration_column(series):
+    """Whether *series* holds numpy ``timedelta64`` values."""
+    return isinstance(series.dtype, np.dtype) and series.dtype.kind == "m"
+
+
+def _duration_ticks(series):
+    """*series*, a duration column, as nullable int64 counts of its own unit,
+    a NaT as ``<NA>``."""
+    ticks = pd.Series(series.to_numpy().view("int64"), index=series.index, dtype="Int64")
+    return ticks.mask(series.isna())
+
+
+def _durations_as_ticks(frame):
+    """``(frame, arrow_schema)``: *frame* with each duration column as int64
+    counts of its own unit, and the base64 ``ARROW:schema`` that makes
+    pyarrow read those columns back as durations. ``(frame, None)`` when
+    *frame* has no duration column.
+
+    DuckDB writes a duration as a parquet INTERVAL, which pyarrow reads as 12
+    bytes a cell. pandas' ``to_parquet`` stores a duration as int64 with this
+    key, so every pyarrow read of the file gives durations back, the Arrow
+    route's among them. The key's other fields are of the null type, which
+    pyarrow restores nothing from: those columns keep the types the parquet
+    file gives them.
+    """
+    durations = [
+        position for position in range(frame.shape[1])
+        if _is_duration_column(frame.iloc[:, position])
+    ]
+    if not durations:
+        return frame, None
+    import pyarrow as pa
+
+    frame = frame.copy(deep=False)
+    fields = [pa.field(str(name), pa.null()) for name in frame.columns]
+    for position in durations:
+        column = frame.iloc[:, position]
+        unit = np.datetime_data(column.dtype)[0]
+        fields[position] = fields[position].with_type(pa.duration(unit))
+        frame.isetitem(position, _duration_ticks(column))
+    schema = pa.schema(fields).serialize().to_pybytes()
+    return frame, base64.b64encode(schema).decode("ascii")
+
+
 def _write_dataframe_parquet(frame, parquet_path):
+    frame, arrow_schema = _durations_as_ticks(frame)
+    options = f"FORMAT PARQUET, ROW_GROUP_SIZE {PARQUET_ROW_GROUP_ROWS}"
+    if arrow_schema:
+        options += f", KV_METADATA {{'ARROW:schema': '{arrow_schema}'}}"
     writer = duckdb.connect(database=":memory:", config=_writer_config())
     try:
         writer.register("curio_frame", frame)
         escaped_path = str(parquet_path).replace("'", "''")
-        writer.execute(
-            f"COPY curio_frame TO '{escaped_path}' "
-            f"(FORMAT PARQUET, ROW_GROUP_SIZE {PARQUET_ROW_GROUP_ROWS})"
-        )
+        writer.execute(f"COPY curio_frame TO '{escaped_path}' ({options})")
     finally:
         with contextlib.suppress(Exception):
             writer.unregister("curio_frame")

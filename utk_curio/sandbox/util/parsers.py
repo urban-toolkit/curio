@@ -26,7 +26,9 @@ from utk_curio.sandbox.util.codec import (
     PARQUET_ROW_GROUP_ROWS,
     PART_LABEL,
     _decode_object_cell_from_parquet,
+    _duration_ticks,
     _encode_object_cell_for_parquet,
+    _is_duration_column,
     _is_missing_value,
     _json_safe_value,
     _make_serializable,
@@ -191,6 +193,9 @@ def normalize_dataframe_for_json(df):
     normalized = df.copy()
 
     for col in normalized.columns:
+        if _is_duration_column(normalized[col]):
+            # A count of its unit, as the Arrow route's int64 cell reads.
+            normalized[col] = _duration_ticks(normalized[col])
         if normalized[col].dtype == object:
             normalized[col] = normalized[col].apply(safe_json_loads)
         normalized[col] = normalized[col].apply(_make_serializable)
@@ -761,6 +766,8 @@ def _dtype_name_for(arrow_type):
         return f"datetime64[{unit}]"
     if name.startswith("date"):
         return "object"
+    if name.startswith("duration["):
+        return f"timedelta64[{name[len('duration['):]}"
     return name
 
 

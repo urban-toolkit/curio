@@ -196,6 +196,57 @@ class TestParquetWriting(unittest.TestCase):
         self.assertEqual(restored.crs, gdf.crs)
         self.assertTrue(restored.geometry.equals(gdf.geometry))
 
+    def test_a_duration_column_round_trips_as_durations(self):
+        """A trip time (dropoff minus pickup) reads back as durations, in its
+        own unit, with its NaT. DuckDB writes a duration as a parquet
+        INTERVAL, which pyarrow reads as 12 bytes a cell."""
+        import tempfile
+        from pathlib import Path
+
+        pickup = pd.to_datetime(["2024-05-01 08:00:00", "2024-05-01 09:00:00", None])
+        dropoff = pd.to_datetime(["2024-05-01 08:25:30", "2024-05-01 10:01:00", None])
+        frame = pd.DataFrame({
+            "trip": [1, 2, 3],
+            "trip_time": dropoff - pickup,
+            "nanos": pd.to_timedelta([1, None, 3], unit="ns").astype("timedelta64[ns]"),
+            "seconds": pd.to_timedelta([90, 3600, None], unit="s").astype("timedelta64[s]"),
+        })
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "out.parquet"
+            codec._write_dataframe_parquet(frame, path)
+            restored = pd.read_parquet(path)
+        pd.testing.assert_frame_equal(restored, frame)
+        self.assertEqual(
+            restored["trip_time"].dt.total_seconds().tolist()[:2], [1530.0, 3660.0]
+        )
+
+    def test_a_duration_column_leaves_the_other_columns_as_they_were(self):
+        """The other columns of a table that holds a duration read back as
+        they read without it. The writer names only the duration columns'
+        types; it gives the others the null type, which pyarrow restores
+        nothing from."""
+        import tempfile
+        from pathlib import Path
+
+        others = pd.DataFrame({
+            "when": pd.to_datetime(["2024-05-01 08:00", None, "2024-05-02 09:30"]).tz_localize("UTC"),
+            "naive": pd.to_datetime(["2024-05-01 08:00", "2024-05-01 09:00", None]),
+            "zone": pd.Series(["a", "b", "a"], dtype="category"),
+            "name": ["x", None, "z"],
+            "flag": [True, False, True],
+            "rate": [0.5, float("nan"), 2.0],
+            "count": pd.array([1, None, 3], dtype="Int64"),
+        })
+        with_duration = others.assign(trip_time=pd.to_timedelta([60, None, 90], unit="s"))
+        with tempfile.TemporaryDirectory() as tmp:
+            alone, beside = Path(tmp) / "alone.parquet", Path(tmp) / "beside.parquet"
+            codec._write_dataframe_parquet(others, alone)
+            codec._write_dataframe_parquet(with_duration, beside)
+            expected = pd.read_parquet(alone)
+            restored = pd.read_parquet(beside)
+        pd.testing.assert_frame_equal(restored.drop(columns="trip_time"), expected)
+        self.assertEqual(str(restored["trip_time"].dtype), str(with_duration["trip_time"].dtype))
+
     def test_empty_frame_round_trips(self):
         import tempfile
         from pathlib import Path

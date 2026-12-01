@@ -3,8 +3,8 @@
   "columnRoles": ["geometry", "temporal", "quantitative", "nominal"],
   "dtypeRoles": [
     { "role": "geometry", "names": ["geometry"], "prefixes": [] },
-    { "role": "temporal", "names": [], "prefixes": ["datetime", "period", "timedelta"] },
-    { "role": "quantitative", "names": [], "prefixes": ["int", "uint", "float"] },
+    { "role": "temporal", "names": [], "prefixes": ["datetime", "period"] },
+    { "role": "quantitative", "names": [], "prefixes": ["int", "uint", "float", "timedelta"] },
     { "role": "nominal", "names": ["bool", "object", "str", "string", "category"], "prefixes": [] }
   ],
   "vegaStarterLadder": [

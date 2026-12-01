@@ -1359,8 +1359,8 @@ Columns are classified by pandas dtype:
 | pandas dtype | role |
 |---|---|
 | `geometry`, the frame's active geometry column, or the one `DataFrame` column that holds geometries | geometry |
-| `datetime64[*]`, `period[*]`, `timedelta64[*]` | temporal |
-| `int*`, `uint*`, `float*` | quantitative |
+| `datetime64[*]`, `period[*]` | temporal |
+| `int*`, `uint*`, `float*`, `timedelta64[*]` (a count of its unit) | quantitative |
 | `bool`, `object`, `str`, `string`, `category` | nominal |
 | `__row_index__`, `interacted`, and nominal columns with one distinct value per row (identifiers) | ignored |
 
