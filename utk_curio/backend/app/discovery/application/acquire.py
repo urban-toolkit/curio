@@ -160,12 +160,15 @@ class DiscoveryAcquire:
 
         # An archive Curio does not unpack, named as one, costs no request.
         refuse_archives("", target.filename_hint)
+        transport = self._transport_for(manifest)
+        # The names and words Curio makes of what the source answered, with
+        # the source's key taken out however they spell it: the transport
+        # hands back texts that hold none, but a file's name made safe, a
+        # file an archive names, or a file the portal makes, can hold it.
+        without_keys = getattr(transport, "without_keys", None) or (lambda text: text)
         # A file the portal makes on request is downloaded from where the
         # portal says it is, once it is made: never the portal's word on it.
-        url = target.url
-        if getattr(target, "made", None) is not None:
-            url = _once_it_is_made(manifest, target.made, check, stage)
-        refuse_archives("", _url_name(url))
+        url = _made_url(manifest, target, check, stage, without_keys)
 
         def before_body(headers: dict, final_url: str) -> None:
             # Named or labelled as one by the response: refused before its body.
@@ -174,12 +177,6 @@ class DiscoveryAcquire:
             )
 
         bound = min(manifest.capabilities.max_download_bytes, MAX_DISCOVERY_DOWNLOAD_BYTES)
-        transport = self._transport_for(manifest)
-        # The names Curio makes of what the source answered, with the
-        # source's key taken out however a name spells it: the transport
-        # hands back texts that hold none, but a file's name made safe, or a
-        # file an archive names, can spell it.
-        without_keys = getattr(transport, "without_keys", None) or (lambda text: text)
 
         tmp_dir = self._tmp_dir()
         tmp_path = tmp_dir / f"{validate_component(_token())}.part"
@@ -214,9 +211,10 @@ class DiscoveryAcquire:
                 "sourceName": manifest.name,
                 "resourceId": resource_id,
                 # What was downloaded: for a file its portal made, the file,
-                # never the portal's word on it.
-                "resourceUrl": url,
-                "finalUrl": final_url,
+                # never the portal's word on it, with the source's key taken
+                # out of where the portal said it is.
+                "resourceUrl": without_keys(url),
+                "finalUrl": without_keys(final_url),
                 "fetchedAt": _iso_now(),
                 "contentSha256": result.sha256,
                 # What the download was narrowed by, so the Data Catalog
@@ -571,6 +569,26 @@ def _archive_of(
         inner = archives.gzip_member_name(name, head)
         return ("gzip", inner) if sniffed == "gzip" else (None, inner)
     return None, None
+
+
+def _made_url(manifest, target, check, stage, without_keys: Callable[[str], str]) -> str:
+    """Where *target*'s file is: its URL, or, for a file its portal makes on
+    request (``DownloadTarget.made``), where the portal says it is once it is
+    made (:func:`_once_it_is_made`); refused when its name names an archive
+    Curio does not unpack. What a failure of either says has the source's
+    key taken out (:func:`_said_without_keys`)."""
+    failure: DiscoveryError | None = None
+    try:
+        url = target.url
+        if getattr(target, "made", None) is not None:
+            url = _once_it_is_made(manifest, target.made, check, stage)
+        refuse_archives("", _url_name(url))
+        return url
+    except DiscoveryError as exc:
+        failure = _said_without_keys(exc, without_keys)
+        if failure is exc:
+            raise
+    raise failure  # outside the handler, so it holds no original exception
 
 
 def _said_without_keys(exc: DiscoveryError, without_keys: Callable[[str], str]) -> DiscoveryError:
