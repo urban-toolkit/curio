@@ -15,8 +15,9 @@ red one is as it was.
 A hosted guest's two plays of a node of an example, red then green, run as
 curio-exec too, and each draws the photo's overlay, of one id, in a folder of
 the play's own inside the guest's own folder
-(``media/visitors/<visitor>/kept/<name>/``), which its row names: both are as
-their plays drew them, and the guest reads each.
+(``media/visitors/<visitor>/kept/<name>/``), which the row it returns names:
+both are as their plays drew them, and the guest reads each. The row each
+play printed names no path of the server.
 
 Everything goes over HTTP to the stack's backend, as a browser's requests do:
 nothing here imports from the project, and the job installs only pytest.
@@ -204,8 +205,8 @@ def test_a_viewers_step_as_curio_exec_derives_in_its_own_folder_and_the_owners_f
     assert _sha256(theirs) == owners["sha256"] != row["sha256"], "the viewer's run wrote over the owner's overlay"
 
 
-#: A hosted guest's node: Draw's overlay in the shade it names, its row
-#: printed as one line of JSON, so the play's reply says what it wrote.
+#: A hosted guest's node: Draw's overlay in the shade it names, and its row,
+#: printed as one line of JSON and returned.
 GUEST_DRAW_CODE = '''import hashlib
 import io
 import json
@@ -227,13 +228,22 @@ return row
 '''
 
 
-def _the_row_printed(reply: dict) -> dict:
-    """The row a play of :data:`GUEST_DRAW_CODE` printed, from its reply."""
+def _the_row_returned(reply: dict, headers: dict) -> dict:
+    """The row a play of :data:`GUEST_DRAW_CODE` returned, read as the canvas
+    reads a play's output (``/get``)."""
+    query = urllib.parse.urlencode({"fileName": reply["output"]["path"]})
+    envelope = _json("GET", f"/get?{query}", headers=headers)
+    assert envelope.get("dataType") == "dict", str(envelope)[:500]
+    return envelope["data"]
+
+
+def _the_line_printed(reply: dict) -> str:
+    """The row's line a play of :data:`GUEST_DRAW_CODE` printed, from its reply."""
     printed = reply.get("stdout")
     text = "".join(printed) if isinstance(printed, list) else str(printed or "")
     lines = [line for line in text.splitlines() if line.startswith("ROW ")]
     assert len(lines) == 1, f"the play printed no row: {str(reply)[:1500]}"
-    return json.loads(lines[0][len("ROW "):])
+    return lines[0]
 
 
 def test_a_hosted_guests_two_plays_as_curio_exec_derive_each_in_a_folder_of_its_own():
@@ -244,14 +254,15 @@ def test_a_hosted_guests_two_plays_as_curio_exec_derive_each_in_a_folder_of_its_
     examples = [entry["id"] for entry in gallery if isinstance(entry, dict) and entry.get("id")]
     assert examples, f"the hosted guests' gallery lists no example: {str(gallery)[:500]}"
 
-    rows = []
+    rows, printed = [], []
     for shade in ("red", "green"):
         reply = _json("POST", "/processPythonCode", {
             "code": _as_played(GUEST_DRAW_CODE % shade), "nodeType": CODE,
             "nodeId": "derived-files-per-run", "dataflowId": examples[0], "input": None,
         }, guest)
         assert reply.get("output", {}).get("path"), f"the guest's play made nothing: {str(reply)[:1500]}"
-        rows.append(_the_row_printed(reply))
+        rows.append(_the_row_returned(reply, guest))
+        printed.append(_the_line_printed(reply))
 
     red, green = rows
     folders = [urllib.parse.parse_qs(urllib.parse.urlsplit(row["image_url"]).query).get("kept", [None])[0]
@@ -265,3 +276,6 @@ def test_a_hosted_guests_two_plays_as_curio_exec_derive_each_in_a_folder_of_its_
     for row in rows:
         status, drawn = _call("GET", row["image_url"], headers=guest)
         assert status == 200 and _sha256(drawn) == row["sha256"], (row["shade"], status, drawn[:200])
+    for row, line in zip(rows, printed):
+        assert row["path"] not in line and "/media/visitors/" not in line, (
+            f"a play printed where the server keeps its file, {row['path']}: {line}")
