@@ -13,9 +13,14 @@ handed — never a global scan, never a heuristic.
 
 A value is found as written and as a URL or JSON writes it
 (:func:`written_forms`), and so is each long word of it, such as the token of
-``Bearer <token>`` (:func:`secret_words`). A text that still holds one once
-its URL escapes, its JSON escapes and its HTML character references are read
-(:func:`readings`) is replaced whole by :func:`redact_text`.
+``Bearer <token>`` (:func:`secret_words`). A value shorter than
+:data:`MIN_REDACT_CHARS` is a part of many words, so it is found only where
+it stands as a whole piece of a text (:func:`_whole_spans`): a URL's part, a
+header's value, a word. A text that still holds a value once its URL
+escapes, its JSON escapes and its HTML character references are read, to
+their end (:func:`_each_reading`), is replaced whole by :func:`redact_text`,
+the rule for a text that is kept; so is one whose escapes still change it
+after :data:`DECODE_BUDGET`.
 """
 
 from __future__ import annotations
@@ -26,19 +31,35 @@ import re
 from typing import Iterable, Mapping
 from urllib.parse import quote, quote_plus, unquote, unquote_plus
 
-#: Values shorter than this are not redacted: replacing "abc" everywhere would
-#: mangle ordinary text, and a 7-character "key" is not a credential.
+#: Values shorter than this are a part of many words: :func:`redact` leaves
+#: them, since replacing "abc" everywhere would mangle ordinary text, and
+#: :func:`redact_text` and :func:`holds` find them only where they stand as a
+#: whole piece of a text (:func:`_whole_spans`).
 MIN_REDACT_CHARS = 8
 
 REDACTED_TEMPLATE = "«redacted:{name}»"
 
-#: How many times :func:`readings` decodes a text's escapes, at most.
-_DECODINGS = 4
+#: The most characters the readings of one text decode in all, every round
+#: of every decoder that changed it together (:func:`_each_reading`). Every
+#: decoding that changes a text shortens it, so its readings come to an end;
+#: this bounds their cost. A text whose escapes still change it once this
+#: much is decoded holds every value sought (:func:`holds`): it is replaced
+#: whole by :func:`redact_text`.
+DECODE_BUDGET = 8 * 1024 * 1024
 
 #: A JSON string's escape: a character's code in four hex digits, in either
 #: case, or one of the characters JSON escapes with a letter or itself.
 _JSON_ESCAPE = re.compile(r"\\(u[0-9a-fA-F]{4}|[\"\\/bfnrt])")
 _JSON_LETTERS = {'"': '"', "\\": "\\", "/": "/", "b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t"}
+
+#: A word of a text: a run of characters that are neither white space nor
+#: the marks that set a word off in prose, JSON or markup (quotes, brackets
+#: and commas).
+_WORD = re.compile(r"[^\s\"'`()\[\]{}<>,]+")
+#: What a word may end with as a sentence's punctuation, which is no part of it.
+_SENTENCE_MARKS = ".:;!?"
+#: A URL's scheme, as ``urlsplit`` reads one.
+_SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*:")
 
 
 def secret_words(value: str) -> list[str]:
@@ -77,38 +98,196 @@ def _json_unescaped(text: str) -> str:
     return read.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
 
 
-def readings(text: str) -> list[str]:
-    """*text*, and what it reads as once its escapes are decoded: its JSON
-    escapes (:func:`_json_unescaped`), its HTML and XML character references
-    (``html.unescape``), then its URL escapes, by ``unquote`` and by
-    ``unquote_plus``, each in turn, again and again until nothing changes,
-    :data:`_DECODINGS` times at most."""
-    out = [text]
-    for unquote_url in (unquote, unquote_plus):
+class _Unsettled(Exception):
+    """The readings of a text decoded :data:`DECODE_BUDGET` characters while
+    its escapes still changed it."""
+
+
+def _each_reading(text: str):
+    """*text*, then each new reading of it, as each is made: its JSON escapes
+    read (:func:`_json_unescaped`), its HTML and XML character references
+    (``html.unescape``), then its URL escapes by ``unquote``, each in turn,
+    round after round until a round no longer changes it. Read again without
+    the HTML references when a reading holds an ``&``, since reading them
+    can join the ``&`` that splits a query to the name after it (``&copy=``),
+    and again by ``unquote_plus`` when a reading holds a ``+``. Raises
+    :class:`_Unsettled` once the decodings that changed it have read
+    :data:`DECODE_BUDGET` characters and it still changes."""
+    seen = {text}
+    yield text
+    work = 0
+    held = {"+": "+" in text, "&": "&" in text}
+    for plus, with_html in ((False, True), (False, False), (True, True), (True, False)):
+        if (plus and not held["+"]) or (not with_html and not held["&"]):
+            # No reading held one: this way reads each as one before did.
+            continue
+        url_decode = unquote_plus if plus else unquote
+        decoders = (_json_unescaped, html.unescape, url_decode) if with_html else (_json_unescaped, url_decode)
         current = text
-        for _ in range(_DECODINGS):
+        while True:
             before = current
-            for decode in (_json_unescaped, html.unescape, unquote_url):
-                current = decode(current)
-                if current not in out:
-                    out.append(current)
+            for decode in decoders:
+                read = decode(current)
+                if read == current:
+                    continue
+                work += len(current)
+                if work > DECODE_BUDGET:
+                    raise _Unsettled
+                current = read
+                held["+"] = held["+"] or "+" in current
+                held["&"] = held["&"] or "&" in current
+                if current not in seen:
+                    seen.add(current)
+                    yield current
             if current == before:
                 break
+
+
+def _first_of(text: str, marks: str, start: int, end: int) -> int:
+    """Where the first of *marks* stands in ``text[start:end]``, else *end*."""
+    found = [at for at in (text.find(mark, start, end) for mark in marks) if at >= 0]
+    return min(found) if found else end
+
+
+#: The pattern of each set of marks :func:`_split` splits at.
+_MARKS: dict[str, re.Pattern] = {}
+
+
+def _split(text: str, start: int, end: int, marks: str) -> list[tuple[int, int]]:
+    """The spans of ``text[start:end]`` split at each of *marks*."""
+    pattern = _MARKS.get(marks) or _MARKS.setdefault(marks, re.compile("[" + re.escape(marks) + "]"))
+    spans = []
+    for mark in pattern.finditer(text, start, end):
+        spans.append((start, mark.start()))
+        start = mark.end()
+    spans.append((start, end))
+    return spans
+
+
+def _named(text: str, start: int, end: int) -> list[tuple[int, int]]:
+    """The span, and its name and its value when an ``=`` splits it."""
+    equals = text.find("=", start, end)
+    return [(start, end), *(((start, equals), (equals + 1, end)) if equals >= 0 else ())]
+
+
+def _url_parts(text: str, start: int, end: int) -> list[tuple[int, int]]:
+    """The spans of the parts of ``text[start:end]`` read as a URL, as
+    ``urlsplit`` splits one: its user name and password, each label of its
+    host, each path segment and each of the segment's ``;`` parameters with
+    its name and its value, and each piece of its query and of its fragment,
+    split at ``&`` and ``;``, with its name and its value."""
+    spans: list[tuple[int, int]] = []
+    scheme = _SCHEME.match(text, start, end)
+    at = scheme.end() if scheme else start
+    if text.startswith("//", at, end):
+        net = at + 2
+        net_end = _first_of(text, "/?#", net, end)
+        host = net
+        user_end = text.rfind("@", net, net_end)
+        if user_end >= 0:
+            colon = text.find(":", net, user_end)
+            spans += [(net, colon), (colon + 1, user_end)] if colon >= 0 else [(net, user_end)]
+            host = user_end + 1
+        if text.startswith("[", host, net_end):
+            close = text.find("]", host, net_end)
+            spans += _split(text, host + 1, close if close >= 0 else net_end, ".")
+        else:
+            colon = text.rfind(":", host, net_end)
+            spans += _split(text, host, colon if colon > host else net_end, ".")
+        at = net_end
+    path_end = _first_of(text, "?#", at, end)
+    for segment in _split(text, at, path_end, "/"):
+        spans.append(segment)
+        for parameter in _split(text, segment[0], segment[1], ";"):
+            spans += _named(text, *parameter)
+    if path_end < end and text[path_end] == "?":
+        query_end = _first_of(text, "#", path_end + 1, end)
+        for piece in _split(text, path_end + 1, query_end, "&;"):
+            spans += _named(text, *piece)
+        path_end = query_end
+    if path_end < end:
+        for piece in _split(text, path_end + 1, end, "&;"):
+            spans += _named(text, *piece)
+    return spans
+
+
+def _word_pieces(text: str, start: int, end: int) -> set[tuple[int, int]]:
+    """The whole pieces of the word ``text[start:end]``: the word, the word
+    less the sentence's punctuation it ends with, and, of each of those, the
+    parts of the URL it is (:func:`_url_parts`) and the pieces of the query
+    it is, split at ``&`` and ``;``, with their names and values."""
+    stripped = end
+    while stripped > start and text[stripped - 1] in _SENTENCE_MARKS:
+        stripped -= 1
+    pieces: set[tuple[int, int]] = set()
+    for word_end in {end, stripped} - {start}:
+        pieces.add((start, word_end))
+        pieces.update(_url_parts(text, start, word_end))
+        for piece in _split(text, start, word_end, "&;"):
+            pieces.update(_named(text, *piece))
+    return pieces
+
+
+def _whole_spans(text: str, forms: Iterable[str]) -> list[tuple[int, int]]:
+    """Where one of *forms* stands in *text* as a whole piece of it: the
+    whole text, as a header's value is, or a whole piece of one of its words
+    (:data:`_WORD`, :func:`_word_pieces`)."""
+    present = {form for form in forms if form and form in text}
+    if not present:
+        return []
+    spans = {(0, len(text))} if text in present else set()
+    for word in _WORD.finditer(text):
+        if any(form in word.group() for form in present):
+            spans.update(
+                (start, end) for start, end in _word_pieces(text, *word.span()) if text[start:end] in present
+            )
+    return sorted(spans)
+
+
+def _forms_by_name(values: Mapping[str, str]) -> dict[str, tuple[set[str], set[str]]]:
+    """For each value of *values* by its name, the forms a text holds it in
+    anywhere (those of a value of :data:`MIN_REDACT_CHARS` or more, and of
+    each long word of it) and those it holds it in only where they stand
+    whole (a shorter value's)."""
+    out = {}
+    for name, value in values.items():
+        if not isinstance(value, str) or not value:
+            continue
+        if len(value) >= MIN_REDACT_CHARS:
+            out[name] = ({form for word in secret_words(value) for form in written_forms(word)}, set())
+        else:
+            out[name] = (set(), written_forms(value))
     return out
 
 
+def _held_name(text: str, values: Mapping[str, str]) -> str | None:
+    """The name of the first of *values* that *text* holds in a form the
+    redactor reads, as written or once its escapes are read
+    (:func:`_each_reading`): a value of :data:`MIN_REDACT_CHARS` or more,
+    or a long word of one, anywhere; a shorter value where it stands whole
+    (:func:`_whole_spans`). A text whose escapes still change it after
+    :data:`DECODE_BUDGET` holds the first value. None when it holds none."""
+    sought = _forms_by_name(values)
+    if not sought or not isinstance(text, str):
+        return None
+    try:
+        for reading in _each_reading(text):
+            for name, (anywhere, whole) in sought.items():
+                if any(form in reading for form in anywhere) or (whole and _whole_spans(reading, whole)):
+                    return name
+    except _Unsettled:
+        return next(iter(sought))
+    return None
+
+
 def holds(text: str, values: Iterable[str]) -> bool:
-    """Whether *text* holds one of *values*, or a long word of one
-    (:func:`secret_words`), in any of its :func:`written_forms`, as written or
-    once its escapes are decoded (:func:`readings`). A value of any length:
-    a caller that matches a short one in a URL compares it whole."""
-    forms = {
-        form
-        for value in values if isinstance(value, str) and value
-        for word in secret_words(value)
-        for form in written_forms(word)
-    }
-    return bool(forms) and any(form in reading for reading in readings(text) for form in forms)
+    """Whether *text* holds one of *values* in a form the redactor reads, as
+    written or once its escapes are read to their end (:func:`_held_name`):
+    a value of :data:`MIN_REDACT_CHARS` or more, or a long word of one,
+    anywhere in it; a shorter value only where it stands as a whole piece of
+    it (a URL's part, a header's value, a word). A text whose escapes still
+    change it after :data:`DECODE_BUDGET` holds them all."""
+    return _held_name(text, {str(at): value for at, value in enumerate(values)}) is not None
 
 
 def redact(
@@ -146,21 +325,48 @@ def redact_all(texts: Mapping[str, str | None], values: Mapping[str, str] | None
     return {key: redact(text, values) for key, text in texts.items()}
 
 
+def _redact_whole_pieces(text: str, values: Mapping[str, str], template: str) -> str:
+    """*text* with each value of *values* shorter than
+    :data:`MIN_REDACT_CHARS` replaced by *template* for its name where one
+    of its :func:`written_forms` stands as a whole piece (:func:`_whole_spans`),
+    the longest first."""
+    named = {
+        form: name
+        for name, value in values.items()
+        if isinstance(value, str) and 0 < len(value) < MIN_REDACT_CHARS
+        for form in written_forms(value)
+    }
+    if not named:
+        return text
+    taken: list[tuple[int, int]] = []
+    for start, end in sorted(_whole_spans(text, named), key=lambda span: (span[0] - span[1], span[0])):
+        if all(end <= other_start or start >= other_end for other_start, other_end in taken):
+            taken.append((start, end))
+    out = text
+    for start, end in sorted(taken, reverse=True):
+        out = out[:start] + template.format(name=named[text[start:end]]) + out[end:]
+    return out
+
+
 def redact_text(
     text: str | None, values: Mapping[str, str] | None, *, template: str = REDACTED_TEMPLATE,
+    whole: str | None = None,
 ) -> str | None:
-    """:func:`redact`, then *text* replaced whole by *template* for a value's
-    name when it still holds that value once its escapes are decoded
-    (:func:`holds`). The rule for a text that is kept, as what a probe says
-    it saw is, and so for a text before it is cut: cut first, it could keep
-    a part of a value no redaction recognises."""
+    """:func:`redact`, then each value shorter than :data:`MIN_REDACT_CHARS`
+    taken out where it stands whole, then *text* replaced whole when it still
+    holds a value once its escapes are read to their end
+    (:func:`_held_name`): by *whole* when given, else *template* for the
+    value's name. The rule for a text that is kept, as what a probe says it
+    saw is, and so for a text before it is cut: cut first, it could keep a
+    part of a value no redaction recognises."""
     out = redact(text, values, template=template)
     if not isinstance(out, str) or not values:
         return out
-    for name, secret in values.items():
-        if isinstance(secret, str) and len(secret) >= MIN_REDACT_CHARS and holds(out, [secret]):
-            return template.format(name=name)
-    return out
+    out = _redact_whole_pieces(out, values, template)
+    name = _held_name(out, values)
+    if name is None:
+        return out
+    return whole if whole is not None else template.format(name=name)
 
 
 def redact_tree(value, values: Mapping[str, str] | None):

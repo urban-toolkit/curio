@@ -62,6 +62,17 @@ def _saved_paths_of_read(art_id):
     saved_path = request.args.get('savedPath') or None
     return {art_id: {"path": saved_path}} if saved_path else None
 
+
+def _read_session():
+    """The session a read is made under: the one the backend names in its
+    header (``kept_sessions.SESSION_HEADER``), never in the URL, which a
+    request line and a log line hold; else the ``sessionId`` a caller of
+    its own names in the query. None for a read under no session. Nothing
+    a read prints or answers names it."""
+    from utk_curio.common.kept_sessions import SESSION_HEADER
+
+    return request.headers.get(SESSION_HEADER) or request.args.get('sessionId') or None
+
 ARROW_IPC_MIME = "application/vnd.apache.arrow.stream"
 
 # Every header the Arrow artifact response can carry. These are what the JSON
@@ -279,7 +290,7 @@ def get_artifact():
     art_id = request.args.get('fileName')
     if not art_id:
         abort(400, "fileName is required")
-    session_id = request.args.get('sessionId') or None
+    session_id = _read_session()
     max_rows_param = request.args.get('maxRows')
 
     if request.accept_mimetypes.best == ARROW_IPC_MIME:
@@ -337,13 +348,12 @@ def get_artifact():
         # answers "Error loading artifact: 500 Server Error"), so a load that
         # fails under load left no account of itself anywhere a CI run could
         # read afterwards.
-        print(f"[sandbox /get] failed  fileName={art_id}  session={session_id}\n"
+        print(f"[sandbox /get] failed  fileName={art_id}\n"
               f"{_tb.format_exc()}", file=sys.__stderr__, flush=True)
         return jsonify({
             'error': type(e).__name__,
             'message': str(e),
             'fileName': art_id,
-            'sessionId': session_id,
             'traceback': _tb.format_exc(),
         }), 500
     data['filename'] = art_id
@@ -419,21 +429,18 @@ def _get_artifact_arrow(art_id, session_id, max_rows_param, *, allow_geometry=Fa
             'error': 'KeyError',
             'message': str(e),
             'fileName': art_id,
-            'sessionId': session_id,
         }), 404
     except ValueError as e:
         return jsonify({
             'error': 'not_acceptable',
             'message': str(e) + '; re-request without the Arrow Accept header.',
             'fileName': art_id,
-            'sessionId': session_id,
         }), 415
     except Exception as e:
         return jsonify({
             'error': type(e).__name__,
             'message': str(e),
             'fileName': art_id,
-            'sessionId': session_id,
             'traceback': _tb.format_exc(),
         }), 500
 
@@ -863,7 +870,7 @@ def get_raster():
     art_id = request.args.get('fileName')
     if not art_id:
         abort(400, "fileName is required")
-    session_id = request.args.get('sessionId') or None
+    session_id = _read_session()
     try:
         part = request.args.get('part')
         part = int(part) if part not in (None, '') else None
@@ -894,7 +901,7 @@ def get_raster():
             'fileName': art_id,
         }), 404
     except Exception as e:
-        print(f"[sandbox /raster] failed  fileName={art_id}  session={session_id}\n"
+        print(f"[sandbox /raster] failed  fileName={art_id}\n"
               f"{_tb.format_exc()}", file=sys.__stderr__, flush=True)
         return jsonify({
             'error': type(e).__name__,
@@ -914,8 +921,9 @@ def get_raster():
 def get_output_file():
     """The file an output names, to download: a Data Export node's.
 
-    The output is read by its artifact id under ``sessionId``, as ``/get``
-    reads one. It must be text naming a file in the folder of the run that
+    The output is read by its artifact id under the read's session
+    (:func:`_read_session`), as ``/get`` reads one. It must be text naming a
+    file in the folder of the run that
     made it, or a path inside that folder once every link on the way is
     followed (``util/output_files.named_file``). The file is sent under its
     own name, in ``Content-Disposition``; a refusal is JSON with its reason.
@@ -929,7 +937,7 @@ def get_output_file():
     art_id = request.args.get('fileName')
     if not art_id:
         abort(400, "fileName is required")
-    session_id = request.args.get('sessionId') or None
+    session_id = _read_session()
     try:
         path = named_file(art_id, session_id)
     except OutputFileRefused as refused:

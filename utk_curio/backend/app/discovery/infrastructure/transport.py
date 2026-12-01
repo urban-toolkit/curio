@@ -81,7 +81,8 @@ class DiscoveryTransport(Protocol):
 
     def get_page(self, url: str, *, credential: str | None = None,
                  headers: dict[str, str] | None = None) -> tuple[str, dict]:
-        """The body and the response headers, for a paginated listing."""
+        """The body and the response headers, with no key in them, for a
+        paginated listing."""
 
     def download(self, url: str, sink: Callable[[bytes], None], *, max_bytes: int,
                  credential: str | None = None, headers: dict[str, str] | None = None,
@@ -89,9 +90,10 @@ class DiscoveryTransport(Protocol):
                  before_body: Callable[[dict, str], None] | None = None,
                  ) -> "egress.DownloadResult":
         """Stream *url* to *sink*. ``before_body(headers, final_url)`` runs on
-        the response headers before any body byte is read, its final URL as
-        the transport hands it back, with no key in it; what it raises ends
-        the download there."""
+        the response headers before any body byte is read, the headers and
+        the final URL as the transport hands them back, with no key in them;
+        what it raises ends the download there. The result's headers,
+        content type and final URL hold no key either."""
 
 
 class HttpDiscoveryTransport:
@@ -124,7 +126,8 @@ class HttpDiscoveryTransport:
             )
         except egress.EgressDeadlinePassed as exc:
             # No answer came in time: none this time, as a portal not reached.
-            failure = DiscoveryTransportError(_redact(str(exc), keys), unanswered=True)
+            failure = DiscoveryTransportError(f"could not reach {_host(url)}: {_redact(str(exc), keys)}",
+                                              unanswered=True)
         except egress.EgressRefused as exc:
             if not keys:
                 raise
@@ -146,7 +149,7 @@ class HttpDiscoveryTransport:
             raise DiscoveryTransportError(
                 f"{_host(url)} returned more than {MAX_METADATA_BYTES} bytes of metadata"
             )
-        return result.body, dict(result.headers or {})
+        return result.body, _redact_headers(result.headers, keys)
 
     def download(self, url, sink, *, max_bytes, credential=None, headers=None, progress=None,
                  ceiling=None, before_body=None):
@@ -164,9 +167,12 @@ class HttpDiscoveryTransport:
                 raise
 
         def _before_body(response_headers: dict, final_url: str) -> None:
-            # The caller's look at the answer, at its final URL as the
-            # transport hands it back: with the keys taken out.
-            before_body(response_headers, url if final_url == sent else _redact(final_url, keys, whole=url))
+            # The caller's look at the answer, at its headers and its final
+            # URL as the transport hands them back: with the keys taken out.
+            before_body(
+                _redact_headers(response_headers, keys),
+                url if final_url == sent else _redact(final_url, keys, whole=url),
+            )
 
         try:
             result = egress.download(
@@ -182,16 +188,20 @@ class HttpDiscoveryTransport:
             )
         except DiscoveryError as exc:
             # The caller's own refusal from ``before_body``: its answer as it
-            # is, but for the keys taken out of what it says. Made anew, with
-            # no notes and no cause, as the transport's other failures are.
+            # is, but for the keys taken out of what it says and of each text
+            # it carries. Made anew, with no notes and no cause, as the
+            # transport's other failures are.
             if not keys:
                 raise
             failure = type(exc).__new__(type(exc))
             failure.args = (_redact(str(exc), keys),)
-            vars(failure).update({name: value for name, value in vars(exc).items() if name != "__notes__"})
+            vars(failure).update({
+                name: _redact_carried(value, keys) for name, value in vars(exc).items() if name != "__notes__"
+            })
         except egress.EgressDeadlinePassed as exc:
             # No answer came in time: none this time, as a portal not reached.
-            failure = DiscoveryTransportError(_redact(str(exc), keys), unanswered=True)
+            failure = DiscoveryTransportError(f"could not download from {_host(url)}: {_redact(str(exc), keys)}",
+                                              unanswered=True)
         except egress.EgressTooLarge as exc:
             if not keys:
                 raise DownloadTooLarge(str(exc)) from exc
@@ -224,10 +234,13 @@ class HttpDiscoveryTransport:
             # What a dataset records as where it came from, and the audit:
             # the URL as the provider built it, or the final one with the
             # keys taken out, or the provider's again when no key can be
-            # taken out of it where it stands.
+            # taken out of it where it stands. The answer's headers and
+            # content type, which name the file, with the keys taken out.
             result.url = url
             result.final_url = url if result.final_url == sent else _redact(result.final_url, keys, whole=url)
             result.audit = {**result.audit, "url": url, "finalUrl": result.final_url}
+            result.headers = _redact_headers(result.headers, keys)
+            result.content_type = _redact(result.content_type, keys)
         return result
 
 
@@ -455,8 +468,9 @@ def _query_key(credential: str | None) -> dict[str, str] | None:
 
 def _keyed(url: str, credential: str | None) -> tuple[str, str | None]:
     """The URL ``egress`` sends, with a ``query`` key added
-    (:func:`_query_key`), and the key (or None). Every URL and message the
-    transport hands back is the provider's own or :func:`_redact`-ed.
+    (:func:`_query_key`), and the key (or None). Every URL, header and
+    message the transport hands back is the provider's own or
+    :func:`_redact`-ed.
     """
     params = _query_key(credential)
     if not params:
@@ -475,21 +489,40 @@ KEY_MARK = "<key>"
 
 
 def _redact(text: str | None, keys: list[str], *, whole: str = KEY_MARK) -> str | None:
-    """*text* with each of *keys* (:func:`_keys`) taken out where it stands,
-    as written and as a URL or JSON writes it (``redaction.written_forms``),
-    or *whole* in its place when it still holds one once its escapes are
-    read (``redaction.holds``): escaped twice, say, or in JSON's escapes.
-    A key shorter than the redactor's floor is a source's key all the same,
-    and is taken out too."""
+    """*text* with each of *keys* (:func:`_keys`) taken out by the one
+    redactor's rule for a text that is kept (``redaction.redact_text``), the
+    rule a probe's evidence is redacted by: where it stands, as written and
+    as a URL or JSON writes it, or *whole* in its place when it still holds
+    one once its escapes are read to their end (escaped twice, say, or in
+    JSON's escapes). A key shorter than the redactor's floor is taken out
+    where it stands whole: a URL's part, a header's value, a word."""
     if not text or not keys:
         return text
-    from utk_curio.common.redaction import holds, redact, written_forms
+    from utk_curio.common.redaction import redact_text
 
-    for key in keys:
-        for form in sorted(written_forms(key), key=lambda form: (len(form), form), reverse=True):
-            text = text.replace(form, KEY_MARK)
-    text = redact(text, {f"key{at}": key for at, key in enumerate(keys)}, template=KEY_MARK)
-    return whole if holds(text, keys) else text
+    return redact_text(text, {f"key{at}": key for at, key in enumerate(keys)}, template=KEY_MARK, whole=whole)
+
+
+def _redact_headers(headers, keys: list[str]) -> dict:
+    """*headers*, an answer's, as the transport hands them back: each name
+    and each value with *keys* taken out (:func:`_redact`)."""
+    if not keys:
+        return dict(headers or {})
+    return {_redact(str(name), keys): _redact(str(value), keys) for name, value in (headers or {}).items()}
+
+
+def _redact_carried(value, keys: list[str]):
+    """*value*, which a caller's refusal carries, with *keys* taken out of
+    each text it holds, however deep in dicts, lists and tuples."""
+    if isinstance(value, str):
+        return _redact(value, keys)
+    if isinstance(value, dict):
+        return {_redact_carried(name, keys): _redact_carried(item, keys) for name, item in value.items()}
+    if isinstance(value, list):
+        return [_redact_carried(item, keys) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_redact_carried(item, keys) for item in value)
+    return value
 
 
 def _metadata_request(method: str, url: str, *, trusted_host=None, headers=None):
