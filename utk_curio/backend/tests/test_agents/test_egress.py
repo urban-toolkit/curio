@@ -218,6 +218,19 @@ class TestTrustedHost:
                 _ConnectedTo("10.0.0.9"), f"http://{ELSEWHERE}\\@localhost:8888/search?q=x", trusted,
             )
 
+    def test_the_exemption_holds_for_the_operators_scheme_only(self):
+        """The operator declared a URL, its scheme with it: the same host and
+        port over another scheme gets the full policy, in the address check
+        and in the peer check."""
+        trusted = egress.trusted_host_of("http://localhost:8888/search?q={q}&format=json")
+        ok, reason = egress.check_url("https://localhost:8888/search?q=x", resolver=self.LOCAL, trusted_host=trusted)
+        assert not ok and "non-public address" in reason
+        with pytest.raises(egress.EgressRefused, match="non-public address"):
+            egress.confirm_peer(_ConnectedTo("127.0.0.1"), "https://localhost:8888/search?q=x", trusted)
+        ok, reason = egress.check_url("http://localhost:8888/search?q=x", resolver=self.LOCAL, trusted_host=trusted)
+        assert ok, reason
+        egress.confirm_peer(_ConnectedTo("127.0.0.1"), "http://localhost:8888/search?q=x", trusted)
+
 
 class _ConnectedTo:
     """A response whose connection is to *address*, as the peer check reads it."""
@@ -225,6 +238,41 @@ class _ConnectedTo:
     def __init__(self, address: str) -> None:
         sock = types.SimpleNamespace(getpeername=lambda: (address, 80))
         self.raw = types.SimpleNamespace(_connection=types.SimpleNamespace(sock=sock))
+
+
+class _HandedToTheResponse:
+    """A response that closes its connection (HTTP/1.0, or ``Connection:
+    close``), connected to *address*: http.client hands the socket to the
+    response, so urllib3's connection holds none, and the stream the
+    response reads from holds it (``fp.raw._sock``, what
+    ``socket.makefile`` makes)."""
+
+    def __init__(self, address: str) -> None:
+        sock = types.SimpleNamespace(getpeername=lambda: (address, 443))
+        stream = types.SimpleNamespace(raw=types.SimpleNamespace(_sock=sock))
+        self.raw = types.SimpleNamespace(
+            _connection=types.SimpleNamespace(sock=None), _fp=types.SimpleNamespace(fp=stream),
+        )
+
+
+class TestThePeerCheck:
+    """The address a response is connected to is checked once it is
+    connected, however the response treats its connection."""
+
+    URL = "https://data.example.gov/x"
+
+    def test_a_response_that_keeps_its_connection_is_checked(self):
+        with pytest.raises(egress.EgressRefused, match="non-public address"):
+            egress.confirm_peer(_ConnectedTo("10.0.0.9"), self.URL)
+        egress.confirm_peer(_ConnectedTo("93.184.216.34"), self.URL)
+
+    @pytest.mark.parametrize("address", ["10.0.0.9", "169.254.169.254", "127.0.0.1"])
+    def test_a_response_that_closes_its_connection_is_checked_too(self, address):
+        with pytest.raises(egress.EgressRefused, match="non-public address"):
+            egress.confirm_peer(_HandedToTheResponse(address), self.URL)
+
+    def test_a_public_peer_of_a_response_that_closes_its_connection_passes(self):
+        egress.confirm_peer(_HandedToTheResponse("93.184.216.34"), self.URL)
 
 
 # ---------------------------------------------------------------------------
