@@ -1770,6 +1770,8 @@ def _execute_web_fetch(params: dict) -> tuple[str, str]:
         return "refused", agent_text.message("tools.url-required")
     try:
         result = egress.fetch(url.strip())
+    except egress.EgressDeadlinePassed:
+        return "error", agent_text.message("tools.request-past-deadline")
     except egress.EgressRefused as exc:
         return "error", f"{agent_text.message("tools.egress-refused")}: {exc}"
     except Exception as exc:
@@ -1820,6 +1822,8 @@ def _execute_web_search(params: dict) -> tuple[str, str]:
             template.replace("{q}", quote(query.strip())),
             trusted_host=egress.trusted_host_of(template),
         )
+    except egress.EgressDeadlinePassed:
+        return "error", agent_text.message("tools.request-past-deadline")
     except egress.EgressRefused as exc:
         return "error", f"{agent_text.message("tools.egress-refused")}: {exc}"
     except Exception as exc:

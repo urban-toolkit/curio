@@ -139,6 +139,9 @@ def verify_endpoint(url: str, *, request_fn=None, resolver=None, budget=None,
     try:
         result = egress.fetch(url, request_fn=request_fn, resolver=resolver, budget=budget,
                               headers=PROBE_HEADERS, secret_headers=headers or None, params=params)
+    except egress.EgressDeadlinePassed as exc:
+        # No answer came in time: unreachable, as a probe that got none.
+        return {"status": UNREACHABLE, "detail": _cut(str(exc), _DETAIL_MAX, keys), "checkedAt": _now()}
     except egress.EgressRefused as exc:
         return {"status": "refused", "detail": _cut(str(exc), _DETAIL_MAX, keys), "checkedAt": _now()}
     except Exception as exc:  # transport: unreachable, never a policy claim

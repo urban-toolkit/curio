@@ -140,6 +140,10 @@ params.url must be a non-empty URL string
 
 the endpoint is unreachable: {exc}
 
+## tools.request-past-deadline
+
+the request ran past its deadline with no answer in time; asking again later may get one
+
 ## tools.query-required
 
 params.q must be a non-empty query string
