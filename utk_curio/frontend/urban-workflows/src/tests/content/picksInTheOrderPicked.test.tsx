@@ -97,4 +97,82 @@ describe("A pick of several rows on a candidates card", () => {
     tick("Cities");
     expect(onComposePrompt).toHaveBeenLastCalledWith(message);
   });
+
+  // Step 5.33, from #1693's review: the message named the catalog rows before
+  // the external ones, each part in the order ticked, while the pick sends the
+  // rows in the order they were ticked across both lanes. The message names
+  // them in that order too: a part for each run of rows that go one way.
+  it.each([
+    [
+      "finder",
+      ["NOAA Climate Data API", "Roads", "Cities"],
+      "Confirm my selection. Hand off to an agent that builds nodes: NOAA Climate Data API; " +
+        "install from the Data Catalog: Roads (imported.def@1), Cities (imported.abc@1).",
+    ],
+    [
+      "finder",
+      ["Roads", "NOAA Climate Data API", "Cities"],
+      "Confirm my selection. Install from the Data Catalog: Roads (imported.def@1); " +
+        "hand off to an agent that builds nodes: NOAA Climate Data API; " +
+        "install from the Data Catalog: Cities (imported.abc@1).",
+    ],
+    [
+      "builder",
+      ["NOAA Climate Data API", "Roads", "Cities"],
+      "Build the data-loading node. Fetch from: NOAA Climate Data API (https://api.noaa.gov); " +
+        "load from the Data Catalog: Roads (imported.def@1), Cities (imported.abc@1).",
+    ],
+    [
+      "builder",
+      ["Roads", "NOAA Climate Data API", "Cities"],
+      "Build the data-loading node. Load from the Data Catalog: Roads (imported.def@1); " +
+        "fetch from: NOAA Climate Data API (https://api.noaa.gov); " +
+        "load from the Data Catalog: Cities (imported.abc@1).",
+    ],
+  ] as const)("writes the %s chat's message in the order %j was ticked, across both lanes", (variant, ticks, message) => {
+    const onComposePrompt = jest.fn();
+    render(
+      <AgentDatasetCandidatesCard
+        part={PART}
+        onComposePrompt={onComposePrompt}
+        onRecordSelection={jest.fn().mockResolvedValue(RECORDED)}
+        variant={variant}
+      />,
+    );
+    ticks.forEach(tick);
+    expect(onComposePrompt).toHaveBeenLastCalledWith(message);
+  });
+
+  it("keeps one part for rows of one way that a row Curio downloads sits between", () => {
+    // A row Curio downloads is downloaded by its own button, not named in the
+    // message, so the rows ticked around it stay one part.
+    const withADownload: AgentDatasetCandidatesPart = {
+      ...PART,
+      lanes: {
+        ...PART.lanes,
+        external: [
+          {
+            name: "Street trees",
+            sourceType: "portal",
+            sourceId: "source.cityofchicago.data-portal@1",
+            resourceId: "tree-1234",
+            acquirable: true,
+            fit: { score: 80, rationale: "the trees" },
+          },
+        ],
+      },
+    };
+    const onComposePrompt = jest.fn();
+    render(
+      <AgentDatasetCandidatesCard
+        part={withADownload}
+        onComposePrompt={onComposePrompt}
+        onRecordSelection={jest.fn().mockResolvedValue(RECORDED)}
+      />,
+    );
+    ["Roads", "Street trees", "Cities"].forEach(tick);
+    expect(onComposePrompt).toHaveBeenLastCalledWith(
+      "Confirm my selection. Install from the Data Catalog: Roads (imported.def@1), Cities (imported.abc@1).",
+    );
+  });
 });

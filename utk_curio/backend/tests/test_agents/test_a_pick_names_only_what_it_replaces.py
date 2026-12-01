@@ -23,7 +23,8 @@ Jest test's (``picksInTheOrderPicked.test.tsx``).
 From the review of step 5.28 (step 5.30): a loader whose one Data widget its
 input picks for, while the listing holds none of its choices, is sent to its
 Dataset Finder again, and the guard of such a loader's tie reads the refusal
-itself.
+itself. From #1693's review (step 5.33), a build of such a loader is driven
+to its Finder too.
 
 Names main lacks are read inside each test, so the module imports on main and
 each test fails at its own check.
@@ -155,6 +156,48 @@ class TestAWidgetAnInputPicksFor:
         listed[OTHER] = source_grounding.CatalogRef(OTHER, "Other rows", "csv", "")
         ctx = grounding._tie_to_what_it_names(source_grounding.GroundingContext(catalog_ids=listed), node)
         assert not grounding._names_none_held(ctx) and grounding.unlisted_named(ctx) == []
+
+    def test_a_build_of_a_loader_whose_only_widget_it_is_asks_its_finder_before_any_round(
+        self, client, user_and_token, tmp_curio, monkeypatch
+    ):
+        """Step 5.33 of the agent chat plan, from #1693's review: the case
+        above, driven by a build. The loader's one Data widget is the one its
+        input picks for, among two ids the listing holds none of, and the
+        dataflow lists another dataset, which would ground a first round of a
+        loader that named nothing. Build & validate asks the loader's Dataset
+        Finder before any round, tells it of both choices, and builds and runs
+        nothing."""
+        from utk_curio.backend.app.agents.application.solve import budgets
+        from utk_curio.backend.app.collaboration import dataflow_docs
+        from utk_curio.backend.app.projects import storage as projects_storage
+        from utk_curio.backend.tests.test_agents.test_dataset_discovery_routes import (
+            _a_dataset,
+            _Asked,
+            _Harness,
+            _in_the_dataflow,
+        )
+        from utk_curio.backend.tests.test_agents.test_no_dataset_swap import NOTHING_FOUND
+        from utk_curio.backend.tests.test_agents.test_what_the_finder_is_told import _inputs
+
+        monkeypatch.setattr(budgets, "SIMULATE_MAX_ACTIONS", 6)
+        user, token = user_and_token
+        listed = _a_dataset(user, "Bilby counts")
+        h = _Harness(client, user, token, monkeypatch, discover_replies=[NOTHING_FOUND])
+        _in_the_dataflow(h, listed)
+        with projects_storage.spec_write_lock(h.ukey, h.pid):
+            spec = dataflow_docs.live(h.ukey, h.pid)
+            loader = next(n for n in spec["dataflow"]["nodes"] if n.get("id") == h.load)
+            loader["metadata"] = {**(loader.get("metadata") or {}), "widgets": [
+                {"type": "dataset", "name": "picked", "label": "Picked", "default": "",
+                 "options": {"pickedBy": "input_0", "choices": {"c0": OTHER, "c1": TYPO}}}]}
+            dataflow_docs.write(h.ukey, h.pid, spec, dataflow_docs.person(h.ukey, "edit"))
+        asked = _Asked(h)
+        done = h.simulate("auto")[-1][1]
+        assert asked.of_the_loader() == {"the loader's Node Builder": 0, "its Dataset Finder": 1}, asked.counts()
+        assert done.get("status") == "paused", done
+        assert h.node_content(h.load) == "" and h.exec_payloads == []
+        told = _inputs(h.discover_calls[-1]).get("namedNotListed") or {}
+        assert told.get("ids") == sorted([OTHER, TYPO]), told
 
     def test_its_choices_still_tie_a_loader_whose_only_widget_it_is(self):
         """Guard, green on main (the review of step 5.28): a loader whose one

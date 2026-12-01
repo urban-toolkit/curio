@@ -333,7 +333,9 @@ class TestAListingThatCouldNotBeRead:
     """Step 5.30 of the agent chat plan, from #1687's review: when the Data
     Catalog listing could not be read, nothing tells what it holds, so a
     loader's Dataset Finder is told nothing of the ids its loader names, on
-    a Solve's ask as on a chat's."""
+    a Solve's ask as on a chat's. Step 5.33 pins that such a loader is still
+    sent to its Finder before any round: nothing can build it on what it
+    names, and nothing else may stand in for it."""
 
     @pytest.fixture(autouse=True)
     def _six_actions(self, monkeypatch):
@@ -352,5 +354,37 @@ class TestAListingThatCouldNotBeRead:
         before = len(h.discover_calls)
         h.simulate("auto")
         assert len(h.discover_calls) == before + 1, (before, len(h.discover_calls))
+        told = _inputs(h.discover_calls[-1]).get("namedNotListed")
+        assert told is None, told
+
+    @pytest.mark.parametrize("asked_by", ["build", "solve"])
+    def test_a_loader_naming_an_id_asks_its_finder_before_any_round_while_another_source_is_at_hand(
+        self, client, people, tmp_curio, monkeypatch, asked_by
+    ):
+        """Step 5.33 of the agent chat plan, from #1693's review, a guard: with
+        the listing unread, no round can load the id the loader names (the
+        gate finds no dataset by it), and a round that loads anything else
+        builds the loader on another source, which #1673 forbids. So bob's
+        Build & validate, and his Solve, of the loader ask its Dataset Finder
+        before any round, as #1673's rule does for an id the listing holds
+        none of, though the loader's goal also names a URL a round's check
+        would accept; nothing is built or run, and the Finder is told nothing
+        of the id."""
+        from utk_curio.backend.app.agents.application.turns import grounding
+        from utk_curio.backend.tests.test_agents.test_dataset_discovery_routes import URL, _Asked
+
+        h = _his_dataflow(client, people, monkeypatch, named=NOWHERE)
+        _the_loader_names(h, str(people[2].id), goal=f"{INTENT.format(id=NOWHERE)} Its rows are also at {URL}")
+        _the_loaders_finder(h)
+        monkeypatch.setattr(grounding, "_catalog_listing_items", lambda project_id, user=None: None)
+        asked = _Asked(h)
+        if asked_by == "build":
+            done = h.simulate("auto")[-1][1]
+            assert done.get("status") == "paused", done
+        else:
+            load = h.solve()["results"][h.load]
+            assert (load["status"], load["attempts"]) == ("pending", []), load
+        assert asked.of_the_loader() == {"the loader's Node Builder": 0, "its Dataset Finder": 1}, asked.counts()
+        assert h.node_content(h.load) == "" and h.exec_payloads == []
         told = _inputs(h.discover_calls[-1]).get("namedNotListed")
         assert told is None, told
