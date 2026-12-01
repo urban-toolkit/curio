@@ -903,6 +903,19 @@ class TestAFileIsNeverNamedAfterTheKey:
         said = str(refused.value)
         assert not _holds_a_part(said.casefold(), MIXED_HEX_KEY.casefold()), said
 
+    def test_a_feeds_tables_named_anew_never_take_a_name_that_holds_the_key(self, wire, monkeypatch, tmp_path):
+        """Tables named after a key that a name Curio gives a table could
+        hold (``table_10``): each is named anew, and no new name holds it."""
+        key = "table_10"
+        named = {f"{key}{letter}.txt": "x,y\n1,2\n" for letter in "abcdefghijk"}
+        body = _zipped_files({**GTFS_TABLES, **named})
+        work, manifest, installed = _download(wire, monkeypatch, tmp_path, f"?key={key}",
+                                              ({"Content-Type": "application/zip"}, body, None),
+                                              formats=("parquet", "csv"))
+        work.acquire(manifest, "r1")
+        texts = [str(item.get(field)) for item in installed for field in ("filename", "title", "layer_name")]
+        assert len(installed) == 13 and not any(key in text for text in texts), texts
+
     def test_a_feeds_tables_are_read_from_files_curio_names(self, tmp_path):
         """Each table of a feed is read from a file Curio names itself, never
         after the archive's member, in any case."""
