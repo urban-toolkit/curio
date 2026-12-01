@@ -1091,28 +1091,57 @@ def _files_holding(kept, text: bytes) -> list:
                   if path.is_file() and text in path.read_bytes())
 
 
-def test_a_clearing_asked_again_after_one_whose_pointer_write_failed_clears(kept, monkeypatch):
-    """alice's tab types a key into a node and takes it out again, then
-    adds a node, and the doc writes its file. The next day the owner clears
-    the history before that version, and the write of the pointer that
-    names the doc's log begun again fails, as on a full disk, so the
-    clearing fails. Asked again, the clearing clears: the key is in no file
-    of the dataflow, the doc's log holds the day's segment alone, the
-    version rebuilds to what it held, and her tab goes on. Before, the
-    clearing asked again answered that it had cleared, but the failed one
-    had already given the versions kept a log of their own: the second
-    never began the doc's log again, and its earlier segment, which holds
-    the key, stayed."""
+#: Each write of the open doc's log begun again (``restart_log``), in its order.
+RESTART_STEPS = ["the day's checkpoint", "the pointer", "the emptied updates"]
+
+
+def _restart_fails_at(kept, monkeypatch, step: str) -> list:
+    """The next start of the open doc's log again fails at *step*, as on a
+    full disk: the write of the day's checkpoint into its log, of the
+    pointer that names the segment begun again, or of the segment's
+    updates emptied; every other file is written as before. The paths each
+    failed write named."""
+    import errno
+
     from .test_dataflow_docs import _pointer_writes_fail
 
+    if step == "the pointer":
+        return _pointer_writes_fail(kept, monkeypatch)
+    log_dir = kept.server_doc().log_dir()
+    suffix = ".bin" if step == "the day's checkpoint" else ".updates"
+    write = kept.docs._write_atomically
+    failed: list = []
+
+    def failing(path, data):
+        if path.parent == log_dir and path.suffix == suffix and not failed:
+            failed.append(path)
+            raise OSError(errno.ENOSPC, "No space left on device", str(path))
+        return write(path, data)
+
+    monkeypatch.setattr(kept.docs, "_write_atomically", failing)
+    return failed
+
+
+@pytest.mark.parametrize("step", RESTART_STEPS, ids=["checkpoint", "pointer", "updates"])
+def test_a_clearing_asked_again_after_one_whose_log_restart_failed_clears(kept, monkeypatch, step):
+    """alice's tab types a key into a node and takes it out again, then
+    adds a node, and the doc writes its file. The next day the owner clears
+    the history before that version, and a write of the doc's log begun
+    again fails, as on a full disk, so the clearing fails. Asked again, the
+    clearing clears: the key is in no file of the dataflow, the doc's log
+    holds the day's segment alone, the version rebuilds to what it held,
+    and her tab goes on. Before, the clearing asked again answered that it
+    had cleared, but the failed one had already given the versions kept a
+    log of their own: the second never began the doc's log again, and its
+    earlier segment, which holds the key, stayed."""
     keep_from, alice = _a_key_typed_and_taken_out_then_a_node_added(kept)
     kept.day = "2026-10-29"
-    failed = _pointer_writes_fail(kept, monkeypatch)
+    failed = _restart_fails_at(kept, monkeypatch, step)
     try:
         cleared = _cleared_before(kept, keep_from)
     except OSError as exc:
         cleared = exc
-    assert failed, f"the clearing never wrote the pointer: {cleared!r}"
+    assert failed, f"the clearing never reached {step}: {cleared!r}"
 
     cleared = _cleared_before(kept, keep_from)
 
@@ -1127,22 +1156,21 @@ def test_a_clearing_asked_again_after_one_whose_pointer_write_failed_clears(kept
     assert "later" in _node_ids(kept.live()["dataflow"])
 
 
-def test_a_clearing_asked_again_after_one_whose_pointer_write_failed_and_a_change_clears(kept, monkeypatch):
+@pytest.mark.parametrize("step", RESTART_STEPS, ids=["checkpoint", "pointer", "updates"])
+def test_a_clearing_asked_again_after_one_whose_log_restart_failed_and_a_change_clears(kept, monkeypatch, step):
     """As above, but the clearing fails the day the doc's log is on, and
     alice's tab adds another node before the owner asks again. The clearing
     clears: the key is in no file of the dataflow, both versions rebuild to
     what they held, and the doc's next open holds both nodes. Before, the
     clearing asked again found the version of her change naming the doc's
     log, which still held the key, and kept that log whole."""
-    from .test_dataflow_docs import _pointer_writes_fail
-
     keep_from, alice = _a_key_typed_and_taken_out_then_a_node_added(kept)
-    failed = _pointer_writes_fail(kept, monkeypatch)
+    failed = _restart_fails_at(kept, monkeypatch, step)
     try:
         cleared = _cleared_before(kept, keep_from)
     except OSError as exc:
         cleared = exc
-    assert failed, f"the clearing never wrote the pointer: {cleared!r}"
+    assert failed, f"the clearing never reached {step}: {cleared!r}"
     assert alice.edit(_add_node("second"))[0]["ok"] is True
     second = _points(kept)[-1]["id"]
 
