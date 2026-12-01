@@ -106,9 +106,10 @@ is from before the spec is written (:func:`_written`).
   When the place in the log the spec was last written from does not read
   whole, nothing tells the file's changes from the log's: none of the file's
   is carried in, and the doc keeps every change its log holds
-  (:func:`_base_at_open`). Nor is a file the doc wrote whose pointer write
-  failed after it: it reads as the log where the pointer says that write
-  was from.
+  (:func:`_base_at_open`); a doc that holds what the file holds then takes
+  the file as written from where its log ends. Nor is a file the doc wrote
+  whose pointer write failed after it: it reads as the log where the pointer
+  says that write was from.
 * A doc is built anew from Trill, with a new id and a new log, when its state
   is lost, or when no tab holds it and it has grown to :data:`GROWN_TOO_LARGE`
   times a doc built anew; the old log stays where it is, readable. Its log
@@ -137,9 +138,11 @@ it, so every change reaches the doc's tabs and its log:
   meanwhile to a node the writer removes is taken out there too, and its
   drawer is told who removed the node. The agents' sections
   (``doc_mapping.OUTSIDE_THE_DOC``) are written beside the doc, and a change
-  to them alone is written to the file alone. A write that changes the agents'
-  attachments, an agent attached or taken off or an attachment's record, is
-  told to the tabs of the dataflow's owner and editors
+  to them alone is written to the file alone. A change the doc's log holds is
+  kept, and its writer is told it was written, though the write of the file
+  after it fails: the doc writes it when next due. A write that changes the
+  agents' attachments, an agent attached or taken off or an attachment's
+  record, is told to the tabs of the dataflow's owner and editors
   (:data:`ATTACHMENTS_CHANGED_EVENT`), as :func:`put` tells one too: no change
   of the doc tells a tab of them. A change of the doc's datasets, by a writer
   or a tab, tells the same word (:func:`_watch_datasets`): which loaders
@@ -1245,11 +1248,13 @@ def _named_places(entry: _OpenDoc, pointer: dict) -> float:
 class _Base(NamedTuple):
     """The file the doc last read or wrote, as an open takes it
     (:func:`_base_at_open`): its revision, the doc's part of what it held,
-    and the place in the log it was written from."""
+    and the place in the log it was written from, which *read* says the
+    open read the log at: not when no place the pointer names read whole."""
 
     revision: int
     base: dict
     folded: dict
+    read: bool = True
 
 
 def _base_at_open(folder: Path, file: "storage.SpecFile", pointer: dict, *,
@@ -1266,7 +1271,13 @@ def _base_at_open(folder: Path, file: "storage.SpecFile", pointer: dict, *,
     since from what the log changed, and a change the log holds is never
     dropped: the file as it is now, with its revision, so nothing of it is
     carried in, and the doc's next write of the file keeps every change its
-    log holds.
+    log holds. The log at the place that did not read may not hold what the
+    file holds, and a pointer naming the two, as a day's roll's would, has
+    a write beside the doc then read against it, taking a change back. So
+    when the doc holds what the file holds, an open pairs the file's
+    revision with the place its log ends (:func:`_load`); when it does not,
+    the doc is due to write the file, and its write names a pair that
+    holds.
 
     A file that reads as the log at the place the pointer names as one a
     write of the spec was under way from (``writing``, :func:`_written`) is
@@ -1289,7 +1300,7 @@ def _base_at_open(folder: Path, file: "storage.SpecFile", pointer: dict, *,
         logger.warning("the log of the dataflow in %s does not read whole where its spec was last written from "
                        "(%s, %d: %s); the spec's changes since are not carried into its doc, which keeps every "
                        "change its log holds", folder.name, folded["segment"], folded["offset"], exc)
-        return _Base(file.revision, _owned(file.spec), folded)
+        return _Base(file.revision, _owned(file.spec), folded, read=False)
 
 
 def _the_docs_own_write(folder: Path, pointer: dict, file: "storage.SpecFile", *, quiet: bool) -> bool:
@@ -1357,7 +1368,12 @@ def _load(entry: _OpenDoc) -> None:
         _attach(entry, doc)
         entry.segment = pointer["segment"]
         entry.logged_end = log_end(entry)[2]
-        entry.revision, entry.base, entry.folded = _base_at_open(folder, file, pointer)
+        opened = _base_at_open(folder, file, pointer)
+        entry.revision, entry.base, entry.folded = opened.revision, opened.base, opened.folded
+        if not opened.read and doc_mapping.same(_normalized(entry.base), doc_mapping.doc_to_dataflow(doc)):
+            # The doc holds what the file holds: the file reads as written
+            # from where the log ends, a pair the doc's next pointer may name.
+            entry.folded = _log_place(entry)
     elif uncut is not None and not (pointer["folded"]["segment"] == pointer["segment"]
                                     and pointer["folded"]["offset"] > uncut.replayed):
         # The file holds nothing the replay does not. The new log begins with
@@ -2109,8 +2125,9 @@ class Live(dict):
 class Written(NamedTuple):
     """What a write did."""
 
-    #: Whether ``spec.trill.json`` was written: not when the writer changed
-    #: nothing, nor for a dataflow deleted while it worked.
+    #: Whether the writer's change was written: the doc's log holds it, or
+    #: ``spec.trill.json`` does what the file alone keeps; not when the
+    #: writer changed nothing, nor for a dataflow deleted while it worked.
     wrote: bool
     #: The nodes whose code the doc kept: each held other code than the
     #: writer was handed, so the writer's did not land.
@@ -2228,6 +2245,12 @@ def write(user_key: str, project_id: str, spec: Live, actor: Actor, *,
       of the doc, and nothing is written, relayed or recorded: the write
       raises :class:`NotLogged`, an ``OSError``, and *spec* stays as it was
       handed, so a write of it again tries the same change.
+    * A change the doc's log holds is kept, and the write says so: a write of
+      ``spec.trill.json``, or of the pointer around it, that then fails
+      leaves the doc due, so its next write holds the change. What only the
+      file keeps, the sections beside the doc, is kept once the file holds
+      it: a write that changed them raises when the file did not take them,
+      though its change to the doc is kept (:func:`_written_once_logged`).
 
     *spec* then remembers what it holds as written, so its next write applies
     only what changed after this one."""
@@ -2509,13 +2532,35 @@ def _write(user_key: str, project_id: str, base: dict, mine, actor: Actor, *,
                 if ((refused and on_refused is not None) or (dropped and on_dropped is not None)
                         or (kept and on_kept is not None)):
                     theirs = _writable(mine)
-                _written(entry, file, _merged_beside(file.spec, base, theirs), history=history)
+                _written_once_logged(entry, file, _merged_beside(file.spec, base, theirs), history=history)
                 return Written(True, refused, dropped, tuple(kept))
         except _NoDataflow:
             return Written(False)
         except doc_mapping.DocMappingError:
             return _without_doc(user_key, project_id, base, mine, history, actor, backfilled,
                                 checked=checked, on_kept=on_kept)
+
+
+def _written_once_logged(entry: _OpenDoc, file: "storage.SpecFile", spec: dict, *,
+                         history: Optional[dict] = None) -> None:
+    """Write ``spec.trill.json`` once the doc's log holds a writer's change
+    (:func:`_written`). The change is kept, so a write of the file, or of the
+    pointer around it, that then fails, as on a full disk, is logged, not
+    raised: the doc stays due, and its next write holds the change. What only
+    the file keeps, *spec*'s members beside the doc and the history sections
+    *history*, is kept once the file holds it: when the write changed any of
+    it and the file did not take it, the failure is raised, as that part is
+    not kept."""
+    revision = entry.revision
+    try:
+        _written(entry, file, spec, history=history)
+    except OSError:
+        # _written takes the revision it wrote only once the file holds it.
+        if entry.revision == revision and (history or not doc_mapping.same(spec, _writable(file.spec))):
+            raise
+        logger.warning("dataflow %s: a writer's change its log holds is kept, but the write of its file, or of "
+                       "the pointer around it, failed; the doc writes it when next due", entry.project_id,
+                       exc_info=True)
 
 
 def _without_doc(user_key: str, project_id: str, base: dict, mine, history: Optional[dict],

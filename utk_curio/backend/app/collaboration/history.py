@@ -40,8 +40,9 @@ time order, with their ids, times and parents; or, when it carries none, the
 dataflow with no node, then one point a node, then one a connection.
 
 **Clearing.** The owner may clear the history before a version
-(:func:`clear_before`): the points before it go, and so does every log the
-remaining ones do not need, and the earlier history set aside.
+(:func:`clear_before`): the points before it go, and so does what each log
+holds before the first place the remaining ones need in it, every log they
+do not need, and the earlier history set aside.
 
 ``dataflow_docs`` hands each change of an open doc to :func:`recorded`, under
 the doc's lock. Who may read it
@@ -1915,12 +1916,20 @@ def write_code(user_key: str, project_id: str, by: dict, node_id: str, *, expect
 def clear_before(user_key: str, project_id: str, point_id: str) -> dict:
     """Clear the history before the version *point_id*: the points before it
     go, it is the first, and the logs keep only what the remaining points
-    need. Its doc's log from it on is written into a doc of its own, from a
-    checkpoint of the dataflow as it stood at it; the open doc's own log
-    starts again from the dataflow as it is now; and every other log no point
-    needs goes, with the earlier history set aside. The dataflow stays as it
-    is. Each new file is written before the points name it, and an old one
-    goes only once they no longer do."""
+    need. Each log they name that holds anything before the first place they
+    need in it, the version's own from the version, is written from that
+    place on into a doc of its own, from a checkpoint of the dataflow as it
+    stood there (:func:`_first_needed`, :func:`_log_from`); the open doc's
+    own log, once no remaining point names it, starts again from the
+    dataflow as it is now; and every other log no point needs goes, with the
+    earlier history set aside. The dataflow stays as it is. Each new file is
+    written before the points name it, and an old one goes only once they no
+    longer do.
+
+    So a clearing asked again after one that failed once the points named
+    their new logs clears what that one left: the open doc's log, which no
+    point named any more, starts again, and the log of a change made between,
+    the open doc's, is written from that change on."""
     with dataflow_docs._spec_lock(user_key, project_id):
         with _held(user_key, project_id) as entry:
             close_typing(entry)
@@ -1934,27 +1943,10 @@ def clear_before(user_key: str, project_id: str, point_id: str) -> dict:
                 raise HistoryError("This dataflow's history has no such version.", 404)
             kept = [dict(point) for point in points_[index:]]
             first = kept[0]
-            doc_id, day, offset = first["doc"], first["day"], first["end"]
-            copy_id = uuid.uuid4().hex
-            for later in dataflow_docs.segments(user_key, project_id, doc_id):
-                if later < day:
-                    continue
-                checkpoint, records = dataflow_docs.segment_in(folder, doc_id, later)
-                if later == day:
-                    checkpoint = dataflow_docs.rebuilt(user_key, project_id, doc_id, day, upto=offset).get_update()
-                    updates = b"".join(write_message(record) for end, record in records if end > offset)
-                else:
-                    updates = b"".join(write_message(record) for _end, record in records)
-                dataflow_docs.write_segment(folder, copy_id, later, checkpoint, updates)
-            for point in kept:
-                if point.get("doc") != doc_id:
-                    continue
-                point["doc"] = copy_id
-                if point.get("day") == day:
-                    point["start"] = max(0, point.get("start", 0) - offset)
-                    point["end"] = max(0, point.get("end", 0) - offset)
-                elif point.get("day", day) < day:
-                    point["day"], point["start"], point["end"] = day, 0, 0
+            for doc_id, (day, offset) in _first_needed(kept).items():
+                if offset == 0 and dataflow_docs.segments(user_key, project_id, doc_id)[:1] == [day]:
+                    continue  # its log begins there
+                _log_from(user_key, project_id, kept, doc_id, day, offset)
             ids = {point["id"] for point in kept}
             first["start"] = 0
             first["parent"] = None
@@ -1964,9 +1956,10 @@ def clear_before(user_key: str, project_id: str, point_id: str) -> dict:
                 if point.get("kind") == HEAD and point.get("head") not in ids:
                     point["head"] = first["id"]
             _write_points(user_key, project_id, kept)
-            if entry.doc_id == doc_id:
+            needed = {point.get("doc") for point in kept}
+            if entry.doc_id not in needed:
                 dataflow_docs.restart_log(entry)
-            needed = {point.get("doc") for point in kept} | {entry.doc_id}
+            needed.add(entry.doc_id)
             for other in dataflow_docs.doc_ids_in(folder):
                 if other not in needed:
                     shutil.rmtree(folder / dataflow_docs.LOG_DIR / other, ignore_errors=True)
@@ -1975,6 +1968,51 @@ def clear_before(user_key: str, project_id: str, point_id: str) -> dict:
             _tell(entry)
     storage.drop_history_aside(user_key, project_id)
     return {"first": point_id, "versions": sum(1 for point in kept if _listed(point))}
+
+
+def _first_needed(kept: list[dict]) -> dict[str, tuple[str, int]]:
+    """Where the points *kept*, a clearing's (:func:`clear_before`), first
+    need each log they name, by its doc, as (day, offset): the version's,
+    the first point's, where it stands, the places before it taken as it;
+    any other's, the first place a point names in it."""
+    first = kept[0]
+    needed = {first["doc"]: (first["day"], first["end"])}
+    for point in kept[1:]:
+        doc_id, day = point.get("doc"), point.get("day")
+        if doc_id is None or day is None or doc_id == first["doc"]:
+            continue
+        place = (day, point.get("start", 0))
+        needed[doc_id] = min(needed.get(doc_id, place), place)
+    return needed
+
+
+def _log_from(user_key: str, project_id: str, kept: list[dict], doc_id: str, day: str, offset: int) -> None:
+    """Write the log of the doc *doc_id* from *day*'s *offset* on into a doc
+    of its own: that day's segment from a checkpoint of the doc rebuilt up to
+    there, with the updates after it, and each later day's as it is. Each of
+    the points *kept* that names it names the new doc then, at the same
+    place, and a place before where the new log begins at its beginning."""
+    folder = _folder(user_key, project_id)
+    copy_id = uuid.uuid4().hex
+    for later in dataflow_docs.segments(user_key, project_id, doc_id):
+        if later < day:
+            continue
+        checkpoint, records = dataflow_docs.segment_in(folder, doc_id, later)
+        if later == day:
+            checkpoint = dataflow_docs.rebuilt(user_key, project_id, doc_id, day, upto=offset).get_update()
+            updates = b"".join(write_message(record) for end, record in records if end > offset)
+        else:
+            updates = b"".join(write_message(record) for _end, record in records)
+        dataflow_docs.write_segment(folder, copy_id, later, checkpoint, updates)
+    for point in kept:
+        if point.get("doc") != doc_id:
+            continue
+        point["doc"] = copy_id
+        if point.get("day") == day:
+            point["start"] = max(0, point.get("start", 0) - offset)
+            point["end"] = max(0, point.get("end", 0) - offset)
+        elif point.get("day", day) < day:
+            point["day"], point["start"], point["end"] = day, 0, 0
 
 
 def copy_history(from_key: str, from_id: str, to_key: str, to_id: str) -> bool:
