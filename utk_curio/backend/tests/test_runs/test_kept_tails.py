@@ -372,7 +372,8 @@ def test_what_a_tab_says_is_kept_from_its_start_however_long_it_is(
 
     user, token = user_and_token
     run_id = _waiting(client, token, NAMES_IT)
-    message = "filler " * 300_000
+    # A long report whose every line a reading changes.
+    message = "GET /a?q=v%20 1&r=+2\n" * 150_000
     lengths = _reading(monkeypatch)
 
     for name, text in _reported(client, token, run_id, message).items():
