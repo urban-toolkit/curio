@@ -663,17 +663,20 @@ def _acquired(wire, monkeypatch, tmp_path, key: str, answer: tuple) -> dict:
     return installed[0]
 
 
-def _download(wire, monkeypatch, tmp_path, key: str, answer: tuple, formats=("csv",)) -> tuple:
+def _download(wire, monkeypatch, tmp_path, key: str, answer: tuple, formats=("csv",), made=None,
+              served=None) -> tuple:
     """A Discovery download through the real transport of an answer, as
     :func:`_acquired` takes one, for a source that offers *formats*: the
-    work that acquires it, its source, and the list each install joins."""
+    work that acquires it, its source, and the list each install joins.
+    *made*, when given, is how the portal says where a file it makes on
+    request is (``DownloadTarget.made``), and *served* where the answer is."""
     from types import SimpleNamespace
 
     from utk_curio.backend.app.discovery.application import acquire as A
 
     monkeypatch.setattr(A, "users_base", lambda: tmp_path)
     url = "https://portal.example/export"
-    sent = T._keyed(url, key)[0]
+    sent = T._keyed(served or url, key)[0]
     headers, body, moved = answer
     routes = {sent: (200, {**headers, "Content-Length": str(len(body))}, body)}
     if moved is not None:
@@ -693,7 +696,7 @@ def _download(wire, monkeypatch, tmp_path, key: str, answer: tuple, formats=("cs
             T.HttpDiscoveryTransport(), key, origins=("https://portal.example",)
         ),
         download_target=lambda *_args: SimpleNamespace(
-            url=url, area=None, filename_hint=None, declared_format=None, made=None,
+            url=url, area=None, filename_hint=None, declared_format=None, made=made,
         ),
         install_path=lambda _path, filename, fmt, **kwargs: installed.append(
             {"filename": filename, "format": fmt, **kwargs}
@@ -765,6 +768,39 @@ class TestAFileIsNeverNamedAfterTheKey:
         with pytest.raises(UnsupportedFormatError, match="data files") as refused:
             download[0].acquire(download[1], "r1")
         assert not _holds_a_part(str(refused.value), UNDERSCORED_KEY), str(refused.value)
+
+    @pytest.mark.parametrize("credential", ["query key", "header key"])
+    def test_a_file_the_portal_makes_is_recorded_without_the_key(self, wire, monkeypatch, tmp_path, credential):
+        """A portal that makes the file on request says where it is with a
+        URL that holds the key: the dataset's record of where it came from,
+        its name and its title hold no part of it."""
+        key = {"query key": f"?key={NAMED_KEY}", "header key": f"X-App-Token:{NAMED_KEY}"}[credential]
+        made = f"https://portal.example/files/x.csv?token={quote_plus(NAMED_KEY)}"
+        download = _download(wire, monkeypatch, tmp_path, key, ({"Content-Type": "text/csv"}, b"a,b\n1,2\n", None),
+                             made=lambda again: made, served=made)
+        download[0].acquire(download[1], "r1")
+        installed = download[2]
+        texts = [installed[0]["filename"], installed[0]["title"], *map(str, installed[0]["discovery_source"].values())]
+        assert len(installed) == 1 and not any(_holds_a_part(text, NAMED_KEY) for text in texts), texts
+
+    @pytest.mark.parametrize("credential", ["query key", "header key"])
+    def test_a_portal_that_could_not_make_the_file_is_told_without_the_key(
+        self, wire, monkeypatch, tmp_path, credential,
+    ):
+        """What a portal that could not make the file says, which names the
+        key, is told with no part of it."""
+        from utk_curio.backend.app.discovery.domain.errors import ProviderError
+
+        key = {"query key": f"?key={NAMED_KEY}", "header key": f"X-App-Token:{NAMED_KEY}"}[credential]
+
+        def _made(again):
+            raise ProviderError(f"Portal could not make the file (the token {NAMED_KEY} is not valid)")
+
+        download = _download(wire, monkeypatch, tmp_path, key, ({"Content-Type": "text/csv"}, b"a,b\n1,2\n", None),
+                             made=_made)
+        with pytest.raises(ProviderError, match="could not make the file") as failed:
+            download[0].acquire(download[1], "r1")
+        assert not _holds_a_part(str(failed.value), NAMED_KEY), str(failed.value)
 
 
 class TestAnAnswersHeadersAreReadInBoundedTime:
