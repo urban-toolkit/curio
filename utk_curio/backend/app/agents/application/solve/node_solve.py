@@ -195,6 +195,21 @@ def _solve_node_events(
     yield "done", done
 
 
+def _the_listing_before_the_rounds(user_key: str, project_id: str, grounding_base: dict, catalog_rows,
+                                   acting_user) -> tuple[dict, object]:
+    """``(grounding base, Finder rows)`` for the per-node Solve's rounds: as its
+    start read them, or, when it could not read the Data Catalog listing, as
+    the person the Solve runs for reads it now (``grounding._listing_read_again``),
+    as a Solve's batch reads it before a node's rounds
+    (``SolveBatch._the_listing_before_the_rounds``): for the rounds, the
+    dataflow block, the rows the node's Dataset Finder is shown and what the
+    landed code is checked against alike."""
+    if acting_user is None or (grounding_base or {}).get("catalog_read", True):
+        return grounding_base, catalog_rows
+    fresh = agents_grounding._listing_read_again(user_key, project_id, grounding_base, catalog_rows, user=acting_user)
+    return fresh if fresh is not None else (grounding_base, catalog_rows)
+
+
 def _solved_node(
     user_key: str,
     project_id: str,
@@ -227,6 +242,9 @@ def _solved_node(
     yield "solve_node_started", {
         "nodeId": node_id, "executionId": execution_id, "hasContent": had_content,
     }
+    grounding_base, catalog_rows = _the_listing_before_the_rounds(
+        user_key, project_id, grounding_base, catalog_rows, acting_user,
+    )
 
     kind = workflow_spec.content_kind(str(node.get("type") or ""), templates)
     # dev/134: a DOCUMENT kind (Vega-Lite, an AUTK grammar) goes through the

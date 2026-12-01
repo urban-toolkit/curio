@@ -1443,6 +1443,26 @@ def _catalog_reader(project_id: str):
     return _read
 
 
+def _listing_read_again(user_key: str, project_id: str, base: dict, rows, *, user) -> tuple[dict, object] | None:
+    """``(base, rows)``: a Solve's grounding base *base* (:func:`_solve_grounding_base`)
+    and the Data Catalog rows *rows* its Dataset Finders are shown, with the
+    listing as *user*, the person the Solve runs for, reads it now
+    (:func:`_catalog_listing_items`): the base's datasets by path and by id,
+    read (``catalog_read``), and the dataflow's datasets its builders'
+    dataflow block lists; and *rows* read again too when its start could not
+    read them (none, :func:`_catalog_rows_for_discovery`), else as they were.
+    None when the listing cannot be read: then nothing changes."""
+    items = _catalog_listing_items(project_id, user=user)
+    if items is None:
+        return None
+    by_path, by_id = _catalog_grounding_refs(project_id, items)
+    base = {**base, "catalog_paths": by_path, "catalog_ids": by_id, "catalog_read": True,
+            "dataflow_datasets": agents_dataflow_block.datasets_in(items)}
+    if isinstance(rows, list) and not rows:
+        rows = _catalog_rows_for_discovery(user_key, project_id, user=user)
+    return base, rows
+
+
 def _session_grounding_evidence(
     user_key: str, project_id: str, loop_ctx: dict
 ) -> tuple[list[str], dict]:

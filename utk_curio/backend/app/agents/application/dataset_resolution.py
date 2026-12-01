@@ -340,17 +340,25 @@ def held_since(kept: dict | None, node: dict | None, *, engine: str | None = Non
     return Since(changed, now - held, held - now)
 
 
+def _bare_ids(values) -> set[str]:
+    """The ids *values* write, each read bare, without its version
+    (``source_grounding.bare_dataset_id``): the one reading every step of a
+    pick compares ids by, so ``x@1`` and ``x`` are one id."""
+    return {source_grounding.bare_dataset_id(value) for value in values or () if isinstance(value, str)}
+
+
 def replaced_by_the_pick(node: dict | None, listing) -> set[str]:
     """The ids the loader *node* names that a pick on its card takes the
     place of: what sent it to its card, the ids it names that the asker's
     listing *listing* (its ids) holds none of, as #1673's rule reads them
     (``source_grounding.dataset_ids_named_by``, ``named_dataset_ids``);
     or, when it names none of those, as for a card its Finder's own chat
-    offered, the one id it names, when it names one. A dataset of the
-    listing the loader names beside them stays. None of them when the
-    listing could not be read (*listing* None): nothing then tells what sent
-    the loader to its card, so the pick names itself on the loader's one Data
-    widget alone (:func:`name_the_pick`)."""
+    offered, the one id it names, when it names one, in each spelling it
+    writes it (:func:`_bare_ids`: with its version or without, one id). A
+    dataset of the listing the loader names beside them stays. None of them
+    when the listing could not be read (*listing* None): nothing then tells
+    what sent the loader to its card, so the pick names itself on the
+    loader's one Data widget alone (:func:`name_the_pick`)."""
     if listing is None:
         return set()
     own = source_grounding.dataset_ids_named_by(node)
@@ -359,7 +367,7 @@ def replaced_by_the_pick(node: dict | None, listing) -> set[str]:
         return unheld
     goal = str((node or {}).get("goal") or "") if isinstance(node, dict) else ""
     named = own | source_grounding.named_dataset_ids([goal], listing or ())
-    return named if len(named) == 1 else set()
+    return named if len(_bare_ids(named)) == 1 else set()
 
 
 def _plain_dataset_widgets(node: dict) -> list[dict]:
@@ -453,39 +461,44 @@ def _named_now(picks, key: object) -> str | None:
 def pick_plan(node: dict | None, picks, replaced) -> dict | None:
     """Which Data widgets of the loader *node* the picks *picks* name their
     datasets on, read when the pick is made, in place of *replaced*
-    (:func:`replaced_by_the_pick`): ``{"paired", "targets"}``, each target a
+    (:func:`replaced_by_the_pick`): ``{"targets", "beyond"}``, each target a
     widget, by its place among the widgets a pick may name
     (:func:`_plain_dataset_widgets`, ``at``), what it held then (``held``)
     and the pick it takes (``pick``, :func:`_pick_key`), None for a widget
-    no pick is left for. None when no pick names a Data Catalog dataset, now
-    or once its download lands.
+    no pick is left for; ``beyond``, the goal's word that names the picks no
+    widget takes: the replaced id, read bare, of the last target whose id
+    the goal writes when the pick is made, else None, kept so that a word
+    renamed since does not pass it on. None when no pick names a Data
+    Catalog dataset, now or once its download lands.
 
     The picks that name a dataset count in the order they were picked, a
     download still running among them. The loader's one widget, or the one
     of several that holds a replaced id, takes the first of them whatever it
-    holds. Several that hold a replaced id (``paired``) take one pick each,
-    in their order, and a widget no pick is left for keeps what it holds. So
-    a pick lands on its own widget beside a download, and the download, which
-    names its dataset only when it lands, lands on its own
-    (:func:`name_the_pick`). A download that fails is no pick any more: each
-    widget that waited for it takes a pick left that no widget holds or
-    waits for, and every other widget keeps its own
-    (:func:`_plan_for_the_picks_left`)."""
+    holds. Several that hold a replaced id take one pick each, in their
+    order, and a widget no pick is left for keeps what it holds; the picks
+    left over are named in the goal (:func:`name_the_pick`). Ids are read
+    bare (:func:`_bare_ids`). So a pick lands on its own widget beside a
+    download, and the download, which names its dataset only when it lands,
+    lands on its own. A download that fails is no pick any more: each widget
+    that waited for it takes a pick left that no widget holds or waits for,
+    and every other widget keeps its own (:func:`_plan_for_the_picks_left`)."""
     if not isinstance(node, dict):
         return None
     sources = _dataset_picks(picks)
     if not sources:
         return None
-    named = {str(pick["datasetId"]) for pick in sources if pick.get("datasetId")}
-    gone = {str(dataset_id) for dataset_id in replaced or ()} - named
+    gone = _bare_ids(replaced) - _bare_ids(pick.get("datasetId") for pick in sources)
     held = [_widget_holds(widget) for widget in _plain_dataset_widgets(node)]
     targets = list(range(len(held))) if len(held) == 1 else [
-        at for at, value in enumerate(held) if isinstance(value, str) and value in gone
+        at for at, value in enumerate(held) if isinstance(value, str) and source_grounding.bare_dataset_id(value) in gone
     ]
-    return {"paired": len(targets) > 1, "targets": [
+    goal = node.get("goal") if isinstance(node.get("goal"), str) else ""
+    written = [source_grounding.bare_dataset_id(held[at]) for at in targets if isinstance(held[at], str)]
+    return {"targets": [
         {"at": at, "held": held[at], "pick": _pick_key(sources[order]) if order < len(sources) else None}
         for order, at in enumerate(targets)
-    ]}
+    ], "beyond": next((word for word in reversed(written)
+                       if word in gone and source_grounding.dataset_id_places(goal, {word})), None)}
 
 
 def _plan_for_the_picks_left(node: dict | None, picks, replaced, plan: object) -> dict | None:
@@ -499,11 +512,11 @@ def _plan_for_the_picks_left(node: dict | None, picks, replaced, plan: object) -
     keeps what it holds, as one no pick was left for does, and the plan
     keeps every widget of them, so each goal word reads what all its widgets
     hold; the one widget that took the first pick takes the first pick no
-    widget holds, else the first pick, as it would at the pick. With several
-    widgets each goal word for what a widget held gives way to what that
-    widget holds; with the loader's one widget its goal's words give way to
-    every pick, as when the pick was made. A record kept before plans reads
-    one off the loader (:func:`pick_plan`)."""
+    widget holds, else the first pick, as it would at the pick. Ids are read
+    bare (:func:`_bare_ids`), so a pick another widget holds with its
+    version or without is held. The goal's words follow by the one rule of
+    the pick (:func:`name_the_pick`). A record kept before plans reads one off
+    the loader (:func:`pick_plan`)."""
     if not isinstance(node, dict):
         return None
     if not isinstance(plan, dict):
@@ -513,6 +526,7 @@ def _plan_for_the_picks_left(node: dict | None, picks, replaced, plan: object) -
         return None
     plain = _plain_dataset_widgets(node)
     holds = [_widget_holds(widget) for widget in plain]
+    held_ids = _bare_ids(holds)
     planned = [target for target in plan.get("targets") or [] if isinstance(target, dict)]
     several = len(planned) > 1
 
@@ -521,7 +535,7 @@ def _plan_for_the_picks_left(node: dict | None, picks, replaced, plan: object) -
         return isinstance(at, int) and 0 <= at < len(plain) and holds[at] == target.get("held")
 
     kept = [_the_pick_of(picks, target.get("pick")) for target in planned if _waits(target)]
-    unheld = [pick for pick in sources if not (pick.get("datasetId") and str(pick["datasetId"]) in holds)]
+    unheld = [pick for pick in sources if not (_bare_ids([pick.get("datasetId")]) & held_ids)]
     free = [pick for pick in unheld if not any(pick is own for own in kept)]
     targets: list[dict] = []
     for target in planned:
@@ -533,7 +547,7 @@ def _plan_for_the_picks_left(node: dict | None, picks, replaced, plan: object) -
             pick = free.pop(0) if free else (None if several else (unheld or sources)[0])
             target = {"at": target["at"], "held": target.get("held"), "pick": None if pick is None else _pick_key(pick)}
         targets.append(target)
-    return {"paired": len(plain) > 1, "targets": targets}
+    return {"targets": targets, "beyond": plan.get("beyond")}
 
 
 def name_the_pick(node: dict | None, picks, replaced, plan: dict | None = None) -> bool:
@@ -545,13 +559,23 @@ def name_the_pick(node: dict | None, picks, replaced, plan: dict | None = None) 
     whose download still runs names its dataset when it lands
     (:func:`settle_acquisitions`), a widget that took its pick already takes
     nothing again, and a widget no pick was left for keeps what it holds.
-    When the picks went one to each of several widgets, each word its goal
-    writes as a replaced id gives way to what the widgets that held it hold
-    then, each dataset once, in the widgets' order, once none of them waits
-    for a download: two widgets that held one id are both named by its
-    word, and a word one of them keeps the id of waits until nothing
-    downloads, so that it is renamed once. Else each such word gives way to
-    all the picked ones, once none of them still downloads
+
+    Each word the goal writes as a replaced id that a widget held gives way
+    to what the widgets that held it hold then, each dataset once, in the
+    widgets' order, once none of them waits for a download; the word of the
+    last of them whose id the goal writes names after them the picks no
+    widget takes (:func:`_picks_beyond_the_widgets`), once none of those
+    downloads either. So the loader's one widget's word names every pick,
+    its own first, at the pick and after a download fails alike, and so does
+    the word of the one widget of several that held a replaced id; and the
+    picks beyond several widgets are named where the goal names the last
+    one's. When the goal writes such a word once for each of its widgets,
+    two or more, each place names its own widget's (the last place, the
+    picks beyond the widgets too), as the picks went one to each. A word one
+    of its widgets keeps the id of waits until nothing downloads, so that it
+    is renamed once, and one every widget of which keeps the id stays as the
+    goal wrote it. Each replaced word no widget held gives way to every
+    picked dataset, once none of them still downloads
     (``source_grounding.renamed_dataset_ids``). The batched dev check of
     11-30 found the widget and the goal still naming the old id after a pick,
     while the loader's code loaded the pick (side finding 4). Changes *node*
@@ -564,21 +588,26 @@ def name_the_pick(node: dict | None, picks, replaced, plan: dict | None = None) 
     plan = plan if isinstance(plan, dict) else pick_plan(node, picks, replaced)
     if plan is None:
         return False
-    sources = _dataset_picks(picks)
-    named = list(dict.fromkeys(str(pick["datasetId"]) for pick in sources if pick.get("datasetId")))
-    downloading = any(_names_no_dataset_yet(pick) for pick in sources)
-    # An id as its words and widgets may write it, with its version or
-    # without (``source_grounding.bare_dataset_id``), read one way.
-    bare = source_grounding.bare_dataset_id
-    gone = {bare(str(dataset_id)) for dataset_id in replaced or ()} - {bare(dataset_id) for dataset_id in named}
+    targets = [target for target in plan.get("targets") or [] if isinstance(target, dict)]
+    took, changed = _named_on_the_widgets(node, picks, targets)
+    goal = node.get("goal")
+    if isinstance(goal, str):
+        renamed = _goal_naming_the_pick(goal, picks, replaced, targets, took, plan.get("beyond"))
+        if renamed != goal:
+            node["goal"] = renamed
+            changed = True
+    return changed
+
+
+def _named_on_the_widgets(node: dict, picks, targets: list[dict]) -> tuple[dict[str, list], bool]:
+    """``(took, changed)``: each target of a pick plan (:func:`pick_plan`)
+    named on its widget of *node* (:func:`name_the_pick`), and what each
+    holds once named, by the id it held, read bare, in the widgets' order:
+    None for one whose pick names no dataset yet."""
     plain = _plain_dataset_widgets(node)
-    # What each widget that held a replaced id holds once named, by the id it
-    # held, in the widgets' order; None for one whose pick names no dataset yet.
     took: dict[str, list] = {}
     changed = False
-    for target in plan.get("targets") or []:
-        if not isinstance(target, dict):
-            continue
+    for target in targets:
         at = target.get("at")
         widget = plain[at] if isinstance(at, int) and 0 <= at < len(plain) else None
         own = target.get("pick")
@@ -590,33 +619,72 @@ def name_the_pick(node: dict | None, picks, replaced, plan: dict | None = None) 
                 and holds == target.get("held") and holds != dataset_id):
             widget["value"] = holds = dataset_id
             changed = True
-        if plan.get("paired"):
-            took.setdefault(bare(str(target.get("held"))), []).append(None if dataset_id is None else holds)
-    goal = node.get("goal")
-    if isinstance(goal, str):
-        renamed = goal
-        for word in sorted(gone):
-            if word in took:
-                values = took[word]
-                kept = [value is not None and bare(str(value)) == word for value in values]
-                # A word that a widget keeping the id still writes after its
-                # renaming waits until nothing downloads, so that it is renamed
-                # once: the record lets go of what the pick replaced then. One
-                # every widget of which keeps the id stays as the goal wrote it.
-                waits = None in values or all(kept) or (downloading and any(kept))
-                # Each dataset once, as the first widget that holds it writes it.
-                firsts: dict[str, str] = {}
-                for value in values:
-                    firsts.setdefault(bare(str(value)), str(value))
-                new = None if waits else " and ".join(firsts.values())
-            else:
-                new = None if downloading else " and ".join(named)
-            if new:
-                renamed = source_grounding.renamed_dataset_ids(renamed, {word}, new)
-        if renamed != goal:
-            node["goal"] = renamed
-            changed = True
-    return changed
+        took.setdefault(source_grounding.bare_dataset_id(str(target.get("held"))), []).append(
+            None if dataset_id is None else holds)
+    return took, changed
+
+
+def _picks_beyond_the_widgets(picks, targets: list[dict]) -> list:
+    """What each pick of *picks* that names a Data Catalog dataset, now or
+    once its download lands (:func:`_dataset_picks`), and that no target of a
+    pick plan takes, names now, in the order picked: a catalog pick's
+    dataset, a download's once it lands, None while it runs."""
+    owned = [_the_pick_of(picks, target.get("pick")) for target in targets]
+    return [_named_now(picks, _pick_key(pick)) for pick in _dataset_picks(picks)
+            if not any(pick is own for own in owned)]
+
+
+def _goal_naming_the_pick(goal: str, picks, replaced, targets: list[dict], took: dict[str, list],
+                          last: str | None) -> str:
+    """*goal* with each word it writes as a replaced id given way to what
+    the pick names in its place (:func:`name_the_pick`): *took*, what the
+    widgets that held each replaced id hold, by that id read bare, and the
+    picks no widget takes after what *last*'s widgets hold, the word the
+    plan gives them (:func:`pick_plan`'s ``beyond``)."""
+    sources = _dataset_picks(picks)
+    named = list(dict.fromkeys(str(pick["datasetId"]) for pick in sources if pick.get("datasetId")))
+    downloading = any(_names_no_dataset_yet(pick) for pick in sources)
+    gone = _bare_ids(replaced) - _bare_ids(named)
+    beyond = _picks_beyond_the_widgets(picks, targets)
+    renamed = goal
+    for word in sorted(gone):
+        if word in took:
+            new = _what_its_word_names(took[word], beyond if word == last else [], word, downloading,
+                                       source_grounding.dataset_id_places(renamed, {word}))
+        else:
+            new = None if downloading else " and ".join(named)
+        if new:
+            renamed = source_grounding.renamed_dataset_ids(renamed, {word}, new)
+    return renamed
+
+
+def _what_its_word_names(values: list, beyond: list, word: str, downloading: bool, places: int):
+    """What the goal's word for the replaced id *word* gives way to, the
+    widgets that held it holding *values* and its word naming *beyond*, the
+    picks no widget takes, after them: None while it waits (:func:`name_the_pick`);
+    one text for each of its *places* when it writes the word once for each
+    of two or more widgets; else one text."""
+    kept = [value is not None and source_grounding.bare_dataset_id(str(value)) == word for value in values]
+    # A word that a widget keeping the id still writes after its renaming
+    # waits until nothing downloads, so that it is renamed once: the record
+    # lets go of what the pick replaced then. So does the word that names the
+    # picks no widget takes, while one of them, or a widget's own download
+    # that a failure would give one of them in its place, still runs. One
+    # every widget of which keeps the id stays as the goal wrote it.
+    if None in values or all(kept) or (downloading and (any(kept) or beyond)):
+        return None
+    if 1 < len(values) == places:
+        return [_each_once([value, *(beyond if at == len(values) - 1 else [])]) for at, value in enumerate(values)]
+    return _each_once([*values, *beyond])
+
+
+def _each_once(values) -> str:
+    """*values* joined with "and", each dataset once, as the first that holds
+    it writes it."""
+    firsts: dict[str, str] = {}
+    for value in values:
+        firsts.setdefault(source_grounding.bare_dataset_id(str(value)), str(value))
+    return " and ".join(firsts.values())
 
 
 def _node_of(spec: dict | None, record: dict | None) -> dict | None:
