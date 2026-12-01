@@ -18,6 +18,7 @@ from typing import Iterable, List, Optional
 from uuid import uuid4
 
 from utk_curio.backend.extensions import commit_with_retry, db
+from utk_curio.common import redaction
 from utk_curio.backend.app.runs.models import (
     ACTIVE_RUN_STATUSES,
     RUN_STATUSES,
@@ -58,10 +59,13 @@ def _check(value, allowed, field: str) -> None:
 
 
 def _tail(text) -> Optional[str]:
+    """The end of a step's text that its row keeps: what the run engine
+    kept of what its node printed (``run_engine._tail``), within this bound
+    already, or what a tab says of a node only the browser runs, whose run
+    is handed no key; cut as a kept tail is (``redaction.redact_tail``)."""
     if text is None:
         return None
-    text = str(text)
-    return text[-TAIL_CHARS:]
+    return redaction.redact_tail(str(text), None, TAIL_CHARS)
 
 
 def _naive_utc(moment: datetime) -> datetime:

@@ -615,6 +615,14 @@ def _run_thread(
         reply, _status = run_node(user, token, node_run)
         return reply
 
+    def keys(step, code):
+        # The keys a step's run is handed, as Play's run of a Python node
+        # resolves them (``node_exec.resolve_secrets``): the end of what it
+        # printed is kept without them.
+        if step.autk_data or step.engine == "javascript":
+            return None
+        return node_exec.resolve_secrets(code, db.session.get(User, user_id))
+
     def read(step, input_ref, slot):
         # The value on one of the step's circles, for a dataset widget it
         # picks, read as the step's own run reads that input.
@@ -636,7 +644,7 @@ def _run_thread(
     counted = False
     try:
         runs_repo.update_run(run_id, status="running", started_at=datetime.now(timezone.utc))
-        for kind, payload in run_events(plan, execute, cancelled=cancelled, wrap=wrap, read=read):
+        for kind, payload in run_events(plan, execute, cancelled=cancelled, wrap=wrap, read=read, keys=keys):
             if kind == "step_started":
                 runs_repo.update_step(
                     run_id, payload["nodeId"], status="running", started_at=_at(payload["startedAt"]),

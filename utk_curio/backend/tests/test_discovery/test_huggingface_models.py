@@ -893,7 +893,7 @@ class TestAWholePathWindowsHolds:
                 fetched.append(url)
                 sink(b"data")
 
-        monkeypatch.setattr(model_acquire, "_long_paths_off", lambda: long_paths_off, raising=False)
+        monkeypatch.setattr(model_acquire, "_long_paths_off", lambda: long_paths_off)
         provider = _provider()
         provider.transport = Writes()
         acquire_ = model_acquire.ModelAcquire(user=None, user_key="alice", provider_for=lambda m: provider)

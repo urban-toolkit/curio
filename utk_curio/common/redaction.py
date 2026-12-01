@@ -23,11 +23,13 @@ value, a word, or a run of them. A text that still holds a value once its
 URL escapes, its JSON escapes and its HTML character references are read,
 to their end, and its JSON escapes in part too (:func:`_each_reading`), is
 replaced whole by :func:`redact_text`, the rule for a text that is kept, and
-:func:`redact_cut` keeps it so when it is cut; so is one whose escapes
-still change it after :data:`DECODE_BUDGET`, or whose whole pieces take more
-than :data:`PIECES_BUDGET` to look for. A key a keyless server takes in a
-real one's place (:data:`PLACEHOLDERS`) is no secret: nothing is taken out
-for it.
+:func:`redact_cut` keeps it so when it is cut, :func:`redact_tail` when its
+end is kept, and :func:`redact_lines` a line at a time, as what a node
+printed is kept; so is one whose escapes still change it after
+:data:`DECODE_BUDGET`, or whose whole pieces take more than
+:data:`PIECES_BUDGET` to look for. A key a keyless server takes in a real
+one's place (:data:`PLACEHOLDERS`) is no secret: nothing is taken out for
+it.
 """
 
 from __future__ import annotations
@@ -608,6 +610,49 @@ def redact_cut(
         return cut
     name = _held_name(cut, values)
     return cut if name is None else template.format(name=name)[:limit]
+
+
+def redact_tail(
+    text: str | None, values: Mapping[str, str] | None, limit: int, *, template: str = REDACTED_TEMPLATE,
+) -> str:
+    """The last *limit* characters of *text*, as a text kept to its end keeps
+    them: each value taken out of the whole wherever :func:`redact` finds it,
+    so the cut splits none, then cut. A cut can start a longer word right at
+    a short value that the word held only as a part of it, which then stands
+    whole at the start, or start a word or an escape that is then read
+    otherwise: a tail that holds a value in a form the redactor reads
+    (:func:`_held_name`), cut or not, is replaced whole by *template* for the
+    value's name. The whole is not read by :func:`redact_text`, which would
+    replace a long text whole past its budget: what a node printed is read so
+    where it is made (:func:`redact_lines`, and the sandbox's stderr), and
+    its tail here, whose reading *limit* bounds."""
+    out = redact("" if text is None else str(text), values, template=template) or ""
+    tail = out[-limit:] if limit > 0 else ""
+    if not _secrets(values):
+        return tail
+    name = _held_name(tail, values)
+    return tail if name is None else template.format(name=name)[:limit]
+
+
+def redact_lines(
+    text: str | None, values: Mapping[str, str] | None, *, limit: int | None = None,
+    count: int | None = None, template: str = REDACTED_TEMPLATE,
+) -> list[str]:
+    """The lines of *text* that a node printed, as Curio keeps them: those
+    that are not empty, the first *count* when given, each kept by the rule
+    for a kept text (:func:`redact_text`), and cut to *limit* characters when
+    given (:func:`redact_cut`). Each value is taken out of the whole first,
+    wherever :func:`redact` finds it, so a value a line break splits goes
+    too. A line that still holds one in a form the redactor reads is
+    replaced whole, and no other line: each line's readings have a budget of
+    their own, so a long output is never replaced whole."""
+    whole = redact("" if text is None else str(text), values, template=template) or ""
+    lines = [line for line in whole.split("\n") if line]
+    if count is not None:
+        lines = lines[:count]
+    if limit is None:
+        return [redact_text(line, values, template=template) for line in lines]
+    return [redact_cut(line, values, limit, template=template) for line in lines]
 
 
 def map_texts(value, change: Callable[[str], str]):

@@ -58,6 +58,7 @@ from utk_curio.backend.app.execution import workflow_spec
 from utk_curio.backend.app.execution.code_references import node_run_code
 from utk_curio.backend.app.packages import service as packages_services
 from utk_curio.backend.app.agents.domain import agent_text
+from utk_curio.common import redaction
 
 log = logging.getLogger(__name__)
 
@@ -322,7 +323,11 @@ class VerifiedRounds:
                 f"{' (' + str(recorded_failure.get('ranAt')) + ')' if recorded_failure.get('ranAt') else ''}"
                 f": {failure_text.summary(recorded_failure['stderr'], limit=200)}"
             )
-            self.previous_error = str(recorded_failure["stderr"])[-2000:]
+            # Its end, holding none of the keys the code that failed, the
+            # node's, was handed (step 5.37).
+            self.previous_error = redaction.redact_tail(
+                str(recorded_failure["stderr"]), self._keys_of(self.node.get("content")), 2000,
+            )
 
     def _seed_from_carry_forward(self) -> None:
         carry_forward = self.carry_forward
@@ -336,7 +341,10 @@ class VerifiedRounds:
             self.previous_attempt = (
                 str(carry_forward.get("code") or "")[:6000] or self.previous_attempt
             )
-            self.previous_error = str(carry_forward["error"])[-2000:]
+            # Its end, holding none of the keys its code was handed (step 5.37).
+            self.previous_error = redaction.redact_tail(
+                str(carry_forward["error"]), self._keys_of(carry_forward.get("code")), 2000,
+            )
             self.refused = str(carry_forward.get("kind") or "") or None
             self.rounds_trace.append(
                 "carrying forward the previous attempt's error: "
@@ -713,10 +721,15 @@ class VerifiedRounds:
     def _round_secrets(self):
         # dev/116: the connection keys THIS candidate names, resolved per round
         # so a correction that adopts curio_secret("<name>") runs with it.
+        return self._keys_of(self.candidate)
+
+    def _keys_of(self, code):
+        """The connection keys *code* names, as a round resolves them: those
+        a run of it is handed, and a failure of it is kept without."""
         if self.secrets_fn is None:
             return None
         try:
-            return self.secrets_fn([self.candidate]) or None
+            return self.secrets_fn([str(code or "")]) or None
         except Exception:
             return None
 
@@ -1180,7 +1193,10 @@ class VerifiedRounds:
         elif round_evidence.get("detail"):
             attempt["detail"] = str(round_evidence["detail"])[:agents_budgets.ATTEMPT_DETAIL_CHARS]
         if round_evidence.get("stderrTail"):
-            attempt["stderrTail"] = str(round_evidence["stderrTail"])[-agents_budgets.ATTEMPT_STDERR_CHARS:]
+            # Its end, holding none of the keys the round was handed (step 5.37).
+            attempt["stderrTail"] = redaction.redact_tail(
+                str(round_evidence["stderrTail"]), self.secrets, agents_budgets.ATTEMPT_STDERR_CHARS,
+            )
         if round_evidence.get("outputDataType"):
             attempt["outputDataType"] = round_evidence["outputDataType"]
         if round_evidence.get("durationMs") is not None:

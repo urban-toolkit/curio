@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import sys
 import time
 import uuid
 from pathlib import Path
@@ -57,6 +58,56 @@ CHECKPOINT_DIR = "checkpoint"
 #: ImageNet's, which a preprocessor config that names none means.
 _IMAGENET_MEAN = [0.485, 0.456, 0.406]
 _IMAGENET_STD = [0.229, 0.224, 0.225]
+
+#: The most characters a file's whole path may have on Windows while long
+#: paths are off, its default: ``MAX_PATH``, 260, less the character that
+#: ends a path.
+WINDOWS_PATH_CHARS = 259
+#: The most a folder's may have there: ``MAX_PATH`` less the 12 an 8.3 name
+#: in it needs, less the character that ends a path.
+WINDOWS_FOLDER_CHARS = 247
+
+
+def _long_paths_off() -> bool:
+    """Whether this is Windows with long paths off, where a whole path may
+    have at most :data:`WINDOWS_PATH_CHARS` characters and a folder's
+    :data:`WINDOWS_FOLDER_CHARS`. Windows says so for this process, by its
+    setting and Python's own (``RtlAreLongPathsEnabled``); off when it
+    cannot be asked."""
+    if sys.platform != "win32":
+        return False
+    try:
+        import ctypes
+
+        return not ctypes.WinDLL("ntdll").RtlAreLongPathsEnabled()
+    except (AttributeError, OSError):
+        return True
+
+
+def _windows_refusal(plan: ModelPlan, root: Path) -> CapabilityUnsupported | None:
+    """The refusal of *plan* on Windows with long paths off, when a file of
+    it would download under *root* at a path, its download suffix with it,
+    longer than :data:`WINDOWS_PATH_CHARS`, or in a folder longer than
+    :data:`WINDOWS_FOLDER_CHARS`: Windows would refuse to write it, in its
+    own words. None anywhere else, and when every file fits."""
+    if not _long_paths_off():
+        return None
+    for path, _size in plan.files:
+        placed = root / path
+        file_chars = len(str(placed)) + len(PART_SUFFIX)
+        folder_chars = len(str(placed.parent))
+        if file_chars > WINDOWS_PATH_CHARS:
+            said = f"its path would be {file_chars} characters long, and Windows takes {WINDOWS_PATH_CHARS}"
+        elif folder_chars > WINDOWS_FOLDER_CHARS:
+            said = (f"its folder's path would be {folder_chars} characters long, "
+                    f"and Windows takes {WINDOWS_FOLDER_CHARS}")
+        else:
+            continue
+        return CapabilityUnsupported(
+            f"{plan.repo} lists a file Windows cannot store here while long paths are off, {path!r}: "
+            f"{said}. Turn on long paths in Windows, or start Curio from a folder with a shorter path"
+        )
+    return None
 
 
 def labels_of(config: dict[str, Any]) -> list[str]:
@@ -186,13 +237,18 @@ class ModelAcquire:
         checked before its first file is fetched by the rule its provider
         reads a listing with (``unwritable_file``): each file lands under a
         name of its own, which no other file, and no download in progress,
-        shares once case is folded."""
+        shares once case is folded. On Windows with long paths off, each
+        file's whole path there, and its folder's, must fit what Windows
+        takes (:func:`_windows_refusal`)."""
         unsafe = unwritable_file(path for path, _size in plan.files)
         if unsafe is not None:
             raise unwritable(plan.repo, unsafe)
         total = plan.total_bytes
         done = 0
         root = target.resolve()
+        too_long = _windows_refusal(plan, root)
+        if too_long is not None:
+            raise too_long
         for index, (path, size) in enumerate(plan.files, start=1):
             if cancelled is not None and cancelled():
                 raise Cancelled()

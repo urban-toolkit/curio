@@ -50,6 +50,7 @@ import time
 
 from utk_curio.backend.app.execution.run_text import WITHHELD as _TEXT_WITHHELD
 from utk_curio.backend.app.projects import storage as projects_storage
+from utk_curio.common import redaction
 
 _STDERR_TAIL_CHARS = 4000
 _STDOUT_TAIL_CHARS = 2000
@@ -142,6 +143,7 @@ def record_execution(
     kind: str = "",
     ran_by: str | None = None,
     reads: dict | None = None,
+    secrets: dict | None = None,
 ) -> None:
     """Persist one execution outcome. Best-effort: never raises.
 
@@ -154,7 +156,9 @@ def record_execution(
     *ran_by* is the storage key of the account whose run it is, the store's
     own (*user_key*) when not given; *reads* what the run read
     (``run_text.reads``), left out when the caller does not know it, so no
-    one but its runner reads what it printed.
+    one but its runner reads what it printed. *secrets* are the keys the run
+    was handed, which the ends of what it printed are kept without
+    (``redaction.redact_tail``).
     """
     try:
         out = output if isinstance(output, dict) else {}
@@ -188,8 +192,10 @@ def record_execution(
         record = {
             "nodeId": node_id,
             "status": recorded_status,
-            "stderrTail": stderr_text[-_STDERR_TAIL_CHARS:],
-            "stdoutTail": stdout_text[-_STDOUT_TAIL_CHARS:],
+            # The ends of what the run printed, holding none of the keys it
+            # was handed in a form the redactor reads (step 5.37).
+            "stderrTail": redaction.redact_tail(stderr_text, secrets, _STDERR_TAIL_CHARS),
+            "stdoutTail": redaction.redact_tail(stdout_text, secrets, _STDOUT_TAIL_CHARS),
             "output": {
                 "path": str(out.get("path") or ""),
                 "dataType": str(out.get("dataType") or ""),
@@ -422,7 +428,8 @@ def last_failure(user_key: str, project_id: str, node_id: str, *, seen=None) -> 
     stderr = str(record.get("stderrTail") or "")
     return {
         "codeSha256": str(record.get("executedCodeSha256") or ""),
-        "stderr": stderr[-_FAILURE_STDERR_CHARS:],
+        # The record's own kept tail, within this bound already (step 5.37).
+        "stderr": redaction.redact_tail(stderr, None, _FAILURE_STDERR_CHARS),
         "ranAt": str(record.get("startedAt") or record.get("updatedAt") or ""),
         # dev/135: the record says where it came from; the legacy word "play"
         # is what a sandbox run has always been called in this projection.
