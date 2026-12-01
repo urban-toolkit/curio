@@ -34,8 +34,10 @@ Two byte bounds, deliberately separate:
   enforced against bytes actually written.
 
 Every body is read through http.client's reader, a read at a time, and
-decoded no further than each read asks (:func:`_read`). Every request has a
-deadline (:class:`Deadline`), every hop and the body's read together:
+decoded no further than each read asks (:func:`_read`): an answer coded
+otherwise than one gzip layer is refused (:func:`_check_coding`). Every
+request has a deadline (:class:`Deadline`), every hop and the body's read
+together, each name lookup and connection attempt among them:
 :data:`DEADLINE_S` for a :func:`fetch`, :data:`DOWNLOAD_DEADLINE_S` for a
 :func:`download`. No request carries a credential of the server's
 environment (:func:`_own_credentials`).
@@ -49,6 +51,7 @@ import functools
 import hashlib
 import re
 import socket
+import sys
 import threading
 import time
 from dataclasses import dataclass, field
@@ -93,6 +96,11 @@ DOWNLOAD_DEADLINE_S = 6 * 60 * 60
 #: The longest line http.client reads of an answer's framing, a chunk-size
 #: line among them (its ``_MAXLINE``).
 _LONGEST_LINE = 64 * 1024
+#: The one coding egress reads a body in (``Content-Encoding``): one gzip
+#: layer, which urllib3 2.6 and later decode a read at a time. A fetch asks
+#: for it, a download and Discovery's metadata for none, and a server may
+#: still send it.
+_READ_CODINGS = ("gzip", "x-gzip")
 
 
 @dataclass
@@ -136,12 +144,15 @@ class Deadline:
     """When one egress request must have ended: every hop of it, a redirect's
     included, and its body's read, together.
 
-    Each connection a hop opens is watched (:meth:`watch`, called as the
-    egress session's connections open their sockets, :func:`_opened`): at
-    the deadline it is shut, so a read still waiting for the server's next
-    bytes ends then, however the server paces them, and the request is
-    refused (:meth:`check`, which :func:`send` and every read of a body
-    run). :meth:`stop` lets the connections go once the request is over."""
+    A hop's name lookups are waited for no longer than what is left of it
+    (:func:`_looked_up`), and each address the lookup gives is dialled with
+    no more than that (:func:`_connect`). Each connection a hop opens is then
+    watched (:meth:`watch`, called as the egress session's connections open
+    their sockets, :func:`_opened`): at the deadline it is shut, so a read
+    still waiting for the server's next bytes ends then, however the server
+    paces them, and the request is refused (:meth:`check`, which
+    :func:`send` and every read of a body run). :meth:`stop` lets the
+    connections go once the request is over."""
 
     def __init__(self, seconds: float) -> None:
         self.seconds = seconds
@@ -192,16 +203,22 @@ class Deadline:
         for held, own in watched:
             _shut_down(held, own)
 
+    def let_go(self) -> None:
+        """Let the connections watched so far go, while the deadline still
+        runs: their hops' answers are closed."""
+        with self._lock:
+            watched, self._watched = self._watched, []
+        for held, own in watched:
+            if own:
+                held.close()
+
     def stop(self) -> None:
         """Let the watched connections go: the request is over."""
         with self._lock:
             timer, self._timer = self._timer, None
-            watched, self._watched = self._watched, []
         if timer is not None:
             timer.cancel()
-        for held, own in watched:
-            if own:
-                held.close()
+        self.let_go()
 
 
 def _shut_down(held, own: bool) -> None:
@@ -229,13 +246,58 @@ def deadline_of(seconds: float):
     if current is not None:
         yield current
         return
-    deadline = Deadline(seconds)
+    with _deadline_for(seconds) as deadline:
+        yield deadline
+
+
+@contextlib.contextmanager
+def _deadline_for(seconds: float):
+    """A deadline of *seconds* for the block, a :func:`fetch` or a
+    :func:`download`, or what is left of the one it runs within when that
+    is sooner: every request the block sends keeps to it
+    (:func:`deadline_of`), and the block's end lets it go."""
+    outer = _DEADLINE.get()
+    deadline = Deadline(seconds if outer is None else min(seconds, outer.remaining()))
     token = _DEADLINE.set(deadline)
     try:
         yield deadline
     finally:
         _DEADLINE.reset(token)
         deadline.stop()
+
+
+def _looked_up(lookup, deadline: Deadline):
+    """``lookup()``, a name lookup, waited for no longer than what is left
+    of *deadline*: on a thread of its own, which the system's resolver ends
+    in its own time. Past the deadline the request is refused."""
+    outcome: dict = {}
+    done = threading.Event()
+
+    def _look() -> None:
+        try:
+            outcome["found"] = lookup()
+        except BaseException as exc:  # noqa: BLE001 - handed to the thread that waits
+            outcome["failed"] = exc
+        finally:
+            done.set()
+
+    threading.Thread(target=_look, name="egress-lookup", daemon=True).start()
+    while not done.wait(deadline.remaining()):
+        deadline.check()
+    if "failed" in outcome:
+        raise outcome["failed"]
+    return outcome["found"]
+
+
+def _resolver_within(resolver, deadline: Deadline):
+    """*resolver*, or the address policy's own, asked within *deadline*
+    (:func:`_looked_up`)."""
+    from utk_curio.backend.app.common import egress_policy
+
+    def _resolve(host: str):
+        return _looked_up(lambda: (resolver or egress_policy._default_resolver)(host), deadline)
+
+    return _resolve
 
 
 def _opened(sock) -> None:
@@ -246,17 +308,69 @@ def _opened(sock) -> None:
         deadline.watch(sock)
 
 
+def _connect(connection, deadline: Deadline):
+    """The socket of *connection*, a urllib3 connection, connected as urllib3
+    connects one (its ``create_connection``) but within *deadline*: its name
+    looked up for no longer than what is left of the deadline
+    (:func:`_looked_up`), and each address the lookup gives dialled with no
+    more than what is left of it, where urllib3 dials each with the whole
+    timeout."""
+    from urllib3.exceptions import ConnectTimeoutError, NameResolutionError, NewConnectionError
+    from urllib3.util.connection import allowed_gai_family, create_connection
+
+    host = connection._dns_host.strip("[]")
+    timeout = connection.timeout if isinstance(connection.timeout, (int, float)) else None
+    try:
+        found = _looked_up(
+            lambda: socket.getaddrinfo(host, connection.port, allowed_gai_family(), socket.SOCK_STREAM), deadline
+        )
+    except socket.gaierror as exc:
+        raise NameResolutionError(connection.host, connection, exc) from exc
+    except EgressRefused as refused:
+        raise ConnectTimeoutError(connection, str(refused)) from None
+    failure: OSError | None = None
+    for address in dict.fromkeys(entry[4][:2] for entry in found):
+        left = deadline.remaining()
+        if left <= 0:
+            break
+        try:
+            sock = create_connection(
+                address, left if timeout is None else min(timeout, left),
+                source_address=connection.source_address, socket_options=connection.socket_options,
+            )
+        except OSError as exc:
+            failure = exc
+            continue
+        sys.audit("http.client.connect", connection, connection.host, connection.port)
+        return sock
+    if failure is not None and not isinstance(failure, TimeoutError) and not deadline.passed:
+        raise NewConnectionError(connection, f"Failed to establish a new connection: {failure}") from failure
+    if not found:
+        raise NewConnectionError(connection, "Failed to establish a new connection: the name has no address")
+    raise ConnectTimeoutError(connection, f"Connection to {connection.host} timed out")
+
+
 @functools.cache
 def _watched_pool(pool):
-    """*pool*, a urllib3 connection pool class, whose connections call
-    :func:`_opened` as each opens its socket; *pool* itself when it is one."""
+    """*pool*, a urllib3 connection pool class, whose connections are watched
+    by the deadline of the request being sent (:func:`_opened`) as each opens
+    its socket, and connect within it (:func:`_connect`) unless they connect
+    their own way, as a SOCKS proxy's do; *pool* itself when it is one."""
     if getattr(pool, "_egress_watched", False):
         return pool
+    from urllib3.connection import HTTPConnection
+
+    own_way = pool.ConnectionCls._new_conn is not HTTPConnection._new_conn
 
     class Connection(pool.ConnectionCls):
         def _new_conn(self):
-            sock = super()._new_conn()
-            _opened(sock)
+            deadline = _DEADLINE.get()
+            sock = super()._new_conn() if own_way or deadline is None else _connect(self, deadline)
+            try:
+                _opened(sock)
+            except BaseException:
+                sock.close()
+                raise
             return sock
 
     return type(pool.__name__, (pool,), {"ConnectionCls": Connection, "_egress_watched": True})
@@ -321,6 +435,8 @@ def _session_type():
         def __init__(self) -> None:
             super().__init__()
             self.auth = _own_credentials
+            # The coding egress reads (:data:`_READ_CODINGS`), and no other.
+            self.headers["Accept-Encoding"] = "gzip"
             for prefix in ("https://", "http://"):
                 self.mount(prefix, WatchedAdapter())
 
@@ -348,12 +464,16 @@ def send(method: str, url: str, *, deadline: Deadline, trusted_host=None, **kwar
 
     *deadline* watches each connection the request opens, and is checked
     before it is sent and once its answer's headers have come; a
-    ``timeout`` is cut to what is left of it.
+    ``timeout`` is cut to what is left of it. An answer coded otherwise than
+    one gzip layer (:data:`_READ_CODINGS`) is refused too, before any of its
+    body is read.
 
     The one way an egress request is sent: each transport here and the
     Discovery Catalog's metadata transport send through it, and read its
     body through :func:`read_body` or :func:`body_chunks`."""
     deadline.check()
+    # Every earlier hop's answer is closed before the next hop is sent.
+    deadline.let_go()
     if kwargs.get("timeout") is not None:
         kwargs["timeout"] = min(kwargs["timeout"], max(deadline.remaining(), 0.001))
     token = _DEADLINE.set(deadline)
@@ -369,10 +489,22 @@ def send(method: str, url: str, *, deadline: Deadline, trusted_host=None, **kwar
     try:
         deadline.check()
         confirm_peer(resp, url, trusted_host)
+        _check_coding(resp)
     except BaseException:
         resp.close()
         raise
     return resp
+
+
+def _check_coding(resp) -> None:
+    """Refuse an answer coded otherwise than one gzip layer
+    (:data:`_READ_CODINGS`): several layers, deflate, or a coding egress does
+    not ask for."""
+    written = str((resp.headers or {}).get("Content-Encoding") or "")
+    codings = [part.strip().lower() for part in written.split(",")]
+    codings = [coding for coding in codings if coding and coding != "identity"]
+    if codings and (len(codings) > 1 or codings[0] not in _READ_CODINGS):
+        raise EgressRefused(f"the answer is coded as {written!r}, which egress does not read: refused")
 
 
 def read_body(resp, max_bytes: int, deadline: Deadline) -> bytes:
@@ -571,14 +703,15 @@ def _accepted_kwargs(request_fn, candidates: dict) -> dict:
     return {k: v for k, v in candidates.items() if k in params}
 
 
-def _policy_hop(url: str, *, resolver, trusted_host, budget) -> None:
+def _policy_hop(url: str, *, resolver, trusted_host, budget, deadline: Deadline) -> None:
     """Clear one hop through the policy, or raise.
 
     The single implementation of "check this URL, then charge it", shared by
     :func:`fetch` and :func:`download` so the SSRF walk, the scheme allowlist
-    and the budget accounting cannot drift between the two.
+    and the budget accounting cannot drift between the two. Its name lookup
+    keeps to *deadline* (:func:`_resolver_within`).
     """
-    ok, reason = check_url(url, resolver=resolver, trusted_host=trusted_host)
+    ok, reason = check_url(url, resolver=_resolver_within(resolver, deadline), trusted_host=trusted_host)
     if not ok:
         raise EgressRefused(reason)
     # Charged per hop, so a redirect chain costs what it actually costs.
@@ -628,8 +761,8 @@ def _carries(url: str, values) -> bool:
     it, or a long word of one such as the token of ``Bearer <token>``: as
     written, or as a URL, JSON or HTML writes it, read as written and decoded
     again and again (``redaction.holds``). A shorter value, which is a part
-    of many words, only as a whole path segment or query value, read the
-    same ways (``redaction.readings``)."""
+    of many words, only as a whole piece of it (:func:`_whole_pieces`), read
+    the same ways (``redaction.readings``)."""
     from utk_curio.common.redaction import MIN_REDACT_CHARS, holds, readings
 
     values = [str(value) for value in values if str(value)]
@@ -639,20 +772,32 @@ def _carries(url: str, values) -> bool:
     return bool(short) and any(
         form in short
         for reading in readings(url)
-        for piece in _segments_and_values(reading)
+        for piece in _whole_pieces(reading)
         for form in readings(piece)
     )
 
 
-def _segments_and_values(url: str) -> list[str]:
-    """*url*'s path segments and query values, as written; none for a URL
-    that does not split."""
+def _whole_pieces(url: str) -> list[str]:
+    """The pieces of *url* a short value is compared with whole: its user
+    name and password, each label of its host, each path segment, each of
+    its ``;`` parameters and their names and values, and each query piece,
+    its name and its value, as written; none for a URL that does not
+    split."""
     try:
         parts = urlsplit(url)
     except ValueError:
         return []
-    values = [pair.partition("=")[2] for pair in re.split(r"[&;]", parts.query)] if parts.query else []
-    return [*parts.path.split("/"), *values]
+    userinfo, _, host = parts.netloc.rpartition("@")
+    pieces = userinfo.split(":", 1) if userinfo else []
+    host = host[1:].partition("]")[0] if host.startswith("[") else host.rpartition(":")[0] or host
+    pieces += host.split(".")
+    for segment in parts.path.split("/"):
+        pieces.append(segment)
+        for parameter in segment.split(";"):
+            pieces += [parameter, *parameter.split("=", 1)]
+    for query in re.split(r"[&;]", parts.query) if parts.query else []:
+        pieces += [query, *query.split("=", 1)]
+    return pieces
 
 
 def _hop_headers(headers: dict | None, secret_headers: dict | None, current: str, first: str) -> dict:
@@ -718,10 +863,10 @@ def fetch(
     keys = _keys_of(params, secret_headers)
     current = url
     redirects = 0
-    with deadline_of(DEADLINE_S if deadline_s is None else deadline_s) as deadline:
+    with _deadline_for(DEADLINE_S if deadline_s is None else deadline_s) as deadline:
         while True:
             deadline.check()
-            _policy_hop(current, resolver=resolver, trusted_host=trusted_host, budget=budget)
+            _policy_hop(current, resolver=resolver, trusted_host=trusted_host, budget=budget, deadline=deadline)
             # ``trusted_host`` so the peer check knows which host the operator
             # exempted; ``max_bytes`` so the transport stops reading at the
             # bound the CALLER set rather than this module's default;
@@ -821,10 +966,10 @@ def download(
     keys = _keys_of(params, secret_headers)
     current = url
     redirects = 0
-    with deadline_of(DOWNLOAD_DEADLINE_S if deadline_s is None else deadline_s) as deadline:
+    with _deadline_for(DOWNLOAD_DEADLINE_S if deadline_s is None else deadline_s) as deadline:
         while True:
             deadline.check()
-            _policy_hop(current, resolver=resolver, trusted_host=trusted_host, budget=budget)
+            _policy_hop(current, resolver=resolver, trusted_host=trusted_host, budget=budget, deadline=deadline)
             status, response_headers, location, chunks = request_fn(
                 method, current, trusted_host=trusted_host,
                 headers=_hop_headers(headers, secret_headers, current, url), timeout_s=timeout_s,

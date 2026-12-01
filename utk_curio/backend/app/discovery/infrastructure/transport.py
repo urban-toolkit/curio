@@ -24,6 +24,7 @@ a test is a ``TypeError`` at construction rather than a silent real request.
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 from pathlib import Path
@@ -89,8 +90,9 @@ class DiscoveryTransport(Protocol):
                  before_body: Callable[[dict, str], None] | None = None,
                  ) -> "egress.DownloadResult":
         """Stream *url* to *sink*. ``before_body(headers, final_url)`` runs on
-        the response headers before any body byte is read; what it raises
-        ends the download there."""
+        the response headers before any body byte is read, its final URL as
+        the transport hands it back, with no key in it; what it raises ends
+        the download there."""
 
 
 class HttpDiscoveryTransport:
@@ -159,6 +161,11 @@ class HttpDiscoveryTransport:
                 raised.append(exc)
                 raise
 
+        def _before_body(response_headers: dict, final_url: str) -> None:
+            # The caller's look at the answer, at its final URL as the
+            # transport hands it back: with the keys taken out.
+            before_body(response_headers, url if final_url == sent else _redact(final_url, keys, whole=url))
+
         try:
             result = egress.download(
                 url,
@@ -169,11 +176,15 @@ class HttpDiscoveryTransport:
                 headers=headers,
                 secret_headers=_merge(None, credential),
                 progress=progress,
-                before_body=before_body,
+                before_body=_before_body if before_body is not None and keys else before_body,
             )
-        except DiscoveryError:
-            # The caller's own refusal from ``before_body``: its answer as it is.
-            raise
+        except DiscoveryError as exc:
+            # The caller's own refusal from ``before_body``: its answer as it
+            # is, but for the keys taken out of what it says.
+            if not keys:
+                raise
+            failure = copy.copy(exc)
+            failure.args = (_redact(str(exc), keys),)
         except egress.EgressTooLarge as exc:
             if not keys:
                 raise DownloadTooLarge(str(exc)) from exc
