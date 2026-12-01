@@ -88,19 +88,23 @@ def test_alone_at_startup_home_writes_every_dataflow_then_keeps_no_doc_another_p
     assert owner_guard.elsewhere(theirs) == 1, "after the startup work the dataflow is process 1's again"
 
 
-@pytest.mark.parametrize("failing", ["write", "typing"])
+@pytest.mark.parametrize("failing", ["write", "pointer"])
 def test_home_writes_and_drops_each_doc_another_process_owns_though_one_cannot_be_written(
         doc_app, monkeypatch, failing):
     """Two of alice's dataflows belong to process 1, which held a change of
     each in their logs alone when it stopped. Home's startup work reads both
     through their docs. As the work ends, the first one's doc cannot be
-    written, or its typing under way cannot be made a point, as on a full
-    disk. Home writes and drops the second all the same, and drops the first
-    too, its log holding its change: no doc of either stays in home, which
-    process 1 opens too once it serves. Before, the first failure ended the
-    hand-over: the second stayed in home's memory unwritten, a live doc in
-    two processes once process 1 served."""
-    from utk_curio.backend.app.collaboration import history, owner_guard
+    written, or its file is written and the write of the pointer after it
+    fails, as on a full disk. Home writes and drops the second all the same,
+    and drops the first too, its log holding its change, which process 1
+    reads back once it serves: no doc of either stays in home, which
+    process 1 opens too. Before, the first failure ended the hand-over: the
+    second stayed in home's memory unwritten, a live doc in two processes
+    once process 1 served. No tab syncs while home does its startup work,
+    so no typing is under way to make a point here: a typing point the
+    disk refuses as its doc closes is the stop's test,
+    ``test_closing_every_doc_closes_each_though_ones_typing_point_cannot_reach_the_disk``."""
+    from utk_curio.backend.app.collaboration import owner_guard
     from utk_curio.backend.app.projects import storage
 
     application, socketio = doc_app
@@ -127,24 +131,35 @@ def test_home_writes_and_drops_each_doc_another_process_owns_though_one_cannot_b
     # The next start's home process, whose startup work reads both.
     as_process(monkeypatch, 0)
     owner_guard.reset_for_tests()
+    #: Whether the disk refuses the first doc's writes: through home's hand-over.
+    full = [True]
+    written: list = []
     if failing == "write":
         flush = docs._flush
 
         def fails(entry):
-            if entry.project_id == first.project_id:
+            if full[0] and entry.project_id == first.project_id:
                 raise OSError(errno.ENOSPC, "No space left on device")
             return flush(entry)
 
         monkeypatch.setattr(docs, "_flush", fails)
     else:
-        close_typing = history.close_typing
+        # Its file is written, and the write of the pointer after it fails.
+        write_spec, write = storage.write_spec, docs._write_atomically
 
-        def fails(entry, **kwargs):
-            if entry.project_id == first.project_id:
-                raise OSError(errno.ENOSPC, "No space left on device")
-            return close_typing(entry, **kwargs)
+        def spec_written(user_key, project_id, spec):
+            path = write_spec(user_key, project_id, spec)
+            if project_id == first.project_id:
+                written.append(path)
+            return path
 
-        monkeypatch.setattr(history, "close_typing", fails)
+        def fails(path, data):
+            if full[0] and written and path.name == docs.POINTER_FILE and path.parent == first.folder():
+                raise OSError(errno.ENOSPC, "No space left on device", str(path))
+            return write(path, data)
+
+        monkeypatch.setattr(storage, "write_spec", spec_written)
+        monkeypatch.setattr(docs, "_write_atomically", fails)
 
     with application.test_request_context():
         try:
@@ -154,8 +169,13 @@ def test_home_writes_and_drops_each_doc_another_process_owns_though_one_cannot_b
             stopped = None
         except OSError as exc:
             stopped = exc
+    full[0] = False  # the disk takes writes again
 
     assert stopped is None and all(docs._open_entry(room.project_id) is None for room in rooms), (
-        f"home's hand-over stopped at a doc it could not write or close the typing of: {stopped!r}"
+        f"home's hand-over stopped at a doc it could not write: {stopped!r}"
     )
+    if failing == "pointer":
+        assert written, "home never wrote the first doc's file as it handed it over"
     assert _code(second.on_disk()["dataflow"]) == TYPED + "x = 1\n", "home dropped the second doc unwritten"
+    as_process(monkeypatch, 1)  # process 1 serves, and reads the first back
+    assert _code(first.live()["dataflow"]) == TYPED + "x = 1\n", "the first doc's change was lost in the hand-over"
