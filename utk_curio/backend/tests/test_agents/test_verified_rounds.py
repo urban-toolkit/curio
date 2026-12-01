@@ -696,6 +696,67 @@ class TestConnectionKeys:
         assert all(not (kw.get("params") or kw.get("headers")) for kw in probes)
 
 
+class TestKeptTails:
+    """Step 5.37: what a Solve keeps of the end of a failure, an attempt's
+    stderr and the error a round starts from, holds no key the code it came
+    from was handed, though the cut starts a longer word right at a short
+    key."""
+
+    @staticmethod
+    def _keys(codes):
+        from utk_curio.backend.tests._support.short_keys import PLAIN_SHORT
+
+        return {"pin": PLAIN_SHORT}
+
+    @staticmethod
+    def _holds_none(text, name):
+        from utk_curio.backend.tests._support.short_keys import PLAIN_SHORT
+        from utk_curio.common import redaction
+
+        assert text, name
+        assert not redaction.holds(text, [PLAIN_SHORT]), f"{name}: {text[:40]!r}"
+
+    def test_an_attempts_stderr_holds_no_key_its_round_was_handed(self, app, tmp_curio):
+        from utk_curio.backend.tests._support.short_keys import cut_on_it
+
+        node = {"id": "n1", "type": CA, "goal": "stats", "content": "bad_current()\nreturn 1"}
+        exec_fn = _Exec(fail_markers=("bad_current",), stderr=cut_on_it(3000, budgets.ATTEMPT_STDERR_CHARS))
+        _events, outcome, _inputs = _rounds(
+            app, node, replies=["df = input_0[0]\nreturn df"], exec_fn=exec_fn, start_from_current=True,
+            secrets_fn=self._keys,
+        )
+        assert exec_fn.calls[0].get("secrets")
+        assert outcome["attempts"][0]["verdict"] == "fail"
+        self._holds_none(outcome["attempts"][0]["stderrTail"], "the attempt's stderr")
+
+    def test_a_carried_error_reaches_the_correction_holding_no_key_its_code_was_handed(self, app, tmp_curio):
+        from utk_curio.backend.tests._support.short_keys import cut_on_it
+
+        node = {"id": "n1", "type": CA, "goal": "head of the frame", "content": ""}
+        carry = {"code": "df = input_0.head()\nreturn df", "error": cut_on_it(3000, 2000), "kind": "execution-error"}
+        _events, _outcome, inputs = _rounds(
+            app, node, replies=["df = input_0[0]\nreturn df.head()"], exec_fn=_Exec(),
+            carry_forward=carry, secrets_fn=self._keys,
+        )
+        self._holds_none(inputs[0]["validationError"], "the error the correction is told")
+
+    def test_a_recorded_failure_reaches_the_correction_holding_no_key_its_code_was_handed(self, app, tmp_curio):
+        from utk_curio.backend.app.execution import runtime_journal
+        from utk_curio.backend.tests._support.short_keys import cut_on_it
+
+        content = "df = input_0.head()\nreturn df"
+        node = {"id": "n1", "type": CA, "goal": "head of the frame", "content": content}
+        failure = {
+            "codeSha256": runtime_journal.normalized_code_sha256(content), "stderr": cut_on_it(3000, 2000),
+            "ranAt": "2026-12-01T00:00:00Z", "origin": "play",
+        }
+        _events, _outcome, inputs = _rounds(
+            app, node, replies=["df = input_0[0]\nreturn df.head()"], exec_fn=_Exec(),
+            recorded_failure=failure, secrets_fn=self._keys,
+        )
+        self._holds_none(inputs[0]["validationError"], "the error the correction is told")
+
+
 class TestNotExecutableKinds:
     """dev/118 (DEC-075): the loop returns the runner's honest outcome for a
     browser-rendered kind after one round — no correction, no sandbox."""

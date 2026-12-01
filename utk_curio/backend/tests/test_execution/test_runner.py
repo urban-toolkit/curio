@@ -303,6 +303,31 @@ class TestRunThroughNode:
         runner.run_through_node(KEY, PID, spec, "a", exec_fn=exec_fn)
         assert exec_fn.calls[0][1]["save_dataset"] is False
 
+    def test_what_the_report_and_the_journal_keep_holds_no_key_the_run_was_handed(self, tmp_curio):
+        """Step 5.37: the end of a node's stdout and stderr, as the report
+        and the runtime journal keep it, holds no key the run was handed,
+        though the cut starts a longer word right at a short key."""
+        from utk_curio.backend.tests._support.short_keys import PLAIN_SHORT, cut_on_it
+        from utk_curio.common import redaction
+
+        stdout, stderr = cut_on_it(9000, 2000), cut_on_it(9000, 4000)
+
+        def exec_fn(endpoint, payload):
+            return {"stdout": [stdout], "stderr": stderr, "output": {"path": "", "dataType": "str"}}
+
+        report = runner.run_through_node(
+            KEY, PID, _chain_spec(["a"]), "a", exec_fn=exec_fn, secrets={"pin": PLAIN_SHORT},
+        )
+        record = report["nodes"]["a"]
+        journal = runtime_journal.read_record(KEY, PID, "a")
+        kept = {
+            "the report's stdout": record["stdoutTail"], "the report's stderr": record["stderrTail"],
+            "the journal's stdout": journal["stdoutTail"], "the journal's stderr": journal["stderrTail"],
+        }
+        for name, text in kept.items():
+            assert text, name
+            assert not redaction.holds(text, [PLAIN_SHORT]), f"{name}: {text[:40]!r}"
+
 
 class TestDev115RunnerContract:
     """dev/115: the validation runner runs a node the way Play does — the

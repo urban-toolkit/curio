@@ -4,7 +4,15 @@ from urllib.parse import quote, quote_plus
 
 import pytest
 
-from utk_curio.backend.tests._support.short_keys import SHORT, WHOLE, WITHIN, forms, pieces_word
+from utk_curio.backend.tests._support.short_keys import (
+    PLAIN_SHORT,
+    SHORT,
+    WHOLE,
+    WITHIN,
+    cut_on_it,
+    forms,
+    pieces_word,
+)
 from utk_curio.common import redaction
 from utk_curio.common.redaction import MIN_REDACT_CHARS, redact, redact_all
 
@@ -359,3 +367,97 @@ def test_a_key_after_a_backslash_with_one_of_its_letters_escaped_is_found():
     text = "x" + chr(92) + "n" + chr(92) + "u0066" + key[2:]
     assert redaction.holds(text, [key])
     assert redaction.redact_text(text, {"v": key}) == "«redacted:v»"
+
+
+# -- The end of a text, kept to a number of characters -------------------------
+
+
+def test_a_kept_tail_never_starts_on_a_short_key_that_a_longer_word_held():
+    """A cut that keeps the end of a text can start a longer word right at a
+    short key the word held only as a part of it, which then stands whole
+    at the start: the kept tail holds it in no form the redactor reads."""
+    text = cut_on_it(9000, 4000)
+    assert not redaction.holds(text, [PLAIN_SHORT])
+    assert redaction.holds(text[-4000:], [PLAIN_SHORT])
+    kept = redaction.redact_tail(text, {"pin": PLAIN_SHORT}, 4000)
+    assert not redaction.holds(kept, [PLAIN_SHORT]), kept[:40]
+    assert len(kept) <= 4000
+
+
+@pytest.mark.parametrize("text, end", [
+    ("a" + chr(92) * 2 + "u006b3y4 then the rest", chr(92) + "u006b3y4 then the rest"),
+    ("see x//k3y4.example/p for more", "//k3y4.example/p for more"),
+], ids=["an escape split", "a url read anew"])
+def test_a_kept_tail_whose_cut_reads_its_start_anew_holds_no_short_key(text, end):
+    """A cut can split an escape, or start a word that is then read as
+    another URL: the tail is read as it is kept."""
+    assert text.endswith(end)
+    assert not redaction.holds(text, [PLAIN_SHORT])
+    assert redaction.holds(end, [PLAIN_SHORT])
+    kept = redaction.redact_tail(text, {"pin": PLAIN_SHORT}, len(end))
+    assert not redaction.holds(kept, [PLAIN_SHORT]), kept
+    assert len(kept) <= len(end)
+
+
+def test_a_long_key_a_cut_would_split_is_taken_out_before_the_cut():
+    """Cut first, the tail would keep a part of the key that no redaction
+    recognises."""
+    key = "fake-long-k3y-0123456789"
+    text = "the key " + key + " was refused"
+    end = key[6:] + " was refused"
+    kept = redaction.redact_tail(text, {"v": key}, len(end))
+    assert key[6:] not in kept, kept
+    assert not redaction.holds(kept, [key]), kept
+
+
+def test_a_kept_tail_with_no_key_to_take_out_is_the_texts_last_characters():
+    text = cut_on_it(9000, 4000)
+    assert redaction.redact_tail(text, None, 4000) == text[-4000:]
+    assert redaction.redact_tail(text, {}, 4000) == text[-4000:]
+    assert redaction.redact_tail(text, {"llm": "none"}, 4000) == text[-4000:]
+    assert redaction.redact_tail("short", {"pin": PLAIN_SHORT}, 4000) == "short"
+    assert redaction.redact_tail(None, {"pin": PLAIN_SHORT}, 10) == ""
+    traceback = (
+        "Traceback (most recent call last):\n" + "  File x, line 1\n" * 400
+        + "ValueError: bad " + PLAIN_SHORT + "z column"
+    )
+    assert redaction.redact_tail(traceback, {"pin": PLAIN_SHORT}, 4000) == traceback[-4000:]
+
+
+# -- The lines a node printed --------------------------------------------------
+
+
+def test_each_line_a_node_printed_holds_no_key_and_only_a_line_that_held_one_goes():
+    """Each line is kept by the rule for a kept text: a short key standing
+    whole is taken out, and a line that still holds a key once its escapes
+    are read is replaced whole, and no other line."""
+    twice = quote(quote(ESCAPED, safe=""), safe="")
+    text = f"first line\nnext={twice}\n\nthe pin is {PLAIN_SHORT} here\nlast line\n"
+    lines = redaction.redact_lines(text, {"v": ESCAPED, "pin": PLAIN_SHORT})
+    assert lines == ["first line", "«redacted:v»", "the pin is «redacted:pin» here", "last line"]
+
+
+def test_a_printed_line_cut_to_its_bound_never_ends_on_a_short_key():
+    line = "A" * 30 + " " + PLAIN_SHORT + "zzzz"
+    assert not redaction.holds(line, [PLAIN_SHORT])
+    assert redaction.holds(line[:35], [PLAIN_SHORT])
+    lines = redaction.redact_lines(line + "\nnext\n", {"pin": PLAIN_SHORT}, limit=35, count=1)
+    assert len(lines) == 1 and len(lines[0]) <= 35, lines
+    assert not redaction.holds(lines[0], [PLAIN_SHORT]), lines
+
+
+def test_a_long_output_is_kept_line_by_line():
+    """Each line's escapes are read within a budget of its own: an output
+    whose escapes, read whole, would take more than the budget keeps its
+    lines."""
+    line = "a " + chr(92) + '"b %41 &amp; c+d ' + chr(92) + "n end"
+    text = "\n".join([line] * 60_000)
+    assert redaction.redact_text(text, {"v": ESCAPED}) == "«redacted:v»"
+    lines = redaction.redact_lines(text, {"v": ESCAPED})
+    assert len(lines) == 60_000 and set(lines) == {line}
+
+
+def test_the_lines_of_a_run_handed_no_key_are_as_printed():
+    text = "a\n\n" + "b" * 50 + "\nc\n"
+    assert redaction.redact_lines(text, None) == ["a", "b" * 50, "c"]
+    assert redaction.redact_lines(text, {}, limit=10, count=2) == ["a", "b" * 10]

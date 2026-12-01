@@ -874,3 +874,78 @@ class TestAFileStaysInTheModelsFolder:
         with pytest.raises(CapabilityUnsupported, match="will not write"):
             acquire_._fetch(provider, plan, target, progress=None, stage=None, cancelled=None)
         assert not target.exists() or not any(target.iterdir()), sorted(target.iterdir())
+
+
+class TestAWholePathWindowsHolds:
+    """Step 5.37: while long paths are off, Windows' default, Windows takes a
+    path of at most 259 characters, and a folder of at most 247. There a
+    model whose file would download under a longer path, or in a longer
+    folder, is refused in Curio's words before its first file is fetched."""
+
+    @staticmethod
+    def _fetching(tmp_path, monkeypatch, path, *, long_paths_off):
+        from utk_curio.backend.app.discovery.application import model_acquire
+
+        fetched = []
+
+        class Writes:
+            def download(self, url, sink, **kwargs):
+                fetched.append(url)
+                sink(b"data")
+
+        monkeypatch.setattr(model_acquire, "_long_paths_off", lambda: long_paths_off, raising=False)
+        provider = _provider()
+        provider.transport = Writes()
+        acquire_ = model_acquire.ModelAcquire(user=None, user_key="alice", provider_for=lambda m: provider)
+        target = tmp_path / "model" / "files"
+        plan = hfm.ModelPlan(repo="a/b", revision="0" * 40, runtime="transformers",
+                             files=(("config.json", 4), (path, 4)), graph="", license="")
+
+        def fetch():
+            acquire_._fetch(provider, plan, target, progress=None, stage=None, cancelled=None)
+
+        return fetch, fetched, target
+
+    @staticmethod
+    def _lengths(tmp_path, path):
+        """The download's whole path and its folder, in characters."""
+        downloaded = (tmp_path / "model" / "files").resolve() / path
+        return len(str(downloaded)) + len(hfm.PART_SUFFIX), len(str(downloaded.parent))
+
+    @pytest.mark.parametrize("kind", ["a long name", "a long folder"])
+    def test_a_model_windows_cannot_hold_there_is_refused_before_anything_is_fetched(
+        self, tmp_path, monkeypatch, kind,
+    ):
+        if kind == "a long name":
+            path = "w" * 238 + ".safetensors"
+            assert self._lengths(tmp_path, path)[0] > 259
+        else:
+            base = len(str((tmp_path / "model" / "files").resolve()))
+            path = "f" * (249 - base) + "/a.b"
+            whole, folder = self._lengths(tmp_path, path)
+            assert whole <= 259 and folder > 247
+        fetch, fetched, target = self._fetching(tmp_path, monkeypatch, path, long_paths_off=True)
+        with pytest.raises(CapabilityUnsupported, match="long paths are off"):
+            fetch()
+        assert fetched == []
+        assert not target.exists() or not any(target.rglob("*")), sorted(target.rglob("*"))
+
+    def test_there_a_model_whose_paths_fit_is_fetched(self, tmp_path, monkeypatch):
+        fetch, fetched, _target = self._fetching(tmp_path, monkeypatch, "model.safetensors", long_paths_off=True)
+        fetch()
+        assert len(fetched) == 2
+
+    def test_with_long_paths_on_or_elsewhere_a_long_name_is_fetched(self, tmp_path, monkeypatch):
+        fetch, fetched, _target = self._fetching(
+            tmp_path, monkeypatch, "w" * 238 + ".safetensors", long_paths_off=False,
+        )
+        fetch()
+        assert len(fetched) == 2
+
+    def test_only_windows_keeps_long_paths_off(self):
+        import sys
+
+        from utk_curio.backend.app.discovery.application import model_acquire
+
+        if sys.platform != "win32":
+            assert model_acquire._long_paths_off() is False
