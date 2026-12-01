@@ -562,9 +562,11 @@ class TestAListingThatCouldNotBeRead:
         self, client, people, tmp_curio, monkeypatch
     ):
         """Step 5.36, from #1698's review: after the Solve's start could not
-        read the listing, the loader's rounds read it again, and that read is
-        the Solve's for the rest of the pass: the node below the loader reads
-        it no more. Main read it again for each node's rounds, two reads here."""
+        read the listing, it is read again before the loader's rounds, and that
+        read is the Solve's for the rest of the pass: nothing reads it again,
+        for the loader or for the node below it. Main read it again for each
+        grounding context its nodes' work read, three reads here: two for the
+        loader (its builder's inputs and its rounds), one for the node below."""
         from utk_curio.backend.tests.test_agents.test_solve_waits_upstream import _asked_by_node
 
         h = _his_dataflow(client, people, monkeypatch, named=people[3])
