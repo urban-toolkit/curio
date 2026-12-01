@@ -543,6 +543,10 @@ class TestAVersionedId:
         dr.record_selection(spec, "f1", [_catalog_pick(pick) for pick in picks], listing=set())
         node = _loader(spec, "n1")
         held = (picks + ids[len(picks):])[:2]
-        words = {"picks enough": [PICK, PICK2], "a shared id, more picks": [f"{PICK} and {PICK2}"],
-                 "fewer picks": [PICK, written[1]]}[case]
+        if case == "picks enough":
+            words = [PICK, PICK2]
+        elif case == "fewer picks":
+            words = [PICK, written[1]]
+        else:
+            words = [f"{PICK} and {PICK2}"]
         assert (_held(node), node["goal"]) == (held, "Load " + " and ".join(words)), node
