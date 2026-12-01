@@ -227,41 +227,42 @@ def _each_reading(text: str, budget: Budget):
     round after round until a round no longer changes it. Read again without
     the HTML references when a reading holds an ``&``, since reading them
     can join the ``&`` that splits a query to the name after it (``&copy=``),
-    and again by ``unquote_plus`` when a reading holds a ``+``. Each of
-    those ways is taken again with JSON's escapes read in part
-    (:func:`_json_unescaped_in_part`) when a reading holds an escape of a
-    letter (``\\n``), which a writer that escaped some backslashes and not
-    others leaves before a letter it meant as written. Raises
-    :class:`_Unsettled` once the decodings that changed it have read more
-    than *budget* allows and it still changes."""
+    and again by ``unquote_plus`` when a reading holds a ``+``. When a
+    reading holds an escape of a letter (``\\n``), which a writer that
+    escaped some backslashes and not others leaves before a letter it meant
+    as written, it is read once more the first way with JSON's escapes read
+    in part (:func:`_json_unescaped_in_part`). Raises :class:`_Unsettled`
+    once the decodings that changed it have read more than *budget* allows
+    and it still changes."""
     seen = {text}
     yield text
     held = {"+": "+" in text, "&": "&" in text, "letter": bool(_JSON_LETTER_ESCAPE.search(text))}
-    for in_part in (False, True):
-        for plus, with_html in ((False, True), (False, False), (True, True), (True, False)):
-            if (plus and not held["+"]) or (not with_html and not held["&"]) or (in_part and not held["letter"]):
-                # No reading held one: this way reads each as one before did.
-                continue
-            url_decode = unquote_plus if plus else unquote
-            json_decode = _json_unescaped_in_part if in_part else _json_unescaped
-            decoders = (json_decode, html.unescape, url_decode) if with_html else (json_decode, url_decode)
-            current = text
-            while True:
-                before = current
-                for decode in decoders:
-                    read = decode(current)
-                    if read == current:
-                        continue
-                    budget.decode(len(current))
-                    current = read
-                    held["+"] = held["+"] or "+" in current
-                    held["&"] = held["&"] or "&" in current
-                    held["letter"] = held["letter"] or bool(_JSON_LETTER_ESCAPE.search(current))
-                    if current not in seen:
-                        seen.add(current)
-                        yield current
-                if current == before:
-                    break
+    for plus, with_html, in_part in (
+        (False, True, False), (False, False, False), (True, True, False), (True, False, False), (False, True, True),
+    ):
+        if (plus and not held["+"]) or (not with_html and not held["&"]) or (in_part and not held["letter"]):
+            # No reading held one: this way reads each as one before did.
+            continue
+        url_decode = unquote_plus if plus else unquote
+        json_decode = _json_unescaped_in_part if in_part else _json_unescaped
+        decoders = (json_decode, html.unescape, url_decode) if with_html else (json_decode, url_decode)
+        current = text
+        while True:
+            before = current
+            for decode in decoders:
+                read = decode(current)
+                if read == current:
+                    continue
+                budget.decode(len(current))
+                current = read
+                held["+"] = held["+"] or "+" in current
+                held["&"] = held["&"] or "&" in current
+                held["letter"] = held["letter"] or bool(_JSON_LETTER_ESCAPE.search(current))
+                if current not in seen:
+                    seen.add(current)
+                    yield current
+            if current == before:
+                break
 
 
 def _first_of(text: str, marks: str, start: int, end: int) -> int:
@@ -378,20 +379,26 @@ def _at_edge(text: str, at: int) -> bool:
 
 def _whole_at(
     text: str, at: int, *, opening: bool, words: list[tuple[int, int]], starts: list[int],
-    pieces_of: dict[int, tuple[set[int], set[int]]], budget: Budget,
+    pieces_of: dict[int, tuple[set[int], set[int]]], stripped_of: dict[int, int], budget: Budget,
 ) -> bool:
     """Whether a whole piece of *text* may start at *at* (*opening*), or end
     there: where the character it starts or ends with is no word's (white
     space, or a mark that sets a word off, :data:`_WORD`), or where a piece
     of the word that character stands in starts, or ends
-    (:func:`_word_pieces`, each word's read once)."""
+    (:func:`_word_pieces`). Each word's pieces are read once, and so is
+    where it ends less a sentence's marks (*pieces_of*, *stripped_of*)."""
     inside = at if opening else at - 1
     index = bisect.bisect_right(starts, inside) - 1
     if index < 0 or inside >= words[index][1]:
         return True
     word_start, word_end = words[index]
-    if (at == word_start) if opening else (at in (word_end, _stripped(text, word_start, word_end))):
+    if opening and at == word_start:
         return True
+    if not opening:
+        if word_start not in stripped_of:
+            stripped_of[word_start] = _stripped(text, word_start, word_end)
+        if at in (word_end, stripped_of[word_start]):
+            return True
     if word_start not in pieces_of:
         found = _word_pieces(text, word_start, word_end, budget)
         pieces_of[word_start] = ({span[0] for span in found}, {span[1] for span in found})
@@ -416,6 +423,7 @@ def _whole_spans(text: str, forms: Iterable[str], budget: Budget, *, first: bool
         return sorted(spans)
     listed: tuple[list[tuple[int, int]], list[int]] | None = None
     pieces_of: dict[int, tuple[set[int], set[int]]] = {}
+    stripped_of: dict[int, int] = {}
     for form in present:
         start = text.find(form)
         while start >= 0:
@@ -427,7 +435,7 @@ def _whole_spans(text: str, forms: Iterable[str], budget: Budget, *, first: bool
                 words, starts = listed
                 if all(
                     _whole_at(text, at, opening=opening, words=words, starts=starts, pieces_of=pieces_of,
-                              budget=budget)
+                              stripped_of=stripped_of, budget=budget)
                     for at, opening in ((start, True), (end, False))
                 ):
                     spans.add((start, end))

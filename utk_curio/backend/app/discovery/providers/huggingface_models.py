@@ -95,6 +95,11 @@ def _safe_path(path: str) -> bool:
 #: What a file's name ends with while it downloads, beside its own name.
 PART_SUFFIX = ".part"
 
+#: The most characters a name may have on every file system Curio runs on
+#: (ext4's, APFS', NTFS'), which a file's name and what it downloads under
+#: (:data:`PART_SUFFIX`) both fit.
+_NAME_MAX = 255
+
 #: The names Windows keeps for its devices, whatever follows a dot in a name.
 _DEVICES = frozenset({"con", "prn", "aux", "nul", *(f"com{n}" for n in range(10)), *(f"lpt{n}" for n in range(10))})
 
@@ -109,9 +114,10 @@ def unwritable_file(paths: Iterable[str]) -> str | None:
     (``packages.service.member_refusal``: only letters, digits, ``.``,
     ``_`` and ``-``, each part starting with a letter or a digit), when a
     part of it is a name Windows keeps for a device (``nul``,
-    ``nul.onnx``) or ends with a dot, which Windows drops; and when, once
-    case is folded, it is another file's name, the name of a folder another
-    file is in, or the name either downloads under (:data:`PART_SUFFIX`)."""
+    ``nul.onnx``), ends with a dot, which Windows drops, or is longer than
+    :data:`_NAME_MAX` with :data:`PART_SUFFIX`; and when, once case is
+    folded, it is another file's name, the name of a folder another file is
+    in, or the name either downloads under."""
     from utk_curio.backend.app.packages import service as packages
 
     names: set[str] = set()
@@ -119,7 +125,9 @@ def unwritable_file(paths: Iterable[str]) -> str | None:
     for path in paths:
         parts = path.split("/")
         if not _safe_path(path) or packages.member_refusal(path) is not None or any(
-            part.split(".", 1)[0].casefold() in _DEVICES or part.endswith(".") for part in parts
+            part.split(".", 1)[0].casefold() in _DEVICES or part.endswith(".")
+            or len(part) + len(PART_SUFFIX) > _NAME_MAX
+            for part in parts
         ):
             return path
         folded = path.casefold()

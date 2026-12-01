@@ -167,6 +167,8 @@ class DiscoveryAcquire:
         # hands back texts that hold none, but a file's name made safe, a
         # file an archive names, or a file the portal makes, can hold it.
         without_keys = getattr(transport, "without_keys", None) or (lambda text: text)
+        # A name Curio writes in small letters holds no key in any case.
+        holds_a_key = getattr(transport, "holds_a_key_in_any_case", None) or (lambda text: False)
         # A file the portal makes on request is downloaded from where the
         # portal says it is, once it is made: never the portal's word on it.
         url = _made_url(manifest, target, check, stage, without_keys)
@@ -258,7 +260,7 @@ class DiscoveryAcquire:
                         prefix=without_keys((title or "").strip() or default_title or "GTFS feed"),
                         discovery_source=discovery_source,
                         check=check,
-                        without_keys=without_keys,
+                        holds_a_key=holds_a_key,
                     )
                     return {"dataset": dataset, "alreadyPresent": False, "unchanged": False}
                 if isinstance(unpacked, archives.Shapefile):
@@ -410,18 +412,19 @@ class DiscoveryAcquire:
         prefix: str,
         discovery_source: dict[str, Any],
         check: Callable[[], None],
-        without_keys: Callable[[str], str] = lambda text: text,
+        holds_a_key: Callable[[str], bool] = lambda text: False,
     ) -> dict[str, Any]:
         """A GTFS feed as one layer group: a dataset per table, sharing a
         ``gtfs.x<hex>`` group id, each titled ``<prefix> (<table>)``. A
-        table's name is the file its zip holds, in small letters, with the
-        source's key taken out (:func:`_table_name`).
+        table's name is the file its zip holds, in small letters, but a
+        table named after the source's key, which is named anew before it is
+        read (:func:`_table_names`).
 
         Returns the first, with how many there are, as an OSM download does.
         """
         from utk_curio.backend.app.discovery.application import gtfs
 
-        layers = gtfs.convert(feed.tables, work, check=check)
+        layers = gtfs.convert(_table_names(feed, holds_a_key), work, check=check)
         # One group per download, never derived from content, so the same feed
         # downloaded again forms its own group.
         group_id = f"{GTFS_GROUP_ID_PREFIX}x{uuid.uuid4().hex[:8]}"
@@ -429,7 +432,7 @@ class DiscoveryAcquire:
         for layer in layers:
             check()
             counts = {"feature_count": layer.rows} if layer.geometry else {"row_count": layer.rows}
-            name = _table_name(layer.name, feed.spelled.get(layer.name, layer.name), without_keys)
+            name = layer.name
             items.append(
                 self._install_path(
                     layer.path,
@@ -599,16 +602,24 @@ def _said_without_keys(exc: DiscoveryError, without_keys: Callable[[str], str]) 
     return failure_without(exc, without_keys)
 
 
-def _table_name(name: str, spelled: str, without_keys: Callable[[str], str]) -> str:
-    """*name*, a GTFS table's, which Curio writes in small letters, as its
-    datasets are named: when it, or *spelled*, the name as the feed's
-    archive spells it, holds the source's key (*without_keys*), a safe name
-    in small letters made of *spelled* with the key taken out, or ``table``
-    when that name would hold the key too."""
-    if without_keys(name) == name and without_keys(spelled) == spelled:
-        return name
-    kept = safe_remote_filename(without_keys(spelled), fallback="table").lower()
-    return kept if without_keys(kept) == kept else "table"
+def _table_names(feed: archives.GtfsFeed, holds_a_key: Callable[[str], bool]) -> dict[str, Path]:
+    """*feed*'s tables by the names Curio reads them under, and names their
+    datasets and what it says of them after: each its own, which Curio
+    writes in small letters, but a table whose name, as the feed's archive
+    spells it or in small letters, holds the source's key in any case
+    (*holds_a_key*), which is named ``table``, or ``table_2`` and on where
+    another table has that name."""
+    named: dict[str, Path] = {}
+    for table, path in feed.tables.items():
+        if not any(holds_a_key(text) for text in (table, feed.spelled.get(table, table))):
+            named[table] = path
+            continue
+        at, renamed = 1, "table"
+        while renamed in feed.tables or renamed in named:
+            at += 1
+            renamed = f"table_{at}"
+        named[renamed] = path
+    return named
 
 
 def _named_without_keys(name: str, fmt: str, without_keys: Callable[[str], str]) -> str:

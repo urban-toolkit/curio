@@ -394,6 +394,16 @@ class CredentialedTransport:
         transport hands them back, but a name made of them can spell one."""
         return _redact(text, _keys(self._credential))
 
+    def holds_a_key_in_any_case(self, text: str | None) -> bool:
+        """Whether *text*, a name Curio makes of what the source answered,
+        holds the source's key once its letters and the key's are folded
+        to one case, by the one redactor's rule (``redaction.holds``): for a
+        name Curio writes in small letters, such as a GTFS feed's table."""
+        from utk_curio.common.redaction import holds
+
+        keys = _keys(self._credential)
+        return bool(text and keys) and holds(text.casefold(), [key.casefold() for key in keys])
+
     def _for(self, url: str, credential: str | None) -> str | None:
         if credential:
             return credential
