@@ -316,6 +316,16 @@ class _NoDataflow(Exception):
     """The dataflow has no spec on disk."""
 
 
+class _NotCut(OSError):
+    """A log's segment could not be cut back to its last update that applies
+    (:func:`_rebuild`'s *trim*): :attr:`doc` is the log replayed all the
+    same."""
+
+    def __init__(self, doc, error: OSError):
+        super().__init__(error.errno or errno.EIO, f"the log could not be cut back: {error}")
+        self.doc = doc
+
+
 class NotLogged(OSError):
     """A change to a dataflow's doc could not be added to its log, as on a
     full disk: the doc took it back out (:func:`_put_back`), and no tab, spec
@@ -515,6 +525,11 @@ _wake = threading.Event()
 _flusher_start = threading.Lock()
 _docs: dict[str, _OpenDoc] = {}
 _sid_docs: dict[str, set[str]] = {}
+#: What the owner's changes took off her record in a doc that left memory
+#: before its log held them (:func:`_put_back`), by dataflow, with the
+#: account whose store holds it: it goes back on as the doc opens again,
+#: where the doc names it (:func:`_put_taken_off_back`).
+_taken_off_while_closed: dict[str, tuple[str, list]] = {}
 _flusher: Optional[threading.Thread] = None
 _clock = time.monotonic
 
@@ -577,7 +592,7 @@ def _rebuild(folder: Path, doc_id: str, day: str, *, upto: Optional[int] = None,
     *quiet*: another process writes the log (:func:`_records`). *client_id*:
     the doc's own, else a random one. *trim*: the segment is this process's
     to write next, so what its replay stops before, a record a crash cut
-    short or one that does not apply, is cut off it (``OSError`` when it
+    short or one that does not apply, is cut off it (:class:`_NotCut` when it
     cannot be): a record appended after it would never be replayed."""
     checkpoint, updates = _segment_files(folder / LOG_DIR / doc_id, day)
     doc = doc_mapping.new_doc() if client_id is None else doc_mapping.new_doc(client_id)
@@ -599,7 +614,10 @@ def _rebuild(folder: Path, doc_id: str, day: str, *, upto: Optional[int] = None,
     if trim and upto is None and replayed < len(data):
         logger.warning("the log of doc %s, %s: %d bytes past its last update that applies are cut off", doc_id,
                        day, len(data) - replayed)
-        os.truncate(updates, replayed)
+        try:
+            os.truncate(updates, replayed)
+        except OSError as exc:
+            raise _NotCut(doc, exc) from exc
     return doc
 
 
@@ -1045,7 +1063,13 @@ def _load(entry: _OpenDoc) -> None:
         try:
             # Its segment ends at its last update that applies, so the next
             # append's record is one a replay reads.
-            doc = _rebuild(folder, pointer["doc"], pointer["segment"], trim=True)
+            try:
+                doc = _rebuild(folder, pointer["doc"], pointer["segment"], trim=True)
+            except _NotCut as exc:
+                # Opened from what its log replays, as before the cut was tried.
+                logger.error("the log of dataflow %s could not be cut back to its last update that applies",
+                             entry.project_id, exc_info=True)
+                doc = exc.doc
             if doc_mapping.doc_id(doc) != pointer["doc"]:
                 logger.warning("the log of dataflow %s holds another doc than its pointer names", entry.project_id)
                 doc = None
@@ -1072,6 +1096,7 @@ def _load(entry: _OpenDoc) -> None:
         entry.revision, entry.base = file.revision, _owned(file.spec)
         _built_anew(entry, _owned(_in_sets(file.spec)))
     entry.loaded = True
+    _put_taken_off_back(entry)
     # Before anything this open changes: the dataflow's first points are the
     # history it carries, or the dataflow as its doc holds it.
     history.first_points(entry)
@@ -1525,6 +1550,7 @@ def reset_for_tests() -> None:
         _docs.clear()
         _sid_docs.clear()
         _agent_states.clear()
+        _taken_off_while_closed.clear()
     for entry in entries:
         with entry.queue:
             drainer = entry.drainer
@@ -2601,11 +2627,14 @@ def _logged_or_taken_out(entry: _OpenDoc) -> Iterator[None]:
     transaction to its log write (:func:`_commit`): one that fails before its
     log holds the change takes it back out of the doc (:func:`_put_back`), as
     a log write that fails does, so the doc never holds a change its log does
-    not. A dataflow the layout has no place for (``DocMappingError``) is left
-    to the caller, which drops the doc."""
+    not, not even while its caller drops a doc the layout has no place for
+    (``DocMappingError``), after the lock is let go."""
     try:
         yield
-    except (NotLogged, doc_mapping.DocMappingError):
+    except NotLogged:
+        raise
+    except doc_mapping.DocMappingError:
+        _put_back(entry)  # the caller says why, and drops the doc
         raise
     except BaseException:
         logger.exception("dataflow %s: a change failed before its log held it; the doc takes it back out",
@@ -2632,8 +2661,10 @@ def _put_back(entry: _OpenDoc) -> None:
     client id of its own: its tabs' next message finds no sync
     (``not_synced``), and a new one carries what the server lacks. Kept
     under the client id it had, it would write anew at clocks the tabs hold
-    already. Either way the segment ends at its last update that applies, so
-    the next append's record is one a replay reads (:func:`_rebuild`)."""
+    already. What the owner's changes took off her record then goes back on
+    as the doc opens again (:func:`_put_taken_off_back`). Either way the
+    segment ends at its last update that applies, so the next append's
+    record is one a replay reads (:func:`_rebuild`)."""
     entry.uses_later = []
     taken_off, entry.uses_taken_off = entry.uses_taken_off, []
     try:
@@ -2649,6 +2680,11 @@ def _put_back(entry: _OpenDoc) -> None:
         logger.error("dataflow %s: its doc could not be put back to what its log holds; it leaves memory",
                      entry.project_id, exc_info=True)
         _discard(entry)
+        if taken_off:
+            with _lock:
+                user_key, kept = _taken_off_while_closed.setdefault(entry.project_id, (entry.user_key, []))
+                if user_key == entry.user_key:
+                    kept.extend(taken_off)
         return
     if taken_off:
         owner_uses.put_in(entry.user_key, entry.project_id, taken_off, entry.uses)
@@ -2657,6 +2693,18 @@ def _put_back(entry: _OpenDoc) -> None:
         del entry.edge_authors[edge_id]
     for node_id in [node_id for node_id in entry.removers if node_id in nodes]:
         del entry.removers[node_id]
+
+
+def _put_taken_off_back(entry: _OpenDoc) -> None:
+    """As the doc *entry* opens, its doc attached: what the owner's changes
+    took off her record in a doc of the dataflow that left memory before its
+    log held them (:func:`_put_back`) goes back on, where the doc names it
+    (``owner_uses.put_in``). A backend that stopped meanwhile lost the list:
+    those stay off, out of her editors' reach."""
+    with _lock:
+        held = _taken_off_while_closed.pop(entry.project_id, None)
+    if held is not None and held[0] == entry.user_key:
+        owner_uses.put_in(entry.user_key, entry.project_id, held[1], entry.uses)
 
 
 def _spans(changes: list[tuple[Optional[str], list[bytes]]], taken: list[tuple], start: int) -> list:
