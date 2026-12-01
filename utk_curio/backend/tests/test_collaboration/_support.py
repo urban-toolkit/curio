@@ -150,3 +150,24 @@ def log_fails(monkeypatch, docs, *, appends: int = 1, skip: int = 0, records: in
 
     monkeypatch.setattr(docs, "open", opened, raising=False)
     return failed
+
+
+def point_syncs_fail(monkeypatch) -> list:
+    """From now on, each disk sync a point of the history waits for
+    (``storage.sync_when_free``) fails, as on a disk that takes no more
+    writes: its file is closed and ``EIO`` raised. Every other file is
+    written and synced as before. The descriptors each failed sync was for."""
+    import errno
+    import os
+
+    from utk_curio.backend.app.projects import storage
+
+    tried: list = []
+
+    def failing(descriptor: int) -> None:
+        tried.append(descriptor)
+        os.close(descriptor)
+        raise OSError(errno.EIO, "Input/output error")
+
+    monkeypatch.setattr(storage, "_sync", failing)
+    return tried

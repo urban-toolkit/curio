@@ -822,3 +822,40 @@ def test_a_batch_that_fails_after_its_log_write_is_kept(room, monkeypatch):
     code = _code(_as_logged(room, doc_id))
     for line in ("# alice", "# ana", "# bob"):
         assert line in code, f"the log lost {line!r}: {code!r}"
+
+
+def test_a_batch_whose_day_makes_a_typing_point_the_disk_refuses_is_answered_kept(room, monkeypatch):
+    """alice's update, held in its apply, holds the doc's turn on one day,
+    and her typing goes under way; the day ends meanwhile, and ana's update
+    waits behind hers. The doc's thread applies ana's: its roll to the day's
+    segment makes alice's typing a point, whose sync the disk refuses as the
+    doc's lock is let go. ana's change is in the log, so it is answered as
+    kept, and a stop reads it back. Before, the failed sync raised past the
+    batch's answers, and the doc's thread answered ana's change, which the
+    log held, as not applied."""
+    from ._support import point_syncs_fail
+
+    tabs = _room_of_tabs(room)[0]
+    day = [DAY]
+    monkeypatch.setattr(room.docs, "_today", lambda: day[0])
+    burst = _Burst(room, monkeypatch)
+    answers: dict = {}
+    held = burst.hold(_sender(tabs["alice"], _type("# alice\n"), answers, "alice"))
+    try:
+        day[0] = "2026-10-29"  # ana's update is the day's first
+        ana = threading.Thread(target=_sender(tabs["ana"], _type("# ana\n"), answers, "ana"))
+        ana.start()
+        ana.join(WAIT_S)
+        tried = point_syncs_fail(monkeypatch)
+    finally:
+        burst.let_go(held)
+
+    assert answers.get("alice") == [{"ok": True, "kept": _own_clock(tabs["alice"])}], answers.get("alice")
+    assert answers.get("ana") == [QUEUED], answers.get("ana")
+    assert tried, "the day's roll made no point of alice's typing"
+    assert _answered(tabs["ana"], 1) == [
+        {"projectId": room.project_id, "answered": 1, "kept": _own_clock(tabs["ana"])},
+    ], "a change its log holds was not answered as kept"
+    room.docs.reset_for_tests()  # the backend stopped: what it kept is its log
+    code = _code(room.docs.read(room.owner_key, room.project_id)["dataflow"])
+    assert "# alice" in code and "# ana" in code, f"the log lost a change: {code!r}"

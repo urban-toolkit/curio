@@ -1557,6 +1557,150 @@ def test_closing_every_doc_closes_each_though_one_cannot_close_its_typing(room, 
     assert room.docs._open_entry(room.project_id) is None and room.docs._open_entry(other_id) is None
 
 
+# ---------------------------------------------------------------------------
+# A typing point the disk refuses
+# ---------------------------------------------------------------------------
+
+def test_closing_every_doc_closes_each_though_ones_typing_point_cannot_reach_the_disk(room, monkeypatch):
+    """Two dataflows are open, alice's typing under way in each, and as each
+    doc closes, the disk refuses the sync of the point her typing becomes,
+    as a disk that takes no more writes. Every doc is written and closed all
+    the same, and none stays in memory. Before, the failed sync raised as
+    the first doc's lock was let go, past the guard around its typing, and
+    ended the pass: the second doc stayed in memory, unwritten."""
+    from utk_curio.backend.app.projects import storage
+
+    from ._support import point_syncs_fail
+    from ._ydoc_client import synced_tab
+
+    other_id = make_project(room.users["alice"])
+    storage.write_spec(room.owner_key, other_id, SPEC)
+    alice = room.tab("alice")
+    assert alice.sync()["ok"] is True
+    other = synced_tab(room.application, room.tokens["alice"], other_id)
+    assert alice.edit(_type("# first\n"))[0]["ok"] is True  # her typing, under way
+    assert other.edit(_type("# second\n"))[0]["ok"] is True  # and here, logged, not in its file yet
+    entries = [room.server_doc(), room.docs._open_entry(other_id)]
+    tried = point_syncs_fail(monkeypatch)
+
+    try:
+        room.docs.close_all()
+        stopped = None
+    except OSError as exc:
+        stopped = exc
+
+    assert tried, "no typing became a point as its doc closed"
+    assert stopped is None and all(entry is not None and entry.closed for entry in entries), (
+        f"closing every doc stopped at one whose typing point could not reach the disk: {stopped!r}"
+    )
+    assert room.docs._open_entry(room.project_id) is None and room.docs._open_entry(other_id) is None
+    assert _code(storage.read_spec(room.owner_key, other_id)["dataflow"]) == "# second\nx = 1\n", (
+        "the second doc was not written as it closed"
+    )
+
+
+def test_a_tabs_change_whose_day_makes_a_typing_point_the_disk_refuses_is_answered_kept(room, monkeypatch):
+    """alice's typing is under way when her next change comes on the next
+    day: its roll to the day's segment makes her typing a point, whose sync
+    the disk refuses as the doc's lock is let go. Her change is in the log,
+    so it is answered as kept, and a stop reads it back. Before, the failed
+    sync raised from her update's handler, past its answer: a change the log
+    held, answered with an error."""
+    from ._support import point_syncs_fail
+
+    alice = room.tab("alice")
+    assert alice.sync()["ok"] is True
+    assert alice.edit(_type("# one\n"))[0]["ok"] is True  # her typing, under way
+    room.day = "2026-10-29"  # her next change is the day's first
+    tried = point_syncs_fail(monkeypatch)
+
+    try:
+        acks = alice.edit(_type("# two\n"))
+    except OSError as exc:
+        acks = exc
+
+    assert tried, "the day's roll made no point of her typing"
+    client = alice.doc.client_id
+    assert acks == [{"ok": True, "kept": {str(client): room.docs._clocks(alice.doc)[client]}}], (
+        f"a change its log holds was not answered as kept: {acks!r}"
+    )
+    room.docs.reset_for_tests()  # the backend stopped before it wrote the file
+    assert _code(room.live()["dataflow"]) == "# two\n# one\nx = 1\n", "a stop lost her change"
+
+
+def test_a_tab_that_leaves_lets_go_of_each_doc_and_room_though_its_typing_point_cannot_reach_the_disk(
+        room, monkeypatch):
+    """alice's socket syncs two dataflows, her typing under way in each, and
+    disconnects; as each doc lets her tab go, her typing there becomes a
+    point whose sync the disk refuses. Both docs and both rooms let her tab
+    go all the same. Before, the failed sync raised from the first doc's
+    leave and ended the socket's disconnect: the second doc kept her tab for
+    good, so it never left memory, and neither room let her go."""
+    from utk_curio.backend.app.collaboration import room_state
+    from utk_curio.backend.app.projects import storage
+
+    from ._support import point_syncs_fail
+    from ._ydoc_client import DocClient
+
+    other_id = make_project(room.users["alice"])
+    storage.write_spec(room.owner_key, other_id, SPEC)
+    socket = room.socket("alice")
+    assert join(socket, other_id)["ok"] is True
+    socket.get_received(namespace=NAMESPACE)
+    for project_id in (room.project_id, other_id):
+        tab = DocClient(socket, project_id)
+        assert tab.sync()["ok"] is True
+        assert tab.edit(_type("# typed\n"))[0]["ok"] is True  # her typing, under way
+    tried = point_syncs_fail(monkeypatch)
+
+    try:
+        socket.disconnect(namespace=NAMESPACE)
+        stopped = None
+    except OSError as exc:
+        stopped = exc
+
+    assert tried, "her typing became no point as she left"
+    hers = room.users["alice"].id
+    for project_id in (room.project_id, other_id):
+        assert not room.docs.has_tabs(project_id), (
+            f"the doc of {project_id} kept the tab that left ({stopped!r})"
+        )
+        people = room_state.users_in(room_state.room_for(project_id))
+        assert all(user["user_id"] != hers for user in people), (
+            f"the room of {project_id} still holds her ({stopped!r})"
+        )
+
+
+def test_a_writers_change_whose_day_makes_a_typing_point_the_disk_refuses_is_written(room, monkeypatch):
+    """alice's typing is under way when a writer's change comes on the next
+    day: its roll to the day's segment makes her typing a point, whose sync
+    the disk refuses as the doc's locks are let go. The change is logged and
+    written, so its writer is told it was written. Before, the failed sync
+    raised from the write once its change was logged and its file written:
+    the writer was told its change failed."""
+    from utk_curio.backend.app.collaboration.dataflow_docs import by_curio, live, write
+
+    from ._support import point_syncs_fail
+
+    alice = room.tab("alice")
+    assert alice.sync()["ok"] is True
+    assert alice.edit(_type("# one\n"))[0]["ok"] is True  # her typing, under way
+    room.day = "2026-10-29"  # the writer's change is the day's first
+    spec = live(room.owner_key, room.project_id)
+    spec["dataflow"]["name"] = "Renamed"
+    tried = point_syncs_fail(monkeypatch)
+
+    try:
+        written = write(room.owner_key, room.project_id, spec, by_curio(room.owner_key, "test"))
+    except OSError as exc:
+        written = exc
+
+    assert tried, "the day's roll made no point of her typing"
+    assert getattr(written, "wrote", None) is True, f"the writer was told its change failed: {written!r}"
+    assert room.on_disk()["dataflow"]["name"] == "Renamed"
+    assert alice.dataflow()["name"] == "Renamed"
+
+
 def test_what_an_owners_change_took_off_her_record_is_on_it_for_an_open_the_moment_her_doc_leaves_memory(
         room, monkeypatch):
     """As in the test of what an owner's change took off her record when her
@@ -1663,6 +1807,67 @@ def _pointer_writes_fail(room, monkeypatch, times: int | None = 1) -> list:
     return failed
 
 
+def _pointer_fails_after_the_file(room, monkeypatch) -> list:
+    """The first write of the dataflow's pointer that comes once the doc
+    wrote the dataflow's file fails, as on a disk that filled between the
+    two; every other file, and every pointer write before it, is written as
+    before. The paths each failed write named."""
+    import errno
+
+    from utk_curio.backend.app.projects import storage
+
+    write_spec, write = storage.write_spec, room.docs._write_atomically
+    written: list = []
+    failed: list = []
+
+    def spec_written(user_key, project_id, spec):
+        path = write_spec(user_key, project_id, spec)
+        if project_id == room.project_id:
+            written.append(path)
+        return path
+
+    def failing(path, data):
+        if path.name == room.docs.POINTER_FILE and written and not failed:
+            failed.append(path)
+            raise OSError(errno.ENOSPC, "No space left on device", str(path))
+        return write(path, data)
+
+    monkeypatch.setattr(storage, "write_spec", spec_written)
+    monkeypatch.setattr(room.docs, "_write_atomically", failing)
+    return failed
+
+
+def _renamed(name: str):
+    """A change that renames the dataflow, as a tab's canvas writes one."""
+
+    def change(doc):
+        from pycrdt import Map
+
+        from utk_curio.backend.app.collaboration import doc_mapping
+
+        doc.get("dataflow", type=Map)["name"] = doc_mapping.encode(name)
+
+    return change
+
+
+def _written_from_second_and_its_pointer_failed(room, monkeypatch):
+    """alice's tab renames the dataflow First, and the doc writes its file;
+    her tab renames it Second, and the doc writes its file again, but the
+    write of the pointer that names the file's new revision fails after it.
+    Her tab, synced."""
+    alice = room.tab("alice")
+    assert alice.sync()["ok"] is True
+    assert alice.edit(_renamed("First"))[0]["ok"] is True
+    assert room.docs.flush(room.project_id) is True
+    assert alice.edit(_renamed("Second"))[0]["ok"] is True
+    failed = _pointer_fails_after_the_file(room, monkeypatch)
+    with pytest.raises(OSError):
+        room.docs.flush(room.project_id)
+    assert failed, "the pointer write after the file's never came"
+    assert room.on_disk()["dataflow"]["name"] == "Second", "the file was not written from Second"
+    return alice
+
+
 def _taken_out(text: str, *, node: str = "loader"):
     """A change that takes *text*, typed at the start of *node*'s code, out again."""
 
@@ -1714,6 +1919,95 @@ def test_a_days_first_change_whose_pointer_write_fails_leaves_the_pointer_naming
     )
     room.docs.reset_for_tests()  # the backend stopped before it wrote the file
     assert _code(room.live()["dataflow"]) == "# two\n# one\nx = 1\n", "a stop lost the day's change"
+
+
+def test_a_file_write_whose_pointer_write_fails_leaves_nothing_an_open_takes_back(room, monkeypatch):
+    """The doc wrote its file from alice's rename to Second, and the write
+    of the pointer after it failed, as on a full disk. Her tab renames the
+    dataflow Third, logged and not yet in the file, and the backend stops.
+    Another process's read of the dataflow, and the doc's next open, read
+    Third. Before, both took the file, which the doc wrote from Second, for
+    a write outside the doc made against the older place the pointer named,
+    where the name was First, and took the name back to Second."""
+    from ._processes import as_process, owner_of
+
+    alice = _written_from_second_and_its_pointer_failed(room, monkeypatch)
+    assert alice.edit(_renamed("Third"))[0]["ok"] is True  # logged, not in the file yet
+    room.docs.reset_for_tests()  # the backend stopped before it wrote the file again
+
+    owner = owner_of(room.project_id)
+    as_process(monkeypatch, 1 - owner)  # another process reads it, replaying its log
+    assert room.live()["dataflow"]["name"] == "Third", "another process's read took back a change the log holds"
+    as_process(monkeypatch, owner)
+    carol = room.tab("carol")
+    assert carol.sync()["ok"] is True
+    assert room.live()["dataflow"]["name"] == "Third", "the open took back a change the log holds"
+
+
+def test_the_docs_next_write_after_its_pointer_write_failed_keeps_every_change_since(room, monkeypatch):
+    """The doc wrote its file from alice's rename to Second, and the write
+    of the pointer after it failed; her tab renamed the dataflow Third
+    since. The doc's next write, the disk taking writes again, writes Third,
+    and no tab is sent Second again. The doc takes the revision it wrote as
+    the one it last wrote once its file holds it, whether or not the
+    pointer write after it held: kept at the revision before, the next write
+    would take the doc's own file for a write outside it, and take Third
+    back to Second in the doc itself."""
+    alice = _written_from_second_and_its_pointer_failed(room, monkeypatch)
+    assert alice.edit(_renamed("Third"))[0]["ok"] is True
+
+    assert room.docs.flush(room.project_id) is True
+
+    assert room.on_disk()["dataflow"]["name"] == "Third", "the doc's next write lost a change it holds"
+    assert alice.dataflow()["name"] == "Third", "a tab was sent the file's older name back"
+
+
+def test_a_file_write_that_fails_after_its_revision_moved_takes_nothing_back_at_the_next_open(room, monkeypatch):
+    """alice's tab renames the dataflow First, and the doc writes its file.
+    Her tab renames it Second, and the doc's next write of its file fails
+    once the file's revision moved, as on a disk that filled between the
+    two: the file still holds First, under a revision no pointer names. Her
+    tab renames it Third, and the backend stops before the doc writes its
+    file again. Another process's read, and the doc's next open, read
+    Third: a file that does not read as the log where the doc's write was
+    from is no write of the doc's, and is read against the place the file
+    was last written from."""
+    import errno
+
+    from utk_curio.backend.app.projects import storage
+
+    from ._processes import as_process, owner_of
+
+    alice = room.tab("alice")
+    assert alice.sync()["ok"] is True
+    assert alice.edit(_renamed("First"))[0]["ok"] is True
+    assert room.docs.flush(room.project_id) is True
+    assert alice.edit(_renamed("Second"))[0]["ok"] is True
+    revision = room.revision()
+    write_json = storage._write_json_atomically
+    failed: list = []
+
+    def failing(path, payload):
+        if path.name == storage.SPEC_FILE and path.parent == room.folder() and not failed:
+            failed.append(path)
+            raise OSError(errno.ENOSPC, "No space left on device", str(path))
+        return write_json(path, payload)
+
+    monkeypatch.setattr(storage, "_write_json_atomically", failing)
+    with pytest.raises(OSError):
+        room.docs.flush(room.project_id)
+    assert failed and room.revision() > revision, "the file's revision did not move before its write failed"
+    assert room.on_disk()["dataflow"]["name"] == "First"
+    assert alice.edit(_renamed("Third"))[0]["ok"] is True  # logged, not in the file yet
+    room.docs.reset_for_tests()  # the backend stopped before it wrote the file again
+
+    owner = owner_of(room.project_id)
+    as_process(monkeypatch, 1 - owner)  # another process reads it, replaying its log
+    assert room.live()["dataflow"]["name"] == "Third", "another process's read took back a change the log holds"
+    as_process(monkeypatch, owner)
+    carol = room.tab("carol")
+    assert carol.sync()["ok"] is True
+    assert room.live()["dataflow"]["name"] == "Third", "the open took back a change the log holds"
 
 
 def test_a_grown_doc_built_anew_keeps_what_the_file_lacks_through_a_write_outside_it(room, monkeypatch):
@@ -1934,6 +2228,79 @@ def test_a_doc_built_anew_relays_nothing_to_a_tab_of_the_doc_it_replaced_and_tel
     )
 
 
+def test_a_doc_built_anew_tells_each_tab_of_the_doc_it_replaced_though_telling_one_fails(room, monkeypatch):
+    """As in the test of a doc built anew that relays nothing to a tab of the
+    doc it replaced: the doc leaves memory, its log replaying short, and a
+    writer's next change opens it built anew. Three tabs synced the doc it
+    replaced, alice's and two of carol's, and telling the first of them to
+    reload fails, as a socket whose transport broke. The other two are told
+    all the same, and the writer's change is written. Before, that failure
+    ended the telling: the tabs after it were never told, and the open, and
+    with it the writer's change, failed."""
+    from utk_curio.backend.app.collaboration.dataflow_docs import by_curio, live, write
+
+    from ._ydoc_client import RELOAD_EVENT
+
+    def named(name: str) -> None:
+        spec = live(room.owner_key, room.project_id)
+        spec["dataflow"]["name"] = name
+        write(room.owner_key, room.project_id, spec, by_curio(room.owner_key, "test"))
+
+    alice, carols = room.tab("alice"), [room.tab("carol"), room.tab("carol")]
+    for tab in (alice, *carols):
+        assert tab.sync()["ok"] is True
+    old = alice.doc_id
+    entry = room.server_doc()
+    path = room.docs._segment_files(entry.log_dir(), entry.segment)[1]
+    with open(path, "ab") as log:  # a write cut short, left behind
+        log.write(b"\x40\x00\x01")
+    named("First")
+    _the_rule_fails_once(room, monkeypatch)
+    assert alice.edit(_type("# alice\n")) == [{"ok": False, "error": "not_applied"}]
+    assert room.docs._open_entry(room.project_id) is None, "the doc was put back from a log that replays short"
+    for tab in (alice, *carols):
+        tab.pump()
+    socketio = room.docs._socketio
+    refused: list = []
+
+    class _FirstTellingFails:
+        """The app's SocketIO server, but the first word to reload fails."""
+
+        def __init__(self, server):
+            self._server = server
+
+        def emit(self, event, *args, **kwargs):
+            if event == RELOAD_EVENT and not refused:
+                refused.append(kwargs.get("to"))
+                raise ConnectionError("the socket's transport broke")
+            return self._server.emit(event, *args, **kwargs)
+
+        def __getattr__(self, name):
+            return getattr(self._server, name)
+
+    monkeypatch.setattr(room.docs, "_socketio", lambda: _FirstTellingFails(socketio()))
+
+    try:
+        named("Second")  # opens the doc built anew, telling the tabs of the old one
+        failed = None
+    except Exception as exc:  # noqa: BLE001 - asserted below
+        failed = exc
+
+    new = room.pointer()["doc"]
+    assert new != old, "the doc was not built anew"
+    assert refused, "no word to reload was sent"
+    assert failed is None, f"the writer's change failed with the word to one tab: {failed!r}"
+    told = []
+    for tab in (alice, *carols):
+        tab.pump()
+        told.append([event["args"][0] for event in tab.events if event["name"] == RELOAD_EVENT])
+    word = [{"projectId": room.project_id, "docId": new}]
+    assert sorted(told, key=len) == [[], word, word], (
+        f"a tab of the doc that was replaced, whose word did not fail, was not told to reload: {told}"
+    )
+    assert room.live()["dataflow"]["name"] == "Second"
+
+
 def test_a_doc_built_anew_carries_its_old_logs_changes_in_with_no_version_of_their_own(room, monkeypatch):
     """alice's tab adds a node, a version of the history, logged and not yet
     in the file, when a backend stops in the middle of its next append; the
@@ -1987,6 +2354,91 @@ def test_an_open_that_fails_before_its_pointer_names_the_doc_it_built_leaves_no_
 
     assert len(failed) == 2, f"{len(failed)} pointer writes failed, not each open's"
     assert set(room.docs.doc_ids_in(room.folder())) == logs, "a failed open left the log of a doc no pointer names"
+
+
+def _grown_with_a_change_in_its_log_alone(room, monkeypatch) -> str:
+    """As in the test of a grown doc built anew: alice's tabs typed and took
+    out forty lines, so her doc grew, and her last change is in its log
+    alone when the backend stops. The doc's id."""
+    from ._ydoc_client import DocClient
+
+    monkeypatch.setattr(room.docs, "REBUILD_FLOOR_BYTES", 0)
+    monkeypatch.setattr(room.docs, "GROWN_TOO_LARGE", 1.5)
+    socket = room.socket("alice")
+    old = tab = None
+    for session in range(40):
+        tab = DocClient(socket, room.project_id)
+        assert tab.sync()["ok"] is True
+        old = old or tab.doc_id
+        line = f"# session {session}\n"
+        tab.edit(_type(line))
+        tab.edit(_taken_out(line))
+    assert tab.edit(_type("# kept\n"))[0]["ok"] is True  # logged, not in the file yet
+    room.docs.reset_for_tests()  # the backend stopped before it wrote the file
+    return old
+
+
+def _kept_from_before_join_code_with_a_change_in_its_log_alone(room, monkeypatch) -> str:
+    """As in the test of a doc built anew for its saved joins: a doc kept by
+    a Curio that read a Spatial Join as it was saved holds alice's change in
+    its log alone when the backend stops, and this Curio reads the join
+    with its code. The doc's id."""
+    from utk_curio.backend.app.projects import saved_joins
+
+    converted_spec, converted_dataflow = saved_joins.converted_spec, saved_joins.converted_dataflow
+    # The Curio that made the doc read the join as it was saved.
+    monkeypatch.setattr(saved_joins, "converted_spec", lambda spec: spec)
+    monkeypatch.setattr(saved_joins, "converted_dataflow", lambda dataflow: dataflow)
+    room.write_elsewhere({**SPEC, "dataflow": {**SPEC["dataflow"], "nodes": SPEC["dataflow"]["nodes"] + [SAVED_JOIN]}})
+    alice = room.tab("alice")
+    assert alice.sync()["ok"] is True
+    assert alice.edit(_type("# kept\n"))[0]["ok"] is True  # logged, not in the file yet
+    room.docs.reset_for_tests()  # the backend stopped before it wrote the file
+    monkeypatch.setattr(saved_joins, "converted_spec", converted_spec)
+    monkeypatch.setattr(saved_joins, "converted_dataflow", converted_dataflow)
+    return alice.doc_id
+
+
+#: How each doc that its next open builds anew, taking what its log holds
+#: past the file in as the new log's first record, comes to be.
+BUILT_ANEW_AT_OPEN = {
+    "grown": _grown_with_a_change_in_its_log_alone,
+    "saved-joins": _kept_from_before_join_code_with_a_change_in_its_log_alone,
+}
+
+
+@pytest.mark.parametrize("built_anew", sorted(BUILT_ANEW_AT_OPEN))
+def test_an_open_whose_carry_in_cannot_be_logged_leaves_the_old_doc_named_and_no_log_of_the_new_one(
+        room, monkeypatch, built_anew):
+    """alice's change is in her doc's log alone when the backend stops, and
+    the doc's next open builds it anew, as it grew too large or holds a
+    join saved before joins had code: the new log takes her change in as
+    its first record, whose write fails, as on a full disk. bob's start is
+    answered that the doc cannot be opened now; the pointer still names
+    the old doc, whose log is as it was, and no log of the new doc is left.
+    His next start, the disk taking writes again, opens the doc built anew
+    with her change. What #1696 built, which no test drove on these paths."""
+    from ._support import log_fails
+
+    old = BUILT_ANEW_AT_OPEN[built_anew](room, monkeypatch)
+    folder = room.folder() / room.docs.LOG_DIR / old
+
+    def segments() -> dict:
+        return {path.name: path.read_bytes() for path in folder.iterdir() if path.suffix in (".bin", ".updates")}
+
+    before, logs = segments(), set(room.docs.doc_ids_in(room.folder()))
+    failed = log_fails(monkeypatch, room.docs)
+
+    assert room.tab("bob").sync() == {"ok": False, "error": "unavailable"}
+
+    assert failed, "the doc built anew never wrote what it carried in"
+    assert room.pointer()["doc"] == old, "the pointer names a doc built anew whose log lacks what it carried in"
+    assert segments() == before, "the failed open changed the old doc's log"
+    assert set(room.docs.doc_ids_in(room.folder())) == logs, "the failed open left the log of a doc no pointer names"
+    bob = room.tab("bob")
+    assert bob.sync()["ok"] is True  # the disk takes writes again
+    assert room.pointer()["doc"] != old, "the doc was not built anew"
+    assert _code(bob.dataflow()) == "# kept\nx = 1\n", "the doc built anew lost her change"
 
 
 def test_forgetting_every_doc_marks_each_closed_under_its_lock(room):
