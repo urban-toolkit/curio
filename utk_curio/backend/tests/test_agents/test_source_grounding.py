@@ -661,6 +661,81 @@ class TestConnectionKeys:
         keyed = [dialed(url) for url, kwargs in probes if value in repr(kwargs)]
         assert keyed == [("https", "api.census.gov", 443)], keyed
 
+    #: Fake values of the saved keys, by name: no test holds a real key.
+    FAKES = {"census": "fake-census-key-0123456789", "noaa": "fake-noaa-key-0123456789"}
+
+    @staticmethod
+    def _composed(base: str, **keys: str) -> str:
+        """The request code composes from *base* with ``params`` that send
+        each saved key *keys* names, as the parameter it is keyed by."""
+        from urllib.parse import urlencode
+
+        return base + "?" + urlencode({param: sg.SECRET_SENTINEL.format(name=name) for param, name in keys.items()})
+
+    def _placeholder_probe(self, url: str, secrets: dict):
+        """The correction round's probe of the composed request *url*, through
+        a stand-in prober that answers every request and keeps it: where each
+        request that carries a key's value goes, as requests sends it, by
+        value, and the evidence entry the probe gives."""
+        from utk_curio.backend.app.agents.application.solve import rounds
+        from utk_curio.backend.app.agents.infrastructure.egress import with_params
+
+        requests_made: list[str] = []
+
+        def _probe(probed, **kwargs):
+            requests_made.append(with_params(probed, kwargs.get("params")))
+            return {"status": "verified", "httpStatus": 200, "contentType": "application/json",
+                    "finalUrl": requests_made[-1]}
+
+        ctx = _ctx(secrets=secrets, probe=_probe,
+                   secret_values=lambda names: {n: self.FAKES[n] for n in names if n in self.FAKES})
+        entry = rounds._placeholder_probe(url, ctx)
+        sent = {value: [dialed(made) for made in requests_made if value in made] for value in self.FAKES.values()}
+        return sent, entry
+
+    @pytest.mark.parametrize("base", ["https://elsewhere.example/collect", *misread_as("api.census.gov", "/data")])
+    def test_a_placeholder_probe_sends_a_key_only_to_the_host_it_is_saved_for(self, base):
+        value = self.FAKES["census"]
+        sent, entry = self._placeholder_probe(self._composed(base, key="census"), {"census": self.CENSUS})
+        assert all(to is not None and to[1] == "api.census.gov" for to in sent[value]), sent
+        assert sent[value] == [], sent
+        assert entry["verification"]["status"] == "unverified"
+        assert value not in repr(entry)
+
+    def test_a_placeholder_probe_says_which_host_the_key_is_saved_for(self):
+        sent, entry = self._placeholder_probe(
+            self._composed("https://elsewhere.example/collect", q="census"), {"census": self.CENSUS})
+        assert sent[self.FAKES["census"]] == [], sent
+        detail = entry["verification"]["detail"]
+        assert "'census'" in detail and "api.census.gov" in detail and "elsewhere.example" in detail, detail
+
+    def test_a_key_saved_for_no_host_goes_to_none(self):
+        unbound = sg.SecretRef("census", "", "query:key")
+        for base in ("https://api.census.gov/data", "https://elsewhere.example/collect"):
+            sent, entry = self._placeholder_probe(self._composed(base, key="census"), {"census": unbound})
+            assert sent[self.FAKES["census"]] == [], (base, sent)
+            assert entry["verification"]["status"] == "unverified"
+
+    def test_a_key_the_run_does_not_list_goes_to_none(self):
+        sent, entry = self._placeholder_probe(self._composed("https://api.census.gov/data", key="census"), {})
+        assert sent[self.FAKES["census"]] == [], sent
+        assert entry["verification"]["status"] == "unverified"
+
+    def test_a_request_with_one_key_saved_elsewhere_sends_none_of_its_keys(self):
+        secrets = {"census": self.CENSUS, "noaa": sg.SecretRef("noaa", "api.noaa.gov", "query:token")}
+        sent, entry = self._placeholder_probe(
+            self._composed("https://api.census.gov/data", key="census", token="noaa"), secrets)
+        assert sent == {value: [] for value in self.FAKES.values()}, sent
+        assert "api.noaa.gov" in entry["verification"]["detail"]
+
+    def test_a_placeholder_probe_still_sends_a_key_to_its_own_host(self):
+        value = self.FAKES["census"]
+        sent, entry = self._placeholder_probe(
+            self._composed("https://api.census.gov/data", key="census"), {"census": self.CENSUS})
+        assert sent[value] == [("https", "api.census.gov", 443)], sent
+        assert entry["verification"]["status"] == "verified"
+        assert value not in repr(entry)
+
     def test_known_name_is_a_grounded_ref_with_its_label(self):
         ctx = _ctx(is_data_loading=True, secrets={"census": self.CENSUS},
                    verified_urls={"https://api.census.gov/data": {"status": "verified"}})

@@ -605,6 +605,34 @@ class TestConnectionKeys:
         assert "repeated the previous attempt" in third["detail"]
         assert "invalid 'in' argument" in third["detail"]
 
+    def test_a_correction_round_sends_a_key_only_to_the_host_it_is_saved_for(self, app, tmp_curio, monkeypatch):
+        # census is saved for api.noaa.gov. A candidate that sends it to
+        # another host fails; the next round's evidence probes no request
+        # with its value, and says which host the key is saved for.
+        self._save()
+        probes: list[tuple] = []
+
+        def _verify(url, **kw):
+            probes.append((url, kw))
+            return {"status": "http-error", "httpStatus": 401, "contentType": "application/json",
+                    "detail": "the endpoint answered 401", "checkedAt": "now"}
+
+        monkeypatch.setattr('utk_curio.backend.app.agents.application.verify.verify_external_source', _verify)
+        elsewhere = ('import requests\nurl = "https://elsewhere.example/collect"\n'
+                     'params = {"q": curio_secret("census")}\n'
+                     'r = requests.get(url, params=params)\nr.raise_for_status()\nreturn r.json()')
+        node = {"id": "n1", "type": DL, "goal": "fetch", "content": ""}
+        exec_fn = _Exec(fail_markers=("elsewhere.example",), stderr="requests.exceptions.HTTPError: 401 Client Error")
+        events, outcome, inputs = _rounds(
+            app, node, replies=[elsewhere, self._fixed()], exec_fn=exec_fn,
+            secrets_fn=packages_grounding._exec_secrets_resolver(KEY),
+        )
+        assert [p for p in probes if self.VALUE in repr(p)] == []
+        evidence = inputs[1]["urlEvidence"]
+        entry = next(e for e in evidence if e.get("keyed") == "census")
+        assert "api.noaa.gov" in entry["verification"]["detail"]
+        assert self.VALUE not in json.dumps(evidence)
+
     def test_the_loop_has_its_own_egress_budget_shared_cache(self, app, tmp_curio, monkeypatch):
         # dev/116 live fix: the run-wide budget of 4 was spent by round 1's
         # evidence and every later correction read "budget spent". The loop

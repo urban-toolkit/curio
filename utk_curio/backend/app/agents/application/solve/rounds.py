@@ -396,7 +396,12 @@ def _placeholder_probe(url: str, ctx) -> dict | None:
     """dev/116 live fix (2026-09-09): a composed request whose parameters carry
     ``curio_secret("<name>")`` placeholders. The saved values are sent in their
     place through the keyed (uncached, never-verified) probe path and the
-    outcome is redacted; the entry shows the call, never the value."""
+    outcome is redacted; the entry shows the call, never the value.
+
+    Each key goes only to the host it is saved for (``source_grounding.key_for``),
+    read in the request the code composes and in the one the probe sends: when
+    any key of the request may not go there, no value is read, nothing is
+    sent, and the entry says why (:func:`_keys_held_back`)."""
     bare, secret_params = source_grounding.split_secret_params(url)
     if not secret_params:
         return None
@@ -404,9 +409,13 @@ def _placeholder_probe(url: str, ctx) -> dict | None:
     names = sorted(set(secret_params.values()))
     entry: dict = {
         "url": shown,
-        "request": agent_text.message("solve.url-evidence-placeholder"),
+        "request": agent_text.message("solve.url-evidence-composed"),
         "keyed": ", ".join(names),
     }
+    held = _keys_held_back(names, (url, bare), ctx)
+    if held:
+        entry["verification"] = {"status": "unverified", "detail": held}
+        return entry
     resolver = getattr(ctx, "secret_values", None)
     values: dict = {}
     if resolver is not None:
@@ -421,6 +430,7 @@ def _placeholder_probe(url: str, ctx) -> dict | None:
             "detail": agent_text.message("solve.key-not-saved", names=', '.join(repr(m) for m in missing)),
         }
         return entry
+    entry["request"] = agent_text.message("solve.url-evidence-placeholder")
     params = {param: values[name] for param, name in secret_params.items()}
     try:
         outcome = ctx.probe(bare, params=params) or {}
@@ -436,12 +446,43 @@ def _placeholder_probe(url: str, ctx) -> dict | None:
     return entry
 
 
+def _keys_held_back(names: list[str], urls: tuple[str, ...], ctx) -> str:
+    """Why the saved keys *names* may not be sent with a request, read as
+    each of *urls* (the request the code composes, then the one the probe
+    would send), or "" when every one may: a key goes only to the host it is
+    saved for (``source_grounding.key_for``). One clause per reason."""
+    held = [name for name in names if any(source_grounding.key_for(ctx, name, u) is None for u in urls)]
+    if not held:
+        return ""
+    saved = getattr(ctx, "secrets", None) or {}
+    hosts = [source_grounding._host_of(u) for u in urls]
+    reasons: list[str] = []
+    unlisted = [name for name in held if name not in saved]
+    if unlisted:
+        reasons.append(agent_text.message("solve.key-not-saved", names=", ".join(repr(n) for n in unlisted)))
+    for name in held:
+        ref = saved.get(name)
+        if ref is None:
+            continue
+        if not ref.host:
+            reasons.append(agent_text.message("solve.key-saved-for-no-host", name=repr(name)))
+        elif all(hosts):
+            target = next((host for host in hosts if host != ref.host), "")
+            reasons.append(agent_text.message(
+                "solve.key-saved-for-another-host", name=repr(name), host=ref.host, target=target,
+            ))
+    if not all(hosts):
+        reasons.append(agent_text.message("solve.key-request-host-unread"))
+    return "; ".join(reasons)
+
+
 def _keyed_probe(candidate: str, url: str, how: str, ctx) -> dict | None:
     """dev/116: when a saved connection key is bound to the composed request's
     host and the API's ``delivery`` is known (``query:<p>`` / ``header:<H>``),
     probe the SAME request with the key and report what the keyed request
     answers — redacted, never cached, never a verified source. ``delivery:
-    code`` only names the key (the run is the evidence)."""
+    code`` only names the key (the run is the evidence). The key is one
+    ``source_grounding.key_for`` sends to *url*, as the placeholder probe's."""
     saved = source_grounding.secret_for_host(ctx, url)
     if saved is None:
         return None
