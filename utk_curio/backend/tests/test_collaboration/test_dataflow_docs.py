@@ -1962,28 +1962,14 @@ def test_the_docs_next_write_after_its_pointer_write_failed_keeps_every_change_s
     assert alice.dataflow()["name"] == "Third", "a tab was sent the file's older name back"
 
 
-def test_a_file_write_that_fails_after_its_revision_moved_takes_nothing_back_at_the_next_open(room, monkeypatch):
-    """alice's tab renames the dataflow First, and the doc writes its file.
-    Her tab renames it Second, and the doc's next write of its file fails
-    once the file's revision moved, as on a disk that filled between the
-    two: the file still holds First, under a revision no pointer names. Her
-    tab renames it Third, and the backend stops before the doc writes its
-    file again. Another process's read, and the doc's next open, read
-    Third: a file that does not read as the log where the doc's write was
-    from is no write of the doc's, and is read against the place the file
-    was last written from."""
+def _spec_write_fails_once_its_revision_moved(room, monkeypatch) -> list:
+    """The doc's next write of the dataflow's file fails once the file's
+    revision moved, as on a disk that filled between the two: the file keeps
+    what it held, under a revision no pointer names. The paths it failed."""
     import errno
 
     from utk_curio.backend.app.projects import storage
 
-    from ._processes import as_process, owner_of
-
-    alice = room.tab("alice")
-    assert alice.sync()["ok"] is True
-    assert alice.edit(_renamed("First"))[0]["ok"] is True
-    assert room.docs.flush(room.project_id) is True
-    assert alice.edit(_renamed("Second"))[0]["ok"] is True
-    revision = room.revision()
     write_json = storage._write_json_atomically
     failed: list = []
 
@@ -1994,6 +1980,64 @@ def test_a_file_write_that_fails_after_its_revision_moved_takes_nothing_back_at_
         return write_json(path, payload)
 
     monkeypatch.setattr(storage, "_write_json_atomically", failing)
+    return failed
+
+
+def test_an_open_that_took_the_file_for_the_docs_own_write_reads_a_later_failed_write_against_its_place(
+        room, monkeypatch):
+    """The doc wrote its file from alice's rename to Second, the write of
+    the pointer after it failed, and the backend stopped. The doc opens
+    again, taking the file for its own write, and her tab renames the
+    dataflow Third. The doc's next write of its file fails once the file's
+    revision moved, so the file still holds Second under a revision no
+    pointer names, and the backend stops again. Another process's read,
+    and the doc's next open, read Third. Before, the open that took the
+    file for the doc's own write kept the place the pointer named, where
+    the name was First, as the one the file was written from: the next
+    write's pointer named that place with the file's revision, and the
+    reads took the name back to Second."""
+    from ._processes import as_process, owner_of
+
+    alice = _written_from_second_and_its_pointer_failed(room, monkeypatch)
+    room.docs.reset_for_tests()  # the backend stopped before it wrote the pointer again
+    assert alice.sync()["ok"] is True  # the doc opens again
+    assert alice.edit(_renamed("Third"))[0]["ok"] is True  # logged, not in the file yet
+    revision = room.revision()
+    failed = _spec_write_fails_once_its_revision_moved(room, monkeypatch)
+    with pytest.raises(OSError):
+        room.docs.flush(room.project_id)
+    assert failed and room.revision() > revision, "the file's revision did not move before its write failed"
+    assert room.on_disk()["dataflow"]["name"] == "Second"
+    room.docs.reset_for_tests()  # the backend stopped again
+
+    owner = owner_of(room.project_id)
+    as_process(monkeypatch, 1 - owner)  # another process reads it, replaying its log
+    assert room.live()["dataflow"]["name"] == "Third", "another process's read took back a change the log holds"
+    as_process(monkeypatch, owner)
+    carol = room.tab("carol")
+    assert carol.sync()["ok"] is True
+    assert room.live()["dataflow"]["name"] == "Third", "the open took back a change the log holds"
+
+
+def test_a_file_write_that_fails_after_its_revision_moved_takes_nothing_back_at_the_next_open(room, monkeypatch):
+    """alice's tab renames the dataflow First, and the doc writes its file.
+    Her tab renames it Second, and the doc's next write of its file fails
+    once the file's revision moved, as on a disk that filled between the
+    two: the file still holds First, under a revision no pointer names. Her
+    tab renames it Third, and the backend stops before the doc writes its
+    file again. Another process's read, and the doc's next open, read
+    Third: a file that does not read as the log where the doc's write was
+    from is no write of the doc's, and is read against the place the file
+    was last written from."""
+    from ._processes import as_process, owner_of
+
+    alice = room.tab("alice")
+    assert alice.sync()["ok"] is True
+    assert alice.edit(_renamed("First"))[0]["ok"] is True
+    assert room.docs.flush(room.project_id) is True
+    assert alice.edit(_renamed("Second"))[0]["ok"] is True
+    revision = room.revision()
+    failed = _spec_write_fails_once_its_revision_moved(room, monkeypatch)
     with pytest.raises(OSError):
         room.docs.flush(room.project_id)
     assert failed and room.revision() > revision, "the file's revision did not move before its write failed"

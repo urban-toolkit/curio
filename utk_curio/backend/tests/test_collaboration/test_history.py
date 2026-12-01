@@ -992,10 +992,11 @@ def test_a_clearing_whose_pointer_write_fails_leaves_the_doc_writing_where_its_p
     day the owner clears the history before that version, and the write of
     the pointer that names the doc's log begun again fails, as on a full
     disk, so the clearing fails. alice's tab adds another node, logged and
-    not yet in the file, and the backend stops: the doc's next open holds
-    both nodes. Before, the clearing moved the doc to the day's new segment
-    before it wrote the pointer, so the doc went on writing a segment the
-    pointer did not name, and a stop lost every change after it."""
+    not yet in the file, and the backend stops in the middle of its next
+    append: the doc's next open holds both nodes. Before, the clearing moved
+    the doc to the day's new segment before it wrote the pointer, so the doc
+    went on writing a segment the pointer did not name, and a stop lost
+    every change after it."""
     from .test_dataflow_docs import _pointer_writes_fail
 
     alice = _synced(kept, "alice")
@@ -1013,10 +1014,12 @@ def test_a_clearing_whose_pointer_write_fails_leaves_the_doc_writing_where_its_p
     assert failed, f"the clearing never wrote the pointer: {cleared!r}"
     assert alice.edit(_add_node("second"))[0]["ok"] is True
 
-    assert kept.pointer()["segment"] == kept.server_doc().segment, (
-        "the doc writes to a segment its pointer does not name"
-    )
-    kept.docs.reset_for_tests()  # the backend stopped before it wrote the file
+    entry = kept.server_doc()
+    assert kept.pointer()["segment"] == entry.segment, "the doc writes to a segment its pointer does not name"
+    path = kept.docs._segment_files(entry.log_dir(), entry.segment)[1]
+    kept.docs.reset_for_tests()  # the backend stopped in the middle of its next append
+    with open(path, "ab") as log:
+        log.write(b"\x40\x00\x01")
     assert {"first", "second"} <= set(_node_ids(kept.live()["dataflow"])), (
         "a stop lost a change made after the clearing"
     )
