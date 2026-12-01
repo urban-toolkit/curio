@@ -249,7 +249,7 @@ def _plural_s(count: int) -> str:
 
 def _dataset_discover_inputs(
     user_key: str, project_id: str, inputs: dict, *, catalog_rows: list | None = None, portals: bool = False,
-    asker=None, lookups=None,
+    asker=None, lookups=None, unlisted=(),
 ) -> dict:
     """dev/114: the sixth DEC-063 application — a tool-less Dataset Finder
     child gets the catalog listing, the Discovery Catalog's search for its
@@ -269,11 +269,18 @@ def _dataset_discover_inputs(
     thread runs for, its store read under *lookups* when given
     (:func:`_delegated_discovery_rows`), and told of it by its reply
     contract. Any other child gets neither, as a chat run of its agent is
-    told nothing of the portals: a ``discovery`` the parent wrote goes."""
+    told nothing of the portals: a ``discovery`` the parent wrote goes.
+
+    *unlisted* are the ids its node names that the asker's listing holds
+    none of (``grounding.unlisted_named``): the child is told so
+    (:data:`NAMED_NOT_LISTED`), on every ask of it, a build's, a Solve's and
+    a chat's alike."""
     enriched = dict(inputs)
     # What the node names that the listing does not hold is the runtime's
-    # word alone (``dataset_resolution.initiate``), as the catalog is.
+    # word alone, as the catalog is.
     enriched.pop(NAMED_NOT_LISTED, None)
+    if unlisted:
+        enriched[NAMED_NOT_LISTED] = named_not_listed(unlisted)
     rows = (
         catalog_rows if catalog_rows is not None
         else agents_grounding._catalog_rows_for_discovery(user_key, project_id)
@@ -318,6 +325,29 @@ def named_not_listed(ids) -> dict:
         that_id="that id" if one else "any of those ids",
         that_dataset="that dataset" if one else "one of them",
     )}
+
+
+#: The section of ``frames.md`` that frames what a chat run is handed of the
+#: node its agent is attached to (:func:`finders_own_inputs`).
+ATTACHED_NODE_FRAME = "attached-node-inputs"
+
+
+def finders_own_inputs(user_key: str, project_id: str, manifest, target) -> str | None:
+    """What a chat run of a Dataset Finder (an agent that declares
+    ``dataset.discover``) attached to a loader, *target*, is handed of it:
+    the :data:`NAMED_NOT_LISTED` input every ask of it is handed
+    (:func:`_dataset_discover_inputs`), read for the same node in the same
+    way (``grounding.unlisted_for``), as the person who asks reads the Data
+    Catalog, under the frame of ``frames.md``'s :data:`ATTACHED_NODE_FRAME`.
+    None for any other run, and for a loader that names nothing of the kind."""
+    target = target if isinstance(target, dict) else {}
+    if target.get("kind") != "node" or "dataset.discover" not in (getattr(manifest, "capability_ids", None) or ()):
+        return None
+    unlisted = agents_grounding.unlisted_for(user_key, project_id, target.get("targetId"))
+    if not unlisted:
+        return None
+    inputs = {NAMED_NOT_LISTED: named_not_listed(unlisted)}
+    return f"{agent_text.section(builtin.FRAMES_FILE, ATTACHED_NODE_FRAME)}\n{_json.dumps(inputs, ensure_ascii=False, indent=2)}"
 
 
 #: How many of the Discovery Catalog's rows a delegated Dataset Finder is
@@ -1554,7 +1584,7 @@ def _authoring_reuse_evidence(
 
 def _enriched_delegate_inputs(
     user_key: str, project_id: str, loop_ctx: dict, capability: str, inputs: dict,
-    *, catalog_rows: list | None = None, delegate=None,
+    *, catalog_rows: list | None = None, delegate=None, unlisted=None,
 ) -> dict:
     """dev/67-6: content-generation delegates get the composed node context
     appended server-side (never overwriting the model's own keys) — the child
@@ -1567,7 +1597,11 @@ def _enriched_delegate_inputs(
     *catalog_rows* is the Data Catalog listing a ``dataset.discover`` child is
     shown, when the caller has already read it (:func:`_dataset_discover_inputs`),
     and *delegate* the manifest of the child's agent, whose grants say whether
-    it is handed the portals' rows too (:func:`_searches_portals`)."""
+    it is handed the portals' rows too (:func:`_searches_portals`). *unlisted*,
+    the ids its node names that the asker's listing holds none of, when the
+    caller read them (a build's or a Solve's ask, ``dataset_resolution.initiate``);
+    else, for a chat's ask, they are read here for the node it is for, by the
+    same reading (``grounding.unlisted_for``)."""
     if capability == "research.verify" and "verification" not in inputs:
         # dev/67-4: DEC-046 children are structurally tool-less — the runtime
         # runs the deterministic validators and the child synthesizes over
@@ -1627,9 +1661,13 @@ def _enriched_delegate_inputs(
         # asker, and teaches the ONE reply schema (#269's). Model-supplied
         # keys win, but for the catalog and the portals' rows: those are
         # always the runtime's.
+        if unlisted is None:
+            unlisted = agents_grounding.unlisted_for(
+                user_key, project_id, _delegate_target_node_id(loop_ctx, inputs), asker=loop_ctx.get("asker"),
+            )
         return _dataset_discover_inputs(user_key, project_id, inputs, catalog_rows=catalog_rows,
-                                        portals=_searches_portals(delegate),
-                                        asker=loop_ctx.get("asker"), lookups=loop_ctx.get("lookups"))
+                                        portals=_searches_portals(delegate), asker=loop_ctx.get("asker"),
+                                        lookups=loop_ctx.get("lookups"), unlisted=unlisted)
     if capability != "node.content.generate" or "nodeContext" in inputs:
         return inputs
     node_id = _delegate_target_node_id(loop_ctx, inputs)

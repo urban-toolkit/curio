@@ -27,6 +27,7 @@ from utk_curio.backend.app.agents.application import dataflow_block as agents_da
 from utk_curio.backend.app.agents.application import lifecycle as agents_lifecycle
 from utk_curio.backend.app.agents.application import skill_runs as agents_skill_runs
 from utk_curio.backend.app.agents.application import spec_reads as agents_spec_reads
+from utk_curio.backend.app.agents.application.turns import delegates as agents_delegates
 from utk_curio.backend.app.agents.application.turns import examples as agents_examples
 from utk_curio.backend.app.agents.application.turns import policy as agents_policy
 from utk_curio.backend.app.agents.application.turns import prompts as agents_prompts
@@ -92,6 +93,9 @@ def _prepare_run(
     # agent that takes them. Chosen per run, so they ride the runtime slot
     # beside the roster and the cached preamble stays fixed.
     runtime_blocks.append(agents_examples.attached_block(coord, spec, record.get("target"), message))
+    # A Dataset Finder on a loader is told in its own chat what every ask of
+    # it is told: the ids the loader names that the asker's listing holds none of.
+    runtime_blocks.append(agents_delegates.finders_own_inputs(user_key, project_id, manifest, record.get("target")))
     # Delegation (dev/48, DEC-046): offered only when the manifest names
     # delegates that resolve to visible definitions — server-resolved, never
     # the manifest's raw list. Each capability is offered under the name of
