@@ -1111,3 +1111,203 @@ def test_a_spec_written_outside_the_doc_whose_log_write_fails_is_carried_in_at_i
                             ("carol's tab", carol.dataflow())):
         assert dataflow["name"] == "Saved elsewhere", f"{where} lost the spec written outside the doc"
         assert [node["id"] for node in dataflow["nodes"]] == ["loader", "chart", "extra"], where
+
+
+def _the_rule_fails_once(room, monkeypatch) -> list:
+    """The doc's rule for a connection to a removed node raises the next
+    time it runs, a failure after a change applied and before its log write;
+    each run noted in the list returned."""
+    rule = room.docs._drop_dangling_connections
+    calls: list = []
+
+    def failing(*args, **kwargs):
+        calls.append(args)
+        if len(calls) == 1:
+            raise RuntimeError("the rule failed")
+        return rule(*args, **kwargs)
+
+    monkeypatch.setattr(room.docs, "_drop_dangling_connections", failing)
+    return calls
+
+
+def _datasets(dataflow: dict) -> list:
+    return [dataset.get("dirName") for dataset in dataflow.get("datasets") or []]
+
+
+def test_a_writers_change_that_fails_before_its_log_write_is_held_nowhere(room, monkeypatch):
+    """bob's agent writes a dataset of his into alice's dataflow, and the
+    write fails before the log took it: the rule for a connection to a
+    removed node raises. The doc takes the change back out: neither the log
+    nor a tab gets it, and alice's next keystroke, logged as hers, carries
+    none of it, nor puts his dataset on her record of what she put in.
+    Before, the doc kept his change, which her keystroke then carried into
+    the log as hers, sent to every tab but hers, and credited to her: his
+    dataset came within her editors' reach as one she put in."""
+    from utk_curio.backend.app.collaboration import owner_uses
+    from utk_curio.backend.app.collaboration.dataflow_docs import by_agent, live, write
+
+    alice, bob = room.tab("alice"), room.tab("bob")
+    for tab in (alice, bob):
+        assert tab.sync()["ok"] is True
+    doc_id = alice.doc_id
+    spec = live(room.owner_key, room.project_id)
+    spec["dataflow"]["datasets"] = [{"dirName": "ds-his", "name": "His"}]
+    calls = _the_rule_fails_once(room, monkeypatch)
+
+    try:
+        write(room.owner_key, room.project_id, spec, by_agent("agent.curio.node-builder@1", room.users["bob"].id,
+                                                              "solve"))
+        raised = None
+    except RuntimeError as exc:
+        raised = exc
+
+    assert calls, "the write never reached the rule"
+    assert _datasets(room.live()["dataflow"]) == [], "the server's doc holds a change its log does not"
+    assert alice.edit(_type("# alice\n"))[0]["ok"] is True
+    for where, dataflow in (("the log", _as_logged(room, doc_id)), ("bob's tab", bob.dataflow()),
+                            ("alice's tab", alice.dataflow())):
+        assert _datasets(dataflow) == [], f"{where} holds the change no log took"
+        assert _code(dataflow) == "# alice\nx = 1\n", where
+    assert not owner_uses.recorded(room.owner_key, room.project_id).dataset("ds-his"), (
+        "his dataset is on her record of what she put in"
+    )
+    assert raised is not None, "the writer was told its change was written"
+
+
+def test_what_an_owners_change_its_log_cannot_take_took_off_her_record_goes_back_on(room, monkeypatch):
+    """alice's dataflow names a dataset of hers, which her record of what she
+    put in holds. A write for her takes it out, and its log write fails: the
+    doc takes the change back out, so the dataflow names the dataset again,
+    and so does her record, which the write took it off. Before, the record
+    kept it off, and her editors' runs found it no more, though the dataflow
+    named it again once the doc opened anew."""
+    from utk_curio.backend.app.collaboration import owner_uses
+    from utk_curio.backend.app.collaboration.dataflow_docs import by_curio, live, write
+
+    from ._support import log_fails
+
+    spec = room.on_disk()
+    spec["dataflow"]["datasets"] = [{"dirName": "ds-hers", "name": "Hers"}]
+    room.write_elsewhere(spec)
+    alice = room.tab("alice")
+    assert alice.sync()["ok"] is True
+    assert owner_uses.recorded(room.owner_key, room.project_id).dataset("ds-hers")
+    spec = live(room.owner_key, room.project_id)
+    spec["dataflow"]["datasets"] = []
+    failed = log_fails(monkeypatch, room.docs)
+
+    try:
+        write(room.owner_key, room.project_id, spec, by_curio(room.owner_key, "test"))
+        raised = None
+    except OSError as exc:
+        raised = exc
+    room.docs.flush(room.project_id)  # the write a second with no change makes
+    room.docs.reset_for_tests()  # the backend stopped: the doc opens again from its files
+    carol = room.tab("carol")
+    assert carol.sync()["ok"] is True
+    room.docs.flush(room.project_id)
+
+    assert failed, "the write never reached the log's write"
+    assert _datasets(room.live()["dataflow"]) == ["ds-hers"]
+    assert owner_uses.recorded(room.owner_key, room.project_id).dataset("ds-hers"), (
+        "her dataset is off her record, though her dataflow names it"
+    )
+    assert raised is not None, "the writer was told its change was written"
+
+
+def test_a_record_a_crash_cut_short_is_cut_off_as_the_doc_opens_so_later_changes_read_back(room):
+    """A backend stopped in the middle of an append left its last record cut
+    short. When the doc opens again, its segment is cut back to its last
+    whole record, so the changes logged after read back at the next open.
+    Before, they followed the record cut short, which no replay reads past,
+    and were lost then."""
+    alice = room.tab("alice")
+    assert alice.sync()["ok"] is True
+    doc_id = alice.doc_id
+    assert alice.edit(_type("# one\n"))[0]["ok"] is True
+    entry = room.server_doc()
+    _, path = room.docs._segment_files(entry.log_dir(), entry.segment)
+    room.docs.reset_for_tests()  # the backend stopped in the middle of its next append
+    with open(path, "ab") as log:
+        log.write(b"\x40\x00\x01")
+
+    assert alice.sync()["ok"] is True
+    assert alice.edit(_type("# two\n"))[0]["ok"] is True
+    room.docs.reset_for_tests()
+
+    assert _code(_as_logged(room, doc_id)) == "# two\n# one\nx = 1\n"
+    assert alice.sync()["ok"] is True
+    assert _code(room.live()["dataflow"]) == "# two\n# one\nx = 1\n"
+
+
+def test_a_doc_whose_log_replays_short_is_not_put_back_under_the_client_id_it_had(room, monkeypatch):
+    """A write cut short and left behind ends the doc's segment, which no
+    replay reads past. A writer's change is logged after it and sent to
+    alice's tab; then her change fails before its log write. Its log replays
+    short of what the doc sent, so the doc is not put back in place: it opens
+    again from its files under a client id of its own, the next writer's
+    change lands beside her tab's copy of the first, and her new sync brings
+    the two in step. Put back in place under the client id it had, the doc
+    wrote the next change at the clocks of the one it lost, which her tab
+    held as another: the two never met again."""
+    from utk_curio.backend.app.collaboration.dataflow_docs import by_curio, live, write
+
+    def named(name: str) -> None:
+        spec = live(room.owner_key, room.project_id)
+        spec["dataflow"]["name"] = name
+        write(room.owner_key, room.project_id, spec, by_curio(room.owner_key, "test"))
+
+    alice = room.tab("alice")
+    assert alice.sync()["ok"] is True
+    entry = room.server_doc()
+    _, path = room.docs._segment_files(entry.log_dir(), entry.segment)
+    with open(path, "ab") as log:  # a write cut short, left behind
+        log.write(b"\x40\x00\x01")
+    named("First")
+    assert alice.dataflow()["name"] == "First"
+    calls = _the_rule_fails_once(room, monkeypatch)
+
+    assert alice.edit(_type("# alice\n")) == [{"ok": False, "error": "not_applied"}]
+    assert calls, "her change never reached the rule"
+    named("Second")
+    assert alice.sync()["ok"] is True
+    assert alice.answers[-1][1].get("ok") is True, alice.answers[-1]
+
+    assert alice.dataflow()["name"] == room.live()["dataflow"]["name"], (
+        "alice's tab and the server's doc hold two names: the doc wrote anew at the clocks of a change her tab held"
+    )
+    assert _code(alice.dataflow()) == _code(room.live()["dataflow"]) == "# alice\nx = 1\n"
+
+
+def test_a_doc_whose_write_fails_keeps_no_other_open_doc_from_its_own(room, monkeypatch):
+    """Two open dataflows have changes due in their specs, and the first one's
+    write fails. The second is written all the same, and the failure is still
+    raised to the thread that writes the docs, which tries again later.
+    Before, the first failure ended the pass, and while it failed, no doc
+    after it was ever written."""
+    from utk_curio.backend.app.projects import storage
+
+    from ._ydoc_client import synced_tab
+
+    other_id = make_project(room.users["alice"])
+    storage.write_spec(room.owner_key, other_id, SPEC)
+    alice = room.tab("alice")
+    assert alice.sync()["ok"] is True
+    other = synced_tab(room.application, room.tokens["alice"], other_id)
+    assert alice.edit(_type("# first\n"))[0]["ok"] is True
+    assert other.edit(_type("# second\n"))[0]["ok"] is True
+    flush = room.docs._flush
+
+    def failing(entry):
+        if entry.project_id == room.project_id:
+            raise OSError(28, "No space left on device")
+        return flush(entry)
+
+    monkeypatch.setattr(room.docs, "_flush", failing)
+
+    with pytest.raises(OSError):
+        room.docs.flush_due(room.docs._clock() + 60)
+
+    assert _code(storage.read_spec(room.owner_key, other_id)["dataflow"]) == "# second\nx = 1\n", (
+        "the second doc's write waited for the first's"
+    )
