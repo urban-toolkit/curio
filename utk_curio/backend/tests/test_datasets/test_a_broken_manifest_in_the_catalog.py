@@ -73,6 +73,24 @@ NESTED_TOO_DEEP = (
     + b"[" * 100_000 + b"]" * 100_000 + b"}"
 )
 
+def _with_text(field: str, value: object, text: str) -> bytes:
+    """The broken manifest with *field* set to *value*, in which the JSON
+    string "__here__" is replaced by *text*, written as is."""
+    return _broken(**{field: value}).decode("utf-8").replace('"__here__"', text).encode("utf-8")
+
+
+#: A list nested deeper than Python's own calls go, though not as deep as its
+#: JSON reader takes: the reader reads it, and the parser's walk of a
+#: collection block or a download's parameters went past the limit.
+DEEP_LIST = "[" * 1_200 + "]" * 1_200
+DEEP_LISTS = {
+    "collection": _with_text("collection", {"layout": "__here__"}, DEEP_LIST),
+    "discoverySource": _with_text("discoverySource", {"parameters": {"area": "__here__"}}, DEEP_LIST),
+}
+
+#: A number longer than Python turns into an integer (4,300 digits).
+TOO_MANY_DIGITS = _with_text("rowCount", "__here__", "1" + "0" * 5_000)
+
 #: Each broken manifest, as the bytes of its file.
 BROKEN = {
     **{
@@ -81,6 +99,8 @@ BROKEN = {
     },
     **UNREADABLE,
     "nested-too-deep": NESTED_TOO_DEEP,
+    **{f"deep-list-in-{field}": text for field, text in DEEP_LISTS.items()},
+    "too-many-digits": TOO_MANY_DIGITS,
 }
 
 
@@ -121,6 +141,22 @@ def test_a_manifest_nested_too_deep_is_refused(tmp_path):
             load(folder)
 
 
+@pytest.mark.parametrize("field", sorted(DEEP_LISTS))
+def test_a_list_nested_too_deep_for_the_parser_is_refused(tmp_path, field):
+    assert json.loads(DEEP_LISTS[field]), "the JSON reader takes this nesting"
+    folder = _write(tmp_path / f"{BROKEN_ID}@1", DEEP_LISTS[field])
+    for load in (load_dataset_manifest_from_dir, load_dataset_manifest):
+        with pytest.raises(ManifestError, match="manifest.json is nested too deep"):
+            load(folder)
+
+
+def test_a_number_too_long_for_python_is_refused(tmp_path):
+    folder = _write(tmp_path / f"{BROKEN_ID}@1", TOO_MANY_DIGITS)
+    for load in (load_dataset_manifest_from_dir, load_dataset_manifest):
+        with pytest.raises(ManifestError, match="manifest.json is not valid JSON"):
+            load(folder)
+
+
 def test_the_shipped_copy_is_read():
     """The good dataset of each catalog below reads as it ships."""
     assert load_dataset_manifest(SHIPPED).id == GOOD_ID
@@ -139,7 +175,9 @@ def test_the_registry_lists_the_good_dataset_beside_a_broken_one(tmp_path, monke
     assert registry.get_catalog_dir(BROKEN_ID) is None
 
 
-@pytest.mark.parametrize("name", ["compatibility-0", "featureCount-3", "not-json", "nested-too-deep"])
+@pytest.mark.parametrize(
+    "name", ["compatibility-0", "featureCount-3", "not-json", "nested-too-deep", "deep-list-in-collection"],
+)
 def test_the_catalog_route_lists_the_good_dataset_beside_a_broken_one(
     client, user_and_token, tmp_path, monkeypatch, name,
 ):
