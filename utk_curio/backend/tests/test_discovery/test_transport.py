@@ -8,8 +8,9 @@ lookup, a loud miss, and a refusal to activate anywhere that is not a test rig.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
-from urllib.parse import quote_plus
+from urllib.parse import quote, quote_plus, unquote
 
 import pytest
 
@@ -400,6 +401,70 @@ class TestTheRealTransport:
         body = T.HttpDiscoveryTransport().get_page(url, credential=credential)[0]
         assert body == "{}"
         assert [hop[0] for hop in fake.sent] == [sent, moved]
+
+
+#: A fake key with characters a URL escapes.
+SECRET = "s3cr3t+value/0123=="
+#: The key sent as a query key, or in a header.
+CREDENTIALS = {"query key": f"?key={SECRET}", "header key": f"X-App-Token:{SECRET}"}
+#: How a text may write the key: as written, escaped once or twice as a URL
+#: escapes it, or each character in JSON's escape of four hex digits.
+FORMS = {
+    "as written": lambda value: value,
+    "escaped once": lambda value: quote(value, safe=""),
+    "escaped twice": lambda value: quote(quote(value, safe=""), safe=""),
+    "in json escapes": lambda value: "".join(chr(92) + "u" + format(ord(c), "04x") for c in value),
+}
+_JSON_ESCAPE = re.compile(re.escape(chr(92)) + "u([0-9a-fA-F]{4})")
+
+
+def _holds_a_part(text: str, value: str) -> bool:
+    """Whether *text* holds a run of 8 characters of *value*, as written, or
+    once its URL escapes (up to three times) and JSON escapes are read."""
+    readings = [text]
+    for _ in range(3):
+        readings.append(unquote(readings[-1]))
+    readings += [unquote(_JSON_ESCAPE.sub(lambda m: chr(int(m.group(1), 16)), reading)) for reading in readings]
+    return any(value[at:at + 8] in reading for reading in readings for at in range(len(value) - 7))
+
+
+class TestNoKeyInWhatTheTransportSays:
+    """A source's key, a query key or a header key, is taken out of every
+    text the transport hands back, in each form a URL or JSON writes it: a
+    listing's error, a download's error, and a download's final URL after a
+    redirect on the source's own origin, which carries the key."""
+
+    @pytest.mark.parametrize("form", list(FORMS))
+    @pytest.mark.parametrize("credential", list(CREDENTIALS))
+    def test_an_error_holds_no_part_of_the_key(self, wire, monkeypatch, credential, form):
+        import requests
+
+        def _refused(method, url, **kwargs):
+            raise requests.ConnectionError(f"Max retries exceeded with url: /login?next={FORMS[form](SECRET)}")
+
+        monkeypatch.setattr(egress, "_session_request", _refused)
+        live = T.HttpDiscoveryTransport()
+        with pytest.raises(T.DiscoveryTransportError) as listing:
+            live.get_page("https://portal.example/api/x", credential=CREDENTIALS[credential])
+        with pytest.raises(T.DiscoveryTransportError) as download:
+            live.download("https://portal.example/file.csv", [].append, max_bytes=100,
+                          credential=CREDENTIALS[credential])
+        assert str(listing.value).startswith("could not reach portal.example")
+        assert str(download.value).startswith("could not download from portal.example")
+        assert not _holds_a_part(str(listing.value), SECRET), str(listing.value)
+        assert not _holds_a_part(str(download.value), SECRET), str(download.value)
+
+    @pytest.mark.parametrize("form", list(FORMS))
+    @pytest.mark.parametrize("credential", list(CREDENTIALS))
+    def test_a_downloads_final_url_holds_no_part_of_the_key(self, wire, credential, form):
+        url = "https://portal.example/file.csv"
+        sent = T._keyed(url, CREDENTIALS[credential])[0]
+        moved = f"https://portal.example/moved?next={FORMS[form](SECRET)}"
+        wire({sent: (302, {"Location": moved}, b""), moved: (200, {"Content-Length": "8"}, b"a,b\n1,2\n")})
+        result = T.HttpDiscoveryTransport().download(url, [].append, max_bytes=100,
+                                                     credential=CREDENTIALS[credential])
+        assert not _holds_a_part(result.final_url, SECRET), result.final_url
+        assert not any(_holds_a_part(str(value), SECRET) for value in result.audit.values()), result.audit
 
 
 def _cancels():
