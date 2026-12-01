@@ -608,14 +608,14 @@ def _table_names(feed: archives.GtfsFeed, holds_a_key: Callable[[str], bool]) ->
     writes in small letters, but a table whose name, as the feed's archive
     spells it or in small letters, holds the source's key in any case
     (*holds_a_key*), which is named ``table``, or ``table_2`` and on where
-    another table has that name."""
+    another table has that name or the name holds the key."""
     named: dict[str, Path] = {}
     for table, path in feed.tables.items():
         if not any(holds_a_key(text) for text in (table, feed.spelled.get(table, table))):
             named[table] = path
             continue
         at, renamed = 1, "table"
-        while renamed in feed.tables or renamed in named:
+        while renamed in feed.tables or renamed in named or holds_a_key(renamed):
             at += 1
             renamed = f"table_{at}"
         named[renamed] = path
