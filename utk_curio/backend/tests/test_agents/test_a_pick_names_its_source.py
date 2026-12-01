@@ -34,7 +34,7 @@ from utk_curio.backend.tests.test_agents.test_dataset_discovery_routes import (
     _source_picks,
 )
 from utk_curio.backend.tests.test_agents.test_finder_candidates_usable import _catalog_candidates
-from utk_curio.backend.tests.test_agents.test_no_dataset_swap import CHIP, INTENT, TYPO, _the_loader_names
+from utk_curio.backend.tests.test_agents.test_no_dataset_swap import INTENT, TYPO, _the_loader_names
 
 #: The Discovery Catalog source a landed download's pick names.
 CHICAGO = "source.cityofchicago.data-portal@1"
