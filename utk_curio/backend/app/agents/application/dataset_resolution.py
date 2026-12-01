@@ -340,6 +340,50 @@ def held_since(kept: dict | None, node: dict | None, *, engine: str | None = Non
     return Since(changed, now - held, held - now)
 
 
+def name_the_pick(node: dict | None, picks) -> bool:
+    """Name on the loader *node* the Data Catalog datasets *picks*, the user's
+    pick on its card, names: the ids the node names that the pick does not
+    (``source_grounding.dataset_ids_named_by``) give way to the picked ones.
+    Each of its dataset widgets that holds such an id, a widget an input
+    picks for excepted, takes the first picked dataset, and so does its one
+    such widget whatever it holds; each word its goal writes as such an id
+    gives way to the picked ids (``source_grounding.renamed_dataset_ids``).
+    The batched dev check of 11-30 found the widget and the goal still naming
+    the old id after a pick, while the loader's code loaded the pick (side
+    finding 4). Changes *node* in place, for its caller to write with what
+    the pick changes beside it, as one change; False, changing nothing, when
+    the pick names no Data Catalog dataset yet, as a download still running
+    does, or the node already names it alone."""
+    if not isinstance(node, dict):
+        return False
+    picked = list(dict.fromkeys(
+        str(pick["datasetId"]) for pick in picks or ()
+        if isinstance(pick, dict) and pick.get("lane") == "catalog" and pick.get("datasetId")
+    ))
+    if not picked:
+        return False
+    gone = source_grounding.dataset_ids_named_by(node) - set(picked)
+    changed = False
+    metadata = node.get("metadata") if isinstance(node.get("metadata"), dict) else {}
+    widgets = metadata.get("widgets") if isinstance(metadata.get("widgets"), list) else []
+    plain = [
+        widget for widget in widgets
+        if isinstance(widget, dict) and widget.get("type") == "dataset"
+        and "pickedBy" not in (widget.get("options") if isinstance(widget.get("options"), dict) else {})
+    ]
+    for widget in plain:
+        held = widget["value"] if "value" in widget else widget.get("default")
+        if held != picked[0] and ((isinstance(held, str) and held in gone) or len(plain) == 1):
+            widget["value"] = picked[0]
+            changed = True
+    goal = node.get("goal")
+    renamed = source_grounding.renamed_dataset_ids(goal, gone, " and ".join(picked)) if isinstance(goal, str) else goal
+    if renamed != goal:
+        node["goal"] = renamed
+        changed = True
+    return changed
+
+
 def _node_of(spec: dict | None, record: dict | None) -> dict | None:
     """The node of *spec* that the attachment *record* is on, or None."""
     target = (record or {}).get("target") or {}
@@ -1040,6 +1084,14 @@ def settle_acquisitions(spec: dict, held: dict) -> list[str]:
                 settled = True
         if not settled:
             continue
+        # The dataset the download landed as is named on the loader, as a
+        # pick names its dataset (:func:`name_the_pick`), unless the user
+        # changed the loader since the pick, and what the record keeps of the
+        # loader holds it, so the landing reads as no change of the user's.
+        node = _node_of(spec, record)
+        since = held_since(state.get("held"), node)
+        if not (since.code or since.datasets) and name_the_pick(node, picks):
+            state["held"] = held_by(node)
         if not any(_needs_install(p) for p in picks if isinstance(p, dict)):
             state["status"] = STATE_RESOLVED
         # What the pick said came next was the download: it landed.
@@ -1085,6 +1137,11 @@ def record_selection(spec: dict, attachment_id: str, rows: list[dict], *,
     record = attachments.get_attachment(spec, attachment_id)
     if record is None:
         return None
+    # The pick is the loader's source: its dataset widget and the id its goal
+    # writes name it from now on (:func:`name_the_pick`), in the same spec,
+    # which its caller writes as one change, before what the record keeps of
+    # the loader is read, so the record holds the loader as the pick left it.
+    name_the_pick(_node_of(spec, record), rows)
     # dev/132: a dataset the user brought in themselves after the card was
     # minted (the Import button under a portal row's download steps) is
     # ``imported``: its file is in their own account store and
@@ -1499,11 +1556,18 @@ def initiate(
     catalog_rows: list | None = None,
     asker=None,
     lookups=None,
+    unlisted=(),
 ) -> dict:
     """Run ONE ``dataset.discover`` delegation for *node* and leave its
     candidates awaiting the user in that node's own Dataset Finder chat, and
     in the chat of *parent_attachment_id*, which asked for them
     (:func:`_mirror_candidates_turn`).
+
+    *unlisted* are the ids the node names that the asker's listing holds
+    none of (``grounding._names_none_held``), which its Finder's task names
+    as ones its listing holds no dataset by (``delegates.named_not_listed``):
+    told nothing, it took a row of the listing for what the node names (dev
+    check of 11-30, side finding 2).
 
     *asker* is the person the run is for, which a Solve's thread names (its
     ``acting_user``) where no request does: the delegated run holds the
@@ -1578,6 +1642,8 @@ def initiate(
     inputs = delegates._enriched_delegate_inputs(
         user_key, project_id, loop_ctx, DISCOVER, inputs, catalog_rows=catalog_rows, delegate=resolution.manifest,
     )
+    if unlisted:
+        inputs[delegates.NAMED_NOT_LISTED] = delegates.named_not_listed(unlisted)
     status, text, _child, _home = delegates._run_delegate_traced(
         user_key, project_id, resolution.coord, DISCOVER, inputs, config,
         parent_execution_id=parent_execution_id,

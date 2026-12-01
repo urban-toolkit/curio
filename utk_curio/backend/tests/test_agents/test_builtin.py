@@ -1217,7 +1217,12 @@ class TestResearcher:
         # settled; an id its Data widget holds or its intent writes settles
         # it, and one the Data Catalog does not hold is never built on
         # another dataset but the user's pick (the plan's step 5.19).
-        "3a3458fe14297c490f4149f240c7290edf3773604f10d228b59ab82188456b45"
+        # 2026-12-01: the Builder judges whether a loader's source is settled
+        # only by its plan and this dataflow, which lists its datasets under
+        # "Datasets in this dataflow", since no tool of its reads the Data
+        # Catalog; of a loader naming an id this dataflow does not list it
+        # cannot tell, so candidates may come (the plan's step 5.24).
+        "67b95d2534e2b5862bbb1d4e629eccbdada66c772ac33638d6898ddeb837279c"
     )
 
     def test_manifest_surface(self):

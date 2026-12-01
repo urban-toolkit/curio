@@ -978,6 +978,9 @@ def _source_resolver(
             catalog_rows=catalog_rows,
             asker=asker,
             lookups=lookups,
+            # What it names that the asker's listing holds none of, which its
+            # Finder is told the listing holds no dataset by.
+            unlisted=sorted(getattr(grounding_ctx, "named", None) or ()) if _names_none_held(grounding_ctx) else (),
         )
         if started["status"] == "awaiting":
             return {"state": "awaiting", "detail": started["detail"],
@@ -1730,18 +1733,20 @@ def _reference_problems(code: str, current: str, engine: str | None, chips: dict
 
 def _source_grounding_inputs(ctx: "source_grounding.GroundingContext") -> dict:
     """dev/114: the grounding a tool-less content delegate is HANDED (the
-    DEC-063 pattern — evidence as inputs): the catalog datasets with their
-    real paths, the paths the user typed, the URLs already verified, and the
-    rule. Bounded; plain data. A loader whose Dataset Finder found nothing to
-    pick, or whose source the user picked, is handed only the datasets tied to
-    it (``ctx.tied``), the ones the gate lets it load."""
+    DEC-063 pattern: evidence as inputs): the catalog datasets, each by its
+    id, its title and the line that reads it by its id, never its path on the
+    server, which names the store of the account that holds it (dev check of
+    11-30, side finding 5); the paths the user typed, the URLs already
+    verified, and the rule. Bounded; plain data. A loader whose Dataset
+    Finder found nothing to pick, or whose source the user picked, is handed
+    only the datasets tied to it (``ctx.tied``), the ones the gate lets it
+    load."""
     datasets = [
         {
             "datasetId": ref.dataset_id,
             "title": ref.title,
             "format": ref.format,
             "use": f'dataset_path = curio_data_path("{ref.dataset_id}")',
-            **({"path": ref.path} if ref.path else {}),
         }
         for ref in [ref for ref in ctx.catalog_ids.values() if not source_grounding._not_tied(ref, ctx)][:24]
     ]

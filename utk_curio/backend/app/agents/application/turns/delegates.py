@@ -271,6 +271,9 @@ def _dataset_discover_inputs(
     contract. Any other child gets neither, as a chat run of its agent is
     told nothing of the portals: a ``discovery`` the parent wrote goes."""
     enriched = dict(inputs)
+    # What the node names that the listing does not hold is the runtime's
+    # word alone (``dataset_resolution.initiate``), as the catalog is.
+    enriched.pop(NAMED_NOT_LISTED, None)
     rows = (
         catalog_rows if catalog_rows is not None
         else agents_grounding._catalog_rows_for_discovery(user_key, project_id)
@@ -290,6 +293,31 @@ def _dataset_discover_inputs(
     if "discoveryReplyContract" not in enriched:
         enriched["discoveryReplyContract"] = _discovery_reply_contract(portals=portals)
     return enriched
+
+
+#: The input that tells a delegated Dataset Finder which ids its node names
+#: that the Data Catalog listing of the person its search is for holds none
+#: of (:func:`named_not_listed`). Only the runtime writes it.
+NAMED_NOT_LISTED = "namedNotListed"
+
+
+def named_not_listed(ids) -> dict:
+    """The input :data:`NAMED_NOT_LISTED` of a loader whose Data widget or
+    goal names *ids*, none of which the asker's listing holds: the ids, and
+    the words that tell its Dataset Finder that no row of its catalog input
+    is one of them, so it says nothing of a row as the dataset the loader
+    names (dev check of 11-30, side finding 2). Only the asker's listing is
+    read, so the words are the same whether an id exists anywhere or not: an
+    editor's loader naming the owner's dataset that the dataflow does not
+    list reads as one naming an id that exists nowhere (#1673)."""
+    named = sorted({str(dataset_id) for dataset_id in ids or () if dataset_id})
+    one = len(named) == 1
+    return {"ids": named, "note": agent_text.message(
+        "dataset.finder-named-not-listed",
+        ids=" and ".join(named),
+        that_id="that id" if one else "any of those ids",
+        that_dataset="that dataset" if one else "one of them",
+    )}
 
 
 #: How many of the Discovery Catalog's rows a delegated Dataset Finder is

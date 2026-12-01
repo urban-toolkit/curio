@@ -1289,7 +1289,7 @@ dataset candidates are shown to the user to choose from: do not add a node in th
 
 ## grounding.hint-catalog-search
 
-a `path` from a catalog.search row (granted: search first)
+a dataset's `loader` line from a catalog.search row, which loads it by its id (granted: search first)
 
 ## grounding.hint-discover
 
@@ -1313,7 +1313,7 @@ a saved connection key by name: {use_lines}
 
 ## grounding.source-rule
 
-Load catalog datasets ONLY by their id, written as a string in {dataset_calls} (a collection's in {collection_calls}), as each row's `use` line does: the sandbox resolves it. Open ONLY the local paths listed (catalogDatasets[].path or userPaths), and fetch ONLY these URLs (verifiedUrls). Never invent a filename, never assume a file exists, never write a URL from memory: the runtime refuses ungrounded content. If none of these fits the intent, return a one-line explanation of what source is missing instead of code.{keyed_host}{synthetic}{typed_values}
+Load catalog datasets ONLY by their id, written as a string in {dataset_calls} (a collection's in {collection_calls}), as each row's `use` line does: the sandbox resolves it. Open ONLY the local paths the user typed (userPaths), and fetch ONLY these URLs (verifiedUrls). Never invent a filename, never assume a file exists, never write a URL from memory: the runtime refuses ungrounded content. If none of these fits the intent, return a one-line explanation of what source is missing instead of code.{keyed_host}{synthetic}{typed_values}
 
 ## grounding.source-rule-keyed-host
 
@@ -1390,6 +1390,10 @@ The project's Data Catalog as catalog.search returned it
 ## dataset.catalog-unavailable
 
 The Data Catalog listing was empty or unavailable: the catalog lane must stay empty; say so.
+
+## dataset.finder-named-not-listed
+
+The node names {ids} by id, and the Data Catalog listing of the person this search is for holds no dataset by {that_id}: no row of the catalog input is {that_dataset}, whatever its title, and whether or not this dataflow lists it. Never say that a row is what the node names, or that the node loads a row: rank each row by the data the node's goal describes, and say that the listing holds no dataset by {that_id}.
 
 ## dataset.discovery-searched
 

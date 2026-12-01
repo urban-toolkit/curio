@@ -22,6 +22,14 @@ Download API makes the file of a layer of a map or feature service alone
 (hub.js ``canUseHubDownloadSystem.ts`` and ``canUseCreateReplica.ts``), so an
 item of any other kind is described as one with no download
 (:func:`no_export`).
+
+The Download API keeps most files on ArcGIS Hub's own site, and some on the
+layer's own service: an ArcGIS Online feature service keeps the files its
+createReplica makes under it (``.../FeatureServer/replicafilescache/...``),
+which is where one layer in three of the dev check of 11-30 had its file. So
+a file is taken on the source's base or on the layer's own service, as the
+layer's metadata on that base names it (:meth:`ArcgisProvider._taken`), and
+nowhere else.
 """
 
 from __future__ import annotations
@@ -29,6 +37,7 @@ from __future__ import annotations
 import json
 import re
 
+from utk_curio.backend.app.common.egress_policy import on_base, split_unambiguous, url_host
 from utk_curio.backend.app.discovery.domain.errors import ProviderError, ResourceNotFound
 from utk_curio.backend.app.discovery.domain.resource import (
     DownloadTarget,
@@ -65,6 +74,10 @@ _NOT_MADE = frozenset({"Failed", "CompletedWithErrors"})
 #: The services ArcGIS Hub's Download API makes a file of (hub.js
 #: ``isMapOrFeatureServerUrl``).
 _SERVICE_RE = re.compile(r"/(map|feature)server", re.I)
+
+#: A segment of a layer's path that names its map or feature service
+#: (:func:`service_root`).
+_SERVICE_SEGMENT_RE = re.compile(r"(?:map|feature)server", re.I)
 
 #: The attributes a search row is built from (``_row``), asked for by name.
 #: Unasked, hub.arcgis.com's v3 search sends every attribute of every row, and
@@ -221,17 +234,17 @@ class ArcgisProvider(BaseProvider):
         asked = self.assert_on_base(asked)
         return DownloadTarget(
             url=asked, declared_format=chosen, filename_hint=f"{resource_id}.{ext}",
-            made=lambda again: self._made(asked, again),
+            made=lambda again: self._made(asked, again, resource_id),
         )
 
-    def _made(self, asked: str, again: bool) -> str | None:
-        """Where the file ArcGIS Hub's Download API was *asked* for is, once
-        it is made, else None while it makes it; each ask after the first
-        (*again*) follows the making as Esri's client does
-        (``trackCacheUpdate``). The answer's status and address decide, as
-        they do for Esri's client, whatever its code (202 while Pending).
-        Raises when ArcGIS Hub says it could not make the file, and for an
-        address off its own site."""
+    def _made(self, asked: str, again: bool, resource_id: str) -> str | None:
+        """Where the file ArcGIS Hub's Download API was *asked* for, of the
+        layer *resource_id*, is, once it is made, else None while it makes
+        it; each ask after the first (*again*) follows the making as Esri's
+        client does (``trackCacheUpdate``). The answer's status and address
+        decide, as they do for Esri's client, whatever its code (202 while
+        Pending). Raises when ArcGIS Hub says it could not make the file, and
+        for an address Curio does not download from (:meth:`_taken`)."""
         answer = _json(self.transport.json_get(f"{asked}&trackCacheUpdate=true" if again else asked))
         if not isinstance(answer, dict):
             raise ProviderError(f"{self.manifest.name} did not say where its file stands")
@@ -240,7 +253,55 @@ class ArcgisProvider(BaseProvider):
             said = str(answer.get("message") or "").strip().rstrip(".")
             raise ProviderError(f"{self.manifest.name} could not make the file ({said or status})")
         where = answer.get("resultUrl")
-        return self.assert_on_base(str(where)) if isinstance(where, str) and where else None
+        return self._taken(where, resource_id) if isinstance(where, str) and where else None
+
+    def _taken(self, where: str, resource_id: str) -> str:
+        """*where*, the address the Download API gave the file it made of the
+        layer *resource_id*, when Curio downloads from it: on the source's
+        base, or else on the layer's own service (:func:`service_root`), as
+        the layer's metadata on the base names it, asked for only then. Both
+        are compared as every URL is compared with a base
+        (``egress_policy.on_base``), so a file of another service or another
+        organization on the same ArcGIS Online host, which many share, is not
+        taken. The download then passes the address policy as every download
+        does. Raises otherwise, saying what Curio refused."""
+        if on_base(where, self.base):
+            return where
+        service = service_root(self._layer_url(resource_id))
+        if service is not None and on_base(where, service):
+            return where
+        raise ResourceNotFound(
+            f"Curio refused to download the file {self.manifest.name} made from "
+            f"{url_host(where) or 'an address with no single reading'}: it downloads such a file only from "
+            f"{url_host(self.base) or self.base} or from the layer's own service"
+        )
+
+    def _layer_url(self, resource_id: str) -> str:
+        """The ``url`` ArcGIS Hub's metadata of the layer *resource_id* names,
+        its map or feature service's, asked for that field alone: a layer's
+        whole metadata can run past the transport's bound (#967). Empty when
+        it names none."""
+        asked = self.assert_on_base(f"{self.api}/{resource_id}?fields[datasets]=url")
+        payload = _json(self.transport.json_get(asked))
+        data = payload.get("data") if isinstance(payload, dict) else None
+        attributes = data.get("attributes") if isinstance(data, dict) else None
+        url = attributes.get("url") if isinstance(attributes, dict) else None
+        return url if isinstance(url, str) else ""
+
+
+def service_root(url: str) -> str | None:
+    """The map or feature service the layer's *url* names, as a base an
+    address is held to (``egress_policy.on_base``): its scheme, host and
+    port, and its path up to the segment that names the service,
+    ``FeatureServer`` or ``MapServer``, with nothing after. None for a URL
+    that names no such service by a segment of its path, that is not https,
+    or that has no single reading."""
+    parts = split_unambiguous(url)
+    if parts is None or parts.scheme != "https" or not parts.hostname:
+        return None
+    segments = parts.path.split("/")
+    at = next((index for index, segment in enumerate(segments) if _SERVICE_SEGMENT_RE.fullmatch(segment)), None)
+    return None if at is None else f"{parts.scheme}://{parts.netloc}{'/'.join(segments[:at + 1])}"
 
 
 def no_export(resource_id: str, name: str, attributes: dict) -> str | None:
