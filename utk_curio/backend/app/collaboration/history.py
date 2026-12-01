@@ -329,17 +329,22 @@ def _line(point: dict) -> bytes:
     return json.dumps(point, separators=(",", ":")).encode("ascii") + b"\n"
 
 
-#: Per thread: whether the points it adds now are a change's own, added as the
-#: change is recorded (:func:`recorded`).
+#: Per thread: whether the points it adds now are changes' own: added as the
+#: change is recorded (:func:`recorded`), or a typing's, made as it ends.
 _recording = threading.local()
 
 
 @contextmanager
 def _a_changes_own_points():
-    """While a change's points are recorded (:func:`recorded`): one that
-    cannot reach the disk is logged, never the change's failure, since the
-    change has landed in the doc and gone to every tab. Any other point that
-    cannot reach the disk fails what asked for it."""
+    """While changes' own points are made: a change's as it is recorded
+    (:func:`recorded`), and a typing's as the doc ends it, once it pauses,
+    its editor is left, its tab leaves, its day ends or its doc closes
+    (:func:`close_typing`, :func:`typing_due`, :func:`left_editors`). One
+    that cannot reach the disk is logged, never the failure of what made
+    it, since every change it holds landed in the doc and went to every tab
+    already: a day's roll, a stop or a tab's leave goes on, and a change its
+    log holds is answered as kept. Any other point that cannot reach the
+    disk fails what asked for it: File > Save, a run's note, an edit's."""
     before = getattr(_recording, "on", False)
     _recording.on = True
     try:
@@ -355,8 +360,8 @@ def _append_points(user_key: str, project_id: str, points: list[dict]) -> None:
     thread holds no lock a read of the dataflow waits for, its doc's among
     them (``storage.sync_when_free``): on a strained disk a sync takes
     seconds, and a read waits for none. A sync that fails then fails what
-    asked for the points, as it did under the locks, but for a change's own
-    (:func:`recorded`), which is logged."""
+    asked for the points, as it did under the locks, but for changes' own
+    (:func:`_a_changes_own_points`), which is logged."""
     path = _points_path(_folder(user_key, project_id))
     written = None
     try:
@@ -827,13 +832,15 @@ def _close(entry, key: tuple[str, str], *, kind: str = TYPING, label: Optional[s
 
 def close_typing(entry, *, sid: Optional[str] = None) -> None:
     """End the typing under way in the open doc *entry*: all of it, or that
-    the socket *sid* typed last. Under the doc's lock."""
+    the socket *sid* typed last. Under the doc's lock. Each point is its
+    typing's own (:func:`_a_changes_own_points`)."""
     state = _kept(entry)
     if state is None:
         return
-    for key, typing in list(state.typing.items()):
-        if sid is None or typing.sid == sid:
-            _close(entry, key)
+    with _a_changes_own_points():
+        for key, typing in list(state.typing.items()):
+            if sid is None or typing.sid == sid:
+                _close(entry, key)
 
 
 def end_typing_in(user_key: str, project_id: str, node_ids: Iterable[str]) -> None:
@@ -860,13 +867,15 @@ def next_due(entry) -> Optional[float]:
 
 def typing_due(entry, now: float) -> None:
     """Make each typing that paused :data:`TYPING_PAUSE_S` its point. Under
-    the doc's lock."""
+    the doc's lock. Each point is its typing's own
+    (:func:`_a_changes_own_points`)."""
     state = _kept(entry)
     if state is None:
         return
-    for key, typing in list(state.typing.items()):
-        if now - typing.last >= TYPING_PAUSE_S:
-            _close(entry, key)
+    with _a_changes_own_points():
+        for key, typing in list(state.typing.items()):
+            if now - typing.last >= TYPING_PAUSE_S:
+                _close(entry, key)
 
 
 def editing(entry, sid: str) -> dict[int, Optional[str]]:
@@ -883,15 +892,17 @@ def editing(entry, sid: str) -> dict[int, Optional[str]]:
 
 def left_editors(entry, sid: str, me: dict, before: dict[int, Optional[str]]) -> None:
     """End the typing of each node whose editor the socket *sid* left, its
-    awareness having been *before*."""
+    awareness having been *before*. Each point is its typing's own
+    (:func:`_a_changes_own_points`)."""
     now = editing(entry, sid)
     state = _kept(entry)
     if state is None:
         return
     account = str((me or {}).get("user_id"))
-    for client, node in before.items():
-        if node and now.get(client) != node:
-            _close(entry, (str(node), account))
+    with _a_changes_own_points():
+        for client, node in before.items():
+            if node and now.get(client) != node:
+                _close(entry, (str(node), account))
 
 
 # ---------------------------------------------------------------------------
