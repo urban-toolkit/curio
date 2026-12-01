@@ -594,11 +594,10 @@ class TestTheBatchsReaderOfTheListing:
             grounding_base=base, verify=False, collections={}, dataset_paths={},
         )
 
-    def test_it_reads_holding_the_batchs_lock_and_on_a_thread_that_holds_it(self, monkeypatch, tmp_curio):
+    def test_it_reads_holding_the_batchs_lock(self, monkeypatch, tmp_curio):
         """While the reader reads, another thread cannot take the batch's lock
-        over its database reads; a thread that holds the lock reads too, for
-        the lock is the one its pool's lookups take inside one another; and
-        the base keeps all it held but the reader, which it wraps."""
+        over its database reads, and the base keeps all it held but the
+        reader, which it wraps."""
         import threading
 
         listing = ({}, {"imported.x1": "ref"})
@@ -623,6 +622,15 @@ class TestTheBatchsReaderOfTheListing:
         assert read is not _reader
         assert read() == listing
         assert other_took == [False], other_took
+
+    def test_it_reads_on_a_thread_that_holds_the_batchs_lock(self, monkeypatch, tmp_curio):
+        """A thread that holds the batch's lock reads too: the lock is the one
+        its pool's lookups take inside one another (``run_text.carrying``)."""
+        import threading
+
+        listing = ({}, {"imported.x1": "ref"})
+        batch = self._batch(monkeypatch, {"read_catalog": lambda: listing, "catalog_read": True})
+        read = batch.solve_ground["read_catalog"]
         again: list = []
 
         def _holding():
@@ -633,4 +641,3 @@ class TestTheBatchsReaderOfTheListing:
         holder.start()
         holder.join(10)
         assert again == [listing], "a read on a thread that holds the batch's lock did not end"
-        assert other_took == [False, False], other_took
