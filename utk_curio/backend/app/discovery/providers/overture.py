@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urlsplit
 
+from utk_curio.backend.app.common.egress_policy import on_base
 from utk_curio.backend.app.discovery.domain.errors import DiscoveryError, ProviderError
 from utk_curio.backend.app.discovery.domain.manifest import DiscoverySourceManifest, ResourceSpec
 from utk_curio.backend.app.discovery.domain.resource import DiscoveryResource
@@ -137,7 +138,7 @@ class OvertureService:
     # ── the catalog ────────────────────────────────────────────────────────
 
     def _json(self, url: str) -> dict[str, Any]:
-        if not url.startswith(self.base + "/"):
+        if not on_base(url, self.base):
             raise ProviderError(f"Overture's catalog pointed off {self.base}: {url}")
         try:
             payload = json.loads(self.transport.json_get(url))

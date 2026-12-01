@@ -562,3 +562,48 @@ class TestCancel:
         assert finished["a"]["status"] == "cancelled" and "output" not in finished["a"]
         assert finished["b"]["status"] == "cancelled"
         assert outcome(events)["status"] == "cancelled"
+
+
+class TestStepTimes:
+    """A step's start and end are stamped on the record clock
+    (``common/record_clock.py``): the system clock, and in an e2e test that
+    stops it, the one time it stands at, which a node's provenance then shows
+    in every run."""
+
+    def test_on_the_system_clock_a_step_is_stamped_with_the_time_it_ran(self):
+        import time
+
+        # datetime, which the record clock reads, keeps microseconds.
+        slack = 0.001
+        before = time.time()
+        events, finished = run(spec([node("a")]))[1:]
+        after = time.time()
+        started = next(p["startedAt"] for kind, p in events if kind == "step_started")
+        stamped = finished["a"]
+        assert before - slack <= started <= stamped["startedAt"] <= stamped["finishedAt"] <= after + slack, (
+            before, started, stamped, after)
+
+    def test_on_a_stopped_record_clock_every_step_starts_and_ends_at_its_time(self):
+        from datetime import datetime, timezone
+
+        from utk_curio.backend.app.common import record_clock
+
+        moment = datetime(2026, 12, 1, 6, 0, tzinfo=timezone.utc)
+        # A node that ran, one the sandbox did not answer, and one whose
+        # reference cannot resolve: each way a step is stamped.
+        nodes = [node("ran"), node("unanswered"), node("unresolved", content="return [!! input_1 !!]")]
+        record_clock.set_now(moment, stopped=True)
+        try:
+            events, finished = run(spec(nodes), Recorder(unreachable={"unanswered"}))[1:]
+        finally:
+            record_clock.set_now(None)
+        at = moment.timestamp()
+        started = {p["nodeId"]: p["startedAt"] for kind, p in events if kind == "step_started"}
+        assert started == {"ran": at, "unanswered": at, "unresolved": at}, started
+        stamped = {node_id: (p["status"], p["startedAt"], p["finishedAt"], p["durationMs"])
+                   for node_id, p in finished.items()}
+        assert stamped == {
+            "ran": ("ok", at, at, 0),
+            "unanswered": ("error", at, at, 0),
+            "unresolved": ("error", at, at, 0),
+        }, stamped

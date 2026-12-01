@@ -567,11 +567,12 @@ describe("AgentChatPanel's agents rail", () => {
     const attachments = RAIL_ATTACHMENTS.map((a) => ({ ...a, waitsForYou: waits[a.attachmentId] ?? [] }));
     const { rail } = renderRail(attachments[0], { attachments });
     const images = (el: HTMLElement) => within(el).queryAllByRole("img").map((dot) => dot.getAttribute("aria-label"));
-    const entry = within(rail).getByRole("button", { name: "Dataset Finder on Load heat, waits for you" });
-    expect(images(entry)).toEqual(["Waits for you"]);
+    // The dot and the entry's name say which wait it is (aSearchWaitHasItsDot.test.tsx has the other).
+    const entry = within(rail).getByRole("button", { name: "Dataset Finder on Load heat, waits for you to pick a source" });
+    expect(images(entry)).toEqual(["Waits for you to pick a source"]);
     expect(images(within(rail).getByRole("button", { name: "Dataset Finder on Load buildings" }))).toEqual([]);
     const group = within(rail).getByRole("button", { name: "Node Builder on 3 nodes, one waits for you" });
-    expect(images(group)).toEqual(["Waits for you"]);
+    expect(images(group)).toEqual(["Waits for you to pick a source"]);
     // Its list says which.
     fireEvent.click(group);
     const list = screen.getByRole("menu", { name: "Node Builder on" });
@@ -3927,6 +3928,35 @@ describe("AgentChatPanel: Solve this node says what the node's source waits on",
     fireEvent.click(within(row).getByRole("button", { name: "Solve this node" }));
     await waitFor(() => expect(within(row).getByRole("status")).toHaveTextContent(said));
     expect(within(row).getByRole("status")).not.toHaveTextContent(/pick one|Use this source|confirm/);
+    expect(within(row).queryByRole("button", { name: /^Open Dataset Finder/ })).toBeNull();
+    expect(within(row).queryByRole("button", { name: "Show its sources" })).toBeNull();
+  });
+
+  // Only the dataflow's owner applies an invited editor's request: the row
+  // names her review and where she gives it, and never says to install it.
+  it("a source waiting for the owner's review names her, and never says to install it", async () => {
+    renderPanel({
+      attachment: NODE_BUILDER,
+      targetName: "Load boundaries",
+      onSolveNode: jest.fn().mockResolvedValue({
+        verdict: "awaiting-source",
+        rounds: 0,
+        sourceWait: "review",
+        reviewer: "Alice",
+        remedy: { kind: "dataset-selection", attachmentId: "att-df", nodeId: "n1" },
+      }),
+      onOpenAgentChat: jest.fn(),
+      agentNameOf: (id: string) => (id === "att-df" ? "Dataset Finder" : null),
+    });
+    const row = screen.getByRole("group", { name: "Solve this node" });
+    fireEvent.click(within(row).getByRole("button", { name: "Solve this node" }));
+    await waitFor(() =>
+      expect(within(row).getByRole("status")).toHaveTextContent(
+        "Awaiting its source: it waits for Alice, who owns this dataflow, to add it from the requests in the Data " +
+          "Catalog's drawer. Solve this node again once it is added.",
+      ),
+    );
+    expect(within(row).getByRole("status")).not.toHaveTextContent(/[Ii]nstall it|pick one|Use this source/);
     expect(within(row).queryByRole("button", { name: /^Open Dataset Finder/ })).toBeNull();
     expect(within(row).queryByRole("button", { name: "Show its sources" })).toBeNull();
   });

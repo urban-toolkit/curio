@@ -2,7 +2,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import clsx from "clsx";
 
 import { attachmentDisplayName, type AgentAttachment } from "../../../../services/agents";
-import { AgentGlyph, waitsForYou } from "../AgentAvatarBadge";
+import { AgentGlyph, waitWords, waitsForYou, yourWaitsOf, type YourWait } from "../AgentAvatarBadge";
 import { agentChipClass } from "./ChatHeader";
 import { targetPhraseFor, type TargetPhrase } from "./chatPanelDerived";
 import { useMenuPopup } from "./useMenuPopup";
@@ -45,6 +45,13 @@ const LIST_GAP = 8;
  *  above its top. */
 export function listTopWithin(entryTop: number, listHeight: number, room: number): number {
   return Math.max(LIST_GAP, Math.min(entryTop, room - listHeight - LIST_GAP));
+}
+
+/** What any of *members* waits for you to do (`yourWaitsOf`), a pick before
+ *  a search. */
+function waitsOfAny(members: AgentAttachment[]): YourWait[] {
+  const waits = new Set(members.flatMap(yourWaitsOf));
+  return (["pick", "search"] as const).filter((wait) => waits.has(wait));
 }
 
 /** "6 nodes", "3 connections", or "3 places" for a mix. */
@@ -113,9 +120,10 @@ function railNamesOf(
  * instances of one agent on one place that would read the same are numbered,
  * on the label as in the name. The open chat's entry is marked
  * (`aria-current`); an agent at work shows its running dot, from its job and
- * from the room, as its badge does, and an agent that waits for you to pick a
- * node's source its waiting dot (`waitsForYou`). An agent attached three times
- * or more (six Node Builders) is one entry, which opens the list of its
+ * from the room, as its badge does, and an agent that waits for you, to pick
+ * a node's source or to ask for another search (`yourWaitsOf`), its waiting
+ * dot, its name and tooltip saying which wait it is. An agent attached three
+ * times or more (six Node Builders) is one entry, which opens the list of its
  * nodes; each row opens that node's chat. A group shows each dot when any of
  * its members has it, and its list says which.
  */
@@ -170,22 +178,24 @@ export const AgentRail: React.FC<{
           const open = entry.members.find((m) => m.attachmentId === selectedId) ?? null;
           const working = entry.members.map(workingOf).find(Boolean) ?? null;
           const waiting = entry.members.filter(waitsForYou).length;
+          const waits = waitsOfAny(entry.members);
           if (entry.members.length === 1) {
             const { name, label, phrase } = nameOf(first);
             const named = `${name} ${phrase.header}`;
+            const waitingWords = waitWords(waits);
             return (
               <button
                 key={entry.key}
                 type="button"
                 className={clsx(styles.entry, open && styles.entryOpen)}
                 aria-current={open ? "true" : undefined}
-                aria-label={[named, waiting ? "waits for you" : null, working ? "at work" : null].filter(Boolean).join(", ")}
-                data-tooltip={named}
+                aria-label={[named, waitingWords, working ? "at work" : null].filter(Boolean).join(", ")}
+                data-tooltip={waitingWords ? `${named}, ${waitingWords}` : named}
                 data-curio-rail-entry={first.attachmentId}
                 onClick={() => onOpen(first.attachmentId)}
               >
                 <span className={clsx(styles.glyph, agentChipClass(first.category))}>
-                  <AgentGlyph category={first.category} working={working} waiting={waiting > 0} />
+                  <AgentGlyph category={first.category} working={working} waits={waits} />
                 </span>
                 <span className={styles.name} data-curio-rail-name="">{label}</span>
                 {phrase.short ? <span className={styles.sub}>{phrase.short}</span> : null}
@@ -220,7 +230,7 @@ export const AgentRail: React.FC<{
               }}
             >
               <span className={clsx(styles.glyph, agentChipClass(first.category))}>
-                <AgentGlyph category={first.category} working={working} waiting={waiting > 0} />
+                <AgentGlyph category={first.category} working={working} waits={waits} />
                 <span className={styles.count} aria-hidden="true">{entry.members.length}</span>
               </span>
               <span className={styles.name} data-curio-rail-name="">{first.name}</span>
@@ -244,7 +254,9 @@ export const AgentRail: React.FC<{
           {openEntry.members.map((member) => {
             const { name, phrase, row } = nameOf(member);
             const working = workingOf(member);
-            const waiting = waitsForYou(member);
+            // Its row says the wait in short; its name and tooltip say which.
+            const waitingWords = waitWords(yourWaitsOf(member));
+            const waiting = waitingWords !== null;
             const current = member.attachmentId === selectedId;
             return (
               <button
@@ -253,7 +265,8 @@ export const AgentRail: React.FC<{
                 role="menuitem"
                 className={clsx(styles.flyoutItem, current && styles.flyoutItemOpen)}
                 aria-current={current ? "true" : undefined}
-                data-tooltip={`${name} ${phrase.header}`}
+                aria-label={waiting ? [row, waitingWords, working ? "at work" : null].filter(Boolean).join(", ") : undefined}
+                data-tooltip={`${name} ${phrase.header}${waiting ? `, ${waitingWords}` : ""}`}
                 data-curio-rail-entry={member.attachmentId}
                 onClick={() => {
                   // The focus goes back to the group's entry, as Escape hands

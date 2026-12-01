@@ -14,13 +14,14 @@ export const SOLVE_NODE_HINT =
 export const SOLVE_NODE_RUNNING_HINT = "Solve keeps running if you close this panel.";
 
 /** What a node's source waits on, once a Solve ended waiting for it: the
- * user's pick, a download into the Data Catalog, an install, or, when its
- * Dataset Finder found no usable source, the user's ask in that Finder's chat
- * for another search. */
-type SourceWait = "pick" | "download" | "install" | "search";
+ * user's pick, a download into the Data Catalog, an install, the dataflow
+ * owner's review of the request an invited editor's pick or build filed,
+ * which only she applies, or, when its Dataset Finder found no usable
+ * source, the user's ask in that Finder's chat for another search. */
+type SourceWait = "pick" | "download" | "install" | "review" | "search";
 
 /** The waits a Solve's done payload names (`sourceWait`) other than a pick. */
-const OTHER_WAITS: ReadonlySet<string> = new Set(["download", "install", "search"]);
+const OTHER_WAITS: ReadonlySet<string> = new Set(["download", "install", "review", "search"]);
 
 /**
  * dev/115 (DEC-073, Amendment A2): Solve this node, one line under the Goal
@@ -35,9 +36,11 @@ const OTHER_WAITS: ReadonlySet<string> = new Set(["download", "install", "search
  * waiting for the node's source says what the source waits on (the done
  * payload's `sourceWait`): the user's pick, on the card this chat holds
  * because its Solve asked for it (*onShowCard*) or in its Finder's chat, a
- * download into the Data Catalog, an install, or, when the Finder found no
- * usable source, the user's ask in its chat for another search, whose card
- * then holds the pick. Only a pick, and that search, is asked for.
+ * download into the Data Catalog, an install, the dataflow owner's review of
+ * an invited editor's request, by her name (the payload's `reviewer`), or,
+ * when the Finder found no usable source, the user's ask in its chat for
+ * another search, whose card then holds the pick. Only a pick, and that
+ * search, is asked for.
  */
 export const NodeSolveRow: React.FC<{
   onSolveNode: () => Promise<unknown>;
@@ -62,8 +65,10 @@ export const NodeSolveRow: React.FC<{
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  // What the node's source waits on, once a Solve ended waiting for it.
+  // What the node's source waits on, once a Solve ended waiting for it, and
+  // for a review, the name of the dataflow's owner who gives it.
   const [awaitingSource, setAwaitingSource] = useState<SourceWait | null>(null);
+  const [reviewer, setReviewer] = useState<string>("");
   // The rounds a Solve ran before it waited for another search: the few
   // another source gave the node, which failed.
   const [roundsFailed, setRoundsFailed] = useState(0);
@@ -104,6 +109,8 @@ export const NodeSolveRow: React.FC<{
             remedy?: AgentRemedy;
             stoppedBy?: string;
             sourceWait?: string;
+            reviewer?: string;
+            notRun?: string;
           }
         | undefined;
       if (done?.remedy) setRemedy(done.remedy);
@@ -115,8 +122,13 @@ export const NodeSolveRow: React.FC<{
         // A server from before the wait was named asked for a pick.
         const wait = done.sourceWait && OTHER_WAITS.has(done.sourceWait) ? (done.sourceWait as SourceWait) : "pick";
         setAwaitingSource(wait);
+        setReviewer(done.reviewer ?? "");
         setRoundsFailed(wait === "search" ? done.rounds ?? 0 : 0);
       }
+      else if (done?.verdict === "fail" && done.notRun)
+        // A run that would read a dataset the dataflow does not list while it
+        // has editors ran nothing: no attempt is listed with code it ran.
+        setNotice(`Not run: ${done.notRun}. Nothing was written.`);
       else if (done?.verdict === "fail")
         setNotice(
           // dev/127: the trail is a card in this chat now, with the code each
@@ -141,12 +153,18 @@ export const NodeSolveRow: React.FC<{
       : null;
   // The candidates are on a card in this chat: the row points at it.
   const showCard = awaitingSource === "pick" && onShowCard ? onShowCard : null;
+  // Only the dataflow's owner applies an invited editor's request: the row
+  // names her and where she reviews it.
+  const whoReviews = reviewer ? `${reviewer}, who owns this dataflow,` : "the owner of this dataflow";
   const shownNotice =
     awaitingSource === "download"
       ? "Awaiting its source: it is downloading into the Data Catalog. Solve this node again once it lands."
       : awaitingSource === "install"
         ? "Awaiting its source: the dataset picked for it is not installed yet. Install it from the Data Catalog, " +
           "then Solve this node again."
+        : awaitingSource === "review"
+          ? `Awaiting its source: it waits for ${whoReviews} to add it from the requests in the Data Catalog's ` +
+            "drawer. Solve this node again once it is added."
         : awaitingSource === "search" && roundsFailed > 0
           ? `Awaiting a source: ${finder ? `this node's ${finder}` : "this node's Dataset Finder"} found no usable ` +
             `source, and ${roundsFailed === 1 ? "its round" : `its ${roundsFailed} rounds`} built from the other ` +

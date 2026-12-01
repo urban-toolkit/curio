@@ -98,11 +98,13 @@ def _acquire_confirmed_picks(rows: list[dict], roster: "_LazyRoster | None" = No
     builder writes fetch code, and here Curio fetches. Every download shares one
     wait. One that lands inside it becomes an imported catalog pick, which the
     pick then adds to the dataflow, as it adds a Data Catalog row; one still
-    running becomes a pick that is ``acquiring``, settled by
-    ``_settle_discovery_acquisitions`` once the dataset is held. Each pick keeps
-    where its data comes from (:func:`_picked_from`). Returns one summary per
-    download.
+    running becomes a pick that is ``acquiring``, named with the process's
+    store of download jobs (``jobs.START``), settled by
+    ``_settle_discovery_acquisitions`` once the dataset is held, and as it
+    fails (:func:`_follow_the_downloads`). Each pick keeps where its data comes
+    from (:func:`_picked_from`). Returns one summary per download.
     """
+    from utk_curio.backend.app.discovery.application import jobs as discovery_jobs
     from utk_curio.backend.app.discovery.domain.errors import DiscoveryError
 
     summaries: list[dict] = []
@@ -119,7 +121,7 @@ def _acquire_confirmed_picks(rows: list[dict], roster: "_LazyRoster | None" = No
                 row["sourceId"], row["resourceId"], fmt=_acquire_format(row), title=_portal_title(row, roster),
             )
         except DiscoveryError as exc:
-            row["acquireError"] = str(exc)[:200]
+            _download_failed(row, str(exc))
             summaries.append({**summary, "status": "failed", "error": row["acquireError"]})
             continue
         origin = _picked_from(service, row)
@@ -140,12 +142,131 @@ def _acquire_confirmed_picks(rows: list[dict], roster: "_LazyRoster | None" = No
             rows[index] = agents_dataset_resolution.acquired_pick(row, dataset_id, origin=origin)
             summaries.append({**summary, "status": "acquired", "datasetId": dataset_id})
         elif status in ("failed", "refused", "cancelled"):
-            row["acquireError"] = str(outcome.get("error") or f"the download was {status}")[:200]
+            _download_failed(row, str(outcome.get("error") or f"the download was {status}"))
             summaries.append({**summary, "status": "failed", "error": row["acquireError"]})
         else:
-            rows[index] = agents_dataset_resolution.acquiring_pick(row, job_id, origin=origin)
+            rows[index] = agents_dataset_resolution.acquiring_pick(
+                row, job_id, origin=origin, start=discovery_jobs.START,
+            )
             summaries.append({**summary, "status": "acquiring", "jobId": job_id})
     return summaries
+
+
+#: Why the download of a pick failed when the process that ran it stopped
+#: before its file landed: a restart ends every download in flight
+#: (``discovery/application/jobs.py``).
+RESTARTED = "Curio restarted before it finished"
+
+#: The ends of a download job that land no file.
+_ENDS_WITH_NO_FILE = ("failed", "refused", "cancelled")
+
+
+def _why_it_ended(row: dict) -> str:
+    """Why the download job of *row*, which landed no file, ended."""
+    return str(row.get("error") or f"the download was {row.get('status')}")
+
+
+def _follow_the_downloads(user_key: str, project_id: str, acquisitions: list[dict]) -> None:
+    """Settle each pick of a download that outlasted the confirmation's wait
+    once the download fails, as one that failed within it is settled: the
+    Discovery Catalog tells when its job ends (``DiscoveryService.when_job_ends``),
+    at once when it ended already. Called once the pick's record is written,
+    so the settle finds the pick. A download that lands is settled at the
+    next Solve, as before (:func:`_settle_discovery_acquisitions`)."""
+    running = [a for a in acquisitions or [] if a.get("status") == "acquiring" and a.get("jobId")]
+    if not running:
+        return
+    try:
+        service = _discovery_service()
+    except Exception:  # noqa: BLE001 - the next Solve settles them
+        log.warning("Could not follow the downloads of dataflow %s", project_id, exc_info=True)
+        return
+    for summary in running:
+        job_id = str(summary["jobId"])
+
+        def _ended(row: dict, job_id: str = job_id) -> None:
+            if row.get("status") in _ENDS_WITH_NO_FILE:
+                _settle_downloads_that_failed(user_key, project_id, {job_id: _why_it_ended(row)})
+
+        try:
+            service.when_job_ends(job_id, _ended)
+        except Exception:  # noqa: BLE001 - the next Solve settles it
+            log.warning("Could not follow download job %s", job_id, exc_info=True)
+
+
+def _settle_downloads_that_failed(user_key: str, project_id: str, failed: dict[str, str]) -> None:
+    """Settle the picks of the dataflow whose downloads failed (*failed*: why,
+    by job id, ``dataset_resolution.settle_failed_downloads``), and the plans
+    that waited for them, which wait now for another pick: this settle
+    starts no run, so a pause stands (``simulation.follow_the_sources``)."""
+    with projects_storage.spec_write_lock(user_key, project_id):
+        fresh = dataflow_docs.live(user_key, project_id)
+        if fresh is None or not agents_dataset_resolution.settle_failed_downloads(fresh, failed):
+            return
+        agents_simulation.follow_the_sources(user_key, fresh, keeps_the_pause=True)
+        dataflow_docs.write(user_key, project_id, fresh, dataflow_docs.by_curio(user_key, "dataset"))
+
+
+def _downloads_that_failed(project_id: str, spec: dict | None, held: dict) -> dict[str, str]:
+    """Why each download a pick of *spec* waits for landed no file, by job
+    id: one this process ran that ended so, and one an earlier start ran,
+    which ended with the process that ran it (:data:`RESTARTED`), unless the
+    dataflow's owner holds its file (*held*, by coordinate, or her store's).
+    Its job's end told this process already (:func:`_follow_the_downloads`);
+    this catches what that missed. A job this process does not hold, one
+    swept or another account's, is left as it is."""
+    from utk_curio.backend.app.discovery.application import jobs as discovery_jobs
+
+    failed: dict[str, str] = {}
+    service = None
+    owners: dict | None = None
+    for job_id, start, coordinate in agents_dataset_resolution.acquiring_jobs(spec):
+        resource = (coordinate.get("sourceId"), coordinate.get("resourceId"))
+        if resource in held:
+            continue
+        if start == discovery_jobs.START:
+            try:
+                service = service or _discovery_service()
+                row = service.get_job(job_id)
+            except Exception:  # noqa: BLE001 - swept, or another account's: its end was told
+                continue
+            if isinstance(row, dict) and row.get("status") in _ENDS_WITH_NO_FILE:
+                failed[job_id] = _why_it_ended(row)
+            continue
+        if owners is None:
+            owners = _held_by_the_owner(project_id)
+        if owners is not None and resource not in owners:
+            failed[job_id] = RESTARTED
+    return failed
+
+
+def _held_by_the_owner(project_id: str) -> dict | None:
+    """What the dataflow's owner holds from the Discovery Catalog, by
+    ``(sourceId, resourceId)``: her pick's download lands in her store,
+    whoever reads it. A hosted guest's own copy, which has no row, is its
+    own: the acting user's. None when no store can be read, which fails no
+    download."""
+    user = agents_spec_reads._dataflow_owner(project_id) or agents_spec_reads._acting_user()
+    if user is None:
+        return None
+    try:
+        from utk_curio.backend.app.datasets.repositories.user_store import UserDatasetRepository
+
+        return UserDatasetRepository(user).discovery_resource_index()
+    except Exception:  # noqa: BLE001 - an unreadable store fails nothing
+        log.warning("Could not read what the owner of dataflow %s holds", project_id, exc_info=True)
+        return None
+
+
+def _download_failed(row: dict, error: str) -> None:
+    """*row*, a confirmed row whose download failed, keeps why
+    (``acquireError``) and claims no download any more: its other fields say
+    what it is, such as a portal's page a person downloads by hand. So the
+    pick is no source of its node (``dataset_resolution.record_selection``),
+    no builder is told Curio downloads it, and its card in every tab offers
+    no Download of it (``dataset_resolution.cards_as_held``)."""
+    row["acquireError"] = error[:200]
+    row.pop("acquirable", None)
 
 
 def _portal_title(row: dict, roster: "_LazyRoster | None" = None) -> str | None:
@@ -205,7 +326,9 @@ def _acquisition_outcome(acquisitions: list[dict], *,
         first = failed[0]
         return {
             "status": "acquire-failed",
-            "reason": f"the download of {first.get('name') or first.get('resourceId')} failed: {first.get('error')}",
+            "reason": agents_dataset_resolution.download_failed_said(
+                first.get("name") or first.get("resourceId"), first.get("error"),
+            ),
         }
     return None
 
@@ -216,7 +339,9 @@ def _settle_discovery_acquisitions(user_key: str, project_id: str, *, keeps_the_
     waited for the install of, however it was added (Add to project, the
     owner's Apply of an editor's request). A download that landed joins the
     dataflow first, as a pick's dataset does (:func:`_add_to_the_dataflow`),
-    before the spec lock, which the add's own write takes.
+    before the spec lock, which the add's own write takes. A download that
+    ended with no file is settled as one that failed within the pick's wait
+    (:func:`_downloads_that_failed`): the node waits for another pick.
 
     Called at the entry of a Solve, Solve this node and each validation of a
     plan's node (Build & validate, Resume, a row's Solve), while the request's
@@ -233,14 +358,26 @@ def _settle_discovery_acquisitions(user_key: str, project_id: str, *, keeps_the_
 
     spec = projects_storage.read_spec(user_key, project_id)
     downloading = agents_dataset_resolution.has_acquiring_picks(spec)
-    installed = bool(agents_dataset_resolution.installs_awaited(spec) & agents_dataset_resolution.held_datasets(spec))
-    if not downloading and not installed:
-        if agents_dataset_resolution.searches_ended(spec):
+    awaited = agents_dataset_resolution.installs_awaited(spec)
+    searching = any(
+        agents_dataset_resolution.source_wait(record.get(agents_dataset_resolution.RECORD_KEY))
+        == agents_dataset_resolution.WAITS_FOR_SEARCH
+        for record in attachments.list_attachments(spec or {})
+    )
+    # What the dataflow lists (``dataset_resolution.listed_of``): while it has
+    # editors, her own record, so that a ref an editor's tab wrote into its
+    # doc settles no pick and ends no search.
+    listed = agents_dataset_resolution.listed_of(user_key, project_id, spec) if awaited or searching else set()
+    if not downloading and not awaited & listed:
+        if agents_dataset_resolution.searches_ended(spec, listed):
             agents_simulation.follow_ended_searches(user_key, project_id, keeps_the_pause=keeps_the_pause)
         return
     held = _held_discovery_resources(project_id) if downloading else {}
     landed = _landed_downloads(spec, held)
     refused = _add_to_the_dataflow(agents_spec_reads._acting_user(), project_id, landed) if landed else []
+    # A download that landed no file, and one an earlier start ran, which a
+    # restart ended: settled as one that failed within the pick's wait.
+    failed = _downloads_that_failed(project_id, spec, held) if downloading else {}
     told: list[tuple[str, list]] = []
     with projects_storage.spec_write_lock(user_key, project_id):
         fresh = dataflow_docs.live(user_key, project_id)
@@ -251,9 +388,11 @@ def _settle_discovery_acquisitions(user_key: str, project_id: str, *, keeps_the_
         landed_here = agents_dataset_resolution.settle_acquisitions(fresh, held) if held else []
         _say_which_joined(fresh, {row["datasetId"] for row in landed if row.get("installed")})
         told = _say_it_could_not_join(fresh, refused, landed_here=landed_here)
-        changed = landed_here + agents_dataset_resolution.settle_installs(fresh)
-        moved = (agents_simulation.follow_the_sources(user_key, fresh, keeps_the_pause=keeps_the_pause)
-                 if changed or agents_dataset_resolution.searches_ended(fresh) else [])
+        listed = agents_dataset_resolution.listed_of(user_key, project_id, fresh)
+        failed_here = agents_dataset_resolution.settle_failed_downloads(fresh, failed) if failed else []
+        changed = landed_here + failed_here + agents_dataset_resolution.settle_installs(fresh, listed)
+        moved = (agents_simulation.follow_the_sources(user_key, fresh, keeps_the_pause=keeps_the_pause, listed=listed)
+                 if changed or agents_dataset_resolution.searches_ended(fresh, listed) else [])
         if changed or told or moved:
             dataflow_docs.write(user_key, project_id, fresh, dataflow_docs.by_curio(user_key, "dataset"))
     for said, chats in told:
@@ -708,7 +847,9 @@ def _source_describes(dir_name: str, resource_id: str, asker=None, lookups=None)
     it, or the portal could not be reached or answered 408, 429 or a 5xx):
     the resource is unconfirmed, as when the run's web budget is spent, and
     confirming its row asks the source again. A portal that answered, a 404
-    for an id it does not have among other answers, answered no."""
+    for an id it does not have among other answers, answered no. So did a
+    source that describes the resource but has no download of it
+    (``unavailableReason``, such as an ArcGIS Hub item that is no layer)."""
     try:
         service = (_discovery_service_for(asker, store_reads=lookups) if asker is not None
                    else _discovery_service(store_reads=lookups))
@@ -720,6 +861,10 @@ def _source_describes(dir_name: str, resource_id: str, asker=None, lookups=None)
             return None
         log.info("%s did not describe %s (%s): the row is not offered for download",
                  dir_name, resource_id, exc)
+        return False
+    if isinstance(described, dict) and described.get("acquirable") is False:
+        log.info("%s has no download of %s (%s): the row is not offered for download",
+                 dir_name, resource_id, described.get("unavailableReason"))
         return False
     return described if isinstance(described, dict) and described else True
 

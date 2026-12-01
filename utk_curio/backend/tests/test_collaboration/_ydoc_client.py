@@ -9,6 +9,8 @@ fails the tests that need it one by one.
 
 from __future__ import annotations
 
+from typing import Optional
+
 from pycrdt import (
     Array,
     Awareness,
@@ -20,6 +22,7 @@ from pycrdt import (
     create_sync_message,
     create_update_message,
     handle_sync_message,
+    merge_updates,
     read_message,
 )
 
@@ -33,10 +36,10 @@ KEPT_EVENT = "yjs_kept"
 class DocClient:
     """One tab's doc of one dataflow, over its socket."""
 
-    def __init__(self, socket, project_id: str):
+    def __init__(self, socket, project_id: str, client_id: Optional[int] = None):
         self.socket = socket
         self.project_id = project_id
-        self.doc = Doc()
+        self.doc = Doc() if client_id is None else Doc(client_id=client_id)
         self.awareness = Awareness(self.doc)
         self.doc_id = None
         #: The socket's events other than ``yjs``, in the order they came.
@@ -103,6 +106,46 @@ class DocClient:
         self.sent += unsent
         return [self.send(create_update_message(update)) for update in unsent]
 
+    def hold(self, change) -> bytes:
+        """Make *change* in one transaction, as :meth:`edit` does, and send
+        nothing yet: its update, which :meth:`release` sends, as a tab offline
+        holds its changes until its next sync carries them."""
+        self.pump()
+        with self.doc.transaction():
+            change(self.doc)
+        unsent, self._unsent = self._unsent, []
+        assert unsent, "the change changed nothing"
+        return unsent[0] if len(unsent) == 1 else merge_updates(*unsent)
+
+    def release(self, update: bytes) -> dict:
+        """Send *update*, a change :meth:`hold` kept back; the ack."""
+        self.sent.append(update)
+        return self.send(create_update_message(update))
+
+    def take(self, update: bytes) -> None:
+        """Apply *update* as one the server sent: no change of this tab's own,
+        so nothing it sends carries it."""
+        self._remote = True
+        try:
+            self.doc.apply_update(update)
+        finally:
+            self._remote = False
+
+    def reconnect(self, application, token: str) -> dict:
+        """Drop this tab's socket and sync again on a new one, signed in with
+        *token*, as a tab whose connection came back does: it names the doc it
+        holds, and answers the server's step 1 with what the server lacks of
+        that doc (:meth:`pump`). The new sync's ack."""
+        from ._support import connect, join
+
+        self.socket.disconnect(namespace=NAMESPACE)
+        socketio = application.extensions.get("socketio")
+        assert socketio is not None, "the app serves no Socket.IO"
+        self.socket = connect(socketio, application, token)
+        assert join(self.socket, self.project_id)["ok"] is True
+        self.socket.get_received(namespace=NAMESPACE)
+        return self.sync()
+
     def kept(self) -> list:
         """The answers to this tab's queued updates the server sent since the
         last call, in the order they came: its :data:`KEPT_EVENT` messages."""
@@ -142,9 +185,10 @@ def raw_order(doc: Doc, name: str) -> list:
     return list(doc.get(name, type=Array))
 
 
-def synced_tab(application, token: str, project_id: str) -> DocClient:
+def synced_tab(application, token: str, project_id: str, client_id: Optional[int] = None) -> DocClient:
     """A tab of *project_id* on *application*, signed in with *token*: joined
-    to the dataflow's room and synced with its doc, as the canvas is."""
+    to the dataflow's room and synced with its doc, as the canvas is; its
+    doc's client id *client_id*, when given."""
     from ._support import connect, join
 
     socketio = application.extensions.get("socketio")
@@ -152,7 +196,7 @@ def synced_tab(application, token: str, project_id: str) -> DocClient:
     socket = connect(socketio, application, token)
     assert join(socket, project_id)["ok"] is True
     socket.get_received(namespace=NAMESPACE)
-    tab = DocClient(socket, project_id)
+    tab = DocClient(socket, project_id, client_id)
     ack = tab.sync()
     assert ack["ok"] is True, ack
     return tab

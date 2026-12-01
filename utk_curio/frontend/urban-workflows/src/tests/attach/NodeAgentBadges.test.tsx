@@ -110,9 +110,12 @@ describe("NodeAgentBadges", () => {
     );
     render(<NodeAgentBadges nodeId="n1" />);
     const group = screen.getByRole("group", { name: "Attached agents, one waits for you" });
-    expect(screen.getByRole("button", { name: "Open chat with Dataset Finder, waits for you" })).toBeInTheDocument();
+    // The badge says which wait it is (aSearchWaitHasItsDot.test.tsx has the other).
+    expect(
+      screen.getByRole("button", { name: "Open chat with Dataset Finder, waits for you to pick a source" }),
+    ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Open chat with Node Builder" })).toBeInTheDocument();
-    expect(group.querySelectorAll('[role="img"][aria-label="Waits for you"]')).toHaveLength(1);
+    expect(group.querySelectorAll('[role="img"][aria-label="Waits for you to pick a source"]')).toHaveLength(1);
   });
 
   it("renders nothing when no agent targets this node", () => {

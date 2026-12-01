@@ -7,8 +7,12 @@ review without installation, and package-dep checks.
 from __future__ import annotations
 
 import base64
+import email.message
 import hashlib
+import io
 import json
+import urllib.request
+import urllib.response
 
 import pytest
 
@@ -278,6 +282,28 @@ class TestJsResolution:
         assert any(f.code == "js-no-version" for f in findings)
 
 
+def _registry(monkeypatch, answers: dict) -> list[str]:
+    """Every URL ``urllib.request`` asks, recorded and answered from
+    *answers* (URL to ``(status, headers, body)``, else 404) where a
+    connection would answer it, so urllib's own handlers, its redirects among
+    them, run as they do on the network. Returns the URLs asked, in order."""
+    asked = []
+
+    def _answer(_handler, request):
+        asked.append(request.full_url)
+        status, headers, body = answers.get(request.full_url, (404, {}, b""))
+        message = email.message.Message()
+        for name, value in headers.items():
+            message[name] = value
+        response = urllib.response.addinfourl(io.BytesIO(body), message, request.full_url, code=status)
+        response.msg = {200: "OK", 302: "Found"}.get(status, "Not Found")
+        return response
+
+    monkeypatch.setattr(urllib.request.HTTPSHandler, "https_open", _answer)
+    monkeypatch.setattr(urllib.request.HTTPHandler, "http_open", _answer)
+    return asked
+
+
 class TestHttpFetcherGuards:
     def test_requires_https(self):
         with pytest.raises(DependencyResolutionError, match="https"):
@@ -289,6 +315,61 @@ class TestHttpFetcherGuards:
             fetcher._open("https://evil.test/steal", 100)
         with pytest.raises(DependencyResolutionError, match="non-registry egress"):
             fetcher._open("https://reg.test.evil.test/npm/x", 100)
+
+    @pytest.mark.parametrize("registry,url", [
+        ("https://reg.test/npm", "https://reg.test/npm/../other/x.tgz"),
+        ("https://reg.test/npm", "https://reg.test/npm/%2e%2e/other/x.tgz"),
+        ("https://reg.test/npm", "https://reg.test/npmx/x.tgz"),
+        ("https://reg.test/npm", "https://reg.test@other.test/npm/x.tgz"),
+        ("https://reg.test/npm", "https://reg.test:8443/npm/x.tgz"),
+        # urllib.request takes the fragment from the last "#", and strips
+        # whitespace at either end, before it sends the path.
+        ("https://reg.test/npm", "https://reg.test/npm/x#/../../other/y.tgz#"),
+        ("https://reg.test/npm", "https://reg.test/npm/.. "),
+        # The standard library's socket and ssl encode "ß" as "ss", urllib3
+        # as "xn--strae-oqa": no single host.
+        ("https://npm.xn--strae-oqa.test/npm", "https://npm.straße.test/npm/x.tgz"),
+    ])
+    def test_a_url_off_the_registry_is_refused_before_it_is_asked(self, registry, url, monkeypatch):
+        """A tarball's URL comes from the registry's answer, so it is held to
+        the registry's base by its parts, as a Discovery source's URLs are,
+        before anything asks it."""
+        asked = _registry(monkeypatch, {})
+        with pytest.raises(DependencyResolutionError, match="non-registry egress"):
+            HttpRegistryFetcher(registry)._open(url, 100)
+        assert asked == []
+
+    def test_a_scoped_packages_metadata_is_on_the_registry(self, monkeypatch):
+        """npm names a scoped package in one segment, its slash encoded
+        (``@scope%2Fname``), so that segment stays under the registry's path."""
+        asked = _registry(monkeypatch, {"https://reg.test/npm/@scope%2Fname": (200, {}, b'{"name": "@scope/name"}')})
+        fetcher = HttpRegistryFetcher("https://reg.test/npm")
+        assert fetcher.fetch_metadata("@scope/name") == {"name": "@scope/name"}
+        assert asked == ["https://reg.test/npm/@scope%2Fname"]
+
+    @pytest.mark.parametrize("location", [
+        "https://evil.test/npm/x.tgz",
+        "https://127.0.0.1/npm/x.tgz",
+        "https://169.254.169.254/latest/meta-data/",
+        "http://reg.test/npm/x.tgz",
+        "https://reg.test:8443/npm/x.tgz",
+        "https://reg.test/other/x.tgz",
+        "https://evil.test\\@reg.test/npm/x.tgz",
+    ])
+    def test_a_redirect_off_the_registry_is_refused_before_it_is_asked(self, location, monkeypatch):
+        """Each URL the registry redirects to is held to its base as the first
+        one is, so a redirect leads to no other host, port or path."""
+        first = "https://reg.test/npm/x.tgz"
+        asked = _registry(monkeypatch, {first: (302, {"Location": location}, b""), location: (200, {}, b"elsewhere")})
+        with pytest.raises(DependencyResolutionError, match="non-registry egress"):
+            HttpRegistryFetcher("https://reg.test/npm")._open(first, 100)
+        assert asked == [first]
+
+    def test_a_redirect_on_the_registry_is_followed(self, monkeypatch):
+        first, there = "https://reg.test/npm/x.tgz", "https://reg.test/npm/-/x-1.0.0.tgz"
+        asked = _registry(monkeypatch, {first: (302, {"Location": there}, b""), there: (200, {}, b"tarball")})
+        assert HttpRegistryFetcher("https://reg.test/npm")._open(first, 100) == b"tarball"
+        assert asked == [first, there]
 
 
 class TestPythonReview:

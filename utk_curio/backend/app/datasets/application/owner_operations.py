@@ -65,9 +65,16 @@ def _service(user_id: Optional[int]):
 
 @owner_calls.operation("datasets.install", error=DatasetCatalogError)
 def install(user_key: str, dataflow_id: str, *, user_id: int, dataset_id: str) -> Any:
-    """Install *dataset_id* into the dataflow: the item installed. What
-    waited for a dataset of the dataflow is told (:func:`tell_added_to_a_dataflow`)."""
-    item = _service(user_id).install_dataset(dataflow_id, dataset_id)
+    """Install *dataset_id* into the dataflow, for her Add to all projects:
+    the item installed. It is an add of her own, as her Add to project is,
+    so an editor's request for the dataset settles
+    (``editor_requests.settle_listed``), and what waited for a dataset of
+    the dataflow is told (:func:`tell_added_to_a_dataflow`)."""
+    from utk_curio.backend.app.projects import editor_requests as projects_editor_requests
+
+    service = _service(user_id)
+    item = service.install_dataset(dataflow_id, dataset_id)
+    projects_editor_requests.settle_listed(service.user, dataflow_id, "datasets", dataset_id)
     tell_added_to_a_dataflow(user_key, dataflow_id)
     return item
 

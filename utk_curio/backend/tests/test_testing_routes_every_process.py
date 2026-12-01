@@ -195,6 +195,35 @@ def test_the_record_clock_is_set_in_every_process_and_put_back_in_every_one(app,
     assert start.itself.calls == [], "the process that made the change sent it to itself"
 
 
+def test_a_stopped_record_clock_stands_at_one_time_in_every_process(app, start):
+    """A capture that shows times to the second stops the record clock: every
+    process reads the one time the test gave, a node's runs stamped in any of
+    them included, until the clock is put back."""
+    from utk_curio.backend.app.common import record_clock
+
+    client = app.test_client()
+    moment = datetime(2026, 10, 24, 6, 0, tzinfo=timezone.utc)
+    try:
+        stop_it = _post(client, "clock", {"now": moment.isoformat(), "stopped": True})
+        here, here_again = record_clock.utc_now(), record_clock.utc_now()
+        put_back = client.delete("/api/testing/clock")
+        back_here = record_clock.utc_now()
+    finally:
+        record_clock.set_now(None)
+
+    assert (stop_it.status_code, put_back.status_code) == (200, 200), (
+        stop_it.get_data(as_text=True), put_back.get_data(as_text=True))
+    assert stop_it.get_json()["now"] == "2026-10-24T06:00:00Z", stop_it.get_json()
+    assert here == here_again == moment, f"this process's record clock read {here}, then {here_again}"
+    assert abs((back_here - datetime.now(timezone.utc)).total_seconds()) < 60, back_here
+    assert start.other.steps() == [
+        ("clock", {"stoppedAt": "2026-10-24T06:00:00Z"}),
+        ("clock", {"offsetMicroseconds": 0}),
+    ], start.other.steps()
+    _signed(start.other)
+    assert start.itself.calls == [], "the process that made the change sent it to itself"
+
+
 def test_curios_llm_endpoints_are_set_in_every_process_and_put_back_in_every_one(app, start):
     """The stress stage's agents and a guest's page read the scripted model,
     or a test's endpoint file, in whichever process serves them."""
@@ -498,6 +527,28 @@ def test_a_change_another_process_sends_is_made_here_and_sent_nowhere(app, as_th
     assert offered == ["Scripted"] and back == launch, (offered, back)
     assert held_here is True and read.get_json()["result"]["held"] is True
     assert fails_here, "pip-behaviour was not staged here"
+    assert as_the_other.calls == [], "a change another process sent was sent on again"
+
+
+def test_a_stopped_clock_another_process_sends_stands_here_until_it_runs_again(app, as_the_other):
+    from utk_curio.backend.app.common import record_clock
+
+    client = app.test_client()
+    moment = datetime(2026, 10, 24, 6, 0, tzinfo=timezone.utc)
+    try:
+        stopped = _sent_here(client, "clock", {"stoppedAt": "2026-10-24T06:00:00Z"})
+        here, here_again = record_clock.utc_now(), record_clock.utc_now()
+        running = _sent_here(client, "clock", {"offsetMicroseconds": 0})
+        back_here = record_clock.utc_now()
+    finally:
+        record_clock.set_now(None)
+
+    assert (stopped.status_code, running.status_code) == (200, 200), (
+        stopped.get_data(as_text=True), running.get_data(as_text=True))
+    assert stopped.get_json()["ok"] is True, stopped.get_json()
+    assert stopped.get_json()["result"]["now"] == "2026-10-24T06:00:00Z", stopped.get_json()
+    assert here == here_again == moment, f"this process's record clock read {here}, then {here_again}"
+    assert abs((back_here - datetime.now(timezone.utc)).total_seconds()) < 60, back_here
     assert as_the_other.calls == [], "a change another process sent was sent on again"
 
 

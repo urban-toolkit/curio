@@ -64,12 +64,15 @@ from utk_curio.backend.app.agents.application.solve import budgets as agents_bud
 from utk_curio.backend.app.agents.application.solve import rounds as agents_rounds
 from utk_curio.backend.app.agents.application.solve import session as agents_session
 from utk_curio.backend.app.agents.application.solve import validate as agents_validate
+from utk_curio.backend.app.agents.application.solve import verified_loop as agents_verified_loop
 from utk_curio.backend.app.agents.application.turns import delegates as agents_delegates
 from utk_curio.backend.app.agents.application.turns import grounding as agents_grounding
 from utk_curio.backend.app.agents.application.turns import policy as agents_policy
 from utk_curio.backend.app.agents.application.turns import roster as agents_roster
 from utk_curio.backend.app.agents.domain import upstream_schema as agents_upstream_schema
+from utk_curio.backend.app.agents.domain import upstream_wait as agents_upstream_wait
 from utk_curio.backend.app.execution import node_names
+from utk_curio.backend.app.execution import run_plan
 from utk_curio.backend.app.execution import run_text
 from utk_curio.backend.app.execution import workflow_spec
 from utk_curio.backend.app.packages import service as _pkg_services
@@ -85,6 +88,9 @@ CHANGED_MEANWHILE = "its code changed while Solve worked on it; that code stays"
 #: Why a node Solve solved is left as it was: someone other than whoever asked
 #: was still in it when the wait for them ended (:meth:`SolveBatch._wave_held`).
 PERSON_EDITING = "{name} was editing it, so Solve wrote nothing there"
+#: How a Solve ends once every node left waits after a node with no code that
+#: no pass of it builds (:meth:`SolveBatch._nothing_can_move`).
+ENDED_HELD = "held"
 
 #: What the plan's ledger keeps of the last Solve's word on its nodes, which
 #: the plan's line and its card's rows say after a reload and in every tab, as
@@ -118,6 +124,14 @@ def reason_of_result(outcome: dict) -> str | None:
         outcome.get("error") if status == "failed" else None
     )
     return str(reason)[:300] if reason else None
+
+
+def _waits_on_its_upstream(result: dict | None) -> bool:
+    """Whether a node's last outcome is a wait on its upstream (``waitingOn``):
+    the upstream rule held it back before its builder was asked
+    (:meth:`SolveBatch._held_back_in`), or its run found an upstream with no
+    content (``upstreamEmpty``)."""
+    return (result or {}).get("waitingOn") == "upstream"
 
 
 class SolveBatch:
@@ -242,6 +256,9 @@ class SolveBatch:
                   if verify else {})
         )
         self.batch_templates = agents_roster._roster_templates(user_key, project_id)  # dev/119: ONE snapshot per batch
+        # The project's template labels, which name a node with no title in
+        # the upstream rule's words, read once (:meth:`_template_names`).
+        self.template_names: dict | None = None
         # The dataflow block each node's content-mode runs are given, composed
         # once per node (``_dataflow_block``).
         self.dataflow_blocks: dict[str, str | None] = {}
@@ -399,12 +416,16 @@ class SolveBatch:
         if not fresh.get("attempts") and previous.get("attempts"):
             # An emptied field counts as absent, not as an answer: the awaiting
             # path records ``attempts: []`` and ``rounds: 0``, which used to
-            # win over a real trail purely because they are not None.
-            for key in ("attempts", "rounds", "verdict", "stoppedBy"):
+            # win over a real trail purely because they are not None. A node
+            # held after its upstream keeps the trail, and no ``stoppedBy``,
+            # which said how rounds that are over ended: an earlier one-line
+            # answer would keep it out of a pass once the rule lets it go.
+            kept = ("attempts", "rounds", "verdict") + (() if _waits_on_its_upstream(fresh) else ("stoppedBy",))
+            for key in kept:
                 if previous.get(key) is not None and not fresh.get(key):
                     fresh[key] = previous[key]
             if isinstance(event, dict) and not event.get("attempts"):
-                for key in ("attempts", "rounds", "verdict", "stoppedBy"):
+                for key in kept:
                     if fresh.get(key) is not None:
                         event[key] = fresh[key]
 
@@ -418,6 +439,8 @@ class SolveBatch:
             return self._record_no_content(node_id, text)
         if status == "deadline":
             return self._record_deadline(node_id)
+        if status == "held":
+            return self._record_held(node_id, text)
         if child is not None:
             self.delegations.append(child)
         if status == "verified":
@@ -467,6 +490,18 @@ class SolveBatch:
         spec = self.current.get("spec") or self.spec or {}
         return map_edits.new_node_code(node_id, (spec.get("dataflow") or {}).get("edges"))
 
+    def _record_held(self, node_id: str, wait: dict) -> dict:
+        """A node the upstream rule held back (:meth:`_held_back_in`): its
+        builder was not asked, and it waits, pending, for the node upstream of
+        it that *wait* names, saying why in the rule's words, which the plan's
+        ledger keeps for every tab. The session's summary reads what it waits
+        on (``waitingOn``), and a later pass asks for it once the rule, read
+        on that pass's dataflow, lets it go, or with a node upstream of it in
+        that pass (:meth:`_pass_targets`)."""
+        reason = agents_upstream_wait.wait_reason(wait)
+        self.results[node_id] = {"status": "pending", "reason": reason, "waitingOn": "upstream"}
+        return {"nodeId": node_id, "status": "pending", "reason": reason}
+
     def _record_deadline(self, node_id: str) -> dict:
         # dev/118: the budget ran out before this node was dispatched — it
         # stays pending, says why, and the batch names the reason once.
@@ -484,6 +519,14 @@ class SolveBatch:
         for c in outcome.get("delegations") or []:
             if c is not None:
                 self.delegations.append(c)
+        if outcome.get("verdict") == agents_verified_loop.STOPPED:
+            # The Solve's Stop ended the node's rounds before their next: no
+            # code of the node is written and no failure of it said, and it
+            # is left as it was, pending, for the next Solve, as a node the
+            # Stop kept from being dispatched is.
+            if node_id not in self.unstarted:
+                self.unstarted.append(node_id)
+            return None
         trail = {
             "verdict": outcome.get("verdict"),
             "rounds": outcome.get("rounds"),
@@ -527,10 +570,12 @@ class SolveBatch:
         """Why a node waits for its source, by what it waits on (the loop's
         ``sourceWait``), in the words Solve this node says it with: the user's
         selection of its candidates, the source picked for it downloading into
-        the Data Catalog, or that source not installed yet; or, when its
-        Finder found no usable source, why and what to do (the evidence's
-        detail, ``dataset_resolution.found_nothing_said``). A pick the user
-        already made is never asked for again."""
+        the Data Catalog, or that source not installed yet, which for a dataset
+        an invited editor asked the dataflow's owner to add waits for her review
+        (``dataset_resolution.reviewer_of``); or, when its Finder found no
+        usable source, why and what to do (the evidence's detail,
+        ``dataset_resolution.found_nothing_said``). A pick the user already
+        made is never asked for again."""
         wait = evidence.get("sourceWait") or agents_dataset_resolution.WAITS_FOR_PICK
         if wait == agents_dataset_resolution.WAITS_FOR_SEARCH:
             return "awaiting a source: " + str(evidence.get("detail") or "")[:240]
@@ -546,6 +591,11 @@ class SolveBatch:
         picked = agents_dataset_resolution._picks_detail(record) or "the source picked for it"
         if wait == agents_dataset_resolution.WAITS_FOR_DOWNLOAD:
             return f"awaiting its source: {picked} is downloading into the Data Catalog; Solve again once it lands"
+        reviewer = agents_dataset_resolution.reviewer_of(record)
+        if reviewer is not None:
+            # Only the owner applies an invited editor's request.
+            return (f"awaiting its source: {picked} waits {agents_dataset_resolution.owners_review(reviewer, 'it')}; "
+                    "Solve again once it is added")
         return (f"awaiting its source: {picked}, picked for it, is not installed yet; "
                 "install it from the Data Catalog, then Solve again")
 
@@ -657,6 +707,11 @@ class SolveBatch:
         )[:300]
         extra = {"remedy": remedy_payload} if remedy_payload else {}
         self.results[node_id] = {"status": "failed", "error": err, **trail, **extra}
+        if evidence.get("noRound"):
+            # Its Dataset Finder could not run, and nothing else stands in for
+            # what it names: asked again with nothing changed, the Finder
+            # fails or finds nothing again (``_pass_targets``).
+            self.results[node_id]["noRound"] = True
         if evidence.get("downloadFailed"):
             # What the node reads could not be downloaded, which the Solve
             # keeps for its run: a later pass attempts it again once the node
@@ -670,7 +725,9 @@ class SolveBatch:
         """dev/114 (DEC-072): the gate on content written without running it.
         #867: it holds the content to the datasets a verified Solve holds it
         to, the ids the node's goal names and the catalog rows the user
-        confirmed for the node. The error the node fails with, or None: an
+        confirmed for the node, and a loader to the datasets it names until
+        the user picks its source (``grounding._names_unless_picked``). The
+        error the node fails with, or None: an
         ungrounded source with its remedy, the code's own violations, or a
         chart's or a map's document that does not validate, as the verified
         loop names that round."""
@@ -690,6 +747,9 @@ class SolveBatch:
             # The code the node holds is the user's own: a call in it that
             # makes values up is not one the new content adds.
             current=str(node.get("content") or ""),
+            # A loader's content loads what it names, until the user picks
+            # its source.
+            names_of=agents_grounding._names_unless_picked(self.current["spec"], node, user_key=self.user_key),
         )
         if refusal is None:
             return None
@@ -1175,7 +1235,8 @@ class SolveBatch:
             ]
             yield from self._run_passes()
         payload = self.finish()
-        # dev/131: every session ends in exactly one of three ways, and says so.
+        # dev/131: every session says how it ended: complete, stopped, budget,
+        # blocked, or held, when nothing left could move.
         payload["endedBy"] = self.ended_by
         payload["passes"] = self.passes_run
         payload["waiting"] = agents_session._session_waiting_summary(
@@ -1269,6 +1330,13 @@ class SolveBatch:
                 if self._session_deadline_passed():
                     self.ended_by = "budget"
                     break
+                stuck = self._nothing_can_move(pass_spec, unresolved)
+                if stuck is not None:
+                    # No pass would ask a builder, and no person is asked for
+                    # anything: the session ends, saying why, before its deadline.
+                    self.batch_reason = stuck
+                    self.ended_by = ENDED_HELD
+                    break
                 yield "solve_waiting", {
                     "pass": self.pass_no,
                     "seconds": self.session_wait_s,
@@ -1314,20 +1382,107 @@ class SolveBatch:
         # has a node whose file could not be downloaded: the Solve keeps
         # that failure for its run, and an attempt would only say it
         # again, until the file is in place (owner, 11-17, "3b"): saved by
-        # hand where the failure says, or fetched ahead.
+        # hand where the failure says, or fetched ahead. Nor has a node whose
+        # builder answered in one line instead of writing code: asked again
+        # with the same inputs, it only repeats its answer (the 11-30 dev
+        # check's count, asked 11 times in 33 s). Nor has a loader that ran no
+        # round because its Dataset Finder could not run and nothing else
+        # stands in for what it names (``noRound``): asked again, the Finder
+        # fails or finds nothing again, and a pass with no round ends at once.
+        # Nor has a node that waits on
+        # its upstream while the upstream rule, read on this pass's dataflow,
+        # still holds it back (:meth:`_still_held`), unless a node upstream of
+        # it is in this pass (:meth:`_with_what_waits_behind`). Once the rule
+        # lets it go, it is asked for: what it waited on was built, or its
+        # source waits no more.
         here = self._downloads_here()
-        return [
+        held = self._still_held(pass_spec, unresolved) if self.pass_no > 1 else set()
+        listed = self._listed_on(pass_spec) if self.pass_no > 1 else None
+        targets = [
             nid for nid in unresolved
             if self.pass_no == 1
             or (
                 not agents_rounds._awaits_user_action(self.results.get(nid))
+                and not agents_rounds._answered_in_one_line(self.results.get(nid))
+                and not (self.results.get(nid) or {}).get("noRound")
+                and nid not in held
                 and (not (self.results.get(nid) or {}).get("downloadFailed") or nid in here)
                 and self.weak_passes.get(nid, 0) < agents_budgets.MAX_WEAK_PASSES
             )
             or self.attempted_signature.get(nid) != agents_session._blocker_signature(
-                pass_spec, nid, user_key=self.user_key,
+                pass_spec, nid, user_key=self.user_key, listed=listed,
             )
         ]
+        return self._with_what_waits_behind(pass_spec, unresolved, targets)
+
+    def _listed_on(self, spec: dict) -> set[str]:
+        """What the dataflow of *spec* lists (``dataset_resolution.listed_of``),
+        read from the database as the batch's other reads are, one at a time
+        (``dataset_lookups``)."""
+        with self.dataset_lookups:
+            return agents_dataset_resolution.listed_of(self.user_key, self.project_id, spec)
+
+    def _still_held(self, spec: dict, unresolved: list[str]) -> set[str]:
+        """The nodes of *unresolved* whose last outcome waits on their
+        upstream (:func:`_waits_on_its_upstream`) and which the upstream rule,
+        read on *spec* (:meth:`_upstream_rule_on`), still holds back. A pass's
+        waves rank a node by the targets it reads directly
+        (``session._solve_waves``), so a node that reads what it waits on
+        through a node no Solve targets, a join holding its starter or a pool
+        already solved, can share that node's wave and be held there while
+        the pass builds it: the next pass reads the rule again and asks for
+        it. A dataset added after a search found nothing, or a pick, lets a
+        node go the same way."""
+        waiting = [node_id for node_id in unresolved if _waits_on_its_upstream(self.results.get(node_id))]
+        if not waiting:
+            return set()
+        rule = self._upstream_rule_on(spec)
+        return {node_id for node_id in waiting if rule(node_id) is not None}
+
+    def _nothing_can_move(self, spec: dict, unresolved: list[str]) -> str | None:
+        """Why the session ends with *unresolved* left, when none of them can
+        move: each waits on its upstream (:func:`_waits_on_its_upstream`), and
+        the upstream rule, read on *spec*, holds each after a node that runs
+        code and holds none, which no pass of this Solve builds: one it does
+        not target, or one it holds too, as two such nodes that read each
+        other are. Nothing then asks a builder or a person. None while a node
+        left waits for anything else, which a person can give it: a source, a
+        change after its builder answered or failed, a file to download; and
+        while one waits after a node this Solve settled that holds no code,
+        such as one it built and left as it was because a person was in it."""
+        if not unresolved or not all(_waits_on_its_upstream(self.results.get(node_id)) for node_id in unresolved):
+            return None
+        rule = self._upstream_rule_on(spec)
+        waits = [rule(node_id) for node_id in unresolved]
+        if any(wait is None or wait.get("why") != agents_upstream_wait.NO_CODE for wait in waits):
+            return None
+        if any(wait["nodeId"] in self.targets and wait["nodeId"] not in unresolved for wait in waits):
+            return None
+        names = {node["id"]: node["name"] for node in agents_upstream_wait.canvas_of(
+            spec, templates=self.batch_templates, labels=self._template_names())}
+        held = [names.get(node_id, node_id) for node_id in unresolved]
+        blockers = list(dict.fromkeys(str(wait["name"]) for wait in waits))
+        one = len(blockers) == 1
+        return (
+            f"nothing left can move: {', '.join(held)} {'waits' if len(held) == 1 else 'wait'} on "
+            f"{', '.join(blockers)}, which {'holds' if one else 'hold'} no code and which this Solve does not "
+            f"build; fill {'it' if one else 'one of them'}, then Solve again"
+        )[:300]
+
+    def _with_what_waits_behind(self, spec: dict, unresolved: list[str], targets: list[str]) -> list[str]:
+        """*targets*, with each node of *unresolved* that waits on its
+        upstream behind one of them, directly or not (``run_plan.ancestors``,
+        over data connections): the pass may build what it waits for in an
+        earlier wave, and the node's own wave reads the upstream rule again
+        (:meth:`_held_back_in`), which holds it back once more, asking its
+        builder nothing, while what it waits for is not built."""
+        chosen = set(targets)
+        edges = (spec.get("dataflow") or {}).get("edges") or []
+        for node_id in unresolved:
+            if (node_id not in chosen and _waits_on_its_upstream(self.results.get(node_id))
+                    and run_plan.ancestors(node_id, edges) & chosen):
+                chosen.add(node_id)
+        return [node_id for node_id in unresolved if node_id in chosen]
 
     def _downloads_here(self) -> set[str]:
         """The nodes whose download failed in this Solve's run on a file that
@@ -1356,6 +1511,8 @@ class SolveBatch:
             for n in (pass_spec.get("dataflow") or {}).get("nodes") or []
             if isinstance(n, dict)
         }
+        if self.passes_run > 1:
+            self._read_the_data_catalog_again()
         waiting = agents_session._session_waiting_summary(self.results, pass_targets)
         yield "solve_pass", {
             "pass": self.pass_no,
@@ -1396,17 +1553,19 @@ class SolveBatch:
                             yield "node_result", event
                     continue
                 yield "solve_wave", {"wave": wave_no, "of": len(waves), "nodeIds": list(wave)}
-                for target in wave:
+                dispatched = yield from self._held_back_in(wave)
+                for target in dispatched:
                     pool.submit(solve_one, target)
-                yield from self._drain_wave(wave)
+                yield from self._drain_wave(dispatched)
                 if wave_no < len(waves):
                     # dev/118: the wave boundary persists and heartbeats;
                     # the next wave runs against what actually landed.
                     self.persist_wave(list(wave))
         except GeneratorExit:
             # Client gone (dev/63): stop dispatch, let in-flight children
-            # finish, fold their results in WITHOUT yielding — the finally
-            # persist keeps everything that completed.
+            # end their rounds at their next one, fold their results in
+            # WITHOUT yielding: the finally persist keeps everything that
+            # completed.
             self.stop.set()
             pool.shutdown(wait=True)
             while not self.outcome_queue.empty():
@@ -1428,10 +1587,98 @@ class SolveBatch:
         # count it as a change. Taking it before the pass made every
         # pass that solved anything trigger another one.
         settled = self._fresh_spec(fallback=self.current.get("spec") or pass_spec)
+        listed = self._listed_on(settled)
         for nid in pass_targets:
             self.attempted_signature[nid] = agents_session._blocker_signature(
-                settled, nid, user_key=self.user_key,
+                settled, nid, user_key=self.user_key, listed=listed,
             )
+
+    def _read_the_data_catalog_again(self) -> None:
+        """The batch's grounding base, read again for a pass after its first
+        (``grounding._solve_grounding_base``): the Data Catalog's datasets,
+        those the dataflow lists among them, and the dataflow's datasets its
+        builders are handed, as the person the Solve runs for reads them now.
+        A dataset added to the dataflow while the session waited is the
+        dataflow's then, tied to the loaders that read it, as a build reads
+        it. With no such person, or a read that fails, the base stays."""
+        if self.acting_user is None:
+            return
+        with self.dataset_lookups:
+            items = agents_grounding._catalog_listing_items(self.project_id, user=self.acting_user)
+        if items is None:
+            return
+        by_path, by_id = agents_grounding._catalog_grounding_refs(self.project_id, items)
+        self.solve_ground = {**self.solve_ground, "catalog_paths": by_path, "catalog_ids": by_id,
+                             "dataflow_datasets": agents_dataflow_block.datasets_in(items)}
+        self.dataflow_blocks = {}
+
+    def _held_back_in(self, wave: list[str]):
+        """The nodes of *wave* to dispatch (returned): each but those the
+        upstream rule holds back (``domain/upstream_wait.py``, the twin of the
+        dock's ``upstreamWaitOf``), read on the dataflow as the last wave's
+        persist left it, before any of this wave runs. A node held back has
+        a node upstream of it, over data connections, that waits for its
+        source (:meth:`_waiting_for_a_source`) or runs code and holds none:
+        it is recorded pending, saying after which node and why, and is not
+        dispatched, so its builder is not asked and no ``node_started`` says
+        it is worked on. A node this Solve writes nothing into asks no
+        builder, so the rule does not hold it (:meth:`_left_as_it_is`)."""
+        rule = self._upstream_rule_on(self.current.get("spec") or self.spec or {})
+        dispatched: list[str] = []
+        for node_id in wave:
+            wait = None if self._left_as_it_is(self.nodes_by_id.get(node_id)) is not None else rule(node_id)
+            if wait is None:
+                dispatched.append(node_id)
+                continue
+            event = self.record_outcome(node_id, "held", wait, None)
+            if event is not None:
+                yield "node_result", event
+        return dispatched
+
+    def _upstream_rule_on(self, spec: dict):
+        """The upstream rule (``domain/upstream_wait.py``) on *spec*: a
+        function of a node's id that gives what holds the node back, or None,
+        with the dataflow as the rule reads it, its connections and its nodes
+        whose source waits (:meth:`_waiting_for_a_source`) read once."""
+        canvas = agents_upstream_wait.canvas_of(spec, templates=self.batch_templates, labels=self._template_names())
+        edges = (spec.get("dataflow") or {}).get("edges") or []
+        waiting = self._waiting_for_a_source(spec)
+        return lambda node_id: agents_upstream_wait.upstream_wait_of(node_id, canvas, edges, waiting)
+
+    def _waiting_for_a_source(self, spec: dict) -> set[str]:
+        """The nodes of *spec* whose source waits, as the dock reads them
+        (``nodesWaitingForSource``, ``components/agents/attach/upstreamGraph.ts``):
+        those the listing says wait for the user's pick or for another search
+        (``dataset_resolution.waiting_on_user``, ``waiting_for_search``, by
+        what the dataflow lists, ``listed_of``, as the listing reads it), a
+        plan's nodes its ledger keeps waiting for a source
+        (``validate.SOURCE_WAITS``), and those this Solve found waiting for the
+        user's pick or search; none a plan counts as built
+        (``dataset_resolution.built_by_a_plan``). What the dataflow lists is
+        read from the database as the batch's other reads are, one at a time
+        (``dataset_lookups``)."""
+        waiting: set[str] = set()
+        listed = self._listed_on(spec)
+        for waits in (agents_dataset_resolution.waiting_on_user(spec),
+                      agents_dataset_resolution.waiting_for_search(spec, listed)):
+            for node_ids in waits.values():
+                waiting.update(node_ids)
+        for record in attachments.list_attachments(spec):
+            session = record.get("builderSession")
+            if isinstance(session, dict):
+                states = session.get("nodeStates") or {}
+                waiting.update(node_id for ref, node_id in (session.get("nodeIds") or {}).items()
+                               if node_id and states.get(ref) in agents_validate.SOURCE_WAITS)
+        waiting.update(node_id for node_id, result in self.results.items()
+                       if ((result or {}).get("remedy") or {}).get("kind") == "dataset-selection")
+        return waiting - agents_dataset_resolution.built_by_a_plan(spec)
+
+    def _template_names(self) -> dict:
+        """The project's template labels, by unversioned id, read once: what
+        a node with no title is named by (``node_names.template_labels``)."""
+        if self.template_names is None:
+            self.template_names = node_names.template_labels(self.user_key, self.project_id)
+        return self.template_names
 
     def _drain_wave(self, wave: list[str]):
         remaining = len(wave)
@@ -1477,31 +1724,9 @@ class SolveBatch:
                 return
             queue.put((node_id, "started", None, None))
             node = self.nodes_by_id.get(node_id)
-            if node is None:
-                queue.put((node_id, "skipped", None, None))
-                return
-            if self.holds_content(node):
-                # User content preserved.
-                queue.put((node_id, "skipped", None, None))
-                return
-            if (
-                map_edits.is_map_edits(self.user_key, self.project_id, node.get("type"))
-                and not map_edits.goal_names_edits(node.get("goal"))
-            ):
-                # An empty Map Editor node gets edits only when its goal names
-                # the edits to make: an agent never makes them up. Blank, it
-                # gets its call with no edits (``_record_no_content``).
-                queue.put((node_id, "no-content", map_edits.no_edits_reason(), None))
-                return
-            if self.content_kind(node) == workflow_spec.CONTENT_KIND_NONE:
-                # dev/134: this kind authors NOTHING — it renders or
-                # forwards its input and everything it does comes from
-                # the wiring (a pool, a simple view).
-                # Asking a model for its content spends a call to
-                # produce something that can only be wrong: the owner's
-                # `e72c7080` wrote the reply "not controllable" into a
-                # data-pool as its content.
-                queue.put((node_id, "no-content", None, None))
+            left = self._left_as_it_is(node)
+            if left is not None:
+                queue.put((node_id, *left, None))
                 return
             # dev/67-6: the ONE context composer — the child sees the
             # node's neighborhood (goals, runtime status, datasets),
@@ -1533,6 +1758,28 @@ class SolveBatch:
             )
         except BaseException as exc:  # a lost item would deadlock the drain
             queue.put((node_id, "failed", f"solve worker error: {exc}", None))
+
+    def _left_as_it_is(self, node: dict | None) -> tuple[str, str | None] | None:
+        """The outcome, and its text, of a node this Solve writes nothing
+        into, asking no builder; None for a node whose content it asks for.
+        A node gone, or one holding content of its own, which is kept, is
+        skipped. An empty Map Editor node gets edits only when its goal names
+        the edits to make, as an agent never makes them up: blank, it gets its
+        call with no edits (``no-content``, :meth:`_record_no_content`). And
+        a kind that authors nothing, which renders or forwards its input, a
+        pool or a simple view, has no content (dev/134): asking a model for it
+        spends a call on something that can only be wrong, as the owner's
+        ``e72c7080`` wrote the reply "not controllable" into a data pool."""
+        if node is None or self.holds_content(node):
+            return "skipped", None
+        if (
+            map_edits.is_map_edits(self.user_key, self.project_id, node.get("type"))
+            and not map_edits.goal_names_edits(node.get("goal"))
+        ):
+            return "no-content", map_edits.no_edits_reason()
+        if self.content_kind(node) == workflow_spec.CONTENT_KIND_NONE:
+            return "no-content", None
+        return None
 
     def _dataflow_block(self, node_id: str) -> str | None:
         """The dataflow block of *node_id*'s content-mode runs, composed once:
@@ -1738,6 +1985,16 @@ class SolveBatch:
                 int(self.session_deadline_s - (time.monotonic() - self.started)), 1
             ),
             budget_stop="session",
+            # The datasets the loader it builds reads join its dataflow, or
+            # are asked of its owner, as Build & validate's do; the asks read
+            # the database one pool thread at a time.
+            joins_the_dataflow=True,
+            lookups=self.dataset_lookups,
+            # The Solve's Stop ends the node's rounds before their next, as a
+            # build's does (``SimulationDriver._validate``): the event the
+            # Stop sets in this process, which a pool thread reads with no
+            # read of the dataflow.
+            stopped=self.stop.is_set,
         )
         try:
             while True:

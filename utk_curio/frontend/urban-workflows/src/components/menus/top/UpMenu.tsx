@@ -32,6 +32,7 @@ import { CanvasViewSwitch } from "./CanvasViewSwitch";
 import { useNavigate, useParams } from "react-router-dom";
 import { useUserContext } from "../../../providers/UserProvider";
 import { useToastContext } from "../../../providers/ToastProvider";
+import { CHANGE_REFUSED_MESSAGE } from "../../../providers/collab/docProvider";
 import { getCurrentProjectPackagesList } from "../../../registry/projectPackagesStore";
 import {
     looksLikeJsonFile,
@@ -85,6 +86,7 @@ export default function UpMenu() {
         setAutoRun,
         autoRunAvailable,
         viewerMode,
+        boundDoc,
     } = useFlowContext();
 
     /** Run *action* now, or ask first when there is unsaved work to lose.
@@ -242,7 +244,11 @@ export default function UpMenu() {
             }
         } catch (err: any) {
             console.error("Save failed:", err);
-            showToast(err?.message || "Save failed", "error");
+            // The doc keeps none of this tab's changes: it says so again in
+            // its own toast, the one with the Reload that ends it, which a
+            // close may have taken down. Not kept is this button.
+            if (err?.message === CHANGE_REFUSED_MESSAGE && boundDoc?.refused) boundDoc.sayRefused();
+            else showToast(err?.message || "Save failed", "error");
             setSaving(false);
             return;
         }

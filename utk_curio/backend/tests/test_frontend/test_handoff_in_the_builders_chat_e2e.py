@@ -211,11 +211,12 @@ def test_the_builders_chat_holds_the_loaders_candidates_and_its_pick_builds_the_
     expect(panel.get_by_role("button", name="Resume", exact=True)).to_have_count(0)
     expect(card.get_by_role("button", name="Use this source", exact=True)).to_be_disabled()
     rail = panel.get_by_role("navigation", name="Agents on this dataflow")
-    expect(rail.get_by_role("button", name=f"Dataset Finder on {LOADER_TITLE}, waits for you")).to_be_visible(
+    # The entry and the badge say which wait it is: the pick of the loader's source.
+    expect(rail.get_by_role("button", name=f"Dataset Finder on {LOADER_TITLE}, waits for you to pick a source")).to_be_visible(
         timeout=30000)
     # The loader's Finder is the dataflow's one Dataset Finder: its badge is on
     # the loader.
-    badge = page.get_by_role("button", name="Open chat with Dataset Finder, waits for you", exact=True)
+    badge = page.get_by_role("button", name="Open chat with Dataset Finder, waits for you to pick a source", exact=True)
     expect(badge).to_have_count(1, timeout=30000)
     cards = _cards(current_server, token, project_id)
     assert cards[builder]["waitsForYou"] == [loader], cards[builder]

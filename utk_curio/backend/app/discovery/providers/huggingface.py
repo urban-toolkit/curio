@@ -18,6 +18,7 @@ from datetime import datetime
 from typing import BinaryIO, ClassVar, Iterator
 from urllib.parse import quote
 
+from utk_curio.backend.app.common.egress_policy import on_base
 from utk_curio.backend.app.discovery.domain.errors import ProviderError, ResourceNotFound
 from utk_curio.backend.app.discovery.domain.manifest import DiscoverySourceManifest
 from utk_curio.backend.app.discovery.infrastructure.transport import (
@@ -139,12 +140,13 @@ class HuggingFaceStorage:
 
 
 def _next_link(headers: dict, base: str) -> str | None:
-    """The next page, only when it is on the Hugging Face Hub itself."""
+    """The next page, only when it is on the Hugging Face Hub itself, its
+    source's base (``egress_policy.on_base``)."""
     for name, value in (headers or {}).items():
         if name.lower() != "link":
             continue
         match = _NEXT_RE.search(str(value))
-        if match and match.group(1).startswith(base + "/"):
+        if match and on_base(match.group(1), base):
             return match.group(1)
     return None
 

@@ -311,9 +311,8 @@ export const useAutkGrammarBehavior = (
     const mountedRef = useRef(true);
     const leftPage = () => !mountedRef.current;
     // What a run tells the person, while its node is on the page.
-    const showToast: typeof toasts.showToast = (...args) => {
-        if (!leftPage()) toasts.showToast(...args);
-    };
+    const showToast: typeof toasts.showToast = (...args) =>
+        leftPage() ? () => undefined : toasts.showToast(...args);
     // What a run hands to the nodes this one feeds, while it is on the page,
     // and how (`OutputOptions`), when it says.
     const handOn = (...handed: [output: unknown, options?: OutputOptions]) => {

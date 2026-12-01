@@ -6,9 +6,10 @@ import styles from "./NodeAgentBadges.module.css";
 /**
  * Agent avatars for the agents attached to *this* node, rendered at the node's
  * bottom edge (per the concept). Each avatar opens the agent's chat; a hover ✕
- * detaches it. An agent that waits for you to pick the node's source, its
- * Dataset Finder or the Node Builder whose Solve asked for candidates, has the
- * waiting dot, and the group's name says how many wait. Renders nothing when
+ * detaches it. An agent that waits for you, to pick the node's source or to
+ * ask for another search (`waitsForYou`), its Dataset Finder or the Node
+ * Builder whose Solve asked for its source, has the waiting dot, named by
+ * which wait it is, and the group's name says how many wait. Renders nothing when
  * there is no attachments provider (e.g. a ReactFlow surface without one) or
  * no node-target agents for this node.
  */

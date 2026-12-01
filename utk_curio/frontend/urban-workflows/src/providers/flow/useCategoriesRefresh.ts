@@ -7,7 +7,8 @@
 // change to the doc, this tab's or one the server relays, once changes have
 // been quiet for CATEGORIES_QUIET_MS and the server has this tab's own; and at
 // once when a server run ends. One request at a time, so a burst of changes
-// costs one.
+// costs one. A tab whose change the server refused for good waits for none,
+// and asks nothing until the page reloads.
 import { useCallback, useEffect, useRef } from "react";
 import { projectsApi } from "../../api/projectsApi";
 import type { DataflowCategories } from "../../utils/dataflowCategories";
@@ -59,11 +60,12 @@ export function useCategoriesRefresh({ provider, taken, take }: CategoriesRefres
         askingRef.current = true;
         try {
             // Once the server has this tab's own changes (a watcher's has
-            // none); asked again later while it does not.
+            // none); asked again later while it does not, but never once the
+            // server refused one for good: no answer keeps them then.
             const kept = await held.whenKept();
             if (latest.current.provider !== held) return;
             if (!kept) {
-                askSoon();
+                if (!held.refused) askSoon();
                 return;
             }
             const before = latest.current.taken();

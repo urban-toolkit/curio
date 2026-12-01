@@ -549,6 +549,13 @@ def _scenarios_of(dataflow: dict, nodes: list) -> list:
 
 
 
+def legacy_engine(raw_type: object) -> str:
+    """The engine a node of *raw_type* runs its code in when no template row
+    names one, as the legacy tables answer: JavaScript for the built-in
+    JavaScript Computation, Python for any other kind."""
+    return "javascript" if normalize_type(str(raw_type or "")) == "JS_COMPUTATION" else "python"
+
+
 def _classify_with_roster(raw_type: str, templates: dict | None) -> tuple[str, str]:
     """dev/119 (DEC-076): ``(category, engine)`` for a node type. With a
     roster snapshot (``{canonical_id: {"executable", "engine"}}``, unversioned
@@ -556,14 +563,14 @@ def _classify_with_roster(raw_type: str, templates: dict | None) -> tuple[str, s
     roster does not know — the legacy tables answer, as the offline fallback."""
     legacy = normalize_type(raw_type)
     legacy_category = classify_node(legacy)
-    legacy_engine = "javascript" if legacy == "JS_COMPUTATION" else "python"
+    default_engine = legacy_engine(raw_type)
     if not templates:
-        return legacy_category, legacy_engine
+        return legacy_category, default_engine
     key = raw_type.split("@", 1)[0] if isinstance(raw_type, str) else raw_type
     row = templates.get(key)
     if not isinstance(row, dict):
-        return legacy_category, legacy_engine
-    engine = row.get("engine") or legacy_engine
+        return legacy_category, default_engine
+    engine = row.get("engine") or default_engine
     if row.get("executable"):
         return "code", engine
     # Known to the roster and not executable: never "code", whatever the

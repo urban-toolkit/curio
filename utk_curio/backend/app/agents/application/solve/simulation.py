@@ -27,6 +27,7 @@ from utk_curio.backend.app.agents.application.solve import node_work as agents_n
 from utk_curio.backend.app.agents.application.solve import run_node as agents_run_node
 from utk_curio.backend.app.agents.application.solve import session as agents_session
 from utk_curio.backend.app.agents.application.solve import validate as agents_validate
+from utk_curio.backend.app.agents.application.solve import verified_loop as agents_verified_loop
 from utk_curio.backend.app.agents.domain import document_validation
 from utk_curio.backend.app.agents.domain import plan_topology
 from utk_curio.backend.app.agents.domain.counts import count_label
@@ -171,15 +172,18 @@ def _names(labels: list[str]) -> str:
     return labels[0] if len(labels) == 1 else ", ".join(labels[:-1]) + " and " + labels[-1]
 
 
-def _waits_said(wait: str, labels: list[str], *, finders: list[str] | None = None,
+def _waits_said(wait: str, labels: list[str], *, owner: str | None = None, finders: list[str] | None = None,
                 rounds: list[int] | None = None) -> str:
     """How a pause says that the loaders *labels* wait for their source, for
     *wait* (a state of ``validate.SOURCE_WAITS``): the user's pick on each
     one's candidates card, which the chat of the plan's agent holds (the chat
     that asks for a loader's candidates gets their card), a download into the
-    Data Catalog, or the install of the dataset picked. A loader whose Dataset
-    Finder found no usable source waits for the user's ask for another search
-    (``validate.AWAITING_SEARCH``), and the pause says so, and what to do
+    Data Catalog, or the install of the dataset picked. An install that waits
+    for the review of the dataflow's owner, *owner*, of an invited editor's
+    request (``dataset_resolution.WAITS_FOR_REVIEW``) says whose review, and
+    where she gives it. A loader whose Dataset Finder found no usable source
+    waits for the user's ask for another search (``validate.AWAITING_SEARCH``),
+    and the pause says so, and what to do
     (``dataset_resolution.found_nothing_said``), naming each loader's own
     Finder, *finders*, by its name, in the order of *labels*: one name for
     all of them when they share it. One whose few rounds failed first
@@ -202,6 +206,9 @@ def _waits_said(wait: str, labels: list[str], *, finders: list[str] | None = Non
     if wait == agents_validate.AWAITING_DOWNLOAD:
         return (f"{names} waits for its source to download into the Data Catalog" if one
                 else f"{names} wait for their sources to download into the Data Catalog")
+    if wait == agents_dataset_resolution.WAITS_FOR_REVIEW:
+        return (f"{names} waits {agents_dataset_resolution.owners_review(owner, 'its dataset')}" if one
+                else f"{names} wait {agents_dataset_resolution.owners_review(owner, 'their datasets')}")
     if wait == agents_validate.AWAITING_INSTALL:
         return (f"{names} waits for the install of the dataset picked for it" if one
                 else f"{names} wait for the install of the datasets picked for them")
@@ -236,7 +243,9 @@ def awaiting_source_reason(user_key: str, spec: dict, session: dict, plan: dict,
     """Why Build & validate paused: every node of *refs* waits for its source,
     and no other node can go on. Each waits for what the plan's ledger says
     (``validate.SOURCE_WAITS``): the user's pick on its candidates card, a
-    download into the Data Catalog, or an install. Each is named by its ref,
+    download into the Data Catalog, or an install, which for a dataset an
+    invited editor asked the dataflow's owner to add the message says as her
+    review (``dataset_resolution.reviewer_of``). Each is named by its ref,
     its node and its Finder's attachment, and the message names them by what
     they wait for; the strip ends it with how to go on. A node of *added* has
     its source now, which came while no run went on: its entry says so
@@ -251,6 +260,7 @@ def awaiting_source_reason(user_key: str, spec: dict, session: dict, plan: dict,
     states = session.get("nodeStates") or {}
     nodes = []
     waiting: dict[str, list[str]] = {}
+    reviewer = None
     searched_by: list[str] = []
     searched_rounds: list[int] = []
     for ref in refs:
@@ -263,6 +273,13 @@ def awaiting_source_reason(user_key: str, spec: dict, session: dict, plan: dict,
             wait = ADDED
         else:
             wait = state if state in agents_validate.SOURCE_WAITS else agents_validate.AWAITING_SOURCE
+            # An install the owner's review of an editor's request waits for
+            # is said as hers.
+            owner = agents_dataset_resolution.reviewer_of(
+                (finder or {}).get(agents_dataset_resolution.RECORD_KEY),
+            ) if wait == agents_validate.AWAITING_INSTALL else None
+            if owner is not None:
+                wait, reviewer = agents_dataset_resolution.WAITS_FOR_REVIEW, reviewer or owner
             if wait == agents_validate.AWAITING_SEARCH:
                 searched_by.append(agents_dataset_resolution._finder_name(user_key, finder) if finder else "")
                 searched_rounds.append(agents_dataset_resolution.rounds_failed(finder))
@@ -270,19 +287,18 @@ def awaiting_source_reason(user_key: str, spec: dict, session: dict, plan: dict,
         waiting.setdefault(wait, []).append(agents_plans._plan_endpoint_label(ref, plan, {}))
     picks = waiting.get(agents_validate.AWAITING_SOURCE, [])
     # Any loader of the plan whose pick waits, or its ask for another search,
-    # whose card's pick goes on the same way, as its ledger says, whether the
-    # pause names it or not, as a line that hides Resume while either waits
-    # reads it.
-    person_waits = (agents_validate.AWAITING_SOURCE, agents_validate.AWAITING_SEARCH)
-    picks_wait = bool(picks) or any(state in person_waits for state in states.values())
+    # whose card's pick goes on the same way, whether the pause names it or
+    # not: the one rule of whether the line holds Resume (:func:`_line_resumes`).
+    picks_wait = bool(picks) or _a_person_waits(session)
     said = [_added_said(waiting[ADDED], picks_wait=picks_wait)] if ADDED in waiting else []
     # The suffix goes on the picks, else on the searches whose card's pick goes on.
     goes_on = agents_validate.AWAITING_SOURCE if picks else agents_validate.AWAITING_SEARCH
     for wait in (agents_validate.AWAITING_SOURCE, agents_validate.AWAITING_SEARCH,
-                 agents_validate.AWAITING_DOWNLOAD, agents_validate.AWAITING_INSTALL):
+                 agents_validate.AWAITING_DOWNLOAD, agents_validate.AWAITING_INSTALL,
+                 agents_dataset_resolution.WAITS_FOR_REVIEW):
         if wait not in waiting:
             continue
-        part = _waits_said(wait, waiting[wait], finders=searched_by, rounds=searched_rounds)
+        part = _waits_said(wait, waiting[wait], owner=reviewer, finders=searched_by, rounds=searched_rounds)
         if wait == goes_on and ADDED in waiting:
             count = len(waiting[wait]) + len(waiting[ADDED])
             part += f", and the plan goes on with {'both' if count == 2 else 'them all'}"
@@ -300,14 +316,20 @@ def _in_flight(session: dict) -> str | None:
 
 def _line_resumes(session: dict) -> bool:
     """Whether the plan's line holds Resume now, by its plan agent's record
-    *session*: a pause stands, and no loader of the plan waits for the
-    user's pick or ask for another search, as its ledger says, while which
-    the line holds no Resume and names an added loader's row's Solve
-    (``awaiting_source_reason``'s ``picks_wait``)."""
+    *session*: a pause stands, and no loader of the plan waits for a person
+    (:func:`_a_person_waits`), while which the line holds no Resume and names
+    an added loader's row's Solve (``awaiting_source_reason``'s
+    ``picks_wait``)."""
+    return bool(session.get("pauseReason")) and not _a_person_waits(session)
+
+
+def _a_person_waits(session: dict) -> bool:
+    """Whether a loader of the plan of *session* waits for the user's pick or
+    ask for another search, as its ledger says: the one rule of whether the
+    plan's line holds Resume, which :func:`_line_resumes` and
+    ``awaiting_source_reason`` read."""
     person_waits = (agents_validate.AWAITING_SOURCE, agents_validate.AWAITING_SEARCH)
-    return bool(session.get("pauseReason")) and not any(
-        state in person_waits for state in (session.get("nodeStates") or {}).values()
-    )
+    return any(state in person_waits for state in (session.get("nodeStates") or {}).values())
 
 
 def _pause_follows(user_key: str, spec: dict, record: dict, session: dict, added=()) -> None:
@@ -337,7 +359,7 @@ def _pause_follows(user_key: str, spec: dict, record: dict, session: dict, added
     )
 
 
-def follow_the_sources(user_key: str, spec: dict, *, keeps_the_pause: bool = False) -> list[dict]:
+def follow_the_sources(user_key: str, spec: dict, *, keeps_the_pause: bool = False, listed=frozenset()) -> list[dict]:
     """Each landed plan's waits follow its loaders' sources, in *spec*, the
     dataflow a writer holds under its spec lock after it changed a Dataset
     Finder's record. A plan node that waits for its source
@@ -368,7 +390,10 @@ def follow_the_sources(user_key: str, spec: dict, *, keeps_the_pause: bool = Fal
     what left it waiting (``waitedBy``: ``auto`` or ``step`` for Build &
     validate or a Step, ``node`` for a row's Solve, as ``sourceWaitBy``
     recorded it, else None), whether a pause still stands (``paused``) and
-    the mode of a Build & validate running on it (``running``, else None)."""
+    the mode of a Build & validate running on it (``running``, else None).
+    *listed*: what the dataflow lists (``dataset_resolution.listed_of``),
+    which alone ends a wait for another search (``validate.plan_wait_state``);
+    with none, such a wait stands."""
     moved: list[dict] = []
     for record in attachments.list_attachments(spec):
         session = record.get("builderSession")
@@ -381,7 +406,7 @@ def follow_the_sources(user_key: str, spec: dict, *, keeps_the_pause: bool = Fal
         for ref, state in states.items():
             if state not in agents_validate.SOURCE_WAITS:
                 continue
-            now = agents_validate.plan_wait_state(spec, node_ids.get(ref), user_key)
+            now = agents_validate.plan_wait_state(spec, node_ids.get(ref), user_key, listed=listed)
             if now != state:
                 states[ref] = now
                 refs.append(ref)
@@ -431,15 +456,19 @@ def follow_ended_searches(user_key: str, project_id: str, *, keeps_the_pause: bo
     *keeps_the_pause*) leaves a pause that named such a loader standing,
     saying its source was added, and its Resume builds it. Needs no request:
     the dataflow is read by its owner's key *user_key*, under its spec lock,
-    as it is now; a dataflow with no such loader costs one read of its
-    spec."""
-    if not agents_dataset_resolution.searches_ended(projects_storage.read_spec(user_key, project_id)):
+    as it is now; a dataflow with no such loader costs a read of its spec
+    and of what it lists (``dataset_resolution.listed_of``): while it has
+    editors her own record, so that a ref an editor's tab wrote into its doc
+    ends no wait."""
+    read = projects_storage.read_spec(user_key, project_id)
+    if not agents_dataset_resolution.searches_ended(read, agents_dataset_resolution.listed_of(user_key, project_id, read)):
         return
     with projects_storage.spec_write_lock(user_key, project_id):
         spec = dataflow_docs.live(user_key, project_id)
-        if spec is None or not agents_dataset_resolution.searches_ended(spec):
+        listed = agents_dataset_resolution.listed_of(user_key, project_id, spec) if spec is not None else set()
+        if spec is None or not agents_dataset_resolution.searches_ended(spec, listed):
             return
-        if follow_the_sources(user_key, spec, keeps_the_pause=keeps_the_pause):
+        if follow_the_sources(user_key, spec, keeps_the_pause=keeps_the_pause, listed=listed):
             dataflow_docs.write(user_key, project_id, spec, dataflow_docs.by_curio(user_key, "dataset"))
 
 
@@ -447,9 +476,13 @@ def plan_waiting_on(spec: dict, node_id: str) -> dict | None:
     """The landed plan whose node *node_id* waits for its source
     (``validate.SOURCE_WAITS``), as *spec* holds its ledger: its agent's
     ``attachmentId`` and ``coord``, the node's ``ref`` and ``state``, whether
-    the plan's pause names it (``pausedOn``) and the mode of a Build &
-    validate running on it (``running``, else None); None when no plan waits
-    for it."""
+    the plan's pause names it (``pausedOn``), the mode of a Build & validate
+    running on it (``running``, else None) and whether another of its nodes
+    waits for the user's pick (``picksWait``), which holds Resume off the
+    plan's line: as the line reads it, a node its ledger keeps waiting for a
+    pick, or one whose card the listing says the plan's agent waits on
+    (``dataset_resolution.waiting_on_user``, the card's ``waitsForYou``);
+    None when no plan waits for it."""
     for record in attachments.list_attachments(spec):
         session = record.get("builderSession")
         states = session.get("nodeStates") if isinstance(session, dict) else None
@@ -457,9 +490,13 @@ def plan_waiting_on(spec: dict, node_id: str) -> dict | None:
             continue
         for ref, waited in (session.get("nodeIds") or {}).items():
             if waited == node_id and states.get(ref) in agents_validate.SOURCE_WAITS:
+                for_you = agents_dataset_resolution.waiting_on_user(spec).get(record.get("attachmentId")) or []
                 return {"attachmentId": record.get("attachmentId"), "coord": str(record.get("coord") or ""),
                         "ref": ref, "state": states[ref], "pausedOn": ref in _paused_on(session),
-                        "running": _in_flight(session)}
+                        "running": _in_flight(session),
+                        "picksWait": any(other != ref and state == agents_validate.AWAITING_SOURCE
+                                         for other, state in states.items())
+                        or any(other != node_id for other in for_you)}
     return None
 
 
@@ -540,7 +577,9 @@ def built_outside_the_plan(user_key: str, project_id: str, node_id: str, *, chan
 def request_simulate_cancel(user_key: str, project_id: str, attachment_id: str) -> dict:
     """Cancel a running simulation (dev/67-9): both dev/63 signals, the
     durable session flag plus the in-process event; the run stops at the next
-    action boundary with everything already done persisted.
+    action boundary with everything already done persisted, and a node it is
+    building stops once its round in flight ends (``SimulationDriver._validate``):
+    code that passed in that round stays, else the node is left as it was.
 
     A build no driver of this process holds (the process that drove it is
     gone, or its stream ended without clearing it) has nobody to stop: its
@@ -971,13 +1010,18 @@ class SimulationDriver:
         lands as the agent's change, and its ``change`` event rides this
         stream. A failure pauses the run: nothing downstream is written, and
         the attempts, each with its code, are in the node's agent chat. A
-        node that waits for its source is noted, and the run goes on."""
+        node that waits for its source is noted, and the run goes on. A Stop
+        pressed while the node's rounds run ends them once the round in
+        flight ends, and the run with them: code that passed in that round
+        lands, else the node is left as it was."""
         validate_done: dict | None = None
         # The build's own validation: stamped with its mode, so it is no
         # row's Solve, and a node it leaves waiting records that this build
-        # left it so (``sourceWaitBy``).
+        # left it so (``sourceWaitBy``). Its Stop is asked between the node's
+        # rounds, so a Stop ends them once the round in flight ends.
         for kind, payload in agents_run_node._validate_node_inline(
             self.user_key, self.project_id, self.attachment_id, self.config, ref, self.exec_fn, by=self.mode,
+            stopped=self._cancelled,
         ):
             if kind == "done":
                 validate_done = payload
@@ -1000,6 +1044,10 @@ class SimulationDriver:
             "action": "validate", "ref": ref, "outcome": verdict,
             **({"changeId": change_id} if change_id else {}),
         }
+        if verdict == agents_verified_loop.STOPPED:
+            # The Stop ended the node's rounds: the build ends, and the node
+            # is left as it was, for the next build.
+            return {"status": "cancelled", "mode": self.mode}
         if verdict == agents_validate.AWAITING_SOURCE:
             # The node waits for its source: the run goes on with every node
             # that does not read from it, and pauses, naming it, when none
@@ -1015,11 +1063,21 @@ class SimulationDriver:
                 or "the sandbox is unreachable: retry when it is back",
             })
         if verdict == "fail":
-            return self._pause({
-                "kind": agents_validate.PAUSED_ON_A_FAILURE, "ref": ref,
-                "message": "validation failed and nothing was written: each attempt's code is in the "
-                "node's agent chat; edit the node or its inputs, then continue",
-            })
+            evidence = (validate_done or {}).get("evidence") or {}
+            # A run stopped before the sandbox for what it would read, or a
+            # node held for her review, ran no attempt: the pause says why,
+            # not where each attempt's code is.
+            kind = evidence.get("kind")
+            if kind == agents_dataset_resolution.UNLISTED:
+                message = (f"{evidence.get('detail')}, so nothing ran or was written: edit the code that reads it, "
+                           "then continue")
+            elif kind == agents_dataset_resolution.AWAITING_OWNER:
+                message = (f"{evidence.get('detail')}, so nothing ran or was written: once her Apply adds it, "
+                           "continue to build the node")
+            else:
+                message = ("validation failed and nothing was written: each attempt's code is in the "
+                           "node's agent chat; edit the node or its inputs, then continue")
+            return self._pause({"kind": agents_validate.PAUSED_ON_A_FAILURE, "ref": ref, "message": message})
         return None
 
     def _approve(self, ref):

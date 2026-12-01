@@ -15,6 +15,7 @@ import json
 
 from utk_curio.backend.tests._support.agent_routes import _auth
 from utk_curio.backend.tests.test_agents import test_routes_proposals as routes_proposals
+from utk_curio.backend.tests.test_agents import test_routes_turns as routes_turns
 from utk_curio.backend.tests.test_agents.test_verified_rounds import TEMPLATES as _CODE_TEMPLATES
 
 #: The four kinds the owner's plan used, declared the way the shipped manifest
@@ -82,18 +83,27 @@ VALID_AUTK = json.dumps({
     "map": {"layerRefs": [{"dataRef": "input_0", "isPick": True, "isColorMap": True}]},
 })
 
-LOADER = 'import pandas as pd\nreturn pd.DataFrame({"community": ["Loop"], "density": [1.0]})'
+#: The loader's code: it reads the dataset of the Data Catalog its goal names,
+#: whose id the harness puts in place of ``{DATASET}``.
+LOADER = 'import pandas as pd\ndataset_path = curio_data_path("{DATASET}")\nreturn pd.read_csv(dataset_path)'
 
 
 class _Harness:
     """The owner's plan: a loader, a table view (where their Merge Flow stood),
-    a pool, an AUTK map and a chart."""
+    a pool, an AUTK map and a chart.
+
+    The loader's goal names a dataset of the Data Catalog by its title,
+    Community Areas, which the harness seeds, so the loader has a source and is
+    built from it. With none, it asks its Dataset Finder, which nothing here
+    answers with a source, and waits for another search; a Solve then asks for
+    nothing that reads it, the map and the chart among them."""
 
     def __init__(self, client, user, token, monkeypatch, *, replies):
         from utk_curio.backend.app.projects.services import _user_dir_key
 
         self.client, self.token = client, token
         self.ukey = _user_dir_key(user)
+        self.dataset_id = routes_turns.TestDatasetFinderTools()._seed_dataset(user, filename="community_areas.csv")
         routes_proposals.TestNodeCreate()._write_builtin_package(self.ukey, templates=TEMPLATES)
         body = {"name": "p", "spec": {"dataflow": {"nodes": [], "edges": [], "packages": []}},
                 "outputs": []}
@@ -124,7 +134,8 @@ class _Harness:
         ]}
         plan_reply = "Plan.\n```curio.v1\n" + json.dumps({"dataflowPlan": plan}) + "\n```"
         self.frames: list = []
-        script = dict(replies)
+        loader = LOADER.replace("{DATASET}", self.dataset_id)
+        script = {node_type: reply.replace("{DATASET}", self.dataset_id) for node_type, reply in replies.items()}
 
         def _fake_run(config, messages, **kwargs):
             from utk_curio.backend.app.agents.application.turns import titles as services_mod
@@ -138,7 +149,7 @@ class _Harness:
             for node_type, reply in script.items():
                 if f'"nodeType": "{node_type}"' in frame:
                     return reply
-            return LOADER
+            return loader
 
         monkeypatch.setattr(
             'utk_curio.backend.app.agents.infrastructure.providers.run_chat_turn', _fake_run

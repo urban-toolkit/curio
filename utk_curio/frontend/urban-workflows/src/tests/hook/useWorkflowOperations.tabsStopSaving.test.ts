@@ -234,6 +234,20 @@ describe("File > Save of a dataflow bound to its doc", () => {
     expect(mockNoteSaved).not.toHaveBeenCalled();
     expect(projectsApi.update).not.toHaveBeenCalled();
   });
+
+  it("says the change could not be kept, not that the server is out of reach, once the server refused one for good", async () => {
+    const refused = { ...bridge(true), whenKept: jest.fn(async () => false), refused: () => true };
+    const deps = makeDeps(refused);
+    const { result } = renderHook(() => useWorkflowOperations(deps));
+    await loadedProject(result);
+
+    await act(async () => {
+      await expect(result.current.saveDataflow()).rejects.toThrow("Your last change could not be kept");
+    });
+
+    expect(mockNoteSaved).not.toHaveBeenCalled();
+    expect(projectsApi.update).not.toHaveBeenCalled();
+  });
 });
 
 describe("a dataflow bound to its doc", () => {

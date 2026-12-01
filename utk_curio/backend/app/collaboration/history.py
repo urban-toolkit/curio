@@ -15,7 +15,10 @@ point a transaction whoever made it; an agent's change; a person's typing in a
 node, once they pause :data:`TYPING_PAUSE_S` or leave its editor; a Map Editor
 edit; File > Save; a version put back; a node's code put back. A version's
 parent is the version on the canvas when it was made, so after a put-back the
-next change branches from the version put back.
+next change branches from the version put back. A transaction that took in
+what another input left waiting for it is no one's
+(``dataflow_docs.TAKEN_IN_ORIGIN``): its point names no one, and it ends the
+typing under way, so no person's typing point holds it.
 
 **Entries.** A node's run or edit is a note on a point: a run names the kinds of
 data it read and returned and its times, an edit its label. Its code is the
@@ -62,7 +65,7 @@ from typing import Any, Iterable, NamedTuple, Optional
 
 from pycrdt import Map, write_message
 
-from utk_curio.backend.app.collaboration import dataflow_docs, doc_mapping, room_state
+from utk_curio.backend.app.collaboration import client_ids, dataflow_docs, doc_mapping, room_state
 from utk_curio.backend.app.common import record_clock
 from utk_curio.backend.app.projects import saved_joins, storage
 from utk_curio.backend.config import COLLAB_NAMESPACE
@@ -709,6 +712,8 @@ def _remember_codes(entry, touched: Touched) -> None:
 def _record_change(entry, change: Change, point: Optional[dict], touched: Touched,
                    before: dict[str, Optional[str]]) -> None:
     state = _state(entry)
+    if change.origin == dataflow_docs.TAKEN_IN_ORIGIN:
+        _close_each_before(entry)
     by = (point or {}).get("by") or _by(change.origin)
     for node in touched.contents:
         state.authors[node] = by
@@ -742,6 +747,23 @@ def _record_change(entry, change: Change, point: Optional[dict], touched: Touche
     if touched.graph():
         _add(entry, {"kind": GRAPH, "what": _graph_label(touched), "by": by,
                      **_place(entry, change.start, change.end)})
+
+
+def _close_each_before(entry) -> None:
+    """Before a change that is no one's (``dataflow_docs.TAKEN_IN_ORIGIN``):
+    each typing under way is its point, ending where its last change ended,
+    with the code its node held there as the log holds it, so neither its
+    span nor its note holds that change. Every person's typing: a typing
+    point holds the dataflow over its whole span, so one that went on past
+    such a change would hold it, whatever node it changed."""
+    state = _kept(entry)
+    if state is None:
+        return
+    typings = list(state.typing.items())
+    flows = _dataflows_at(entry.folder(), [(typing.doc, typing.day, typing.end) for _key, typing in typings])
+    for key, typing in typings:
+        flow = flows.get((typing.doc, typing.day, typing.end))
+        _close(entry, key, end=typing.end, code=_node_code(flow, typing.node) if flow is not None else None)
 
 
 def _typed(entry, tab: Tab, by: dict, node: str, change: Change, parent: Optional[str]) -> None:
@@ -1949,7 +1971,9 @@ def copy_history(from_key: str, from_id: str, to_key: str, to_id: str) -> bool:
     for doc_id in sorted({point.get("doc") for point in copied if isinstance(point.get("doc"), str)}):
         logs = source / dataflow_docs.LOG_DIR / doc_id
         if logs.is_dir():
-            shutil.copytree(logs, target / dataflow_docs.LOG_DIR / doc_id, dirs_exist_ok=True)
+            # Who held each client id is the dataflow's own: the copy's doc is built anew.
+            shutil.copytree(logs, target / dataflow_docs.LOG_DIR / doc_id, dirs_exist_ok=True,
+                            ignore=shutil.ignore_patterns(client_ids.FILE))
     _write_points(to_key, to_id, copied)
     storage.drop_history_aside(to_key, to_id)
     return True

@@ -457,6 +457,9 @@ export interface DataflowDocBridge {
      *  tab's every change. Whether it kept them: false when the canvas is not
      *  bound, or the wait ran out. */
     whenKept(): Promise<boolean>;
+    /** Whether the server refused a change of this tab's for good
+     *  (`DataflowDocProvider.refused`). */
+    refused(): boolean;
     /** The canvas as the doc would hold it now: what a dataflow made from the
      *  canvas starts as, so its bind writes only what changed after. */
     canvasNow(): Fields;
@@ -1188,6 +1191,7 @@ export function useDataflowDoc(deps: DataflowDocDeps): DataflowDocBridge {
         bound,
         whenBound,
         whenKept,
+        refused: () => boundRef.current?.provider.refused === true,
         canvasNow: () => canvasTrill(),
         noteDrag: (changes: NodeChange[]) => {
             const held = boundRef.current?.provider;

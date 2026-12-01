@@ -155,6 +155,10 @@ export interface AgentDatasetSelection {
   nodeId?: string;
   status: "resolved" | "awaiting-install" | "candidates-pending" | string;
   picks: AgentDatasetCandidateRow[];
+  /** When the Finder's record holds this pick (its `recordedAt`): once the
+   * record says something newer, such as a download that failed after the
+   * pick's wait, the card says what the record says. */
+  recordedAt?: string;
   /** dev/132: what the runtime did with the confirmation — a fetchable source
    * is handed to the node's own builder automatically (no prompt to compose);
    * a portal row waits for the download and the Import button. */

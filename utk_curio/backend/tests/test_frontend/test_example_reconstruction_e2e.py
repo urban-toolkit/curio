@@ -183,7 +183,9 @@ def _script_the_oracle(session, project_id: str, *, solve_content: bool = True) 
     wave order and interleaved with dataset discovery, so a position in the
     queue cannot know which node it answers. The plan is what this module is
     about; a Solve that fills nodes with the example's own code is scripted
-    only so the browser has something real to render.
+    only so the browser has something real to render. Its loader returns every
+    column of the labels, two of which, ``description`` and ``camera_roll``,
+    the dataset itself holds empty in the rows Solve's check samples.
     """
     example = _example()
     graph = canonical_graph_from_spec(example, templates=TEMPLATES)

@@ -21,8 +21,11 @@ of his Data Catalog onto her dataflow each ask her (:func:`asked`), as a
 * a dataset of her own Data Catalog needs no copy either: his pick of one on a
   Dataset Finder's card, which a run of hers offered, asks her to add it
   (``ownersOwn``), and her Apply adds it as her Add to project does. Only
-  that pick asks for one (``owners_own``): no ask by an id names what her
-  store holds.
+  that pick asks for one (``owners_own``): no route does, and no build of
+  his, so no ask he makes by an id names what her store holds;
+* a dataset of her own a build of hers reads while the dataflow has editors
+  asks her too (``herBuild``, ``agents/application/loader_datasets.py``), so
+  nothing of hers joins the dataflow without her Apply.
 """
 
 from __future__ import annotations
@@ -62,10 +65,11 @@ ASKS_FOR_THE_OWNERS_OWN = True
 def _own_folders(user_key: str, dataset_id: str) -> tuple[list[Any], bool]:
     """The rows of the dataset index of the store *user_key* that hold
     *dataset_id*: its folder, or for a layer group each layer's; and whether
-    one of them is a collection."""
+    one of them is a collection. Read from the store's manifests when the
+    index does not read (``index.rows_or_manifests``)."""
     from utk_curio.backend.app.datasets.repositories import index as index_repo
 
-    rows = list(index_repo.safe_sync_rows_by_dir(user_key).values())
+    rows = list((index_repo.rows_or_manifests(user_key) or {}).values())
     if is_layer_group_id(dataset_id):
         held = [row for row in rows if row.group_id == dataset_id]
     else:
@@ -74,9 +78,10 @@ def _own_folders(user_key: str, dataset_id: str) -> tuple[list[Any], bool]:
     return held, collection
 
 
-def _shared_item(dataset_id: str) -> dict[str, Any] | None:
+def shared_item(dataset_id: str) -> dict[str, Any] | None:
     """The shared catalog's dataset *dataset_id*, which every account reads,
-    or None."""
+    or None: a dataset Curio ships. The agents ask it too, of what a loader
+    they build reads (``agents/application/loader_datasets.py``)."""
     from utk_curio.backend.app.datasets.repositories.local import LocalDatasetRepository
     from utk_curio.backend.app.datasets.repositories.registry import DatasetRegistryRepository
 
@@ -91,13 +96,49 @@ def _shared_item(dataset_id: str) -> dict[str, Any] | None:
     return None
 
 
-def _listed(flow, dataset_ids: list[str]) -> bool:
-    """Whether the dataflow lists each of *dataset_ids* already, as the
-    asker's listing of it reads its refs."""
-    from utk_curio.backend.app.datasets.repositories.installed import InstalledDatasetRepository
+def _shared_items() -> list[dict[str, Any]]:
+    """Every dataset the shared catalog holds, read in one pass: the datasets
+    Curio ships."""
+    from utk_curio.backend.app.datasets.repositories.local import LocalDatasetRepository
+    from utk_curio.backend.app.datasets.repositories.registry import DatasetRegistryRepository
 
-    refs = InstalledDatasetRepository(flow.user).list_refs(flow.project_id)
-    listed = {ref.get("datasetId") or ref.get("id") for ref in refs}
+    items: list[dict[str, Any]] = []
+    for repository in (DatasetRegistryRepository(), LocalDatasetRepository()):
+        try:
+            items.extend(item for item in repository.list_items() if item.get("id"))
+        except Exception:  # noqa: BLE001 - an unreadable catalog holds nothing Curio ships
+            logger.warning("the shared catalog could not be read", exc_info=True)
+    return items
+
+
+def shared_index() -> tuple[set[str], dict[str, set[str]]]:
+    """The ids of every dataset the shared catalog holds (:func:`shared_item`
+    reads one), and the ids of the layers of each layer group among them, by
+    the group's id (``groupId``), read in one pass: what Curio ships. A
+    layer published from an account's store keeps its group's id, so a
+    group is no dataset Curio ships of itself: its layers are."""
+    ids: set[str] = set()
+    groups: dict[str, set[str]] = {}
+    for item in _shared_items():
+        ids.add(str(item["id"]))
+        if item.get("groupId"):
+            groups.setdefault(str(item["groupId"]), set()).add(str(item["id"]))
+    return ids, groups
+
+
+def shared_ids() -> set[str]:
+    """The ids of every dataset the shared catalog holds, read in one pass:
+    the datasets Curio ships (:func:`shared_index`)."""
+    return shared_index()[0]
+
+
+def _listed(flow, dataset_ids: list[str]) -> bool:
+    """Whether the dataflow lists each of *dataset_ids* already, by its
+    owner's own record (``installed.listed_by_the_owner``), for her ask and
+    an editor's alike: a ref an editor's tab wrote lists nothing."""
+    from utk_curio.backend.app.datasets.repositories.installed import listed_by_the_owner
+
+    listed = listed_by_the_owner(flow.owner_key, flow.project_id)
     return bool(dataset_ids) and all(dataset_id in listed for dataset_id in dataset_ids)
 
 
@@ -107,11 +148,19 @@ def asked(flow, dataset_id: str, *, add: bool, owners_own: bool = False) -> Aske
     project (*add*), a collection among them; or one of the shared catalog,
     asked for only by Add to project, since every account's runs read it; or,
     with *owners_own*, one of the owner's own Data Catalog, which his pick on
-    a Dataset Finder's card asks her to add (:func:`_owners_own`). The answer
-    says why nothing needs asking: the dataflow lists it already, or a drop
-    of a shared one."""
+    a Dataset Finder's card asks her to add (:func:`_owners_own`); and the
+    owner's own ask, a build of hers (``her_build``), for one of her store,
+    the same request. The answer says why nothing needs asking: the dataflow
+    lists it already, or a drop of a shared one."""
     from utk_curio.backend.app.projects.services import _history_person
 
+    if flow.owner:
+        # A build of hers asks for a dataset of her own store, which her
+        # Apply adds with no copy, as an editor's ask for one of hers.
+        owned, _collection = _own_folders(flow.owner_key, dataset_id)
+        if owned and _listed(flow, [row.dataset_id for row in owned]):
+            return Asked(reason="listed")
+        return _owners_own(flow, dataset_id)
     folders, collection = _own_folders(flow.asker_key, dataset_id)
     if _listed(flow, [row.dataset_id for row in folders] if folders else [dataset_id]):
         return Asked(reason="listed")
@@ -122,7 +171,7 @@ def asked(flow, dataset_id: str, *, add: bool, owners_own: bool = False) -> Aske
         store: str | None = flow.asker_key
         where = f"from {_history_person(flow.user)['name']}'s Data Catalog"
     else:
-        shared = _shared_item(dataset_id)
+        shared = shared_item(dataset_id)
         if shared is None:
             if owners_own:
                 return _owners_own(flow, dataset_id)

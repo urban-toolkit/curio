@@ -268,8 +268,10 @@ def main():
         "--js-registry-url", default=None, metavar="URL",
         help=(
             "The npm registry a package build fetches JavaScript dependencies "
-            "from (sets CURIO_JS_REGISTRY_URL). No default: without it, a "
-            "build that needs a JavaScript dependency is refused."
+            "from (sets CURIO_JS_REGISTRY_URL): every request, and every "
+            "redirect the registry answers with, stays at this URL or under "
+            "it. No default: without it, a build that needs a JavaScript "
+            "dependency is refused."
         ),
     )
     parser.add_argument(
