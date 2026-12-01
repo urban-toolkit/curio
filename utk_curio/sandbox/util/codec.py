@@ -137,6 +137,49 @@ def _decode_object_cell_from_parquet(val):
             return safe_json_loads(val)
     return val
 
+#: What ``infer_dtype`` calls the categories of a category column DuckDB
+#: registers, beside categories of numbers, booleans, naive timestamps or
+#: durations.
+_CATEGORIES_DUCKDB_REGISTERS = frozenset({"string", "bytes", "empty", "integer", "floating", "boolean"})
+
+
+def _duckdb_refuses_category(dtype):
+    """Whether *dtype* is a category DuckDB cannot register: of zoned
+    timestamps, dates, times, decimals, intervals, periods or mixed values,
+    which ``register`` refuses with "Unable to cast Python instance". A
+    category of text, numbers, booleans, naive timestamps or durations it
+    registers."""
+    if not isinstance(dtype, pd.CategoricalDtype) or dtype.categories is None:
+        return False
+    categories = dtype.categories
+    if pd.api.types.is_numeric_dtype(categories.dtype) or pd.api.types.is_bool_dtype(categories.dtype):
+        return False
+    if isinstance(categories.dtype, np.dtype) and categories.dtype.kind in "mM":
+        return False
+    return pd.api.types.infer_dtype(categories, skipna=True) not in _CATEGORIES_DUCKDB_REGISTERS
+
+
+def _geoparquet_loses_category(dtype):
+    """Whether *dtype* is a category GeoParquet does not read back as its
+    values: of durations, which read back as float counts of their unit, or
+    of zoned timestamps, which read back without their zone."""
+    if not isinstance(dtype, pd.CategoricalDtype) or dtype.categories is None:
+        return False
+    categories = dtype.categories.dtype
+    return isinstance(categories, pd.DatetimeTZDtype) or _is_duration_dtype(categories)
+
+
+def _plain_values(series):
+    """*series*, a category column, as its plain values: zoned timestamps
+    and durations in their own dtype, any other values as Python objects, a
+    missing one as None."""
+    dtype = series.dtype.categories.dtype
+    if isinstance(dtype, pd.DatetimeTZDtype) or _is_duration_dtype(dtype):
+        return series.astype(dtype)
+    values = series.astype(object)
+    return values.where(values.notna(), None)
+
+
 def _prepare_frame_for_parquet(frame, geometry_col=None):
     """Make *frame* writable as parquet, reporting which columns were encoded.
 
@@ -145,20 +188,34 @@ def _prepare_frame_for_parquet(frame, geometry_col=None):
 
     * **GeoParquet** (``geometry_col`` given): every geometry column is written
       natively, the active one and any secondary ``centroid`` / ``bbox`` beside
-      it, so none of them is touched here.
+      it, so none of them is touched here. A category of durations or of zoned
+      timestamps (:func:`_geoparquet_loses_category`) is written as its plain
+      values, which it reads back as they are; any other category it reads
+      back as its values already, a category of text as a category.
     * **Plain parquet via duckdb** (``geometry_col`` is ``None``): duckdb has no
       geometry type and raises ``Not implemented Error: Data type 'geometry' not
       recognized``. A plain DataFrame can still hold geometry-dtype columns -
       ``pd.DataFrame(gdf)`` keeps them, and assigning a GeoSeries onto an
       ordinary frame creates one - so those are JSON-encoded like any other
-      unserializable cell and decoded back on the way out.
+      unserializable cell and decoded back on the way out. Nor can duckdb
+      register a category of zoned timestamps, dates, times, decimals,
+      intervals, periods or mixed values (:func:`_duckdb_refuses_category`):
+      such a column is written as its plain values, as a category of text
+      reads back as text, and those values are encoded as a plain column's
+      are.
     """
     prepared = frame
     encoded_object_columns = []
+    loses = _duckdb_refuses_category if geometry_col is None else _geoparquet_loses_category
+    plain_categories = {col for col, dtype in frame.dtypes.items() if loses(dtype)}
 
     for col in prepared.columns:
         if geometry_col is not None and col == geometry_col:
             continue
+        if col in plain_categories:
+            if prepared is frame:
+                prepared = frame.copy(deep=False)
+            prepared[col] = _plain_values(prepared[col])
         is_geometry = str(prepared[col].dtype) == "geometry"
         if geometry_col is not None and is_geometry:
             continue  # a secondary geometry column, written as GeoParquet
@@ -352,16 +409,62 @@ def _writer_config(env=None):
     return {"threads": 1, "memory_limit": f"{_writer_memory_limit_mb(env)}MB"}
 
 
+def _is_duration_dtype(dtype):
+    """Whether a column of *dtype* holds durations: numpy's ``timedelta64``,
+    pyarrow's ``duration`` (``pd.ArrowDtype``), or a category of either."""
+    if isinstance(dtype, pd.CategoricalDtype) and dtype.categories is not None:
+        dtype = dtype.categories.dtype
+    return isinstance(dtype, (np.dtype, pd.ArrowDtype)) and dtype.kind == "m"
+
+
+def _holds_timedeltas(series):
+    """Whether *series*, an ``object`` column, holds ``Timedelta`` cells
+    (or ``datetime.timedelta`` ones), missing cells beside them."""
+    return pd.api.types.infer_dtype(series, skipna=True) == "timedelta"
+
+
 def _is_duration_column(series):
-    """Whether *series* holds numpy ``timedelta64`` values."""
-    return isinstance(series.dtype, np.dtype) and series.dtype.kind == "m"
+    """Whether *series* holds durations: of a duration dtype
+    (:func:`_is_duration_dtype`), or an ``object`` column of ``Timedelta``
+    cells."""
+    dtype = series.dtype
+    if _is_duration_dtype(dtype):
+        return True
+    return pd.api.types.is_object_dtype(dtype) and _holds_timedeltas(series)
+
+
+def _as_timedelta64(series):
+    """*series*, a duration column (:func:`_is_duration_column`), as numpy
+    ``timedelta64``: pyarrow's duration and a category's in their own unit,
+    ``Timedelta`` cells in the unit pandas gives them, a missing cell as
+    NaT."""
+    dtype = series.dtype
+    if isinstance(dtype, np.dtype) and dtype.kind == "m":
+        return series
+    if pd.api.types.is_object_dtype(dtype):
+        return pd.to_timedelta(series)
+    if isinstance(dtype, pd.CategoricalDtype):
+        return _as_timedelta64(series.astype(dtype.categories.dtype))
+    return series.astype(dtype.numpy_dtype)
 
 
 def _duration_ticks(series):
     """*series*, a duration column, as nullable int64 counts of its own unit,
     a NaT as ``<NA>``."""
+    series = _as_timedelta64(series)
     ticks = pd.Series(series.to_numpy().view("int64"), index=series.index, dtype="Int64")
     return ticks.mask(series.isna())
+
+
+def _duration_positions(frame):
+    """The positions of *frame*'s duration columns (:func:`_is_duration_column`),
+    read from its dtypes: only an ``object`` column has its cells looked at,
+    so a frame of thousands of numeric columns builds no Series for them."""
+    return [
+        position for position, dtype in enumerate(frame.dtypes)
+        if _is_duration_dtype(dtype)
+        or (pd.api.types.is_object_dtype(dtype) and _holds_timedeltas(frame.iloc[:, position]))
+    ]
 
 
 def _durations_as_ticks(frame):
@@ -370,6 +473,10 @@ def _durations_as_ticks(frame):
     pyarrow read those columns back as durations. ``(frame, None)`` when
     *frame* has no duration column.
 
+    A duration column is numpy's, pyarrow's (``pd.ArrowDtype``), a category
+    of either, or one of ``Timedelta`` cells (:func:`_is_duration_column`):
+    each reads back as numpy ``timedelta64``.
+
     DuckDB writes a duration as a parquet INTERVAL, which pyarrow reads as 12
     bytes a cell. pandas' ``to_parquet`` stores a duration as int64 with this
     key, so every pyarrow read of the file gives durations back, the Arrow
@@ -377,10 +484,7 @@ def _durations_as_ticks(frame):
     pyarrow restores nothing from: those columns keep the types the parquet
     file gives them.
     """
-    durations = [
-        position for position in range(frame.shape[1])
-        if _is_duration_column(frame.iloc[:, position])
-    ]
+    durations = _duration_positions(frame)
     if not durations:
         return frame, None
     import pyarrow as pa
@@ -388,7 +492,7 @@ def _durations_as_ticks(frame):
     frame = frame.copy(deep=False)
     fields = [pa.field(str(name), pa.null()) for name in frame.columns]
     for position in durations:
-        column = frame.iloc[:, position]
+        column = _as_timedelta64(frame.iloc[:, position])
         unit = np.datetime_data(column.dtype)[0]
         fields[position] = fields[position].with_type(pa.duration(unit))
         frame.isetitem(position, _duration_ticks(column))
