@@ -1050,6 +1050,13 @@ class VerifiedRounds:
             result_shape.created_null_columns(summary, upstream_rows)
             if not result_shape.is_empty(summary) else []
         )
+        if null_created:
+            # A column the datasets this node's code reads hold null in their
+            # own first rows is the data's, not the code's: example 01's
+            # loader returns the labels' empty ``description`` whole.
+            null_created = result_shape.created_null_columns(
+                summary, upstream_rows, sources=self._datasets_read(),
+            )
         if null_created and result_shape.inputs_had_rows(upstream_rows) is not False:
             refusal = result_shape.null_refusal_text(
                 columns=null_created,
@@ -1073,6 +1080,33 @@ class VerifiedRounds:
             self._carry(refusal)
             return CONTINUE
         return None
+
+    def _datasets_read(self) -> list[dict]:
+        """What each dataset the round's own code reads holds in its first
+        rows (``DatasetPreviewService.first_rows``), as many as an input's
+        summary samples, summarized as an input is
+        (``upstream_schema.table_of_rows``): read by the paths the round
+        looked up, a layer group's by its layers'. The datasets its slice
+        reads above the node are its inputs', which their rows describe."""
+        from utk_curio.backend.app.datasets.domain.code_refs import dataset_ids_in_code
+        from utk_curio.backend.app.datasets.domain.layer_group import ids_read
+        from utk_curio.backend.app.datasets.service import DatasetPreviewService
+
+        paths = self.dataset_paths or {}
+        formats = self.dataset_formats or {}
+        reader = DatasetPreviewService()
+        summaries: list[dict] = []
+        code = node_run_code({**self.node, "content": self.candidate})
+        for dataset_id in ids_read(dataset_ids_in_code(code), formats):
+            if not paths.get(dataset_id):
+                continue
+            entry = formats.get(dataset_id)
+            fmt = entry.get("format") if isinstance(entry, dict) else None
+            rows = reader.first_rows(paths[dataset_id], fmt, limit=upstream_schema.MAX_SAMPLE_ROWS)
+            summary = upstream_schema.table_of_rows(rows)
+            if summary is not None:
+                summaries.append(summary)
+        return summaries
 
     # ── stage: the round's record and what the next one carries ─────────────
 
@@ -1232,6 +1266,8 @@ class VerifiedRounds:
                 if isinstance(at_most, int) and not isinstance(at_most, bool) and at_most > 0:
                     self.max_rounds = min(self.max_rounds, at_most)
                     self.rounds_at_most = at_most
+            elif source_state.get("roundsAtMost") == 0:
+                self._no_round_in_its_place(source_state)
             self.rounds_trace.append(
                 f"discovery found no source: {str(source_state.get('detail'))[:160]}"
             )
@@ -1255,6 +1291,23 @@ class VerifiedRounds:
         if source_state.get("detail"):
             self.rounds_trace.append(f"source: {str(source_state['detail'])[:160]}")
         return None
+
+    def _no_round_in_its_place(self, state: dict) -> None:
+        """The node names datasets none of which is tied to it, and its
+        Dataset Finder could not run (the resolver's ``roundsAtMost`` 0):
+        nothing else stands in for what it names
+        (``grounding.nothing_stands_in_said``), so no round runs. The node ends
+        as one whose rounds were refused for their source, so its Finder is
+        asked again (:meth:`_finish`), and its evidence says no round ran
+        (``noRound``): a Solve asks for it again only once something it reads
+        changes (``SolveBatch._pass_targets``)."""
+        self.max_rounds = 0
+        self.stopped_by = "source"
+        self.verdict_result = {"verdict": "fail", "evidence": {
+            "kind": source_grounding.SOURCE_KIND,
+            "detail": agents_grounding.nothing_stands_in_said(self.grounding_ctx, str(state.get("detail") or "")),
+            "noRound": True,
+        }}
 
     def _tie_to_the_node(self) -> None:
         """The node's Dataset Finder, asked before the first round, found

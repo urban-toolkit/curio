@@ -598,17 +598,22 @@ def read_node_runtime():
     by dev/137), so the reason a user sees IN THE NODE and the reason an agent
     is handed cannot differ. Query: ``?dataflowId=…&nodeId=…``.
 
-    Read-only, the caller's own storage key, and an empty answer (never a 404)
-    when the node has no record: "nothing recorded" is a normal state, and the
-    node body must not render an error because of it. A hosted guest reads
-    their own copy's records, once they have a copy (``projects/visitor_copies.py``),
-    and their own new dataflow's; another guest's are no record. A run an
-    editor she invited made in her journal shows her what it printed only
-    when she can read every dataset it read (``execution/run_text.py``).
+    Read-only, and an empty answer (never a 404) when the node has no record:
+    "nothing recorded" is a normal state, and the node body must not render an
+    error because of it. The records are the dataflow's, in its owner's
+    store: its owner and the editors she invited read them there, as their
+    agents do (``access.agents_role``), and anyone else reads their own
+    store's, which holds none of hers. A hosted guest reads their own copy's
+    records, once they have a copy (``projects/visitor_copies.py``), and their
+    own new dataflow's; another guest's are no record. A run shows a member
+    who did not make it what it printed only when they can read every dataset
+    it read, and else its status, kind and times (``execution/run_text.py``).
     """
     from utk_curio.backend.app.execution import run_text, runtime_journal
-    from utk_curio.backend.app.projects import visitor_copies
-    from utk_curio.backend.app.projects.services import _user_dir_key
+    from utk_curio.backend.app.projects import access, visitor_copies
+    from utk_curio.backend.app.projects.models import Project
+    from utk_curio.backend.app.projects.services import _owner_user_dir_key, _user_dir_key
+    from utk_curio.backend.extensions import db
 
     node_id = (request.args.get('nodeId') or '').strip()
     dataflow_id = (request.args.get('dataflowId') or '').strip()
@@ -617,16 +622,21 @@ def read_node_runtime():
         return jsonify({'error': "'dataflowId' and 'nodeId' are required"}), 400
     if user is None:
         return jsonify({'error': 'authentication required'}), 401
-    user_key = _user_dir_key(user)
+    project = db.session.get(Project, dataflow_id)
     try:
         dataflow_id = visitor_copies.for_request(user, dataflow_id, make=False)
     except NotFoundError:
         return jsonify({'nodeId': node_id, 'run': None, 'render': None}), 200
-    text = run_text.RunText(user, store_key=user_key, dataflow_id=dataflow_id)
+    store_key = (
+        _owner_user_dir_key(project)
+        if project is not None and access.agents_role(user, project) in access.EDIT_ROLES
+        else _user_dir_key(user)
+    )
+    text = run_text.RunText(user, store_key=store_key, dataflow_id=dataflow_id)
     return jsonify({
         'nodeId': node_id,
-        'run': text.shown(runtime_journal.read_record(user_key, dataflow_id, node_id)),
-        'render': text.shown(runtime_journal.read_render_record(user_key, dataflow_id, node_id)),
+        'run': text.shown(runtime_journal.read_record(store_key, dataflow_id, node_id)),
+        'render': text.shown(runtime_journal.read_render_record(store_key, dataflow_id, node_id)),
     }), 200
 
 

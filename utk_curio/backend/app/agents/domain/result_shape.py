@@ -149,7 +149,7 @@ def null_columns(summary: dict | None) -> list[str]:
 
 
 def created_null_columns(
-    summary: dict | None, upstream_outputs: list | None
+    summary: dict | None, upstream_outputs: list | None, *, sources: list | None = None,
 ) -> list[str]:
     """The all-null columns THIS node emptied — never one that arrived empty.
 
@@ -159,17 +159,21 @@ def created_null_columns(
     had values (4521, 3890, …), so "the name exists upstream" would have
     excluded exactly the case this check is for. A column is this node's doing
     when it is all-null here and was NOT all-null in any input that had it.
-    With no upstream described, every all-null column counts — a loader that
-    read nothing useful is the loader's problem.
+
+    The datasets the node's own code reads are inputs too: *sources* holds
+    what each holds in its own first rows, summarized as an input is. A column
+    a dataset holds null there is the data's, as example 01's Project Sidewalk
+    labels hold ``description`` and ``camera_roll`` empty, not the code's. A
+    column a dataset fills, or does not have, and the code leaves null, is the
+    code's. With no input described and no dataset read, every all-null column
+    counts: a loader that read nothing useful is the loader's problem.
     """
     nulls = null_columns(summary)
     if not nulls:
         return []
+    inputs = [row.get("schema") for row in (upstream_outputs or []) if isinstance(row, dict)]
     arrived_empty: set = set()
-    for row in (upstream_outputs or []):
-        if not isinstance(row, dict):
-            continue
-        schema = row.get("schema")
+    for schema in [*inputs, *(sources or [])]:
         upstream_nulls = set(null_columns(schema))
         present = set(column_names(schema))
         for name in nulls:

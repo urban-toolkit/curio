@@ -160,6 +160,7 @@ from utk_curio.backend.app.users.connection_keys import (  # noqa: E402
 )
 from utk_curio.backend.app.agents.domain import agent_text
 from utk_curio.backend.app.agents.domain import labels
+from utk_curio.backend.app.execution import workflow_spec
 
 # KEEP IN SYNC with the editor's twin (dev/117):
 # frontend/urban-workflows/src/services/connectionKeys/credentialLiterals.ts —
@@ -1679,10 +1680,12 @@ def code_engine(template: dict | None) -> str | None:
     template's ``engine`` when its nodes hold code (``contentKind`` ``code``,
     which ``hasCode`` declares and ``editor: code`` implies), else None. A
     Vega-Lite or Autark template names ``python``, and its nodes hold a
-    document, not code."""
+    document, not code. A code template that names no engine is read in the
+    language a run of its nodes runs (``workflow_spec.legacy_engine``, by its
+    id), never Python for want of a name."""
     if not isinstance(template, dict) or template.get("contentKind") != "code":
         return None
-    return str(template.get("engine") or "python")
+    return str(template.get("engine") or workflow_spec.legacy_engine(template.get("id")))
 
 
 # --------------------------------------------------------------------------

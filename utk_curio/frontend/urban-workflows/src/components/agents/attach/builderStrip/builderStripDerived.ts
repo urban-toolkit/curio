@@ -158,7 +158,7 @@ export function planLineWords(opts: {
   added?: string[];
   /** Nodes whose Solve failed, by name. */
   failed: string[];
-  /** How the last batch session ended: stopped, budget or blocked. */
+  /** How the last batch session ended: stopped, budget, blocked or held. */
   ended: string | null;
   /** This line's build was stopped, and nothing ran since. */
   buildStopped: boolean;
@@ -225,6 +225,9 @@ function lineWordsBesidePicks(opts: {
   }
   if (left > 0 && phase !== "ready") {
     if (ended === "blocked") return { phase: "Stopped", predicate: "a specialist must be installed first", tone: "warn" };
+    // Every node left waited after a node with no code that the Solve does
+    // not build; its reason, in the line's tooltip, names them.
+    if (ended === "held") return { phase: "Stopped", predicate: "nothing left can move", tone: "warn" };
     if (ended === "stopped" || buildStopped) return { phase: "Stopped", muted: `${left} left` };
     if (ended === "budget") return { phase: "Out of time", muted: `${left} left` };
   }

@@ -7,8 +7,8 @@
  * The status reads, on a dataflow bound to its doc, Saved once the server has
  * every change, Saving... once a change has waited a moment, Offline while
  * the tab cannot reach the server, and Not kept once the server refused a
- * change for good; on a canvas bound to no doc, Unsaved while it holds
- * changes no one keeps.
+ * change for good, whose click has the doc say so again, with its Reload; on
+ * a canvas bound to no doc, Unsaved while it holds changes no one keeps.
  *
  * The bar's children that need providers of their own are stubbed; what is
  * left is UpMenu's own code and its menus.
@@ -67,6 +67,7 @@ jest.mock("../../api/projectsApi", () => ({ projectsApi: { list: jest.fn().mockR
 jest.mock("../../registry/projectPackagesStore", () => ({ getCurrentProjectPackagesList: () => [] }));
 
 import UpMenu from "../../components/menus/top/UpMenu";
+import { CHANGE_REFUSED_MESSAGE } from "../../providers/collab/docProvider";
 import { SAVING_SHOWN_AFTER_MS } from "../../providers/flow/useSaveState";
 import { UserContext } from "../../providers/userContext";
 import type { UserData } from "../../utils/authApi";
@@ -319,6 +320,26 @@ describe("the save status of a dataflow bound to its doc", () => {
     expect(saveStatus().hasAttribute("title")).toBe(false);
     // Nothing the server says now makes it kept: the bar asks no more.
     expect(doc.provider.whenKept.mock.calls.length).toBe(asked);
+  });
+
+  test("Not kept, clicked once its toast was closed, has the doc say it again with its Reload", async () => {
+    const doc = boundDoc();
+    doc.provider.sayRefused = jest.fn();
+    mockFlow = flow({
+      boundDoc: doc.provider,
+      saveDataflow: jest.fn().mockRejectedValue(new Error(CHANGE_REFUSED_MESSAGE)),
+    });
+    renderMenu();
+    act(() => { doc.change(); });
+    await act(async () => { doc.refuse(); });
+    expect(state()).toBe("refused");
+
+    await act(async () => { fireEvent.click(saveStatus()); });
+
+    // The toast the refusal showed, Reload and all, and no other.
+    expect(mockFlow.saveDataflow).toHaveBeenCalledTimes(1);
+    expect(doc.provider.sayRefused).toHaveBeenCalledTimes(1);
+    expect(mockShowToast).not.toHaveBeenCalled();
   });
 });
 

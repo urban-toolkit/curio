@@ -58,7 +58,7 @@ AWAITING_INSTALL = "awaiting-install"
 SOURCE_WAITS = (AWAITING_SOURCE, AWAITING_SEARCH, AWAITING_DOWNLOAD, AWAITING_INSTALL)
 
 
-def plan_wait_state(spec: dict, node_id: str | None, user_key: str, *, listed=frozenset()) -> str:
+def plan_wait_state(spec: dict, node_id: str | None, user_key: str, *, listed) -> str:
     """The state a plan node whose source waited is in now, as its Dataset
     Finder's record in *spec* says (``dataset_resolution.source_wait``): it
     waits for the user's pick, for the user's ask for another search (with
@@ -66,10 +66,9 @@ def plan_wait_state(spec: dict, node_id: str | None, user_key: str, *, listed=fr
     install, or, when its source waits for nothing more, it is placed again
     (``created``): the pick resolved it, the download landed, the install was
     applied, the dataflow lists a dataset (*listed*,
-    ``dataset_resolution.listed_of``) since its Finder found nothing
-    (``dataset_resolution.search_ended``), or the record went and the next
-    validation asks the Finder again. With no *listed*, a wait for another
-    search stands."""
+    ``dataset_resolution.listed_of``, which every caller hands) since its
+    Finder found nothing (``dataset_resolution.search_ended``), or the record
+    went and the next validation asks the Finder again."""
     finder = agents_dataset_resolution.finder_attachment(spec, node_id, user_key=user_key) if node_id else None
     record = (finder or {}).get(agents_dataset_resolution.RECORD_KEY)
     record = record if isinstance(record, dict) else None

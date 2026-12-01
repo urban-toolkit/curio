@@ -101,6 +101,40 @@ def _is_null_cell(value: Any) -> bool:
     return isinstance(value, str) and value == ""
 
 
+def _missing_as_none(value: Any) -> Any:
+    """*value*, or None when it is a missing value: None, NaN, or pandas'
+    own ``NA`` and ``NaT``."""
+    if value is None or (isinstance(value, float) and math.isnan(value)):
+        return None
+    try:
+        import pandas as pd
+
+        if value is pd.NA or value is pd.NaT:
+            return None
+    except ImportError:  # no pandas, no pandas missing values
+        return value
+    return value
+
+
+def _first_parquet_rows(path: Path, limit: int) -> list[dict[str, Any]]:
+    """The first *limit* rows of a Parquet file, by Arrow, reading no batch
+    past the first."""
+    import pyarrow.parquet as pq
+
+    with open(path, "rb") as handle:
+        batch = next(pq.ParquetFile(handle).iter_batches(batch_size=limit), None)
+        return [] if batch is None else batch.to_pylist()[:limit]
+
+
+def _first_csv_rows(path: Path, limit: int) -> list[dict[str, Any]]:
+    """The first *limit* rows of a CSV file, as pandas reads them, which reads
+    an empty cell, ``NA`` and its other spellings of a missing value as one."""
+    import pandas as pd
+
+    with open_text(path, newline="") as handle:
+        return pd.read_csv(handle, nrows=limit).to_dict("records")
+
+
 def _parquet_null_counts(path: Path) -> dict[str, int] | None:
     """Null count per top-level column, from the Parquet file's statistics.
 
@@ -149,6 +183,34 @@ class DatasetPreviewService:
         return _json_safe(
             self._dispatch(item, row_limit=row_limit, offset=offset, part_index=part_index, collection=collection)
         )
+
+    def first_rows(self, path: str | Path, fmt: str | None = None, *, limit: int) -> list[dict[str, Any]] | None:
+        """The first *limit* rows of the dataset file at *path*, each a dict
+        of its columns with a missing value as None: what the data itself
+        holds there, as a loader that reads the file gets it. A Parquet file's
+        are read by Arrow and a CSV file's by pandas, neither past those rows;
+        a GeoJSON or JSON file's as its preview shows them. *fmt* is how the
+        dataset is read (``parquet``, ``csv``, ``geojson`` or ``json``), else
+        the file's suffix says. None for any other format, or for a file that
+        cannot be read."""
+        path = Path(path)
+        fmt = str(fmt or path.suffix.lstrip(".")).lower()
+        try:
+            if fmt == "parquet":
+                rows = _first_parquet_rows(path, limit)
+            elif fmt == "csv":
+                rows = _first_csv_rows(path, limit)
+            elif fmt in ("geojson", "json"):
+                rows = self.preview({"path": str(path), "format": fmt}, row_limit=limit).get("rows")
+            else:
+                return None
+        except Exception:  # noqa: BLE001 - a file that cannot be read says nothing of its rows
+            logger.warning("Could not read the first rows of %s", path, exc_info=True)
+            return None
+        return [
+            {str(name): _missing_as_none(value) for name, value in row.items()}
+            for row in (rows or [])[:limit] if isinstance(row, dict)
+        ]
 
     def _dispatch(
         self,

@@ -189,6 +189,7 @@ def flow(client, db, user_and_token, sandbox, tmp_path, monkeypatch):
     return SimpleNamespace(
         pid=pid, key=_user_dir_key(alice), people={"alice": alice, "bob": bob},
         tokens={"alice": alice_token, "bob": BOB_TOKEN}, nodes={n["id"]: n for n in nodes},
+        datasets={"salaries": unlisted, "trees": listed, "bus": bobs},
     )
 
 
@@ -710,6 +711,51 @@ def test_an_editor_reads_the_status_and_times_of_a_run_whose_text_he_cannot_read
         runtime = _build_context(flow, "bob", node_id)["runtime"]
         assert runtime["status"] == status and runtime["origin"] == "sandbox", runtime
         assert runtime.get("ranAt") and isinstance(runtime.get("durationMs"), int), runtime
+
+
+def test_an_editors_node_reads_how_the_owners_runs_went_and_their_text_once_their_datasets_resolve_for_him(
+    client, flow,
+):
+    """bob's canvas reads alice's runs as his agent does (``GET /nodeRuntime``,
+    the node's Last run). On main it read his own store, where her dataflow
+    keeps nothing, so it showed nothing of them, not even how they went. Her
+    runs on her salaries, which the dataflow does not list, show him their
+    status, where they ran, when and for how long, and none of what they
+    printed; her chart's render report shows him its kind and status. Her run
+    on her street trees, which it lists, shows him what it printed. Once she
+    lists her salaries, so do the runs on them."""
+    _play(client, flow, "alice", "salaries")
+    _play(client, flow, "alice", "failed")
+    _play(client, flow, "alice", "trees")
+    reported = client.post("/nodeRuntime", json={
+        "dataflowId": flow.pid, "nodeId": "trees", "status": "error",
+        "message": f"the chart drew nothing of {PRINTED['trees']}", "kind": "empty-render",
+    }, headers=auth_headers(flow.tokens["alice"]))
+    assert reported.status_code == 204, reported.get_data(as_text=True)
+
+    for node_id, status in (("salaries", "ok"), ("failed", "error")):
+        answer = _node_runtime(client, flow, "bob", node_id)
+        run = answer["run"]
+        assert run is not None, f"bob's node read nothing of alice's run of {node_id}: {answer}"
+        assert run["status"] == status and run["origin"] == "sandbox", run
+        assert run.get("startedAt") and isinstance(run.get("durationMs"), int), run
+        assert run.get("textWithheld") is True, run
+        assert PRINTED[node_id] not in json.dumps(answer), f"bob's node read what alice's {node_id} printed: {answer}"
+        assert "ranBy" not in run and "reads" not in run, run
+    trees = _node_runtime(client, flow, "bob", "trees")
+    assert trees["run"] is not None and PRINTED["trees"] in (trees["run"].get("stdoutTail") or ""), trees
+    render = trees["render"]
+    assert render is not None, f"bob's node read nothing of alice's render report: {trees}"
+    assert render["status"] == "error" and render.get("kind") == "empty-render", render
+    assert render.get("startedAt") and render.get("textWithheld") is True, render
+    assert "drew nothing" not in json.dumps(render), render
+
+    _install(client, flow.tokens["alice"], flow.pid, flow.datasets["salaries"])
+    for node_id in ("salaries", "failed"):
+        answer = _node_runtime(client, flow, "bob", node_id)
+        assert PRINTED[node_id] in json.dumps(answer), (
+            f"bob's node does not read what alice's {node_id} printed once she lists her salaries: {answer}"
+        )
 
 
 def test_an_editor_reads_what_his_own_validation_printed(app, client, flow):
