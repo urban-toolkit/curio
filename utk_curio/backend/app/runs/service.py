@@ -183,7 +183,11 @@ def _started_by(run: DataflowRun) -> Optional[dict]:
 
 def run_payload(run: DataflowRun, *, steps: bool = False, current: Optional[dict] = None, reader=None) -> dict:
     """*run* as *reader* reads it, else the request's account: each step's
-    printed text only when theirs to read (:func:`step_payload`)."""
+    printed text only when theirs to read (:func:`step_payload`). Its error
+    names no path into Curio's state folders, one a record kept from before
+    included (``run_text.without_server_paths``)."""
+    from utk_curio.backend.app.execution import run_text
+
     payload = {
         "id": run.id,
         "projectId": run.project_id,
@@ -203,7 +207,7 @@ def run_payload(run: DataflowRun, *, steps: bool = False, current: Optional[dict
             "ok": run.ok_count, "failed": run.failed_count,
             "skipped": run.skipped_count, "waiting": run.waiting_count,
         },
-        "error": run.error,
+        "error": run_text.without_server_paths(run.error),
         "live": jobs.REGISTRY.is_live(run.id),
     }
     if steps:
@@ -347,18 +351,41 @@ def replay_from_steps(run: DataflowRun, *, reader=None) -> Iterator[tuple[str, d
         }
 
 
+def _saved_by_its_id(reply: dict) -> dict:
+    """*reply*, a step's, with the dataset its run saved named by the
+    dataset's id alone: ``installedDataset`` and ``datasetDiagnostic``'s
+    ``dataset`` (``auto_install.auto_install_node_output``) without their
+    ``path``, the file in the store of the account that ran it, which names
+    that account. A Play's own answer to its runner keeps it."""
+    out = dict(reply)
+    installed = out.get("installedDataset")
+    if isinstance(installed, dict):
+        out["installedDataset"] = {key: value for key, value in installed.items() if key != "path"}
+    diagnostic = out.get("datasetDiagnostic")
+    if isinstance(diagnostic, dict) and isinstance(diagnostic.get("dataset"), dict):
+        saved = {key: value for key, value in diagnostic["dataset"].items() if key != "path"}
+        out["datasetDiagnostic"] = {**diagnostic, "dataset": saved}
+    return out
+
+
 def _event_for(kind: str, payload: dict, text, ran_by) -> dict:
     """A run's event as the reader of its stream reads it: a finished step's
     printed text, its tails and its reply's, only when theirs to read
-    (``run_text.RunText``); what the step read, never."""
+    (``run_text.RunText``); what the step read, never; the dataset it saved
+    by its id alone (:func:`_saved_by_its_id`). Its job's failure, the run's
+    error as its record keeps it (:func:`run_payload`), names no path into
+    Curio's state folders."""
     from utk_curio.backend.app.execution import run_text
 
+    if kind == "error":
+        # ``job failed: ...``, as the job registry sends a job's failure.
+        return run_text.without_server_paths(payload)
     if kind != "step_finished" or not isinstance(payload, dict):
         return payload
     reply = payload.get("reply") if isinstance(payload.get("reply"), dict) else None
     out = dict(payload)
     if reply is not None:
-        out["reply"] = {key: value for key, value in reply.items() if key != "reads"}
+        out["reply"] = _saved_by_its_id({key: value for key, value in reply.items() if key != "reads"})
     printed = any(payload.get(key) for key in run_text.TEXT_FIELDS) or (
         reply is not None and any(reply.get(key) for key in ("stdout", "stderr"))
     )
@@ -513,7 +540,7 @@ def _run_thread(
     ``run``), from its start to its end: as it finishes, failed when it ends
     ``failed``, or as it stops on an error, failed."""
     from utk_curio.backend import config
-    from utk_curio.backend.app.execution import node_exec, runtime_journal
+    from utk_curio.backend.app.execution import node_exec, run_text, runtime_journal
     from utk_curio.backend.app.execution.run_engine import run_events
     from utk_curio.backend.app.monitor import usage as monitor_usage
     from utk_curio.backend.app.execution.save_policy import (
@@ -685,9 +712,12 @@ def _run_thread(
     except Exception as exc:
         if not counted:
             monitor_usage.record("run", ms=(time.perf_counter() - started) * 1000.0, failed=True)
+        # Its words name no path into Curio's state folders, told before the
+        # cut, as a run's text is (``run_text.without_server_paths``).
+        said = run_text.without_server_paths(str(exc))
         runs_repo.update_run(
             run_id, status="failed", finished_at=datetime.now(timezone.utc),
-            error=f"The run stopped: {type(exc).__name__}: {str(exc)[:300]}",
+            error=f"The run stopped: {type(exc).__name__}: {said[:300]}",
         )
         raise
     finally:

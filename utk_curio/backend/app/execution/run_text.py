@@ -35,7 +35,9 @@ holds the file, and a reader knows the file by the dataset the run was
 handed, or as a file of the dataflow. Every text a run leaves goes through it: a Play's
 answer, a run's step, a validation's report and the runtime journal as they
 are written (``node_exec``, ``runner``), and every record as a reader reads it
-(:meth:`RunText.shown`), a run's live events among them.
+(:meth:`RunText.shown`), a run's live events among them; and the error a run
+on the server stops on, as it is written and as it is read
+(``runs/service.py``).
 """
 
 from __future__ import annotations
