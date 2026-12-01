@@ -950,3 +950,164 @@ def test_a_tab_that_leaves_a_dataflow_whose_folder_went_is_no_tab_of_it_any_more
     assert not room.docs.has_tabs(room.project_id), "the tab that left is still a tab of the doc"
     assert alice.doc.client_id not in entry.awareness.states, "the presence of the tab that left stayed"
     assert all(user["user_id"] != hers for user in room_state.users_in(people)), "the room still holds her"
+
+
+# ---------------------------------------------------------------------------
+# A change the log does not take is held nowhere
+# ---------------------------------------------------------------------------
+
+def _as_logged(room, doc_id: str) -> dict:
+    """The dataflow as the doc's log holds it today: what the doc's next open
+    replays."""
+    from utk_curio.backend.app.collaboration import doc_mapping
+
+    return doc_mapping.doc_to_dataflow(room.docs.rebuilt(room.owner_key, room.project_id, doc_id, room.day))
+
+
+def test_a_change_its_log_cannot_take_is_held_nowhere_and_its_new_sync_keeps_it(room, monkeypatch):
+    """alice's change is applied, and its log write fails, as on a full disk.
+    The doc takes it back out: no write of the spec holds it, no other tab
+    gets it, and her tab is told it was not applied, which a new sync carries
+    it again for. The doc's other tabs stay its tabs, carol's presence with
+    them. Once the log takes writes again, her new sync keeps it, in the log
+    and the spec, and the doc opens again with it. Before, the doc kept the
+    change, sent it to every tab and wrote it to the spec, and its next open,
+    replaying a log without it, wrote the spec again without it."""
+    from ._support import log_fails
+
+    alice, bob, carol = room.tab("alice"), room.tab("bob"), room.tab("carol")
+    for tab in (alice, bob, carol):
+        assert tab.sync()["ok"] is True
+    doc_id = alice.doc_id
+    assert carol.set_presence({"pointer": {"x": 4, "y": 2}}) == {"ok": True}
+    failed = log_fails(monkeypatch, room.docs)
+
+    acks = alice.edit(_type("# not kept\n"))
+
+    assert failed, "the change never reached the log's write"
+    room.docs.flush(room.project_id)  # the write a second with no change makes
+    assert _code(_as_logged(room, doc_id)) == "x = 1\n"
+    assert _code(room.on_disk()["dataflow"]) == "x = 1\n", "the spec holds a change its log does not"
+    assert _code(room.live()["dataflow"]) == "x = 1\n", "the server's doc holds a change its log does not"
+    assert _code(bob.dataflow()) == "x = 1\n", "another tab got a change the log does not hold"
+    assert _code(carol.dataflow()) == "x = 1\n", "the watcher got a change the log does not hold"
+    assert acks == [{"ok": False, "error": "not_applied"}], acks
+    assert room.docs.has_tabs(room.project_id), "the doc's tabs are its tabs no more"
+    assert room.server_doc().awareness.states.get(carol.doc.client_id, {}).get("pointer") == {"x": 4, "y": 2}, (
+        "carol's presence went with the change"
+    )
+    assert bob.edit(_type("# bob\n", at=-1))[0]["ok"] is True
+    assert _code(carol.dataflow()) == "x = 1\n# bob\n", "the watcher no longer gets the doc's changes"
+
+    # The log takes writes again: alice's new sync carries her change.
+    assert alice.sync()["ok"] is True
+    assert alice.answers[-1][1].get("ok") is True, alice.answers[-1]
+    assert _code(carol.dataflow()) == "# not kept\nx = 1\n# bob\n"
+    assert room.docs.flush(room.project_id) is True
+    assert _code(_as_logged(room, doc_id)) == "# not kept\nx = 1\n# bob\n"
+    assert _code(room.on_disk()["dataflow"]) == "# not kept\nx = 1\n# bob\n"
+    room.docs.reset_for_tests()  # the backend stopped: the doc opens again from its files
+    assert carol.sync()["ok"] is True
+    assert _code(room.live()["dataflow"]) == "# not kept\nx = 1\n# bob\n"
+
+
+def test_a_change_whose_batch_fails_before_its_log_write_is_held_nowhere(room, monkeypatch):
+    """alice's change is applied, and its batch fails before the log took it:
+    the rule for a connection to a removed node raises. The doc takes the
+    change back out, bob gets none of it, and her tab is told it was not
+    applied; her new sync keeps it. Before, the doc kept it unlogged, and her
+    tab was told the door refused it, whose new sync found nothing to carry:
+    she read it kept, though no log held it."""
+    alice, bob = room.tab("alice"), room.tab("bob")
+    for tab in (alice, bob):
+        assert tab.sync()["ok"] is True
+    doc_id = alice.doc_id
+    rule = room.docs._drop_dangling_connections
+    calls: list = []
+
+    def failing(*args, **kwargs):
+        calls.append(args)
+        if len(calls) == 1:
+            raise RuntimeError("the rule failed")
+        return rule(*args, **kwargs)
+
+    monkeypatch.setattr(room.docs, "_drop_dangling_connections", failing)
+
+    acks = alice.edit(_type("# not kept\n"))
+
+    assert calls, "the batch never reached the rule"
+    assert _code(room.live()["dataflow"]) == "x = 1\n", "the server's doc holds a change its log does not"
+    assert _code(_as_logged(room, doc_id)) == "x = 1\n"
+    assert _code(bob.dataflow()) == "x = 1\n", "bob got a change the log does not hold"
+    assert acks == [{"ok": False, "error": "not_applied"}], acks
+
+    assert alice.sync()["ok"] is True
+    assert alice.answers[-1][1].get("ok") is True, alice.answers[-1]
+    assert _code(bob.dataflow()) == "# not kept\nx = 1\n"
+    assert _code(_as_logged(room, doc_id)) == "# not kept\nx = 1\n"
+
+
+def test_a_writers_change_its_log_cannot_take_lands_nowhere_and_the_writer_is_told(room, monkeypatch):
+    """A writer's change whose log write fails is taken back out of the doc:
+    the write raises, and neither the spec nor alice's tab holds the change.
+    The writer's next write, the log taking writes again, lands whole. Before,
+    the write said it wrote, the spec and her tab held the change, and the
+    doc's next open, its log replayed without it, wrote the spec again
+    without it."""
+    from utk_curio.backend.app.collaboration.dataflow_docs import by_curio, live, write
+
+    from ._support import log_fails
+
+    alice = room.tab("alice")
+    assert alice.sync()["ok"] is True
+    doc_id = alice.doc_id
+    spec = live(room.owner_key, room.project_id)
+    spec["dataflow"]["name"] = "Written"
+    failed = log_fails(monkeypatch, room.docs)
+
+    try:
+        write(room.owner_key, room.project_id, spec, by_curio(room.owner_key, "test"))
+        raised = None
+    except OSError as exc:
+        raised = exc
+
+    assert failed, "the write never reached the log's write"
+    assert _as_logged(room, doc_id)["name"] == "Shared"
+    assert room.on_disk()["dataflow"]["name"] == "Shared", "the spec holds a change its log does not"
+    assert room.live()["dataflow"]["name"] == "Shared", "the server's doc holds a change its log does not"
+    assert alice.dataflow()["name"] == "Shared", "alice's tab got a change the log does not hold"
+    assert raised is not None, "the writer was told its change was written"
+
+    write(room.owner_key, room.project_id, spec, by_curio(room.owner_key, "test"))
+    assert _as_logged(room, doc_id)["name"] == room.on_disk()["dataflow"]["name"] == "Written"
+    assert alice.dataflow()["name"] == "Written"
+
+
+def test_a_spec_written_outside_the_doc_whose_log_write_fails_is_carried_in_at_its_next_open(room, monkeypatch):
+    """A spec written outside an open doc is carried into it as a
+    transaction, whose log write fails. The doc gives the change back up and
+    the file keeps it: a read still reads it, and the doc carries it in again
+    and logs it the next time it opens, here for carol's tab, a watcher's.
+    Before, the doc kept the change unlogged, wrote it to the spec and took
+    that revision as its own, so its next open, its log replayed without the
+    change, wrote the spec again without it."""
+    from ._support import log_fails
+
+    alice = room.tab("alice")
+    assert alice.sync()["ok"] is True
+    doc_id = alice.doc_id
+    _written_elsewhere(room)
+    failed = log_fails(monkeypatch, room.docs)
+
+    assert room.live()["dataflow"]["name"] == "Saved elsewhere", "a read missed the spec written outside the doc"
+    assert failed, "the outside write's change never reached the log's write"
+    room.docs.flush(room.project_id)  # the write a second with no change makes
+    room.docs.reset_for_tests()  # the backend stopped: the doc opens again from its files
+    carol = room.tab("carol")
+    assert carol.sync()["ok"] is True
+    assert room.docs.flush(room.project_id) is True
+
+    for where, dataflow in (("the spec", room.on_disk()["dataflow"]), ("the log", _as_logged(room, doc_id)),
+                            ("carol's tab", carol.dataflow())):
+        assert dataflow["name"] == "Saved elsewhere", f"{where} lost the spec written outside the doc"
+        assert [node["id"] for node in dataflow["nodes"]] == ["loader", "chart", "extra"], where

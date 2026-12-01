@@ -752,16 +752,17 @@ test("a first load's change, made before its start is answered, still goes after
 /*
  * Every answer that says the server did not keep a change is not kept. A
  * hosted guest's copy that could not be made for it (`unavailable`) leaves it
- * out of the server's doc, so it takes the one new sync a change the door
- * refused takes, which may keep it. A batch that raised or a log write that
- * failed (`not_kept`) may leave it in the server's doc with no log of it,
- * which a new sync would carry nothing of and read as kept; a socket the room
- * no longer has (`not_joined`), or one with no sign-in (`unauthorized`), keeps
- * no change of the tab's, whatever sync it starts. For those the tab says so
- * at once, with the same words.
+ * out of the server's doc, and so does a batch that failed before its log
+ * held it, whose changes the server takes back out of its doc
+ * (`not_applied`): each takes the one new sync a change the door refused
+ * takes, which may keep it. A change the server's doc may hold with no log of
+ * it (`not_kept`) is one a new sync would carry nothing of and read as kept; a
+ * socket the room no longer has (`not_joined`), or one with no sign-in
+ * (`unauthorized`), keeps no change of the tab's, whatever sync it starts. For
+ * those the tab says so at once, with the same words.
  */
 
-describe.each([["unavailable"]])("a change answered %s", (error) => {
+describe.each([["unavailable"], ["not_applied"]])("a change answered %s", (error) => {
     test("is not kept, and one new sync carries what the server lacks", async () => {
         const server = new FakeServer(DATAFLOW);
         const onRefused = jest.fn();
@@ -931,6 +932,96 @@ test("a watcher's provider started on the socket of a writer's that went hears n
 });
 
 /*
+ * The tab's role changed twice while a writer's updates were queued: the
+ * writer's provider went, a watcher's took its socket, and another writer's
+ * took the socket from the watcher's. The server still answers what the first
+ * writer's sent, and a kept message names how many updates it answers, not
+ * whose: each provider counts kept only its own, and acts on no refusal of
+ * another's, whichever provider hears it.
+ */
+
+/** A writer's provider on a socket of *server*'s, its updates sent, then a
+ *  watcher's provider in its place, synced, then *listening* while the
+ *  watcher's listens, then another writer's in the watcher's place, synced. */
+function writerAfterAWatcher(
+    server: FakeServer,
+    firstWrites: (doc: Y.Doc) => void,
+    listening: (socket: FakeSocket) => void = () => {},
+    options: Partial<DocProviderOptions> = {},
+): { socket: FakeSocket; second: DataflowDocProvider } {
+    const { socket, provider: first } = syncedTab(server);
+    firstWrites(first.doc);
+    for (const update of sentOf(socket, "update")) update.ack?.({ ok: true, queued: true });
+    first.destroy();
+
+    const watcher = new DataflowDocProvider(PROJECT, { canWrite: false });
+    let from = socket.messages().length;
+    watcher.attach(socket);
+    server.start(socket, socket.messages()[from], { asEditor: false });
+    listening(socket);
+    watcher.destroy();
+
+    const second = new DataflowDocProvider(PROJECT, { canWrite: true, ...options });
+    from = socket.messages().length;
+    second.attach(socket);
+    server.start(socket, socket.messages()[from]);
+    for (const step2 of socket.messages().slice(from).filter((m) => kindOf(m) === "step2")) server.take(step2);
+    expect(second.isKept()).toBe(true);
+    return { socket, second };
+}
+
+test("a writer's provider that took the socket of a writer's that went counts none of that one's updates kept", async () => {
+    const server = new FakeServer(DATAFLOW);
+    const { socket, second } = writerAfterAWatcher(server, (doc) => typeInto(doc, "# the first writer's\n"));
+
+    typeInto(second.doc, "# the second's\n");
+    const mine = sentOf(socket, "update").slice(1);
+    expect(mine).toHaveLength(1);
+    mine[0].ack?.({ ok: true, queued: true });
+    const kept = second.whenKept(1000);
+
+    // The server answers the first writer's update, then the second's.
+    socket.deliver(KEPT, { projectId: PROJECT, answered: 1, kept: {} });
+    expect(second.isKept()).toBe(false);
+    socket.deliver(KEPT, { projectId: PROJECT, answered: 1, kept: { [String(second.doc.clientID)]: 9 } });
+    expect(second.isKept()).toBe(true);
+    await expect(kept).resolves.toBe(true);
+});
+
+test("nor acts on that one's refusals, heard while the watcher's listened or after", () => {
+    const server = new FakeServer(DATAFLOW);
+    const onRefused = jest.fn();
+    const onReadOnly = jest.fn();
+    const { socket, second } = writerAfterAWatcher(
+        server,
+        (doc) => {
+            typeInto(doc, "a");
+            typeInto(doc, "b");
+        },
+        // The first writer's first update is refused while the watcher's listens.
+        (watching) => watching.deliver(KEPT, { projectId: PROJECT, answered: 1, kept: {}, refused: { not_kept: 1 } }),
+        { onRefused, onReadOnly },
+    );
+
+    typeInto(second.doc, "c");
+    const mine = sentOf(socket, "update").slice(2);
+    expect(mine).toHaveLength(1);
+    mine[0].ack?.({ ok: true, queued: true });
+    // The first writer's second update is refused while the second listens.
+    socket.deliver(KEPT, { projectId: PROJECT, answered: 1, kept: {}, refused: { not_kept: 1 } });
+
+    expect(onRefused).not.toHaveBeenCalled();
+    expect(onReadOnly).not.toHaveBeenCalled();
+    expect(second.refused).toBe(false);
+    expect(second.isKept()).toBe(false);
+    // The first writer's start, the watcher's and the second's, and no other.
+    expect(sentOf(socket, "step1")).toHaveLength(3);
+    socket.deliver(KEPT, { projectId: PROJECT, answered: 1, kept: {} });
+    expect(second.isKept()).toBe(true);
+    expect(onRefused).not.toHaveBeenCalled();
+});
+
+/*
  * A start answered with another doc than the tab's (`reload`): the server
  * built its doc anew, so what the tab holds that the server does not can land
  * on it no more. A tab that holds such a change says so, as at the final
@@ -985,6 +1076,123 @@ test("a reconnect's start answered with another doc while the tab holds nothing 
 
     expect(onReload).toHaveBeenCalledWith("doc-2");
     expect(onRefused).not.toHaveBeenCalled();
+});
+
+/*
+ * A start the server refuses for a reason no later start on the same socket
+ * changes: the room no longer has the socket (`not_joined`), it has no
+ * sign-in (`unauthorized`), another process keeps the dataflow
+ * (`not_the_owner`), the dataflow is gone (`unknown_project`,
+ * `no_dataflow`), its doc cannot be built (`unmappable`), or the start does
+ * not read (`invalid_message`, `invalid_payload`, `invalid_project_id`).
+ * Asked again each second, it read Saving... for good, with no toast. A tab
+ * whose changes the doc keeps says so, as at the final refusal, and asks no
+ * more; one bound to no doc yet, or a watcher's, asks no more and says
+ * nothing. Only a doc the server cannot open now (`unavailable`) is asked
+ * for again.
+ */
+
+const STARTS_NO_LATER_ONE_CHANGES = [
+    "not_joined", "unauthorized", "not_the_owner", "unknown_project", "no_dataflow", "unmappable",
+    "invalid_message", "invalid_payload", "invalid_project_id",
+];
+/** Longer than any wait the provider asks again after. */
+const LONG_AFTER_MS = 60 * 1000;
+
+describe.each(STARTS_NO_LATER_ONE_CHANGES.map((error) => [error]))("a start answered %s", (error) => {
+    test("as the new sync for a refused change, ends it: the tab says so once and asks no more", async () => {
+        jest.useFakeTimers();
+        try {
+            const server = new FakeServer(DATAFLOW);
+            const onRefused = jest.fn();
+            const { socket, provider } = syncedTab(server, { onRefused });
+
+            typeInto(provider.doc, "# refused\n");
+            sentOf(socket, "update")[0].ack?.({ ok: false, error: "invalid_message" });
+            const starts = sentOf(socket, "step1");
+            expect(starts).toHaveLength(2);
+            starts[1].ack?.({ ok: false, error });
+
+            expect(onRefused).toHaveBeenCalledTimes(1);
+            expect(provider.refused).toBe(true);
+            expect(provider.isKept()).toBe(false);
+            await expect(provider.whenKept(1000)).resolves.toBe(false);
+            jest.advanceTimersByTime(LONG_AFTER_MS);
+            expect(sentOf(socket, "step1")).toHaveLength(2);
+            expect(onRefused).toHaveBeenCalledTimes(1);
+        } finally {
+            jest.useRealTimers();
+        }
+    });
+
+    test("as the new sync for a lost one, ends it too", () => {
+        jest.useFakeTimers();
+        try {
+            const server = new FakeServer(DATAFLOW);
+            const onRefused = jest.fn();
+            const { socket, provider } = syncedTab(server, { onRefused });
+
+            typeInto(provider.doc, "# lost\n");
+            sentOf(socket, "update")[0].ack?.({ ok: false, error: "not_synced" });
+            const starts = sentOf(socket, "step1");
+            expect(starts).toHaveLength(2);
+            starts[1].ack?.({ ok: false, error });
+
+            expect(onRefused).toHaveBeenCalledTimes(1);
+            expect(provider.refused).toBe(true);
+            jest.advanceTimersByTime(LONG_AFTER_MS);
+            expect(sentOf(socket, "step1")).toHaveLength(2);
+        } finally {
+            jest.useRealTimers();
+        }
+    });
+
+    test("bound to no doc yet, or a watcher's, asks no more and says nothing", () => {
+        jest.useFakeTimers();
+        try {
+            for (const canWrite of [true, false]) {
+                const socket = new FakeSocket();
+                const onRefused = jest.fn();
+                const provider = new DataflowDocProvider(PROJECT, { canWrite, onRefused });
+                provider.attach(socket);
+                socket.messages()[0].ack?.({ ok: false, error });
+
+                jest.advanceTimersByTime(LONG_AFTER_MS);
+                expect(sentOf(socket, "step1")).toHaveLength(1);
+                expect(onRefused).not.toHaveBeenCalled();
+                expect(provider.refused).toBe(false);
+                provider.destroy();
+            }
+        } finally {
+            jest.useRealTimers();
+        }
+    });
+});
+
+test("a new sync's start the server cannot open the doc for now is asked again, and keeps the change", () => {
+    jest.useFakeTimers();
+    try {
+        const server = new FakeServer(DATAFLOW);
+        const onRefused = jest.fn();
+        const { socket, provider } = syncedTab(server, { onRefused });
+
+        typeInto(provider.doc, "# refused\n");
+        sentOf(socket, "update")[0].ack?.({ ok: false, error: "invalid_message" });
+        sentOf(socket, "step1")[1].ack?.({ ok: false, error: "unavailable" });
+        expect(sentOf(socket, "step1")).toHaveLength(2);
+
+        jest.advanceTimersByTime(LONG_AFTER_MS);
+        const starts = sentOf(socket, "step1");
+        expect(starts).toHaveLength(3);
+        server.start(socket, starts[2]);
+        for (const step2 of sentOf(socket, "step2").slice(1)) server.take(step2);
+
+        expect(provider.isKept()).toBe(true);
+        expect(onRefused).not.toHaveBeenCalled();
+        expect(docToDataflow(server.doc).nodes[0].content).toBe("# refused\nx = 1\n");
+    } finally {
+        jest.useRealTimers();
+    }
 });
 
 /*

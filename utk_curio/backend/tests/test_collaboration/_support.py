@@ -67,3 +67,78 @@ def drain(*clients) -> None:
 def received(client, name: str) -> list:
     """The payloads of the *name* events *client* got since it last read."""
     return [e["args"][0] for e in client.get_received(namespace=NAMESPACE) if e["name"] == name]
+
+
+def _record_end(data: bytes) -> int:
+    """Where the first record of a log's *data* ends: a length, as a varint,
+    then that many bytes (``dataflow_docs._records``)."""
+    length = shift = at = 0
+    while True:
+        byte = data[at]
+        at += 1
+        length |= (byte & 0x7F) << shift
+        shift += 7
+        if byte < 0x80:
+            return at + length
+
+
+def log_fails(monkeypatch, docs, *, appends: int = 1, skip: int = 0, records: int | None = None) -> list:
+    """The doc server *docs*' next *appends* appends to a doc's update log,
+    after the next *skip*, fail as a full disk fails a write: nothing of the
+    append reaches the file, or, with *records*, that many of its records
+    whole and one byte of the next, and then the write raises ``ENOSPC``.
+    Only the doc module's own ``open`` is patched, which the log's append
+    alone calls; every other file of the doc is written through ``pathlib``.
+    The paths the failed appends wrote to, in order."""
+    import builtins
+    import errno
+
+    appended = [0]
+    failed: list = []
+
+    class _Full:
+        """A file of the log whose disk fills as *records* says."""
+
+        def __init__(self, real):
+            self._real = real
+            self._written = 0
+            #: How many bytes of the append reach the file: known from its
+            #: first record's length, once the append's first bytes come.
+            self._room = 0 if records is None else None
+
+        def __getattr__(self, name):
+            return getattr(self._real, name)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return self._real.__exit__(*exc)
+
+        def write(self, data) -> int:
+            data = bytes(data)
+            if self._room is None:
+                end = 0
+                for _ in range(records):
+                    end += _record_end(data[end:])
+                self._room = end + 1
+            fits = data[:max(self._room - self._written, 0)]
+            if fits:
+                self._real.write(fits)
+                self._real.flush()
+                self._written += len(fits)
+            if len(fits) < len(data):
+                raise OSError(errno.ENOSPC, "No space left on device")
+            return len(fits)
+
+    def opened(file, mode="r", *args, **kwargs):
+        real = builtins.open(file, mode, *args, **kwargs)
+        if str(file).endswith(".updates") and "a" in mode:
+            appended[0] += 1
+            if skip < appended[0] <= skip + appends:
+                failed.append(file)
+                return _Full(real)
+        return real
+
+    monkeypatch.setattr(docs, "open", opened, raising=False)
+    return failed
