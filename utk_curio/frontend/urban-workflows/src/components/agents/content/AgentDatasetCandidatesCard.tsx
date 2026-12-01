@@ -377,15 +377,18 @@ export const AgentDatasetCandidatesCard: React.FC<{
 
   /** The server addresses rows by identifier: a catalog row's datasetId, an
    * external row's url, or its Discovery Catalog coordinate when it has no url. A row
-   * with none of these cannot be confirmed. */
+   * with none of these cannot be confirmed. The rows go in the order they
+   * were picked (a set keeps the order its keys were added in), which is the
+   * order the server names them on the loader's Data widgets
+   * (`dataset_resolution.name_the_pick`). */
   const picksFor = (keys: Set<string>): AgentDatasetPick[] => {
     const out: AgentDatasetPick[] = [];
-    (["catalog", "external"] as const).forEach((lane) => {
-      (part.lanes[lane] ?? []).forEach((row, i) => {
-        if (!keys.has(rowKey(lane, i))) return;
-        const key = pickKey(lane, row);
-        if (key) out.push({ lane, key });
-      });
+    keys.forEach((ticked) => {
+      const [lane, index] = ticked.split(":");
+      if (lane !== "catalog" && lane !== "external") return;
+      const row = (part.lanes[lane] ?? [])[Number(index)];
+      const key = row ? pickKey(lane, row) : null;
+      if (key) out.push({ lane, key });
     });
     return out;
   };
