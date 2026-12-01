@@ -796,6 +796,33 @@ def rerun(user, token: Optional[str], run_id: str) -> DataflowRun:
     )
 
 
+def _reported(user, run: DataflowRun, step: DataflowRunStep, message: str) -> str:
+    """What a tab said of *step*'s node, which it ran, as the step keeps it:
+    its first ``TAIL_CHARS`` characters, holding none of the keys a Play of
+    the node is handed in a form the redactor reads (``redaction.redact_cut``,
+    step 5.37). A node only the browser runs is handed none; one that waited
+    for it runs through Play, which hands it the keys its code names, the
+    code the dataflow holds now (``node_exec.resolve_secrets``)."""
+    from utk_curio.common import redaction
+
+    keys = None
+    if step.role != "browser":
+        from utk_curio.backend.app.collaboration import dataflow_docs
+        from utk_curio.backend.app.execution import node_exec
+        from utk_curio.backend.app.projects.models import Project
+        from utk_curio.backend.app.projects.services import _owner_user_dir_key
+
+        project = db.session.get(Project, run.project_id)
+        spec = dataflow_docs.read(_owner_user_dir_key(project), run.project_id) if project is not None else None
+        nodes = ((spec or {}).get("dataflow") or {}).get("nodes") or []
+        code = next((
+            str(node.get("content") or "") for node in nodes
+            if isinstance(node, dict) and node.get("id") == step.node_id
+        ), "")
+        keys = node_exec.resolve_secrets(code, user)
+    return redaction.redact_cut(str(message or ""), keys, runs_repo.TAIL_CHARS)
+
+
 def report_browser_step(user, run_id: str, node_id: str, *, status: str, message: str = "") -> DataflowRun:
     """A tab of the run's starter ran a node only the browser can, or one
     that waited for it, and says how it went. Once nothing waits any more, the
@@ -813,7 +840,7 @@ def report_browser_step(user, run_id: str, node_id: str, *, status: str, message
         raise RunError("Only a node the browser runs can be reported.", 409)
     runs_repo.update_step(
         run_id, node_id, status=status, finished_at=datetime.now(timezone.utc),
-        stderr_tail=message if status == "error" else None, skip_reason=None,
+        stderr_tail=_reported(user, run, step, message) if status == "error" else None, skip_reason=None,
     )
     run = runs_repo.get_run(run_id)
     if run.status == "needs_canvas":

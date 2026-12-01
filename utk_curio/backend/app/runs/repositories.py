@@ -60,9 +60,10 @@ def _check(value, allowed, field: str) -> None:
 
 def _tail(text) -> Optional[str]:
     """The end of a step's text that its row keeps: what the run engine
-    kept of what its node printed (``run_engine._tail``), within this bound
-    already, or what a tab says of a node only the browser runs, whose run
-    is handed no key; cut as a kept tail is (``redaction.redact_tail``)."""
+    kept of what its node printed (``run_engine._tail``), or what a tab
+    said of a node it ran (``service._reported``), each within this bound
+    already and holding no key its run was handed; cut as a kept tail is
+    (``redaction.redact_tail``)."""
     if text is None:
         return None
     return redaction.redact_tail(str(text), None, TAIL_CHARS)

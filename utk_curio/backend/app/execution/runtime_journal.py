@@ -241,6 +241,7 @@ def record_browser_execution(
     code: str = "",
     started_at: str | None = None,
     kind: str = "",
+    secrets: dict | None = None,
 ) -> bool:
     """Journal an outcome a node reported from the CLIENT (memo dev/135).
 
@@ -251,10 +252,13 @@ def record_browser_execution(
     ``origin: "browser"`` and NO artifact path, because a client cannot mint
     one. Returns whether a write was attempted (a bad status is refused);
     never raises, like every write here.
+
+    *secrets* are the keys a Play of the node's code is handed, which what
+    it keeps of the message holds none of (``redaction.redact_tail``).
     """
     if status not in STATUSES:
         return False
-    text = str(message or "")[-BROWSER_MESSAGE_CHARS:]
+    text = redaction.redact_tail(str(message or ""), secrets, BROWSER_MESSAGE_CHARS)
     # dev/137: its OWN file. dev/135 wrote through `record_execution`, which is
     # latest-per-node — and the client always writes LAST (the sandbox responds,
     # React settles the output, the reporter posts), so every code node's run
@@ -272,7 +276,7 @@ def record_browser_execution(
             "nodeId": node_id,
             "status": status,
             "stderrTail": text if status == STATUS_ERROR else "",
-            "stdoutTail": "" if status == STATUS_ERROR else text[-_STDOUT_TAIL_CHARS:],
+            "stdoutTail": "" if status == STATUS_ERROR else redaction.redact_tail(text, secrets, _STDOUT_TAIL_CHARS),
             # A browser run produces no artifact; the declared type is what it
             # can honestly report about its output.
             "output": {"path": "", "dataType": str(output_type or "")},
@@ -428,7 +432,8 @@ def last_failure(user_key: str, project_id: str, node_id: str, *, seen=None) -> 
     stderr = str(record.get("stderrTail") or "")
     return {
         "codeSha256": str(record.get("executedCodeSha256") or ""),
-        # The record's own kept tail, within this bound already (step 5.37).
+        # The record's own kept text, within this bound already: a run's kept
+        # tail, or a tab's report kept holding no key (step 5.37).
         "stderr": redaction.redact_tail(stderr, None, _FAILURE_STDERR_CHARS),
         "ranAt": str(record.get("startedAt") or record.get("updatedAt") or ""),
         # dev/135: the record says where it came from; the legacy word "play"

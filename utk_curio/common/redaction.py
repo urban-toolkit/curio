@@ -634,6 +634,13 @@ def redact_tail(
     return tail if name is None else template.format(name=name)[:limit]
 
 
+#: What makes a reading of a text other than the text (:func:`_each_reading`):
+#: a backslash (:func:`_json_unescaped`), an ``&`` (``html.unescape``), a
+#: ``+`` (``unquote_plus``), and a ``%`` before two hexadecimal digits, the
+#: only escape ``unquote`` reads.
+_READ_OTHERWISE = r"\\|&|\+|%[0-9A-Fa-f]{2}"
+
+
 def redact_lines(
     text: str | None, values: Mapping[str, str] | None, *, limit: int | None = None,
     count: int | None = None, template: str = REDACTED_TEMPLATE,
@@ -645,14 +652,33 @@ def redact_lines(
     wherever :func:`redact` finds it, so a value a line break splits goes
     too. A line that still holds one in a form the redactor reads is
     replaced whole, and no other line: each line's readings have a budget of
-    their own, so a long output is never replaced whole."""
+    their own, so a long output is never replaced whole.
+
+    A line is read only when a reading could find a value in it: one that
+    holds a form of a short value (:func:`_short_words`), or a character a
+    reading changes (:data:`_READ_OTHERWISE`). Any other line is its only
+    reading, and holds no value once :func:`redact` took them out of the
+    whole, so the rule keeps it as it is."""
     whole = redact("" if text is None else str(text), values, template=template) or ""
     lines = [line for line in whole.split("\n") if line]
     if count is not None:
         lines = lines[:count]
-    if limit is None:
-        return [redact_text(line, values, template=template) for line in lines]
-    return [redact_cut(line, values, limit, template=template) for line in lines]
+    secrets = _secrets(values)
+    if not secrets:
+        return lines if limit is None else [line[:limit] for line in lines]
+    short = sorted({
+        form for value in secrets.values() for word in _short_words(value) for form in written_forms(word) if form
+    })
+    read = re.compile("|".join([_READ_OTHERWISE, *(re.escape(form) for form in short)]))
+    kept = []
+    for line in lines:
+        if read.search(line) is None:
+            kept.append(line if limit is None else line[:limit])
+        elif limit is None:
+            kept.append(redact_text(line, secrets, template=template))
+        else:
+            kept.append(redact_cut(line, secrets, limit, template=template))
+    return kept
 
 
 def map_texts(value, change: Callable[[str], str]):

@@ -460,8 +460,9 @@ class VerifiedRounds:
             # precisely the failure, grounded in the real traceback.
             # dev/131: a carried-forward error with no code (a prose
             # decline, a refusal that named no candidate) still rides —
-            # the error IS the new input.
-            inputs["validationError"] = (self.previous_error or "")[:2000]
+            # the error IS the new input. Its start, holding none of the keys
+            # the attempt that failed was handed (step 5.37).
+            inputs["validationError"] = redaction.redact_cut(self.previous_error or "", self._failed_keys(), 2000)
             if self.previous_attempt is not None:
                 inputs["previousAttempt"] = self.previous_attempt[:6000]
             if self.url_evidence:
@@ -483,18 +484,23 @@ class VerifiedRounds:
 
     def _record_failed_round(self, kind: str, refusal: str, *, trace: str | None = None,
                              trace_limit: int = 200, source: str | None = None,
-                             prose: bool = False):
+                             prose: bool = False, keys=None):
         """Set the round's verdict, relay it, write the trace line and the
-        attempt; the caller decides what the next round carries."""
-        self.verdict_result = {"verdict": "fail", "evidence": {"kind": kind, "detail": refusal[:2000]}}
+        attempt; the caller decides what the next round carries. Each keeps
+        the refusal's start, holding none of *keys*, those a run whose
+        failure it tells of was handed (``redaction.redact_cut``)."""
+        self.verdict_result = {
+            "verdict": "fail", "evidence": {"kind": kind, "detail": redaction.redact_cut(refusal, keys, 2000)},
+        }
         yield "round_verdict", {"round": self.rounds_used, "verdict": "fail"}
         self.rounds_trace.append(
-            f"round {self.rounds_used}: fail ({trace if trace is not None else refusal[:trace_limit]})"
+            f"round {self.rounds_used}: fail "
+            f"({trace if trace is not None else redaction.redact_cut(refusal, keys, trace_limit)})"
         )
         attempt = {
             "round": self.rounds_used, "contentSha256": agents_rounds._content_sha(self.candidate),
             "verdict": "fail", "kind": kind,
-            "detail": refusal[:agents_budgets.ATTEMPT_DETAIL_CHARS],
+            "detail": redaction.redact_cut(refusal, keys, agents_budgets.ATTEMPT_DETAIL_CHARS),
             "source": source or (self.start_source if self.use_current else "generated"),
             **agents_rounds._attempt_code_field(self.candidate, prose=prose),
         }
@@ -637,9 +643,14 @@ class VerifiedRounds:
             return None
         if not agents_rounds._same_code(self.candidate, self.previous_attempt):
             return None
-        detail = agent_text.message("solve.repeated-attempt", previous_error=(self.previous_error or "")[:400])
+        # What it says of the failure it repeats holds none of the keys the
+        # attempt that failed was handed (step 5.37).
+        keys = self._failed_keys()
+        detail = agent_text.message(
+            "solve.repeated-attempt", previous_error=redaction.redact_cut(self.previous_error or "", keys, 400),
+        )
         yield from self._record_failed_round(
-            "repeated-attempt", detail, trace="repeated the previous attempt", source="generated",
+            "repeated-attempt", detail, trace="repeated the previous attempt", source="generated", keys=keys,
         )
         self.repeats += 1
         if self.repeats >= agents_budgets.MAX_REPEATED_ATTEMPTS:
@@ -651,7 +662,7 @@ class VerifiedRounds:
             # stuck model cannot spend fifteen minutes of provider calls.
             detail = agent_text.message("solve.repeated-attempt-escalated", repeats=self.repeats, detail=detail)
             self.previous_error = detail
-            self.attempts[-1]["detail"] = detail[:agents_budgets.ATTEMPT_DETAIL_CHARS]
+            self.attempts[-1]["detail"] = redaction.redact_cut(detail, keys, agents_budgets.ATTEMPT_DETAIL_CHARS)
             if self.repeats >= agents_budgets.MAX_REPEATED_ATTEMPTS_HARD:
                 self.stopped_by = "repeat"
                 return BREAK
@@ -732,6 +743,11 @@ class VerifiedRounds:
             return self.secrets_fn([str(code or "")]) or None
         except Exception:
             return None
+
+    def _failed_keys(self):
+        """The keys the attempt that failed last was handed, which what the
+        loop says of its failure holds none of: those its code names."""
+        return self._keys_of(self.previous_attempt)
 
     def _round_prior_outputs(self):
         # dev/118 commit 4: the outputs recorded for ancestors that passed

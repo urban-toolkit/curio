@@ -19,6 +19,7 @@ package names, and the libraries.
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import sys
 import time
@@ -72,28 +73,33 @@ def _long_paths_off() -> bool:
     """Whether this is Windows with long paths off, where a whole path may
     have at most :data:`WINDOWS_PATH_CHARS` characters and a folder's
     :data:`WINDOWS_FOLDER_CHARS`. Windows says so for this process, by its
-    setting and Python's own (``RtlAreLongPathsEnabled``); off when it
-    cannot be asked."""
+    setting and Python's own (``RtlAreLongPathsEnabled``, whose answer is
+    one byte); off when it cannot be asked."""
     if sys.platform != "win32":
         return False
     try:
         import ctypes
 
-        return not ctypes.WinDLL("ntdll").RtlAreLongPathsEnabled()
+        enabled = ctypes.WinDLL("ntdll").RtlAreLongPathsEnabled
+        enabled.restype = ctypes.c_ubyte
+        enabled.argtypes = []
+        return not enabled()
     except (AttributeError, OSError):
         return True
 
 
-def _windows_refusal(plan: ModelPlan, root: Path) -> CapabilityUnsupported | None:
+def _windows_refusal(plan: ModelPlan, target: Path) -> CapabilityUnsupported | None:
     """The refusal of *plan* on Windows with long paths off, when a file of
-    it would download under *root* at a path, its download suffix with it,
+    it would download under *target* at a path, its download suffix with it,
     longer than :data:`WINDOWS_PATH_CHARS`, or in a folder longer than
     :data:`WINDOWS_FOLDER_CHARS`: Windows would refuse to write it, in its
-    own words. None anywhere else, and when every file fits."""
+    own words. Each path is measured as Windows measures it: as the download
+    writes it, made whole (``os.path.abspath``), its links (a junction, a
+    drive subst made) unread. None anywhere else, and when every file fits."""
     if not _long_paths_off():
         return None
     for path, _size in plan.files:
-        placed = root / path
+        placed = Path(os.path.abspath(target / path))
         file_chars = len(str(placed)) + len(PART_SUFFIX)
         folder_chars = len(str(placed.parent))
         if file_chars > WINDOWS_PATH_CHARS:
@@ -246,7 +252,7 @@ class ModelAcquire:
         total = plan.total_bytes
         done = 0
         root = target.resolve()
-        too_long = _windows_refusal(plan, root)
+        too_long = _windows_refusal(plan, target)
         if too_long is not None:
             raise too_long
         for index, (path, size) in enumerate(plan.files, start=1):

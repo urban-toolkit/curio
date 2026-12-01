@@ -303,11 +303,10 @@ def _execute_step(plan: Plan, step: Step, input_ref, execute, report=None, read=
     except CodeReferenceError as exc:
         # The node's own failure, reported without asking the sandbox.
         return _Outcome("error", {}, stderr=str(exc), started_at=started, finished_at=_now())
-    handed = keys(step, sent) if keys is not None else None
     attempts = AUTK_DATA_ATTEMPTS if step.autk_data else 1
     with left_out_files.reporting(report):
         for _attempt in range(attempts):
-            outcome = _attempt_step(step, sent, input_ref, execute, started, keys=handed)
+            outcome = _attempt_step(step, sent, input_ref, execute, started, keys=keys)
             if outcome.status == "ok":
                 break
     return outcome
@@ -338,7 +337,12 @@ def _handed_back(work: Callable, step: Step, arrivals: "queue.Queue") -> None:
 
 
 def _attempt_step(step: Step, sent: str, input_ref, execute, started: float, keys=None) -> _Outcome:
+    """One attempt of *step*'s run. *keys(step, code)* gives the keys it is
+    handed, which the end of what it printed is kept without (:func:`_tail`):
+    keys that cannot be read fail this node only, as a sandbox that cannot be
+    asked does."""
     try:
+        handed = keys(step, sent) if keys is not None else None
         reply = execute(step, sent, input_ref) or {}
     except Exception as exc:  # a sandbox that cannot be asked fails this node only
         payload = getattr(exc, "payload", None)
@@ -351,7 +355,7 @@ def _attempt_step(step: Step, sent: str, input_ref, execute, started: float, key
     ok = bool(output.get("path"))
     return _Outcome(
         "ok" if ok else "error", output,
-        stdout=_tail(reply.get("stdout"), keys), stderr=_tail(reply.get("stderr"), keys),
+        stdout=_tail(reply.get("stdout"), handed), stderr=_tail(reply.get("stderr"), handed),
         reply=reply, started_at=started, finished_at=_now(),
     )
 
