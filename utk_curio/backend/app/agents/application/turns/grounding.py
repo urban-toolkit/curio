@@ -1492,10 +1492,11 @@ def _grounding_catalog(project_id: str, base: dict | None) -> tuple[dict, dict, 
     request's account (:func:`_catalog_listing_items`); whether that listing
     was read (``GroundingContext.catalog_read``); and the base's reader of it
     again, None for a catalog read now. A base whose listing could not be
-    read is read again now with its reader, as a build reads it for each of
-    its rounds: what a round decides before it runs, a loader's Dataset Finder
-    first among it (:func:`_names_none_held`), and what its gate judges then
-    read the listing as it is, and only while no read works is it unread."""
+    read is read again now with its reader, as a build reads it for each
+    node's rounds: what the rounds decide before the first of them runs, a
+    loader's Dataset Finder first among it (:func:`_names_none_held`), and
+    what their gate judges then read the listing as it is, and only while no
+    read works is it unread."""
     if base is not None:
         again = base.get("read_catalog")
         listing = (base.get("catalog_paths") or {}, base.get("catalog_ids") or {})

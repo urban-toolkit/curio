@@ -604,7 +604,11 @@ def name_the_pick(node: dict | None, picks, replaced, plan: dict | None = None) 
                 # once: the record lets go of what the pick replaced then. One
                 # every widget of which keeps the id stays as the goal wrote it.
                 waits = None in values or all(kept) or (downloading and any(kept))
-                new = None if waits else " and ".join(dict.fromkeys(str(value) for value in values))
+                # Each dataset once, as the first widget that holds it writes it.
+                firsts: dict[str, str] = {}
+                for value in values:
+                    firsts.setdefault(bare(str(value)), str(value))
+                new = None if waits else " and ".join(firsts.values())
             else:
                 new = None if downloading else " and ".join(named)
             if new:
