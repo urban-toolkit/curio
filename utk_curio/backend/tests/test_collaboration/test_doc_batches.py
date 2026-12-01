@@ -637,3 +637,186 @@ def test_awareness_waits_with_the_updates_and_each_tab_gets_each_clients_latest_
         assert set(states) == movers, f"{name}'s tab was sent the states of {set(states)}, not {movers}"
         for client in movers:
             assert states[client]["pointer"] == {"x": 3, "y": 0}, (name, states)
+
+
+# ---------------------------------------------------------------------------
+# A batch the log does not take is held nowhere
+# ---------------------------------------------------------------------------
+
+#: What a tab's queued update is answered when its batch failed before the log
+#: held it: the server's doc does not hold it, and a new sync may keep it.
+NOT_APPLIED = "not_applied"
+
+
+def _as_logged(room, doc_id: str) -> dict:
+    """The dataflow as the doc's log holds it: what the doc's next open
+    replays."""
+    from utk_curio.backend.app.collaboration import doc_mapping
+
+    return doc_mapping.doc_to_dataflow(room.docs.rebuilt(room.owner_key, room.project_id, doc_id, DAY))
+
+
+def _ana_and_bob_behind_alice(room, monkeypatch, failing) -> tuple[dict, dict]:
+    """The room's tabs, synced, then *failing* called, then ana's and bob's
+    changes in one batch behind alice's, which is applied alone."""
+    tabs, everyone = _room_of_tabs(room)
+    burst = _Burst(room, monkeypatch)
+    failing()
+    answers: dict = {}
+    burst.run(
+        _sender(tabs["alice"], _type("# alice\n"), answers, "alice"),
+        _sender(tabs["ana"], _type("# ana\n"), answers, "ana"),
+        _sender(tabs["bob"], _type("# bob\n"), answers, "bob"),
+    )
+    assert answers.get("alice") == [{"ok": True, "kept": _own_clock(tabs["alice"])}], answers.get("alice")
+    for name in ("ana", "bob"):
+        assert answers.get(name) == [QUEUED], (name, answers.get(name))
+    return tabs, everyone
+
+
+def _fails_once(calls: list, at: int, real, error: str):
+    """*real*, which raises ``RuntimeError(error)`` the *at*-th time it is
+    called from now, each call noted in *calls*."""
+
+    def failing(*args, **kwargs):
+        calls.append(args)
+        if len(calls) == at:
+            raise RuntimeError(error)
+        return real(*args, **kwargs)
+
+    return failing
+
+
+def _held_nowhere(room, everyone: dict, doc_id: str) -> None:
+    """Neither ana's nor bob's change is in the server's doc, its log, or a
+    tab that did not make it."""
+    from utk_curio.backend.app.collaboration import doc_mapping
+
+    _take(everyone)
+    for name in ("bea", "carol"):
+        code = _code(everyone[name].dataflow())
+        assert "# ana" not in code and "# bob" not in code, (
+            f"{name}'s tab got a change the log does not hold: {code!r}"
+        )
+    held = _code(doc_mapping.doc_to_dataflow(room.docs._open_entry(room.project_id).doc))
+    assert "# ana" not in held and "# bob" not in held, f"the server's doc holds a change its log does not: {held!r}"
+    logged = _code(_as_logged(room, doc_id))
+    assert "# alice" in logged and "# ana" not in logged and "# bob" not in logged, logged
+
+
+def _not_applied_then_kept(tabs: dict, room) -> None:
+    """ana's and bob's tabs are told their change was not applied, and each
+    one's new sync keeps it."""
+    for name in ("ana", "bob"):
+        assert _answered(tabs[name], 1) == [{
+            "projectId": room.project_id, "answered": 1, "kept": {}, "refused": {NOT_APPLIED: 1},
+        }], name
+    for name in ("ana", "bob"):
+        assert tabs[name].sync()["ok"] is True
+        assert tabs[name].answers[-1][1].get("ok") is True, (name, tabs[name].answers[-1])
+
+
+def test_a_batch_whose_log_write_fails_partway_leaves_none_of_it_and_the_next_change_reads_back(room, monkeypatch):
+    """Behind alice's update, ana's and bob's come in one batch, whose log
+    write a full disk cuts short: its first record whole and a byte of its
+    second reach the file. Nothing of the batch stays, in the log, the doc or
+    a tab that did not make it, and ana's and bob's tabs are each told their
+    change was not applied. Their new syncs keep the changes, and alice's
+    next change, written after them, reads back when the doc opens again.
+    Before, the record and the byte stayed in the log, every tab got both
+    changes, each tab was told not kept, and alice's next change, written
+    after the byte, was lost when the log was replayed."""
+    from ._support import log_fails
+
+    failed: list = []
+    tabs, everyone = _ana_and_bob_behind_alice(
+        room, monkeypatch, lambda: failed.append(log_fails(monkeypatch, room.docs, skip=1, records=1)),
+    )
+    doc_id = tabs["alice"].doc_id
+
+    assert len(failed[0]) == 1, f"{len(failed[0])} of the log's writes failed, not the batch's"
+    _held_nowhere(room, everyone, doc_id)
+    _not_applied_then_kept(tabs, room)
+    assert tabs["alice"].edit(_type("# after\n"))[0]["ok"] is True
+
+    room.docs.reset_for_tests()  # the backend stopped: what it kept is its log
+    code = _code(_as_logged(room, doc_id))
+    for line in ("# after", "# alice", "# ana", "# bob"):
+        assert line in code, f"the log lost {line!r}: {code!r}"
+
+
+def test_a_batch_whose_cut_short_log_write_cannot_be_taken_off_again_leaves_none_of_it(room, monkeypatch):
+    """Behind alice's update, ana's and bob's come in one batch, whose log
+    write a full disk cuts short, its first record whole and a byte of its
+    second, and taking that write off the file fails too. Nothing of the
+    batch stays all the same, in the log, the doc or a tab that did not make
+    it: the doc's log is cut back to where its last write that held ended.
+    ana's and bob's tabs are each told their change was not applied, and
+    their new syncs keep the changes. Before, the byte was cut off and ana's
+    whole record stayed: the doc was put back holding her change, which no
+    other tab got and her tab had been told was not applied."""
+    from ._support import log_fails
+
+    failed: list = []
+    tabs, everyone = _ana_and_bob_behind_alice(
+        room, monkeypatch,
+        lambda: failed.append(log_fails(monkeypatch, room.docs, skip=1, records=1, truncate_fails=True)),
+    )
+    doc_id = tabs["alice"].doc_id
+
+    assert len(failed[0]) == 1, f"{len(failed[0])} of the log's writes failed, not the batch's"
+    _held_nowhere(room, everyone, doc_id)
+    _not_applied_then_kept(tabs, room)
+    room.docs.reset_for_tests()  # the backend stopped: what it kept is its log
+    code = _code(_as_logged(room, doc_id))
+    for line in ("# alice", "# ana", "# bob"):
+        assert line in code, f"the log lost {line!r}: {code!r}"
+
+
+def test_a_batch_that_fails_before_its_log_write_is_held_nowhere_and_each_tab_is_told(room, monkeypatch):
+    """Behind alice's update, ana's and bob's come in one batch, which fails
+    after it applied ana's and before the log took either: the rule for a
+    connection to a removed node raises. The doc takes ana's back out, no
+    other tab gets either, and ana's and bob's tabs are each told their change
+    was not applied; their new syncs keep them. Before, the doc kept ana's
+    unlogged, and both tabs were told not kept, for good."""
+    calls: list = []
+    # The second call from the burst on is the batch's first: alice's update
+    # comes alone before it.
+    tabs, everyone = _ana_and_bob_behind_alice(room, monkeypatch, lambda: monkeypatch.setattr(
+        room.docs, "_drop_dangling_connections",
+        _fails_once(calls, 2, room.docs._drop_dangling_connections, "the rule failed"),
+    ))
+    doc_id = tabs["alice"].doc_id
+
+    assert len(calls) >= 2, "the batch never reached the rule"
+    _held_nowhere(room, everyone, doc_id)
+    _not_applied_then_kept(tabs, room)
+    code = _code(_as_logged(room, doc_id))
+    for line in ("# alice", "# ana", "# bob"):
+        assert line in code, f"the log lost {line!r}: {code!r}"
+
+
+def test_a_batch_that_fails_after_its_log_write_is_kept(room, monkeypatch):
+    """Behind alice's update, ana's and bob's come in one batch, which fails
+    once the log holds it: the word to the tabs that the dataflow's datasets
+    changed raises. Both changes are kept, and their tabs are told so: the
+    log holds them, and the doc opens again with them. Before, both tabs were
+    told not kept, for good, though nothing was lost."""
+    calls: list = []
+    # The second call from the burst on is the batch's: alice's update comes
+    # alone before it.
+    tabs = _ana_and_bob_behind_alice(room, monkeypatch, lambda: monkeypatch.setattr(
+        room.docs, "_tell_datasets", _fails_once(calls, 2, room.docs._tell_datasets, "the word failed"),
+    ))[0]
+    doc_id = tabs["alice"].doc_id
+
+    assert len(calls) >= 2, "the batch never reached the word"
+    for name in ("ana", "bob"):
+        assert _answered(tabs[name], 1) == [
+            {"projectId": room.project_id, "answered": 1, "kept": _own_clock(tabs[name])},
+        ], name
+    room.docs.reset_for_tests()  # the backend stopped: what it kept is its log
+    code = _code(_as_logged(room, doc_id))
+    for line in ("# alice", "# ana", "# bob"):
+        assert line in code, f"the log lost {line!r}: {code!r}"
