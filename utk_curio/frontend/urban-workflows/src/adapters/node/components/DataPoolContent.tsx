@@ -94,14 +94,19 @@ interface Preview {
   of: string | null;
   rows: Record<string, unknown>[];
   total?: number;
+  /** Each column's dtype, which the preview's envelope names (`schema`). */
+  dtypes?: Record<string, string>;
 }
 
 const ContentComponent = ({
   outputTable,
+  dtypes,
   data,
   selectionShown,
 }: {
   outputTable: any;
+  /** Each column's dtype, which the envelope of *outputTable*'s tab names (`schema`). */
+  dtypes?: Record<string, string>;
   data: any;
   selectionShown: boolean;
 }) => {
@@ -121,7 +126,12 @@ const ContentComponent = ({
           let read: Preview = { of: fileId, rows: [] };
           try {
               const previewData = await fetchPreviewData(fileId);
-              read = { of: fileId, rows: rowsFromParseOutput(previewData), total: previewTotalRows(previewData) };
+              read = {
+                  of: fileId,
+                  rows: rowsFromParseOutput(previewData),
+                  total: previewTotalRows(previewData),
+                  dtypes: previewData?.schema,
+              };
           } catch (error) {
               console.log("[ContentComponent] Preview fetch failed, falling back to outputTable:", error);
           }
@@ -142,12 +152,14 @@ const ContentComponent = ({
   // table in its place, with the flags the selection set. Nothing else does:
   // not the pool's read of its input, whether it lands before the preview or
   // after it, nor a run that reads the input again. Either way the table shows
-  // at most 100 rows and says how many there are.
+  // at most 100 rows and says how many there are, and the dtypes of the rows
+  // it shows.
   const previewRead = artifact !== null && preview.of === artifact;
   const showingPreview = !selectionShown && previewRead && preview.rows.length > 0;
   const waitingForPreview = !selectionShown && artifact !== null && !previewRead;
   const displayTable = showingPreview ? preview.rows : outputTable;
   const displayTotal = showingPreview ? preview.total : outputTable?.length;
+  const displayDtypes = showingPreview ? preview.dtypes : dtypes;
 
   return (
       <div
@@ -163,6 +175,7 @@ const ContentComponent = ({
       >
           <TabularPreviewTable
               rows={displayTable}
+              dtypes={displayDtypes}
               totalRows={displayTotal}
               rowKeyPrefix={data.nodeId}
               loading={waitingForPreview}
@@ -261,6 +274,7 @@ export default function DataPoolContent({
           <ContentComponent
             key={activeIndex}
             outputTable={tableData}
+            dtypes={tabData[activeIndex]?.schema}
             selectionShown={selectionShown}
             data={{ ...data, input: activeTabInput }}
           />

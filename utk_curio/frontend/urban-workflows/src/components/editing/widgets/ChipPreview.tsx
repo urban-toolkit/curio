@@ -12,7 +12,8 @@
  *   list or dict, its first items; a raster, its size in cells, its bands and
  *   its CRS, then its bands' labels.
  * - A column: its dtype, its first values, and over the rows read its range
- *   (a number) or its distinct values (anything else), with the empty ones.
+ *   (a number) or its distinct values (anything else), with the empty ones;
+ *   a duration's values and range in words, as its cells read.
  *   A layer: its feature count, geometry type and first rows, or, a raster,
  *   what a raster on its own shows.
  * - The stacked `inputs` (utils/scenarios/stackedInputs): the inputs it stacks
@@ -29,8 +30,9 @@
  *
  * It shows 5 rows by 6 columns, cells cut at 24 characters and at their share
  * of the card's width, a tuple's or a layer list's first 2 with 3 rows each;
- * numbers with at most 4 decimals, and an empty cell as a grey "null". Its head
- * and its foot always show; what lies between them is cut to the card.
+ * numbers with at most 4 decimals, a duration column in words, and an empty
+ * cell as a grey "null". Its head and its foot always show; what lies between
+ * them is cut to the card.
  */
 import React, { useEffect, useSyncExternalStore } from "react";
 import styles from "./ChipPreview.module.css";
@@ -82,6 +84,7 @@ import {
   type WidgetDef,
   type WidgetValue,
 } from "../../../utils/widgets/widgetModel";
+import { durationCell } from "../../../utils/durationText";
 import { DocText } from "./DocText";
 import { FUNCTION_HOW, FUNCTION_HOW_IMPORT } from "./functionCalls";
 import type { OfferedFunctionPayload } from "../../../services/packages/types";
@@ -193,8 +196,11 @@ function textOfValue(value: unknown): string {
 
 const cut = (text: string, limit: number) => (text.length > limit ? `${text.slice(0, limit - 1)}…` : text);
 
-/** One value as a cell shows it: cut, and an empty one as a grey "null". */
-function Cell({ value, limit = CELL_CHARS }: { value: unknown; limit?: number }) {
+/** One value as a cell shows it: cut, an empty one as a grey "null", and one
+ * of a duration column (*dtype*) in words, as a node's table reads it
+ * (utils/durationText). The preview is a tooltip already, so the count is in
+ * no tooltip of its own: the dtype under the column's name says what it counts. */
+function Cell({ value, dtype, limit = CELL_CHARS }: { value: unknown; dtype?: string; limit?: number }) {
   if (isEmptyCell(value)) {
     return (
       <span className={styles.null} data-null="true">
@@ -202,7 +208,7 @@ function Cell({ value, limit = CELL_CHARS }: { value: unknown; limit?: number })
       </span>
     );
   }
-  return <>{cut(textOfValue(value), limit)}</>;
+  return <>{cut(durationCell(value, dtype)?.text ?? textOfValue(value), limit)}</>;
 }
 
 function Swatch({ color }: { color: string }) {
@@ -294,7 +300,7 @@ function Table({
                 <td key={column} className={numeric.has(column) ? styles.number : undefined} data-curio-code="true">
                   <span className={styles.cell} style={width} data-cell="true">
                     {color ? <Swatch color={color} /> : null}
-                    <Cell value={row[column]} />
+                    <Cell value={row[column]} dtype={dtypes[column]} />
                   </span>
                 </td>
               );
@@ -317,7 +323,13 @@ function cutText(total: number, shown: number, columns: number, word: string): s
 }
 
 /** A column's first values, then "..." when it has more. */
-function ValuesLine({ values, more, swatchOf }: { values: unknown[]; more: boolean; swatchOf?: (value: unknown) => string | undefined }) {
+/** A column's first values; a duration column's (*dtype*) in words, as its cells read. */
+function ValuesLine({ values, more, swatchOf, dtype }: {
+  values: unknown[];
+  more: boolean;
+  swatchOf?: (value: unknown) => string | undefined;
+  dtype?: string;
+}) {
   return (
     <Line tone="mono">
       {values.map((value, index) => {
@@ -326,7 +338,7 @@ function ValuesLine({ values, more, swatchOf }: { values: unknown[]; more: boole
           <React.Fragment key={index}>
             {index > 0 ? ", " : null}
             {color ? <Swatch color={color} /> : null}
-            <Cell value={value} />
+            <Cell value={value} dtype={dtype} />
           </React.Fragment>
         );
       })}
@@ -335,13 +347,15 @@ function ValuesLine({ values, more, swatchOf }: { values: unknown[]; more: boole
   );
 }
 
-/** A column over the rows read: "range 0 to 1 in all 79 rows · no empty values". */
-function summaryText(summary: ColumnSummary, readRows: number, totalRows: number): string {
+/** A column over the rows read: "range 0 to 1 in all 79 rows · no empty
+ * values"; a duration column's (*dtype*) range in words, as its cells read. */
+function summaryText(summary: ColumnSummary, readRows: number, totalRows: number, dtype?: string): string {
   const over =
     readRows < totalRows ? `in the first ${count(readRows)} rows` : totalRows === 1 ? "in its 1 row" : `in all ${count(totalRows)} rows`;
   const empties = summary.empty === 0 ? "no empty values" : countOf(summary.empty, "empty value", "empty values");
   if (summary.min !== undefined && summary.max !== undefined) {
-    return `range ${formatNumber(summary.min)} to ${formatNumber(summary.max)} ${over} · ${empties}`;
+    const said = (n: number) => durationCell(n, dtype)?.text ?? formatNumber(n);
+    return `range ${said(summary.min)} to ${said(summary.max)} ${over} · ${empties}`;
   }
   if (summary.distinct) return `${countOf(summary.distinct.length, "distinct value", "distinct values")} ${over} · ${empties}`;
   return `no values ${over} · ${empties}`;
@@ -648,8 +662,8 @@ function columnParts(
     body: (
       <>
         {staleLine(state)}
-        <ValuesLine values={values} more={table.totalRows > values.length} />
-        <Line>{summaryText(table.summaries[column] ?? { empty: 0 }, table.readRows, table.totalRows)}</Line>
+        <ValuesLine values={values} more={table.totalRows > values.length} dtype={dtype} />
+        <Line>{summaryText(table.summaries[column] ?? { empty: 0 }, table.readRows, table.totalRows, dtype)}</Line>
       </>
     ),
   };
@@ -928,8 +942,9 @@ function stackedFieldParts(field: string, scope: ReferenceScope, data?: ChipPrev
           values={values}
           more={built.totalRows > values.length}
           swatchOf={field === SCENARIO_NAME_FIELD ? (value) => built.colors[String(value)] : undefined}
+          dtype={dtype}
         />
-        <Line>{summaryText(built.summaryOf(field), built.readRows, built.totalRows)}</Line>
+        <Line>{summaryText(built.summaryOf(field), built.readRows, built.totalRows, dtype)}</Line>
       </>
     ),
   };

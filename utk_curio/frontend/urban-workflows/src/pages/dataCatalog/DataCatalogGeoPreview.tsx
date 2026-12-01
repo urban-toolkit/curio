@@ -3,6 +3,7 @@ import type { DatasetCatalogItem, DatasetFormat } from "../../services/datasetCa
 import { datasetCatalogApi } from "../../services/datasetCatalog";
 import { visiblePreviewColumns } from "../../utils/tabularPreview";
 import { cellText } from "../../utils/cellText";
+import { durationCell } from "../../utils/durationText";
 import styles from "../catalog/CatalogBrowseLayout.module.css";
 
 const ROW_LIMIT = 3;
@@ -54,6 +55,8 @@ export function DataCatalogGeoPreview({ dataset }: { dataset: DatasetCatalogItem
   const [error, setError] = useState<string | null>(null);
   const [unsupportedMessage, setUnsupportedMessage] = useState<string | null>(null);
   const [rows, setRows] = useState<Record<string, unknown>[]>([]);
+  // Each column's pandas dtype, which the preview names for a frame.
+  const [dtypes, setDtypes] = useState<Record<string, string> | undefined>(undefined);
 
   useEffect(() => {
     let cancelled = false;
@@ -61,6 +64,7 @@ export function DataCatalogGeoPreview({ dataset }: { dataset: DatasetCatalogItem
     setError(null);
     setUnsupportedMessage(null);
     setRows([]);
+    setDtypes(undefined);
     void datasetCatalogApi
       .preview(dataset.id, { rowLimit: ROW_LIMIT })
       .then((response) => {
@@ -70,6 +74,7 @@ export function DataCatalogGeoPreview({ dataset }: { dataset: DatasetCatalogItem
           return;
         }
         setRows((response.rows || []) as Record<string, unknown>[]);
+        setDtypes(response.dtypes);
       })
       .catch((err) => {
         if (!cancelled) {
@@ -112,11 +117,16 @@ export function DataCatalogGeoPreview({ dataset }: { dataset: DatasetCatalogItem
             <tbody>
               {rows.slice(0, ROW_LIMIT).map((row, rowIndex) => (
                 <tr key={`${dataset.id}-${rowIndex}`}>
-                  {columns.map((column) => (
-                    <td key={column} data-tooltip={formatCell(row[column])}>
-                      {formatCell(row[column])}
-                    </td>
-                  ))}
+                  {columns.map((column) => {
+                    // A duration reads in words, the count it stores in its tooltip.
+                    const duration = durationCell(row[column], dtypes?.[column]);
+                    const text = duration ? duration.text : formatCell(row[column]);
+                    return (
+                      <td key={column} data-tooltip={duration ? duration.tooltip : text}>
+                        {text}
+                      </td>
+                    );
+                  })}
                 </tr>
               ))}
             </tbody>

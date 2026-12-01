@@ -6,6 +6,7 @@ import csv
 import json
 import logging
 import math
+import re
 from functools import lru_cache, partial
 from pathlib import Path
 from typing import Any
@@ -16,6 +17,17 @@ logger = logging.getLogger(__name__)
 
 #: Formats stored as the file itself that hold no table, and what each is.
 _NO_ROWS = {"onnx": "An ONNX model", "netcdf": "A NetCDF file"}
+
+#: A duration column's pandas dtype, ``timedelta64[us]``: its cells reach a
+#: preview as counts of the unit in brackets.
+_DURATION_DTYPE = re.compile(r"timedelta64\[(s|ms|us|ns)\]")
+
+
+def _duration_field_type(dtype: Any) -> str | None:
+    """The type a field of pandas *dtype* is named when it holds durations,
+    ``duration[<unit>]``; None for any other dtype."""
+    match = _DURATION_DTYPE.fullmatch(dtype) if isinstance(dtype, str) else None
+    return f"duration[{match.group(1)}]" if match else None
 
 
 @lru_cache(maxsize=2)
@@ -320,6 +332,7 @@ class DatasetPreviewService:
         self,
         rows: list[dict[str, Any]],
         null_counts: dict[str, int] | None = None,
+        dtypes: dict[str, Any] | None = None,
     ) -> list[dict[str, Any]]:
         """Fields of a schema-less dataset, read from a sample of its rows.
 
@@ -327,6 +340,10 @@ class DatasetPreviewService:
         null counts when the format records them (``null_counts``), else
         ``True`` when the sample holds a null. A column the sample shows no
         gap in has no ``nullable`` key, because a sample cannot prove that.
+
+        *dtypes*, each column's pandas dtype when the rows were read as a
+        frame, names a duration column ``duration[<unit>]``: its sample is a
+        count of that unit, which alone reads as a number.
         """
         if not rows:
             return []
@@ -339,7 +356,10 @@ class DatasetPreviewService:
         for name in names:
             sample = next((row.get(name) for row in rows if row.get(name) not in (None, "")), None)
             field_type = "string"
-            if isinstance(sample, bool):
+            duration = _duration_field_type((dtypes or {}).get(name))
+            if duration is not None:
+                field_type = duration
+            elif isinstance(sample, bool):
                 field_type = "boolean"
             elif isinstance(sample, int):
                 field_type = "integer"
@@ -648,7 +668,7 @@ class DatasetPreviewService:
         from utk_curio.sandbox.util.tabular_preview import preview_parquet_file
 
         try:
-            rows, total_rows, _parsed = preview_parquet_file(
+            rows, total_rows, parsed = preview_parquet_file(
                 path,
                 row_limit=row_limit,
                 offset=offset,
@@ -668,12 +688,16 @@ class DatasetPreviewService:
 
         end = offset + len(rows)
         schema_fields = (item.get("schema") or {}).get("fields", [])
+        # Each column's pandas dtype, as a node's envelope names it in its
+        # ``schema``: the catalog's table reads a duration column in words.
+        dtypes = parsed.get("schema") or {}
         return {
             "schema": {
                 "fields": schema_fields
                 if schema_fields
-                else self._infer_fields(rows, _parquet_null_counts(path)),
+                else self._infer_fields(rows, _parquet_null_counts(path), dtypes),
             },
+            "dtypes": dtypes,
             "rows": rows,
             "rowLimit": row_limit,
             "offset": offset,

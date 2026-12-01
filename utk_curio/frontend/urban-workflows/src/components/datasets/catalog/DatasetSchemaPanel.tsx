@@ -2,8 +2,8 @@ import React, { useMemo, useState } from "react";
 import {
   fieldIconGlyph,
   fieldIconKind,
+  fieldTypeText,
   isPrimaryKeyField,
-  normalizeFieldType,
   schemaStats,
 } from "./schemaFieldMeta";
 import type { ResolvedDatasetSchema } from "./useDatasetResolvedSchema";
@@ -75,7 +75,7 @@ export const DatasetSchemaPanel: React.FC<DatasetSchemaPanelProps> = ({ schema }
                   <span className={styles.pkBadge}>PK</span>
                 ) : null}
               </div>
-              <span className={styles.typeCell} data-curio-code="true">{normalizeFieldType(field.type)}</span>
+              <span className={styles.typeCell} data-curio-code="true">{fieldTypeText(field.type)}</span>
               <span
                 className={styles.nullCell}
                 data-curio-code="true"

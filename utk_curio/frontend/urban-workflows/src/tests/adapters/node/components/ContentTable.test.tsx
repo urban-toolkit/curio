@@ -80,6 +80,26 @@ describe('ContentTable', () => {
     expect(screen.getByText('null')).toBeInTheDocument();
   });
 
+  test('a timedelta64[us] column reads in words with its count in the tooltip, an int64 column of the same numbers stays a number', () => {
+    // A trip time (dropoff minus pickup) arrives as counts of its unit, which
+    // the envelope's schema names (#1685): 25 min 30 s, 1 h 1 min, and a NaT.
+    const rows = [
+      { trip: 1, trip_time: 1530000000, counted: 1530000000 },
+      { trip: 2, trip_time: 3660000000, counted: 3660000000 },
+      { trip: 3, trip_time: null, counted: null },
+    ];
+    const dtypes = { trip: 'int64', trip_time: 'timedelta64[us]', counted: 'int64' };
+    const { container } = render(<ContentTable tableData={rows} dtypes={dtypes} />);
+    const cells = Array.from(container.querySelectorAll('tbody tr')).map((tr) =>
+      Array.from(tr.querySelectorAll('td')).map((td) => [td.textContent, td.getAttribute('data-tooltip')]),
+    );
+    expect(cells).toEqual([
+      [['1', null], ['25 min 30 s', '1530000000 microseconds'], ['1530000000', null]],
+      [['2', null], ['1 h 1 min', '3660000000 microseconds'], ['3660000000', null]],
+      [['3', null], ['null', null], ['null', null]],
+    ]);
+  });
+
   test('limits rows to 100', () => {
     const data = Array.from({ length: 150 }, (_, i) => ({ id: i }));
     const { container } = render(<ContentTable tableData={data} />);
