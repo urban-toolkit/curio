@@ -24,7 +24,6 @@ a test is a ``TypeError`` at construction rather than a silent real request.
 
 from __future__ import annotations
 
-import copy
 import json
 import os
 from pathlib import Path
@@ -180,11 +179,13 @@ class HttpDiscoveryTransport:
             )
         except DiscoveryError as exc:
             # The caller's own refusal from ``before_body``: its answer as it
-            # is, but for the keys taken out of what it says.
+            # is, but for the keys taken out of what it says. Made anew, with
+            # no notes and no cause, as the transport's other failures are.
             if not keys:
                 raise
-            failure = copy.copy(exc)
+            failure = type(exc).__new__(type(exc))
             failure.args = (_redact(str(exc), keys),)
+            vars(failure).update({name: value for name, value in vars(exc).items() if name != "__notes__"})
         except egress.EgressTooLarge as exc:
             if not keys:
                 raise DownloadTooLarge(str(exc)) from exc

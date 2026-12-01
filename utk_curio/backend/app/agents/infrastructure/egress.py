@@ -174,7 +174,7 @@ class Deadline:
         """Refuse the request once its deadline has passed."""
         if self.passed:
             raise EgressRefused(
-                f"the request was still running at its deadline of {self.seconds:g} seconds, "
+                f"the request was still running at its deadline of {round(self.seconds, 1):g} seconds, "
                 "every hop and its body together: refused"
             )
 
@@ -497,14 +497,20 @@ def send(method: str, url: str, *, deadline: Deadline, trusted_host=None, **kwar
 
 
 def _check_coding(resp) -> None:
-    """Refuse an answer coded otherwise than one gzip layer
-    (:data:`_READ_CODINGS`): several layers, deflate, or a coding egress does
-    not ask for."""
-    written = str((resp.headers or {}).get("Content-Encoding") or "")
-    codings = [part.strip().lower() for part in written.split(",")]
-    codings = [coding for coding in codings if coding and coding != "identity"]
-    if codings and (len(codings) > 1 or codings[0] not in _READ_CODINGS):
-        raise EgressRefused(f"the answer is coded as {written!r}, which egress does not read: refused")
+    """Refuse an answer urllib3 would decode otherwise than as one gzip
+    layer (:data:`_READ_CODINGS`), read from its ``Content-Encoding`` as
+    urllib3 reads it (``HTTPResponse._init_decoder``): a value with a comma,
+    which urllib3 decodes in a layer for each word of it, the empty ones
+    and those it does not know among them; or deflate, br or zstd. Any
+    other single word urllib3 decodes nothing for, and the body is read as
+    it came, as before."""
+    coding = str((resp.headers or {}).get("Content-Encoding") or "").lower()
+    if coding in _READ_CODINGS:
+        return
+    if "," in coding:
+        raise EgressRefused("the answer is coded as more than one layer, which egress does not read: refused")
+    if coding in ("deflate", "br", "zstd"):
+        raise EgressRefused(f"the answer is coded as {coding}, which egress does not read: refused")
 
 
 def read_body(resp, max_bytes: int, deadline: Deadline) -> bytes:
