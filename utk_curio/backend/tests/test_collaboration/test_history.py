@@ -1022,6 +1022,47 @@ def test_a_clearing_whose_pointer_write_fails_leaves_the_doc_writing_where_its_p
     )
 
 
+def test_a_clearing_on_the_docs_own_day_whose_pointer_write_fails_keeps_a_later_change_through_a_crash(
+        kept, monkeypatch):
+    """alice's tab types three lines and adds a node, and the doc writes its
+    file. The same day the owner clears the history before that version,
+    and the write of the pointer that names the doc's log begun again fails,
+    as on a full disk, so the clearing fails. alice's tab adds another node,
+    logged and not yet in the file, and the backend stops in the middle of
+    its next append. The doc's next open holds the node. Before, the
+    clearing had begun the day's segment again, which the doc then wrote
+    to, while the pointer still named the place the file was written from
+    in the segment as it was, past the node's record and the record cut
+    short: the open, which never cuts a log below a place the pointer
+    names, built the doc anew from the file, and the node was lost."""
+    from .test_dataflow_docs import _pointer_writes_fail
+
+    alice = _synced(kept, "alice")
+    for line in ("# one\n", "# two\n", "# three\n"):
+        assert alice.edit(_type(line))[0]["ok"] is True
+    assert alice.edit(_add_node("first"))[0]["ok"] is True
+    keep_from = _points(kept)[-1]["id"]
+    assert kept.docs.flush(kept.project_id) is True  # the file holds the doc: nothing is due
+    failed = _pointer_writes_fail(kept, monkeypatch)
+
+    try:
+        cleared = _http(kept).post(f"/api/projects/{kept.project_id}/history/clear", headers=_auth(kept),
+                                   data=json.dumps({"before": keep_from}))
+    except OSError as exc:
+        cleared = exc
+    assert failed, f"the clearing never wrote the pointer: {cleared!r}"
+    assert alice.edit(_add_node("second"))[0]["ok"] is True  # logged, not in the file yet
+    entry = kept.server_doc()
+    path = kept.docs._segment_files(entry.log_dir(), entry.segment)[1]
+    kept.docs.reset_for_tests()  # the backend stopped in the middle of its next append
+    with open(path, "ab") as log:
+        log.write(b"\x40\x00\x01")
+
+    assert {"first", "second"} <= set(_node_ids(kept.live()["dataflow"])), (
+        "an open after a crash lost a change made after the clearing"
+    )
+
+
 def test_dropping_the_history_starts_it_again_from_the_dataflow(kept):
     """The seeder drops it before it puts an example back: no point stays,
     and the next change starts the history from the dataflow."""
