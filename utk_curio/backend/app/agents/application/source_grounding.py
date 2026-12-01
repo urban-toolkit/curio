@@ -322,9 +322,15 @@ class GroundingContext:
     named: frozenset[str] = frozenset()
     #: Of ``named``, those the node names itself: a widget an input picks for
     #: names none of its choices, which only tie it. #1673's rule reads these
-    #: (``grounding._names_none_held``): a loader that names datasets none of
-    #: which the listing holds is sent to its Dataset Finder, and told so.
+    #: (``grounding._names_none_held``), or ``named`` for a node that names
+    #: none itself: a loader that loads datasets none of which the listing
+    #: holds is sent to its Dataset Finder, and told so.
     named_itself: frozenset[str] = frozenset()
+    #: Whether the Data Catalog listing ``catalog_ids`` holds was read. When
+    #: it could not be, nothing tells what it holds, so a loader's Dataset
+    #: Finder is told nothing of what the loader names
+    #: (``grounding.unlisted_named``).
+    catalog_read: bool = True
 
 
 @dataclass(frozen=True)

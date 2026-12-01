@@ -1582,9 +1582,13 @@ def _authoring_reuse_evidence(
     }
 
 
+#: :func:`_enriched_delegate_inputs`' *listing* when its caller read none.
+_NO_LISTING = object()
+
+
 def _enriched_delegate_inputs(
     user_key: str, project_id: str, loop_ctx: dict, capability: str, inputs: dict,
-    *, catalog_rows: list | None = None, delegate=None, unlisted=None,
+    *, catalog_rows: list | None = None, delegate=None, unlisted=None, listing=_NO_LISTING,
 ) -> dict:
     """dev/67-6: content-generation delegates get the composed node context
     appended server-side (never overwriting the model's own keys) — the child
@@ -1601,7 +1605,10 @@ def _enriched_delegate_inputs(
     the ids its node names that the asker's listing holds none of, when the
     caller read them (a build's or a Solve's ask, ``dataset_resolution.initiate``);
     else, for a chat's ask, they are read here for the node it is for, by the
-    same reading (``grounding.unlisted_for``)."""
+    same reading (``grounding.unlisted_for``), against *listing*, the listing
+    as the dataflow lists it, when the caller read it with *catalog_rows*
+    (``grounding._discovery_listing``, None when it could not be read), so a
+    delegation reads the Data Catalog once."""
     if capability == "research.verify" and "verification" not in inputs:
         # dev/67-4: DEC-046 children are structurally tool-less — the runtime
         # runs the deterministic validators and the child synthesizes over
@@ -1664,6 +1671,7 @@ def _enriched_delegate_inputs(
         if unlisted is None:
             unlisted = agents_grounding.unlisted_for(
                 user_key, project_id, _delegate_target_node_id(loop_ctx, inputs), asker=loop_ctx.get("asker"),
+                **({} if listing is _NO_LISTING else {"items": listing}),
             )
         return _dataset_discover_inputs(user_key, project_id, inputs, catalog_rows=catalog_rows,
                                         portals=_searches_portals(delegate), asker=loop_ctx.get("asker"),
