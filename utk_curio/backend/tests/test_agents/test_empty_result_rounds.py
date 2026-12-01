@@ -8,8 +8,17 @@ hold, and write nothing when no round can produce rows.
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 from utk_curio.backend.app.agents.application.solve import rounds as services_mod
-from utk_curio.backend.tests.test_agents.test_verified_rounds import CA, _Exec, _rounds
+from utk_curio.backend.tests.test_agents.test_verified_rounds import CA, KEY, _Exec, _rounds
+
+REPO = Path(__file__).resolve().parents[4]
+#: Example 01, whose loader reads Project Sidewalk's labels whole.
+EXAMPLE_01 = REPO / "docs" / "examples" / "01-vega-lite-chained-transforms.json"
+LABELS = "data.projectsidewalk.chicago-labels"
+LABELS_FILE = REPO / "datasets" / f"{LABELS}@1" / "data" / "chicago-labels.parquet"
 
 BOUNDARIES = {
     "kind": "geotable", "rowCount": 2,
@@ -323,3 +332,125 @@ return None"""
         )
         assert outcome["verdict"] == "pass" and outcome["rounds"] == 1
         assert [a["kind"] for a in outcome["attempts"]] == ["executed"]
+
+
+def _example_01_loader() -> str:
+    """Example 01's loader, as the example holds it: every column of the labels."""
+    spec = json.loads(EXAMPLE_01.read_text(encoding="utf-8"))
+    return next(
+        node["content"] for node in spec["dataflow"]["nodes"]
+        if f'curio_data_path("{LABELS}")' in str(node.get("content") or "")
+    )
+
+
+def _first_rows_of(path: Path, count: int = 5) -> list[dict]:
+    """The first *count* rows of the Parquet file at *path*, as the loader's
+    output holds them: the rows the sandbox's preview of its output shows."""
+    import pyarrow.parquet as pq
+
+    return next(pq.ParquetFile(path).iter_batches(batch_size=count)).to_pylist()
+
+
+def _described(rows: list[dict]) -> dict:
+    """What a Solve reads of a loader's output that holds *rows* as a
+    GeoDataFrame: the sandbox's GeoJSON preview of it, described by
+    ``upstream_schema.summarize`` as the batch's preview reader does."""
+    from utk_curio.backend.app.agents.domain import upstream_schema
+
+    features = [
+        {"type": "Feature", "properties": {name: value for name, value in row.items() if name != "geometry"},
+         "geometry": {"type": "Point", "coordinates": [-87.6, 41.9]}}
+        for row in rows
+    ]
+    return upstream_schema.summarize(
+        {"dataType": "geodataframe", "data": {"type": "FeatureCollection", "features": features}}
+    )
+
+
+def _grounding_with(dataset_id: str, fmt: str) -> dict:
+    """A grounding base whose Data Catalog holds the dataset *dataset_id*,
+    read as *fmt*, in the dataflow, so a round's code may read it."""
+    from utk_curio.backend.app.agents.application import source_grounding
+
+    ref = source_grounding.CatalogRef(dataset_id=dataset_id, title="Labels", format=fmt, path="", installed=True)
+    return {"keys": KEY, "catalog_paths": {}, "catalog_ids": {dataset_id: ref}, "texts": [], "verified": {},
+            "secrets": {}, "models": {}, "package_modules": {}}
+
+
+def _a_loader_round(app, code: str, *, dataset_id: str, path: Path, fmt: str, output: dict):
+    """One round of a node that holds *code*, which reads the dataset
+    *dataset_id* stored at *path*, run as Solve this node runs it from the
+    node's own code, its output described as *output*."""
+    return _rounds(
+        app, {"id": "n1", "type": CA, "goal": "load the labels", "content": code},
+        replies=[], exec_fn=_Exec(), start_from_current=True,
+        dataset_paths_fn=lambda codes, formats: {dataset_id: str(path)},
+        grounding_base=_grounding_with(dataset_id, fmt),
+        result_summary_fn=lambda artifact_id: output,
+    )
+
+
+class TestADatasetsOwnEmptyColumnsAreNotItsLoadersDoing:
+    """Step 5.17 of the agent chat plan, from #1668's review: dev/137's check
+    refused a loader for an all-null column of its output whenever no input
+    was described, so a loader was blamed for the columns its dataset holds
+    empty. Example 01's own loader returns every column of Project Sidewalk's
+    labels, whose ``description`` and ``camera_roll`` are empty in the rows a
+    Solve samples, and since #1668 a builder that repeats a refused loader
+    leaves the plan below it unbuilt. A column the data holds null in its own
+    first rows is not the code's doing; one the code empties still is."""
+
+    def test_example_01s_loader_passes_on_its_datasets_own_empty_columns(self, app, tmp_curio):
+        loader = _example_01_loader()
+        rows = _first_rows_of(LABELS_FILE)
+        # The premise: the dataset itself holds both columns empty there.
+        assert all(row["description"] is None and row["camera_roll"] is None for row in rows), rows
+        events, outcome, inputs = _a_loader_round(
+            app, loader, dataset_id=LABELS, path=LABELS_FILE, fmt="parquet", output=_described(rows),
+        )
+        assert [a["kind"] for a in outcome["attempts"]] == ["executed"], outcome["attempts"]
+        assert outcome["verdict"] == "pass" and outcome["candidate"] == loader
+
+    def test_a_loader_that_empties_a_column_its_dataset_fills_is_refused_for_that_column_alone(
+        self, app, tmp_curio
+    ):
+        loader = _example_01_loader().replace("return gdf", "gdf['severity'] = None\n\nreturn gdf")
+        rows = [dict(row, severity=None) for row in _first_rows_of(LABELS_FILE)]
+        events, outcome, inputs = _a_loader_round(
+            app, loader, dataset_id=LABELS, path=LABELS_FILE, fmt="parquet", output=_described(rows),
+        )
+        first = outcome["attempts"][0]
+        assert first["kind"] == "empty-result", outcome["attempts"]
+        assert "every sampled value of severity is NULL" in first["detail"], first["detail"]
+
+    def test_a_column_a_loader_adds_empty_is_still_refused(self, app, tmp_curio):
+        """A guard, which passes on main: the dataset has no such column, so
+        the code made it null."""
+        loader = _example_01_loader().replace("return gdf", "gdf['population'] = None\n\nreturn gdf")
+        rows = [dict(row, population=None) for row in _first_rows_of(LABELS_FILE)]
+        events, outcome, inputs = _a_loader_round(
+            app, loader, dataset_id=LABELS, path=LABELS_FILE, fmt="parquet", output=_described(rows),
+        )
+        first = outcome["attempts"][0]
+        assert first["kind"] == "empty-result", outcome["attempts"]
+        assert "population" in first["detail"], first["detail"]
+
+    def test_the_empty_cells_of_a_csv_dataset_are_its_own(self, app, tmp_curio, tmp_path):
+        """A CSV dataset whose ``notes`` are empty or ``NA`` in its first rows,
+        which pandas reads as missing, as the loader reads them."""
+        data = tmp_path / "notes.csv"
+        data.write_text("name,notes,count\nLoop,,1\nPilsen,,2\nHyde Park,NA,3\nBridgeport,open late,4\n",
+                        encoding="utf-8")
+        loader = 'import pandas as pd\nreturn pd.read_csv(curio_data_path("imported.xnotes"))'
+        output = {
+            "kind": "table", "rowCount": 4,
+            "columns": [{"name": "name", "dtype": "str"}, {"name": "notes", "dtype": "unknown"},
+                        {"name": "count", "dtype": "int"}],
+            "sampleRows": [{"name": "Loop", "notes": None, "count": 1}, {"name": "Pilsen", "notes": None, "count": 2},
+                           {"name": "Hyde Park", "notes": None, "count": 3}],
+        }
+        events, outcome, inputs = _a_loader_round(
+            app, loader, dataset_id="imported.xnotes", path=data, fmt="csv", output=output,
+        )
+        assert [a["kind"] for a in outcome["attempts"]] == ["executed"], outcome["attempts"]
+        assert outcome["verdict"] == "pass"

@@ -959,20 +959,22 @@ def _catalog_listing_rows(user_key: str, project_id: str, params: dict, *, user=
             "installed": bool(item.get("installed")),
             "description": (item.get("description") or "")[:_CATALOG_DESC_MAX_CHARS],
         }
-        # dev/114 (DEC-072): the resolved data path — the listing already
-        # confined it to the allowed read roots (#143 chokepoint) — and the
-        # domain's ONE loader recipe for it. These are the only local paths
-        # generated node content may open; the grounding gate checks against
-        # the same listing, so a row here is grounded by construction.
+        # dev/114 (DEC-072): a row whose data file the listing resolved (it
+        # confined the file to the allowed read roots, the #143 chokepoint)
+        # carries the domain's ONE loader recipe, by the dataset's id, which
+        # the sandbox resolves at run time; the grounding gate checks against
+        # the same listing, so a row here is grounded by construction. Never
+        # the file's path on the server: it names the store of the account
+        # that holds the dataset, the dataflow owner's for an editor, and a
+        # Dataset Finder said it back to one (dev check of 11-30, side
+        # finding 5).
         path = item.get("path")
         if isinstance(path, str) and path.strip():
-            row["path"] = path
-            snippet = item.get("loaderSnippet")
-            if not (isinstance(snippet, dict) and isinstance(snippet.get("code"), str)):
-                from utk_curio.backend.app.datasets.domain.catalog_item import loader_snippet
+            from utk_curio.backend.app.datasets.domain.catalog_item import loader_line_by_id
 
-                snippet = loader_snippet(item.get("format"), path)
-            row["loader"] = snippet.get("code")
+            loader = loader_line_by_id(item)
+            if loader:
+                row["loader"] = loader
         rows.append(row)
     return rows
 
@@ -1888,7 +1890,7 @@ def search_provider() -> str | None:
         return None
     if provider is None:
         return None
-    host, port = provider
+    host, port = provider[1], provider[2]
     if ":" in host:
         host = f"[{host}]"
     return host if port is None else f"{host}:{port}"

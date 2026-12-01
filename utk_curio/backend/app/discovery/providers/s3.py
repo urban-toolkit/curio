@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import BinaryIO, ClassVar, Iterator
 from urllib.parse import quote
 
+from utk_curio.backend.app.common.egress_policy import on_base
 from utk_curio.backend.app.common.safe_paths import is_within
 from utk_curio.backend.app.discovery.domain.errors import DownloadTooLarge, ProviderError, ResourceNotFound
 from utk_curio.backend.app.discovery.domain.manifest import DiscoverySourceManifest
@@ -97,7 +98,7 @@ class S3Storage:
     def file_url(self, relpath: str) -> str:
         validate_relpath(relpath)
         url = f"{self.base}/{quote(self.prefix + relpath, safe='/')}"
-        if not url.startswith(self.base + "/"):
+        if not on_base(url, self.base):
             raise ResourceNotFound("not a file of this source")
         return url
 

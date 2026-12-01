@@ -1,0 +1,43 @@
+{
+  "description": "Scenario names, and how the rule of scenarioNames.ts reads each: every run of white space one space and none at either end, and the case folded, so two names whose keys are equal read alike. src/tests/contracts/scenarioNamesCases.test.ts runs every case through scenarioNames.ts and through the canvas's check of a set's names (scenarioNameProblem, utils/scenarios/scenarioEdits.ts), and backend/tests/test_agents/test_scenario_name_cases.py through the agents' (agents/domain/labels.py scenario_key, proposals/plan_scenarios.py name_taken). White space is what Python's str.split() splits on, and the case is folded as Python's str.casefold() folds it.",
+  "keys": [
+    {"name": "a name", "given": "Cool roofs", "key": "cool roofs"},
+    {"name": "spaces at either end", "given": "  Cool roofs  ", "key": "cool roofs"},
+    {"name": "a run of spaces inside", "given": "Cool   roofs", "key": "cool roofs"},
+    {"name": "a tab", "given": "Cool\troofs", "key": "cool roofs"},
+    {"name": "a line break", "given": "Cool\nroofs", "key": "cool roofs"},
+    {"name": "a no-break space", "given": "Cool roofs", "key": "cool roofs"},
+    {"name": "a thin space", "given": "Cool roofs", "key": "cool roofs"},
+    {"name": "an ideographic space", "given": "Cool　roofs", "key": "cool roofs"},
+    {"name": "a next line, white space to Python and not to a JavaScript pattern's \\s", "given": "Cool\u0085roofs", "key": "cool roofs"},
+    {"name": "a unit separator, white space to Python and not to a JavaScript pattern's \\s", "given": "Cool\u001froofs", "key": "cool roofs"},
+    {"name": "a zero width space, which is no white space", "given": "Cool​roofs", "key": "cool​roofs"},
+    {"name": "a byte order mark, white space to a JavaScript pattern's \\s and not to Python", "given": "﻿Cool roofs", "key": "﻿cool roofs"},
+    {"name": "capitals", "given": "COOL ROOFS", "key": "cool roofs"},
+    {"name": "a sharp s folds to ss", "given": "Straße", "key": "strasse"},
+    {"name": "the ss it folds to", "given": "STRASSE", "key": "strasse"},
+    {"name": "a capital sigma at a word's end", "given": "ΟΔΟΣ", "key": "οδοσ"},
+    {"name": "a final sigma folds as any sigma", "given": "οδος", "key": "οδοσ"},
+    {"name": "a ligature folds to its letters", "given": "ﬁelds", "key": "fields"},
+    {"name": "a capital I with a dot", "given": "İzmir", "key": "i̇zmir"},
+    {"name": "Cherokee folds to its capitals", "given": "ꮳꮃꭹ", "key": "ᏣᎳᎩ"},
+    {"name": "Cherokee capitals stay", "given": "ᏣᎳᎩ", "key": "ᏣᎳᎩ"},
+    {"name": "an accent stays", "given": "Café", "key": "café"},
+    {"name": "no name", "given": "", "key": ""},
+    {"name": "white space alone", "given": " \t  ", "key": ""}
+  ],
+  "alike": [
+    {"name": "case and a run of spaces", "names": ["Cool roofs", "cool  ROOFS"]},
+    {"name": "spaces at either end", "names": ["Cool roofs", " Cool roofs "]},
+    {"name": "a tab and a no-break space", "names": ["Cool\troofs", "Cool roofs"]},
+    {"name": "a sharp s and ss", "names": ["Straße", "STRASSE"]},
+    {"name": "final and capital sigma", "names": ["οδος", "ΟΔΟΣ"]}
+  ],
+  "apart": [
+    {"name": "a space taken out", "names": ["Cool roofs", "Coolroofs"]},
+    {"name": "a letter taken out", "names": ["Cool roofs", "Cool roof"]},
+    {"name": "an accent", "names": ["Café", "Cafe"]},
+    {"name": "an accent written as its own mark", "names": ["Café", "Café"]},
+    {"name": "a zero width space", "names": ["Cool roofs", "Cool ​roofs"]}
+  ]
+}

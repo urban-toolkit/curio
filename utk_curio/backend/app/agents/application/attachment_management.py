@@ -68,7 +68,7 @@ def _solves_nodes(user_key: str, spec: dict, coord: str, m) -> bool:
         return False
 
 
-def _attachment_card(spec: dict, record: dict, user_key: str, *,
+def _attachment_card(spec: dict, record: dict, user_key: str, *, project_id: str,
                      waits: dict | None = None, solves: dict | None = None,
                      searches: dict | None = None) -> dict:
     """Attachment record + a resolved name/hooks for its source template (best-effort).
@@ -80,7 +80,8 @@ def _attachment_card(spec: dict, record: dict, user_key: str, *,
 
     A listing of many cards hands each the same *waits*
     (``dataset_resolution.waiting_on_user`` of *spec*), *searches*
-    (``dataset_resolution.waiting_for_search``) and *solves*, each agent's
+    (``dataset_resolution.waiting_for_search``, by what the dataflow
+    *project_id* lists, ``listed_of``) and *solves*, each agent's
     ``solvesNodes`` by its coord, filled as the listing meets it: each is
     read once per listing, not once per card.
     """
@@ -89,7 +90,8 @@ def _attachment_card(spec: dict, record: dict, user_key: str, *,
     if waits is None:
         waits = agents_dataset_resolution.waiting_on_user(spec)
     if searches is None:
-        searches = agents_dataset_resolution.waiting_for_search(spec)
+        searches = agents_dataset_resolution.waiting_for_search(
+            spec, agents_dataset_resolution.listed_of(user_key, project_id, spec))
     if solves is None:
         solves = {}
     if coord not in solves:
@@ -148,9 +150,10 @@ def _attachment_card(spec: dict, record: dict, user_key: str, *,
         # source, for the Finder and the chats that asked: the same waits, of
         # a search. Empty when it waits for none.
         "waitsForSearch": list(searches.get(record.get("attachmentId"), [])),
-        # A Dataset Finder's record of its node's source, or null.
+        # A Dataset Finder's record of its node's source, as every reader
+        # reads it (``dataset_resolution.record_as_read``), or null.
         "sourceRecord": (
-            record.get(agents_dataset_resolution.RECORD_KEY)
+            agents_dataset_resolution.record_as_read(record.get(agents_dataset_resolution.RECORD_KEY))
             if isinstance(record.get(agents_dataset_resolution.RECORD_KEY), dict) else None
         ),
         # Whether a node's Solve from this agent's chat goes ahead.
@@ -178,7 +181,7 @@ def list_project_attachments(user_key: str, project_id: str, *, writes: bool = T
         if spec is None:
             raise AgentServiceError(f"project {project_id!r} has no spec", 404)
         attachments.prune_orphaned_attachments(spec)
-        return _cards(spec, attachments.list_attachments(spec), user_key)
+        return _cards(spec, attachments.list_attachments(spec), user_key, project_id)
     spec = agents_spec_reads._live_spec_or_404(user_key, project_id)
     # A node or a connection removed on a canvas bound to the dataflow's doc
     # takes its attachments with it here, and their transcripts (dev/32): no
@@ -193,17 +196,20 @@ def list_project_attachments(user_key: str, project_id: str, *, writes: bool = T
     # reconciled to "interrupted" the first time anyone reads it.
     for record in records:
         agents_session._reconcile_solve_session(user_key, project_id, spec, record)
-    return _cards(spec, records, user_key)
+    return _cards(spec, records, user_key, project_id)
 
 
-def _cards(spec: dict, records: list[dict], user_key: str) -> list[dict]:
+def _cards(spec: dict, records: list[dict], user_key: str, project_id: str) -> list[dict]:
     """Each of *records* as its card, who waits for the user read once, for a
-    pick and for another search, and each agent's ``solvesNodes`` once, for
-    every card that agent has."""
+    pick and for another search, by what the dataflow *project_id* lists
+    (``dataset_resolution.listed_of``), and each agent's ``solvesNodes`` once,
+    for every card that agent has."""
     waits = agents_dataset_resolution.waiting_on_user(spec)
-    searches = agents_dataset_resolution.waiting_for_search(spec)
+    searches = agents_dataset_resolution.waiting_for_search(
+        spec, agents_dataset_resolution.listed_of(user_key, project_id, spec))
     solves: dict[str, bool] = {}
-    return [_attachment_card(spec, r, user_key, waits=waits, solves=solves, searches=searches) for r in records]
+    return [_attachment_card(spec, r, user_key, project_id=project_id, waits=waits, solves=solves,
+                             searches=searches) for r in records]
 
 
 def attach_agent(user_key: str, project_id: str, coord: str, target: object) -> dict:
@@ -261,7 +267,7 @@ def attach_agent(user_key: str, project_id: str, coord: str, target: object) -> 
     except AttachmentError as exc:
         raise AgentServiceError(str(exc), 400) from exc
     dataflow_docs.write(user_key, project_id, spec, agents_spec_reads._person(user_key, "attachment"))
-    return _attachment_card(spec, record, user_key)
+    return _attachment_card(spec, record, user_key, project_id=project_id)
 
 
 def detach_agent(user_key: str, project_id: str, attachment_id: str) -> dict:
@@ -295,7 +301,7 @@ def update_attachment_intent(
     if record is None:
         raise AgentServiceError(f"attachment {attachment_id!r} not found", 404)
     dataflow_docs.write(user_key, project_id, spec, agents_spec_reads._person(user_key, "attachment"))
-    return _attachment_card(spec, record, user_key)
+    return _attachment_card(spec, record, user_key, project_id=project_id)
 
 
 def update_attachment_title(
@@ -311,7 +317,7 @@ def update_attachment_title(
     if record is None:
         raise AgentServiceError(f"attachment {attachment_id!r} not found", 404)
     dataflow_docs.write(user_key, project_id, spec, agents_spec_reads._person(user_key, "attachment"))
-    return _attachment_card(spec, record, user_key)
+    return _attachment_card(spec, record, user_key, project_id=project_id)
 
 
 def get_attachment_session(user_key: str, project_id: str, attachment_id: str) -> dict:

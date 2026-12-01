@@ -168,6 +168,20 @@ def test_the_token_goes_to_hugging_face_alone_and_is_never_printed(shipped):
     assert plain.get_header("Authorization") is None
 
 
+@pytest.mark.parametrize("newurl", [
+    f"https://elsewhere.example\\@huggingface.co/{REPOSITORY}/resolve/{REVISION}/model.safetensors",
+    f"https://hu\tggingface.co/{REPOSITORY}/resolve/{REVISION}/model.safetensors",
+    f"http://huggingface.co/{REPOSITORY}/resolve/{REVISION}/model.safetensors",
+])
+def test_a_redirect_takes_the_token_only_to_hugging_faces_own_origin(newurl):
+    """Its own origin as every HTTP client reads the URL: https, on its host
+    and port."""
+    handler = _script().TokenOnHuggingFace(TOKEN)
+    request = urllib.request.Request(f"https://huggingface.co/{REPOSITORY}/resolve/{REVISION}/model.safetensors")
+    redirected = handler.redirect_request(request, io.BytesIO(), 302, "Found", {}, newurl)
+    assert redirected.get_header("Authorization") is None
+
+
 def test_a_file_whose_digest_does_not_match_is_not_placed(shipped):
     code, out, err = _run(shipped, PACKAGE_ID, opener=_HuggingFace({**FILES, "config.json": b"{}"}))
 

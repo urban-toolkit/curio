@@ -216,6 +216,14 @@ dataset {title} is already installed in this project: tell the user instead of p
 
 proposal {proposal_id} created to install dataset {name}; it awaits the user's explicit review: do NOT assume it was installed
 
+## mint.loader-write-waits-for-the-owner
+
+the loader was not written: it reads {datasets}, which this dataflow does not hold, and only {owner}, who owns the dataflow, adds datasets to it. Curio asked {owner} to add them, and the loader waits for that review: once they are added, Solve this node in the loader's chat builds it. Tell the user so, and do NOT write the loader again
+
+## mint.loader-create-waits-for-the-owner
+
+the loader was not created: it reads {datasets}, which this dataflow does not hold, and only {owner}, who owns the dataflow, adds datasets to it. Curio asked {owner} to add them: once they are added, the loader can be created. Tell the user so, and do NOT create it again
+
 ## mint.package-miss-hint
 
 use the dirName that follows 'package' in the parentheses that end its line of the 'Installed but NOT enlisted in this project' list
@@ -1135,6 +1143,14 @@ edges[{i}].{field} {view}: no map or plot of {endpoint} has an id; name the view
 
 {read_at}: loads {dataset} ({title}), a dataset of the Data Catalog that this dataflow does not hold, that neither this loader's goal nor the dataflow's task names, and that nobody picked for this loader, whose Dataset Finder found nothing to pick; load a dataset of the dataflow, one the goal or the task names, or one picked for this loader, or say in one line which source this loader needs
 
+## grounding.not-tied-to-the-picked-loader
+
+{read_at}: loads {dataset} ({title}), a dataset of the Data Catalog that this dataflow does not hold, that neither this loader's goal nor the dataflow's task names, and that is not the source the user picked for this loader; load that source (sourceGrounding.confirmedSource), and beside it only a dataset of the dataflow or one the goal or the task names
+
+## grounding.not-tied-to-the-named-loader
+
+{read_at}: loads {dataset} ({title}), a dataset of the Data Catalog that this loader does not name: its Data widget or its goal names {named}, and no other dataset may stand in for it; load {named}, or say in one line which source this loader needs
+
 ## grounding.path-from-prefix
 
 {where}: the file name is composed at run time from a prefix; write the complete path as one literal so it can be grounded
@@ -1273,7 +1289,7 @@ dataset candidates are shown to the user to choose from: do not add a node in th
 
 ## grounding.hint-catalog-search
 
-a `path` from a catalog.search row (granted: search first)
+a dataset's `loader` line from a catalog.search row, which loads it by its id (granted: search first)
 
 ## grounding.hint-discover
 
@@ -1297,7 +1313,7 @@ a saved connection key by name: {use_lines}
 
 ## grounding.source-rule
 
-Load catalog datasets ONLY by their id, written as a string in {dataset_calls} (a collection's in {collection_calls}), as each row's `use` line does: the sandbox resolves it. Open ONLY the local paths listed (catalogDatasets[].path or userPaths), and fetch ONLY these URLs (verifiedUrls). Never invent a filename, never assume a file exists, never write a URL from memory: the runtime refuses ungrounded content. If none of these fits the intent, return a one-line explanation of what source is missing instead of code.{keyed_host}{synthetic}{typed_values}
+Load catalog datasets ONLY by their id, written as a string in {dataset_calls} (a collection's in {collection_calls}), as each row's `use` line does: the sandbox resolves it. Open ONLY the local paths the user typed (userPaths), and fetch ONLY these URLs (verifiedUrls). Never invent a filename, never assume a file exists, never write a URL from memory: the runtime refuses ungrounded content. If none of these fits the intent, return a one-line explanation of what source is missing instead of code.{keyed_host}{synthetic}{typed_values}
 
 ## grounding.source-rule-keyed-host
 
@@ -1375,6 +1391,10 @@ The project's Data Catalog as catalog.search returned it
 
 The Data Catalog listing was empty or unavailable: the catalog lane must stay empty; say so.
 
+## dataset.finder-named-not-listed
+
+The node names {ids} by id, and the Data Catalog listing of the person this search is for holds no dataset by {that_id}: no row of the catalog input is {that_dataset}, whatever its title, and whether or not this dataflow lists it. Never say that a row is what the node names, or that the node loads a row: rank each row by the data the node's goal describes, and say that the listing holds no dataset by {that_id}.
+
 ## dataset.discovery-searched
 
 The Discovery Catalog's portals as discovery.search returned them for this need
@@ -1414,6 +1434,10 @@ once the Solve running on the plan ends, press its row's Solve in the {name}'s c
 ## dataset.pick-press-row-solve
 
 press its row's Solve in the {name}'s chat to build {node} from it
+
+## dataset.pick-download-failed
+
+{failed} Pick another row.
 
 ## delegate.content-not-written
 
@@ -1678,6 +1702,18 @@ the URL composed from the code's url + params; the saved key was sent in place o
 ## solve.key-not-saved
 
 no connection key named {names} is saved; not probed
+
+## solve.key-saved-for-another-origin
+
+the connection key {name} is saved for {origin}, and this request goes to {target}: a saved key goes only to its host over https on the default port, so the probe sent nothing
+
+## solve.key-saved-for-no-host
+
+the connection key {name} is saved for no host, so it goes to none: the probe sent nothing
+
+## solve.key-request-host-unread
+
+HTTP clients read this request's host in different ways, so no saved key goes to it: the probe sent nothing
 
 ## solve.keyed-note-code-delivery
 

@@ -338,9 +338,10 @@ class TestNothingUsableAndNothingTiedSpendsNoRound:
         self, client, user_and_token, tmp_curio, monkeypatch, said
     ):
         """Over the session's two passes the Finder is asked once (twice for
-        a block that does not parse), and no pass writes a round. Every other
-        model call is the dependent node's own, which a Solve writes in each
-        pass while its upstream waits, as for any loader that waits."""
+        a block that does not parse), and no pass writes a round. No other
+        model is asked: since step 5.16 the upstream rule holds the dependent
+        node back while the loader waits, so its builder is asked in no pass
+        (test_solve_waits_upstream.py). On main it was asked in each."""
         user, token = user_and_token
         replies, asks = _finder_says(user, said)
         h = _Harness(client, user, token, monkeypatch, discover_replies=replies, dl_replies=INVENTED)
@@ -348,7 +349,7 @@ class TestNothingUsableAndNothingTiedSpendsNoRound:
         body = h.solve()
         load = body["results"][h.load]
         dependents = [call for call in h.model_calls[before:] if f'"nodeId": "{h.stats}"' in (call or "")]
-        assert _asked(h, before) == (asks, 0, asks + len(dependents)), (_asked(h, before), len(dependents), load)
+        assert dependents == [] and _asked(h, before) == (asks, 0, asks), (_asked(h, before), len(dependents), load)
         assert (load.get("status"), load.get("reason")) == ("pending", f"awaiting a source: {FOUND_NOTHING}"), load
         assert body["results"][h.stats]["status"] == "pending"
 
@@ -1171,13 +1172,13 @@ class TestTheRecordOfAFinderThatFoundNothing:
     def test_a_pick_or_candidates_that_came_while_the_finder_ran_are_never_written_over(self, status):
         record = {"status": status, "discoveryId": "card-1", "askers": ["chat-a"], "askedBy": "chat-a"}
         spec = _a_finder_holding(json.loads(json.dumps(record)))
-        assert dr.mark_found_nothing(spec, "finder", detail="nothing usable", asked_by="chat-b") is None
+        assert dr.mark_found_nothing(spec, "finder", detail="nothing usable", listed=set(), asked_by="chat-b") is None
         finder = attachments.get_attachment(spec, "finder")
         assert (finder[dr.RECORD_KEY], finder["revision"]) == (record, 1)
 
     def test_a_card_the_record_named_before_the_ask_stays_named(self):
         spec = _a_finder_holding({"status": dr.STATE_NOT_NEEDED, "skippedBecause": "a path", "discoveryId": "older-card"})
-        state = dr.mark_found_nothing(spec, "finder", detail="nothing usable", asked_by="chat-b")
+        state = dr.mark_found_nothing(spec, "finder", detail="nothing usable", listed=set(), asked_by="chat-b")
         assert (state["status"], state["discoveryId"]) == (dr.STATE_FOUND_NOTHING, "older-card"), state
 
     def test_a_chat_that_asked_before_stays_an_asker_beside_the_one_that_asks_now(self):
@@ -1186,5 +1187,5 @@ class TestTheRecordOfAFinderThatFoundNothing:
         askers, so the next card reaches both."""
         spec = _a_finder_holding({"status": dr.STATE_FOUND_NOTHING, "detail": "nothing usable",
                                   "askers": ["chat-a"], "askedBy": "chat-a"})
-        state = dr.mark_found_nothing(spec, "finder", detail="nothing usable", asked_by="chat-b")
+        state = dr.mark_found_nothing(spec, "finder", detail="nothing usable", listed=set(), asked_by="chat-b")
         assert dr.askers_of(state) == ["chat-a", "chat-b"], state

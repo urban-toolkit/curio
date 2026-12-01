@@ -125,13 +125,14 @@ def record_dataset_selection(
     node_id = str(target.get("targetId") or "")
     # Before the spec lock, which the add's own write takes.
     added = _add_catalog_picks(user_key, project_id, spec, rows, node_id=node_id, owner_reviews=owner_reviews)
+    listing = _listing_ids(project_id)
     with projects_storage.spec_write_lock(user_key, project_id):
         fresh = agents_spec_reads._live_spec_or_404(user_key, project_id)
         if discovery_id is not None:
             # Newer candidates may have come while the picks were checked.
             _still_offered(agents_spec_reads._record_or_404(fresh, attachment_id), discovery_id, name)
         state = agents_dataset_resolution.record_selection(
-            fresh, attachment_id, rows, picked_from=(part or {}).get("discoveryId"),
+            fresh, attachment_id, rows, picked_from=(part or {}).get("discoveryId"), listing=listing,
         )
         if state is None:
             raise AgentServiceError(f"attachment {attachment_id!r} not found", 404)
@@ -141,12 +142,18 @@ def record_dataset_selection(
         moved = agents_simulation.follow_the_sources(user_key, fresh)
         waiting_plan = agents_simulation.plan_waiting_on(fresh, node_id)
         dataflow_docs.write(user_key, project_id, fresh, agents_spec_reads._person(user_key, "dataset"))
+    # A download that outlasted the confirmation's wait is settled as it
+    # fails, once the pick it is for is recorded, whenever it fails.
+    agents_acquire._follow_the_downloads(user_key, project_id, acquisitions)
     released = next((m for m in moved if m["nodeId"] == node_id and m["state"] == "created"), None)
     payload = {
         "attachmentId": attachment_id,
         "nodeId": target.get("targetId"),
         "status": state["status"],
         "picks": rows,
+        # When the record says so: a tab's card says what the record says
+        # once the record says something newer (a download that failed).
+        "recordedAt": state.get("recordedAt"),
     }
     askers = agents_dataset_resolution.askers_of(state)
     if askers:
@@ -168,6 +175,11 @@ def record_dataset_selection(
     if delegated is not None:
         payload["delegated"] = delegated
     after = _what_comes_next(user_key, rows, state, delegated, waiting_plan)
+    failed = [summary for summary in acquisitions if summary.get("status") == "failed"]
+    if failed and (delegated or {}).get("status") != "acquire-failed":
+        # A download that failed beside a source the node is built from,
+        # said before what comes of the pick.
+        after = f"{_sentence(agents_acquire._acquisition_outcome(failed)['reason'])} {after}"
     if (added or {}).get("status") == ADD_FAILED and delegated is not added:
         # A dataset the pick downloaded or imported that the dataflow would
         # not take, said beside what comes of the pick.
@@ -201,6 +213,17 @@ def _resolved_picks(user_key: str, project_id: str, part: dict | None, picks: ob
         )
     except agents_dataset_resolution.DatasetResolutionError as exc:
         raise AgentServiceError(str(exc), 422) from exc
+
+
+def _listing_ids(project_id: str) -> set[str] | None:
+    """The ids of the Data Catalog listing of the person picking, read as a
+    build reads which datasets a loader's widget and goal name it holds
+    (``grounding._grounding_base``'s ``catalog_ids``): what sent the loader to
+    its card, which its pick takes the place of, is what that listing does
+    not hold (``dataset_resolution.replaced_by_the_pick``). None when it
+    cannot be read."""
+    items = agents_grounding._catalog_listing_items(project_id)
+    return None if items is None else set(agents_grounding._catalog_grounding_refs(project_id, items)[1])
 
 
 def _probe_the_external_picks_again(rows: list[dict]) -> "agents_roster._LazyRoster":
@@ -241,10 +264,68 @@ def settle_source_waits(user_key: str, project_id: str) -> None:
     agents_acquire._settle_discovery_acquisitions(user_key, project_id, keeps_the_pause=True)
 
 
+def decline_source_waits(user_key: str, project_id: str, request: dict) -> None:
+    """The dataflow's owner dismissed *request*: each node whose source waited
+    for her review of its dataset waits no longer, its record keeping what
+    she declined against the node's goal (``dataset_resolution.mark_declined``),
+    which every tab's card says. A plan that waited for such a node places it
+    again; its next build says she declined, and asks her nothing, until a
+    new pick or a changed goal. A request her Apply refused since it stood no
+    more ends so too, its words saying why, for whom (``ended``,
+    ``endedFor``): every editor who asked for it left the dataflow
+    (``editor_requests.ASKER_LEFT``), or the store it copies from is no longer
+    its asker's (``STORE_MOVED``). Registered with the editor requests
+    (``when_dismissed``), which call it with the dataflow's owner key."""
+    from utk_curio.backend.app.projects.models import Project
+    from utk_curio.backend.extensions import db
+
+    project = db.session.get(Project, project_id)
+    owner = project.owner if project is not None else None
+    name = (owner.name or owner.username) if owner is not None else "the owner"
+    if not request.get("datasetId"):
+        return
+    ended = request.get("ended")
+    who = projects_editor_requests.names_said([str(each) for each in request.get("endedFor") or []])
+    left = who if ended == projects_editor_requests.ASKER_LEFT else None
+    moved = who if ended == projects_editor_requests.STORE_MOVED else None
+    with projects_storage.spec_write_lock(user_key, project_id):
+        fresh = dataflow_docs.live(user_key, project_id)
+        if fresh is None or not agents_dataset_resolution.mark_declined(fresh, request, owner=name, left=left,
+                                                                         moved=moved):
+            return
+        agents_simulation.follow_the_sources(user_key, fresh)
+        dataflow_docs.write(user_key, project_id, fresh, dataflow_docs.person(user_key, "dataset"))
+
+
+def release_source_waits(user_key: str, project_id: str, request: dict) -> None:
+    """A request a build of the owner's made (``herBuild``) left her review
+    because the dataflow has no editors left: each node whose source waited
+    on it waits no longer, its pick a source of her store as it is
+    (``dataset_resolution.release_awaited``), since her runs read her store.
+    A plan that waited for such a node goes on from a click: its pause
+    stands, and its Resume builds it. Of an editor's request her own ask
+    joined, only her nodes' waits end (``herNodesOnly``). Registered with the
+    editor requests (``when_withdrawn``), which call it with the dataflow's
+    owner key."""
+    if not request.get("datasetId"):
+        return
+    nodes = set(request.get("nodeIds") or []) if request.get("herNodesOnly") else None
+    with projects_storage.spec_write_lock(user_key, project_id):
+        fresh = dataflow_docs.live(user_key, project_id)
+        if fresh is None or not agents_dataset_resolution.release_awaited(fresh, request, nodes=nodes):
+            return
+        agents_simulation.follow_the_sources(user_key, fresh, keeps_the_pause=True)
+        dataflow_docs.write(user_key, project_id, fresh, dataflow_docs.person(user_key, "dataset"))
+
+
 # The owner's Apply of an editor's request ends the wait of a pick for what it
-# added, at once: the projects package tells what it applied, and imports
+# added, at once, her Dismiss ends it saying she declined, and a request of her
+# build's that leaves her review once no editor is left ends it as it is: the
+# projects package tells what it applied, dismissed or withdrew, and imports
 # nothing of the agents.
 projects_editor_requests.when_applied(settle_source_waits)
+projects_editor_requests.when_dismissed(decline_source_waits)
+projects_editor_requests.when_withdrawn(release_source_waits)
 
 
 #: What a pick's answer says when its Data Catalog dataset waits for the
@@ -311,34 +392,47 @@ def _node_name(user_key: str, project_id: str, spec: dict | None, node_id: str) 
 
 
 def _ask_the_owner(user, project_id: str, rows: list[dict], *, node_id: str, owner: str,
-                   node_name: str | None = None) -> dict | None:
+                   node_name: str | None = None, her_build: bool = False,
+                   node_held: dict | None = None) -> dict | None:
     """An editor's request that the dataflow's *owner* add each of *rows*,
     naming the node *node_id* and its name (*node_name*), which her card
     shows: a dataset of his, which her Apply copies into her store, one of
     the shared catalog, or one of her own, which a card of a run of hers
     offered (``owners_own``: the listing he picked from vouched for each row,
     :func:`_resolved_picks`). A dataset the dataflow holds already needs no
-    request.
+    request. *her_build*: the owner's own ask, for a build of hers
+    (``loader_datasets``), the same request on the same card. *node_held*:
+    a build's, what the node holds as the dataflow holds it
+    (``dataset_resolution.held_by``).
 
     Every row is checked before any is asked for, so a row the requests
     refuse, one no Data Catalog holds any more, refuses the pick (422) and
     leaves no request of its other rows in her review."""
     for row in rows:
-        _asked_of_the_owner(user, project_id, row, node_id=node_id, check=True)
+        _asked_of_the_owner(user, project_id, row, node_id=node_id, check=True, her_build=her_build)
     waiting = []
     for row in rows:
-        if _asked_of_the_owner(user, project_id, row, node_id=node_id, node_name=node_name).get("requested"):
+        answer = _asked_of_the_owner(user, project_id, row, node_id=node_id, node_name=node_name,
+                                     her_build=her_build, node_held=node_held)
+        if answer.get("requested"):
             waiting.append(str(row.get("name") or row["datasetId"]))
             # The pick waits for her review, a dataset he imported into his
             # own store among them: the dataflow holds it once she adds it.
+            # Her name says whose review it waits for, wherever the wait is said,
+            # and the request it waits on is named, so that her answer to it
+            # touches no pick of another request for the same dataset.
             row["awaitsOwner"] = True
+            row["reviewer"] = owner
+            request_id = str((answer.get("request") or {}).get("proposalId") or "")
+            if request_id:
+                row["requestId"] = request_id
         else:
             row["installed"] = True
     return {"status": OWNER_REVIEW, "names": waiting, "owner": owner} if waiting else None
 
 
 def _asked_of_the_owner(user, project_id: str, row: dict, *, node_id: str, node_name: str | None = None,
-                        check: bool = False) -> dict:
+                        check: bool = False, her_build: bool = False, node_held: dict | None = None) -> dict:
     """The editor's request for the dataset of *row* (:func:`_ask_the_owner`),
     or with *check* the request's checks alone, which ask for nothing. A
     refusal is the pick's: the request's own status, or a 422 for a dataset
@@ -348,10 +442,12 @@ def _asked_of_the_owner(user, project_id: str, row: dict, *, node_id: str, node_
     dataset_id = str(row["datasetId"])
     try:
         if check:
-            projects_editor_requests.check(user, project_id, "datasets", dataset_id, add=True, owners_own=True)
+            projects_editor_requests.check(user, project_id, "datasets", dataset_id, add=True, owners_own=True,
+                                           her_build=her_build)
             return {}
         return projects_editor_requests.ask(user, project_id, "datasets", dataset_id, node_id=node_id,
-                                            node_name=node_name, add=True, owners_own=True)
+                                            node_name=node_name, add=True, owners_own=True, her_build=her_build,
+                                            node_held=node_held)
     except projects_editor_requests.RequestError as exc:
         raise AgentServiceError(str(exc), exc.status) from exc
     except DatasetCatalogError as exc:
@@ -373,8 +469,7 @@ def _add_outcome(user_key: str, spec: dict, added: dict | None, waiting_plan: di
     then = _once_it_is_added(user_key, spec, node_id, waiting_plan)
     return {
         "status": OWNER_REVIEW,
-        "reason": f"the pick waits for {added['owner']}, who owns this dataflow, to add {names} from the "
-                  f"requests in the Data Catalog's drawer; {then}",
+        "reason": f"the pick waits {agents_dataset_resolution.owners_review(added['owner'], names)}; {then}",
     }
 
 
@@ -383,15 +478,17 @@ def _once_it_is_added(user_key: str, spec: dict, node_id: str, waiting_plan: dic
     editor's pick asked her for. Her Apply starts no run
     (:func:`settle_source_waits`), so this names the control that does, which
     is on screen once she has added it: the plan's Resume, whose pause stands,
-    or Build & validate plan on a line that holds no Resume while another
-    loader still needs a pick (:func:`_resume_or_start`); the plan row's
-    Solve that left the loader waiting, as for a download
+    or Build & validate plan on a line that holds no Resume
+    (:func:`_resume_or_start`); while another node of the plan waits for a
+    pick, which holds Resume off the line, the added loader's row's Solve,
+    which the line names then, as a download's sentence names it; the plan
+    row's Solve that left the loader waiting, as for a download
     (:func:`_once_it_lands`); outside a plan, Solve this node, in the chat of
     the loader's builder (*spec*'s agent on the node that writes its code),
     or, with none on the loader, the builder to attach first."""
-    if waiting_plan and waiting_plan.get("pausedOn") and not waiting_plan.get("running"):
-        # Her Apply keeps the pause, whose Resume a line may not show while
-        # another loader of the plan still needs a pick.
+    if (waiting_plan and waiting_plan.get("pausedOn") and not waiting_plan.get("running")
+            and not waiting_plan.get("picksWait")):
+        # Her Apply keeps the pause, and its Resume is on the line.
         return _resume_or_start(_plan_agent_name(user_key, waiting_plan["coord"]), "once it is added")
     if waiting_plan:
         return _once_it_lands(user_key, waiting_plan).replace("once it lands", "once it is added")
@@ -428,18 +525,20 @@ def _once_it_lands(user_key: str, waiting_plan: dict | None) -> str:
     downloads or waits for its install (*waiting_plan*, the plan that still
     waits for the node, from ``simulation.plan_waiting_on``): Solve the node
     when no plan waits for it; else nothing settles the source's arrival by
-    itself, so the plan's Resume does when its build paused on the node, or,
-    on a line that holds no Resume while another loader still needs a pick,
-    Build & validate plan (:func:`_resume_or_start`), and the node's row's
-    Solve otherwise. A build that runs on the plan now may pause on the node,
-    or be stopped, which keeps no pause: Resume then, or the start a line
-    that holds no Resume goes on with."""
+    itself, so the plan's Resume does when its build paused on the node, or
+    Build & validate plan on a line that holds no Resume
+    (:func:`_resume_or_start`), and the node's row's Solve otherwise. While
+    another node of the plan waits for the user's pick (``picksWait``), the
+    plan's line holds no Resume, so this names the row's Solve, on the plan's
+    card, which builds the loader then. A build that runs on the plan now may
+    pause on the node, or be stopped, which keeps no pause: Resume then, or
+    the start a line that holds no Resume goes on with."""
     if not waiting_plan:
         return "Solve the node once it lands"
     name = _plan_agent_name(user_key, waiting_plan["coord"])
     if waiting_plan.get("running"):
         return _resume_or_start(name, "once it lands", step=waiting_plan.get("running") == "step")
-    if waiting_plan.get("pausedOn"):
+    if waiting_plan.get("pausedOn") and not waiting_plan.get("picksWait"):
         return _resume_or_start(name, "once it lands")
     return f"once it lands, press its row's Solve in the {name}'s chat to build the loader"
 
@@ -456,11 +555,8 @@ def _resume_or_start(name: str, when: str, *, step: bool = False) -> str:
 
 
 def _sentence(reason: str) -> str:
-    """*reason* as a sentence: capitalized, ending with a period. Every
-    reason a pick's answer gives opens with Curio's own words, never with a
-    name, whose case a sentence never changes ("x8fc-8rcq.geojson")."""
-    reason = reason.strip().rstrip(".")
-    return f"{reason[:1].upper()}{reason[1:]}." if reason else ""
+    """*reason* as a sentence (``dataset_resolution.sentence``)."""
+    return agents_dataset_resolution.sentence(reason)
 
 
 def _what_comes_next(user_key: str, rows: list[dict], state: dict, delegated: dict | None,
@@ -475,6 +571,10 @@ def _what_comes_next(user_key: str, rows: list[dict], state: dict, delegated: di
     promises a build nobody starts."""
     status = (delegated or {}).get("status")
     reason = str((delegated or {}).get("reason") or "")
+    if status == "acquire-failed" and state["status"] == agents_dataset_resolution.STATE_CANDIDATES_PENDING:
+        # Nothing the node can be built from was picked: the card waits for
+        # another pick, and says why.
+        return agent_text.message("dataset.pick-download-failed", failed=_sentence(reason))
     if status in (PLAN_WAITING, "no-builder", "acquire-failed", OWNER_REVIEW, ADD_FAILED):
         return _sentence(reason)
     if status == "delegating":
@@ -587,13 +687,14 @@ def _verdict_words(verification: dict | None) -> str:
 
 #: dev/132: the two rows worth delegating a fetch for — an external row the
 #: probe could read, and a catalog row already installed (its path exists).
-#: A row Curio downloads is never one: it becomes a catalog pick instead.
+#: A row Curio downloads is never one: it becomes a catalog pick instead, and
+#: one whose download failed is no source (``acquireError``).
 def _fetchable_picks(rows: list[dict]) -> list[dict]:
     out = []
     for row in rows or []:
         if not isinstance(row, dict):
             continue
-        if row.get("lane") == "external" and row.get("acquirable"):
+        if row.get("lane") == "external" and (row.get("acquirable") or row.get("acquireError")):
             continue
         if row.get("lane") == "external" and row.get("access") == verify.ACCESS_FETCHABLE:
             out.append(row)

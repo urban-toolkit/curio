@@ -22,8 +22,9 @@ The resolver is injectable so tests never touch the network.
 from __future__ import annotations
 
 import ipaddress
+import re
 import socket
-from urllib.parse import urlparse, urlsplit
+from urllib.parse import unquote, urlsplit
 
 ALLOWED_SCHEMES = ("https", "http")
 DEFAULT_PORTS = {"https": 443, "http": 80}
@@ -79,63 +80,226 @@ def _default_resolver(host: str) -> list[str]:
     return sorted({info[4][0] for info in infos})
 
 
-def trusted_host_of(url: str) -> tuple[str, int | None] | None:
-    """The ``(hostname, port)`` key of an OPERATOR-declared URL (dev/90 A2).
+def trusted_host_of(url: str) -> tuple[str, str, int | None] | None:
+    """The ``(scheme, hostname, port)`` key of an OPERATOR-declared URL (dev/90 A2).
 
     Only deployment configuration may mint this key (today: the
     ``CURIO_SEARCH_URL`` provider template) - never model output, and never a
-    catalog manifest. None when the URL has no usable host.
+    catalog manifest. The URL is read as :func:`check_url` reads the URL it
+    compares with this key (:func:`_trusted_key`): its scheme, its host
+    lowercased in the form DNS is asked it, and its port as written. So the
+    same host and port over another scheme is not the operator's URL. None
+    when the URL has no usable host or no single reading; a port that is not
+    a number raises ``ValueError``, as ``urlsplit`` reads it.
     """
-    try:
-        parsed = urlparse(url)
-    except ValueError:
+    parts = split_unambiguous(url)
+    if parts is None or not parts.hostname:
         return None
-    if not parsed.hostname:
-        return None
-    return (parsed.hostname.lower(), parsed.port)
+    host = _dns_name(parts.hostname)
+    return None if host is None else (parts.scheme, host, parts.port)
+
+
+def _trusted_key(read) -> tuple[str, str, int | None]:
+    """The key :func:`trusted_host_of` mints, of a URL as :func:`_read` read it."""
+    return (read[0].scheme, read[1], read[2])
 
 
 def url_origin(url: str) -> tuple[str, str, int | None] | None:
-    """``(scheme, host, port)`` of *url*, the port defaulted by its scheme, or
-    None for a URL that has none (which then matches nothing).
+    """``(scheme, host, port)`` of *url* as every HTTP client Curio sends
+    through reads it (:func:`_read`), the port defaulted by its scheme, or
+    None for a URL that has none or no single reading (which then matches
+    nothing).
 
     Where a key may go is decided by this one comparison: a redirect keeps a
-    secret header only on the origin it started at, and a Discovery source's
-    token goes only to its own origin.
+    secret header only on the origin it started at, a redirect elsewhere
+    never carries a request's key in its URL, a Discovery source's token goes
+    only to its own origin, and a saved connection key only to the one it is
+    saved for (``source_grounding.key_for``).
     """
+    read = _read(url)
+    if read is None or not read[0].scheme:
+        return None
+    scheme, host, port = read[0].scheme, read[1], read[2]
+    return (scheme, host, port if port is not None else DEFAULT_PORTS.get(scheme))
+
+
+def origin_text(origin: tuple[str, str, int | None]) -> str:
+    """*origin* (:func:`url_origin`) as a URL writes it: ``https://host``,
+    with its port only when it is not its scheme's."""
+    scheme, host, port = origin
+    shown = f"[{host}]" if ":" in host else host
+    default = port is None or port == DEFAULT_PORTS.get(scheme)
+    return f"{scheme}://{shown}" + ("" if default else f":{port}")
+
+
+def url_host(url: str) -> str | None:
+    """The host of *url*, lowercased, in the form DNS is asked it, as every
+    HTTP client Curio sends through reads it (:func:`_read`); None for a URL
+    with no host or no single reading.
+
+    The host a check that keeps a URL to a list of hosts compares
+    (``mapillary.host_allowed``).
+    """
+    read = _read(url)
+    return None if read is None else read[1]
+
+
+def _read(url: str):
+    """*url* as every HTTP client Curio sends through reads it: its parts
+    (:func:`split_unambiguous`), its host lowercased in the form DNS is asked
+    it (:func:`_dns_name`), and its port as written, None when it names none.
+    None for a URL with no single reading, no host, a host the clients encode
+    two ways or refuse, or a port that is not a number.
+
+    The one reading of a URL's host: a key is picked by it (:func:`url_origin`),
+    the address policy resolves it (:func:`check_url`), and a check of a URL
+    against a base (:func:`on_base`) or a list of hosts (:func:`url_host`)
+    compares it."""
+    parts = split_unambiguous(url)
+    if parts is None or not parts.hostname:
+        return None
     try:
-        parts = urlsplit(str(url))
-        scheme, host = parts.scheme.lower(), (parts.hostname or "").lower()
-        port = parts.port if parts.port is not None else DEFAULT_PORTS.get(scheme)
+        port = parts.port
     except ValueError:
         return None
-    return (scheme, host, port) if scheme and host else None
+    host = _dns_name(parts.hostname)
+    return None if host is None else (parts, host, port)
+
+
+#: An ASCII control character. ``urlsplit`` drops a tab or a line break from
+#: anywhere in a URL, and strips control characters in front of one, before it
+#: reads it; the HTTP clients keep them.
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def split_unambiguous(url: str):
+    """``urlsplit(url)``, or None when an HTTP client Curio sends through
+    (requests, over urllib3, and ``urllib.request``) could read *url*
+    otherwise than ``urlsplit`` does, or *url* does not parse.
+
+    They read most URLs alike, and differ in five ways. ``urlsplit`` drops a
+    tab or a line break, and strips control characters in front, before it
+    reads. ``urllib.request`` strips whitespace at either end first. urllib3
+    ends an authority at a backslash, where ``urlsplit`` reads on to the next
+    ``/``. ``urllib.request`` takes the fragment from the last ``#``, where
+    ``urlsplit`` takes it from the first. And requests decodes a
+    percent-escape of a letter, a digit or ``-._~`` in a host, and
+    ``urllib.request`` every escape in it, where ``urlsplit`` keeps the
+    escape. So a URL holding a control character, whitespace at either end,
+    more than one ``#``, a backslash in its authority, or a ``%`` in its host
+    has no single reading.
+    """
+    if not isinstance(url, str) or _CONTROL.search(url) or url != url.strip() or url.count("#") > 1:
+        return None
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return None
+    return None if "\\" in parts.netloc or "%" in (parts.hostname or "") else parts
+
+
+def on_base(url: str, base: str) -> bool:
+    """Whether *url* is on the site *base* names, compared by their parts and
+    never by their text: the same scheme; the same host, lowercased, in the
+    form DNS is asked it (:func:`_dns_name`); the same port, one not written
+    being its scheme's; no user name or password; and, when *base* has a path,
+    a path at it or under it, segment by segment (:func:`_at_or_under`). A URL
+    with no single reading (:func:`split_unambiguous`) is on no base.
+
+    The one check of a URL against a base: a Discovery source's
+    (``BaseProvider.assert_on_base``, a CKAN file, a Hugging Face listing's
+    next page, Overture's catalog, a bucket's file) and a package build's
+    registry (``packages/builder/deps.py``), where remote data names the URL.
+    """
+    here, there = _site(url), _site(base)
+    if here is None or there is None or here[:3] != there[:3]:
+        return False
+    root = there[3].rstrip("/")
+    return not root or _at_or_under(here[3], root)
+
+
+def _site(url: str) -> tuple[str, str, int | None, str] | None:
+    """*url*'s scheme, host as DNS is asked it and port (:func:`url_origin`),
+    and its path; or None for a URL with no single reading, with a user name
+    or password, or whose host IDNA refuses."""
+    parts = split_unambiguous(url)
+    origin = url_origin(url) if parts is not None and "@" not in parts.netloc else None
+    return None if origin is None else (*origin, parts.path)
+
+
+def _dns_name(host: str) -> str | None:
+    """*host*, lowercased, with each label that is not ASCII in its IDNA
+    form, or None for a label the HTTP clients encode two ways or refuse.
+
+    urllib3 encodes a label by IDNA 2008, and the standard library's
+    ``socket`` and ``ssl``, under ``urllib.request``, by IDNA 2003, which maps
+    some labels onto others (``ß`` onto ``ss``). So a label is taken only
+    when both encode it, to the same name."""
+    if host.isascii():
+        return host
+    try:
+        import idna  # what urllib3 encodes a host with; requests depends on it
+    except ImportError:
+        return None
+    labels = []
+    for label in host.split("."):
+        if not label.isascii():
+            try:
+                encoded = idna.encode(label, strict=True, std3_rules=True)
+                if label.encode("idna") != encoded:
+                    return None
+            except UnicodeError:  # idna.IDNAError is one
+                return None
+            label = encoded.decode("ascii")
+        labels.append(label)
+    return ".".join(labels)
+
+
+def _at_or_under(path: str, root: str) -> bool:
+    """Whether *path* is *root* or under it, segment by segment, holding no
+    segment that a client or a server resolves to another place: ``.`` or
+    ``..``, percent-encoded or not, followed by ``;`` parameters or not
+    (Tomcat reads ``..;`` as ``..``), or set off by an encoded slash or a
+    backslash."""
+    if path != root and not path.startswith(root + "/"):
+        return False
+    return not any(
+        segment.split(";", 1)[0] in (".", "..")
+        for segment in re.split(r"[/\\]", unquote(path))
+    )
 
 
 def check_url(
     url: str, *, resolver=None,
-    trusted_host: tuple[str, int | None] | None = None,
+    trusted_host: tuple[str, str, int | None] | None = None,
 ) -> tuple[bool, str]:
-    """``(ok, reason)`` - scheme allowlist + post-DNS address policy.
+    """``(ok, reason)`` - scheme allowlist + post-DNS address policy, on the
+    host every HTTP client Curio sends through reads in *url* (:func:`_read`):
+    a URL with no single reading is refused before anything is resolved, and
+    the name resolved is the one the client asks DNS.
 
-    ``trusted_host`` (dev/90 A2) exempts EXACTLY that (hostname, port) from
-    the address policy: the operator declared the host by configuring it, so
-    a loopback/private search provider (local SearXNG) is reachable. The
-    scheme allowlist still applies, and any OTHER host - including every
-    redirect hop off the provider - gets the full default-deny policy.
+    ``trusted_host`` (dev/90 A2) exempts EXACTLY that (scheme, hostname, port)
+    from the address policy: the operator declared the URL by configuring it,
+    so a loopback/private search provider (local SearXNG) is reachable. The
+    scheme allowlist still applies, and any OTHER scheme, host or port -
+    including every redirect hop off the provider - gets the full
+    default-deny policy.
     """
     resolver = resolver or _default_resolver
     try:
-        parsed = urlparse(url)
+        parts = urlsplit(url)
     except ValueError as exc:
         return False, f"unparseable URL: {exc}"
-    if parsed.scheme not in ALLOWED_SCHEMES:
-        return False, f"scheme {parsed.scheme!r} is not allowed (https/http only)"
-    host = parsed.hostname
-    if not host:
+    if parts.scheme not in ALLOWED_SCHEMES:
+        return False, f"scheme {parts.scheme!r} is not allowed (https/http only)"
+    if not parts.hostname:
         return False, "the URL has no host"
-    if trusted_host is not None and (host.lower(), parsed.port) == trusted_host:
-        return True, ""  # operator-declared provider host (dev/90 A2)
+    read = _read(url)
+    if read is None:
+        return False, "the URL's host or port has no single reading"
+    host = read[1]
+    if trusted_host is not None and _trusted_key(read) == trusted_host:
+        return True, ""  # operator-declared provider URL (dev/90 A2)
     try:
         public_addresses(host, resolver=resolver)
     except EgressRefused as refused:
@@ -195,18 +359,35 @@ def _address_is_public(address: str, host: str) -> tuple[bool, str]:
     return True, ""
 
 
+def _connection_socket(resp):
+    """The socket urllib3's connection of *resp* holds."""
+    return resp.raw._connection.sock  # type: ignore[attr-defined]
+
+
+def _response_socket(resp):
+    """The socket the stream *resp* reads from holds (``socket.makefile``'s
+    reader, under http.client's response)."""
+    return resp.raw._fp.fp.raw._sock  # type: ignore[attr-defined]
+
+
 def _peer_address(resp) -> str | None:
     """The IP this response is actually connected to, or None if unavailable.
 
-    Reaches through requests into urllib3's socket. Best-effort by nature: the
-    attribute chain is private and varies by version, so a None means "could
-    not confirm" rather than "not connected".
+    Reaches through requests into the socket: urllib3's connection holds it,
+    unless the response closes the connection (HTTP/1.0, or ``Connection:
+    close``), when http.client hands the socket to the response and the
+    stream the response reads from holds it. The attribute chains are
+    private and vary by version, so a None means "could not confirm", which
+    :func:`confirm_peer` refuses.
     """
-    try:
-        sock = resp.raw._connection.sock  # type: ignore[attr-defined]
-        return sock.getpeername()[0]
-    except Exception:  # noqa: BLE001 - any failure means "unknown"
-        return None
+    for reach in (_connection_socket, _response_socket):
+        try:
+            sock = reach(resp)
+            if sock is not None:
+                return sock.getpeername()[0]
+        except Exception:  # noqa: BLE001 - any failure means "unknown"
+            continue
+    return None
 
 
 def confirm_peer(resp, url: str, trusted_host=None) -> None:
@@ -225,14 +406,21 @@ def confirm_peer(resp, url: str, trusted_host=None) -> None:
     wire by this point, so a blind GET against an internal service is not
     prevented, only its response is withheld. Closing that needs the
     connection-factory work.
+
+    A response whose peer cannot be read (:func:`_peer_address`) is refused
+    too: the check passes only an address it read and found public.
+
+    The operator's URL is exempt only as :func:`check_url` reads *url*
+    (:func:`_read`, :func:`_trusted_key`): a URL with no single reading is
+    exempt from nothing.
     """
-    parsed = urlparse(url)
-    host = (parsed.hostname or "").lower()
-    if trusted_host is not None and (host, parsed.port) == trusted_host:
+    read = _read(url)
+    host = read[1] if read is not None else ""
+    if trusted_host is not None and read is not None and _trusted_key(read) == trusted_host:
         return
     peer = _peer_address(resp)
     if peer is None:
-        return
+        raise EgressRefused("the address this answer came from could not be read - refused")
     ok, reason = _address_is_public(peer, host)
     if not ok:
         raise EgressRefused(

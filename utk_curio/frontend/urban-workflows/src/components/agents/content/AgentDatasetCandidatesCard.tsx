@@ -104,14 +104,17 @@ function unstopped(text: string | undefined): string {
 
 /** The one warning a row carries, or null: what keeps it from being used as
  * it is. A row Curio downloads, and a link that answered data, carry none
- * but their requirement. A portal download says why, and that its dataset id
- * is not confirmed when its portal did not confirm its coordinate; a link
- * that gave no data says what it answered, in the words of the one label
- * table (`verificationLabel`); a link never checked says so. Exported for
- * tests. */
+ * but their requirement. A row whose download a pick started and that
+ * failed says why, as its pick recorded it (`acquireError`): the server
+ * serves it as no row Curio downloads any more. A portal download says why,
+ * and that its dataset id is not confirmed when its portal did not confirm
+ * its coordinate; a link that gave no data says what it answered, in the
+ * words of the one label table (`verificationLabel`); a link never checked
+ * says so. Exported for tests. */
 export function rowWarning(lane: Lane, row: AgentDatasetCandidateRow): string | null {
   const requirement = unstopped(row.requirement) ? `${unstopped(row.requirement)}.` : null;
   if (lane === "catalog" || row.acquirable) return requirement;
+  if (unstopped(row.acquireError)) return `Download failed: ${unstopped(row.acquireError)}.`;
   if (manualDownload(row)) {
     const why = unstopped(row.accessWhy) || (row.verification?.webPage ? "the data URL answered with a web page" : "");
     const unconfirmed = row.sourceId && row.resourceId ? "its dataset id is not confirmed" : "";
@@ -226,6 +229,20 @@ export function recordedLine(record: AgentDatasetSourceRecord): string {
     .join(", ");
   const next = (record.next ?? "").trim();
   return next ? `Recorded: ${names}. ${next}` : `Recorded: ${names}.`;
+}
+
+/** Whether this tab's *answer* to its pick still says what the Finder's
+ * *record* holds: the record holds nothing newer, and, recorded the same
+ * second, says the same. A download that fails after the pick's wait is
+ * settled on the server, which records it later; the card in every tab,
+ * this one too, then says what the record says. Exported for tests. */
+export function answerStands(
+  answer: AgentDatasetSelection,
+  record: AgentDatasetSourceRecord | null,
+): boolean {
+  if (!answer.recordedAt || !record?.recordedAt) return true;
+  if (record.recordedAt !== answer.recordedAt) return record.recordedAt < answer.recordedAt;
+  return record.status === answer.status;
 }
 
 /** What a closed card says: why nothing is to pick on it any more. *node* is
@@ -636,6 +653,8 @@ export const AgentDatasetCandidatesCard: React.FC<{
     live && record?.next && (record.picks ?? []).length > 0 && (!discoveryId || record.pickedFrom === discoveryId)
       ? record.next
       : null;
+  // This tab's own answer to its pick, while the record holds nothing newer.
+  const answerNote = recorded && answerStands(recorded, record) ? recordedNote(recorded) : null;
 
   return (
     <div
@@ -685,9 +704,9 @@ export const AgentDatasetCandidatesCard: React.FC<{
               None fits? Ask its {finderChat.name}
             </button>
           ) : null}
-          {recorded || serverNote ? (
+          {answerNote || serverNote ? (
             <span className={`${styles.recorded} ${styles.confirmNote}`} role="status">
-              {recorded ? recordedNote(recorded) : serverNote}
+              {answerNote ?? serverNote}
             </span>
           ) : null}
           {recordError ? (

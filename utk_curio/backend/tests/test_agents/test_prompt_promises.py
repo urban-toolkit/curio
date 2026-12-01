@@ -129,6 +129,81 @@ def test_the_dataflow_builder_is_told_the_candidates_appear_in_its_chat():
         assert "this chat" in step and "Use this source" in step, step
 
 
+def test_the_dataflow_builder_promises_candidates_only_for_a_loader_whose_source_is_not_settled():
+    """The dev check of 11-30 (ci-reports/owner-editor-dev-1130/SUMMARY.md,
+    side finding 1): the Builder told the user that a loader's own Dataset
+    Finder would offer candidates in its chat for the id the loader's Data
+    widget named, and none came, since a dataset of the dataflow grounded the
+    build. A build asks a loader's Finder first only when nothing settles its
+    source (``grounding._first_attempt_literals``). A dataset whose id the
+    loader's Data widget holds or its intent writes settles it, and ties its
+    rounds to it, so a round that loads another dataset in its place is
+    refused (``grounding.datasets_named_by``, ``GroundingContext.named``); one
+    the Data Catalog does not hold settles nothing, so the Finder's card comes,
+    and only the user's pick on it builds the loader on another dataset:
+    ``test_no_dataset_swap.py::TestALoaderIsNeverBuiltOnAnotherDataset`` checks
+    both. A title settles a source and ties no round to its dataset. A loader
+    whose source is settled gets no card. So the Builder promises candidates
+    only for a loader whose source is not settled, says what settles one, and
+    never tells the user that every loader's candidates will appear.
+
+    Step 5.24 (ci-reports/batch-dev-1130/SUMMARY.md, side finding 2): what
+    settles one is said in what the Builder can read, its plan and this
+    dataflow (``test_the_dataflow_builder_judges_a_loaders_source_only_by_its_plan_and_its_dataflow``),
+    so of a loader that names an id this dataflow does not list it says
+    candidates may come."""
+    instruction = _prompt(DATAFLOW_BUILDER)
+    assert "each data-loading node's candidates will appear here" not in instruction
+    promise = _sentence(instruction, "its candidates appear in this chat")
+    assert "whose source is not settled" in promise, promise
+    settled = _sentence(instruction, "Its source is settled when")
+    for words in ("the id of a dataset this dataflow lists", "never from another in its place"):
+        assert words in settled, (words, settled)
+    unnamed = _sentence(instruction, "When it names no dataset by its id")
+    for words in ("a dataset this dataflow lists", "a path, a URL or synthetic data its intent names"):
+        assert words in unnamed, (words, unnamed)
+    never = _sentence(instruction, "never built from another dataset in its place")
+    for words in ("an id this dataflow does not list", "unless the user picks one on its card"):
+        assert words in never, (words, never)
+    told = _sentence(instruction, "So: write the plan")
+    assert "never promise candidates for a data-loading node whose source is settled" in told, told
+    assert "may show their candidates here" in told, told
+    asked = _sentence(instruction, "When the user asks about data sources")
+    assert "whose source is not settled" in asked, asked
+
+
+def test_the_dataflow_builder_judges_a_loaders_source_only_by_its_plan_and_its_dataflow():
+    """The batched dev check of 11-30 (ci-reports/batch-dev-1130/SUMMARY.md,
+    side finding 2): rule 7 asked the Builder to judge whether a loader's
+    source is settled by what the Data Catalog holds, and its manifest gives
+    it no tool that reads the Data Catalog. With an id that exists nowhere, it
+    told the user the source was settled, and then the loader's card came.
+    The Builder reads its plan and this dataflow: its chat holds the dataflow
+    block, whose datasets section lists the datasets this dataflow lists
+    (``dataflow_block.writes_code``, ``dataflow-block.md``). So rule 7 judges
+    by those alone, says it cannot tell of a loader that names an id this
+    dataflow does not list, and says nothing of what the Data Catalog holds."""
+    from utk_curio.backend.app.agents.application import dataflow_block
+    from utk_curio.backend.app.agents.domain import agent_text, builtin
+    from utk_curio.backend.app.agents.domain import dataflow_block as block
+
+    manifest = builtin.get_builtin_manifest(DATAFLOW_BUILDER)
+    granted = [tool.id for tool in manifest.tools]
+    assert not [tool for tool in granted if tool.startswith("catalog.")], granted
+    assert dataflow_block.writes_code(granted, manifest), "the Builder's chat no longer reads its dataflow's datasets"
+    listed = agent_text.section(block.PAGE, "datasets")
+    assert listed.startswith("Datasets in this dataflow"), listed
+    instruction = _prompt(DATAFLOW_BUILDER)
+    judged = _sentence(instruction, "Judge whether a data-loading node's source is settled")
+    for words in ("only by what your plan and this dataflow say", "no tool that reads the Data Catalog",
+                  '"Datasets in this dataflow"'):
+        assert words in judged, (words, judged)
+    unknown = _sentence(instruction, "never built from another dataset in its place")
+    assert "you cannot tell whether its source is settled" in unknown, unknown
+    for judgement in ("the Data Catalog holds", "the Data Catalog does not hold"):
+        assert judgement not in instruction, judgement
+
+
 def test_no_agent_is_told_to_declare_a_synthetic_flag_the_gate_ignores():
     """``source_grounding.synthetic_requested`` reads only the user's own words;
     a ``"synthetic": true`` param changes nothing. Neither the Node Builder nor a
@@ -476,3 +551,33 @@ def test_no_agent_is_told_it_proposes_a_change():
     assert any(place.startswith("packages/") and "/skills/" in place for place in places), places
     told = [(where, said) for where, text in texts for said in _proposes_a_change(text)]
     assert not told, f"these tell an agent it proposes a change, which lands at once with its Undo: {told}"
+
+
+def test_the_dataset_finder_leaves_a_rows_requirement_empty_when_the_row_needs_nothing():
+    """A candidate row's requirement is drawn as the row's one warning
+    (``AgentDatasetCandidatesCard.rowWarning``), so what the Dataset Finder
+    writes there reads as what keeps the row from being used. On dev it wrote
+    advice there ("No key expected; public Socrata dataset ... Recommended
+    source for this node."), and the card showed it as the row's warning
+    (ci-reports/lean-chat-dev-1128/SUMMARY.md, side finding 4). So every
+    text that tells the Finder what the field holds says to leave it empty
+    when the row needs nothing: its instruction, which its chat and a
+    delegated ask both run, and the candidates block of ``protocol.md``,
+    which its chat's tail (``content.tail_instruction``) and a delegated
+    ask's reply contract (``delegates._discovery_reply_contract``, with the
+    portals' rows or without) both hold. None of them asks for a requirement
+    "if any", which a model answers with "none needed"."""
+    from utk_curio.backend.app.agents.application.turns import delegates
+    from utk_curio.backend.app.agents.domain import agent_text, builtin
+
+    told = _sentence(_prompt(DATASET_FINDER), "in the row's requirement field, without secrets")
+    assert "leave that field empty when the row needs nothing" in told, told
+    block = agent_text.section(builtin.PROTOCOL_FILE, "dataset-candidates")
+    for name, text in (
+        ("the candidates block", block),
+        ("a delegated ask's contract", delegates._discovery_reply_contract()),
+        ("a delegated ask's contract with the portals", delegates._discovery_reply_contract(portals=True)),
+    ):
+        rule = _sentence(text, "A row's requirement says only")
+        assert 'is empty ("") when it needs nothing' in rule, (name, rule)
+        assert "if any" not in text, (name, text)

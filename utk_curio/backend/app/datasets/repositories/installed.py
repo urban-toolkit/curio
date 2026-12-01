@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +17,80 @@ from utk_curio.backend.app.datasets.domain.catalog_item import (
 from utk_curio.backend.app.datasets.infrastructure.catalog_utils import iso_from_timestamp, stable_id
 from utk_curio.backend.app.datasets.infrastructure.data_size import data_size_bytes
 from utk_curio.backend.app.datasets.domain.errors import DatasetCatalogError
+
+
+def listed_by_the_owner(owner_key: str, project_id: str, *, spec: dict | None = None) -> set[str]:
+    """The ids of the datasets the dataflow *project_id*, which the store
+    *owner_key* holds, lists by its owner's own record
+    (``collaboration.owner_uses``): each folder of her store she put in its
+    refs herself that its refs still name (:func:`_folders_named`, of *spec*
+    when given), read as the id her store gives the folder, by its index or,
+    for a copy of a dataset Curio ships, which the index leaves out
+    (``index.origin_for_dir``), by the copy's manifest. Never the refs of the
+    dataflow's doc alone, which an editor's tab writes too, nor the id a ref
+    pairs a folder with: a folder counts only as a ref names it under the id
+    her store gives it (:func:`folder_id`). An editor's Remove from project
+    writes as him and leaves her record as it was, so a folder no ref names
+    any more lists nothing."""
+    from utk_curio.backend.app.collaboration import owner_uses
+    from utk_curio.backend.app.datasets.repositories import index as index_repo
+
+    record = owner_uses.recorded(owner_key, project_id)
+    folders = {item for kind, item in record.items if kind == owner_uses.DATASETS}
+    named = _ids_naming(owner_key, project_id, spec) if folders else {}
+    if not named:
+        return set()
+    rows = index_repo.safe_sync_rows_by_dir(owner_key)
+    listed: set[str] = set()
+    for folder in folders & set(named):
+        dataset_id = folder_id(owner_key, folder, rows)
+        if dataset_id and dataset_id in named[folder]:
+            listed.add(dataset_id)
+    return listed
+
+
+def folder_id(store_key: str, folder: str, rows: dict) -> str | None:
+    """The id the store *store_key* gives the dataset its folder *folder*
+    holds: by its index (*rows*, by folder) or, for a copy of a dataset Curio
+    ships, which the index leaves out, by the copy's manifest."""
+    row = rows.get(folder)
+    dataset_id = row.dataset_id if row is not None else _manifest_id(store_key, folder)
+    return str(dataset_id) if dataset_id else None
+
+
+def _ids_naming(owner_key: str, project_id: str, spec: dict | None) -> dict[str, set[str]]:
+    """The ids the refs of the dataflow *project_id* name each folder by now,
+    by folder: those of *spec*, else of its spec as the store *owner_key*
+    holds it."""
+    if spec is None:
+        from utk_curio.backend.app.projects import storage
+
+        try:
+            spec = storage.read_spec(owner_key, project_id)
+        except (OSError, ValueError):
+            spec = None
+    dataflow = spec.get("dataflow") if isinstance(spec, dict) else None
+    refs = dataflow.get("datasets") if isinstance(dataflow, dict) else None
+    named: dict[str, set[str]] = {}
+    for ref in refs if isinstance(refs, list) else ():
+        folder = ref.get("dirName") if isinstance(ref, dict) else None
+        if isinstance(folder, str) and folder:
+            named.setdefault(folder, set()).add(str(ref.get("datasetId") or ref.get("id") or ""))
+    return named
+
+
+def _manifest_id(store_key: str, folder: str) -> str | None:
+    """The id the manifest in the folder *folder* of the store *store_key*
+    gives its dataset; None when the folder holds no dataset of the store."""
+    from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
+
+    try:
+        manifest = json.loads((dataset_dir(store_key, folder) / "manifest.json").read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001 - a folder that holds no readable dataset of hers lists nothing
+        return None
+    dataset_id = manifest.get("id") if isinstance(manifest, dict) else None
+    return str(dataset_id) if dataset_id else None
+
 
 class InstalledDatasetRepository:
     def __init__(self, user: Any | None):
@@ -69,11 +144,13 @@ class InstalledDatasetRepository:
         """The key of the store the dataflow's datasets are in, and the refs
         its spec lists. For an editor the owner invited, a ref to a folder of
         her store counts only when she put it in the dataflow herself
-        (``collaboration.owner_uses``): one an editor's change wrote names
-        nothing of hers. A ref with no folder is read only within the read
-        roots (``CatalogListing._ref_paths_in_the_read_roots``). A hosted
-        guest's are those of their own copy of the dataflow, once they have
-        one (``projects/visitor_copies.py``)."""
+        (``collaboration.owner_uses``) and it names the folder by the id her
+        store gives it (:func:`folder_id`): one an editor's change wrote, or
+        one pairing her folder with another id, names nothing of hers. A ref
+        with no folder is read only within the read roots
+        (``CatalogListing._ref_paths_in_the_read_roots``). A hosted guest's
+        are those of their own copy of the dataflow, once they have one
+        (``projects/visitor_copies.py``)."""
         from utk_curio.backend.app.projects import storage, visitor_copies
         from utk_curio.backend.app.projects.services import _user_dir_key
 
@@ -84,9 +161,13 @@ class InstalledDatasetRepository:
         refs = [r for r in refs if isinstance(r, dict)]
         if store_key != _user_dir_key(self.user):
             from utk_curio.backend.app.collaboration import owner_uses
+            from utk_curio.backend.app.datasets.repositories import index as index_repo
 
             hers = owner_uses.recorded(store_key, project.id)
-            refs = [r for r in refs if not r.get("dirName") or hers.dataset(r.get("dirName"))]
+            rows = index_repo.safe_sync_rows_by_dir(store_key) if any(r.get("dirName") for r in refs) else {}
+            refs = [r for r in refs if not r.get("dirName") or (
+                hers.dataset(r.get("dirName"))
+                and folder_id(store_key, str(r["dirName"]), rows) == str(r.get("datasetId") or r.get("id") or ""))]
         return store_key, refs
 
     def list_refs(self, dataflow_id: str | None) -> list[dict[str, Any]]:

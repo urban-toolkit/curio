@@ -175,7 +175,13 @@ def remove_editor(owner, project_id: str, user_id: int) -> List[dict]:
         raise repo.NotFoundError(f"User {user_id} does not edit project {project_id}")
     db.session.commit()
     _tell_the_room(project.id, user_id, WATCHER)
-    return [_entry(row) for row in repo.editors_of(project.id)]
+    editors = repo.editors_of(project.id)
+    if not editors:
+        # No editor is left: what her builds asked her for needs no review.
+        from utk_curio.backend.app.projects import editor_requests
+
+        editor_requests.drop_her_builds(owner, project.id)
+    return [_entry(row) for row in editors]
 
 
 def _tell_the_room(project_id: str, user_id: int, role: str) -> None:

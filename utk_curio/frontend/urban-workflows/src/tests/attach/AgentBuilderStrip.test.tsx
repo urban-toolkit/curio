@@ -827,6 +827,20 @@ describe("AgentBuilderStrip — dev/131 the session, and nodes that depend on yo
     expect(screen.queryByRole("button", { name: "Solve" })).toBeNull();
   });
 
+  it("says a Solve that nothing left could move stopped", () => {
+    // Step 5.17: the server ends a Solve once every node left waits after a
+    // node with no code that it does not build (`endedBy: "held"`). On main
+    // the line read as a plan never solved.
+    render(
+      <AgentBuilderStrip
+        attachment={attachment({ phase: "applied", nodeRuns: { a: "pending", b: "solved" } })}
+        onSolve={jest.fn()}
+        solveEndedBy="held"
+      />,
+    );
+    expect(words()).toHaveTextContent(/^Stopped · nothing left can move$/);
+  });
+
   it("a node that waits on another that waits for a pick waits too: the plan goes to the sources", () => {
     render(
       <AgentBuilderStrip

@@ -37,7 +37,11 @@
  *
  * Once joined, the tab syncs the dataflow's doc, which ``DataflowDocContext``
  * hands the canvas. A change of the tab's role, either way, and a doc the
- * server built anew, start the doc again from the server's. A Curio with no
+ * server built anew, start the doc again from the server's. A change the
+ * server refused for good (``DataflowDocProvider.refused``) is said in a toast
+ * that stays, with a Reload, on every tab that writes the doc, until the tab
+ * leaves the dataflow or its doc starts again; a save asked of the tab says
+ * it again (``sayRefused``), in the one toast. A Curio with no
  * sign-in (``curio_no_auth``, where the shared guest is signed in for
  * everyone) syncs its saved dataflows' docs as any signed-in tab does.
  *
@@ -72,7 +76,8 @@ import {
     subscribeDataflowNames,
 } from "../utils/requestHeaders";
 import { roleIn, writesDoc, type RoomRole } from "./collab/participants";
-import { DataflowDocProvider, KEPT_WAIT_MS } from "./collab/docProvider";
+import { CHANGE_REFUSED_MESSAGE, DataflowDocProvider, KEPT_WAIT_MS } from "./collab/docProvider";
+import { useOptionalToastContext } from "./ToastProvider";
 import {
     ATTACHMENTS_CHANGED_EVENT,
     CONNECTION_DROPPED_EVENT,
@@ -125,6 +130,14 @@ function retire(socket: Socket | null, provider: DataflowDocProvider | null): vo
     provider.listenAgain();
     void provider.whenKept(KEPT_WAIT_MS).then(close, close);
 }
+/** The sign-in *socket*'s handshake names: the token of its `auth`. */
+function signInOf(socket: Socket): string | undefined {
+    const auth: unknown = (socket as { auth?: unknown }).auth;
+    if (!auth || typeof auth !== "object") return undefined;
+    const token = (auth as { token?: unknown }).token;
+    return typeof token === "string" ? token : undefined;
+}
+
 /** The style element that colors everyone else's cursor in the code editors. */
 const CURSOR_STYLE_ID = "curio-remote-cursors";
 /** How many of the room's events a tab keeps, as the server does
@@ -289,6 +302,8 @@ export const CollaborationProvider: React.FC<{ children: React.ReactNode }> = ({
     const socketRef = useRef<Socket | null>(null);
     // The id the socket's handshake named its dataflow by (`dataflowName`).
     const socketNameRef = useRef<string | undefined>(undefined);
+    // The sign-in of the socket the doc started on (`signInOf`).
+    const providerSignInRef = useRef<string | undefined>(undefined);
     const namespaceRef = useRef<string>(DEFAULT_NAMESPACE);
     // The room's list as this tab last drew it, which a change to the editors
     // is read against.
@@ -304,6 +319,23 @@ export const CollaborationProvider: React.FC<{ children: React.ReactNode }> = ({
     const refusedNameRef = useRef<string | undefined>(undefined);
     const remoteHandlersRef = useRef<Map<string, Set<RemoteHandler>>>(new Map());
     const docProviderRef = useRef<DataflowDocProvider | null>(null);
+    // The page's toasts, for a change the server refused for good: none on a
+    // page rendered without them.
+    const toast = useOptionalToastContext();
+    const toastRef = useRef(toast);
+    toastRef.current = toast;
+    // The toast that says a doc keeps none of this tab's changes, with the
+    // doc it describes: it goes with that doc.
+    const refusedToastRef = useRef<{ provider: DataflowDocProvider; dismiss?: () => void } | null>(null);
+
+    /** Take down the toast that says *provider* keeps none of this tab's
+     *  changes, which no longer describes the page once the doc goes. */
+    const forgetRefusal = useCallback((provider: DataflowDocProvider | null) => {
+        const said = refusedToastRef.current;
+        if (!said || said.provider !== provider) return;
+        refusedToastRef.current = null;
+        said.dismiss?.();
+    }, []);
 
     // ------------------------------------------------------------------
     // Read the namespace once.
@@ -330,9 +362,10 @@ export const CollaborationProvider: React.FC<{ children: React.ReactNode }> = ({
     const dropDoc = useCallback(() => {
         const provider = docProviderRef.current;
         docProviderRef.current = null;
+        forgetRefusal(provider);
         provider?.destroy();
         setDocBinding(null);
-    }, []);
+    }, [forgetRefusal]);
 
     /** Start the dataflow's doc on *socket*, joined to *projectId*'s room, as a
      *  tab with *role*: the doc the tab holds, synced again, unless *fresh*
@@ -343,11 +376,15 @@ export const CollaborationProvider: React.FC<{ children: React.ReactNode }> = ({
     ) => {
         const prior = docProviderRef.current;
         const writes = writesDoc(role);
-        if (!fresh && prior && prior.projectId === projectId && prior.roomId === roomId && prior.canWrite === writes) {
+        // The doc's client id is bound on the server to the person who first
+        // named it: a socket of another sign-in starts a doc of its own.
+        if (!fresh && prior && prior.projectId === projectId && prior.roomId === roomId && prior.canWrite === writes
+            && providerSignInRef.current === signInOf(socket)) {
             prior.attach(socket);
             return;
         }
         dropDoc();
+        providerSignInRef.current = signInOf(socket);
         const provider: DataflowDocProvider = new DataflowDocProvider(projectId, {
             canWrite: writes,
             roomId,
@@ -365,11 +402,24 @@ export const CollaborationProvider: React.FC<{ children: React.ReactNode }> = ({
                 if (docProviderRef.current !== provider || socketRef.current !== socket) return;
                 startDoc(socket, projectId, "watcher", true, roomId);
             },
+            // The doc keeps none of this tab's changes now: the tab says so,
+            // an editor's too, which has no save status, and offers the
+            // reload that ends it. A save asked of the tab says it again, in
+            // the one toast, which a close may have taken down.
+            onRefused: () => {
+                if (docProviderRef.current !== provider) return;
+                forgetRefusal(provider);
+                const dismiss = toastRef.current?.showToast(CHANGE_REFUSED_MESSAGE, "error", {
+                    action: { label: "Reload", onClick: () => window.location.reload() },
+                    stay: true,
+                });
+                refusedToastRef.current = { provider, dismiss: typeof dismiss === "function" ? dismiss : undefined };
+            },
         });
         docProviderRef.current = provider;
         setDocBinding({ provider, synced: false });
         provider.attach(socket);
-    }, [dropDoc]);
+    }, [dropDoc, forgetRefusal]);
 
     const closeSocket = useCallback(() => {
         const s = socketRef.current;
@@ -378,6 +428,9 @@ export const CollaborationProvider: React.FC<{ children: React.ReactNode }> = ({
         socketNameRef.current = undefined;
         docProviderRef.current = null;
         roomIdRef.current = undefined;
+        // The tab leaves the dataflow: a toast of its doc's says nothing of
+        // the page now.
+        forgetRefusal(provider);
         setDocBinding(null);
         retire(s, provider);
         setConnected(false);
@@ -385,7 +438,7 @@ export const CollaborationProvider: React.FC<{ children: React.ReactNode }> = ({
         setUsers([]);
         setLockedNodes({});
         setActivity([]);
-    }, []);
+    }, [forgetRefusal]);
 
     const installSocketListeners = useCallback(
         (socket: Socket) => {

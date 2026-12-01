@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
-from typing import Any
+from typing import Any, Callable
 
 from flask import current_app
 
@@ -428,7 +428,9 @@ class DiscoveryService:
             already_held_dataset_id=next(iter(formats.values()), None),
             held_formats=formats,
             parameters=_parameters_for(manifest, detail.resource),
-            unavailable_reason=refusal,
+            # A source can describe what it has no download of, as ArcGIS Hub
+            # describes an item that is no layer.
+            unavailable_reason=refusal or detail.unavailable_reason,
         )
 
     # ── storage ────────────────────────────────────────────────────────────
@@ -1068,6 +1070,12 @@ class DiscoveryService:
         if job is None:
             raise JobNotFound(f"no download job {job_id!r}")
         return job.to_row()
+
+    def when_job_ends(self, job_id: str, told: Callable[[dict[str, Any]], None]) -> bool:
+        """Tell *told* the row of this account's download job *job_id* once it
+        ends, or at once when it ended already. False when this process holds
+        no such job of this account (``jobs.JobStore.when_finished``)."""
+        return job_store.jobs.when_finished(self.user_key, job_id, told)
 
     def cancel_job(self, job_id: str) -> None:
         if not job_store.jobs.cancel(self.user_key, job_id):

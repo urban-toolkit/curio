@@ -97,9 +97,12 @@ describe("AgentAvatarBadge: the dot of an agent that waits for you", () => {
         active={false} onOpen={jest.fn()} onDetach={jest.fn()}
       />,
     );
-    expect(screen.getByRole("img", { name: "Waits for you" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Open chat with Dataset Finder, waits for you" })).toBeInTheDocument();
-    expect(getByTooltip(document.body, "Dataset Finder waits for you")).toBeInTheDocument();
+    // They say which wait it is (aSearchWaitHasItsDot.test.tsx has the other).
+    expect(screen.getByRole("img", { name: "Waits for you to pick a source" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Open chat with Dataset Finder, waits for you to pick a source" }),
+    ).toBeInTheDocument();
+    expect(getByTooltip(document.body, "Dataset Finder waits for you to pick a source")).toBeInTheDocument();
     rerender(
       <AgentAvatarBadge
         attachment={attachment({ name: "Dataset Finder", waitsForYou: [] })}
@@ -122,7 +125,7 @@ describe("AgentAvatarBadge: the dot of an agent that waits for you", () => {
     );
     expect(screen.getAllByRole("img").map((dot) => dot.getAttribute("aria-label"))).toEqual([
       "Researcher is solving in the background",
-      "Waits for you",
+      "Waits for you to pick a source",
     ]);
   });
 });

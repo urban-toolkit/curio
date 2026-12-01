@@ -3,7 +3,8 @@
  * (`useLeavePageGuard`): on a dataflow bound to its doc, a change the server
  * does not have yet, read as the tab closes; on a canvas bound to no doc,
  * changes no one keeps. A bound dataflow the server has every change of
- * closes without a question, though nothing saved it.
+ * closes without a question, though nothing saved it, and so does one whose
+ * change the server refused for good: the tab has said what is lost.
  */
 import { renderHook } from "@testing-library/react";
 
@@ -41,6 +42,16 @@ describe("closing the tab of a dataflow bound to its doc", () => {
 
   test("goes without a question whatever the canvas marked: the doc keeps it", () => {
     renderHook(() => useLeavePageGuard(provider({ now: true }), true));
+
+    expect(closingAsks()).toBe(false);
+  });
+
+  test("goes without a question once the server refused a change for good, so the toast's Reload reloads", () => {
+    // The tab said its changes are lost and offered a reload. A question
+    // here would stand in its way, and the toast has gone once its Reload is
+    // clicked: an editor who cancelled would be left with no sign at all.
+    const refused: any = { isKept: () => false, refused: true };
+    renderHook(() => useLeavePageGuard(refused, false));
 
     expect(closingAsks()).toBe(false);
   });

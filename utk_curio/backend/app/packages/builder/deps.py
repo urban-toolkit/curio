@@ -45,6 +45,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Mapping, Protocol
 
+from utk_curio.backend.app.common.egress_policy import on_base
 from utk_curio.backend.app.execution.code_references import references_as_names
 from utk_curio.backend.app.packages.application import python_modules as packages_python_modules
 from utk_curio.backend.app.packages.builder.models import PackageBuildRequest
@@ -245,9 +246,29 @@ class RegistryFetcher(Protocol):
         """The tarball at *url*; a response over *max_bytes* is refused."""
 
 
+class _OnTheRegistry(urllib.request.HTTPRedirectHandler):
+    """Follows a redirect only to a URL on the registry's base, by the same
+    check as the first request (``egress_policy.on_base``); any other is
+    refused before it is asked."""
+
+    def __init__(self, base: str):
+        super().__init__()
+        self._base = base
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not on_base(newurl, self._base):
+            fp.close()
+            raise DependencyResolutionError(
+                f"refusing non-registry egress to {newurl!r}, where the registry redirected"
+            )
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 class HttpRegistryFetcher:
-    """Fetches from ONE operator-approved https registry — registry egress
-    only (dev/89 §3.4): every URL must live under the configured base."""
+    """Fetches from ONE operator-approved https registry, registry egress
+    only (dev/89 §3.4): every URL must live under the configured base, by
+    the one check of a URL against a base (``egress_policy.on_base``), and so
+    must every URL the registry redirects to (:class:`_OnTheRegistry`)."""
     def __init__(self, registry_url: str):
         base = registry_url.rstrip("/")
         if not base.startswith("https://"):
@@ -255,12 +276,13 @@ class HttpRegistryFetcher:
         self._base = base
 
     def _open(self, url: str, max_bytes: int) -> bytes:
-        if not url.startswith(self._base + "/") and url != self._base:
+        if not on_base(url, self._base):
             raise DependencyResolutionError(
                 f"refusing non-registry egress to {url!r}"
             )
         req = urllib.request.Request(url, headers={"Accept": "application/json, */*"})
-        with urllib.request.urlopen(req, timeout=FETCH_TIMEOUT_SECONDS) as resp:  # noqa: S310 — https + same-origin enforced above
+        opener = urllib.request.build_opener(_OnTheRegistry(self._base))
+        with opener.open(req, timeout=FETCH_TIMEOUT_SECONDS) as resp:  # noqa: S310 — https + same-origin enforced above and on every redirect
             data = resp.read(max_bytes + 1)
         if len(data) > max_bytes:
             raise DependencyResolutionError(f"registry response for {url!r} exceeds the size cap")

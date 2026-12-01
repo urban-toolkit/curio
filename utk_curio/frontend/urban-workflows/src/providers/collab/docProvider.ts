@@ -14,7 +14,10 @@
  *   again with an empty doc (`onReload`).
  * - The tab's own changes are sent once that ack is in, each as an update
  *   whose ack, `{ok, kept}`, says the server has it: `whenKept` waits for every
- *   one sent. Changes made before it are held and sent after it.
+ *   one sent. Changes made before it are held and sent after it, at every
+ *   start, a reconnect's too: one sent sooner would reach the server ahead of
+ *   the changes the start's sync carries, which it builds on, and the doc's
+ *   door would refuse it.
  * - An update the server queued behind others is acked `{ok, queued}` at once
  *   and answered once its batch is applied, by a `yjs_kept` message,
  *   `{projectId, answered, kept}`, which answers that many of the tab's
@@ -22,11 +25,33 @@
  * - Changes sent on a socket that dropped before the server answered them,
  *   and those of a sync the server lost, may not be the server's: they are
  *   not kept until the next start's sync has carried what the server lacks.
+ * - A change any answer but `ok` names is not the server's. One the doc's
+ *   door refused (`invalid_message`) leaves the tab's doc unlike the
+ *   server's, so its next changes would be refused too; one a hosted
+ *   guest's copy could not be made for (`unavailable`) is not in the
+ *   server's doc either. The tab's changes wait in it while the answers to
+ *   what it sent before come in, refused too as they come; then one new sync
+ *   carries what the server lacks, and they go after it. A refusal of what
+ *   that sync carried ends it: the tab says so (`onRefused`), and sends none
+ *   of its changes again until the page reloads (`refused`). Any other
+ *   refusal ends it at once, since no sync on that socket keeps the change
+ *   or can tell it kept: one whose batch raised or whose log write failed
+ *   (`not_kept`) may be in the server's doc with no log of it, which a sync
+ *   would read as kept; the room no longer has the socket (`not_joined`); or
+ *   the socket has no sign-in (`unauthorized`).
+ * - A start answered with another doc (`reload`) while the tab holds a
+ *   change the server does not have ends it too: the change lands on that
+ *   doc no more. A tab that holds none starts again from the server's.
  * - A watcher's tab never sends a change: the server would drop it anyway.
+ *   Nor does it act on a refusal, which can only answer the provider before
+ *   it on the same socket.
  * - Awareness is the tab's presence (`y-protocols/awareness`): its own state is
  *   sent at every change and every renewal, everyone else's comes from the
  *   server, and a disconnect clears them. A provider that is destroyed while
  *   its socket stays (the doc started again) clears its own for the others.
+ *   The tab's presence keeps the client id its awareness was made with, which
+ *   the server binds to this tab's person: Yjs gives the doc another one when
+ *   someone else's struct under it comes in, and the presence stays.
  */
 import * as Y from "yjs";
 import * as decoding from "lib0/decoding";
@@ -78,12 +103,32 @@ export interface DocProviderOptions {
     onReadOnly?: () => void;
     /** The first sync is done: the doc holds the server's. */
     onSynced?: () => void;
+    /** No change of this tab's is kept from now on (`refused`): the server
+     *  refused one again once a new sync carried it, refused one no sync
+     *  keeps, or holds another doc than the one it was made on. None of the
+     *  tab's changes is sent or kept until the page reloads. Called again
+     *  when a save asks it (`sayRefused`). */
+    onRefused?: () => void;
 }
 
 /** How long a wait for the server to keep this tab's changes may take. */
 export const KEPT_WAIT_MS = 10000;
+/** What a tab says once the server refused its change for good (`onRefused`). */
+export const CHANGE_REFUSED_MESSAGE =
+    "Your last change could not be kept, and this tab cannot keep any more. "
+    + "Reload the page to continue from the saved dataflow. Changes not kept are lost.";
 /** How long after a start that failed the tab asks again. */
 const RETRY_MS = 1000;
+/** The refusals of a change that a new sync may keep, which leave it out of
+ *  the server's doc: the doc's door refused it (`invalid_message`), or a
+ *  hosted guest's copy could not be made for it (`unavailable`). A change
+ *  whose batch raised or whose log write failed (`not_kept`) is not one: the
+ *  server's doc may hold it with no log of it, and a new sync would then
+ *  carry nothing and read it as kept. */
+const SYNCED_AGAIN: ReadonlySet<string> = new Set(["invalid_message", "unavailable"]);
+/** The refusals a kept message's other refusals give way to: the tab's role
+ *  first, then a lost sync, which starts a new one at once. */
+const FIRST_REFUSALS = ["read_only", "not_synced"];
 
 const MESSAGE_SYNC = 0;
 const MESSAGE_AWARENESS = 1;
@@ -115,6 +160,9 @@ export class DataflowDocProvider {
     private socket: DocSocket | null = null;
     private joined = false;
     private started = false;
+    /** True once the start on this socket is answered with the server's doc:
+     *  until then the tab's changes wait in it (`holding`). */
+    private startAnswered = false;
     private destroyed = false;
     private held: Uint8Array[] = [];
     private inFlight = 0;
@@ -122,6 +170,16 @@ export class DataflowDocProvider {
      *  unanswered, a sync the server lost): the next start's sync carries
      *  them, and until it is answered they are not kept. */
     private unconfirmed = false;
+    /** Where the tab is with a change the server did not keep:
+     *  - `waiting`: the answers to what it sent before are on their way,
+     *    refused too as they come, and its changes wait in it;
+     *  - `syncing`: one new sync carries what the server lacks, and its
+     *    changes still wait;
+     *  - `confirming`: that sync's answer, and the changes sent after it, are
+     *    on their way: a refusal now is of what it carried;
+     *  - `refused`: the server keeps none of the tab's changes now (`refuse`),
+     *    and the tab sends none of them again. */
+    private refusal: "none" | "waiting" | "syncing" | "confirming" | "refused" = "none";
     private keptWaiters: Array<(kept: boolean) => void> = [];
     private retryTimer: ReturnType<typeof setTimeout> | null = null;
     private readonly options: DocProviderOptions;
@@ -152,6 +210,18 @@ export class DataflowDocProvider {
         this.start();
     }
 
+    /** Whether the server refused this tab's change for good: none of its
+     *  changes is kept until the page reloads. */
+    get refused(): boolean {
+        return this.refusal === "refused";
+    }
+
+    /** Say again that no change of this tab's is kept (`onRefused`), as a
+     *  save asked of the tab does: nothing while the server keeps them. */
+    sayRefused(): void {
+        if (this.refused && !this.destroyed) this.options.onRefused?.();
+    }
+
     /** The socket dropped: nothing is sent until the room joins this tab again,
      *  and everyone else's presence goes. What it carried unanswered is not
      *  kept until the next sync has carried it. */
@@ -159,8 +229,11 @@ export class DataflowDocProvider {
         this.joined = false;
         this.started = false;
         if (this.inFlight > 0) this.unconfirmed = true;
+        // The new sync for a refused change went with the socket: the next
+        // socket's sync is it.
+        if (this.refusal === "syncing" || this.refusal === "confirming") this.refusal = "waiting";
         this.settleInFlight();
-        const others = Array.from(this.awareness.getStates().keys()).filter((id) => id !== this.doc.clientID);
+        const others = Array.from(this.awareness.getStates().keys()).filter((id) => id !== this.awareness.clientID);
         if (others.length) awarenessProtocol.removeAwarenessStates(this.awareness, others, this);
     }
 
@@ -197,6 +270,7 @@ export class DataflowDocProvider {
      *  `KEPT_WAIT_MS`. Whether it was kept. */
     whenKept(timeoutMs: number = KEPT_WAIT_MS): Promise<boolean> {
         if (!this.canWrite || this.destroyed) return Promise.resolve(true);
+        if (this.refused) return Promise.resolve(false);
         if (this.isKept()) return Promise.resolve(true);
         return new Promise<boolean>((resolve) => {
             let done = false;
@@ -216,13 +290,23 @@ export class DataflowDocProvider {
 
     /** Whether every change this tab made is with the server. */
     isKept(): boolean {
-        return this.synced && !this.unconfirmed && this.inFlight === 0 && this.held.length === 0;
+        return this.synced && !this.holdsUnkept();
+    }
+
+    /** Whether the tab holds a change the server may not have: refused, sent
+     *  and unanswered or lost with its socket or its sync, or waiting in it. */
+    private holdsUnkept(): boolean {
+        return this.refusal !== "none" || this.unconfirmed || this.inFlight > 0 || this.held.length > 0;
     }
 
     private start(): void {
         const socket = this.socket;
         if (!socket || !this.joined || this.started || this.destroyed) return;
         this.started = true;
+        this.startAnswered = false;
+        // Every update sent before a refused change is answered: this sync is
+        // the one that carries what the server lacks.
+        if (this.refusal === "waiting" && this.inFlight === 0) this.refusal = "syncing";
         const encoder = encoding.createEncoder();
         encoding.writeVarUint(encoder, MESSAGE_SYNC);
         syncProtocol.writeSyncStep1(encoder, this.doc);
@@ -240,18 +324,26 @@ export class DataflowDocProvider {
             const first = !this.synced;
             this.docId = ack.docId ?? this.docId;
             this.synced = true;
+            this.startAnswered = true;
             // The server's step 1 came before this answer, and what it lacked
             // of this tab's changes went in answer to it, counted in flight.
             this.unconfirmed = false;
+            // The new sync for a refused change: what waited goes after it.
+            if (this.refusal === "syncing") this.refusal = "confirming";
             this.sendHeld();
             this.sendAwareness();
             if (first) this.options.onSynced?.();
-            this.notifyKept();
+            this.afterAnswers();
             return;
         }
         this.started = false;
         if (ack && ack.error === "reload") {
-            this.options.onReload?.(ack.docId ?? null);
+            // The server built its doc anew: what this tab holds that the
+            // server does not lands on it no more, so a tab holding such a
+            // change says so, where starting again would drop it and read
+            // kept. One holding none starts again from the server's.
+            if (this.canWrite && this.holdsUnkept()) this.refuse();
+            else this.options.onReload?.(ack.docId ?? null);
             return;
         }
         // The server could not open the doc now (a dataflow being written, a
@@ -273,8 +365,10 @@ export class DataflowDocProvider {
             const encoder = encoding.createEncoder();
             encoding.writeVarUint(encoder, MESSAGE_SYNC);
             const step = syncProtocol.readSyncMessage(decoder, encoder, this.doc, this);
-            // The server's step 1: what it lacks of this tab's changes.
-            if (step === syncProtocol.messageYjsSyncStep1 && this.canWrite && encoding.length(encoder) > 1) {
+            // The server's step 1: what it lacks of this tab's changes, which a
+            // tab whose change the server refused for good sends no more.
+            if (step === syncProtocol.messageYjsSyncStep1 && this.canWrite && !this.refused
+                && encoding.length(encoder) > 1) {
                 this.send(encoding.toUint8Array(encoder));
             }
         } else if (kind === MESSAGE_AWARENESS) {
@@ -288,20 +382,103 @@ export class DataflowDocProvider {
         const answered = Math.max(0, Number(payload.answered) || 0);
         this.inFlight = Math.max(0, this.inFlight - answered);
         const refused = payload.refused ?? {};
-        if (refused.read_only) {
+        const errors = Object.keys(refused).filter((error) => refused[error]);
+        // One refusal says what the batch's do: a role or a lost sync first,
+        // then one no sync keeps, then one a sync may keep.
+        const error = FIRST_REFUSALS.find((first) => errors.includes(first))
+            ?? errors.find((other) => !SYNCED_AGAIN.has(other)) ?? errors[0];
+        if (error !== undefined) this.refusedBy(error, this.socket);
+        this.afterAnswers();
+    };
+
+    /** The server answered a change of this tab's, sent on *socket*, with
+     *  *error*, or with nothing it names:
+     *  - `read_only`: the tab watches now (`onReadOnly`);
+     *  - `not_synced`: the server lost the tab's sync, and a new one carries
+     *    what it lacks (`lostSync`);
+     *  - one a new sync may keep (`SYNCED_AGAIN`): the tab's changes wait for
+     *    it (`refusedChange`);
+     *  - any other: no sync on the socket keeps the change or can tell it
+     *    kept, so none of the tab's is kept (`refuse`).
+     *  A watcher's provider sends no change, so a refusal it hears answers the
+     *  provider before it on the same socket, and is not its to act on. */
+    private refusedBy(error: string | undefined, socket: DocSocket | null): void {
+        if (!this.canWrite || this.destroyed) return;
+        if (error === "read_only") {
             this.options.onReadOnly?.();
-        } else if (refused.not_synced) {
-            // The server lost this tab's sync: a new one carries what they brought.
-            this.unconfirmed = true;
-            this.started = false;
-            this.start();
+            return;
+        }
+        if (socket !== this.socket) return;
+        if (error === "not_synced") this.lostSync();
+        else if (error !== undefined && SYNCED_AGAIN.has(error)) this.refusedChange();
+        else this.refuse();
+    }
+
+    /** The server lost this tab's sync (a backend that restarted): a new one
+     *  carries what its updates brought. */
+    private lostSync(): void {
+        this.unconfirmed = true;
+        if (this.refusal === "syncing" || this.refusal === "confirming") {
+            // The new sync for a refused change went with it: another starts
+            // once every answer is in.
+            this.refusal = "waiting";
+            return;
+        }
+        if (this.refusal === "waiting") return;
+        this.started = false;
+        this.start();
+    }
+
+    /** The server did not keep one of this tab's updates, and a new sync may
+     *  (`SYNCED_AGAIN`). */
+    private refusedChange(): void {
+        if (this.refusal === "none") {
+            // Not the server's, and the tab's doc may no longer match the
+            // server's: its changes wait in it until one new sync, once every
+            // update sent before is answered, carries what the server lacks.
+            this.refusal = "waiting";
+        } else if (this.refusal === "syncing" || this.refusal === "confirming") {
+            // Refused again, though the new sync carried what the server
+            // lacked: no change of this tab's can be kept.
+            this.refuse();
+        }
+        // While waiting, it is an update sent before the new sync, which
+        // carries it; once refused, there is nothing more to do.
+    }
+
+    /** No change of this tab's is kept from now on: the tab says so, once
+     *  (`onRefused`), and sends none of them until the page reloads. */
+    private refuse(): void {
+        if (this.refusal === "refused") return;
+        this.refusal = "refused";
+        this.notifyKept(false);
+        this.options.onRefused?.();
+    }
+
+    /** After an answer or a sync's start: a refused change's next step, then
+     *  the waits for the server that are over. */
+    private afterAnswers(): void {
+        if (this.inFlight === 0) {
+            if (this.refusal === "waiting") {
+                this.started = false;
+                this.start();
+            } else if (this.refusal === "confirming") {
+                this.refusal = "none";
+            }
         }
         this.notifyKept();
-    };
+    }
+
+    /** Whether this tab's changes wait in it: for its start's answer, for a
+     *  refused change's new sync, or for good. */
+    private holding(): boolean {
+        return !this.startAnswered
+            || this.refusal === "waiting" || this.refusal === "syncing" || this.refusal === "refused";
+    }
 
     private onDocUpdate = (update: Uint8Array, origin: unknown): void => {
         if (this.destroyed || origin === this || !this.canWrite) return;
-        if (!this.synced || !this.joined || !this.socket?.connected) {
+        if (!this.synced || !this.joined || !this.socket?.connected || this.holding()) {
             this.held.push(update);
             return;
         }
@@ -313,12 +490,12 @@ export class DataflowDocProvider {
         origin: unknown,
     ): void => {
         if (origin === this) return;
-        const own = this.doc.clientID;
+        const own = this.awareness.clientID;
         if ([...added, ...updated, ...removed].includes(own)) this.sendAwareness();
     };
 
     private sendHeld(): void {
-        if (!this.held.length) return;
+        if (!this.held.length || this.holding()) return;
         const held = this.held;
         this.held = [];
         this.sendUpdate(Y.mergeUpdates(held));
@@ -343,25 +520,16 @@ export class DataflowDocProvider {
             if (ack && ack.ok && ack.queued) return;
             this.inFlight = Math.max(0, this.inFlight - 1);
             if (this.destroyed) return;
-            if (ack && !ack.ok) {
-                if (ack.error === "read_only") {
-                    this.options.onReadOnly?.();
-                } else if (ack.error === "not_synced" && socket === this.socket) {
-                    // The server lost this tab's sync (a backend that restarted):
-                    // a new one carries what this change brought.
-                    this.unconfirmed = true;
-                    this.started = false;
-                    this.start();
-                }
-            }
-            this.notifyKept();
+            // Kept only when the server says so.
+            if (!ack || !ack.ok) this.refusedBy(ack?.error, socket);
+            this.afterAnswers();
         });
     }
 
     private sendAwareness(): void {
         const socket = this.socket;
         if (!socket || !this.synced || !this.joined || this.destroyed) return;
-        const update = awarenessProtocol.encodeAwarenessUpdate(this.awareness, [this.doc.clientID]);
+        const update = awarenessProtocol.encodeAwarenessUpdate(this.awareness, [this.awareness.clientID]);
         const encoder = encoding.createEncoder();
         encoding.writeVarUint(encoder, MESSAGE_AWARENESS);
         encoding.writeVarUint8Array(encoder, update);

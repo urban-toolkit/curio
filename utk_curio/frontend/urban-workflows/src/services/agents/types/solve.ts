@@ -47,7 +47,7 @@ export interface AgentSolveResult {
   /** dev/106: the batch-level failure reason (the missing-specialist case) —
    * the same text every node's `error` carries; the Solve card shows it once. */
   reason?: string;
-  /** dev/131: how the SESSION ended — complete | stopped | budget | blocked. */
+  /** dev/131: how the SESSION ended: complete | stopped | budget | blocked | held (nothing left could move). */
   endedBy?: string;
   /** dev/131: how many passes the session made. */
   passes?: number;

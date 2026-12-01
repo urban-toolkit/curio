@@ -158,6 +158,20 @@ def summarize(preview: object) -> dict | None:
     return None
 
 
+def table_of_rows(rows: object) -> dict | None:
+    """The summary of a dataset's first *rows*, each a dict of its columns, as
+    :func:`summarize` describes a frame's preview: its columns, in the order
+    the rows first name them, a column a row does not name being null there,
+    and its sample rows. None for no rows."""
+    rows = [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+    if not rows:
+        return None
+    names: list[str] = []
+    for row in rows:
+        names.extend(str(name) for name in row if str(name) not in names)
+    return _from_column_dict({name: [row.get(name) for row in rows] for name in names})
+
+
 def describe(summary: object) -> str:
     """One line for a card or a log: ``table · 77 rows · area_numbe, community…``."""
     if not isinstance(summary, dict):

@@ -12,7 +12,9 @@ changed is that each stage has a name — :meth:`_generation_inputs`,
 as the loop it is.
 
 :meth:`_dashboard_gate`, after :meth:`_map_edits_gate`, ends the loop on a
-pinned tile's spec that loads its own data.
+pinned tile's spec that loads its own data. :meth:`_before_the_run`, just
+before :meth:`_validate`, is the caller's last check of the code, which may
+end the loop with nothing run.
 
 Stage methods are generators (they relay ``node_executed``,
 ``node_download`` and ``round_verdict`` events) and return a control token: ``None`` to proceed
@@ -61,6 +63,10 @@ log = logging.getLogger(__name__)
 
 CONTINUE = "continue"
 BREAK = "break"
+#: The verdict, and the ``stoppedBy``, of rounds a Stop ended before their
+#: next round (``VerifiedRounds.stopped``): nothing is written, and the node
+#: is left as it was.
+STOPPED = "stopped"
 
 
 def _takes(fn, name: str) -> bool:
@@ -78,7 +84,11 @@ def _takes(fn, name: str) -> bool:
 class VerifiedRounds:
     """One node's verified-content loop; :meth:`run` streams it and returns
     the outcome dict (``verdict``, ``evidence``, ``rounds``, ``candidate``,
-    ``delegations``, ``roundsTrace``, ``attempts``, ``stoppedBy``)."""
+    ``delegations``, ``roundsTrace``, ``attempts``, ``stoppedBy``). *stopped*,
+    when given, is asked before each round, and after a last round that
+    failed: whether a Stop ended the rounds (Build & validate's,
+    ``simulation.SimulationDriver._cancelled``, or a Solve's of the whole
+    plan, ``batch.SolveBatch``)."""
 
     #: The few rounds only another source than a dataset tied to the node gave
     #: it, when its Dataset Finder found nothing usable before the first round
@@ -117,10 +127,11 @@ class VerifiedRounds:
         result_summary_fn=None,
         acting_user=None,
         download_failures: dict | None = None,
-        start_source: str = "current content",
+        start_source: str = "current content", stopped=None,
     ):
         self.user_key = user_key
         self.project_id = project_id
+        self.stopped = stopped
         self.spec = spec
         self.node = node
         self.exec_fn = exec_fn
@@ -146,6 +157,7 @@ class VerifiedRounds:
         self.recorded_failure = recorded_failure
         self.carry_forward = carry_forward
         self.result_summary_fn = result_summary_fn
+        self.before_run = None  # the caller's last check of a round's code (:meth:`_before_the_run`)
         self.grounding_base = grounding_base
         self.dataflow_block: str | None = None
         # A runner takes a round's inputs and, as ``refused``, the kind the
@@ -288,6 +300,9 @@ class VerifiedRounds:
                 # The code the node holds is the user's own, which round 0 may
                 # run: a call in it that makes values up is not one a round adds.
                 current=str(self.node.get("content") or ""),
+                # A loader's rounds load what it names, until the user picks
+                # its source.
+                names_of=agents_grounding._names_unless_picked(self.spec, self.node, user_key=self.user_key),
             )
         except Exception:
             log.warning("Grounding context unavailable for node %s", self.node_id, exc_info=True)
@@ -338,6 +353,10 @@ class VerifiedRounds:
             return early
         self.loop_started = self.clock()
         for round_index in range(self.max_rounds):
+            if self.stopped is not None and self.stopped():
+                # A Stop ends the rounds before the next one: the round in
+                # flight finished and is recorded, as at the budget's end.
+                return self._stopped()
             if round_index and (self.clock() - self.loop_started) >= self.node_budget_s:
                 # dev/127: the budget is checked BEFORE a new round is dispatched,
                 # so a round in flight always finishes and is recorded. dev/129:
@@ -371,6 +390,7 @@ class VerifiedRounds:
                 self._map_edits_gate,
                 self._dashboard_gate,
                 self._repeat_check,
+                self._before_the_run,
                 self._validate,
                 self._skipped_edits_check,
                 self._document_check,
@@ -385,6 +405,10 @@ class VerifiedRounds:
                 return token
             if token == BREAK:
                 break
+        if (self.verdict_result or {}).get("verdict", "fail") == "fail" and self.stopped is not None and self.stopped():
+            # A Stop during the last round, or one that ended the rounds:
+            # stopped all the same. Code that passed lands as it passed.
+            return self._stopped()
         return self._finish()
 
     # ── stage: generation ───────────────────────────────────────────────────
@@ -545,6 +569,14 @@ class VerifiedRounds:
         self._carry(refusal)
         return CONTINUE
 
+    def _before_the_run(self):
+        """The caller's last check of the round's code before the sandbox
+        runs it (*before_run*): an outcome that ends the loop with nothing
+        run, such as a loader whose dataset waits for the dataflow owner's
+        answer (``loader_datasets.before_the_run``), or None."""
+        yield from ()
+        return self.before_run(self) if self.before_run is not None else None
+
     def _input_contract_gate(self):
         """dev/128: the shape gate, beside the DEC-072 source gate and before
         the sandbox. A gathered input, a list, used as a frame is provably wrong
@@ -623,21 +655,26 @@ class VerifiedRounds:
 
     def _round_codes(self) -> list[str]:
         """The candidate's code and that of each node of the slice the run
-        goes through, the node and every node it reads from
-        (``run_plan.ancestors``, as the runner takes it), as the run writes
-        each node's code: a dataset widget's id is in no literal call before
-        (node_run_code). A node of another branch does not run, so nothing
-        only it reads is looked up, nor downloaded."""
+        goes through (:meth:`_round_nodes`): the codes whose datasets and
+        collections the run is handed, and no others."""
+        return [code for _node, code in self._round_nodes()]
+
+    def _round_nodes(self) -> list[tuple[dict, str]]:
+        """Each node the run goes through, with its code as the run writes
+        it: the node with the candidate as its code, then each node of the
+        slice, the node and every node it reads from (``run_plan.ancestors``,
+        as the runner takes it), all as the build took them (:attr:`spec`). A
+        dataset widget's id is in no literal call before (node_run_code). A
+        node of another branch does not run, so nothing only it reads is
+        looked up, nor downloaded."""
         from utk_curio.backend.app.execution.run_plan import ancestors
 
         dataflow = self.spec.get("dataflow") or {}
         wanted = ancestors(self.node_id, [e for e in dataflow.get("edges") or [] if isinstance(e, dict)])
-        slice_codes = [
-            node_run_code(n)
-            for n in dataflow.get("nodes") or []
-            if isinstance(n, dict) and n.get("id") in wanted
-        ]
-        return [node_run_code({**self.node, "content": self.candidate}), *slice_codes]
+        candidate = {**self.node, "content": self.candidate}
+        return [(candidate, node_run_code(candidate)), *(
+            (n, node_run_code(n)) for n in dataflow.get("nodes") or [] if isinstance(n, dict) and n.get("id") in wanted
+        )]
 
     def _round_dataset_paths(self):
         """``(paths, formats, problems)`` of the datasets the candidate and
@@ -1013,6 +1050,13 @@ class VerifiedRounds:
             result_shape.created_null_columns(summary, upstream_rows)
             if not result_shape.is_empty(summary) else []
         )
+        if null_created:
+            # A column the datasets this node's code reads hold null in their
+            # own first rows is the data's, not the code's: example 01's
+            # loader returns the labels' empty ``description`` whole.
+            null_created = result_shape.created_null_columns(
+                summary, upstream_rows, sources=self._datasets_read(),
+            )
         if null_created and result_shape.inputs_had_rows(upstream_rows) is not False:
             refusal = result_shape.null_refusal_text(
                 columns=null_created,
@@ -1036,6 +1080,33 @@ class VerifiedRounds:
             self._carry(refusal)
             return CONTINUE
         return None
+
+    def _datasets_read(self) -> list[dict]:
+        """What each dataset the round's own code reads holds in its first
+        rows (``DatasetPreviewService.first_rows``), as many as an input's
+        summary samples, summarized as an input is
+        (``upstream_schema.table_of_rows``): read by the paths the round
+        looked up, a layer group's by its layers'. The datasets its slice
+        reads above the node are its inputs', which their rows describe."""
+        from utk_curio.backend.app.datasets.domain.code_refs import dataset_ids_in_code
+        from utk_curio.backend.app.datasets.domain.layer_group import ids_read
+        from utk_curio.backend.app.datasets.service import DatasetPreviewService
+
+        paths = self.dataset_paths or {}
+        formats = self.dataset_formats or {}
+        reader = DatasetPreviewService()
+        summaries: list[dict] = []
+        code = node_run_code({**self.node, "content": self.candidate})
+        for dataset_id in ids_read(dataset_ids_in_code(code), formats):
+            if not paths.get(dataset_id):
+                continue
+            entry = formats.get(dataset_id)
+            fmt = entry.get("format") if isinstance(entry, dict) else None
+            rows = reader.first_rows(paths[dataset_id], fmt, limit=upstream_schema.MAX_SAMPLE_ROWS)
+            summary = upstream_schema.table_of_rows(rows)
+            if summary is not None:
+                summaries.append(summary)
+        return summaries
 
     # ── stage: the round's record and what the next one carries ─────────────
 
@@ -1195,6 +1266,8 @@ class VerifiedRounds:
                 if isinstance(at_most, int) and not isinstance(at_most, bool) and at_most > 0:
                     self.max_rounds = min(self.max_rounds, at_most)
                     self.rounds_at_most = at_most
+            elif source_state.get("roundsAtMost") == 0:
+                self._no_round_in_its_place(source_state)
             self.rounds_trace.append(
                 f"discovery found no source: {str(source_state.get('detail'))[:160]}"
             )
@@ -1207,17 +1280,45 @@ class VerifiedRounds:
             self.grounding_ctx.requested_dataset_ids |= source_grounding.confirmed_dataset_ids(
                 self.confirmed_source
             )
+        if self.confirmed_source is not None:
+            # The user's pick is the loader's source: its rounds load a
+            # dataset of the listing only when it is tied to the loader, the
+            # pick's own among them, as after its Finder found nothing, and a
+            # refusal of another names the pick.
+            self._tie_to_the_node()
+            if self.grounding_ctx is not None:
+                self.grounding_ctx.picked = True
         if source_state.get("detail"):
             self.rounds_trace.append(f"source: {str(source_state['detail'])[:160]}")
         return None
 
+    def _no_round_in_its_place(self, state: dict) -> None:
+        """The node names datasets none of which is tied to it, and its
+        Dataset Finder could not run (the resolver's ``roundsAtMost`` 0):
+        nothing else stands in for what it names
+        (``grounding.nothing_stands_in_said``), so no round runs. The node ends
+        as one whose rounds were refused for their source, so its Finder is
+        asked again (:meth:`_finish`), and its evidence says no round ran
+        (``noRound``): a Solve asks for it again only once something it reads
+        changes (``SolveBatch._pass_targets``)."""
+        self.max_rounds = 0
+        self.stopped_by = "source"
+        self.verdict_result = {"verdict": "fail", "evidence": {
+            "kind": source_grounding.SOURCE_KIND,
+            "detail": agents_grounding.nothing_stands_in_said(self.grounding_ctx, str(state.get("detail") or "")),
+            "noRound": True,
+        }}
+
     def _tie_to_the_node(self) -> None:
         """The node's Dataset Finder, asked before the first round, found
-        nothing to pick: its rounds build it only from a dataset tied to it
-        (``grounding.datasets_tied_to``: the dataflow's, one its goal or the
-        dataflow's task names, one picked for it, its widget's or its code's),
-        and its builder is handed only those. The Data Catalog listing holds
-        every dataset Curio ships, which says nothing about this node."""
+        nothing to pick, or the user's pick resolved the node: its rounds
+        build it only from a dataset tied to it (``grounding.datasets_tied_to``:
+        the dataflow's, one its goal or the dataflow's task names, one picked
+        for it, its widget's or its code's), and its builder is handed only
+        those. The Data Catalog listing holds every dataset Curio ships, which
+        says nothing about this node. A pick of a Data Catalog dataset is a
+        dataset the user asked for, whose own check holds the code to it
+        (``source_grounding._not_tied``)."""
         if self.grounding_ctx is None:
             return
         task = str(((self.spec or {}).get("dataflow") or {}).get("task") or "")
@@ -1262,6 +1363,26 @@ class VerifiedRounds:
         self.rounds_trace.append(f"awaiting another search: {str(state.get('detail') or '')[:160]}")
         return self._awaiting_source(state, rounds=self.rounds_used, after=str(evidence.get("detail") or "")[:600],
                                      stopped_by=self.stopped_by or "rounds")
+
+    def _stopped(self) -> dict:
+        """The outcome of rounds a Stop ended, before their next round or
+        after a last one that failed: the rounds that ran stay in their
+        trail, and no code is a candidate, so
+        nothing is written, and the node is left as it was
+        (``validate._settle_node_state``). No source is asked for, and no
+        wait is recorded."""
+        self.stopped_by = STOPPED
+        self.rounds_trace.append(f"stopped after round {self.rounds_used}: Stop was pressed")
+        return {
+            "verdict": STOPPED,
+            "evidence": {"kind": STOPPED, "detail": "Stop was pressed"},
+            "rounds": self.rounds_used,
+            "candidate": "",
+            "delegations": self.delegations,
+            "roundsTrace": self.rounds_trace,
+            "attempts": self.attempts,
+            "stoppedBy": STOPPED,
+        }
 
     def _finish(self) -> dict:
         final_evidence = (self.verdict_result or {}).get("evidence") or {}

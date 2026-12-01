@@ -5,6 +5,7 @@
  * A node belongs to at most one scenario, so a scenario is never given a node
  * another scenario holds: the edit is refused, naming that scenario.
  */
+import { scenarioNameKey } from "../../contracts/scenarioNames";
 import { SCENARIO_COLOR_RE, type Scenario, type ScenarioSet } from "./scenarioModel";
 
 /** The colors new scenarios take in turn, picked to tell apart on the canvas. */
@@ -37,8 +38,9 @@ export function nextScenarioName(scenarios: readonly Scenario[], skip: readonly 
 
 /**
  * Why *name* cannot name a scenario of the set *setId*: no two scenarios of a
- * set share a name, whatever their case or the spaces around them. Null when
- * it can; *except* is the scenario being renamed.
+ * set read alike, case and runs of white space aside, as the agents read a
+ * scenario's name (`contracts/scenarioNames.ts`). Null when it can; *except*
+ * is the scenario being renamed.
  */
 export function scenarioNameProblem(
   scenarios: readonly Scenario[],
@@ -47,9 +49,9 @@ export function scenarioNameProblem(
   name: string,
   except?: string,
 ): string | null {
-  const wanted = name.trim().toLowerCase();
+  const wanted = scenarioNameKey(name);
   if (!setId || !wanted) return null;
-  const clash = scenarios.find((s) => s.set === setId && s.id !== except && s.name.trim().toLowerCase() === wanted);
+  const clash = scenarios.find((s) => s.set === setId && s.id !== except && scenarioNameKey(s.name) === wanted);
   if (!clash) return null;
   const setName = sets.find((s) => s.id === setId)?.name ?? "this set";
   return `"${clash.name}" is already a scenario in "${setName}". Choose another name.`;

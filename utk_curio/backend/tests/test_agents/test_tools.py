@@ -648,9 +648,13 @@ class TestNodeRuntimeRead:
 
 
 class TestCatalogSearchRows:
-    """dev/114 (DEC-072): installed rows carry the resolved ``path`` and the
-    domain's ONE loader recipe — the only local paths generated node content
-    may open. Rows without a resolved path carry neither."""
+    """dev/114 (DEC-072): rows whose data file the listing resolved carry the
+    domain's ONE loader recipe, by the dataset's id. Rows without a resolved
+    path carry none. Step 5.24 (ci-reports/batch-dev-1130/SUMMARY.md, side
+    finding 5): no row carries the file's path on the server, which names the
+    store of the account that holds the dataset, nor a recipe that names it:
+    a listing's recipe that does gives way to the recipe for the id, and an
+    id the recipe cannot write into code gets no line."""
 
     def _listing(self, monkeypatch, items):
         class _Svc:
@@ -664,7 +668,7 @@ class TestCatalogSearchRows:
             "utk_curio.backend.app.datasets.application.catalog_service.DatasetCatalogService", _Svc
         )
 
-    def test_path_and_loader_ride_resolved_rows_only(self, app, monkeypatch):
+    def test_the_loader_by_id_rides_resolved_rows_only_and_no_row_names_a_path(self, app, monkeypatch):
         self._listing(monkeypatch, [
             {"id": "ds-acs", "title": "Census ACS", "format": "csv", "origin": "hub",
              "installed": True, "path": "/store/census-acs@1/acs.csv",
@@ -673,15 +677,25 @@ class TestCatalogSearchRows:
              "installed": False, "path": None},
             {"id": "ds-geo", "title": "Tracts", "format": "geojson", "origin": "local",
              "installed": True, "path": "/store/tracts@1/tracts.geojson"},  # no snippet → recipe
+            {"id": "ds-own", "title": "Wards", "format": "csv", "origin": "imported",
+             "installed": True, "path": "/store/wards@1/wards.csv",
+             "loaderSnippet": {"code": 'df = curio_load_data("ds-own")'}},  # the listing's own, by id
+            {"id": 'odd "id', "title": "Odd", "format": "csv", "origin": "imported",
+             "installed": True, "path": "/store/odd@1/odd.csv"},  # an id no code can name
         ])
         with app.test_request_context():
             rows = tools._catalog_search_rows("42", "p1", {})
-        assert rows[0]["path"] == "/store/census-acs@1/acs.csv"
-        assert "pd.read_csv(dataset_path)" in rows[0]["loader"]
-        assert "path" not in rows[1] and "loader" not in rows[1]
-        assert rows[2]["path"] == "/store/tracts@1/tracts.geojson"
-        assert 'gpd.read_file(dataset_path)' in rows[2]["loader"]
-        assert "path" in tools.REGISTRY["catalog.search"].description
+        assert [row["id"] for row in rows] == ["ds-acs", "ds-hub", "ds-geo", "ds-own", 'odd "id']
+        assert not [row for row in rows if "path" in row], rows
+        assert "/store/" not in json.dumps(rows), rows
+        assert rows[0]["loader"] == 'df = curio_load_data("ds-acs")'
+        assert "loader" not in rows[1]
+        assert rows[2]["loader"] == 'gdf = curio_load_data("ds-geo")'
+        assert rows[3]["loader"] == 'df = curio_load_data("ds-own")'
+        assert "loader" not in rows[4]
+        description = tools.REGISTRY["catalog.search"].description
+        assert "`loader`" in description and "by its id" in description, description
+        assert "`path`" not in description, description
 
 
 class TestModelsSearch:
@@ -1087,7 +1101,7 @@ class TestWebTools:
         assert "q=chicago%20heat%20dataset" in seen["url"]
         # The default names the host, so it is operator-trusted the same way a
         # configured one is - not because the model asked for it.
-        assert seen["trusted_host"] == ("api.duckduckgo.com", None)
+        assert seen["trusted_host"] == ("https", "api.duckduckgo.com", None)
 
     def test_a_template_without_the_placeholder_errors_honestly(self, monkeypatch):
         # The remaining misconfiguration: a template that cannot carry a query.
@@ -1244,7 +1258,7 @@ class TestWebSearchTrustedProvider:
             params={"q": "cool roofs in Chicago"},
         )
         assert status == "ok" and "18C" in text
-        assert seen["trusted_host"] == ("localhost", 8888)
+        assert seen["trusted_host"] == ("http", "localhost", 8888)
         assert "q=cool%20roofs%20in%20Chicago" in seen["url"]
 
     def test_web_fetch_never_passes_a_trusted_host(self, monkeypatch):

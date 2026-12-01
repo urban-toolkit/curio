@@ -138,6 +138,13 @@ _URL_SCHEMES = ("http://", "https://")
 # execution and lineage find the same ids; the page of the functions node code
 # calls says which they are, and test_node_functions.py pins the two together.
 from utk_curio.backend.app.datasets.domain.code_refs import DATASET_PATH_CALL_RE, ITEM_ID  # noqa: E402,F401
+from utk_curio.backend.app.datasets.domain.code_refs import dataset_widget_ids  # noqa: E402
+# The first segments of the ids Curio gives an account's own datasets and its
+# layer groups, which a goal may write (:func:`written_dataset_ids`).
+from utk_curio.backend.app.datasets.domain.constants import (  # noqa: E402
+    ACCOUNT_FOLDER_ORIGINS,
+    LAYER_GROUP_ID_PREFIXES,
+)
 
 #: The kinds of catalog item a function's argument names that the Data Catalog
 #: holds (``node_functions.CATALOG_PHRASES``): a call of one is a dataset read.
@@ -148,11 +155,13 @@ DATA_CATALOG_KINDS = ("dataset", "collection")
 # so a pasted key never executes, never reaches the journal and never lands in
 # a proposal. The calls that name a key are the page's.
 from utk_curio.backend.app.users.connection_keys import (  # noqa: E402
+    HOST_RE as _HOST_RE,
     SECRET_CALL_RE,
     secret_names as _secret_names,
 )
 from utk_curio.backend.app.agents.domain import agent_text
 from utk_curio.backend.app.agents.domain import labels
+from utk_curio.backend.app.execution import workflow_spec
 
 # KEEP IN SYNC with the editor's twin (dev/117):
 # frontend/urban-workflows/src/services/connectionKeys/credentialLiterals.ts —
@@ -220,6 +229,18 @@ class SecretRef:
     def use_line(self) -> str:
         return f'api_key = curio_secret("{self.name}")'
 
+    @property
+    def origin(self) -> tuple[str, str, int] | None:
+        """The one origin the key goes to: its host over https, on the
+        default port. A key is saved with its host alone
+        (``connection_keys.normalize_host``); one saved for no host, or for
+        anything but a hostname, goes to none."""
+        from utk_curio.backend.app.common.egress_policy import url_origin
+
+        if not self.host or not _HOST_RE.match(self.host):
+            return None
+        return url_origin(f"https://{self.host}/")
+
 
 @dataclass
 class GroundingContext:
@@ -281,13 +302,23 @@ class GroundingContext:
     #: node the content would create.
     current_content: str | None = None
     #: For a data-loading node whose Dataset Finder, asked before its first
-    #: round, found nothing to pick: whether a dataset of the Data Catalog
-    #: listing is tied to the node, so that its rounds may load it
+    #: round, found nothing to pick, or whose source the user picked: whether
+    #: a dataset of the Data Catalog listing is tied to the node, so that its
+    #: rounds may load it
     #: (``grounding.datasets_tied_to``). The listing holds every dataset
     #: Curio ships, which says nothing about the node, so a dataset of it no
     #: tie holds is refused, unless the user asked for datasets by id, whose
     #: own check (#411) names them. None ties every dataset of the listing.
     tied: Callable[[CatalogRef], bool] | None = None
+    #: Whether the user picked the source of that node (``tied`` is then the
+    #: pick's): such a refusal names the pick as what to load.
+    picked: bool = False
+    #: The Data Catalog ids a data-loading node a build writes names, by its
+    #: dataset widgets and by ids its goal writes, while the user has picked
+    #: no source for it (``grounding.datasets_named_by``): ``tied`` is then
+    #: those alone, so a read of another dataset is refused, naming them.
+    #: Empty for any other node, which no name ties.
+    named: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -1113,21 +1144,38 @@ def credential_literals(code: object, engine: str | None = "python") -> list[tup
 
 
 def _host_of(url: str) -> str:
-    from urllib.parse import urlsplit
+    """*url*'s host as every HTTP client Curio sends through reads it
+    (``egress_policy.url_host``), or "" for a URL with no host or no single
+    reading."""
+    from utk_curio.backend.app.common.egress_policy import url_host
 
-    try:
-        return (urlsplit(url).hostname or "").lower()
-    except ValueError:
-        return ""
+    return url_host(url) or ""
+
+
+def key_for(ctx: "GroundingContext", name: str, url: str) -> "SecretRef | None":
+    """The saved key *name* when it may be sent to *url*, else None.
+
+    The one rule of where a saved key goes: only to the origin it is saved
+    for (:attr:`SecretRef.origin`, its host over https on the default port),
+    *url*'s origin as every HTTP client Curio sends through reads it
+    (``egress_policy.url_origin``). So it never goes over http or to another
+    port of its host, a key saved for no host goes to none, a URL with no
+    single reading takes none, and a name the run's saved keys do not list
+    (``ctx.secrets``) is sent nowhere."""
+    from utk_curio.backend.app.common.egress_policy import url_origin
+
+    ref = (getattr(ctx, "secrets", None) or {}).get(name)
+    if ref is None or ref.origin is None:
+        return None
+    return ref if url_origin(url) == ref.origin else None
 
 
 def secret_for_host(ctx: "GroundingContext", url: str) -> "SecretRef | None":
-    """The saved key bound to *url*'s host, if any."""
-    host = _host_of(url)
-    if not host:
-        return None
-    for ref in (ctx.secrets or {}).values():
-        if ref.host == host:
+    """The saved key bound to *url*'s origin, if any: the first of the run's
+    saved keys that :func:`key_for` sends to *url*."""
+    for name in getattr(ctx, "secrets", None) or {}:
+        ref = key_for(ctx, name, url)
+        if ref is not None:
             return ref
     return None
 
@@ -1191,6 +1239,90 @@ def named_dataset_ids(texts, catalog_ids) -> set[str]:
         for token in _DATASET_TOKEN_RE.findall(text):
             named |= by_bare.get(_bare_dataset_id(token), set())
     return named
+
+
+def _written_as_an_id(bare: str) -> bool:
+    """Whether *bare*, a whole token, is written as a Data Catalog id Curio
+    gives an account's own dataset (``constants.ACCOUNT_FOLDER_ORIGINS``: an
+    import's ``imported.``, a saved output's ``computed.``) or a layer group
+    (``constants.LAYER_GROUP_ID_PREFIXES``): one of those first segments, then
+    a lowercase letter or a digit, as such an id goes on. A layer group's id
+    holds a digit too, as the ids Curio gives an account's groups do (``x``
+    and hex digits), so a host such as ``osm.org`` is no id."""
+    for family in ACCOUNT_FOLDER_ORIGINS:
+        after = bare[len(family):len(family) + 1] if bare.startswith(family) else ""
+        if after.isdigit() or after.islower():
+            return True
+    for family in LAYER_GROUP_ID_PREFIXES:
+        rest = bare[len(family):] if bare.startswith(family) else ""
+        if rest[:1].isdigit() or (rest[:1].islower() and any(ch.isdigit() for ch in rest)):
+            return True
+    return False
+
+
+def written_dataset_ids(texts) -> set[str]:
+    """The words of *texts* written as a Data Catalog id Curio gives an
+    account's own dataset or a layer group (:func:`_written_as_an_id`),
+    whether any listing holds it or not: whole tokens, read as
+    :func:`named_dataset_ids` reads one, its version suffix and trailing
+    punctuation left out. A URL or a path a text holds is no such word, though
+    its host or its file name may start the same way. The id a dataset Curio
+    ships goes by is read only by :func:`named_dataset_ids`, against a
+    listing, since the same words also write a portal's host."""
+    written: set[str] = set()
+    for text in texts or ():
+        if not isinstance(text, str):
+            continue
+        for word in _TOKEN_SPLIT_RE.split(text):
+            if classify_literal(word.strip().rstrip(_TRAILING_PUNCT)) in ("url", "path"):
+                continue
+            written |= {bare for bare in map(_bare_dataset_id, _DATASET_TOKEN_RE.findall(word))
+                        if _written_as_an_id(bare)}
+    return written
+
+
+def dataset_ids_named_by(node: dict | None) -> set[str]:
+    """The Data Catalog ids a data-loading *node* names in its own words,
+    whatever listing holds them: what its dataset widgets hold
+    (``code_refs.dataset_widget_ids``) and the ids its goal writes as Curio
+    gives them to an account's datasets and layer groups
+    (:func:`written_dataset_ids`). The one reader of what a node names:
+    ``grounding.datasets_named_by`` splits it by a listing, and the end of a
+    loader's wait for another search reads it of the loader as it is now
+    (``dataset_resolution.search_ended``)."""
+    node = node if isinstance(node, dict) else {}
+    return set(dataset_widget_ids(node)) | written_dataset_ids([str(node.get("goal") or "")])
+
+
+#: The words :data:`_TOKEN_SPLIT_RE` splits a text into.
+_WORD_RE = re.compile(r"""[^\s"'`<>()\[\]{},;]+""")
+
+
+def renamed_dataset_ids(text: str, gone, new: str) -> str:
+    """*text* with each word it writes as one of the ids *gone*, read as
+    :func:`written_dataset_ids` reads a word (a whole token, its version
+    suffix and trailing punctuation left out; a URL or a path holds none),
+    written as *new* instead: a pick names its dataset in the goal of the
+    loader it is for (``dataset_resolution.name_the_pick``). The punctuation
+    after such a word and every other word stay as they were, so an id that
+    begins another, longer one renames only itself."""
+    gone = {str(dataset_id) for dataset_id in gone or ()}
+    if not gone or not isinstance(text, str):
+        return text
+
+    def _token(found: re.Match) -> str:
+        token = found.group(0)
+        if _bare_dataset_id(token) not in gone:
+            return token
+        return new + token[len(token.rstrip("._-@")):]
+
+    def _word(found: re.Match) -> str:
+        word = found.group(0)
+        if classify_literal(word.strip().rstrip(_TRAILING_PUNCT)) in ("url", "path"):
+            return word
+        return _DATASET_TOKEN_RE.sub(_token, word)
+
+    return _WORD_RE.sub(_word, text)
 
 
 def confirmed_dataset_ids(confirmed: object) -> set[str]:
@@ -1577,10 +1709,12 @@ def code_engine(template: dict | None) -> str | None:
     template's ``engine`` when its nodes hold code (``contentKind`` ``code``,
     which ``hasCode`` declares and ``editor: code`` implies), else None. A
     Vega-Lite or Autark template names ``python``, and its nodes hold a
-    document, not code."""
+    document, not code. A code template that names no engine is read in the
+    language a run of its nodes runs (``workflow_spec.legacy_engine``, by its
+    id), never Python for want of a name."""
     if not isinstance(template, dict) or template.get("contentKind") != "code":
         return None
-    return str(template.get("engine") or "python")
+    return str(template.get("engine") or workflow_spec.legacy_engine(template.get("id")))
 
 
 # --------------------------------------------------------------------------
@@ -1635,8 +1769,21 @@ def _not_tied(catalog: CatalogRef, ctx: GroundingContext) -> bool:
     return ctx.tied is not None and not ctx.requested_dataset_ids and not ctx.tied(catalog)
 
 
-def _not_tied_message(read_at: str, catalog: CatalogRef) -> str:
-    """Why the loader may not load *catalog*, read at *read_at* (:func:`_not_tied`)."""
+def _not_tied_message(read_at: str, catalog: CatalogRef, ctx: GroundingContext) -> str:
+    """Why the loader may not load *catalog*, read at *read_at* (:func:`_not_tied`):
+    it is not the source the user picked for the loader (``ctx.picked``), it
+    is none of the datasets the loader names (``ctx.named``), or the loader's
+    Dataset Finder found nothing to pick and nothing ties it."""
+    if ctx.picked:
+        return agent_text.message(
+            "grounding.not-tied-to-the-picked-loader", read_at=read_at, dataset=repr(catalog.dataset_id),
+            title=labels.fit(catalog.title, _TITLE_MAX_CHARS),
+        )
+    if ctx.named:
+        return agent_text.message(
+            "grounding.not-tied-to-the-named-loader", read_at=read_at, dataset=repr(catalog.dataset_id),
+            title=labels.fit(catalog.title, _TITLE_MAX_CHARS), named=", ".join(repr(d) for d in sorted(ctx.named)),
+        )
     return agent_text.message(
         "grounding.not-tied-to-the-loader", read_at=read_at, dataset=repr(catalog.dataset_id),
         title=labels.fit(catalog.title, _TITLE_MAX_CHARS),
@@ -1680,7 +1827,7 @@ def _judge_refs(
                     )
                 )
             elif _not_tied(catalog, ctx):
-                violations.append(_not_tied_message(f"{ref.call}({ref.literal!r}) (line {ref.line})", catalog))
+                violations.append(_not_tied_message(f"{ref.call}({ref.literal!r}) (line {ref.line})", catalog, ctx))
             else:
                 catalog_reads.append((f"{ref.call}({ref.literal!r}) (line {ref.line})", catalog.dataset_id))
                 source_refs.append({
@@ -1699,7 +1846,7 @@ def _judge_refs(
                 continue
             catalog = _catalog_match(ref.literal, ctx)
             if catalog is not None and _not_tied(catalog, ctx) and not _user_match(ref.literal, ctx):
-                violations.append(_not_tied_message(where, catalog))
+                violations.append(_not_tied_message(where, catalog, ctx))
             elif catalog is not None:
                 if not _user_match(ref.literal, ctx):  # a path the user typed is theirs to load
                     catalog_reads.append((where, catalog.dataset_id))

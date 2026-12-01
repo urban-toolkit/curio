@@ -155,9 +155,11 @@ def request_solve_cancel(user_key: str, project_id: str, attachment_id: str) -> 
 
     Sets BOTH signals: the persisted ``cancelRequested`` flag (durable —
     honored by any worker at the next node boundary) and the in-process stop
-    event (immediate). In-flight children are never aborted; undispatched
-    targets revert to ``pending``. Idempotent while a solve runs; 409 when
-    nothing is running.
+    event (immediate), which a node in flight reads before each of its
+    rounds: its round in flight ends, and code that passed in it lands, else
+    the node is left as it was (``batch.SolveBatch._record_verified``), as a
+    build's Stop leaves it. Undispatched targets revert to ``pending``.
+    Idempotent while a solve runs; 409 when nothing is running.
     """
     spec = agents_spec_reads._live_spec_or_404(user_key, project_id)
     record = agents_spec_reads._record_or_404(spec, attachment_id)
@@ -173,8 +175,9 @@ def request_solve_cancel(user_key: str, project_id: str, attachment_id: str) -> 
 
 def stop_solve_execution(execution_id: object) -> bool:
     """Set the in-process stop event of the Solve running as *execution_id*:
-    it dispatches no more nodes, and the nodes in flight finish. False when no
-    Solve with that id runs in this process."""
+    it dispatches no more nodes, and the nodes in flight end their rounds
+    once the round in flight ends. False when no Solve with that id runs in
+    this process."""
     event = _SOLVE_CANCEL_EVENTS.get(str(execution_id or ""))
     if event is None:
         return False
@@ -572,7 +575,7 @@ def _wait_for_stop(stop, seconds: float) -> bool:
         return False
 
 
-def _blocker_signature(spec: dict | None, node_id: str, *, user_key: str | None = None) -> tuple:
+def _blocker_signature(spec: dict | None, node_id: str, *, user_key: str | None = None, listed=None) -> tuple:
     """What would have to CHANGE for this node to be worth attempting again.
 
     dev/131: a session that keeps making passes must not re-burn provider calls
@@ -581,7 +584,16 @@ def _blocker_signature(spec: dict | None, node_id: str, *, user_key: str | None 
     same impossible thing in a loop. The signature is the node's own content,
     the content of everything upstream of it, and the state of its dataset
     selection; when none of those moved, a new attempt would ask the same
-    question of the same model with the same inputs.
+    question of the same model with the same inputs. With *listed*, what the
+    dataflow lists (``dataset_resolution.listed_of``), that state holds
+    whether a dataset listed since its Dataset Finder found nothing ended its
+    wait for another search (``dataset_resolution.search_ended``), which
+    changes nothing its record holds. It holds the datasets the node names
+    too (``source_grounding.dataset_ids_named_by``: its Data widgets' and the
+    ids its goal writes), and, with *listed*, which of those the dataflow
+    lists: a loader that holds no code names its dataset in no code a length
+    reads, and a fix of its widget, or its owner's add of what it names, is
+    what a loader nothing else stands in for waits on.
     """
     from utk_curio.backend.app.execution.code_references import node_run_code
     from utk_curio.backend.app.execution.workflow_spec import parse_workflow_dict
@@ -610,11 +622,17 @@ def _blocker_signature(spec: dict | None, node_id: str, *, user_key: str | None 
     except Exception:  # noqa: BLE001
         upstreams = []
     record = agents_dataset_resolution.source_record(spec, node_id, user_key=user_key) or {}
+    finder = agents_dataset_resolution.finder_attachment(spec, node_id, user_key=user_key) if listed is not None else None
+    node = next((n for n in dataflow.get("nodes") or [] if isinstance(n, dict) and n.get("id") == node_id), None)
+    named = sorted(source_grounding.dataset_ids_named_by(node))
     return (
         len(nodes.get(node_id) or ""),
         tuple(sorted((up, len(nodes.get(up) or "")) for up in upstreams)),
         str(record.get("status") or ""),
         len(record.get("picks") or []),
+        finder is not None and agents_dataset_resolution.search_ended(finder, listed, spec=spec),
+        tuple(named),
+        tuple(sorted(source_grounding.named_dataset_ids(named, dict.fromkeys(listed)))) if listed is not None else (),
     )
 
 

@@ -27,6 +27,7 @@ from utk_curio.backend.app.discovery.infrastructure.transport import (
 )
 from utk_curio.backend.app.discovery.providers import PROVIDERS, build_provider
 from utk_curio.backend.app.discovery.providers import wfs as wfs_mod
+from utk_curio.backend.tests._support.peers import connected_to
 from utk_curio.backend.tests.test_discovery.conftest import SHIPPED_ROOT
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
@@ -258,7 +259,10 @@ class TestArcgis:
 
 
 class _Answer:
-    """What ``requests.request`` returns, for the real transport to read."""
+    """What the egress session's request returns (``egress._session_request``),
+    for the real transport to read: an answer from a public peer."""
+
+    raw = connected_to()
 
     def __init__(self, body: bytes) -> None:
         self.status_code = 200
@@ -343,13 +347,12 @@ class _ArcgisSearchPortal:
 @pytest.fixture()
 def arcgis_portal(monkeypatch):
     """The stand-in, behind the real transport: no request leaves the process."""
-    import requests
-
+    from utk_curio.backend.app.agents.infrastructure import egress
     from utk_curio.backend.app.common import egress_policy
 
     portal = _ArcgisSearchPortal()
     monkeypatch.setattr(egress_policy, "_default_resolver", lambda host: ["93.184.216.34"])
-    monkeypatch.setattr(requests, "request", portal)
+    monkeypatch.setattr(egress, "_session_request", portal)
     return portal
 
 

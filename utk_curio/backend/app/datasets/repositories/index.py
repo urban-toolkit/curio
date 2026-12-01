@@ -480,6 +480,47 @@ def safe_sync_rows_by_dir(user_key: str | None) -> dict[str, DatasetIndexEntry]:
         return {}
 
 
+def rows_or_manifests(user_key: str | None) -> Optional[dict[str, DatasetIndexEntry]]:
+    """``{dir_name: row}`` for a caller that must fail closed: the index's
+    rows (:func:`reconcile_and_rows`), or, when the index cannot be read, a
+    row for each dataset dir whose manifest reads on disk, never written, as
+    the callers of this module fall back to the manifests; None when neither
+    reads. An empty map is an empty store, never a failure, unlike
+    :func:`safe_sync_rows_by_dir`'s ``{}``."""
+    if not user_key:
+        return {}
+    try:
+        return reconcile_and_rows(user_key)
+    except Exception:  # noqa: BLE001 - read the manifests instead
+        _rollback()
+        logger.debug("Dataset index unavailable for %s; reading manifests from disk", user_key, exc_info=True)
+    try:
+        return _rows_from_manifests(user_key)
+    except Exception:  # noqa: BLE001 - neither reads: the caller fails closed
+        logger.warning("Neither the dataset index nor the manifests of %s read", user_key, exc_info=True)
+        return None
+
+
+def _rows_from_manifests(user_key: str) -> dict[str, DatasetIndexEntry]:
+    """A row, never added to the index, for each dataset dir of the store
+    *user_key* whose manifest reads, as :func:`reconcile` makes one."""
+    rows: dict[str, DatasetIndexEntry] = {}
+    for dataset_root in list_user_datasets(user_key):
+        dir_name = dataset_root.name
+        origin = origin_for_dir(dir_name)
+        if origin is None:
+            continue
+        try:
+            manifest = load_dataset_manifest(dataset_root)
+        except (ManifestError, OSError, ValueError):
+            continue
+        mtime_ns, size = _manifest_stat(dataset_root)
+        row = DatasetIndexEntry(user_key=user_key)
+        _apply_manifest(row, manifest, dir_name=dir_name, origin=origin, mtime_ns=mtime_ns, size=size)
+        rows[dir_name] = row
+    return rows
+
+
 def safe_reconcile(user_key: str | None) -> None:
     if not user_key:
         return

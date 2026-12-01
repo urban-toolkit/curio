@@ -108,7 +108,7 @@ Curio needs Node.js 26 and refuses to start on an earlier version, naming the on
 | `--backend-processes N` | 1 | How many backend processes serve, each keeping the dataflows it owns. Above 1 they serve behind nginx on the backend's host and port, which sends each request to the process that owns its dataflow; nginx must be on `PATH`, and `--dev` runs one. See [DEPLOYMENT.md](DEPLOYMENT.md#3-build-and-run) |
 | `--js-parallelism N` | half the host's cores, from 2 to 16 | How many JavaScript nodes the sandbox runs at once |
 | `--package-workers N` | half the host's cores, from 2 to 8 | How many package backend handlers run at once |
-| `--js-registry-url URL` | none | The npm registry a package build fetches JavaScript dependencies from. Without one, a build that needs a JavaScript dependency is refused |
+| `--js-registry-url URL` | none | The npm registry a package build fetches JavaScript dependencies from: every request, and every redirect the registry answers with, stays at this URL or under it. Without one, a build that needs a JavaScript dependency is refused |
 | `--js-block-unpinned` / `--no-js-block-unpinned` | off | Whether a package build refuses a JavaScript dependency without a pinned version, rather than warning |
 | `--db-pool-size N` / `--db-pool-overflow N` / `--db-pool-timeout SECONDS` | 64 / 128 / 30 | The backend's database connections: how many it keeps open, how many more it may open while those are all in use, and how long a request waits for one |
 | `--proxy-hops N` | 0 | How many reverse proxies in front of the backend add the visitor's address to `X-Forwarded-For`. The limits per address (sign-in attempts, error reports, a dashboard's runs) then read it there. See [DEPLOYMENT.md](DEPLOYMENT.md#security-checklist) |
@@ -2543,9 +2543,11 @@ the dock at the top of the canvas.
 Click an agent to open its chat panel, on the window's right under the top bar.
 Down its left side, the agents rail lists every agent on the dataflow by name,
 with what it is attached to under it, the open one marked, one at work with a
-dot, and one that waits for you to pick a node's source with a dot of its own,
-as its badge on the canvas has: click one to open its chat, and hover it to see
-its conversation and what it is attached to. An agent attached to three nodes or more is one entry, which
+dot, and one that waits for you with a dot of its own, as its badge on the
+canvas has, to pick a node's source or, its Dataset Finder having found no
+usable source, to ask for another search or add a dataset: click one to open
+its chat, and hover it to see its conversation, what it is attached to and
+what it waits for you to do. An agent attached to three nodes or more is one entry, which
 lists its nodes. The header names the conversation, as *Node Builder: Heat
 colors* once it has a title, which Curio gives it from your first message; on
 the rail, two of one agent on one place whose conversations read the same are
@@ -2624,7 +2626,9 @@ plan**, which fills the plan's nodes in order: each node's code is run in the
 sandbox, and code that passes lands, with its **Undo**, before the next node;
 the first failure pauses the build with nothing written after it, and
 **Resume** continues from there; once that node is built another way, by its
-row's **Solve** among them, the pause ends. **Step** does one action at a time. A build
+row's **Solve** among them, the pause ends. **Step** does one action at a time.
+**Stop** ends a build once the round of the node it is building ends, and
+that node is left as it was unless that round passed. A build
 that leaves every node built ends with one sentence that says how each node's
 code was checked. The line's **Solve** fills in the planned
 nodes in one batch: it runs each node's code in the sandbox, corrects it when

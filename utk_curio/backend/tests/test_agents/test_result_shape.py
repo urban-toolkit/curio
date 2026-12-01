@@ -192,6 +192,39 @@ class TestNullColumnsAreEmptinessToo:
             "population", "median_income",
         ]
 
+    def test_a_column_its_datasets_own_first_rows_hold_null_is_not_this_nodes_doing(self):
+        """A loader reads a dataset that holds the column empty, as example
+        01's Project Sidewalk labels hold ``description`` and ``camera_roll``:
+        the dataset's own first rows (*sources*) hold it null, so the data
+        made it null, not the code."""
+        source = {"kind": "table", "rowCount": 3,
+                  "columns": [{"name": "population"}, {"name": "median_income"}],
+                  "sampleRows": [{"population": None, "median_income": 61200},
+                                 {"population": None, "median_income": 48100}]}
+        assert rs.created_null_columns(self.JOINED, None, sources=[source]) == ["median_income"]
+
+    def test_a_column_its_dataset_fills_is_still_this_nodes_doing(self):
+        source = {"kind": "table", "rowCount": 3,
+                  "columns": [{"name": "population"}, {"name": "median_income"}],
+                  "sampleRows": [{"population": 4521, "median_income": 61200}]}
+        assert rs.created_null_columns(self.JOINED, None, sources=[source]) == [
+            "population", "median_income",
+        ]
+
+    def test_a_column_its_dataset_does_not_have_is_this_nodes_doing(self):
+        source = {"kind": "table", "rowCount": 3,
+                  "columns": [{"name": "community"}],
+                  "sampleRows": [{"community": "Loop"}]}
+        assert rs.created_null_columns(self.JOINED, None, sources=[source]) == [
+            "population", "median_income",
+        ]
+
+    def test_a_dataset_whose_first_rows_are_unread_excuses_nothing(self):
+        unread = {"kind": "table", "columns": [{"name": "population"}], "sampleRows": []}
+        assert rs.created_null_columns(self.JOINED, None, sources=[unread, None]) == [
+            "population", "median_income",
+        ]
+
     def test_no_sample_rows_means_no_claim(self):
         assert rs.null_columns(dict(self.JOINED, sampleRows=[])) == []
         assert rs.null_columns({"kind": "table", "rowCount": 5}) == []

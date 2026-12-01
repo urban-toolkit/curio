@@ -101,6 +101,14 @@ def _computed_producers(user_key: str, dataset_id: str) -> list[tuple[str, str]]
     return found
 
 
+def _ref_folder(ref: dict[str, Any]) -> str | None:
+    """The folder a dataflow's ref names: its ``dirName`` when that is text.
+    A ref an editor's tab wrote whose folder is no text names none, as a
+    legacy ref does."""
+    folder = ref.get("dirName")
+    return folder if isinstance(folder, str) and folder else None
+
+
 def stamping_published(dataset_id: str, catalog_id: str, dir_name: str, publish_is_computed: bool,
                        prior_producer_node_id) -> Any:
     """What publishing *dataset_id* as *catalog_id*, kept in *dir_name*,
@@ -152,10 +160,11 @@ def clearing_published(dataset_id: str) -> Any:
         changed = False
         for ref in refs:
             ref_id = ref.get("datasetId") or ref.get("id")
-            # ``dirName`` can be a present-but-null legacy field; ``or ""``
-            # guards ``None.split`` so one bad ref doesn't abort the whole
+            # ``dirName`` can be a present-but-null legacy field, or no text
+            # at all in a ref an editor's tab wrote: read only as text
+            # (:func:`_ref_folder`), so one bad ref doesn't abort the whole
             # spec reconciliation.
-            if ref_id == dataset_id or (ref.get("dirName") or "").split("@")[0] == dataset_id:
+            if ref_id == dataset_id or (_ref_folder(ref) or "").split("@")[0] == dataset_id:
                 # Computed datasets keep origin="computed"; only clear the publishedToHub flag.
                 # Non-computed datasets revert to "imported".
                 if ref.get("origin") == "computed" or ref.get("producerNodeId"):
@@ -1317,21 +1326,28 @@ class CatalogMutations:
         # captured inside the section writer's lock (dev/82); a miss returns
         # ``None`` so nothing is written (and no timestamp bumps) before the 404.
         removed: list[dict[str, Any]] = []
+        own = self._own_folder_of(store_key, dataset_id)
 
         def _drop(refs: list[dict[str, Any]]) -> list[dict[str, Any]] | None:
-            match = next(
-                (ref for ref in refs if ref.get("datasetId") == dataset_id or ref.get("id") == dataset_id),
-                None,
-            )
-            if match is None:
+            named = [ref for ref in refs if ref.get("datasetId") == dataset_id or ref.get("id") == dataset_id]
+            if not named:
                 return None
-            removed.append(match)
-            return [ref for ref in refs if ref.get("datasetId") != dataset_id and ref.get("id") != dataset_id]
+            # Every ref naming the dataset's own folder goes: one under another
+            # id would keep the folder named in her dataflow. A ref an editor's
+            # tab wrote pairing its id with another folder is no ref of it, and
+            # that folder stays named.
+            folders = {folder for folder in map(_ref_folder, named) if folder and own(folder)}
+            # The ref removed names its own folder, else none (a legacy ref).
+            removed.append(next((ref for ref in named if _ref_folder(ref) in folders), None)
+                           or next((ref for ref in named if not _ref_folder(ref)), named[0]))
+            return [ref for ref in refs if ref not in named and _ref_folder(ref) not in folders]
 
         spec = self.installed.mutate_refs(dataflow_id, _drop)
         removed_ref = removed[0] if removed else None
         if removed_ref is None:
             raise DatasetCatalogError("Dataset is not installed in this dataflow", 404)
+        if not own(_ref_folder(removed_ref)):
+            removed_ref = None
         next_refs = (spec.get("dataflow") or {}).get("datasets") or []
 
         # For imported datasets, uninstalling must remove *all traces* — the
@@ -1352,11 +1368,22 @@ class CatalogMutations:
             and removed_ref.get("origin") not in ("computed", "source_node")
             and not visitor_copies.copies_for(self.user)
         ):
-            dir_name = removed_ref.get("dirName")
-            if dir_name and str(dir_name).startswith("imported."):
+            dir_name = _ref_folder(removed_ref)
+            if dir_name and dir_name.startswith("imported."):
                 self._remove_orphaned_imported_store_dir(dataset_id, dir_name)
 
         return {"datasets": next_refs}
+
+    def _own_folder_of(self, store_key: str, dataset_id: str):
+        """Whether a ref's folder is the dataset *dataset_id*'s own in the
+        store *store_key*: the id the store gives the folder
+        (``installed.folder_id``) is it. A ref with no folder, a legacy ref,
+        is its own."""
+        from utk_curio.backend.app.datasets.repositories import index as index_repo
+        from utk_curio.backend.app.datasets.repositories.installed import folder_id
+
+        rows = index_repo.safe_sync_rows_by_dir(store_key)
+        return lambda folder: not folder or folder_id(store_key, str(folder), rows) == dataset_id
 
     def _uninstall_as_an_editor(
         self, project: Any, store_key: str, dataflow_id: str, dataset_id: str,
@@ -1406,9 +1433,17 @@ class CatalogMutations:
         source, so honouring it here meant the ordinary apply-then-uninstall
         flow never deleted anything: the folder survived, the Data Hub card
         survived, and the docstring above was simply false. The caller warns
-        about code mentions before it gets here."""
+        about code mentions before it gets here.
+
+        Only the dataset's own folder goes (its store gives the folder its
+        id), and its usage is by that folder: a ref an editor's tab wrote
+        pairing its id with another folder neither keeps this one nor makes
+        that one go."""
+        user_key = self._paths._user_key()
+        if not self._own_folder_of(user_key, dataset_id)(dir_name):
+            return
         try:
-            still_used = self._owner.dataset_usage(dataset_id, include_code_refs=False)
+            still_used = self._owner.dataset_usage(dataset_id, include_code_refs=False, dir_name=dir_name)
         except Exception:  # noqa: BLE001 – if usage can't be resolved, keep the folder
             return
         if still_used:
@@ -1417,7 +1452,6 @@ class CatalogMutations:
             from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
             from utk_curio.backend.app.datasets.repositories import index as index_repo
 
-            user_key = self._paths._user_key()
             dest = dataset_dir(user_key, dir_name)
             if dest.exists():
                 shutil.rmtree(dest, ignore_errors=True)

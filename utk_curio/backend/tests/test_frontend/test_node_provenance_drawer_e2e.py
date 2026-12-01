@@ -18,8 +18,12 @@ typing and the next run on one line. So it does when that typing is an entry
 already, after a 10 s pause, before the run's entry comes; and typing that
 went on past a run's start is two entries, one each side of the run.
 
-A run's times come from the server's clock, not the browser's, so no fixed date
-reaches them. The frame shows them on one line, which the screenshot masks.
+A run's times come from the server's clock, not the browser's: the run on the
+server stamps the start and end of each node it runs. The frame shows each
+entry's time and the opened run's start to the second, so the test that takes
+it runs on the fixed catalog date with the server's clock standing at it
+(``catalog_calendar(stopped=True)``): every time it shows reads the same in
+every run.
 
 Run::
 
@@ -32,6 +36,7 @@ import time
 import uuid
 from typing import TYPE_CHECKING
 
+import pytest
 from playwright.sync_api import expect
 
 from .utils import (
@@ -232,6 +237,7 @@ def _release_the_held_run_entry(page) -> None:
     assert noted.value.status == 201, f"the held run's entry was answered {noted.value.status}"
 
 
+@pytest.mark.catalog_calendar(stopped=True)
 def test_a_nodes_runs_open_in_the_provenance_drawer(
     app_frontend: "FrontendPage", current_server: str, page,
 ):

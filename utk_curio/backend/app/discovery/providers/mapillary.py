@@ -33,8 +33,9 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import urlencode
 
+from utk_curio.backend.app.common.egress_policy import url_host
 from utk_curio.backend.app.discovery.domain.errors import DiscoveryError, DownloadTooLarge, ProviderError
 from utk_curio.backend.app.discovery.domain.manifest import (
     DiscoverySourceManifest,
@@ -143,8 +144,10 @@ def quarters(box: list[float]) -> list[list[float]]:
 
 
 def host_allowed(url: str, hosts) -> bool:
-    """Whether *url* is on one of *hosts* or under one of them as a parent domain."""
-    host = (urlsplit(url).hostname or "").lower()
+    """Whether *url* is on one of *hosts* or under one of them as a parent
+    domain, its host read as every HTTP client Curio sends through reads it
+    (``egress_policy.url_host``): a URL with no single reading is on none."""
+    host = url_host(url) or ""
     return bool(host) and any(host == h or host.endswith("." + h) for h in hosts)
 
 

@@ -53,13 +53,17 @@ made (``held``): only what the node holds since may end a wait on it.
 from __future__ import annotations
 
 import hashlib
+import io
 import logging
+import tokenize
 import uuid
 from datetime import datetime, timezone
+from typing import NamedTuple
 from utk_curio.backend.app.agents.application import attachments
 from utk_curio.backend.app.agents.application.proposals import plans
 from utk_curio.backend.app.agents.application.turns import delegates
 from utk_curio.backend.app.agents.application import delegation
+from utk_curio.backend.app.agents.application import source_grounding
 from utk_curio.backend.app.agents.application import spec_reads
 from utk_curio.backend.app.agents.application import tools
 from utk_curio.backend.app.agents.application import verify
@@ -95,6 +99,11 @@ STATE_FOUND_NOTHING = "found-nothing"
 #: a path in the goal) can turn out not to ground the code the builder writes.
 STATE_NOT_NEEDED = "not-needed"
 
+#: What :func:`initiate` answers when the user picked a source for the node
+#: while its Finder searched: the pick is the node's source, and the card the
+#: Finder found is not offered over it.
+PICKED = "picked"
+
 #: Rows a selection may carry (a lane's rows are already bounded at parse).
 MAX_PICKS = 8
 
@@ -125,9 +134,10 @@ def finder_attachment(spec: dict | None, node_id: str, *, user_key: str | None =
 
 
 def source_record(spec: dict | None, node_id: str, *, user_key: str | None = None) -> dict | None:
-    """The node's recorded source state, or None when discovery never ran."""
+    """The node's recorded source state, as read (:func:`record_as_read`),
+    or None when discovery never ran."""
     record = finder_attachment(spec, node_id, user_key=user_key) or {}
-    value = record.get(RECORD_KEY)
+    value = record_as_read(record.get(RECORD_KEY))
     return value if isinstance(value, dict) else None
 
 
@@ -166,7 +176,7 @@ def node_source_state(
     """
     attachment = finder_attachment(spec, node_id, user_key=user_key) or {}
     attachment_id = attachment.get("attachmentId")
-    record = attachment.get(RECORD_KEY)
+    record = record_as_read(attachment.get(RECORD_KEY))
     record = record if isinstance(record, dict) else {}
     status = record.get("status")
     if status == STATE_RESOLVED:
@@ -237,14 +247,171 @@ def _set_askers(record: dict, askers: list[str]) -> None:
 
 
 def held_by(node: dict | None) -> dict:
-    """What *node* holds that may be its source: a digest of its code, read
-    without the spaces that end its lines, and the Data Catalog ids its
-    dataset widgets hold (``code_refs.dataset_widget_ids``). The record of a
-    card offered for the node keeps it (``held``), so that only what the node
-    holds since may end the wait on the card (``grounding._node_own_source``)."""
+    """What *node* holds that may be its source: a digest of its code by its
+    lines (``code``, :func:`_line_digest`, as main kept it), and by its
+    Python tokens when it reads as Python (``tokens``, :func:`_token_digest`),
+    and the Data Catalog ids its dataset widgets hold
+    (``code_refs.dataset_widget_ids``). The record of a card offered for the
+    node keeps it (``held``), and so does a request a build of the node filed
+    (``nodeHeld``), so that only what the node holds since may end a wait on
+    either (:func:`held_since`), its code compared as its language reads it."""
     node = node if isinstance(node, dict) else {}
-    code = "\n".join(line.rstrip() for line in str(node.get("content") or "").splitlines()).strip()
-    return {"code": hashlib.sha256(code.encode("utf-8")).hexdigest(), "datasets": dataset_widget_ids(node)}
+    code = str(node.get("content") or "")
+    tokens = _token_digest(code)
+    return {"code": _line_digest(code), **({"tokens": tokens} if tokens else {}),
+            "datasets": dataset_widget_ids(node)}
+
+
+#: The tokens a code's digest leaves out (:func:`_token_digest`): its
+#: comments, the ends of lines that hold no statement, and the stream's own
+#: marks.
+_UNREAD_TOKENS = frozenset({tokenize.COMMENT, tokenize.NL, tokenize.ENCODING, tokenize.ENDMARKER})
+#: The tokens a code's digest reads by their kind alone: a statement's end
+#: and its indents.
+_KIND_TOKENS = frozenset({tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT})
+
+
+def code_digest(code: str, *, engine: str | None = None) -> str:
+    """The digest a wait compares *code* by, in the language *engine* it
+    runs in (``source_grounding.code_engine``): Python's by its tokens
+    (:func:`_token_digest`), so a comment typed into it changes nothing; any
+    other language's, an unknown one's and Python the tokenizer does not
+    read, such as code cut short, by its lines (:func:`_line_digest`), so
+    JavaScript's ``#`` of a private field, a template literal or a regular
+    expression is code."""
+    tokens = _token_digest(code) if engine == "python" else None
+    return tokens if tokens is not None else _line_digest(code)
+
+
+def _token_digest(code: str) -> str | None:
+    """A digest of *code* by its Python tokens, its comments and blank lines
+    left out and its indents kept; None when the tokenizer does not read it."""
+    try:
+        words = [tokenize.tok_name[token.type] if token.type in _KIND_TOKENS else token.string
+                 for token in tokenize.generate_tokens(io.StringIO(code).readline)
+                 if token.type not in _UNREAD_TOKENS]
+    except (tokenize.TokenError, SyntaxError, UnicodeError):
+        return None
+    return hashlib.sha256("\n".join(words).encode("utf-8", "surrogatepass")).hexdigest()
+
+
+def _line_digest(code: str) -> str:
+    """A digest of *code* by its lines, without the spaces that end them: as
+    main's ``held_by`` kept a node's code, so a wait kept before reads as
+    kept then. Code holding a lone surrogate digests too."""
+    text = "\n".join(line.rstrip() for line in code.splitlines()).strip()
+    return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
+
+
+class Since(NamedTuple):
+    """What a node holds now that it did not when a wait kept what it held
+    (:func:`held_since`)."""
+
+    #: Whether its code changed, as its language reads it.
+    code: bool
+    #: The Data Catalog ids its dataset widgets hold that they did not.
+    datasets: frozenset
+    #: The Data Catalog ids its dataset widgets held that they hold no more.
+    dropped: frozenset
+
+
+def held_since(kept: dict | None, node: dict | None, *, engine: str | None = None) -> Since:
+    """What *node* holds that it did not when *kept*, what a wait kept of it
+    (:func:`held_by`), was kept: the one comparison of every wait, a Dataset
+    Finder's (``grounding._node_own_source``, whose wait a dataset dropped
+    leaves alone, as on main) and a request's of a node no Finder holds
+    (``loader_datasets._asked_for``). Its code is compared as the language
+    *engine* reads it (:func:`code_digest`): Python's by its tokens when the
+    wait kept them, else by its lines, as a wait kept before this kept them.
+    A wait that kept no code, or no datasets, finds none of them changed."""
+    kept = kept if isinstance(kept, dict) else {}
+    node = node if isinstance(node, dict) else {}
+    code = str(node.get("content") or "")
+    tokens = kept.get("tokens") if engine == "python" else None
+    if isinstance(tokens, str):
+        changed = tokens != code_digest(code, engine=engine)
+    else:
+        was = kept.get("code")
+        changed = was is not None and was != _line_digest(code)
+    now = frozenset(dataset_widget_ids(node))
+    then = kept.get("datasets", list(now))
+    then = then if isinstance(then, list) else ([] if not then else list(now))
+    held = frozenset(item for item in then if isinstance(item, str))
+    return Since(changed, now - held, held - now)
+
+
+def replaced_by_the_pick(node: dict | None, listing) -> set[str]:
+    """The ids the loader *node* names that a pick on its card takes the
+    place of: what sent it to its card, the ids it names that the asker's
+    listing *listing* (its ids) holds none of, as #1673's rule reads them
+    (``source_grounding.dataset_ids_named_by``, ``named_dataset_ids``);
+    or, when it names none of those, as for a card its Finder's own chat
+    offered, the one id it names, when it names one. A dataset of the
+    listing the loader names beside them stays."""
+    own = source_grounding.dataset_ids_named_by(node)
+    unheld = {dataset_id for dataset_id in own if not source_grounding.named_dataset_ids([dataset_id], listing or ())}
+    if unheld:
+        return unheld
+    goal = str((node or {}).get("goal") or "") if isinstance(node, dict) else ""
+    named = own | source_grounding.named_dataset_ids([goal], listing or ())
+    return named if len(named) == 1 else set()
+
+
+def name_the_pick(node: dict | None, picks, replaced) -> bool:
+    """Name on the loader *node* the Data Catalog datasets *picks*, the user's
+    pick on its card, names, in place of *replaced* (:func:`replaced_by_the_pick`).
+    The loader's one dataset widget, a widget an input picks for excepted,
+    takes the first picked dataset whatever it holds; with several, each that
+    holds a replaced id takes one, one picked dataset to each when there are
+    as many, else the first. Each word its goal writes as a replaced id gives
+    way to the one dataset its widget took when the picks went one to each
+    widget, else to all the picked ones
+    (``source_grounding.renamed_dataset_ids``). The batched dev check of
+    11-30 found the widget and the goal still naming the old id after a
+    pick, while the loader's code loaded the pick (side finding 4). Changes
+    *node* in place, for its caller to write with what the pick changes
+    beside it, as one change; False, changing nothing, when the pick names
+    no Data Catalog dataset yet, as a download still running does, or the
+    node names it already."""
+    if not isinstance(node, dict):
+        return False
+    picked = list(dict.fromkeys(
+        str(pick["datasetId"]) for pick in picks or ()
+        if isinstance(pick, dict) and pick.get("lane") == "catalog" and pick.get("datasetId")
+    ))
+    if not picked:
+        return False
+    gone = {str(dataset_id) for dataset_id in replaced or ()} - set(picked)
+    metadata = node.get("metadata") if isinstance(node.get("metadata"), dict) else {}
+    widgets = metadata.get("widgets") if isinstance(metadata.get("widgets"), list) else []
+    plain = [
+        widget for widget in widgets
+        if isinstance(widget, dict) and widget.get("type") == "dataset"
+        and "pickedBy" not in (widget.get("options") if isinstance(widget.get("options"), dict) else {})
+    ]
+    held = [widget["value"] if "value" in widget else widget.get("default") for widget in plain]
+    targets = list(range(len(plain))) if len(plain) == 1 else [
+        at for at, value in enumerate(held) if isinstance(value, str) and value in gone
+    ]
+    paired = len(targets) == len(picked) > 1
+    took: dict[str, str] = {}
+    changed = False
+    for order, at in enumerate(targets):
+        dataset_id = picked[order] if paired else picked[0]
+        if paired:
+            took[held[at]] = dataset_id
+        if held[at] != dataset_id:
+            plain[at]["value"] = dataset_id
+            changed = True
+    goal = node.get("goal")
+    if isinstance(goal, str):
+        renamed = goal
+        for dataset_id in sorted(gone):
+            renamed = source_grounding.renamed_dataset_ids(renamed, {dataset_id}, took.get(dataset_id, " and ".join(picked)))
+        if renamed != goal:
+            node["goal"] = renamed
+            changed = True
+    return changed
 
 
 def _node_of(spec: dict | None, record: dict | None) -> dict | None:
@@ -262,25 +429,89 @@ def held_while_waiting(record: dict | None) -> dict | None:
     or that pick made (``held``, :func:`held_by`); an empty dict for a record
     written before records kept it, so that nothing the node holds is newer
     than its card. None while nothing waits."""
+    record = record_as_read(record)
     if not isinstance(record, dict) or record.get("status") not in (STATE_CANDIDATES_PENDING, STATE_AWAITING_INSTALL):
         return None
     held = record.get("held")
     return dict(held) if isinstance(held, dict) else {}
 
 
-def newer_on_the_node(node: dict | None, since: dict | None) -> tuple[bool, set[str] | None]:
-    """What *node* holds that came after *since*, what it held when the card
-    its source waits on was offered (:func:`held_while_waiting`): whether its
-    code changed since, and the ids its dataset widgets hold that they did
-    not hold then. With *since* None nothing waits on a card, and all of it
-    counts (``True, None``); a record that kept nothing (an empty *since*)
-    counts nothing. A build's grounding counts it once the gate grounds it
-    (``grounding._node_own_source``)."""
-    now = held_by(node)
-    if since is None:
-        return True, None
-    return (since.get("code") not in (None, now["code"]),
-            set(now["datasets"]) - set(since.get("datasets", now["datasets"]) or ()))
+def _picked(state: object) -> bool:
+    """Whether a Dataset Finder's record *state* holds a pick: one that
+    resolved its node, or one that waits for its download or install."""
+    state = record_as_read(state)
+    return isinstance(state, dict) and state.get("status") in (STATE_RESOLVED, STATE_AWAITING_INSTALL)
+
+
+def _unusable(pick: dict) -> bool:
+    """Whether *pick* is an external row no node is built from: its link
+    answered an error, or nothing, or its download failed (``acquireError``)."""
+    return pick.get("lane") == "external" and (
+        (pick.get("verification") or {}).get("status") in verify.FAILED_STATUSES or bool(pick.get("acquireError"))
+    )
+
+
+def selection_status(picks: list[dict]) -> str:
+    """The status of a record of *picks*, the one rule of a pick
+    (:func:`record_selection`), of a download that failed after it
+    (:func:`settle_failed_downloads`) and of a record as read
+    (:func:`record_as_read`): ``candidates-pending`` when no pick is usable,
+    so the card waits for another; ``awaiting-install`` while a Data Catalog
+    pick waits for its file; else ``resolved``."""
+    rows = [pick for pick in picks or [] if isinstance(pick, dict)]
+    unusable = [pick for pick in rows if _unusable(pick)]
+    if unusable and len(unusable) == len(rows):
+        return STATE_CANDIDATES_PENDING  # nothing usable was confirmed
+    if any(_needs_install(pick) for pick in rows):
+        return STATE_AWAITING_INSTALL
+    return STATE_RESOLVED
+
+
+def download_failed_said(name: object, error: object) -> str:
+    """Why the download of the row *name* failed, as what comes of a pick
+    says it: "the download of Chicago wards failed: hub.arcgis.com answered
+    404" (``proposals/acquire._acquisition_outcome``)."""
+    return f"the download of {name} failed: {error}"
+
+
+def download_failed_next(pick: dict) -> str:
+    """What comes of a pick whose only row's download failed, the row *pick*
+    (``acquireError``): why, and that the card waits for another pick, the
+    words of a download that failed within the confirmation's wait
+    (``dataset_selection._what_comes_next``)."""
+    said = download_failed_said(pick.get("name") or pick.get("resourceId"), pick.get("acquireError"))
+    return agent_text.message("dataset.pick-download-failed", failed=sentence(said))
+
+
+def sentence(reason: str) -> str:
+    """*reason* as a sentence: capitalized, ending with a period. Every
+    reason a pick's answer gives opens with Curio's own words, never with a
+    name, whose case a sentence never changes ("x8fc-8rcq.geojson")."""
+    reason = reason.strip().rstrip(".")
+    return f"{reason[:1].upper()}{reason[1:]}." if reason else ""
+
+
+def record_as_read(state: object) -> object:
+    """A Dataset Finder's record *state* as every reader reads it: as it is
+    written, but for a resolved record none of whose picks is usable, which
+    main wrote before #1670 for a pick whose only download failed (dev's
+    dataflow A): it reads as #1670 writes such a record now
+    (:func:`selection_status`), waiting for another pick, each row whose
+    download failed claiming no download (``acquireError``), and what comes
+    of the pick saying why (:func:`download_failed_next`). A copy then; any
+    other record as it is. Nothing rewrites the record."""
+    if not isinstance(state, dict) or state.get("status") != STATE_RESOLVED:
+        return state
+    picks = [pick for pick in state.get("picks") or [] if isinstance(pick, dict)]
+    if not picks or selection_status(picks) != STATE_CANDIDATES_PENDING:
+        return state
+    failed = [pick for pick in picks if pick.get("acquireError")]
+    return {
+        **state,
+        "status": STATE_CANDIDATES_PENDING,
+        "picks": [_with_its_failure(pick, pick.get("acquireError")) for pick in picks],
+        **({"next": download_failed_next(failed[0])} if failed else {}),
+    }
 
 
 def mark_candidates_pending(spec: dict, attachment_id: str, *, count: int,
@@ -290,10 +521,15 @@ def mark_candidates_pending(spec: dict, attachment_id: str, *, count: int,
     (:func:`held_by`), and the attachment whose chat asked for them
     (*asked_by*: the agent whose Solve or Build & validate reached the node),
     which holds the same card and waits for the pick too
-    (:func:`waiting_on_user`)."""
+    (:func:`waiting_on_user`). A card never replaces a pick: one that
+    resolved the node, or waits for its download or install, made while the
+    Finder ran, stays the node's source, and None is returned, as when
+    *attachment_id* is no attachment of *spec*."""
 
     record = attachments.get_attachment(spec, attachment_id)
     if record is None:
+        return None
+    if _picked(record.get(RECORD_KEY)):
         return None
     state: dict = {
         "status": STATE_CANDIDATES_PENDING,
@@ -368,7 +604,9 @@ def source_wait(record: dict | None) -> str | None:
     usable source and nothing is tied to the node, the user's ask in the
     Finder's chat for another search (``search``), whose card the node then
     waits on. None when it waits for nothing: the pick resolved the node,
-    discovery was skipped, or there is no record."""
+    discovery was skipped, or there is no record. The record is read as
+    every reader reads it (:func:`record_as_read`)."""
+    record = record_as_read(record)
     if not isinstance(record, dict):
         return None
     status = record.get("status")
@@ -382,6 +620,64 @@ def source_wait(record: dict | None) -> str | None:
     if status == STATE_RESOLVED and picks and all(_portal_download(pick) for pick in picks):
         return WAITS_FOR_PICK
     return None
+
+
+#: What Solve this node tells its row of a source whose install waits for the
+#: dataflow owner's review of an invited editor's request (:func:`reviewer_of`),
+#: which only she applies: the plan's ledger reads such a loader as waiting
+#: for its install.
+WAITS_FOR_REVIEW = "review"
+
+
+def reviewer_of(record: dict | None) -> str | None:
+    """Whom a node's source waits for when its install waits for the review
+    of the dataflow's owner, by its Dataset Finder's *record*: the picks an
+    invited editor asked her to add (``awaitsOwner``: his pick's, or his
+    build's, ``loader_datasets.py``) that she has not added, by her name as
+    the ask kept it (``reviewer``), else an empty name. None when its source
+    waits for no such review."""
+    if source_wait(record) != WAITS_FOR_INSTALL:
+        return None
+    asked = [
+        pick for pick in (record or {}).get("picks") or []
+        if isinstance(pick, dict) and pick.get("awaitsOwner") and not pick.get("installed")
+    ]
+    if not asked:
+        return None
+    return next((str(pick["reviewer"]) for pick in asked if pick.get("reviewer")), "")
+
+
+def owners_review(owner: str | None, what: str, *, drawer: bool = True) -> str:
+    """Whom a wait for the dataflow owner's review waits for, and where she
+    reviews it, after its verb: "for Alice, who owns this dataflow, to add
+    *what* from the requests in the Data Catalog's drawer". The one phrase of
+    a pick's answer, a plan's pause, Solve this node, a plan's Solve and the
+    chat that asked for a loader's build. Without *drawer*, for an editor
+    whose drawer does not list what her own build asked for, it names no
+    drawer."""
+    who = f"{owner}, who owns this dataflow," if owner else "the owner of this dataflow"
+    where = " from the requests in the Data Catalog's drawer" if drawer else ""
+    return f"for {who} to add {what}{where}"
+
+
+#: The evidence kind of a build that waits for the dataflow owner's review of
+#: what its run would read, which no Dataset Finder holds: its run ran
+#: nothing (``loader_datasets._left_unbuilt``).
+AWAITING_OWNER = "awaiting-owner"
+
+
+#: The evidence kind of a build whose run would read, while the dataflow has
+#: editors, a dataset the dataflow does not list by its owner's own record and
+#: that no request asks her for: nothing runs (``loader_datasets.before_the_run``).
+UNLISTED = "unlisted-dataset"
+
+
+def unlisted_said(dataset_ids) -> str:
+    """What every place that says such a build was stopped says of it, the
+    one phrase of its evidence, Solve this node, a plan's pause and the chat
+    that asked: "its run reads *dataset_ids*, which this dataflow does not
+    list"."""
+    return f"its run reads {', '.join(str(dataset_id) for dataset_id in dataset_ids)}, which this dataflow does not list"
 
 
 def waiting_on_user(spec: dict | None) -> dict[str, list[str]]:
@@ -398,16 +694,17 @@ def waiting_on_user(spec: dict | None) -> dict[str, list[str]]:
     return _waiting_for(spec, WAITS_FOR_PICK)
 
 
-def waiting_for_search(spec: dict | None) -> dict[str, list[str]]:
+def waiting_for_search(spec: dict | None, listed) -> dict[str, list[str]]:
     """Who waits for the user's ask for another search, by attachment id: the
     ids of the nodes it waits on, as :func:`waiting_on_user` says who waits
     for a pick. A node's Dataset Finder waits while its source waits for
     another search (:func:`source_wait` ``search``: it found no usable
-    source), until the dataflow holds a dataset it did not hold then
-    (:func:`search_ended`), which ends the wait for a build too; and so does
-    each chat that asked for the node's source, while it is on the dataflow.
-    No ledger state of a whole-plan Solve says it: the listing does."""
-    return _waiting_for(spec, WAITS_FOR_SEARCH)
+    source), until the dataflow lists a dataset it did not list then
+    (*listed*, :func:`listed_of`; :func:`search_ended`), which ends the wait
+    for a build too; and so does each chat that asked for the node's source,
+    while it is on the dataflow. No ledger state of a whole-plan Solve says
+    it: the listing does."""
+    return _waiting_for(spec, WAITS_FOR_SEARCH, listed=listed)
 
 
 #: A plan node's ledger states once its code landed, and the run a Solve keeps
@@ -434,16 +731,17 @@ def built_by_a_plan(spec: dict | None) -> set[str]:
     return built
 
 
-def _waiting_for(spec: dict | None, wait: str) -> dict[str, list[str]]:
+def _waiting_for(spec: dict | None, wait: str, *, listed=None) -> dict[str, list[str]]:
     """Who waits for the user on a node's source, by attachment id, while the
     source waits for *wait* (:func:`source_wait`), as the Finder's record
     says it, which the build writes whenever it ends a wait: unless a dataset
-    the dataflow holds since a search found nothing ended it
-    (:func:`search_ended`), or its plan built the node
-    (:func:`built_by_a_plan`). What the person gives the node on the node
-    keeps the wait until a round of the node passes on it. The node's
-    Dataset Finder and every chat that asked for the source (the record's
-    askers, :func:`askers_of`) on the dataflow wait."""
+    the dataflow lists since a search found nothing ended it (*listed*, what
+    it lists, :func:`listed_of`; :func:`search_ended`, which no wait for a
+    pick asks), or its plan built the node (:func:`built_by_a_plan`). What
+    the person gives the node on the node keeps the wait until a round of
+    the node passes on it. The node's Dataset Finder and every chat that
+    asked for the source (the record's askers, :func:`askers_of`) on the
+    dataflow wait."""
     records = attachments.list_attachments(spec or {})
     present = {record.get("attachmentId") for record in records}
     built = built_by_a_plan(spec)
@@ -453,7 +751,7 @@ def _waiting_for(spec: dict | None, wait: str) -> dict[str, list[str]]:
         node_id = target.get("targetId")
         if source_wait(record.get(RECORD_KEY)) != wait or node_id in built:
             continue
-        if search_ended(spec, record):
+        if listed is not None and search_ended(record, listed, spec=spec):
             continue
         if target.get("kind") != "node" or not node_id:
             continue
@@ -509,7 +807,7 @@ def mark_skipped(spec: dict, attachment_id: str, *, literal: str) -> dict | None
     record = attachments.get_attachment(spec, attachment_id)
     if record is None:
         return None
-    current = record.get(RECORD_KEY)
+    current = record_as_read(record.get(RECORD_KEY))
     if isinstance(current, dict) and current.get("status") == STATE_RESOLVED:
         return None
     return _needs_nothing(record, literal)
@@ -702,19 +1000,80 @@ def acquired_pick(row: dict, dataset_id: str, *, origin: str | None = None) -> d
     }
 
 
-def acquiring_pick(row: dict, job_id: object, *, origin: str | None = None) -> dict:
+def acquiring_pick(row: dict, job_id: object, *, origin: str | None = None, start: str | None = None) -> dict:
     """The catalog pick for a download still running. It waits like an
-    uninstalled dataset until ``settle_acquisitions`` sees the file held.
-    *origin* is where its data comes from (:func:`_from`)."""
+    uninstalled dataset until ``settle_acquisitions`` sees the file held, or
+    until its download fails (:func:`settle_failed_downloads`), when it is
+    the row picked again (``pickedRow``), with why. *origin* is where its data
+    comes from (:func:`_from`); *start* names the process's store of download
+    jobs that runs it (``discovery/application/jobs.START``)."""
     return {
         "lane": "catalog",
         "name": str(row.get("name") or row.get("resourceId") or "")[:120],
         "sourceType": "catalog",
         "installed": False,
         "discoverySource": {"sourceId": row.get("sourceId"), "resourceId": row.get("resourceId")},
-        "acquiring": {"jobId": str(job_id or "")},
+        "acquiring": {"jobId": str(job_id or ""), **({"start": str(start)} if start else {})},
+        "pickedRow": {key: value for key, value in row.items() if key != "acquirable"},
         **_from(origin),
     }
+
+
+def acquiring_jobs(spec: dict | None) -> list[tuple[str, str | None, dict]]:
+    """Each download a pick of *spec* waits for: its job's id, the store of
+    download jobs that ran it (None for a pick recorded before picks named
+    one) and the coordinate of its resource."""
+    jobs: list[tuple[str, str | None, dict]] = []
+    for record in attachments.list_attachments(spec or {}):
+        state = record.get(RECORD_KEY)
+        for pick in (state.get("picks") or []) if isinstance(state, dict) else []:
+            acquiring = pick.get("acquiring") if isinstance(pick, dict) else None
+            if isinstance(acquiring, dict) and acquiring.get("jobId"):
+                jobs.append((str(acquiring["jobId"]), acquiring.get("start") or None,
+                             dict(pick.get("discoverySource") or {})))
+    return jobs
+
+
+def settle_failed_downloads(spec: dict, failed: dict[str, str]) -> list[str]:
+    """Settle each pick of *spec* whose download failed after its
+    confirmation's wait (*failed*: why, by its job's id), as one that failed
+    within it is settled (``proposals/acquire._download_failed``): the pick
+    is the row picked again, with why (``acquireError``) and no claim that
+    Curio downloads it, a pick no node is built from, so with no other
+    usable pick the node waits for another (:func:`selection_status`), and
+    what comes of the pick says why (:func:`download_failed_next`); beside
+    another source it says why alone. A pick recorded before picks kept
+    their row is its resource's row, by its coordinate, which the card finds
+    it by (:func:`downloads_failed`). Returns the attachment ids that
+    changed."""
+    changed: list[str] = []
+    for record in attachments.list_attachments(spec):
+        state = record.get(RECORD_KEY)
+        if not isinstance(state, dict) or state.get("status") != STATE_AWAITING_INSTALL:
+            continue
+        picks = state.get("picks") or []
+        ended = []
+        for index, pick in enumerate(picks):
+            job_id = str(((pick.get("acquiring") or {}) if isinstance(pick, dict) else {}).get("jobId") or "")
+            if job_id not in failed:
+                continue
+            row = pick.get("pickedRow") if isinstance(pick.get("pickedRow"), dict) else {
+                "lane": "external", "name": pick.get("name"), "sourceType": "discovery",
+                **dict(pick.get("discoverySource") or {}), **_from(pick.get("provider")),
+            }
+            picks[index] = _with_its_failure({**row, "lane": "external"}, str(failed[job_id] or "the download failed")[:200])
+            ended.append(picks[index])
+        if not ended:
+            continue
+        state["status"] = selection_status(picks)
+        # What came next was the download: it failed.
+        state["next"] = download_failed_next(ended[0]) if state["status"] == STATE_CANDIDATES_PENDING else sentence(
+            download_failed_said(ended[0].get("name"), ended[0].get("acquireError")),
+        )
+        state["recordedAt"] = _now()
+        record["revision"] = int(record.get("revision", 1)) + 1
+        changed.append(record.get("attachmentId"))
+    return changed
 
 
 def has_acquiring_picks(spec: dict | None) -> bool:
@@ -755,6 +1114,18 @@ def settle_acquisitions(spec: dict, held: dict) -> list[str]:
                 settled = True
         if not settled:
             continue
+        # The dataset the download landed as is named on the loader in place
+        # of what the pick replaced (``replaces``, :func:`record_selection`),
+        # as a pick names its dataset (:func:`name_the_pick`), unless the user
+        # changed the loader's code or widgets since the pick; what the record
+        # keeps of the loader then holds it, so the landing reads as no change
+        # of the user's.
+        node = _node_of(spec, record)
+        since = held_since(state.get("held"), node)
+        if not (since.code or since.datasets) and name_the_pick(node, picks, state.get("replaces")):
+            state["held"] = held_by(node)
+        if not any(_names_no_dataset_yet(p) for p in picks):
+            state.pop("replaces", None)
         if not any(_needs_install(p) for p in picks if isinstance(p, dict)):
             state["status"] = STATE_RESOLVED
         # What the pick said came next was the download: it landed.
@@ -785,38 +1156,41 @@ def _catalog_row(catalog_rows: list[dict] | None, dataset_id: str) -> dict | Non
 
 
 def record_selection(spec: dict, attachment_id: str, rows: list[dict], *,
-                     picked_from: str | None = None) -> dict | None:
+                     picked_from: str | None = None, listing=None) -> dict | None:
     """Record the confirmed selection on the node's Dataset Finder attachment.
+
+    The pick is named on the node (:func:`name_the_pick`) in place of what
+    sent it to its card, read against *listing*, the ids of the picker's
+    Data Catalog listing (:func:`replaced_by_the_pick`); while a pick names
+    no dataset yet, the record keeps what it replaces (``replaces``).
 
     A catalog pick that is not installed yet leaves the node
     ``awaiting-install`` — the reviewed ``dataset.install`` lane owns that
-    step; an external pick the runtime could not reach is recorded WITH its
-    verdict and does not resolve the node (the card says why). The record
-    keeps the card on offer and the chats that hold it, and names the card
-    the pick was made on (*picked_from*); what came of an earlier pick
-    (``next``) goes with it.
+    step; an external pick the runtime could not reach, or whose download
+    failed (``acquireError``), is recorded WITH its verdict and does not
+    resolve the node (the card says why). The record keeps the card on offer
+    and the chats that hold it, and names the card the pick was made on
+    (*picked_from*); what came of an earlier pick (``next``) goes with it.
     """
 
     record = attachments.get_attachment(spec, attachment_id)
     if record is None:
         return None
+    # The pick is the loader's source: it names its dataset on the loader in
+    # place of what sent the loader to its card (:func:`name_the_pick`), in
+    # the same spec, which its caller writes as one change, before what the
+    # record keeps of the loader is read, so the record holds the loader as
+    # the pick left it.
+    node = _node_of(spec, record)
+    replaced = replaced_by_the_pick(node, listing)
+    name_the_pick(node, rows, replaced)
     # dev/132: a dataset the user brought in themselves after the card was
     # minted (the Import button under a portal row's download steps) is
     # ``imported``: its file is in their own account store and
     # ``curio_data_path("<id>")`` resolves it, so the node is RESOLVED. The
     # reviewed install lane adds a dataset to the DATAFLOW, which is a separate
     # act and not what reading the file needs.
-    needs_install = [r for r in rows if _needs_install(r)]
-    unreachable = [
-        r for r in rows
-        if r["lane"] == "external" and (r.get("verification") or {}).get("status") in verify.FAILED_STATUSES
-    ]
-    if unreachable and len(unreachable) == len(rows):
-        status = STATE_CANDIDATES_PENDING  # nothing usable was confirmed
-    elif needs_install:
-        status = STATE_AWAITING_INSTALL
-    else:
-        status = STATE_RESOLVED
+    status = selection_status(rows)
     # The card on offer and the chats that asked for it are kept with the
     # pick, which names the card it was made on.
     previous = record.get(RECORD_KEY)
@@ -830,12 +1204,165 @@ def record_selection(spec: dict, attachment_id: str, rows: list[dict], *,
         **({"pickedFrom": picked_from} if picked_from else {}),
         # A pick that waits, for its install or for another pick, waits on
         # what the node holds now: the pick came after it.
-        "held": held_by(_node_of(spec, record)),
+        "held": held_by(node),
+        # What a pick that names no dataset yet, a download still running,
+        # takes the place of once it lands (``settle_acquisitions``).
+        **({"replaces": sorted(replaced)} if replaced and any(_names_no_dataset_yet(row) for row in rows) else {}),
     }
     _set_askers(state, askers_of(previous))
     record[RECORD_KEY] = state
     record["revision"] = int(record.get("revision", 1)) + 1
     return record[RECORD_KEY]
+
+
+def _names_no_dataset_yet(pick: object) -> bool:
+    """Whether *pick* is a Data Catalog pick whose download still runs: it
+    names its dataset once that lands (:func:`settle_acquisitions`)."""
+    return isinstance(pick, dict) and pick.get("lane") == "catalog" and bool(pick.get("acquiring"))
+
+
+def record_asked(spec: dict, attachment_id: str, rows: list[dict]) -> dict | None:
+    """Record on the node's Dataset Finder attachment that its source waits
+    for the dataflow owner's review of *rows*, the datasets a loader built for
+    it reads that its dataflow does not list, each a pick that awaits her
+    (``awaitsOwner``): the picks it holds already stay, as do the card it
+    offers, the card a pick was made on and the chats that asked, each of
+    *rows* joining them once. What the node holds now is kept (``held``), so
+    only what it holds since ends the wait (:func:`held_while_waiting`)."""
+    record = attachments.get_attachment(spec, attachment_id)
+    if record is None:
+        return None
+    previous = record.get(RECORD_KEY)
+    previous = previous if isinstance(previous, dict) else {}
+    picks = [pick for pick in previous.get("picks") or [] if isinstance(pick, dict)]
+    asked = {str(row.get("datasetId")) for row in rows}
+    picks = [pick for pick in picks if str(pick.get("datasetId") or "") not in asked] + list(rows)
+    state = {key: value for key, value in previous.items() if key not in ("next", "declined")}
+    state.update({
+        "status": STATE_AWAITING_INSTALL,
+        "picks": picks,
+        "recordedAt": _now(),
+        "held": held_by(_node_of(spec, record)),
+    })
+    _set_askers(state, askers_of(previous))
+    record[RECORD_KEY] = state
+    record["revision"] = int(record.get("revision", 1)) + 1
+    return state
+
+
+def goal_digest(node: dict | None) -> str:
+    """A digest of *node*'s goal, which a declined dataset is kept against:
+    a changed goal asks again."""
+    words = " ".join(str((node or {}).get("goal") or "").split())
+    return hashlib.sha256(words.encode("utf-8")).hexdigest()
+
+
+def _waits_on(pick: object, request: dict) -> bool:
+    """Whether *pick* waits for the dataflow owner's review of *request*, a
+    request for a dataset: the request it was asked by (``requestId``), or,
+    for a pick recorded before picks named their request, its dataset."""
+    if not isinstance(pick, dict) or not pick.get("awaitsOwner") or pick.get("installed"):
+        return False
+    request_id = str(request.get("proposalId") or "")
+    return (str(pick.get("datasetId") or "") == str(request.get("datasetId") or "")
+            and str(pick.get("requestId") or request_id) == request_id)
+
+
+def mark_declined(spec: dict, request: dict, *, owner: str, left: str | None = None,
+                  moved: str | None = None) -> list[str]:
+    """The dataflow's owner, *owner* by name, dismissed *request*, the
+    request for a dataset: each node whose source waited for her review of it
+    waits no longer. Its record keeps what she declined, against the node's
+    goal (``declined``, :func:`declined_of`), and says so to every tab
+    (``next``): nothing asks her for it again until a new pick, or a changed
+    goal. The picks waiting for it are no source (``confirmed_source`` reads
+    none). A pick that waits on another request for the dataset, another
+    editor's copy of it, waits on (:func:`_waits_on`). When her Apply
+    refused the request, which stood no more, the record says why in place
+    of her decline: *left*, the names of the editors who asked for it and
+    left the dataflow, or *moved*, the name of the one whose store it copies
+    from, which is no longer his. Returns the attachment ids whose record
+    changed."""
+    dataset_id = str(request.get("datasetId") or "")
+    changed: list[str] = []
+    for record in attachments.list_attachments(spec):
+        state = record.get(RECORD_KEY)
+        if not isinstance(state, dict) or state.get("status") != STATE_AWAITING_INSTALL:
+            continue
+        picks = [pick for pick in state.get("picks") or [] if isinstance(pick, dict)]
+        waiting = [pick for pick in picks if _waits_on(pick, request)]
+        if not waiting:
+            continue
+        state["status"] = STATE_UNRESOLVED
+        state["declined"] = {"datasetId": dataset_id, "name": str(waiting[0].get("name") or dataset_id),
+                             "by": owner, "goal": goal_digest(_node_of(spec, record)),
+                             **({"moved": moved} if moved else {"left": left} if left else {})}
+        state["next"] = declined_said(state["declined"])
+        state["recordedAt"] = _now()
+        record["revision"] = int(record.get("revision", 1)) + 1
+        changed.append(record.get("attachmentId"))
+    return changed
+
+
+def declined_said(declined: dict) -> str:
+    """What every place that says a dataset was declined says of it: who
+    declined adding which, or, for a request her Apply refused since it stood
+    no more, why: the editors who asked for it left the dataflow (``left``),
+    or the store it copies from is no longer its asker's (``moved``); and
+    what the user may do instead."""
+    name = declined.get("name") or declined.get("datasetId")
+    if declined.get("moved"):
+        return (f"{name} was not added to this dataflow, since the Data Catalog {declined['moved']} asked for it "
+                f"from is no longer {declined['moved']}'s: pick another source, or change the loader's goal")
+    if declined.get("left"):
+        left = str(declined["left"])
+        return (f"{left[:1].upper()}{left[1:]}, who asked for {name}, left this dataflow, so it was not added: "
+                "pick another source, or change the loader's goal")
+    return (f"{declined.get('by') or 'The owner'} declined adding {name} "
+            "to this dataflow: pick another source, or change the loader's goal")
+
+
+def declined_of(record: dict | None, node: dict | None) -> dict | None:
+    """What the dataflow's owner declined to add for *node*, by its Dataset
+    Finder's *record* (:func:`mark_declined`), while the node's goal is the
+    one it was declined against; None once a pick or a changed goal asks
+    anew."""
+    declined = (record or {}).get("declined") if isinstance(record, dict) else None
+    if not isinstance(declined, dict) or record.get("status") != STATE_UNRESOLVED:
+        return None
+    return declined if declined.get("goal") == goal_digest(node) else None
+
+
+def release_awaited(spec: dict, request: dict, *, nodes: set | None = None) -> list[str]:
+    """What a build of the owner's asked her for (*request*, ``herBuild``)
+    needs her review no more: the dataflow has no editors left, and her runs
+    read her store, as on main. Each pick waiting on that request is a source
+    as it is, held in her store (``imported``), and a record none of whose
+    picks waits any more is resolved, as an install resolves it
+    (:func:`mark_dataset_installed`): with *nodes*, only the records of those
+    nodes, hers. Returns the attachment ids whose record changed."""
+    changed: list[str] = []
+    for record in attachments.list_attachments(spec):
+        state = record.get(RECORD_KEY)
+        if not isinstance(state, dict) or state.get("status") != STATE_AWAITING_INSTALL:
+            continue
+        if nodes is not None and str((_node_of(spec, record) or {}).get("id") or "") not in nodes:
+            continue
+        picks = [pick for pick in state.get("picks") or [] if isinstance(pick, dict)]
+        waiting = [pick for pick in picks if _waits_on(pick, request)]
+        if not waiting:
+            continue
+        for pick in waiting:
+            pick.pop("awaitsOwner", None)
+            pick.pop("reviewer", None)
+            pick["imported"] = True
+        if not any(_needs_install(pick) for pick in picks):
+            state["status"] = STATE_RESOLVED
+            state.pop("next", None)
+        state["recordedAt"] = _now()
+        record["revision"] = int(record.get("revision", 1)) + 1
+        changed.append(record.get("attachmentId"))
+    return changed
 
 
 def mark_dataset_installed(spec: dict, dataset_id: str) -> list[str]:
@@ -864,10 +1391,34 @@ def mark_dataset_installed(spec: dict, dataset_id: str) -> list[str]:
     return changed
 
 
+def listed_of(user_key: str, project_id: str, spec: dict | None = None) -> set[str]:
+    """What the dataflow *project_id*, which the store *user_key*, its
+    owner's, holds, lists: the one rule every reader of it reads. While the
+    dataflow has editors (``repo.editors_of``), its owner's own record
+    (``installed.listed_by_the_owner``), of the folders its refs still name
+    (those of *spec* when given), never a ref of its doc alone, which an
+    editor's tab writes too. With none, its doc's refs (:func:`held_datasets`,
+    of *spec* when given, else of the dataflow as it is now), which only she
+    and agents working for her write: a legacy ref with no folder counts, as
+    on main."""
+    from utk_curio.backend.app.projects import repositories as projects_repo
+
+    if projects_repo.editors_of(project_id):
+        from utk_curio.backend.app.datasets.repositories.installed import listed_by_the_owner
+
+        return listed_by_the_owner(user_key, project_id, spec=spec)
+    if spec is None:
+        from utk_curio.backend.app.collaboration import dataflow_docs
+
+        spec = dataflow_docs.read(user_key, project_id)
+    return held_datasets(spec)
+
+
 def held_datasets(spec: dict | None) -> set[str]:
-    """The ids of the datasets the dataflow of *spec* holds: the refs Add to
-    project, an applied install and an owner's Apply of an editor's request
-    write."""
+    """The ids of the datasets the dataflow of *spec*'s doc holds: the refs
+    Add to project, an applied install and an owner's Apply of an editor's
+    request write, and any ref a tab wrote. What the dataflow lists is
+    :func:`listed_of`."""
     refs = ((spec or {}).get("dataflow") or {}).get("datasets") or []
     return {
         str(ref.get("datasetId") or ref.get("id"))
@@ -888,31 +1439,99 @@ def cards_as_held(turns: list, spec: dict | None) -> list:
     another loader that offers it says so, as does a copy a chat that asked
     holds. The pick reads the listing again either way
     (:func:`resolve_picks`); the rows keep the order they were offered in.
-    The turns are copied where a card changes; the stored ones stay."""
+    An external row whose download a pick on the card started and that
+    failed is served as its pick holds it (:func:`downloads_failed`): with
+    why, and no longer as a row Curio downloads, so no card offers that
+    download again. The turns are copied where a card changes; the stored
+    ones stay."""
     held = held_datasets(spec)
+    failed = downloads_failed(spec)
     out = []
     for turn in turns or []:
         content = turn.get("content") if isinstance(turn, dict) else None
         if isinstance(content, list) and any(isinstance(p, dict) and p.get("type") in _CARD_PARTS for p in content):
             turn = {**turn, "content": [
-                card_as_held(part, held) if isinstance(part, dict) and part.get("type") in _CARD_PARTS else part
+                card_as_held(part, held, failed=failed) if isinstance(part, dict) and part.get("type") in _CARD_PARTS
+                else part
                 for part in content
             ]}
         out.append(turn)
     return out
 
 
-def card_as_held(part: dict, held: set[str]) -> dict:
+def downloads_failed(spec: dict | None) -> dict[str, dict[str, str]]:
+    """Why each download that a pick on a candidates card started failed,
+    by the card's id (the record's ``pickedFrom``) and the row's key
+    (:func:`row_key`): the external picks each Dataset Finder's record of
+    *spec* holds with why (``acquireError``, ``acquire._download_failed``)."""
+    failed: dict[str, dict[str, str]] = {}
+    for record in attachments.list_attachments(spec or {}):
+        state = record.get(RECORD_KEY)
+        card = state.get("pickedFrom") if isinstance(state, dict) else None
+        for pick in (state.get("picks") or []) if card else []:
+            key = row_key("external", pick) if isinstance(pick, dict) else ""
+            if key and pick.get("lane") == "external" and pick.get("acquireError"):
+                failed.setdefault(str(card), {})[key] = str(pick["acquireError"])
+    return failed
+
+
+def _coordinate_of(row: dict) -> str:
+    """An external *row*'s Discovery coordinate as a key, ``sourceId/resourceId``,
+    or an empty one."""
+    return f"{row['sourceId']}/{row['resourceId']}" if row.get("sourceId") and row.get("resourceId") else ""
+
+
+def _failures_of_rows(rows: list, errors: dict[str, str]) -> list[str | None]:
+    """Why each of *rows*, a card's external rows, failed to download, or
+    None, by *errors*, its failed picks' keys (:func:`downloads_failed`): a
+    row by its own key (:func:`row_key`). A key no row holds is a pick
+    recorded before picks kept their row, which names its resource alone
+    (:func:`settle_failed_downloads`): it is the card's one row of that
+    resource, and no row when the card offers that resource twice, so that
+    no other row of it is marked for a download nobody tried."""
+    keys = [row_key("external", row) if isinstance(row, dict) else "" for row in rows]
+    coordinates = [_coordinate_of(row) if isinstance(row, dict) else "" for row in rows]
+    orphans = {key for key in errors if key not in keys}
+    return [
+        errors.get(key) if key and key in errors
+        else errors.get(coordinate) if coordinate in orphans and coordinates.count(coordinate) == 1
+        else None
+        for key, coordinate in zip(keys, coordinates)
+    ]
+
+
+def card_as_held(part: dict, held: set[str], *, failed: dict[str, dict[str, str]] | None = None) -> dict:
     """The candidates card *part* with each Data Catalog row ``installed`` as
-    the dataflow holds its dataset (*held*, :func:`held_datasets`); a copy."""
-    lanes = part.get("lanes") if isinstance(part.get("lanes"), dict) else {}
-    rows = lanes.get("catalog")
-    if not isinstance(rows, list):
+    the dataflow holds its dataset (*held*, :func:`held_datasets`), and each
+    external row whose download failed (*failed*, :func:`downloads_failed`)
+    with why and no claim that Curio downloads it; a copy."""
+    lanes = part.get("lanes")
+    if not isinstance(lanes, dict):
         return part
-    return {**part, "lanes": {**lanes, "catalog": [
-        {**row, "installed": str(row["datasetId"]) in held} if isinstance(row, dict) and row.get("datasetId") else row
-        for row in rows
-    ]}}
+    changed = dict(lanes)
+    rows = lanes.get("catalog")
+    if isinstance(rows, list):
+        changed["catalog"] = [
+            {**row, "installed": str(row["datasetId"]) in held} if isinstance(row, dict) and row.get("datasetId")
+            else row
+            for row in rows
+        ]
+    errors = (failed or {}).get(str(part.get("discoveryId") or ""))
+    if errors and isinstance(lanes.get("external"), list):
+        changed["external"] = [
+            _with_its_failure(row, error) if isinstance(row, dict) else row
+            for row, error in zip(lanes["external"], _failures_of_rows(lanes["external"], errors))
+        ]
+    return {**part, "lanes": changed}
+
+
+def _with_its_failure(row: dict, error: str | None) -> dict:
+    """The external *row* of a card, as a pick whose download failed holds
+    it (*error*, why): with why, and no claim that Curio downloads it. *row*
+    as it is with no *error*."""
+    if not error:
+        return row
+    return {**{key: value for key, value in row.items() if key != "acquirable"}, "acquireError": error}
 
 
 def installs_awaited(spec: dict | None) -> set[str]:
@@ -929,24 +1548,29 @@ def installs_awaited(spec: dict | None) -> set[str]:
     return awaited
 
 
-def settle_installs(spec: dict) -> list[str]:
+def settle_installs(spec: dict, listed: set[str]) -> list[str]:
     """Resolve every pick that waits for the install of a dataset the
-    dataflow of *spec* holds now, however it got there: Add to project from
-    the Data Catalog, the owner's Apply of an editor's request, or an applied
-    ``dataset.install``. Returns the attachment ids whose record resolved."""
+    dataflow of *spec* lists now (*listed*, :func:`listed_of`), however she
+    added it: Add to project from the Data Catalog, her Apply of an editor's
+    request, or an applied ``dataset.install``. While the dataflow has
+    editors, a ref an editor's tab wrote settles nothing. Returns the
+    attachment ids whose record resolved."""
     changed: list[str] = []
-    for dataset_id in sorted(installs_awaited(spec) & held_datasets(spec)):
+    for dataset_id in sorted(installs_awaited(spec) & set(listed)):
         changed += mark_dataset_installed(spec, dataset_id)
     return changed
 
 
 def confirmed_source(spec: dict | None, node_id: str, *, user_key: str | None = None) -> dict | None:
     """The confirmed source a content delegate is HANDED for this node, or
-    None. Shape mirrors the candidate rows the user actually confirmed."""
+    None. Shape mirrors the candidate rows the user actually confirmed, but
+    for a row whose download failed (``acquireError``), which is no source
+    (:func:`record_selection`): no builder writes code to fetch what the
+    download could not have."""
     record = source_record(spec, node_id, user_key=user_key)
     if not isinstance(record, dict) or record.get("status") != STATE_RESOLVED:
         return None
-    picks = record.get("picks") or []
+    picks = [pick for pick in record.get("picks") or [] if isinstance(pick, dict) and not pick.get("acquireError")]
     if not picks:
         return None
     return {
@@ -983,11 +1607,18 @@ def initiate(
     catalog_rows: list | None = None,
     asker=None,
     lookups=None,
+    unlisted=(),
 ) -> dict:
     """Run ONE ``dataset.discover`` delegation for *node* and leave its
     candidates awaiting the user in that node's own Dataset Finder chat, and
     in the chat of *parent_attachment_id*, which asked for them
     (:func:`_mirror_candidates_turn`).
+
+    *unlisted* are the ids the node names that the asker's listing holds
+    none of (``grounding._names_none_held``), which its Finder's task names
+    as ones its listing holds no dataset by (``delegates.named_not_listed``):
+    told nothing, it took a row of the listing for what the node names (dev
+    check of 11-30, side finding 2).
 
     *asker* is the person the run is for, which a Solve's thread names (its
     ``acting_user``) where no request does: the delegated run holds the
@@ -1005,8 +1636,11 @@ def initiate(
     the ``DEC-053`` verdict), and the trace from the dev/72 delegation home.
 
     Returns ``{"status": "awaiting" | "no-candidates" | "unavailable",
-    "attachmentId", "candidates", "detail"}``. Never raises into the caller's
-    action: an unavailable specialist is reported, not thrown.
+    "attachmentId", "candidates", "detail"}``, or ``picked`` (:data:`PICKED`)
+    when the user picked a source on a card the Finder offered before, while
+    it searched: the card it found is not offered over the pick. Never raises
+    into the caller's action: an unavailable specialist is reported, not
+    thrown.
     """
     from utk_curio.backend.app.projects import storage as projects_storage
 
@@ -1059,6 +1693,8 @@ def initiate(
     inputs = delegates._enriched_delegate_inputs(
         user_key, project_id, loop_ctx, DISCOVER, inputs, catalog_rows=catalog_rows, delegate=resolution.manifest,
     )
+    if unlisted:
+        inputs[delegates.NAMED_NOT_LISTED] = delegates.named_not_listed(unlisted)
     status, text, _child, _home = delegates._run_delegate_traced(
         user_key, project_id, resolution.coord, DISCOVER, inputs, config,
         parent_execution_id=parent_execution_id,
@@ -1089,6 +1725,12 @@ def initiate(
                               label=node_label(user_key, project_id, node))
         return {"status": "no-candidates", "attachmentId": attachment_id,
                 "detail": model_text[:300]}
+    if _picked(source_record(projects_storage.read_spec(user_key, project_id), node_id, user_key=user_key)):
+        # The user picked a row of a card the Finder offered before, while
+        # it ran: the pick is the node's source, and no card is offered over
+        # it (:func:`mark_candidates_pending` keeps it too).
+        return {"status": PICKED, "attachmentId": attachment_id,
+                "detail": "a source was picked while its Finder searched"}
     total = _offer_the_card(user_key, project_id, node, part, attachment_id, parent_attachment_id,
                             coord=resolution.coord, finder_name=finder_name)
     return {"status": "awaiting", "attachmentId": attachment_id,
@@ -1415,7 +2057,7 @@ def found_nothing_said(finder_name: str | None, *, rounds: int = 0) -> str:
             "then pick a source on its card")
 
 
-def mark_found_nothing(spec: dict, attachment_id: str, *, detail: str, asked_by: str | None = None,
+def mark_found_nothing(spec: dict, attachment_id: str, *, detail: str, listed, asked_by: str | None = None,
                        rounds: int = 0) -> dict | None:
     """Record that the node's Dataset Finder *attachment_id*, asked before
     the node's first round, found no usable source while nothing is tied to
@@ -1423,8 +2065,9 @@ def mark_found_nothing(spec: dict, attachment_id: str, *, detail: str, asked_by:
     :func:`source_wait` reads as ``search``), with why (*detail*), the chat
     that asked (*asked_by*) beside the chats that asked before, which the
     card a search in the Finder's chat offers next reaches (:func:`offer_from_chat`),
-    and the datasets the dataflow holds now, so that one it holds since ends
-    the wait (:func:`search_ended`). The few rounds another source gave the
+    and the datasets the dataflow lists now (*listed*, :func:`listed_of`), so
+    that one it lists since ends the wait (:func:`search_ended`). The few
+    rounds another source gave the
     node, when they failed first (*rounds*), are kept as ``roundsFailed``,
     which a plan's pause says. A card the record named, offered while nothing
     waited, stays named, so a pick on it is read against it. A pick, or
@@ -1440,7 +2083,7 @@ def mark_found_nothing(spec: dict, attachment_id: str, *, detail: str, asked_by:
         return None
     state: dict = {
         "status": STATE_FOUND_NOTHING, "detail": str(detail or "")[:300], "recordedAt": _now(),
-        "dataflowDatasets": sorted(held_datasets(spec)),
+        "dataflowDatasets": sorted(str(dataset_id) for dataset_id in listed or ()),
     }
     offered = current.get("discoveryId") if isinstance(current, dict) else None
     if isinstance(offered, str) and offered:
@@ -1453,19 +2096,30 @@ def mark_found_nothing(spec: dict, attachment_id: str, *, detail: str, asked_by:
     return state
 
 
-def search_ended(spec: dict | None, finder: dict | None) -> bool:
+def search_ended(finder: dict | None, listed, *, spec: dict | None = None) -> bool:
     """Whether the wait of the node of the Dataset Finder *finder*, whose
-    search found no usable source, ended since, by what the dataflow holds:
-    a dataset it did not hold when the Finder found nothing (Add to project),
-    which is tied to every loader of it (``grounding.datasets_tied_to``), so
-    the node's rounds may load it. The plan's ledger and a Solve's resolver
-    read it alike: the node waits for nothing, and its rounds run. False for
-    any other record."""
+    search found no usable source, ended since, by what the dataflow lists
+    (*listed*, :func:`listed_of`): a dataset it did not list when the Finder
+    found nothing (her Add to project), which is tied to every loader of it
+    (``grounding.datasets_tied_to``), so the node's rounds may load it. While
+    the dataflow has editors, a ref an editor's tab wrote into its doc ends
+    no wait. The plan's ledger and a Solve's resolver read it alike: the node
+    waits for nothing, and its rounds run. A loader that names datasets, as
+    *spec* holds it now (``source_grounding.dataset_ids_named_by``), is tied
+    to those alone, so only one of those listed since ends its wait,
+    whatever it named when its Finder found nothing. False for any other
+    record."""
     state = (finder or {}).get(RECORD_KEY)
     if not isinstance(state, dict) or state.get("status") != STATE_FOUND_NOTHING:
         return False
     then = state.get("dataflowDatasets")
-    return isinstance(then, list) and bool(held_datasets(spec) - {str(dataset_id) for dataset_id in then})
+    if not isinstance(then, list):
+        return False
+    since = {str(dataset_id) for dataset_id in listed or ()} - {str(dataset_id) for dataset_id in then}
+    named = source_grounding.dataset_ids_named_by(_node_of(spec, finder)) if spec is not None else set()
+    if named:
+        since = source_grounding.named_dataset_ids(sorted(named), dict.fromkeys(since))
+    return bool(since)
 
 
 def rounds_failed(finder: dict | None) -> int:
@@ -1478,10 +2132,10 @@ def rounds_failed(finder: dict | None) -> int:
     return count if isinstance(count, int) and not isinstance(count, bool) and count > 0 else 0
 
 
-def searches_ended(spec: dict | None) -> bool:
-    """Whether the wait of any node of *spec* for another search ended
-    (:func:`search_ended`)."""
-    return any(search_ended(spec, record) for record in attachments.list_attachments(spec or {}))
+def searches_ended(spec: dict | None, listed) -> bool:
+    """Whether the wait of any node of *spec* for another search ended, by
+    what the dataflow lists (*listed*, :func:`listed_of`; :func:`search_ended`)."""
+    return any(search_ended(record, listed, spec=spec) for record in attachments.list_attachments(spec or {}))
 
 
 def wait_for_another_search(user_key: str, project_id: str, node: dict, *, asked_by: str | None = None,
@@ -1508,7 +2162,9 @@ def wait_for_another_search(user_key: str, project_id: str, node: dict, *, asked
         if finder is None:
             return None
         detail = found_nothing_said(_finder_name(user_key, finder), rounds=rounds)
-        if mark_found_nothing(spec, finder["attachmentId"], detail=detail, asked_by=asked_by, rounds=rounds) is None:
+        if mark_found_nothing(spec, finder["attachmentId"], detail=detail,
+                              listed=listed_of(user_key, project_id, spec), asked_by=asked_by,
+                              rounds=rounds) is None:
             return None
         dataflow_docs.write(user_key, project_id, spec, dataflow_docs.by_curio(user_key, "dataset"))
         builder = spec_reads._node_attachment_declaring(spec, "node.content.generate", node_id, user_key=user_key)

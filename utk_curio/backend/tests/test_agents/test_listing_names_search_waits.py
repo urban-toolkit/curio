@@ -88,7 +88,23 @@ class TestADatasetAddedSinceEndsTheSearchWait:
         _in_the_dataflow(h, _a_dataset(user, "Ward offices"))
         cards = h.cards()
         assert (cards[h.att].get("waitsForSearch"), cards[finder].get("waitsForSearch")) == ([], []), cards
-        assert validate.plan_wait_state(h.spec(), h.load, h.ukey) == "created"
+        # What the dataflow lists, as every caller hands it (``dataset_resolution.listed_of``).
+        listed = dr.listed_of(h.ukey, h.pid, h.spec())
+        assert validate.plan_wait_state(h.spec(), h.load, h.ukey, listed=listed) == "created"
+
+    def test_no_caller_reads_the_wait_without_what_the_dataflow_lists(
+        self, client, user_and_token, tmp_curio, monkeypatch
+    ):
+        """Step 5.17, from #1659's last review: every caller hands what the
+        dataflow lists, so none can forget to and leave standing the wait the
+        added dataset ended. On main a call that handed nothing read the wait
+        as standing."""
+        user, token = user_and_token
+        h = _Harness(client, user, token, monkeypatch, discover_replies=[EMPTY], dl_replies=INVENTED)
+        h.solve()
+        _in_the_dataflow(h, _a_dataset(user, "Ward offices"))
+        with pytest.raises(TypeError):
+            validate.plan_wait_state(h.spec(), h.load, h.ukey)
 
     def test_while_a_build_paused_on_the_search(self, client, user_and_token, tmp_curio, monkeypatch):
         """Scenario B: Build & validate paused on the loader's search. The

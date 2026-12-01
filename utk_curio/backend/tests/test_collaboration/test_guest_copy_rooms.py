@@ -212,6 +212,54 @@ def test_a_hosted_guests_first_change_makes_its_copy_from_the_doc_its_tab_holds(
     assert _code(guests.tab("A").dataflow()) == "# again\n# mine\nx = 1\n"
 
 
+def _a_deep_value(client: int, depth: int) -> bytes:
+    """An update of one struct of *client* at its first clock: a value of
+    *depth* arrays, each within the last, under the key "k" of a root map
+    "zz"."""
+
+    def number(value: int) -> bytes:
+        out = bytearray()
+        while True:
+            byte, value = value & 0x7F, value >> 7
+            out.append(byte | 0x80 if value else byte)
+            if not value:
+                return bytes(out)
+
+    return (number(1) + number(1) + number(client) + number(0) + bytes([8 | 0x20]) + number(1) + number(2) + b"zz"
+            + number(1) + b"k" + number(1) + bytes([117, 1]) * depth + bytes([126]) + b"\x00")
+
+
+def test_a_hosted_guests_first_change_nested_past_the_doors_depth_is_refused_before_anything_applies_it(
+    guests, monkeypatch,
+):
+    """A hosted guest's tab sends, as its first change, a value nested one
+    level deeper than the doc's door reads (``update_reads.VALUE_DEPTH``,
+    100). The doc refuses it at the door before anything applies it, even to
+    a doc of its own that only asks whether it changes anything, and no copy
+    is made."""
+    from pycrdt import Doc
+
+    from utk_curio.backend.app.common.user_storage import GUEST_KEY
+    from utk_curio.backend.app.projects import storage
+
+    seen: list = []
+    apply = Doc.apply_update
+
+    def spy(doc, update, *args, **kwargs):
+        seen.append(bytes(update))
+        return apply(doc, update, *args, **kwargs)
+
+    monkeypatch.setattr(Doc, "apply_update", spy)
+    tab = guests.tab("A")
+    deep = _a_deep_value(tab.doc.client_id, 101)
+
+    ack = tab.release(deep)
+
+    assert deep not in seen, "a value nested past the door's depth was applied"
+    assert not storage.project_dir(GUEST_KEY, guests.own("A")).exists(), "the guest's copy was made"
+    assert ack == {"ok": False, "error": "invalid_message"}, ack
+
+
 def test_two_hosted_guests_changes_never_cross(guests):
     a, b = guests.tab("A"), guests.tab("B")
     a_again = guests.tab("A")
@@ -295,3 +343,21 @@ def test_a_guests_copy_named_by_its_own_id_is_that_copy_never_a_copy_of_it(guest
         assert InstalledDatasetRepository(guest).lands_on(guests.example) == own
 
     assert not storage.project_dir(GUEST_KEY, nested).exists()
+
+
+def test_a_hosted_guests_tab_types_on_in_its_copy_after_a_reconnect_and_a_restart(guests):
+    """The guest's first change makes its copy, and its tab's client id stays
+    the guest's: the tab types on once its socket comes back, and once the
+    backend started again."""
+    from utk_curio.backend.app.collaboration import dataflow_docs
+
+    tab = guests.tab("A")
+    acks = tab.edit(_type("# mine\n"))
+    assert tab.reconnect(guests.application, guests.tokens["A"])["ok"] is True
+    acks += tab.edit(_type("# again\n"))
+    dataflow_docs.reset_for_tests()
+    assert tab.sync()["ok"] is True
+    acks += tab.edit(_type("# after\n"))
+
+    assert acks and all(ack.get("ok") for ack in acks), acks
+    assert _code(guests.live(guests.own("A"))) == "# after\n# again\n# mine\nx = 1\n"

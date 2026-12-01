@@ -1,0 +1,183 @@
+{
+  "description": "The cases of the upstream rule, which the dock runs through upstreamWaitOf and upstreamWaitHint (planBuild.ts, tests/agents/upstreamWaitCases.test.ts) and the server through upstream_wait_of and wait_reason (agents/domain/upstream_wait.py, test_agents/test_solve_waits_upstream.py). A node waits while a node upstream of it, over data connections, waits for its source or runs code and holds none; the nearest such node is named. Each case gives the canvas as the rule reads it (each node's name, whether it runs code and whether it holds any, and the connections in the canvas's order), the nodes whose source waits, more of them a plan card's own ledger keeps (alsoWaiting), the node asked about, the wait the rule answers (null for none), and the tooltip that names it (hint), which the server keeps as a reason with its first letter in lower case.",
+  "cases": [
+    {
+      "name": "a node no connection reaches waits for nothing",
+      "nodeId": "count",
+      "nodes": [{"id": "count", "name": "Stables per operator", "runsCode": true, "hasCode": false}],
+      "edges": [],
+      "waitingForSource": [],
+      "wait": null
+    },
+    {
+      "name": "a loader with no code yet holds back the node that reads it",
+      "nodeId": "count",
+      "nodes": [
+        {"id": "loader", "name": "Chicago unicorn stables", "runsCode": true, "hasCode": false},
+        {"id": "count", "name": "Stables per operator", "runsCode": true, "hasCode": false}
+      ],
+      "edges": [{"source": "loader", "target": "count", "sourceHandle": "out", "targetHandle": "in"}],
+      "waitingForSource": [],
+      "wait": {"nodeId": "loader", "name": "Chicago unicorn stables", "why": "no-code"},
+      "hint": "Upstream node Chicago unicorn stables has no code yet: solve or fill it first"
+    },
+    {
+      "name": "a loader whose source waits holds back the node that reads it, though it holds code",
+      "nodeId": "count",
+      "nodes": [
+        {"id": "loader", "name": "Chicago unicorn stables", "runsCode": true, "hasCode": true},
+        {"id": "count", "name": "Stables per operator", "runsCode": true, "hasCode": false}
+      ],
+      "edges": [{"source": "loader", "target": "count", "sourceHandle": "out", "targetHandle": "in"}],
+      "waitingForSource": ["loader"],
+      "wait": {"nodeId": "loader", "name": "Chicago unicorn stables", "why": "source"},
+      "hint": "Upstream node Chicago unicorn stables waits for its source"
+    },
+    {
+      "name": "a loader that waits for its source and holds no code is named for its source",
+      "nodeId": "count",
+      "nodes": [
+        {"id": "loader", "name": "Chicago unicorn stables", "runsCode": true, "hasCode": false},
+        {"id": "count", "name": "Stables per operator", "runsCode": true, "hasCode": false}
+      ],
+      "edges": [{"source": "loader", "target": "count", "sourceHandle": "out", "targetHandle": "in"}],
+      "waitingForSource": ["loader"],
+      "wait": {"nodeId": "loader", "name": "Chicago unicorn stables", "why": "source"},
+      "hint": "Upstream node Chicago unicorn stables waits for its source"
+    },
+    {
+      "name": "the nearest node not ready is named: the chart waits after the count, not the loader",
+      "nodeId": "chart",
+      "nodes": [
+        {"id": "loader", "name": "Chicago unicorn stables", "runsCode": true, "hasCode": false},
+        {"id": "count", "name": "Stables per operator", "runsCode": true, "hasCode": false},
+        {"id": "chart", "name": "Stables chart", "runsCode": false, "hasCode": false}
+      ],
+      "edges": [
+        {"source": "loader", "target": "count", "sourceHandle": "out", "targetHandle": "in"},
+        {"source": "count", "target": "chart", "sourceHandle": "out", "targetHandle": "in"}
+      ],
+      "waitingForSource": ["loader"],
+      "wait": {"nodeId": "count", "name": "Stables per operator", "why": "no-code"},
+      "hint": "Upstream node Stables per operator has no code yet: solve or fill it first"
+    },
+    {
+      "name": "a node that runs no code passes its input on, so a wait above it holds the node below",
+      "nodeId": "chart",
+      "nodes": [
+        {"id": "loader", "name": "Chicago unicorn stables", "runsCode": true, "hasCode": false},
+        {"id": "pool", "name": "Data Pool", "runsCode": false, "hasCode": false},
+        {"id": "chart", "name": "Stables chart", "runsCode": false, "hasCode": true}
+      ],
+      "edges": [
+        {"source": "loader", "target": "pool", "sourceHandle": "out", "targetHandle": "in"},
+        {"source": "pool", "target": "chart", "sourceHandle": "out", "targetHandle": "in"}
+      ],
+      "waitingForSource": [],
+      "wait": {"nodeId": "loader", "name": "Chicago unicorn stables", "why": "no-code"},
+      "hint": "Upstream node Chicago unicorn stables has no code yet: solve or fill it first"
+    },
+    {
+      "name": "a node filled by hand holds nothing back",
+      "nodeId": "count",
+      "nodes": [
+        {"id": "loader", "name": "Chicago unicorn stables", "runsCode": true, "hasCode": true},
+        {"id": "count", "name": "Stables per operator", "runsCode": true, "hasCode": false}
+      ],
+      "edges": [{"source": "loader", "target": "count", "sourceHandle": "out", "targetHandle": "in"}],
+      "waitingForSource": [],
+      "wait": null
+    },
+    {
+      "name": "an interaction link carries no data, so it holds nothing back",
+      "nodeId": "chart",
+      "nodes": [
+        {"id": "count", "name": "Stables per operator", "runsCode": true, "hasCode": false},
+        {"id": "chart", "name": "Stables chart", "runsCode": false, "hasCode": true}
+      ],
+      "edges": [{"source": "count", "target": "chart", "type": "Interaction", "sourceHandle": "in/out", "targetHandle": "in/out"}],
+      "waitingForSource": ["count"],
+      "wait": null
+    },
+    {
+      "name": "a link with an interaction handle at both ends is an interaction link, a view's among them",
+      "nodeId": "chart",
+      "nodes": [
+        {"id": "map", "name": "Stables map", "runsCode": true, "hasCode": false},
+        {"id": "chart", "name": "Stables chart", "runsCode": false, "hasCode": true}
+      ],
+      "edges": [{"source": "map", "target": "chart", "sourceHandle": "in/out@heights", "targetHandle": "in/out"}],
+      "waitingForSource": [],
+      "wait": null
+    },
+    {
+      "name": "a node off the canvas is upstream of nothing",
+      "nodeId": "count",
+      "nodes": [{"id": "count", "name": "Stables per operator", "runsCode": true, "hasCode": false}],
+      "edges": [{"source": "gone", "target": "count", "sourceHandle": "out", "targetHandle": "in"}],
+      "waitingForSource": ["gone"],
+      "wait": null
+    },
+    {
+      "name": "of two inputs not ready, the one connected first on the canvas is named",
+      "nodeId": "join",
+      "nodes": [
+        {"id": "parks", "name": "Load parks", "runsCode": true, "hasCode": false},
+        {"id": "schools", "name": "Load schools", "runsCode": true, "hasCode": false},
+        {"id": "join", "name": "Join", "runsCode": true, "hasCode": false}
+      ],
+      "edges": [
+        {"source": "schools", "target": "join", "sourceHandle": "out", "targetHandle": "in_1"},
+        {"source": "parks", "target": "join", "sourceHandle": "out", "targetHandle": "in"}
+      ],
+      "waitingForSource": [],
+      "wait": {"nodeId": "schools", "name": "Load schools", "why": "no-code"},
+      "hint": "Upstream node Load schools has no code yet: solve or fill it first"
+    },
+    {
+      "name": "a node's own inputs come before theirs",
+      "nodeId": "join",
+      "nodes": [
+        {"id": "far", "name": "Load parks", "runsCode": true, "hasCode": false},
+        {"id": "near", "name": "Parks as points", "runsCode": true, "hasCode": true},
+        {"id": "other", "name": "Load schools", "runsCode": true, "hasCode": false},
+        {"id": "join", "name": "Join", "runsCode": true, "hasCode": false}
+      ],
+      "edges": [
+        {"source": "far", "target": "near", "sourceHandle": "out", "targetHandle": "in"},
+        {"source": "near", "target": "join", "sourceHandle": "out", "targetHandle": "in"},
+        {"source": "other", "target": "join", "sourceHandle": "out", "targetHandle": "in_1"}
+      ],
+      "waitingForSource": [],
+      "wait": {"nodeId": "other", "name": "Load schools", "why": "no-code"},
+      "hint": "Upstream node Load schools has no code yet: solve or fill it first"
+    },
+    {
+      "name": "a wait a plan card's own ledger keeps counts as a wait for a source",
+      "nodeId": "count",
+      "nodes": [
+        {"id": "loader", "name": "Chicago unicorn stables", "runsCode": true, "hasCode": true},
+        {"id": "count", "name": "Stables per operator", "runsCode": true, "hasCode": false}
+      ],
+      "edges": [{"source": "loader", "target": "count", "sourceHandle": "out", "targetHandle": "in"}],
+      "waitingForSource": [],
+      "alsoWaiting": ["loader"],
+      "wait": {"nodeId": "loader", "name": "Chicago unicorn stables", "why": "source"},
+      "hint": "Upstream node Chicago unicorn stables waits for its source"
+    },
+    {
+      "name": "a cycle of nodes that hold code ends the walk with nothing to wait for",
+      "nodeId": "first",
+      "nodes": [
+        {"id": "first", "name": "First", "runsCode": true, "hasCode": true},
+        {"id": "second", "name": "Second", "runsCode": true, "hasCode": true}
+      ],
+      "edges": [
+        {"source": "first", "target": "second", "sourceHandle": "out", "targetHandle": "in"},
+        {"source": "second", "target": "first", "sourceHandle": "out", "targetHandle": "in"}
+      ],
+      "waitingForSource": [],
+      "wait": null
+    }
+  ]
+}

@@ -712,9 +712,14 @@ def _iso(moment: datetime) -> str:
 
 @every_process.step("clock")
 def _clock_here(arguments: dict) -> dict:
-    """This process's record clock ``offsetMicroseconds`` from the system
-    clock, as the process the call reached set its own: its time now."""
-    record_clock.set_offset(timedelta(microseconds=int(arguments.get("offsetMicroseconds") or 0)))
+    """This process's record clock as the process the call reached set its
+    own: ``offsetMicroseconds`` from the system clock and running, or
+    standing at ``stoppedAt``. Its time now."""
+    stopped_at = arguments.get("stoppedAt")
+    if stopped_at:
+        record_clock.set_now(datetime.fromisoformat(str(stopped_at).replace("Z", "+00:00")), stopped=True)
+    else:
+        record_clock.set_offset(timedelta(microseconds=int(arguments.get("offsetMicroseconds") or 0)))
     return {"now": _iso(record_clock.utc_now())}
 
 
@@ -727,23 +732,33 @@ def clock():
     the records it makes on the same date, so they read "1m ago" beside the
     shipped items' fixed dates. Every backend process's clock reads the same.
 
-    Body (POST): ``{"now": "<ISO 8601 time with a zone>"}``. The clock reads
-    that time now and runs on from it. ``DELETE`` puts it back on the system
+    Body (POST): ``{"now": "<ISO 8601 time with a zone>", "stopped": false}``.
+    The clock reads that time now and runs on from it; with ``stopped`` true it
+    stands at that time, so everything the test makes reads it to the second,
+    a node's runs on the server too. ``DELETE`` puts it back on the system
     clock, as ``reset-db`` does.
     Response: ``{"now": "<the record clock's time>"}``.
     """
-    offset = timedelta(0)
+    arguments: dict = {"offsetMicroseconds": 0}
     if request.method == "POST":
-        raw = (request.get_json(silent=True) or {}).get("now")
+        body = request.get_json(silent=True) or {}
+        raw = body.get("now")
         try:
             moment = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
         except ValueError:
             moment = None
         if moment is None or moment.tzinfo is None:
             return jsonify({"error": "now must be an ISO 8601 time with a zone"}), 400
-        offset = moment.astimezone(timezone.utc) - datetime.now(timezone.utc)
+        stopped = body.get("stopped", False)
+        if not isinstance(stopped, bool):
+            return jsonify({"error": "stopped must be true or false"}), 400
+        if stopped:
+            arguments = {"stoppedAt": _iso(moment.astimezone(timezone.utc))}
+        else:
+            offset = moment.astimezone(timezone.utc) - datetime.now(timezone.utc)
+            arguments = {"offsetMicroseconds": offset // timedelta(microseconds=1)}
     try:
-        every_process.everywhere("clock", {"offsetMicroseconds": offset // timedelta(microseconds=1)})
+        every_process.everywhere("clock", arguments)
     except every_process.NotEveryProcess as exc:
         return _not_every_process(exc)
     return jsonify({"now": _iso(record_clock.utc_now())}), 200

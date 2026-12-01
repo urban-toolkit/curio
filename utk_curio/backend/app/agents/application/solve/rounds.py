@@ -9,6 +9,7 @@ and import order between siblings cannot matter.
 from __future__ import annotations
 
 import ast
+import contextlib
 import logging
 import hashlib
 import io
@@ -24,6 +25,7 @@ from utk_curio.backend.app.agents.domain import dashboards
 from utk_curio.backend.app.agents.domain import failure_text
 from utk_curio.backend.app.agents.domain import map_edits
 from utk_curio.backend.app.agents.infrastructure.providers import ProviderConfig
+from utk_curio.backend.app.agents.application import loader_datasets as agents_loader_datasets
 from utk_curio.backend.app.agents.application import spec_reads as agents_spec_reads
 from utk_curio.backend.app.agents.application.solve import budgets as agents_budgets
 from utk_curio.backend.app.agents.application.solve import verified_loop
@@ -314,6 +316,18 @@ def _ended_on_an_answer(outcome: dict | None) -> bool:
     return str((outcome or {}).get("stoppedBy") or "") in _ANSWER_STOPS
 
 
+def _answered_in_one_line(result: dict | None) -> bool:
+    """Whether a node's last outcome is the content builder's one-line answer
+    in place of its code (``stoppedBy`` ``answer``): why the node cannot be
+    done as it stands, such as two inputs that cannot be joined, or an
+    upstream that holds no code. Asked again with the same inputs, the
+    builder only repeats it, so a Solve session asks it again only once
+    something the node reads changed (``SolveBatch._pass_targets``). A
+    loader's decline is not one: what it names may come from its Dataset
+    Finder, which a later attempt brings in."""
+    return str((result or {}).get("stoppedBy") or "") == "answer"
+
+
 def _correction_url_evidence(candidate: str, error_text: str, ctx) -> list[dict]:
     """dev/115: when a failed run names an HTTP problem, re-probe the URLs the
     candidate fetches (DEC-053, budgeted through the grounding context) so the
@@ -382,7 +396,14 @@ def _placeholder_probe(url: str, ctx) -> dict | None:
     """dev/116 live fix (2026-09-09): a composed request whose parameters carry
     ``curio_secret("<name>")`` placeholders. The saved values are sent in their
     place through the keyed (uncached, never-verified) probe path and the
-    outcome is redacted; the entry shows the call, never the value."""
+    outcome is redacted, every text in it, before any is cut; the entry shows
+    the call, never the value.
+
+    Each key goes only to the origin it is saved for
+    (``source_grounding.key_for``), read in the request the code composes and
+    in the one the probe sends: when any key of the request may not go there,
+    no value is read, nothing is sent, and the entry says why
+    (:func:`_keys_held_back`)."""
     bare, secret_params = source_grounding.split_secret_params(url)
     if not secret_params:
         return None
@@ -390,9 +411,13 @@ def _placeholder_probe(url: str, ctx) -> dict | None:
     names = sorted(set(secret_params.values()))
     entry: dict = {
         "url": shown,
-        "request": agent_text.message("solve.url-evidence-placeholder"),
+        "request": agent_text.message("solve.url-evidence-composed"),
         "keyed": ", ".join(names),
     }
+    held = _keys_held_back(names, (url, bare), ctx)
+    if held:
+        entry["verification"] = {"status": "unverified", "detail": held}
+        return entry
     resolver = getattr(ctx, "secret_values", None)
     values: dict = {}
     if resolver is not None:
@@ -407,14 +432,9 @@ def _placeholder_probe(url: str, ctx) -> dict | None:
             "detail": agent_text.message("solve.key-not-saved", names=', '.join(repr(m) for m in missing)),
         }
         return entry
+    entry["request"] = agent_text.message("solve.url-evidence-placeholder")
     params = {param: values[name] for param, name in secret_params.items()}
-    try:
-        outcome = ctx.probe(bare, params=params) or {}
-    except Exception as exc:
-        outcome = {"status": "unverified", "detail": str(exc)[:200]}
-    from utk_curio.common.redaction import redact
-
-    outcome = {k: (redact(v, values) if isinstance(v, str) else v) for k, v in outcome.items()}
+    outcome = _keyed_outcome(lambda: ctx.probe(bare, params=params), values)
     entry["verification"] = outcome
     note = _endpoint_note(outcome)
     if note:
@@ -422,12 +442,59 @@ def _placeholder_probe(url: str, ctx) -> dict | None:
     return entry
 
 
+def _keyed_outcome(probe, values: dict) -> dict:
+    """What a probe that sends saved keys gives the evidence: its outcome,
+    or its failure, with every text in it redacted of *values* (``{name:
+    value}``), however deep, before any is cut."""
+    from utk_curio.common.redaction import redact_text, redact_tree
+
+    try:
+        outcome = probe() or {}
+    except Exception as exc:  # a broken prober is absence, never a claim
+        outcome = {"status": "unverified", "detail": (redact_text(str(exc), values) or "")[:200]}
+    return redact_tree(outcome, values)
+
+
+def _keys_held_back(names: list[str], urls: tuple[str, ...], ctx) -> str:
+    """Why the saved keys *names* may not be sent with a request, read as
+    each of *urls* (the request the code composes, then the one the probe
+    would send), or "" when every one may: a key goes only to the origin it
+    is saved for (``source_grounding.key_for``). One clause per reason."""
+    from utk_curio.backend.app.common.egress_policy import origin_text, url_origin
+
+    held = [name for name in names if any(source_grounding.key_for(ctx, name, u) is None for u in urls)]
+    if not held:
+        return ""
+    saved = getattr(ctx, "secrets", None) or {}
+    origins = [url_origin(u) for u in urls]
+    reasons: list[str] = []
+    unlisted = [name for name in held if name not in saved]
+    if unlisted:
+        reasons.append(agent_text.message("solve.key-not-saved", names=", ".join(repr(n) for n in unlisted)))
+    for name in held:
+        ref = saved.get(name)
+        if ref is None:
+            continue
+        if ref.origin is None:
+            reasons.append(agent_text.message("solve.key-saved-for-no-host", name=repr(name)))
+        elif all(origins):
+            target = next((origin for origin in origins if origin != ref.origin), ref.origin)
+            reasons.append(agent_text.message(
+                "solve.key-saved-for-another-origin", name=repr(name),
+                origin=origin_text(ref.origin), target=origin_text(target),
+            ))
+    if not all(origins):
+        reasons.append(agent_text.message("solve.key-request-host-unread"))
+    return "; ".join(reasons)
+
+
 def _keyed_probe(candidate: str, url: str, how: str, ctx) -> dict | None:
     """dev/116: when a saved connection key is bound to the composed request's
     host and the API's ``delivery`` is known (``query:<p>`` / ``header:<H>``),
     probe the SAME request with the key and report what the keyed request
     answers — redacted, never cached, never a verified source. ``delivery:
-    code`` only names the key (the run is the evidence)."""
+    code`` only names the key (the run is the evidence). The key is one
+    ``source_grounding.key_for`` sends to *url*, as the placeholder probe's."""
     saved = source_grounding.secret_for_host(ctx, url)
     if saved is None:
         return None
@@ -451,16 +518,7 @@ def _keyed_probe(candidate: str, url: str, how: str, ctx) -> dict | None:
         return result
     kind, _, target = saved.delivery.partition(":")
     kwargs = {"params": {target: value}} if kind == "query" else {"headers": {target: value}}
-    try:
-        outcome = ctx.probe(url, **kwargs)
-    except Exception as exc:
-        outcome = {"status": "unverified", "detail": str(exc)[:200]}
-    from utk_curio.common.redaction import redact
-
-    outcome = {
-        k: (redact(v, {saved.name: value}) if isinstance(v, str) else v)
-        for k, v in (outcome or {}).items()
-    }
+    outcome = _keyed_outcome(lambda: ctx.probe(url, **kwargs), {saved.name: value})
     result["keyedVerification"] = outcome
     status = outcome.get("status")
     content_type = str(outcome.get("contentType") or "").lower()
@@ -585,6 +643,9 @@ def _verified_content_rounds(
     acting_user=None,
     download_failures: dict | None = None,
     start_source: str = "current content",
+    joins_the_dataflow: bool = False,
+    lookups=None,
+    stopped=None,
 ):
     """dev/115 (DEC-073): the ONE generate → gate → execute → correct loop.
 
@@ -622,7 +683,12 @@ def _verified_content_rounds(
       by default — and only while ``solve_node_budget_s()`` seconds have not
       been spent — fifteen minutes by default; the outcome's ``stoppedBy``
       names whichever bound ended it. A caller that hands the loop what is
-      left of a larger budget names that budget as ``budget_stop``.
+      left of a larger budget names that budget as ``budget_stop``;
+    - *stopped*, when given, is asked before each round and after a last
+      round that failed: once it answers yes, a Stop ended the rounds there
+      (``verified_loop.STOPPED``), with nothing written (Build & validate's
+      Stop, ``simulation.SimulationDriver._cancelled``, and a Solve's of the
+      whole plan, ``batch.SolveBatch``).
 
     A generator: yields ``("generation_round", …)``, ``("node_executed", …)``,
     ``("node_download", …)`` and ``("round_verdict", …)`` exactly as the
@@ -630,6 +696,18 @@ def _verified_content_rounds(
     delegations, roundsTrace, attempts}`` (``outcome = yield from …``).
     ``attempts`` is the bounded trail the cards render: one row per round
     with the content digest, verdict, kind, detail, stderr tail, and output.
+
+    *joins_the_dataflow* (Build & validate, a plan row's Solve, Solve this node
+    and a plan's Solve, which build a loader as *acting_user*): what a
+    loader's code reads that its dataflow does not list joins it or is asked
+    for (``loader_datasets``). Her build adds a dataset Curio ships once the
+    code passes, and, while the dataflow has editors, runs no code that reads
+    one of her own store the dataflow does not list: she is asked for it and
+    the loader waits for her answer, ``awaiting-source`` with nothing run. An
+    editor's build asks her for each of his own and each Curio ships once the
+    code passes, and the loader waits for her review. While her review
+    waits, the loader's rounds do not run. *lookups*, a plan's Solve's lock
+    over the database reads of its pool's threads, is held around them.
     """
     loop = verified_loop.VerifiedRounds(
         user_key, project_id,
@@ -646,5 +724,22 @@ def _verified_content_rounds(
         budget_stop=budget_stop,
         carry_forward=carry_forward, result_summary_fn=result_summary_fn,
         acting_user=acting_user, download_failures=download_failures, start_source=start_source,
+        stopped=stopped,
     )
-    return (yield from loop.run())
+    if not joins_the_dataflow:
+        return (yield from loop.run())
+    held = lookups if lookups is not None else contextlib.nullcontext()
+    with held:
+        waits = agents_loader_datasets.wait_before_the_rounds(loop, asker=acting_user, parent_coord=parent_coord)
+    if waits is not None:
+        return waits
+
+    def before_run(current):
+        with held:
+            return agents_loader_datasets.before_the_run(current, asker=acting_user, parent_coord=parent_coord)
+
+    loop.before_run = before_run
+    outcome = yield from loop.run()
+    with held:
+        return agents_loader_datasets.join_after_the_rounds(loop, outcome, asker=acting_user,
+                                                            parent_coord=parent_coord)

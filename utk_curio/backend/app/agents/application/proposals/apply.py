@@ -42,6 +42,7 @@ from utk_curio.backend.app.agents.infrastructure import testing_provider
 from utk_curio.backend.app.collaboration import agent_peers
 from utk_curio.backend.app.collaboration import dataflow_docs
 from utk_curio.backend.app.collaboration import history
+from utk_curio.backend.app.projects import editor_requests as projects_editor_requests
 from utk_curio.backend.app.projects import storage as projects_storage
 
 #: Why the Apply of a review of a change (``changes.CHANGE_TOOLS``) saved
@@ -318,6 +319,10 @@ def _apply_dataset_install(
             # stands, saying its source was added, and its Resume builds it.
             agents_simulation.follow_the_sources(user_key, spec, keeps_the_pause=True)
         dataflow_docs.write(user_key, project_id, spec, _applied_by(user_key, spec, attachment_id))
+    # Her Apply of the card is an add of her own, as her Add to project is:
+    # an editor's request for the dataset settles (only the owner reviews an
+    # install, ``agentInstalls``).
+    projects_editor_requests.settle_listed(getattr(g, "user", None), project_id, "datasets", dataset_id)
     name = str(item.get("title") or dataset_id)
     agents_store._log_applied_turn(
         user_key, project_id, session_id, attachment_id, proposal_id,
