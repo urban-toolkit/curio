@@ -15,12 +15,14 @@ SHORT = "k3y+4"
 
 #: URLs that hold :data:`SHORT` as a whole piece, as written or escaped: a
 #: path segment or one of its parameters, a query piece, name or value, a
-#: host label, a user name or a password.
+#: host label, a user name or a password. One is a query value behind a
+#: name HTML reads as a character (``&copy``).
 WHOLE = [
     f"https://cdn.example.net/{SHORT}",
     f"https://cdn.example.net/a/{quote(SHORT, safe='')}/b",
     f"https://cdn.example.net/a?k={SHORT}",
     f"https://cdn.example.net/a?x=1&k={quote(quote(SHORT, safe=''), safe='')}",
+    f"https://cdn.example.net/a?x=1&copy={quote(quote(SHORT, safe=''), safe='')}",
     f"https://u:{SHORT}@cdn.example.net/file",
     f"https://{SHORT}:p@cdn.example.net/file",
     f"https://{SHORT}.cdn.example.net/file",

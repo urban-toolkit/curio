@@ -95,8 +95,8 @@ def test_a_read_is_made_under_the_session_its_header_names(client, store, tmp_pa
     own = client.get(path, query_string={"fileName": made}, headers={HEADER: "owner", **extra})
     other = client.get(path, query_string={"fileName": made}, headers={HEADER: "another-sign-in", **extra})
     try:
-        assert own.status_code == 200, own.get_data(as_text=True)[:300]
-        assert other.status_code != 200, other.get_data(as_text=True)[:300]
+        assert own.status_code == 200, own.get_data()[:300]
+        assert other.status_code != 200, other.get_data()[:300]
     finally:
         own.close()
         other.close()
