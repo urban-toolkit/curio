@@ -358,7 +358,9 @@ def test_a_path_into_the_state_folder_is_told_as_the_person_knows_it(monkeypatch
     ``test`` folder, under a ``CURIO_STATE_DIR`` that holds no ``.curio``,
     and beside a ``CURIO_SHARED_DATA`` outside both. A dataset's file is told
     by the dataset's id only when the run was handed it; anything else is a
-    file of this dataflow. A path outside the state folders stays as it is."""
+    file of this dataflow. A path outside the state folders stays as it is,
+    and so does one into Curio's downloads on first use, which no account
+    holds, so a pip install's message still says where to save such a file."""
     from utk_curio.backend.app.execution import run_text
 
     state = tmp_path / "state with space"
@@ -380,6 +382,10 @@ def test_a_path_into_the_state_folder_is_told_as_the_person_knows_it(monkeypatch
             f'  File "{A_FILE}", line 3',
         LIBRARY_FRAME: LIBRARY_FRAME,
         "/usr/share/data/trees.csv": "/usr/share/data/trees.csv",
+        # A file Curio downloads on first use, which no account holds: the
+        # message that names it tells its operator where to save it by hand.
+        f"save it as {launch_root}/test/fetched/abc123/datasets/data.utk.mrt@1/data/mrt.tif, or":
+            f"save it as {launch_root}/test/fetched/abc123/datasets/data.utk.mrt@1/data/mrt.tif, or",
     }
     for text, told in cases.items():
         assert run_text.without_server_paths(text, {handed: store}) == told, text
