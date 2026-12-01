@@ -15,6 +15,7 @@ import requests
 from urllib3.exceptions import ReadTimeoutError
 
 from utk_curio.backend.app.execution.sandbox_auth import sandbox_headers
+from utk_curio.common.kept_sessions import SESSION_HEADER
 
 _sandbox_session = requests.Session()
 
@@ -73,9 +74,22 @@ def sandbox_request(method: str, path: str, *, label: str, timeout: int, **kwarg
 
     Returns the `requests.Response` on success, so callers can parse the JSON
     or forward it as before.
+
+    A read's session, which callers name as ``sessionId`` in ``params`` (a
+    sign-in's token or a kept run's session), goes in the
+    ``kept_sessions.SESSION_HEADER`` header, never in the URL: the URL is
+    what the sandbox's request line, a log line and a transport's error
+    name. A read under no session sends none.
     """
     url = api_address + ":" + str(api_port) + path
     fn = getattr(_sandbox_session, method)
+    params = kwargs.get('params')
+    if isinstance(params, dict) and 'sessionId' in params:
+        params = dict(params)
+        session = params.pop('sessionId')
+        kwargs['params'] = params
+        if session is not None:
+            kwargs['headers'] = {**(kwargs.get('headers') or {}), SESSION_HEADER: str(session)}
     kwargs['headers'] = sandbox_headers(kwargs.get('headers'))
     try:
         response = fn(url, timeout=timeout, **kwargs)

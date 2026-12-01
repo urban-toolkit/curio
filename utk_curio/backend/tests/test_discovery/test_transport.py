@@ -18,6 +18,8 @@ from utk_curio.backend.app.agents.infrastructure import egress
 from utk_curio.backend.app.discovery.domain.errors import DownloadTooLarge
 from utk_curio.backend.app.discovery.infrastructure import transport as T
 from utk_curio.backend.tests._support.peers import connected_to
+from utk_curio.backend.tests._support.short_keys import SHORT, WHOLE, WITHIN, forms, pieces_word
+from utk_curio.common import redaction
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
@@ -350,6 +352,28 @@ class TestTheRealTransport:
         assert raised.value.unanswered is True
         assert "s3cr3t-value-0123" not in str(raised.value)
 
+    @pytest.mark.parametrize("ask", ["listing", "download"])
+    def test_an_answer_past_the_deadline_names_its_portal(self, wire, monkeypatch, ask):
+        """What a portal past the deadline is told names the portal, as a
+        portal never reached is."""
+        import time
+
+        monkeypatch.setattr(egress, "DEADLINE_S", 0.5)
+        monkeypatch.setattr(egress, "DOWNLOAD_DEADLINE_S", 0.5)
+
+        def _slow(method, url, **kwargs):
+            time.sleep(1.0)
+            return _FakeResponse(200, {"Content-Length": "2"}, b"{}")
+
+        monkeypatch.setattr(egress, "_session_request", _slow)
+        live = T.HttpDiscoveryTransport()
+        with pytest.raises(T.DiscoveryTransportError, match="deadline") as raised:
+            if ask == "listing":
+                live.get_page("https://portal.example/api/x")
+            else:
+                live.download("https://portal.example/file.csv", [].append, max_bytes=100)
+        assert "portal.example" in str(raised.value), str(raised.value)
+
     def test_a_portal_never_reached_gave_no_answer(self, wire, monkeypatch):
         """``wire`` answers the policy's name lookup; the connection fails."""
         import requests
@@ -520,6 +544,338 @@ class TestNoKeyInWhatTheTransportSays:
             T.HttpDiscoveryTransport().download(url, [].append, max_bytes=100, credential=CREDENTIALS[credential],
                                                 before_body=_refuses)
         assert not _holds_a_part(str(refused.value), SECRET), str(refused.value)
+
+    @pytest.mark.parametrize("credential", list(CREDENTIALS))
+    def test_what_else_a_refusal_before_the_body_carries_holds_no_key(self, wire, credential):
+        """The texts that refusal carries besides its message come back with
+        the key taken out too."""
+        from utk_curio.backend.app.discovery.domain.errors import UnsupportedFormatError
+
+        url = "https://portal.example/file.csv"
+        sent = T._keyed(url, CREDENTIALS[credential])[0]
+        wire({sent: (200, {"Content-Length": "8"}, b"a,b\n1,2\n")})
+
+        def _refuses(headers, final_url):
+            refusal = UnsupportedFormatError("that file is a 7z archive")
+            refusal.named = f"{SECRET}.7z"
+            refusal.parts = [f"next={quote(SECRET, safe='')}"]
+            raise refusal
+
+        with pytest.raises(UnsupportedFormatError) as refused:
+            T.HttpDiscoveryTransport().download(url, [].append, max_bytes=100, credential=CREDENTIALS[credential],
+                                                before_body=_refuses)
+        carried = [refused.value.named, *refused.value.parts]
+        assert not any(_holds_a_part(text, SECRET) for text in carried), carried
+
+    @pytest.mark.parametrize("form", list(FORMS))
+    @pytest.mark.parametrize("credential", list(CREDENTIALS))
+    def test_the_headers_a_download_hands_back_hold_no_part_of_the_key(self, wire, credential, form):
+        """An answer whose headers echo the key, its ``Content-Disposition``
+        and ``Content-Type`` among them: the headers the caller's look before
+        the body gets, and the result's headers and content type, hold none
+        of it."""
+        url = "https://portal.example/file.csv"
+        sent = T._keyed(url, CREDENTIALS[credential])[0]
+        echoed = FORMS[form](SECRET)
+        wire({sent: (200, {
+            "Content-Disposition": f'attachment; filename="{echoed}.csv"',
+            "Content-Type": f"text/csv; name={echoed}",
+            "X-Echo": echoed,
+            "Content-Length": "8",
+        }, b"a,b\n1,2\n")})
+        looked = []
+        result = T.HttpDiscoveryTransport().download(
+            url, [].append, max_bytes=100, credential=CREDENTIALS[credential],
+            before_body=lambda headers, final_url: looked.append(dict(headers)),
+        )
+        texts = [*(value for headers in looked for value in headers.values()),
+                 *result.headers.values(), result.content_type]
+        assert looked and not any(_holds_a_part(str(text), SECRET) for text in texts), texts
+
+    @pytest.mark.parametrize("form", list(FORMS))
+    @pytest.mark.parametrize("credential", list(CREDENTIALS))
+    def test_the_headers_a_listing_hands_back_hold_no_part_of_the_key(self, wire, credential, form):
+        url = "https://portal.example/api/tree"
+        sent = T._keyed(url, CREDENTIALS[credential])[0]
+        link = f'<https://portal.example/api/tree?cursor={FORMS[form](SECRET)}>; rel="next"'
+        wire({sent: (200, {"Link": link, "X-Echo": FORMS[form](SECRET)}, b"[]")})
+        headers = T.HttpDiscoveryTransport().get_page(url, credential=CREDENTIALS[credential])[1]
+        assert set(headers) == {"Link", "X-Echo"}
+        assert not any(_holds_a_part(str(value), SECRET) for value in headers.values()), headers
+
+
+#: A fake key with a character a URL escapes and none that a file's name
+#: drops what comes before (``/``).
+NAMED_KEY = "s3cr3t+value-0123"
+#: How an answer's ``Content-Disposition`` names its file after the key: as
+#: written, or in a ``filename*`` escaped once or twice.
+DISPOSITIONS = {
+    "as written": lambda key: f'attachment; filename="{key}.csv"',
+    "escaped once": lambda key: f"attachment; filename*=UTF-8''{quote(key, safe='')}.csv",
+    "escaped twice": lambda key: f"attachment; filename*=UTF-8''{quote(quote(key, safe=''), safe='')}.csv",
+}
+
+
+#: A fake key with an underscore, a character a file's name keeps, and none
+#: that a name drops what comes before.
+UNDERSCORED_KEY = "s3cr3t_value-0123"
+
+
+def _zipped_files(files: dict) -> bytes:
+    """A zip archive of *files*, each its name and its data."""
+    import io
+    import zipfile
+
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for name, data in files.items():
+            archive.writestr(name, data)
+    return buffer.getvalue()
+
+
+def _zipped(name: str, data: bytes) -> bytes:
+    """A zip archive of one file named *name*."""
+    return _zipped_files({name: data})
+
+
+#: How an answer names its file so that the name a file is stored under
+#: spells the key, which no text of the answer holds as written: where the
+#: key has its underscore the answer has another character a file's name
+#: turns into one, in its ``Content-Disposition`` or its final URL; or the
+#: one file of its zip is named after the key.
+SPELLED = {
+    "disposition": lambda key: ({
+        "Content-Disposition": f'attachment; filename="{key.replace("_", " ")}.csv"',
+        "Content-Type": "text/csv",
+    }, b"a,b\n1,2\n", None),
+    "final URL": lambda key: ({"Content-Type": "text/csv"}, b"a,b\n1,2\n", f"/files/{key.replace('_', '!')}.csv"),
+    "zip member": lambda key: ({"Content-Type": "application/zip"}, _zipped(f"{key}.csv", b"a,b\n1,2\n"), None),
+}
+
+
+def _acquired(wire, monkeypatch, tmp_path, key: str, answer: tuple) -> dict:
+    """What a Discovery download through the real transport installs, with
+    the source's credential *key*, of an answer (headers, body, and the
+    path a redirect on the source's origin sends it to first, or None)."""
+    work, manifest, installed = _download(wire, monkeypatch, tmp_path, key, answer)
+    work.acquire(manifest, "r1")
+    assert len(installed) == 1 and installed[0]["format"] == "csv", installed
+    return installed[0]
+
+
+def _download(wire, monkeypatch, tmp_path, key: str, answer: tuple, formats=("csv",), made=None,
+              served=None) -> tuple:
+    """A Discovery download through the real transport of an answer, as
+    :func:`_acquired` takes one, for a source that offers *formats*: the
+    work that acquires it, its source, and the list each install joins.
+    *made*, when given, is how the portal says where a file it makes on
+    request is (``DownloadTarget.made``), and *served* where the answer is."""
+    from types import SimpleNamespace
+
+    from utk_curio.backend.app.discovery.application import acquire as A
+
+    monkeypatch.setattr(A, "users_base", lambda: tmp_path)
+    url = "https://portal.example/export"
+    sent = T._keyed(served or url, key)[0]
+    headers, body, moved = answer
+    routes = {sent: (200, {**headers, "Content-Length": str(len(body))}, body)}
+    if moved is not None:
+        routes = {
+            sent: (302, {"Location": f"https://portal.example{moved}"}, b""),
+            f"https://portal.example{moved}": routes[sent],
+        }
+    wire(routes)
+    installed = []
+    manifest = SimpleNamespace(
+        name="Portal", dir_name="source.portal@1",
+        capabilities=SimpleNamespace(download=True, max_download_bytes=100000, formats=tuple(formats)),
+    )
+    work = A.DiscoveryAcquire(
+        user=None, user_key="1",
+        transport_for=lambda _manifest: T.CredentialedTransport(
+            T.HttpDiscoveryTransport(), key, origins=("https://portal.example",)
+        ),
+        download_target=lambda *_args: SimpleNamespace(
+            url=url, area=None, filename_hint=None, declared_format=None, made=made,
+        ),
+        install_path=lambda _path, filename, fmt, **kwargs: installed.append(
+            {"filename": filename, "format": fmt, **kwargs}
+        ) or {"id": "d1"},
+        find_held=lambda *_args: None,
+    )
+    return work, manifest, installed
+
+
+#: A fake key in small hex digits, which a GTFS feed's table may be named.
+HEX_KEY = "0123456789abcdef0123456789abcdef"
+#: The two tables of a small GTFS feed.
+GTFS_TABLES = {
+    "stops.txt": "stop_id,stop_name,stop_lat,stop_lon\ns1,One,40.0,-73.0\n",
+    "routes.txt": "route_id,route_short_name,route_type\nr1,1,3\n",
+}
+
+
+class TestAFileIsNeverNamedAfterTheKey:
+    """A Discovery download whose answer names its file after the source's
+    key is stored under a name, and a title, that hold no part of the key,
+    and its record of where it came from holds none either: whether the
+    answer's texts hold the key, or the name made of them would spell it.
+    The download runs through the real transport, which a stand-in for the
+    egress session's request answers from a public peer."""
+
+    @pytest.mark.parametrize("disposition", list(DISPOSITIONS))
+    @pytest.mark.parametrize("credential", ["query key", "header key"])
+    def test_the_stored_name_holds_no_part_of_the_key(self, wire, monkeypatch, tmp_path, credential, disposition):
+        key = {"query key": f"?key={NAMED_KEY}", "header key": f"X-App-Token:{NAMED_KEY}"}[credential]
+        answer = ({"Content-Disposition": DISPOSITIONS[disposition](NAMED_KEY), "Content-Type": "text/csv"},
+                  b"a,b\n1,2\n", None)
+        installed = _acquired(wire, monkeypatch, tmp_path, key, answer)
+        texts = [installed["filename"], installed["title"], *map(str, installed["discovery_source"].values())]
+        assert not any(_holds_a_part(text, NAMED_KEY) for text in texts), texts
+
+    @pytest.mark.parametrize("spelled", list(SPELLED))
+    @pytest.mark.parametrize("credential", ["query key", "header key"])
+    def test_the_stored_name_never_spells_the_key(self, wire, monkeypatch, tmp_path, credential, spelled):
+        """The name and title Curio makes of the answer: the portal's own
+        final URL, which spells the key otherwise, is kept as it is."""
+        key = {"query key": f"?key={UNDERSCORED_KEY}", "header key": f"X-App-Token:{UNDERSCORED_KEY}"}[credential]
+        installed = _acquired(wire, monkeypatch, tmp_path, key, SPELLED[spelled](UNDERSCORED_KEY))
+        texts = [installed["filename"], installed["title"]]
+        assert not any(_holds_a_part(text, UNDERSCORED_KEY) for text in texts), texts
+
+    @pytest.mark.parametrize("credential", ["query key", "header key"])
+    def test_a_feeds_tables_are_never_named_after_the_key(self, wire, monkeypatch, tmp_path, credential):
+        """A GTFS feed whose zip holds a table named after the key: each of
+        its datasets' file, title and table name holds no part of it."""
+        key = {"query key": f"?key={HEX_KEY}", "header key": f"X-App-Token:{HEX_KEY}"}[credential]
+        body = _zipped_files({**GTFS_TABLES, f"{HEX_KEY}.txt": "x,y\n1,2\n"})
+        work, manifest, installed = _download(wire, monkeypatch, tmp_path, key,
+                                              ({"Content-Type": "application/zip"}, body, None),
+                                              formats=("parquet", "csv"))
+        work.acquire(manifest, "r1")
+        texts = [str(item.get(field)) for item in installed for field in ("filename", "title", "layer_name")]
+        assert len(installed) == 3 and not any(_holds_a_part(text, HEX_KEY) for text in texts), texts
+
+    @pytest.mark.parametrize("credential", ["query key", "header key"])
+    def test_what_a_download_says_of_the_files_it_holds_holds_no_key(self, wire, monkeypatch, tmp_path, credential):
+        """A zip of two data files, one named after the key, which Curio
+        does not take: what the refusal says names no part of the key."""
+        from utk_curio.backend.app.discovery.domain.errors import UnsupportedFormatError
+
+        key = {"query key": f"?key={UNDERSCORED_KEY}", "header key": f"X-App-Token:{UNDERSCORED_KEY}"}[credential]
+        body = _zipped_files({f"{UNDERSCORED_KEY}.csv": "a,b\n1,2\n", "x.csv": "a,b\n3,4\n"})
+        download = _download(wire, monkeypatch, tmp_path, key, ({"Content-Type": "application/zip"}, body, None))
+        with pytest.raises(UnsupportedFormatError, match="data files") as refused:
+            download[0].acquire(download[1], "r1")
+        assert not _holds_a_part(str(refused.value), UNDERSCORED_KEY), str(refused.value)
+
+    @pytest.mark.parametrize("credential", ["query key", "header key"])
+    def test_a_file_the_portal_makes_is_recorded_without_the_key(self, wire, monkeypatch, tmp_path, credential):
+        """A portal that makes the file on request says where it is with a
+        URL that holds the key: the dataset's record of where it came from,
+        its name and its title hold no part of it."""
+        key = {"query key": f"?key={NAMED_KEY}", "header key": f"X-App-Token:{NAMED_KEY}"}[credential]
+        made = f"https://portal.example/files/x.csv?token={quote_plus(NAMED_KEY)}"
+        download = _download(wire, monkeypatch, tmp_path, key, ({"Content-Type": "text/csv"}, b"a,b\n1,2\n", None),
+                             made=lambda again: made, served=made)
+        download[0].acquire(download[1], "r1")
+        installed = download[2]
+        texts = [installed[0]["filename"], installed[0]["title"], *map(str, installed[0]["discovery_source"].values())]
+        assert len(installed) == 1 and not any(_holds_a_part(text, NAMED_KEY) for text in texts), texts
+
+    @pytest.mark.parametrize("credential", ["query key", "header key"])
+    def test_a_portal_that_could_not_make_the_file_is_told_without_the_key(
+        self, wire, monkeypatch, tmp_path, credential,
+    ):
+        """What a portal that could not make the file says, which names the
+        key, is told with no part of it."""
+        from utk_curio.backend.app.discovery.domain.errors import ProviderError
+
+        key = {"query key": f"?key={NAMED_KEY}", "header key": f"X-App-Token:{NAMED_KEY}"}[credential]
+
+        def _made(again):
+            raise ProviderError(f"Portal could not make the file (the token {NAMED_KEY} is not valid)")
+
+        download = _download(wire, monkeypatch, tmp_path, key, ({"Content-Type": "text/csv"}, b"a,b\n1,2\n", None),
+                             made=_made)
+        with pytest.raises(ProviderError, match="could not make the file") as failed:
+            download[0].acquire(download[1], "r1")
+        assert not _holds_a_part(str(failed.value), NAMED_KEY), str(failed.value)
+
+
+class TestAnAnswersHeadersAreReadInBoundedTime:
+    """An answer whose many long headers a short key fills, word after word
+    and within longer words, its escapes deep: the headers the transport
+    hands back hold the key nowhere it stands whole, read in time that
+    grows with them, not with their square."""
+
+    @pytest.mark.parametrize("credential", ["query key", "header key"])
+    def test_many_long_headers_full_of_a_short_key(self, wire, credential):
+        import time
+
+        key = {"query key": f"?key={SHORT}", "header key": f"X-App-Token:{SHORT}"}[credential]
+        url = "https://portal.example/file.csv"
+        sent = T._keyed(url, key)[0]
+        size = 64 * 1024
+        deep = "%" + "25" * 400 + "41"
+        whole = (f"{SHORT} " * (size // (len(SHORT) + 1)))[:size]
+        within = (f"x{SHORT}y " * (size // (len(SHORT) + 3)))[:size - len(deep) - 1] + " " + deep
+        echoes = {**{f"X-Whole-{at}": whole for at in range(4)}, **{f"X-Within-{at}": within for at in range(4)}}
+        wire({sent: (200, {**echoes, "Content-Length": "8"}, b"a,b\n1,2\n")})
+        started = time.monotonic()
+        result = T.HttpDiscoveryTransport().download(url, [].append, max_bytes=100, credential=key,
+                                                     before_body=lambda headers, final_url: None)
+        took = time.monotonic() - started
+        assert not any(redaction.holds(str(value), [SHORT]) for value in result.headers.values())
+        assert took < 20, f"reading the headers took {took:.1f} s"
+
+    @pytest.mark.parametrize("credential", ["query key", "header key"])
+    def test_many_long_headers_whose_pieces_are_much_work(self, wire, credential):
+        """Headers whose short key stands before a URL of many nested
+        pieces, their escapes deep: the work of reading them all is bounded
+        for the whole answer, its look before the body and its result
+        together."""
+        import time
+
+        key = {"query key": f"?key={SHORT}", "header key": f"X-App-Token:{SHORT}"}[credential]
+        url = "https://portal.example/file.csv"
+        sent = T._keyed(url, key)[0]
+        echoes = {f"X-Pieces-{at}": pieces_word() for at in range(8)}
+        wire({sent: (200, {**echoes, "Content-Length": "8"}, b"a,b\n1,2\n")})
+        started = time.monotonic()
+        result = T.HttpDiscoveryTransport().download(url, [].append, max_bytes=100, credential=key,
+                                                     before_body=lambda headers, final_url: None)
+        took = time.monotonic() - started
+        assert set(echoes) <= set(result.headers), sorted(result.headers)
+        assert took < 20, f"reading the headers took {took:.1f} s"
+
+
+class TestAShortKeyIsTakenOutByTheProbesRule:
+    """A source's key under 8 characters is taken out of what the transport
+    says by the rule a probe's evidence is redacted by
+    (``redaction.redact_text``): where it stands as a whole piece, and never
+    out of a longer word."""
+
+    @pytest.mark.parametrize("location", WHOLE + WITHIN)
+    @pytest.mark.parametrize("credential", ["query key", "header key"])
+    def test_an_error_says_a_short_key_as_a_probe_would(self, wire, monkeypatch, credential, location):
+        import requests
+
+        message = f"Max retries exceeded with url: {location}"
+
+        def _refused(method, url, **kwargs):
+            raise requests.ConnectionError(message)
+
+        monkeypatch.setattr(egress, "_session_request", _refused)
+        key = {"query key": f"?key={SHORT}", "header key": f"X-App-Token:{SHORT}"}[credential]
+        with pytest.raises(T.DiscoveryTransportError) as raised:
+            T.HttpDiscoveryTransport().get_page("https://portal.example/api/x", credential=key)
+        said = str(raised.value).removeprefix("could not reach portal.example: ")
+        assert said == redaction.redact_text(message, {"key0": SHORT}, template=T.KEY_MARK), said
+        if location in WITHIN:
+            assert said == message
+        else:
+            assert not any(form in said for form in forms(SHORT)), said
 
 
 def _cancels():

@@ -55,7 +55,7 @@ import sys
 import threading
 import time
 from dataclasses import dataclass, field
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urljoin
 
 from utk_curio.backend.app.common.egress_policy import (  # noqa: F401 - re-exported
     ALLOWED_SCHEMES,
@@ -99,8 +99,23 @@ _LONGEST_LINE = 64 * 1024
 #: The one coding egress reads a body in (``Content-Encoding``): one gzip
 #: layer, which urllib3 2.6 and later decode a read at a time. A fetch asks
 #: for it, a download and Discovery's metadata for none, and a server may
-#: still send it.
+#: still send it. Through an older urllib3 none is asked for or read
+#: (:func:`_reads_gzip`).
 _READ_CODINGS = ("gzip", "x-gzip")
+#: The first urllib3 that decodes a gzip body no further than each read
+#: asks, the backend's floor (``requirements.txt``, ``pyproject.toml``).
+_GZIP_READ_FROM = (2, 6)
+
+
+def _reads_gzip() -> bool:
+    """Whether the urllib3 this process holds decodes a gzip body no
+    further than each read asks (:data:`_GZIP_READ_FROM`). A start that
+    installs no libraries (``CURIO_SKIP_DEP_INSTALL=1``) may hold an older
+    one, which decodes it whole. Read at each call."""
+    import urllib3
+
+    version = re.match(r"(\d+)\.(\d+)", str(getattr(urllib3, "__version__", "")))
+    return bool(version) and (int(version.group(1)), int(version.group(2))) >= _GZIP_READ_FROM
 
 
 @dataclass
@@ -178,46 +193,47 @@ class Deadline:
         return self._shut or time.monotonic() >= self._ends
 
     def check(self) -> None:
-        """Refuse the request once its deadline has passed."""
+        """Refuse the request once its deadline has passed: no answer came in
+        time."""
         if self.passed:
             raise EgressDeadlinePassed(
-                f"the request was still running at its deadline of {round(self.seconds, 1):g} seconds, "
-                "every hop and its body together: refused"
+                f"the request was still running at its deadline of {_seconds(self.seconds)} seconds, "
+                "every hop and its body together"
             )
 
     def watch(self, sock) -> None:
         """Shut *sock*'s connection at the deadline, through a duplicate of
         the socket: TLS takes over the socket itself, so a handshake still in
-        progress ends then too."""
+        progress ends then too. A socket that cannot be duplicated is
+        refused: the deadline could not end its connection."""
         try:
-            held, own = sock.dup(), True
-        except Exception:  # noqa: BLE001 - a socket that cannot be duplicated is watched as it is
-            held, own = sock, False
+            held = sock.dup()
+        except Exception as exc:  # noqa: BLE001 - any socket the deadline cannot hold is refused
+            raise EgressRefused(f"the connection could not be watched for its deadline ({exc}): refused") from None
         with self._lock:
             if not self._shut:
-                self._watched.append((held, own))
+                self._watched.append(held)
                 if self._timer is None:
                     self._timer = threading.Timer(self.remaining(), self._pass)
                     self._timer.daemon = True
                     self._timer.start()
                 return
-        _shut_down(held, own)
+        _shut_down(held)
 
     def _pass(self) -> None:
         with self._lock:
             self._shut = True
             watched, self._watched = self._watched, []
-        for held, own in watched:
-            _shut_down(held, own)
+        for held in watched:
+            _shut_down(held)
 
     def let_go(self) -> None:
         """Let the connections watched so far go, while the deadline still
         runs: their hops' answers are closed."""
         with self._lock:
             watched, self._watched = self._watched, []
-        for held, own in watched:
-            if own:
-                held.close()
+        for held in watched:
+            held.close()
 
     def stop(self) -> None:
         """Let the watched connections go: the request is over."""
@@ -228,13 +244,19 @@ class Deadline:
         self.let_go()
 
 
-def _shut_down(held, own: bool) -> None:
-    """End the connection *held* is on, both ways, and close *held* when
-    it is a duplicate of the deadline's own."""
+def _seconds(value: float) -> str:
+    """*value* seconds as a deadline says them: to a tenth of a second, or
+    to two digits under one second, as a deadline nested in a request with
+    little time left is."""
+    return f"{round(value, 1):g}" if value >= 1 else f"{value:.2g}"
+
+
+def _shut_down(held) -> None:
+    """End the connection *held*, the deadline's duplicate of a socket, is
+    on, both ways, and close *held*."""
     with contextlib.suppress(OSError):
         held.shutdown(socket.SHUT_RDWR)
-    if own:
-        held.close()
+    held.close()
 
 
 #: The deadline of the egress request the code running now is within: the
@@ -296,13 +318,19 @@ def _looked_up(lookup, deadline: Deadline):
     raise outcome.get("failed") or EgressRefused("the name lookup ended with no answer: refused")
 
 
-def _resolver_within(resolver, deadline: Deadline):
+def _resolver_within(resolver, deadline: Deadline, cut: list | None = None):
     """*resolver*, or the address policy's own, asked within *deadline*
-    (:func:`_looked_up`)."""
+    (:func:`_looked_up`). A lookup the deadline cuts short adds its refusal
+    to *cut*."""
     from utk_curio.backend.app.common import egress_policy
 
     def _resolve(host: str):
-        return _looked_up(lambda: (resolver or egress_policy._default_resolver)(host), deadline)
+        try:
+            return _looked_up(lambda: (resolver or egress_policy._default_resolver)(host), deadline)
+        except EgressDeadlinePassed as passed:
+            if cut is not None:
+                cut.append(passed)
+            raise
 
     return _resolve
 
@@ -442,8 +470,9 @@ def _session_type():
         def __init__(self) -> None:
             super().__init__()
             self.auth = _own_credentials
-            # The coding egress reads (:data:`_READ_CODINGS`), and no other.
-            self.headers["Accept-Encoding"] = "gzip"
+            # The coding egress reads (:data:`_READ_CODINGS`), and no other:
+            # none through a urllib3 that decodes a gzip body whole.
+            self.headers["Accept-Encoding"] = "gzip" if _reads_gzip() else "identity"
             for prefix in ("https://", "http://"):
                 self.mount(prefix, WatchedAdapter())
 
@@ -510,9 +539,13 @@ def _check_coding(resp) -> None:
     which urllib3 decodes in a layer for each word of it, the empty ones
     and those it does not know among them; or deflate, br or zstd. Any
     other single word urllib3 decodes nothing for, and the body is read as
-    it came, as before."""
+    it came, as before. One gzip layer is refused too through a urllib3
+    older than the backend's floor (:func:`_reads_gzip`), which decodes it
+    whole."""
     coding = str((resp.headers or {}).get("Content-Encoding") or "").lower()
     if coding in _READ_CODINGS:
+        if not _reads_gzip():
+            raise EgressRefused(f"the answer is coded as {coding}, which this urllib3 decodes whole: refused")
         return
     if "," in coding:
         raise EgressRefused("the answer is coded as more than one layer, which egress does not read: refused")
@@ -724,10 +757,13 @@ def _policy_hop(url: str, *, resolver, trusted_host, budget, deadline: Deadline)
     and the budget accounting cannot drift between the two. Its name lookup
     keeps to *deadline* (:func:`_resolver_within`).
     """
-    ok, reason = check_url(url, resolver=_resolver_within(resolver, deadline), trusted_host=trusted_host)
+    cut: list = []
+    ok, reason = check_url(url, resolver=_resolver_within(resolver, deadline, cut), trusted_host=trusted_host)
     if not ok:
-        # A lookup the deadline cut short is the deadline's refusal.
-        deadline.check()
+        if cut:
+            # The deadline cut the lookup short: the deadline's refusal. Any
+            # other is the policy's, though the deadline passed since.
+            raise cut[0]
         raise EgressRefused(reason)
     # Charged per hop, so a redirect chain costs what it actually costs.
     if budget is not None:
@@ -770,49 +806,21 @@ def _content_type(headers: dict) -> str:
 
 
 def _carries(url: str, values) -> bool:
-    """Whether *url* holds one of *values*.
+    """Whether *url* holds one of *values*, by the one redactor's rule
+    (``redaction.holds``), which a probe's evidence and the Discovery
+    Catalog's transport are redacted by too: a value of
+    ``redaction.MIN_REDACT_CHARS`` characters or more anywhere in it, or a
+    long word of one such as the token of ``Bearer <token>``; a shorter
+    value, which is a part of many words, only where it stands as a whole
+    piece of it (its user name or password, a label of its host, a path
+    segment or one of its parameters, a query or fragment piece, its name or
+    its value). Each as written, or as a URL, JSON or HTML writes it, read
+    as written and decoded to the end, a few times however many pieces the
+    URL has; a URL whose escapes still change it after the redactor's bound
+    carries them all."""
+    from utk_curio.common.redaction import holds
 
-    A value of ``redaction.MIN_REDACT_CHARS`` characters or more anywhere in
-    it, or a long word of one such as the token of ``Bearer <token>``: as
-    written, or as a URL, JSON or HTML writes it, read as written and decoded
-    again and again (``redaction.holds``). A shorter value, which is a part
-    of many words, only as a whole piece of it (:func:`_whole_pieces`), read
-    the same ways (``redaction.readings``)."""
-    from utk_curio.common.redaction import MIN_REDACT_CHARS, holds, readings
-
-    values = [str(value) for value in values if str(value)]
-    if holds(url, [value for value in values if len(value) >= MIN_REDACT_CHARS]):
-        return True
-    short = {value for value in values if len(value) < MIN_REDACT_CHARS}
-    return bool(short) and any(
-        form in short
-        for reading in readings(url)
-        for piece in _whole_pieces(reading)
-        for form in readings(piece)
-    )
-
-
-def _whole_pieces(url: str) -> list[str]:
-    """The pieces of *url* a short value is compared with whole: its user
-    name and password, each label of its host, each path segment, each of
-    its ``;`` parameters and their names and values, and each query piece,
-    its name and its value, as written; none for a URL that does not
-    split."""
-    try:
-        parts = urlsplit(url)
-    except ValueError:
-        return []
-    userinfo, _, host = parts.netloc.rpartition("@")
-    pieces = userinfo.split(":", 1) if userinfo else []
-    host = host[1:].partition("]")[0] if host.startswith("[") else host.rpartition(":")[0] or host
-    pieces += host.split(".")
-    for segment in parts.path.split("/"):
-        pieces.append(segment)
-        for parameter in segment.split(";"):
-            pieces += [parameter, *parameter.split("=", 1)]
-    for query in re.split(r"[&;]", parts.query) if parts.query else []:
-        pieces += [query, *query.split("=", 1)]
-    return pieces
+    return holds(url, [str(value) for value in values if str(value)])
 
 
 def _hop_headers(headers: dict | None, secret_headers: dict | None, current: str, first: str) -> dict:

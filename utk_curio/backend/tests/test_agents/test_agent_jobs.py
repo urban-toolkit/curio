@@ -246,3 +246,46 @@ class TestRedaction:
         assert key not in repr(events)
         assert key not in caplog.text
         assert key not in repr(job)
+
+    def test_a_failure_holds_the_key_in_no_form_the_redactor_reads(self):
+        """What a failure says is kept by the one redactor's rule for a kept
+        text (``redaction.redact_text``): a key a URL escaped twice, which
+        none of its written forms matches, is not kept either, whether the
+        job's events raised or its caller failed it."""
+        from urllib.parse import quote
+
+        from utk_curio.common import redaction
+
+        key = "sk-job-secret+0123456789"
+        twice = quote(quote(key, safe=""), safe="")
+
+        def _events():
+            yield ("started", {})
+            raise RuntimeError(f"401 from the provider for next={twice}")
+
+        raised = agent_jobs.start_job(
+            user_key="u-twice", project_id="p", attachment_id="a-twice", kind="solve-batch",
+            job_id="e-twice", events=_events(), redact_values={"llm-api-key": key},
+        )
+        raised.thread.join(timeout=5)
+        failed = agent_jobs.register_job(
+            user_key="u-twice", project_id="p", attachment_id="b-twice", kind="solve-batch", job_id="f-twice",
+            redact_values={"llm-api-key": key},
+        )
+        agent_jobs.fail_job(failed, f"the Solve did not start: 401 for next={twice}")
+        for job in (raised, failed):
+            kind, message = list(agent_jobs.subscribe(job))[-1]
+            assert kind == "error" and not redaction.holds(message, [key]), message
+
+    def test_a_failure_cut_short_never_ends_on_a_short_key(self):
+        """A failure's text is cut to its bound after its keys are taken
+        out. A cut that ends a longer word right after a short key, which
+        the word held only as a part of it, leaves no key standing whole at
+        the end of what is kept."""
+        from utk_curio.backend.app.common.job_registry import FAILURE_TEXT_CHARS, failure_text
+        from utk_curio.common import redaction
+
+        key = "k3y4"
+        text = "A" * (FAILURE_TEXT_CHARS - len(key) - 1) + f" {key}zzzz"
+        kept = failure_text(text, {"llm-api-key": key})
+        assert len(kept) <= FAILURE_TEXT_CHARS and not redaction.holds(kept, [key]), kept[-40:]

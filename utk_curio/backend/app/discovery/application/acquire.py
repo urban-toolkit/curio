@@ -160,12 +160,15 @@ class DiscoveryAcquire:
 
         # An archive Curio does not unpack, named as one, costs no request.
         refuse_archives("", target.filename_hint)
+        transport = self._transport_for(manifest)
+        # The names and words Curio makes of what the source answered, with
+        # the source's key taken out however they spell it: the transport
+        # hands back texts that hold none, but a file's name made safe, a
+        # file an archive names, or a file the portal makes, can hold it.
+        without_keys = getattr(transport, "without_keys", None) or (lambda text: text)
         # A file the portal makes on request is downloaded from where the
         # portal says it is, once it is made: never the portal's word on it.
-        url = target.url
-        if getattr(target, "made", None) is not None:
-            url = _once_it_is_made(manifest, target.made, check, stage)
-        refuse_archives("", _url_name(url))
+        url = _made_url(manifest, target, check, stage, without_keys)
 
         def before_body(headers: dict, final_url: str) -> None:
             # Named or labelled as one by the response: refused before its body.
@@ -174,12 +177,12 @@ class DiscoveryAcquire:
             )
 
         bound = min(manifest.capabilities.max_download_bytes, MAX_DISCOVERY_DOWNLOAD_BYTES)
-        transport = self._transport_for(manifest)
 
         tmp_dir = self._tmp_dir()
         tmp_path = tmp_dir / f"{validate_component(_token())}.part"
         work: Path | None = None
         head = bytearray()
+        failure: DiscoveryError | None = None
 
         def sink_factory(handle):
             def sink(chunk: bytes) -> None:
@@ -208,9 +211,10 @@ class DiscoveryAcquire:
                 "sourceName": manifest.name,
                 "resourceId": resource_id,
                 # What was downloaded: for a file its portal made, the file,
-                # never the portal's word on it.
-                "resourceUrl": url,
-                "finalUrl": final_url,
+                # never the portal's word on it, with the source's key taken
+                # out of where the portal said it is.
+                "resourceUrl": without_keys(url),
+                "finalUrl": without_keys(final_url),
                 "fetchedAt": _iso_now(),
                 "contentSha256": result.sha256,
                 # What the download was narrowed by, so the Data Catalog
@@ -250,9 +254,10 @@ class DiscoveryAcquire:
                         stage("Converting the GTFS feed…")
                     dataset = self._add_feed(
                         unpacked, work,
-                        prefix=(title or "").strip() or default_title or "GTFS feed",
+                        prefix=without_keys((title or "").strip() or default_title or "GTFS feed"),
                         discovery_source=discovery_source,
                         check=check,
+                        without_keys=without_keys,
                     )
                     return {"dataset": dataset, "alreadyPresent": False, "unchanged": False}
                 if isinstance(unpacked, archives.Shapefile):
@@ -295,19 +300,28 @@ class DiscoveryAcquire:
 
             # The file moves into the Data Catalog as it is, never through
             # memory: the install consumes the temp file.
+            filename = _named_without_keys(filename, fmt_detected, without_keys)
             dataset = self._install_path(
                 source_path,
                 filename,
                 fmt_detected,
-                title=title or (default_title or filename),
+                title=without_keys(title or (default_title or filename)),
                 discovery_source=discovery_source,
             )
         except _Cancelled:
             raise
+        except DiscoveryError as exc:
+            # What a failure says of the files the answer holds, an
+            # archive's members among them, with the source's key taken out.
+            failure = _said_without_keys(exc, without_keys)
+            if failure is exc:
+                raise
         finally:
             tmp_path.unlink(missing_ok=True)
             if work is not None:
                 shutil.rmtree(work, ignore_errors=True)
+        if failure is not None:
+            raise failure  # outside the handler, so it holds no original exception
 
         # A changed resource mints a NEW dataset rather than overwriting the
         # held one: a saved dataflow loads that dataset by id, and rewriting its
@@ -395,9 +409,12 @@ class DiscoveryAcquire:
         prefix: str,
         discovery_source: dict[str, Any],
         check: Callable[[], None],
+        without_keys: Callable[[str], str] = lambda text: text,
     ) -> dict[str, Any]:
         """A GTFS feed as one layer group: a dataset per table, sharing a
-        ``gtfs.x<hex>`` group id, each titled ``<prefix> (<table>)``.
+        ``gtfs.x<hex>`` group id, each titled ``<prefix> (<table>)``. A
+        table's name is the file its zip holds, with the source's key taken
+        out (*without_keys*).
 
         Returns the first, with how many there are, as an OSM download does.
         """
@@ -411,15 +428,18 @@ class DiscoveryAcquire:
         for layer in layers:
             check()
             counts = {"feature_count": layer.rows} if layer.geometry else {"row_count": layer.rows}
+            name = layer.name
+            if without_keys(name) != name:
+                name = safe_remote_filename(without_keys(name), fallback="table")
             items.append(
                 self._install_path(
                     layer.path,
-                    f"{layer.name}.parquet",
+                    f"{name}.parquet",
                     "parquet",
-                    title=f"{prefix} ({layer.name})",
+                    title=f"{prefix} ({name})",
                     discovery_source=discovery_source,
                     group_id=group_id,
-                    layer_name=layer.name,
+                    layer_name=name,
                     **counts,
                 )
             )
@@ -549,6 +569,50 @@ def _archive_of(
         inner = archives.gzip_member_name(name, head)
         return ("gzip", inner) if sniffed == "gzip" else (None, inner)
     return None, None
+
+
+def _made_url(manifest, target, check, stage, without_keys: Callable[[str], str]) -> str:
+    """Where *target*'s file is: its URL, or, for a file its portal makes on
+    request (``DownloadTarget.made``), where the portal says it is once it is
+    made (:func:`_once_it_is_made`); refused when its name names an archive
+    Curio does not unpack. What a failure of either says has the source's
+    key taken out (:func:`_said_without_keys`)."""
+    failure: DiscoveryError | None = None
+    try:
+        url = target.url
+        if getattr(target, "made", None) is not None:
+            url = _once_it_is_made(manifest, target.made, check, stage)
+        refuse_archives("", _url_name(url))
+        return url
+    except DiscoveryError as exc:
+        failure = _said_without_keys(exc, without_keys)
+        if failure is exc:
+            raise
+    raise failure  # outside the handler, so it holds no original exception
+
+
+def _said_without_keys(exc: DiscoveryError, without_keys: Callable[[str], str]) -> DiscoveryError:
+    """*exc*, or, when what it says holds the source's key, a failure of its
+    kind made anew with the key taken out (*without_keys*), with no notes
+    and no cause, as the transport's own failures are."""
+    said = str(exc)
+    kept = without_keys(said)
+    if kept == said:
+        return exc
+    failure = type(exc).__new__(type(exc))
+    failure.args = (kept,)
+    vars(failure).update({name: value for name, value in vars(exc).items() if name != "__notes__"})
+    return failure
+
+
+def _named_without_keys(name: str, fmt: str, without_keys: Callable[[str], str]) -> str:
+    """*name*, the file a download is stored under, with the source's key
+    taken out however the name spells it (*without_keys*), made a safe name
+    again with its format's extension (``resolve_format``)."""
+    kept = without_keys(name)
+    if kept == name:
+        return name
+    return resolve_format(declared=fmt, final_url="", headers={}, allowed=(fmt,), filename=kept)[1]
 
 
 def _without_archive_suffix(name: str) -> str:
