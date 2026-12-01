@@ -431,6 +431,10 @@ selected: the editor's tabs (code, widgets, spec, output), **Provenance** (the
 node's runs, see [Provenance](#provenance)), the **Save output dataset** toggle,
 settings, about, pin, **Minimize** and delete.
 Code and specs sit in a gray box, and a code node's output is below its code.
+A node's table, such as a Data Pool's, shows a duration column (`timedelta64`)
+in days, hours, minutes and seconds, such as `25 min 30 s`, and hovering a cell
+shows the count it holds and its unit, such as `1530000000 microseconds`, which
+is what charts and the next node read.
 In the code or spec, **Ctrl+Z** (Cmd+Z on a Mac) undoes your own typing in that
 node, and **Ctrl+Shift+Z** or **Ctrl+Y** redoes it. When others have the
 dataflow open, their typing shows as they type, with each person's cursor in

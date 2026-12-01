@@ -84,12 +84,17 @@ interface DataPoolContentProps {
 
 const ContentComponent = ({
   outputTable,
+  dtypes,
   data,
 }: {
   outputTable: any;
+  /** Each column's dtype, which the envelope of *outputTable*'s tab names (`schema`). */
+  dtypes?: Record<string, string>;
   data: any;
 }) => {
   const [previewTable, setPreviewTable] = useState<any[]>([]);
+  // Each column's dtype, which the preview's envelope names (`schema`).
+  const [previewDtypes, setPreviewDtypes] = useState<Record<string, string> | undefined>(undefined);
   // The server previews the first 100 rows and says how many there are.
   const [previewTotal, setPreviewTotal] = useState<number | undefined>(undefined);
   const [isLoadingPreview, setIsLoadingPreview] = useState(false);
@@ -123,6 +128,7 @@ const ContentComponent = ({
               if (cancelled) return;
 
               setPreviewTable(nextPreviewTable);
+              setPreviewDtypes(previewData?.schema);
               setPreviewTotal(previewTotalRows(previewData));
               // Keep the already-rendered output table when preview returns
               // no rows or resolves after the input has moved on.
@@ -150,6 +156,7 @@ const ContentComponent = ({
   const showingPreview = usePreview && previewTable.length > 0;
   const displayTable = showingPreview ? previewTable : outputTable;
   const displayTotal = showingPreview ? previewTotal : outputTable?.length;
+  const displayDtypes = showingPreview ? previewDtypes : dtypes;
 
   return (
       <div
@@ -162,6 +169,7 @@ const ContentComponent = ({
       >
           <TabularPreviewTable
               rows={displayTable}
+              dtypes={displayDtypes}
               totalRows={displayTotal}
               rowKeyPrefix={data.nodeId}
               loading={isLoadingPreview}
@@ -260,6 +268,7 @@ export default function DataPoolContent({
           <ContentComponent
             key={activeIndex}
             outputTable={tableData}
+            dtypes={tabData[activeIndex]?.schema}
             data={{ ...data, input: activeTabInput }}
           />
         ) : (

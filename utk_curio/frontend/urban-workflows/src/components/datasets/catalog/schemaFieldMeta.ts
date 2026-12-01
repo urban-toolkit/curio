@@ -6,11 +6,21 @@ export function normalizeFieldType(type: string): string {
   return type.trim().toUpperCase();
 }
 
+/** A field's type as the Schema tab writes it: in capitals, but for a unit in
+ * brackets, which keeps its case (`DURATION[us]`, a duration counted in
+ * microseconds). */
+export function fieldTypeText(type: string): string {
+  const trimmed = type.trim();
+  const unit = trimmed.indexOf("[");
+  return unit < 0 ? trimmed.toUpperCase() : trimmed.slice(0, unit).toUpperCase() + trimmed.slice(unit);
+}
+
 export function fieldIconKind(type: string): FieldIconKind {
   const normalized = normalizeFieldType(type);
   if (normalized.includes("GEOM")) return "geometry";
   if (normalized.includes("BOOL")) return "boolean";
-  if (normalized.includes("INT")) return "integer";
+  // A duration is a count of its unit (`duration[us]`): a number.
+  if (normalized.includes("INT") || normalized.startsWith("DURATION")) return "integer";
   if (
     normalized.includes("FLOAT")
     || normalized.includes("DOUBLE")

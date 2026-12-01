@@ -8,10 +8,16 @@ import TableHead from "@mui/material/TableHead";
 import TableRow from "@mui/material/TableRow";
 import { shortenString } from "../../utils/parsing";
 import { cellText } from "../../utils/cellText";
+import { durationCell } from "../../utils/durationText";
 import { visiblePreviewColumns } from "../../utils/tabularPreview";
 
 export interface TabularPreviewTableProps {
   rows: Record<string, unknown>[];
+  /**
+   * Each column's pandas dtype, as the envelope's `schema` names it: a
+   * duration column's cells read in words (utils/durationText).
+   */
+  dtypes?: Record<string, string>;
   rowKeyPrefix?: string;
   maxRows?: number;
   /**
@@ -35,6 +41,7 @@ function formatCell(value: unknown): string {
 
 export const TabularPreviewTable: React.FC<TabularPreviewTableProps> = ({
   rows,
+  dtypes,
   rowKeyPrefix = "preview",
   maxRows = 100,
   totalRows,
@@ -102,14 +109,19 @@ export const TabularPreviewTable: React.FC<TabularPreviewTableProps> = ({
                   key={`${rowKeyPrefix}_row_${rowIndex}`}
                   sx={{ "&:last-child td, &:last-child th": { border: 0 } }}
                 >
-                  {columns.map((column, columnIndex) => (
-                    <TableCell
-                      key={`${rowKeyPrefix}_cell_${rowIndex}_${columnIndex}`}
-                      align="right"
-                    >
-                      {formatCell(row[column])}
-                    </TableCell>
-                  ))}
+                  {columns.map((column, columnIndex) => {
+                    // A duration reads in words, the count it stores in its tooltip.
+                    const duration = durationCell(row[column], dtypes?.[column]);
+                    return (
+                      <TableCell
+                        key={`${rowKeyPrefix}_cell_${rowIndex}_${columnIndex}`}
+                        align="right"
+                        data-tooltip={duration?.tooltip}
+                      >
+                        {duration ? duration.text : formatCell(row[column])}
+                      </TableCell>
+                    );
+                  })}
                 </TableRow>
               ))
             )}

@@ -111,6 +111,8 @@ export function resolveImageColumnChoice(data: any): string {
 function deriveView(parsedInput: any): {
   mode: SimpleVisMode;
   rows: any[];
+  /** A table's columns' dtypes, which its envelope names (`schema`). */
+  dtypes?: Record<string, string>;
   imageColumns: string[];
   textContent: string;
 } {
@@ -125,7 +127,7 @@ function deriveView(parsedInput: any): {
   const rows = isFrame(parsedInput) ? buildTableRows(parsedInput) : [];
   const imageColumns = resolveImageColumns(rows);
   if (imageColumns.length > 0) return { mode: 'image', rows, imageColumns, textContent: '' };
-  if (isFrame(parsedInput)) return { mode: 'table', rows, imageColumns: [], textContent: '' };
+  if (isFrame(parsedInput)) return { mode: 'table', rows, dtypes: parsedInput.schema, imageColumns: [], textContent: '' };
   // A reference the view reads before it shows it, of anything but a table
   // (a dict of frames a node returns, say), is no text: until its read ends,
   // the body says its input is on its way.
@@ -162,6 +164,8 @@ export const useSimpleVisBehavior: NodeBehaviorHook = (data, nodeState) => {
   const initial = useMemo(() => deriveInput(data.input, 0), []);
   const [currentMode, setCurrentMode] = useState<SimpleVisMode>(initial.mode);
   const [rows, setRows] = useState<any[]>(initial.rows);
+  // Each column's dtype, by which the table reads a duration in words.
+  const [dtypes, setDtypes] = useState<Record<string, string> | undefined>(initial.dtypes);
   const [imageColumns, setImageColumns] = useState<string[]>(initial.imageColumns);
   const [textContent, setTextContent] = useState<string>(initial.textContent);
   // A dict of frames' tabs, and the open one, whose frame the view shows.
@@ -211,6 +215,7 @@ export const useSimpleVisBehavior: NodeBehaviorHook = (data, nodeState) => {
   const show = useCallback((view: ReturnType<typeof deriveView>) => {
     setCurrentMode(view.mode);
     setRows(view.rows);
+    setDtypes(view.dtypes);
     setImageColumns(view.imageColumns);
     setTextContent(view.textContent);
   }, []);
@@ -442,7 +447,7 @@ export const useSimpleVisBehavior: NodeBehaviorHook = (data, nodeState) => {
       </div>
     ) : body);
     if (currentMode === 'table' && rows.length > 0) {
-      return inTabs(<ContentTable tableData={rows} nodeId={data.nodeId} />);
+      return inTabs(<ContentTable tableData={rows} dtypes={dtypes} nodeId={data.nodeId} />);
     }
     if (currentMode === 'image' && rows.length > 0 && shownImageColumns.length > 0) {
       return inTabs(
@@ -543,7 +548,7 @@ export const useSimpleVisBehavior: NodeBehaviorHook = (data, nodeState) => {
       />,
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentMode, rows, imageColumns, shownImageColumns, choice, interacted, textContent, data.nodeId, data.input, connected, upstreamErrored, upstreamRunning, upstreamStopped, downloadsSaid, reading, onDashboard, clickRow, played, pickColumn, tabs, openTab, selectTab]);
+  }, [currentMode, rows, dtypes, imageColumns, shownImageColumns, choice, interacted, textContent, data.nodeId, data.input, connected, upstreamErrored, upstreamRunning, upstreamStopped, downloadsSaid, reading, onDashboard, clickRow, played, pickColumn, tabs, openTab, selectTab]);
 
   return {
     contentComponent,

@@ -221,7 +221,7 @@ A copy of a dataflow brings its saved outputs into your store as the copy's own:
 
 A `GeoDataFrame` output is stored as **GeoParquet** and reloads as a `GeoDataFrame`. Its CRS survives, and so does *every* geometry column, not only the active one: a frame with both a `geometry` and a `centroid` column comes back with both still typed as geometry. So a node's map output is a reusable input. (A `GeoDataFrame` with no active geometry column is stored as a plain table; GeoParquet cannot represent one.)
 
-In the catalog's preview of a saved output, a geometry column is shown as WKT (`POINT (0.67 0.33)`).
+In the catalog's preview of a saved output, a geometry column is shown as WKT (`POINT (0.67 0.33)`), and a duration column in days, hours, minutes and seconds (`25 min 30 s`), with the count it holds on hover.
 
 Every output type a node can declare is saved, not only tables:
 

@@ -136,6 +136,7 @@ export const DatasetBundlePreview: React.FC<DatasetBundlePreviewProps> = ({
           <div className={`${styles.tableWrap} ${fetching ? styles.tableRefreshing : ""}`}>
             <TabularPreviewTable
               rows={rows}
+              dtypes={activePart?.dtypes}
               rowKeyPrefix={`${datasetId}-bundle-${activeIndex}-${offset}`}
               maxRows={pageSize}
               loading={fetching}

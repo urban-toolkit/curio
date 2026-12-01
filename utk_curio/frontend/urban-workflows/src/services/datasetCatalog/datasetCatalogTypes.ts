@@ -372,6 +372,8 @@ export interface DatasetPreviewPart {
   label: string;
   format: DatasetFormat;
   schema: DatasetSchema;
+  /** Each column's pandas dtype, for a part read as a frame (Parquet). */
+  dtypes?: Record<string, string>;
   rows: Record<string, unknown>[];
   rowLimit: number;
   offset: number;
@@ -384,6 +386,9 @@ export interface DatasetPreviewPart {
 
 export interface DatasetPreviewResponse {
   schema: DatasetSchema;
+  /** Each column's pandas dtype, for a dataset read as a frame (Parquet, a
+   * saved output among them): a duration column reads in words. */
+  dtypes?: Record<string, string>;
   rows: Record<string, unknown>[];
   rowLimit: number;
   offset: number;

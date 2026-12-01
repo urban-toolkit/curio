@@ -115,6 +115,7 @@ export const DatasetTablePreview: React.FC<DatasetTablePreviewProps> = ({
           <div className={`${styles.tableWrap} ${isRefreshing ? styles.tableRefreshing : ""}`}>
             <TabularPreviewTable
               rows={previewRows}
+              dtypes={preview?.dtypes}
               rowKeyPrefix={`${dataset.id}-${displayOffset}`}
               maxRows={PAGE_SIZE}
               loading={isRefreshing}
