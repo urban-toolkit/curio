@@ -10,6 +10,9 @@ from utk_curio.sandbox.app.worker import _worker_init, execute_code
 from utk_curio.sandbox.util.secrets import MAX_SECRETS, make_curio_secret, shape_secrets
 
 VALUE = "k3y-v4lue-9876-abcdef"
+#: A fake key with characters a URL escapes, and a fake one under 8 characters.
+ESCAPED_VALUE = "k3y+v4lue/9876=abcdef"
+SHORT_VALUE = "k3y4"
 
 
 class TestSecretResolver(unittest.TestCase):
@@ -73,6 +76,27 @@ class TestWorkerInjection(unittest.TestCase):
         self.assertNotIn(VALUE, result["stderr"])
         self.assertIn("«redacted:census»", result["stdout"][0])
         self.assertIn("«redacted:census»", result["stderr"])
+
+    def test_stderr_holds_no_key_in_any_form_the_redactor_reads(self):
+        """What a node wrote to stderr, its traceback among it, is kept by
+        the rule a kept text is, as the isolated child's: a key a URL
+        escaped twice, and one under 8 characters where it stands whole,
+        are in no form the redactor reads."""
+        from utk_curio.common import redaction
+
+        code = (
+            '    from urllib.parse import quote\n'
+            '    twice = quote(quote(curio_secret("census"), safe=""), safe="")\n'
+            '    raise ValueError("refused https://api.example.org/a?k=" + curio_secret("short") + "&next=" + twice)\n'
+        )
+        result = self._run(code, {"census": ESCAPED_VALUE, "short": SHORT_VALUE})
+        self.assertTrue(result["stderr"])
+        self.assertFalse(redaction.holds(result["stderr"], [ESCAPED_VALUE, SHORT_VALUE]), result["stderr"][-400:])
+
+    def test_stderr_that_holds_no_key_keeps_its_traceback(self):
+        result = self._run('    raise ValueError("bad input")\n', {"census": ESCAPED_VALUE})
+        self.assertIn("Traceback (most recent call last)", result["stderr"])
+        self.assertIn("ValueError: bad input", result["stderr"])
 
     def test_exec_route_threads_secrets_and_ignores_bad_shapes(self):
         from utk_curio.sandbox.app import app

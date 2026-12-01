@@ -289,3 +289,86 @@ class TestRedaction:
         text = "A" * (FAILURE_TEXT_CHARS - len(key) - 1) + f" {key}zzzz"
         kept = failure_text(text, {"llm-api-key": key})
         assert len(kept) <= FAILURE_TEXT_CHARS and not redaction.holds(kept, [key]), kept[-40:]
+
+    def test_a_failures_logged_traceback_holds_the_key_in_no_form_the_redactor_reads(self, caplog):
+        """The traceback the registry logs of a job that raised is kept by
+        the rule a kept text is: a key a URL escaped twice, or one under 8
+        characters where it stands whole, is in no form the redactor reads."""
+        import logging
+        from urllib.parse import quote
+
+        from utk_curio.common import redaction
+
+        key = "sk-job-secret+0123456789"
+        short = "k3y4"
+        twice = quote(quote(key, safe=""), safe="")
+
+        def _events():
+            yield ("started", {})
+            raise RuntimeError(f"401 from the provider for next={twice} and token {short}")
+
+        caplog.set_level(logging.ERROR)
+        job = agent_jobs.start_job(
+            user_key="u-logged", project_id="p", attachment_id="a-logged", kind="solve-batch",
+            job_id="e-logged", events=_events(), redact_values={"llm-api-key": key, "token": short},
+        )
+        job.thread.join(timeout=5)
+        logged = "\n".join(record.getMessage() for record in caplog.records)
+        assert "e-logged" in logged and "failed" in logged, logged
+        assert not redaction.holds(logged, [key, short]), logged[-400:]
+
+    def test_a_failures_logged_traceback_keeps_what_holds_no_key(self, caplog):
+        import logging
+
+        def _events():
+            yield ("started", {})
+            raise RuntimeError("the provider answered 503")
+
+        caplog.set_level(logging.ERROR)
+        job = agent_jobs.start_job(
+            user_key="u-kept", project_id="p", attachment_id="a-kept", kind="solve-batch",
+            job_id="e-kept", events=_events(), redact_values={"llm-api-key": "sk-job-secret-0123456789"},
+        )
+        job.thread.join(timeout=5)
+        logged = "\n".join(record.getMessage() for record in caplog.records)
+        assert "Traceback (most recent call last)" in logged, logged
+        assert "RuntimeError: the provider answered 503" in logged, logged
+
+    def test_what_follows_a_jobs_end_is_logged_without_its_keys(self, caplog):
+        """A failure of what follows a job's end, such as the start of the
+        next job of its key, is logged with the job's keys taken out."""
+        import logging
+
+        from utk_curio.backend.app.common.job_registry import JobRegistry
+        from utk_curio.common import redaction
+
+        key = "sk-job-secret-0123456789"
+        registry = JobRegistry(name="after", kinds=("work",), max_active_per_user=None, finished_ttl_seconds=60,
+                               max_events=10, busy_message="busy", cap_message="")
+
+        def _after(job):
+            raise RuntimeError(f"the next job could not start with {key}")
+
+        caplog.set_level(logging.ERROR)
+        job = registry.start(user_key="u", project_id="p", key="k", kind="work", job_id="after-1",
+                             events=iter([("done", {})]), redact_values={"llm-api-key": key}, on_finish=_after)
+        job.thread.join(timeout=5)
+        logged = "\n".join(record.getMessage() for record in caplog.records)
+        assert "what follows its end failed" in logged, logged
+        assert not redaction.holds(logged, [key]), logged[-400:]
+
+    def test_a_failure_keeps_the_words_of_a_placeholder_key(self):
+        """A run on a keyless server's placeholder key, such as ``none``:
+        what its failure says keeps the word."""
+
+        def _events():
+            yield ("started", {})
+            raise RuntimeError("none of the nodes could run")
+
+        job = agent_jobs.start_job(
+            user_key="u-none", project_id="p", attachment_id="a-none", kind="solve-batch",
+            job_id="e-none", events=_events(), redact_values={"llm-api-key": "none"},
+        )
+        job.thread.join(timeout=5)
+        kind, message = list(agent_jobs.subscribe(job))[-1]
+        assert (kind, message) == ("error", "job failed: none of the nodes could run")

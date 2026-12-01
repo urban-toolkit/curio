@@ -209,3 +209,137 @@ def test_a_text_whose_escapes_still_read_otherwise_after_the_bound_is_replaced_w
     row = '{"name": "caf\\u00e9 %C3%A9 &amp; tea", "link": "https://x.example/a%2Fb?q=1%262"}, '
     ordinary = "[" + row * (256 * 1024 // len(row)) + "{}]"
     assert redaction.redact_text(ordinary, {"v": ESCAPED}) == ordinary
+
+
+def test_an_ordinary_answer_with_escaped_line_breaks_is_kept_as_it_is():
+    """An answer of 256 KiB whose JSON escapes a line break, a tab and a
+    quote, with a query that holds ``+`` and ``&``: read every way the
+    redactor reads a text, within its bound, it holds no value and is kept."""
+    row = '{"note": "one\\ntwo\\tthree \\"four\\"", "link": "https://x.example/a?q=1+2&b=%2F"}, '
+    ordinary = "[" + row * (256 * 1024 // len(row)) + "{}]"
+    assert redaction.redact_text(ordinary, {"v": ESCAPED}) == ordinary
+
+
+# -- the token of a scheme and a token ----------------------------------------
+
+#: A key's value as an ``Authorization`` header sends it: a scheme, then a
+#: fake token shorter than 8 characters.
+BEARER = f"Bearer {SHORT}"
+
+
+@pytest.mark.parametrize("text", WHOLE)
+def test_the_short_token_of_a_scheme_and_a_token_is_taken_out_where_a_url_holds_it_whole(text):
+    """The words of a value after its first, a scheme's token, are a
+    secret of their own: one under 8 characters is taken out where it
+    stands whole, as a short value is."""
+    out = redaction.redact_text(text, {"auth": BEARER})
+    assert not any(form in out for form in forms(SHORT)), out
+    assert redaction.holds(text, [BEARER])
+
+
+def test_the_short_token_of_a_scheme_and_a_token_is_taken_out_of_prose_and_the_scheme_is_kept():
+    text = f"Bearer tokens are refused: {SHORT} is not valid, x{SHORT}y is kept."
+    assert redaction.redact_text(text, {"auth": BEARER}) == (
+        f"Bearer tokens are refused: «redacted:auth» is not valid, x{SHORT}y is kept."
+    )
+
+
+def test_a_text_whose_pieces_are_past_the_bound_holds_a_short_token_too():
+    """A text that holds the token before a URL of more pieces than the
+    redactor's bound reads: it holds the token, and is replaced whole."""
+    text = f"{SHORT}./?" + "&/" * (128 * 1024)
+    assert redaction.redact_text(text, {"auth": BEARER}) == "«redacted:auth»"
+    assert redaction.holds(text, [BEARER])
+
+
+# -- a short value that holds separators --------------------------------------
+
+
+@pytest.mark.parametrize("key, text", [
+    ("a/k3", "https://cdn.example.net/a/k3/file"),
+    ("a/k3", "https://cdn.example.net/file?next=/a/k3"),
+    ("k3.y4", "https://k3.y4.cdn.example.net/file"),
+    ("k3 y4", "the key k3 y4 is not valid."),
+    ("k3,y4", 'the key "k3,y4" is not valid.'),
+], ids=["path segments", "a query value's path", "host labels", "two words", "a list"])
+def test_a_short_value_that_holds_separators_is_taken_out_where_it_stands_whole(key, text):
+    """Where it starts a piece of the text and ends one: a run of a URL's
+    pieces, or of words."""
+    out = redaction.redact_text(text, {"k": key})
+    assert key not in out and "«redacted:k»" in out, out
+    assert redaction.holds(text, [key])
+
+
+@pytest.mark.parametrize("key, text", [
+    ("a/k3", "https://cdn.example.net/v.a/k3/file"),
+    ("a/k3", "https://cdn.example.net/a/k3.csv"),
+    ("k3 y4", "the key v.k3 y4 is not valid."),
+    ("k3 y4", "the key k3 y4.z is not valid."),
+], ids=["starts within a segment", "ends within a segment", "starts within a word", "ends within a word"])
+def test_a_short_value_that_holds_separators_is_kept_where_a_longer_piece_holds_it(key, text):
+    assert redaction.redact_text(text, {"k": key}) == text
+    assert not redaction.holds(text, [key])
+
+
+# -- a text's words, listed once -----------------------------------------------
+
+
+def test_the_words_of_a_text_are_listed_once_whatever_the_number_of_values(monkeypatch):
+    """Short values that each stand between two edges, none whole: the
+    redactor lists the words of each text it reads once, for every value
+    together."""
+    import collections
+
+    listed = collections.Counter()
+    words = redaction._WORD
+
+    class _Counting:
+        def finditer(self, text, *args):
+            listed[text] += 1
+            return words.finditer(text, *args)
+
+    monkeypatch.setattr(redaction, "_WORD", _Counting())
+    text = "x.ab1.y x.cd2.y x.ef3.y"
+    values = {"a": "ab1", "b": "cd2", "c": "ef3"}
+    assert redaction.redact_text(text, values) == text
+    assert listed and max(listed.values()) == 1, listed
+
+
+# -- a placeholder a keyless server takes --------------------------------------
+
+
+@pytest.mark.parametrize("placeholder", ["none", "None", "no-key", "ollama", "EMPTY", "lm-studio", "sk-no-key-required"])
+def test_a_placeholder_a_keyless_server_takes_is_no_secret(placeholder):
+    """A key a keyless LLM server takes in a real one's place, as its own
+    docs and Curio's give it, in any case: no text loses the word."""
+    text = f"{placeholder} of the tools answered; the model {placeholder} said so."
+    assert redaction.redact_text(text, {"llm-api-key": placeholder}) == text
+    assert redaction.redact(text, {"llm-api-key": placeholder}) == text
+    assert not redaction.holds(text, [placeholder])
+
+
+# -- escapes read in part ------------------------------------------------------
+
+#: A fake key that holds backslashes, each before a letter JSON escapes with
+#: one (``n``, ``t``).
+BACKSLASHED = "fake" + chr(92) + "nk3y" + chr(92) + "t0123"
+
+
+@pytest.mark.parametrize("escaped", ["first", "second"])
+def test_a_key_whose_backslashes_a_text_escapes_in_part_is_found(escaped):
+    """A writer that escaped some of a key's backslashes and not others:
+    the key is found, and the text is replaced whole."""
+    at = BACKSLASHED.index(chr(92)) if escaped == "first" else BACKSLASHED.rindex(chr(92))
+    text = BACKSLASHED[:at] + chr(92) + BACKSLASHED[at:]
+    assert redaction.holds(f"key={text}", [BACKSLASHED])
+    assert redaction.redact_text(f"the key {text} is not valid", {"v": BACKSLASHED}) == "«redacted:v»"
+
+
+def test_a_key_after_a_backslash_with_one_of_its_letters_escaped_is_found():
+    """A text that writes a backslash right before a key, whose first
+    letter JSON would read with it, and another of the key's letters in
+    JSON's escape: the key is found."""
+    key = "nfake-k3y-0123"
+    text = "x" + chr(92) + "n" + chr(92) + "u0066" + key[2:]
+    assert redaction.holds(text, [key])
+    assert redaction.redact_text(text, {"v": key}) == "«redacted:v»"

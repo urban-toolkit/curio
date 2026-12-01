@@ -10,6 +10,9 @@ from utk_curio.sandbox.isolation import child, protocol
 from utk_curio.sandbox.tests.test_isolation_child import namespace_factory, request
 
 VALUE = "k3y-v4lue-9876-abcdef"
+#: A fake key with characters a URL escapes, and a fake one under 8 characters.
+ESCAPED_VALUE = "k3y+v4lue/9876=abcdef"
+SHORT_VALUE = "k3y4"
 
 
 class TestProtocol(unittest.TestCase):
@@ -68,6 +71,47 @@ class TestChild(unittest.TestCase):
         for name in os.listdir(self.scratch):
             with open(os.path.join(self.scratch, name), "rb") as handle:
                 self.assertNotIn(VALUE.encode(), handle.read())
+
+    def test_stderr_holds_no_key_in_any_form_the_redactor_reads(self):
+        """What a node wrote to stderr, its traceback among it, is kept by
+        the rule a kept text is: a key a URL escaped twice, and one under 8
+        characters where it stands whole, are in no form the redactor
+        reads."""
+        from utk_curio.common import redaction
+
+        req = request(
+            '    from urllib.parse import quote\n'
+            '    twice = quote(quote(curio_secret("census"), safe=""), safe="")\n'
+            '    raise ValueError("refused https://api.example.org/a?k=" + curio_secret("short") + "&next=" + twice)\n',
+            self.scratch, secrets={"census": ESCAPED_VALUE, "short": SHORT_VALUE},
+        )
+        result = child.run_node(req, namespace_factory)
+        self.assertFalse(result["ok"])
+        self.assertFalse(redaction.holds(result["stderr"], [ESCAPED_VALUE, SHORT_VALUE]), result["stderr"][-400:])
+
+    def test_stderr_cut_to_its_bound_never_ends_on_a_short_key(self):
+        """Taken out before the cut: a cut that ends a longer word right
+        after a short key leaves no key standing whole at the end."""
+        from utk_curio.common import redaction
+
+        filler = child._MAX_STDERR_CHARS - len(SHORT_VALUE) - 1
+        req = request(
+            '    import sys\n'
+            f'    sys.stderr.write("A" * {filler} + " " + curio_secret("short") + "zzzz")\n'
+            '    return 1\n',
+            self.scratch, secrets={"short": SHORT_VALUE},
+        )
+        result = child.run_node(req, namespace_factory)
+        self.assertTrue(result["ok"], result["stderr"][-200:])
+        self.assertLessEqual(len(result["stderr"]), child._MAX_STDERR_CHARS)
+        self.assertFalse(redaction.holds(result["stderr"], [SHORT_VALUE]), result["stderr"][-40:])
+
+    def test_stderr_that_holds_no_key_keeps_its_traceback(self):
+        req = request('    raise ValueError("bad input")\n', self.scratch, secrets={"census": ESCAPED_VALUE})
+        result = child.run_node(req, namespace_factory)
+        self.assertFalse(result["ok"])
+        self.assertIn("Traceback (most recent call last)", result["stderr"])
+        self.assertIn("ValueError: bad input", result["stderr"])
 
 
 if __name__ == "__main__":

@@ -494,3 +494,70 @@ def test_an_editors_turn_on_the_server_is_named_after_the_editor_and_holds_only_
     assert (newest["kind"], newest["by"]) == ("agent", {"kind": "agent", "account": str(flow.bob.id), "agent": NB})
     listed = flow.client.get(f"/api/projects/{flow.project}/history", headers=_auth(BOB)).get_json()
     assert listed["versions"][-1]["what"] == "Node Builder, asked by Bob"
+
+
+# ---------------------------------------------------------------------------
+# A turn that fails
+# ---------------------------------------------------------------------------
+
+#: A fake model key and a fake sign-in token, with characters a URL escapes.
+TURN_KEY = "sk-turn-secret+0123456789"
+TURN_TOKEN = "turn+sign/in-token-0123456789"
+
+
+def _failed_turn(monkeypatch, api_key: str, failure: str):
+    """A turn of an ask on a model whose key is *api_key*, whose work
+    raises *failure*: its events and what was logged at error level."""
+    from utk_curio.backend.app.agents.application import askers
+    from utk_curio.backend.app.agents.application.turns import turn_jobs
+
+    def _raises(asked):
+        raise RuntimeError(failure)
+        yield  # a generator, as the turn's events are
+
+    monkeypatch.setattr(turn_jobs, "_turn_events", _raises)
+    monkeypatch.setattr(turn_jobs.roles, "tell_editors", lambda *args, **kwargs: None)
+    asked = turn_jobs.Ask(
+        ask_id=uuid.uuid4().hex, user_key="u", project_id="p", attachment_id="a", message="m", context=None,
+        config=SimpleNamespace(api_key=api_key), streaming=False, by=None, who=None,
+        asking=askers.Asking(token=TURN_TOKEN), app=None,
+    )
+    return list(turn_jobs._turn(asked))
+
+
+@pytest.mark.parametrize("api_key, failure", [
+    (TURN_KEY, "401 for next={twice}"),
+    ("k3y4", "the key k3y4 was refused"),
+    (TURN_KEY, "401 for next={token}"),
+], ids=["a key escaped twice", "a short key", "the sign-in token escaped twice"])
+def test_a_failed_turn_says_and_logs_its_keys_in_no_form_the_redactor_reads(monkeypatch, caplog, api_key, failure):
+    """What a failed turn says, and the traceback logged of it, are kept
+    by the rule a kept text is: the model's key and the asker's sign-in
+    token, escaped twice or under 8 characters where they stand whole, are
+    in neither."""
+    import logging
+    from urllib.parse import quote
+
+    from utk_curio.common import redaction
+
+    caplog.set_level(logging.ERROR)
+    twice = quote(quote(api_key, safe=""), safe="")
+    token = quote(quote(TURN_TOKEN, safe=""), safe="")
+    events = _failed_turn(monkeypatch, api_key, failure.format(twice=twice, token=token))
+    assert [name for name, _envelope in events] == ["error"], events
+    said = events[0][1]["data"]["error"]
+    logged = "\n".join(record.getMessage() for record in caplog.records)
+    assert said.startswith("agent run failed") and not redaction.holds(said, [api_key, TURN_TOKEN]), said
+    assert "failed" in logged and not redaction.holds(logged, [api_key, TURN_TOKEN]), logged[-400:]
+
+
+def test_a_failed_turn_on_a_placeholder_key_keeps_its_words(monkeypatch, caplog):
+    """A turn on a keyless server's placeholder key, such as ``none``: what
+    its failure says, and its logged traceback, keep the word."""
+    import logging
+
+    caplog.set_level(logging.ERROR)
+    events = _failed_turn(monkeypatch, "none", "none of the tools answered")
+    assert events[0][1]["data"]["error"] == "agent run failed: none of the tools answered"
+    logged = "\n".join(record.getMessage() for record in caplog.records)
+    assert "RuntimeError: none of the tools answered" in logged, logged

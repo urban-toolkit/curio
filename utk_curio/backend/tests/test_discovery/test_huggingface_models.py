@@ -788,3 +788,72 @@ class TestAFileStaysInTheModelsFolder:
                 acquire_._fetch(provider, plan, target, progress=None, stage=None, cancelled=None)
         assert not (tmp_path / "model" / "outside").exists()
         assert not (tmp_path / "outside").exists()
+
+    @pytest.mark.parametrize("info", [
+        _info("Model.safetensors", "model.safetensors", architectures=["SegformerForSemanticSegmentation"]),
+        _info("CONFIG.JSON/model.onnx"),
+        _info("Preprocessor_Config.Json/model.onnx"),
+    ], ids=["two weights", "a folder and a config", "a folder and the other config"])
+    def test_two_files_of_a_model_never_share_a_name_once_case_is_folded(self, info):
+        """A file system that folds case (macOS's, Windows') holds two names
+        that differ only in case as one file, and a folder and a file of one
+        name not at all: a listing whose files would is refused before
+        anything is fetched."""
+        with pytest.raises(CapabilityUnsupported, match="will not write"):
+            _provider().plan("a/b", info)
+
+    @pytest.mark.parametrize("name", [
+        ".weights.safetensors",
+        "a:b.safetensors",
+        "model weights.safetensors",
+        "mod" + chr(232) + "le.safetensors",
+        "NUL.safetensors",
+        "con.safetensors",
+        "Aux.safetensors",
+        "prn.safetensors",
+        "COM1.safetensors",
+        "lpt9.safetensors",
+    ])
+    def test_weights_the_model_package_cannot_hold_under_their_name_are_refused_before_anything_is_fetched(
+        self, name,
+    ):
+        """A file's name is one a model package holds as it is, on every
+        system Curio runs on: the package archive's own name rule, and no
+        name Windows keeps for a device."""
+        info = _info(name, architectures=["SegformerForSemanticSegmentation"])
+        with pytest.raises(CapabilityUnsupported, match="will not write"):
+            _provider().plan("a/b", info)
+
+    @pytest.mark.parametrize("graph", ["onnx./model.onnx", "onnx/.model.onnx", "nul/model.onnx"])
+    def test_a_graph_the_model_package_cannot_hold_under_its_name_is_refused(self, graph):
+        """Its folder too: Windows drops a name's last dot, and keeps a
+        device's name for the device."""
+        with pytest.raises(CapabilityUnsupported, match="will not write"):
+            _provider().plan("a/b", _info(graph))
+
+    @pytest.mark.parametrize("files", [
+        (("Model.safetensors", 4), ("model.safetensors", 4)),
+        (("model.safetensors", 4), ("model.safetensors.part", 4)),
+        (("NUL.safetensors", 4),),
+        (("a:b.safetensors", 4),),
+    ], ids=["names that fold to one", "a file and another's download", "a device", "a stream"])
+    def test_a_download_writes_each_file_under_a_name_of_its_own_or_writes_nothing(self, tmp_path, files):
+        """A plan, whoever made it, is checked by the same rule before its
+        first file is fetched: each file lands under its own name, which no
+        other file of the model, nor a download in progress, shares once
+        case is folded."""
+        from utk_curio.backend.app.discovery.application.model_acquire import ModelAcquire
+
+        class Writes:
+            def download(self, url, sink, **kwargs):
+                sink(b"data")
+
+        provider = _provider()
+        provider.transport = Writes()
+        acquire_ = ModelAcquire(user=None, user_key="alice", provider_for=lambda m: provider)
+        target = tmp_path / "model" / "files"
+        plan = hfm.ModelPlan(repo="a/b", revision="0" * 40, runtime="transformers", files=files, graph="",
+                             license="")
+        with pytest.raises(CapabilityUnsupported, match="will not write"):
+            acquire_._fetch(provider, plan, target, progress=None, stage=None, cancelled=None)
+        assert not target.exists() or not any(target.iterdir()), sorted(target.iterdir())
