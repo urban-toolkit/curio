@@ -71,6 +71,17 @@ def failure_text(text: object, redact_values: dict | None) -> str:
     return redact_cut(text, redact_values, FAILURE_TEXT_CHARS)
 
 
+def logged_text(text: str, redact_values: dict | None) -> str:
+    """*text*, a traceback the registry logs of a job, with each of
+    *redact_values* taken out by the one redactor's rule for a kept text
+    (``redaction.redact_text``): replaced whole when it still holds one once
+    its escapes are read. Every traceback the registry logs goes through
+    it: a job that raised, and what follows a job's end."""
+    from utk_curio.common.redaction import redact_text
+
+    return redact_text(text, redact_values) or ""
+
+
 def app_context_at_hand() -> Callable | None:
     """The ``app_context`` of the app the calling thread runs in, for work it
     hands to a thread of its own: Flask keeps the app's context in a context
@@ -380,10 +391,8 @@ class JobRegistry:
                 for item in events:
                     self.publish(job, item)
         except Exception as exc:  # the generator's failure is an event, not a lost job
-            from utk_curio.common.redaction import redact
-
             log.error("%s job %s (%s) failed:\n%s", self.name, job.job_id, job.kind,
-                      redact(traceback.format_exc(), job.redact_values))
+                      logged_text(traceback.format_exc(), job.redact_values))
             self.publish(job, ("error", f"job failed: {failure_text(exc, job.redact_values)}"))
             status = "error"
         finally:
@@ -393,7 +402,7 @@ class JobRegistry:
                     on_finish(job)
                 except Exception:  # what follows a job never takes its thread down unlogged
                     log.error("%s job %s (%s): what follows its end failed:\n%s", self.name,
-                              job.job_id, job.kind, traceback.format_exc())
+                              job.job_id, job.kind, logged_text(traceback.format_exc(), job.redact_values))
 
     @staticmethod
     def _end(job: Job, status: str) -> None:

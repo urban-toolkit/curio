@@ -90,10 +90,12 @@ class DiscoveryTransport(Protocol):
                  before_body: Callable[[dict, str], None] | None = None,
                  ) -> "egress.DownloadResult":
         """Stream *url* to *sink*. ``before_body(headers, final_url)`` runs on
-        the response headers before any body byte is read, the headers and
-        the final URL as the transport hands them back, with no key in them;
-        what it raises ends the download there. The result's headers,
-        content type and final URL hold no key either."""
+        the response headers before any body byte is read, with what the
+        transport hands back: the headers with no key in them, and the final
+        URL, which holds no key when *url*, the URL the caller passed in,
+        holds none. What it raises ends the download there, with no key in
+        what it says or carries. The result's headers and content type hold
+        no key either, and its final URL none when *url* holds none."""
 
 
 class HttpDiscoveryTransport:
@@ -205,11 +207,7 @@ class HttpDiscoveryTransport:
             # transport's other failures are.
             if not keys:
                 raise
-            failure = type(exc).__new__(type(exc))
-            failure.args = (_redact(str(exc), keys),)
-            vars(failure).update({
-                name: _redact_carried(value, keys) for name, value in vars(exc).items() if name != "__notes__"
-            })
+            failure = failure_without(exc, lambda text: _redact(text, keys), always=True)
         except egress.EgressDeadlinePassed as exc:
             # No answer came in time: none this time, as a portal not reached.
             failure = DiscoveryTransportError(f"could not download from {_host(url)}: {_redact(str(exc), keys)}",
@@ -396,6 +394,16 @@ class CredentialedTransport:
         transport hands them back, but a name made of them can spell one."""
         return _redact(text, _keys(self._credential))
 
+    def holds_a_key_in_any_case(self, text: str | None) -> bool:
+        """Whether *text*, a name Curio makes of what the source answered,
+        holds the source's key once its letters and the key's are folded
+        to one case, by the one redactor's rule (``redaction.holds``): for a
+        name Curio writes in small letters, such as a GTFS feed's table."""
+        from utk_curio.common.redaction import holds
+
+        keys = _keys(self._credential)
+        return bool(text and keys) and holds(text.casefold(), [key.casefold() for key in keys])
+
     def _for(self, url: str, credential: str | None) -> str | None:
         if credential:
             return credential
@@ -543,18 +551,26 @@ def _redact_headers(headers, keys: list[str], budget=None) -> dict:
     }
 
 
-def _redact_carried(value, keys: list[str]):
-    """*value*, which a caller's refusal carries, with *keys* taken out of
-    each text it holds, however deep in dicts, lists and tuples."""
-    if isinstance(value, str):
-        return _redact(value, keys)
-    if isinstance(value, dict):
-        return {_redact_carried(name, keys): _redact_carried(item, keys) for name, item in value.items()}
-    if isinstance(value, list):
-        return [_redact_carried(item, keys) for item in value]
-    if isinstance(value, tuple):
-        return tuple(_redact_carried(item, keys) for item in value)
-    return value
+def failure_without(exc: BaseException, without: Callable[[str], str], *, always: bool = False):
+    """*exc*, a failure, or one of its kind made anew, with no notes and no
+    cause, when what it says or anything it carries changes once *without*
+    is made of each text it holds (``redaction.map_texts``: however deep in
+    dicts, lists, tuples, sets and frozen sets, and in bytes), or *always*:
+    what it says *without* of its words, and each other thing it carries
+    *without* of each text it holds, kept of its kind. The transport's own
+    refusals and a Discovery download's failures go through it."""
+    from utk_curio.common.redaction import map_texts
+
+    said = str(exc)
+    kept = without(said)
+    held = dict(vars(exc))
+    carried = {name: map_texts(value, without) for name, value in held.items()}
+    if not always and kept == said and all(carried[name] == value for name, value in held.items()):
+        return exc
+    failure = type(exc).__new__(type(exc))
+    failure.args = (kept,)
+    vars(failure).update({name: value for name, value in carried.items() if name != "__notes__"})
+    return failure
 
 
 def _metadata_request(method: str, url: str, *, trusted_host=None, headers=None):

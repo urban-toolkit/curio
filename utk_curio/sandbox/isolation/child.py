@@ -59,7 +59,7 @@ import json
 import os
 import sys
 
-from utk_curio.common.redaction import redact
+from utk_curio.common.redaction import redact, redact_cut
 from utk_curio.sandbox.isolation import node_cgroups, seccomp_filter
 from utk_curio.sandbox.util import input_names
 from utk_curio.sandbox.util.secrets import make_curio_secret, shape_secrets
@@ -850,7 +850,9 @@ def run_node(request, namespace_factory):
         captured_stderr.write(traceback.format_exc())
 
     # dev/116: redacted before the manifest is written — a printed key never
-    # touches the scratch directory or the parent.
+    # touches the scratch directory or the parent. stderr, which holds the
+    # traceback, is kept by the rule for a kept text, then cut
+    # (``redaction.redact_cut``).
     stdout_text = redact(captured_stdout.getvalue(), secrets)
     stdout_lines = [
         line[:_MAX_STDOUT_LINE_CHARS]
@@ -860,7 +862,7 @@ def run_node(request, namespace_factory):
     return {
         "ok": ok,
         "stdout": stdout_lines,
-        "stderr": redact(captured_stderr.getvalue(), secrets)[:_MAX_STDERR_CHARS],
+        "stderr": redact_cut(captured_stderr.getvalue(), secrets, _MAX_STDERR_CHARS),
         "output": output_descriptor,
         "imports": succeeded_imports,
         "outputFiles": output_names,

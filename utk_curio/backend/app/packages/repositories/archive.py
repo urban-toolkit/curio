@@ -128,11 +128,22 @@ def _safe_member_path(raw_name: str) -> tuple[str, ...]:
     for index, seg in enumerate(parts):
         if seg == _PYTHON_PACKAGE_FILE and index == len(parts) - 1:
             continue
-        if not _SAFE_SEGMENT_RE.match(seg):
+        # Whole: ``$`` alone matches before a last line break too.
+        if not _SAFE_SEGMENT_RE.fullmatch(seg):
             raise InstallerError(
                 f"archive member has unsafe segment {seg!r}: {raw_name!r}"
             )
     return tuple(parts)
+
+
+def member_refusal(name: str) -> str | None:
+    """Why a package archive refuses a member named *name*
+    (:func:`_safe_member_path`), or None when it takes it."""
+    try:
+        _safe_member_path(name)
+    except InstallerError as exc:
+        return str(exc)
+    return None
 
 
 def _check_allowed_layout(segments: tuple[str, ...], *, kind: str = "node") -> None:

@@ -66,7 +66,7 @@ from utk_curio.backend.app.agents.infrastructure import testing_provider
 from utk_curio.backend.app.agents.repositories import sessions
 from utk_curio.backend.app.collaboration import owner_guard, roles
 from utk_curio.backend.app.monitor import usage as monitor_usage
-from utk_curio.common.redaction import redact
+from utk_curio.common.redaction import redact_text
 
 log = logging.getLogger(__name__)
 
@@ -481,11 +481,13 @@ def _turn(asked: Ask) -> Iterator[tuple]:
         with agents_askers.as_asked(asked.asking):
             yield from _turn_events(asked)
     except Exception as exc:  # noqa: BLE001 - a turn's failure is its end, never its line's
+        # Both by the rule for a kept text: a key or token in any form the
+        # redactor reads is taken out, or the text is replaced whole.
         secrets = _secrets(asked)
         log.error("turn %s of attachment %s failed:\n%s", asked.ask_id, asked.attachment_id,
-                  redact(traceback.format_exc(), secrets))
-        text = redact(f"agent run failed: {provider_config.redact_error(exc, asked.config)}", secrets)
-        yield "error", _publish(asked, "error", {"error": text}, status=502)
+                  redact_text(traceback.format_exc(), secrets))
+        said = redact_text(provider_config.redact_error(exc, asked.config), secrets)
+        yield "error", _publish(asked, "error", {"error": f"agent run failed: {said}"}, status=502)
     except GeneratorExit:
         raise
     except BaseException as exc:  # noqa: BLE001 - an interruption, not a failure: whoever waits gets it

@@ -36,8 +36,10 @@ from utk_curio.backend.app.discovery.infrastructure.transport import DiscoveryTr
 from utk_curio.backend.app.discovery.providers.autark_osm import Cancelled
 from utk_curio.backend.app.discovery.providers.huggingface_models import (
     MAX_MODEL_BYTES,
+    PART_SUFFIX,
     ModelPlan,
     unwritable,
+    unwritable_file,
 )
 
 #: The libraries each runtime needs, declared in the model package's
@@ -180,6 +182,14 @@ class ModelAcquire:
         return {"model": model, "dependencies": report, "alreadyPresent": False, "unchanged": False}
 
     def _fetch(self, provider, plan: ModelPlan, target: Path, *, progress, stage, cancelled) -> None:
+        """Fetch *plan*'s files into *target*. The plan, whoever made it, is
+        checked before its first file is fetched by the rule its provider
+        reads a listing with (``unwritable_file``): each file lands under a
+        name of its own, which no other file, and no download in progress,
+        shares once case is folded."""
+        unsafe = unwritable_file(path for path, _size in plan.files)
+        if unsafe is not None:
+            raise unwritable(plan.repo, unsafe)
         total = plan.total_bytes
         done = 0
         root = target.resolve()
@@ -194,7 +204,7 @@ class ModelAcquire:
             if stage is not None:
                 stage(f"Downloading {path} ({index} of {len(plan.files)})…")
             destination.parent.mkdir(parents=True, exist_ok=True)
-            part = destination.with_name(destination.name + ".part")
+            part = destination.with_name(destination.name + PART_SUFFIX)
             base = done
 
             def _progress(written: int, _declared: int | None) -> None:

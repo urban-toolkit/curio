@@ -69,6 +69,7 @@ from utk_curio.backend.app.discovery.domain import parameters as P
 from utk_curio.backend.app.discovery.domain.manifest import DiscoverySourceManifest
 from utk_curio.backend.app.discovery.infrastructure.transport import (
     MAX_DISCOVERY_DOWNLOAD_BYTES,
+    failure_without,
 )
 
 
@@ -166,6 +167,8 @@ class DiscoveryAcquire:
         # hands back texts that hold none, but a file's name made safe, a
         # file an archive names, or a file the portal makes, can hold it.
         without_keys = getattr(transport, "without_keys", None) or (lambda text: text)
+        # A name Curio writes in small letters holds no key in any case.
+        holds_a_key = getattr(transport, "holds_a_key_in_any_case", None) or (lambda text: False)
         # A file the portal makes on request is downloaded from where the
         # portal says it is, once it is made: never the portal's word on it.
         url = _made_url(manifest, target, check, stage, without_keys)
@@ -257,7 +260,7 @@ class DiscoveryAcquire:
                         prefix=without_keys((title or "").strip() or default_title or "GTFS feed"),
                         discovery_source=discovery_source,
                         check=check,
-                        without_keys=without_keys,
+                        holds_a_key=holds_a_key,
                     )
                     return {"dataset": dataset, "alreadyPresent": False, "unchanged": False}
                 if isinstance(unpacked, archives.Shapefile):
@@ -409,18 +412,19 @@ class DiscoveryAcquire:
         prefix: str,
         discovery_source: dict[str, Any],
         check: Callable[[], None],
-        without_keys: Callable[[str], str] = lambda text: text,
+        holds_a_key: Callable[[str], bool] = lambda text: False,
     ) -> dict[str, Any]:
         """A GTFS feed as one layer group: a dataset per table, sharing a
         ``gtfs.x<hex>`` group id, each titled ``<prefix> (<table>)``. A
-        table's name is the file its zip holds, with the source's key taken
-        out (*without_keys*).
+        table's name is the file its zip holds, in small letters, but a
+        table named after the source's key, which is named anew before it is
+        read (:func:`_table_names`).
 
         Returns the first, with how many there are, as an OSM download does.
         """
         from utk_curio.backend.app.discovery.application import gtfs
 
-        layers = gtfs.convert(feed.tables, work, check=check)
+        layers = gtfs.convert(_table_names(feed, holds_a_key), work, check=check)
         # One group per download, never derived from content, so the same feed
         # downloaded again forms its own group.
         group_id = f"{GTFS_GROUP_ID_PREFIX}x{uuid.uuid4().hex[:8]}"
@@ -429,8 +433,6 @@ class DiscoveryAcquire:
             check()
             counts = {"feature_count": layer.rows} if layer.geometry else {"row_count": layer.rows}
             name = layer.name
-            if without_keys(name) != name:
-                name = safe_remote_filename(without_keys(name), fallback="table")
             items.append(
                 self._install_path(
                     layer.path,
@@ -592,17 +594,32 @@ def _made_url(manifest, target, check, stage, without_keys: Callable[[str], str]
 
 
 def _said_without_keys(exc: DiscoveryError, without_keys: Callable[[str], str]) -> DiscoveryError:
-    """*exc*, or, when what it says holds the source's key, a failure of its
-    kind made anew with the key taken out (*without_keys*), with no notes
-    and no cause, as the transport's own failures are."""
-    said = str(exc)
-    kept = without_keys(said)
-    if kept == said:
-        return exc
-    failure = type(exc).__new__(type(exc))
-    failure.args = (kept,)
-    vars(failure).update({name: value for name, value in vars(exc).items() if name != "__notes__"})
-    return failure
+    """*exc*, or, when what it says or anything it carries holds the
+    source's key, a failure of its kind made anew with the key taken out
+    (*without_keys*) of its words and of each text it carries, with no
+    notes and no cause, by the rule the transport's own failures are made
+    by (``transport.failure_without``)."""
+    return failure_without(exc, without_keys)
+
+
+def _table_names(feed: archives.GtfsFeed, holds_a_key: Callable[[str], bool]) -> dict[str, Path]:
+    """*feed*'s tables by the names Curio reads them under, and names their
+    datasets and what it says of them after: each its own, which Curio
+    writes in small letters, but a table whose name, as the feed's archive
+    spells it or in small letters, holds the source's key in any case
+    (*holds_a_key*), which is named ``table``, or ``table_2`` and on where
+    another table has that name or the name holds the key."""
+    named: dict[str, Path] = {}
+    for table, path in feed.tables.items():
+        if not any(holds_a_key(text) for text in (table, feed.spelled.get(table, table))):
+            named[table] = path
+            continue
+        at, renamed = 1, "table"
+        while renamed in feed.tables or renamed in named or holds_a_key(renamed):
+            at += 1
+            renamed = f"table_{at}"
+        named[renamed] = path
+    return named
 
 
 def _named_without_keys(name: str, fmt: str, without_keys: Callable[[str], str]) -> str:

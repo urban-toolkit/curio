@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import re
 import zipfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
@@ -89,9 +89,12 @@ class Shapefile:
 
 @dataclass(frozen=True)
 class GtfsFeed:
-    """A GTFS feed's tables, by name (``stops``, ``routes``, ...), each a ``.txt``."""
+    """A GTFS feed's tables, by name (``stops``, ``routes``, ...), each a
+    ``.txt`` file of a name of Curio's own, and the name of each as its
+    archive spells it, in any case, less its ``.txt``."""
 
     tables: dict[str, Path]
+    spelled: dict[str, str] = field(default_factory=dict)
 
 
 Unpacked = SingleFile | Shapefile | GtfsFeed
@@ -244,14 +247,18 @@ def _extract_feed(zf, tables: list[_Member], work: Path, budget, check) -> GtfsF
     folder = work / "gtfs"
     folder.mkdir()
     staged: dict[str, Path] = {}
+    spelled: dict[str, str] = {}
     for member in tables:
         table = member.lowered[: -len(".txt")]
         if not _TABLE_NAME.match(table) or table in staged:
             continue
-        dest = folder / f"{table}.txt"
+        # A name of Curio's own: what reads the file, and what a failure of
+        # that says, never names the archive's member.
+        dest = folder / f"{len(staged)}.txt"
         _copy(zf, member.info, dest, budget, check)
         staged[table] = dest
-    return GtfsFeed(tables=staged)
+        spelled[table] = member.name[: -len(".txt")]
+    return GtfsFeed(tables=staged, spelled=spelled)
 
 
 def _extract_shapefile(zf, shp: _Member, members, work: Path, budget, check) -> Shapefile:

@@ -567,6 +567,32 @@ class TestNoKeyInWhatTheTransportSays:
         carried = [refused.value.named, *refused.value.parts]
         assert not any(_holds_a_part(text, SECRET) for text in carried), carried
 
+    @pytest.mark.parametrize("credential", list(CREDENTIALS))
+    def test_the_sets_and_bytes_a_refusal_before_the_body_carries_hold_no_key(self, wire, credential):
+        """A set, a frozen set and bytes that refusal carries come back of
+        their own kind, with the key taken out of each text they hold."""
+        from utk_curio.backend.app.discovery.domain.errors import UnsupportedFormatError
+
+        url = "https://portal.example/file.csv"
+        sent = T._keyed(url, CREDENTIALS[credential])[0]
+        wire({sent: (200, {"Content-Length": "8"}, b"a,b\n1,2\n")})
+
+        def _refuses(headers, final_url):
+            refusal = UnsupportedFormatError("that file is a 7z archive")
+            refusal.names = {f"{SECRET}.7z", "other.7z"}
+            refusal.frozen = frozenset({f"next={quote(SECRET, safe='')}"})
+            refusal.head = f"7z archive of {SECRET}".encode()
+            raise refusal
+
+        with pytest.raises(UnsupportedFormatError) as refused:
+            T.HttpDiscoveryTransport().download(url, [].append, max_bytes=100, credential=CREDENTIALS[credential],
+                                                before_body=_refuses)
+        carried = refused.value
+        assert isinstance(carried.names, set) and isinstance(carried.frozen, frozenset), vars(carried)
+        assert isinstance(carried.head, bytes), vars(carried)
+        texts = [*carried.names, *carried.frozen, carried.head.decode()]
+        assert not any(_holds_a_part(text, SECRET) for text in texts), texts
+
     @pytest.mark.parametrize("form", list(FORMS))
     @pytest.mark.parametrize("credential", list(CREDENTIALS))
     def test_the_headers_a_download_hands_back_hold_no_part_of_the_key(self, wire, credential, form):
@@ -708,6 +734,9 @@ def _download(wire, monkeypatch, tmp_path, key: str, answer: tuple, formats=("cs
 
 #: A fake key in small hex digits, which a GTFS feed's table may be named.
 HEX_KEY = "0123456789abcdef0123456789abcdef"
+#: A fake key in hex digits of both cases: a GTFS feed's table, which Curio
+#: names in small letters, may be named after it.
+MIXED_HEX_KEY = "0123456789AbCdEf0123456789aBcDeF"
 #: The two tables of a small GTFS feed.
 GTFS_TABLES = {
     "stops.txt": "stop_id,stop_name,stop_lat,stop_lon\ns1,One,40.0,-73.0\n",
@@ -802,6 +831,122 @@ class TestAFileIsNeverNamedAfterTheKey:
             download[0].acquire(download[1], "r1")
         assert not _holds_a_part(str(failed.value), NAMED_KEY), str(failed.value)
 
+    @pytest.mark.parametrize("credential", ["query key", "header key"])
+    def test_what_a_failure_carries_besides_its_words_holds_no_key(self, wire, monkeypatch, tmp_path, credential):
+        """A portal that could not make the file, whose failure names the key
+        only in what it carries besides its words: in a text, a list and a
+        set, each kept of its own kind with the key taken out."""
+        from utk_curio.backend.app.discovery.domain.errors import ProviderError
+
+        key = {"query key": f"?key={NAMED_KEY}", "header key": f"X-App-Token:{NAMED_KEY}"}[credential]
+
+        def _made(again):
+            failure = ProviderError("Portal could not make the file")
+            failure.detail = f"the token {NAMED_KEY} is not valid"
+            failure.tried = [f"https://portal.example/x?token={quote_plus(NAMED_KEY)}"]
+            failure.hosts = {f"{NAMED_KEY}.portal.example"}
+            raise failure
+
+        download = _download(wire, monkeypatch, tmp_path, key, ({"Content-Type": "text/csv"}, b"a,b\n1,2\n", None),
+                             made=_made)
+        with pytest.raises(ProviderError, match="could not make the file") as failed:
+            download[0].acquire(download[1], "r1")
+        carried = failed.value
+        assert isinstance(carried.tried, list) and isinstance(carried.hosts, set), vars(carried)
+        texts = [carried.detail, *carried.tried, *carried.hosts]
+        assert not any(_holds_a_part(text, NAMED_KEY) for text in texts), texts
+
+    @pytest.mark.parametrize("credential", ["query key", "header key"])
+    def test_a_feeds_tables_are_never_named_after_the_key_in_any_case(self, wire, monkeypatch, tmp_path, credential):
+        """A GTFS feed whose zip holds a table named after a key of both
+        cases, which Curio names in small letters: each of its datasets'
+        file, title and table name holds no part of the key, whatever its
+        case."""
+        key = {"query key": f"?key={MIXED_HEX_KEY}", "header key": f"X-App-Token:{MIXED_HEX_KEY}"}[credential]
+        body = _zipped_files({**GTFS_TABLES, f"{MIXED_HEX_KEY}.txt": "x,y\n1,2\n"})
+        work, manifest, installed = _download(wire, monkeypatch, tmp_path, key,
+                                              ({"Content-Type": "application/zip"}, body, None),
+                                              formats=("parquet", "csv"))
+        work.acquire(manifest, "r1")
+        texts = [str(item.get(field)).casefold() for item in installed for field in ("filename", "title", "layer_name")]
+        assert len(installed) == 3 and not any(_holds_a_part(text, MIXED_HEX_KEY.casefold()) for text in texts), texts
+
+    @pytest.mark.parametrize("spelled", ["capitals", "small letters"])
+    def test_a_feeds_table_named_after_the_key_in_other_letters_is_stored_without_it(
+        self, wire, monkeypatch, tmp_path, spelled,
+    ):
+        """A table the feed's archive names after the key in capitals, or in
+        small letters, where the key has both: no file, title or table name
+        Curio makes of it holds a part of the key, in any case."""
+        key = f"?key={MIXED_HEX_KEY}"
+        member = MIXED_HEX_KEY.upper() if spelled == "capitals" else MIXED_HEX_KEY.lower()
+        body = _zipped_files({**GTFS_TABLES, f"{member}.txt": "x,y\n1,2\n"})
+        work, manifest, installed = _download(wire, monkeypatch, tmp_path, key,
+                                              ({"Content-Type": "application/zip"}, body, None),
+                                              formats=("parquet", "csv"))
+        work.acquire(manifest, "r1")
+        texts = [str(item.get(field)).casefold() for item in installed for field in ("filename", "title", "layer_name")]
+        assert len(installed) == 3 and not any(_holds_a_part(text, MIXED_HEX_KEY.casefold()) for text in texts), texts
+
+    def test_what_a_feed_says_of_a_table_named_after_the_key_holds_no_part_of_it(self, wire, monkeypatch, tmp_path):
+        """A table named after the key whose text Curio cannot read: what the
+        download's failure says holds no part of the key, in any case."""
+        from utk_curio.backend.app.discovery.domain.errors import UnsupportedFormatError
+
+        # UTF-8 that holds a character of two bytes, then bytes that are not.
+        unreadable = ("x,y\nS" + chr(227) + "o,1\n").encode("utf-8") + b"\xff\xfe,2\n"
+        body = _zipped_files({**GTFS_TABLES, f"{MIXED_HEX_KEY}.txt": unreadable})
+        download = _download(wire, monkeypatch, tmp_path, f"?key={MIXED_HEX_KEY}",
+                             ({"Content-Type": "application/zip"}, body, None), formats=("parquet", "csv"))
+        with pytest.raises(UnsupportedFormatError, match="as text") as refused:
+            download[0].acquire(download[1], "r1")
+        said = str(refused.value)
+        assert not _holds_a_part(said.casefold(), MIXED_HEX_KEY.casefold()), said
+
+    def test_a_feeds_tables_named_anew_never_take_a_name_that_holds_the_key(self, wire, monkeypatch, tmp_path):
+        """Tables named after a key that a name Curio gives a table could
+        hold (``table_10``): each is named anew, and no new name holds it."""
+        key = "table_10"
+        named = {f"{key}{letter}.txt": "x,y\n1,2\n" for letter in "abcdefghijk"}
+        body = _zipped_files({**GTFS_TABLES, **named})
+        work, manifest, installed = _download(wire, monkeypatch, tmp_path, f"?key={key}",
+                                              ({"Content-Type": "application/zip"}, body, None),
+                                              formats=("parquet", "csv"))
+        work.acquire(manifest, "r1")
+        texts = [str(item.get(field)) for item in installed for field in ("filename", "title", "layer_name")]
+        assert len(installed) == 13 and not any(key in text for text in texts), texts
+
+    def test_a_feeds_tables_are_read_from_files_curio_names(self, tmp_path):
+        """Each table of a feed is read from a file Curio names itself, never
+        after the archive's member, in any case."""
+        from utk_curio.backend.app.discovery.application import archives
+
+        path = tmp_path / "feed.zip"
+        path.write_bytes(_zipped_files({**GTFS_TABLES, f"{MIXED_HEX_KEY}.txt": "x,y\n1,2\n"}))
+        work = tmp_path / "work"
+        work.mkdir()
+        feed = archives.unpack("zip", path, name="feed.zip", work=work)
+        files = [table.name.casefold() for table in feed.tables.values()]
+        assert len(files) == 3 and not any(_holds_a_part(name, MIXED_HEX_KEY.casefold()) for name in files), files
+        assert not any(name.removesuffix(".txt") in ("stops", "routes") for name in files), files
+
+    def test_what_converting_a_table_named_after_the_key_says_holds_no_part_of_it(self, wire, monkeypatch, tmp_path):
+        """A table named after the key whose rows Curio cannot convert: what
+        the download's failure says, which names the file read, holds no
+        part of the key, in any case."""
+        from utk_curio.backend.app.discovery.domain.errors import UnsupportedFormatError
+
+        # Rows a sniff reads well, then a line longer than a CSV reader takes.
+        rows = "x,y\n" + "1,2\n" * 30000 + "3," + "9" * (2200 * 1024) + "\n"
+        body = _zipped_files({**GTFS_TABLES, f"{MIXED_HEX_KEY}.txt": rows})
+        download = _download(wire, monkeypatch, tmp_path, f"?key={MIXED_HEX_KEY}",
+                             ({"Content-Type": "application/zip"}, body, None), formats=("parquet", "csv"))
+        download[1].capabilities.max_download_bytes = 10 * 1024 * 1024
+        with pytest.raises(UnsupportedFormatError, match="could not be converted") as refused:
+            download[0].acquire(download[1], "r1")
+        said = str(refused.value)
+        assert not _holds_a_part(said.casefold(), MIXED_HEX_KEY.casefold()), said[:400]
+
 
 class TestAnAnswersHeadersAreReadInBoundedTime:
     """An answer whose many long headers a short key fills, word after word
@@ -876,6 +1021,37 @@ class TestAShortKeyIsTakenOutByTheProbesRule:
             assert said == message
         else:
             assert not any(form in said for form in forms(SHORT)), said
+
+    @pytest.mark.parametrize("location", WHOLE)
+    def test_an_error_says_no_short_token_of_a_scheme_and_a_token(self, wire, monkeypatch, location):
+        """A header key sent as a scheme and a token (``Bearer <token>``),
+        whose token is under 8 characters: the token alone is taken out
+        where it stands whole."""
+        import requests
+
+        def _refused(method, url, **kwargs):
+            raise requests.ConnectionError(f"Max retries exceeded with url: {location}")
+
+        monkeypatch.setattr(egress, "_session_request", _refused)
+        with pytest.raises(T.DiscoveryTransportError) as raised:
+            T.HttpDiscoveryTransport().get_page("https://portal.example/api/x", credential=f"Authorization:Bearer {SHORT}")
+        said = str(raised.value)
+        assert said.startswith("could not reach portal.example") and not any(form in said for form in forms(SHORT)), said
+
+    def test_a_redirect_elsewhere_that_carries_the_short_token_of_a_scheme_and_a_token_is_not_followed(self, wire):
+        """The token of a ``Bearer <token>`` header key, under 8 characters,
+        whole in the URL a redirect to another origin names: the redirect is
+        refused, as one that carries a short key is."""
+        url = "https://portal.example/file.csv"
+        elsewhere = f"https://cdn.example.net/a?k={SHORT}"
+        fake = wire({
+            url: (302, {"Location": elsewhere}, b""),
+            elsewhere: (200, {"Content-Length": "8"}, b"a,b\n1,2\n"),
+        })
+        with pytest.raises(egress.EgressRefused):
+            T.HttpDiscoveryTransport().download(url, [].append, max_bytes=100,
+                                                credential=f"Authorization:Bearer {SHORT}")
+        assert [sent for sent, _headers in fake.sent] == [url], fake.sent
 
 
 def _cancels():
