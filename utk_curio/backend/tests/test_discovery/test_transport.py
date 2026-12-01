@@ -325,6 +325,31 @@ class TestTheRealTransport:
             T.HttpDiscoveryTransport().get_page(url)
         assert raised.value.unanswered is unanswered
 
+    @pytest.mark.parametrize("credential", [None, "?key=s3cr3t-value-0123"], ids=["no-key", "query-key"])
+    @pytest.mark.parametrize("ask", ["listing", "download"])
+    def test_an_answer_that_outlasts_the_deadline_gave_no_answer(self, wire, monkeypatch, ask, credential):
+        """A portal whose answer outlasts the request's deadline gave no
+        answer this time, which asking again later may get, as a portal
+        never reached gave none: said in the deadline's own words."""
+        import time
+
+        monkeypatch.setattr(egress, "DEADLINE_S", 0.5)
+        monkeypatch.setattr(egress, "DOWNLOAD_DEADLINE_S", 0.5)
+
+        def _slow(method, url, **kwargs):
+            time.sleep(1.0)
+            return _FakeResponse(200, {"Content-Length": "2"}, b"{}")
+
+        monkeypatch.setattr(egress, "_session_request", _slow)
+        live = T.HttpDiscoveryTransport()
+        with pytest.raises(T.DiscoveryTransportError, match="deadline") as raised:
+            if ask == "listing":
+                live.get_page("https://portal.example/api/x", credential=credential)
+            else:
+                live.download("https://portal.example/file.csv", [].append, max_bytes=100, credential=credential)
+        assert raised.value.unanswered is True
+        assert "s3cr3t-value-0123" not in str(raised.value)
+
     def test_a_portal_never_reached_gave_no_answer(self, wire, monkeypatch):
         """``wire`` answers the policy's name lookup; the connection fails."""
         import requests
