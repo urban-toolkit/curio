@@ -32,15 +32,30 @@ Two byte bounds, deliberately separate:
   rather than returning a body, because a dataset file is not prompt text and
   must never be held in a string. Its cap is the caller's to choose and is
   enforced against bytes actually written.
+
+Every body is read through http.client's reader, a read at a time, and
+decoded no further than each read asks (:func:`_read`): an answer coded
+otherwise than one gzip layer is refused (:func:`_check_coding`). Every
+request has a deadline (:class:`Deadline`), every hop and the body's read
+together, each name lookup and connection attempt among them:
+:data:`DEADLINE_S` for a :func:`fetch`, :data:`DOWNLOAD_DEADLINE_S` for a
+:func:`download`. No request carries a credential of the server's
+environment (:func:`_own_credentials`).
 """
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import functools
 import hashlib
+import re
+import socket
+import sys
+import threading
 import time
 from dataclasses import dataclass, field
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
 from utk_curio.backend.app.common.egress_policy import (  # noqa: F401 - re-exported
     ALLOWED_SCHEMES,
@@ -71,6 +86,21 @@ USER_AGENT = "Curio (https://curio.urbantk.org) agents"
 # stretching the one that bounds an agent's verification call.
 DOWNLOAD_TIMEOUT_S = 120
 _STREAM_CHUNK = 64 * 1024
+#: The longest a :func:`fetch` takes, every hop and its body's read together
+#: (:class:`Deadline`). A timeout bounds each wait for the server's next
+#: bytes; this bounds the whole, however the server paces them.
+DEADLINE_S = 60
+#: The longest a :func:`download` takes, the same way. A dataset or a model's
+#: weights can take a long time to come, so it is hours, not a minute.
+DOWNLOAD_DEADLINE_S = 6 * 60 * 60
+#: The longest line http.client reads of an answer's framing, a chunk-size
+#: line among them (its ``_MAXLINE``).
+_LONGEST_LINE = 64 * 1024
+#: The one coding egress reads a body in (``Content-Encoding``): one gzip
+#: layer, which urllib3 2.6 and later decode a read at a time. A fetch asks
+#: for it, a download and Discovery's metadata for none, and a server may
+#: still send it.
+_READ_CODINGS = ("gzip", "x-gzip")
 
 
 @dataclass
@@ -110,6 +140,272 @@ class DownloadResult:
     audit: dict = field(default_factory=dict)
 
 
+class EgressDeadlinePassed(EgressRefused):
+    """The request was still running at its deadline (:class:`Deadline`): no
+    answer came in time, which asking again later may get. A subclass, so
+    every ``except EgressRefused`` keeps catching it, while a caller that
+    tells "no answer this time" from "refused" can."""
+
+
+class Deadline:
+    """When one egress request must have ended: every hop of it, a redirect's
+    included, and its body's read, together.
+
+    A hop's name lookups are waited for no longer than what is left of it
+    (:func:`_looked_up`), and each address the lookup gives is dialled with
+    no more than that (:func:`_connect`). Each connection a hop opens is then
+    watched (:meth:`watch`, called as the egress session's connections open
+    their sockets, :func:`_opened`): at the deadline it is shut, so a read
+    still waiting for the server's next bytes ends then, however the server
+    paces them, and the request is refused (:meth:`check`, which
+    :func:`send` and every read of a body run). :meth:`stop` lets the
+    connections go once the request is over."""
+
+    def __init__(self, seconds: float) -> None:
+        self.seconds = seconds
+        self._ends = time.monotonic() + seconds
+        self._lock = threading.Lock()
+        self._watched: list = []
+        self._timer = None
+        self._shut = False
+
+    def remaining(self) -> float:
+        """The seconds left before the deadline, 0 once it has passed."""
+        return max(0.0, self._ends - time.monotonic())
+
+    @property
+    def passed(self) -> bool:
+        return self._shut or time.monotonic() >= self._ends
+
+    def check(self) -> None:
+        """Refuse the request once its deadline has passed."""
+        if self.passed:
+            raise EgressDeadlinePassed(
+                f"the request was still running at its deadline of {round(self.seconds, 1):g} seconds, "
+                "every hop and its body together: refused"
+            )
+
+    def watch(self, sock) -> None:
+        """Shut *sock*'s connection at the deadline, through a duplicate of
+        the socket: TLS takes over the socket itself, so a handshake still in
+        progress ends then too."""
+        try:
+            held, own = sock.dup(), True
+        except Exception:  # noqa: BLE001 - a socket that cannot be duplicated is watched as it is
+            held, own = sock, False
+        with self._lock:
+            if not self._shut:
+                self._watched.append((held, own))
+                if self._timer is None:
+                    self._timer = threading.Timer(self.remaining(), self._pass)
+                    self._timer.daemon = True
+                    self._timer.start()
+                return
+        _shut_down(held, own)
+
+    def _pass(self) -> None:
+        with self._lock:
+            self._shut = True
+            watched, self._watched = self._watched, []
+        for held, own in watched:
+            _shut_down(held, own)
+
+    def let_go(self) -> None:
+        """Let the connections watched so far go, while the deadline still
+        runs: their hops' answers are closed."""
+        with self._lock:
+            watched, self._watched = self._watched, []
+        for held, own in watched:
+            if own:
+                held.close()
+
+    def stop(self) -> None:
+        """Let the watched connections go: the request is over."""
+        with self._lock:
+            timer, self._timer = self._timer, None
+        if timer is not None:
+            timer.cancel()
+        self.let_go()
+
+
+def _shut_down(held, own: bool) -> None:
+    """End the connection *held* is on, both ways, and close *held* when
+    it is a duplicate of the deadline's own."""
+    with contextlib.suppress(OSError):
+        held.shutdown(socket.SHUT_RDWR)
+    if own:
+        held.close()
+
+
+#: The deadline of the egress request the code running now is within: the
+#: one :func:`fetch` or :func:`download` set, or :func:`send`'s while it
+#: sends, which :func:`_opened` reads.
+_DEADLINE: contextvars.ContextVar = contextvars.ContextVar("egress_deadline", default=None)
+
+
+@contextlib.contextmanager
+def deadline_of(seconds: float):
+    """The deadline of the egress request the block is within
+    (:class:`Deadline`): the one a :func:`fetch` or :func:`download` it runs
+    in set, or else one of *seconds* of its own, which the block's end lets
+    go."""
+    current = _DEADLINE.get()
+    if current is not None:
+        yield current
+        return
+    with _deadline_for(seconds) as deadline:
+        yield deadline
+
+
+@contextlib.contextmanager
+def _deadline_for(seconds: float):
+    """A deadline of *seconds* for the block, a :func:`fetch` or a
+    :func:`download`, or what is left of the one it runs within when that
+    is sooner: every request the block sends keeps to it
+    (:func:`deadline_of`), and the block's end lets it go."""
+    outer = _DEADLINE.get()
+    deadline = Deadline(seconds if outer is None else min(seconds, outer.remaining()))
+    token = _DEADLINE.set(deadline)
+    try:
+        yield deadline
+    finally:
+        _DEADLINE.reset(token)
+        deadline.stop()
+
+
+def _looked_up(lookup, deadline: Deadline):
+    """``lookup()``, a name lookup, waited for no longer than what is left
+    of *deadline*: on a thread of its own, which the system's resolver ends
+    in its own time. Past the deadline the request is refused."""
+    outcome: dict = {}
+    done = threading.Event()
+
+    def _look() -> None:
+        try:
+            outcome["found"] = lookup()
+        except Exception as exc:  # noqa: BLE001 - handed to the thread that waits
+            outcome["failed"] = exc
+        finally:
+            done.set()
+
+    threading.Thread(target=_look, name="egress-lookup", daemon=True).start()
+    while not done.wait(deadline.remaining()):
+        deadline.check()
+    if "found" in outcome:
+        return outcome["found"]
+    raise outcome.get("failed") or EgressRefused("the name lookup ended with no answer: refused")
+
+
+def _resolver_within(resolver, deadline: Deadline):
+    """*resolver*, or the address policy's own, asked within *deadline*
+    (:func:`_looked_up`)."""
+    from utk_curio.backend.app.common import egress_policy
+
+    def _resolve(host: str):
+        return _looked_up(lambda: (resolver or egress_policy._default_resolver)(host), deadline)
+
+    return _resolve
+
+
+def _opened(sock) -> None:
+    """Called by each connection of an egress session as it opens its
+    socket: the deadline of the request being sent watches it."""
+    deadline = _DEADLINE.get()
+    if deadline is not None:
+        deadline.watch(sock)
+
+
+def _connect(connection, deadline: Deadline):
+    """The socket of *connection*, a urllib3 connection, connected as urllib3
+    connects one (its ``create_connection``) but within *deadline*: its name
+    looked up for no longer than what is left of the deadline
+    (:func:`_looked_up`), and each address the lookup gives dialled with no
+    more than what is left of it, where urllib3 dials each with the whole
+    timeout."""
+    from urllib3.exceptions import ConnectTimeoutError, NameResolutionError, NewConnectionError
+    from urllib3.util.connection import allowed_gai_family, create_connection
+
+    host = connection._dns_host.strip("[]")
+    timeout = connection.timeout if isinstance(connection.timeout, (int, float)) else None
+    try:
+        found = _looked_up(
+            lambda: socket.getaddrinfo(host, connection.port, allowed_gai_family(), socket.SOCK_STREAM), deadline
+        )
+    except socket.gaierror as exc:
+        raise NameResolutionError(connection.host, connection, exc) from exc
+    except EgressRefused as refused:
+        raise ConnectTimeoutError(connection, str(refused)) from None
+    failure: OSError | None = None
+    for address in dict.fromkeys(entry[4][:2] for entry in found):
+        left = deadline.remaining()
+        if left <= 0:
+            break
+        try:
+            sock = create_connection(
+                address, left if timeout is None else min(timeout, left),
+                source_address=connection.source_address, socket_options=connection.socket_options,
+            )
+        except OSError as exc:
+            failure = exc
+            continue
+        sys.audit("http.client.connect", connection, connection.host, connection.port)
+        return sock
+    if failure is not None and not isinstance(failure, TimeoutError) and not deadline.passed:
+        raise NewConnectionError(connection, f"Failed to establish a new connection: {failure}") from failure
+    if not found:
+        raise NewConnectionError(connection, "Failed to establish a new connection: the name has no address")
+    raise ConnectTimeoutError(connection, f"Connection to {connection.host} timed out")
+
+
+@functools.cache
+def _watched_pool(pool):
+    """*pool*, a urllib3 connection pool class, whose connections are watched
+    by the deadline of the request being sent (:func:`_opened`) as each opens
+    its socket, and connect within it (:func:`_connect`) unless they connect
+    their own way, as a SOCKS proxy's do; *pool* itself when it is one."""
+    if getattr(pool, "_egress_watched", False):
+        return pool
+    from urllib3.connection import HTTPConnection
+
+    own_way = pool.ConnectionCls._new_conn is not HTTPConnection._new_conn
+
+    class Connection(pool.ConnectionCls):
+        def _new_conn(self):
+            deadline = _DEADLINE.get()
+            sock = super()._new_conn() if own_way or deadline is None else _connect(self, deadline)
+            try:
+                _opened(sock)
+            except BaseException:
+                sock.close()
+                raise
+            return sock
+
+    return type(pool.__name__, (pool,), {"ConnectionCls": Connection, "_egress_watched": True})
+
+
+def _watching(manager):
+    """*manager*, a urllib3 pool manager, with pools whose connections each
+    call :func:`_opened` as they open their socket (:func:`_watched_pool`)."""
+    manager.pool_classes_by_scheme = {
+        scheme: _watched_pool(pool) for scheme, pool in manager.pool_classes_by_scheme.items()
+    }
+    return manager
+
+
+def _own_credentials(request):
+    """The egress session's ``auth``: the credentials *request*'s URL names
+    (``user:password@``), as requests sends them for a request that names
+    none, and no credential of the server's environment, such as a
+    ``.netrc`` entry, which requests reads only for a session with no
+    ``auth`` of its own. A request's own ``auth`` stands before the
+    session's."""
+    from requests.auth import HTTPBasicAuth
+    from requests.utils import get_auth_from_url
+
+    user, password = get_auth_from_url(request.url)
+    return HTTPBasicAuth(user, password)(request) if user or password else request
+
+
 @functools.cache
 def _session_type():
     """The ``requests.Session`` every egress request is sent with, built on
@@ -119,11 +415,38 @@ def _session_type():
     follow each redirect themselves, every hop through the policy, so an
     answer comes back as it came: its body unread and its connection held,
     for the peer check to read where it came from, and for the caller to be
-    the first to read its body, up to the caller's own bound.
+    the first to read its body, through :func:`read_body` or
+    :func:`body_chunks` (:func:`_read`): a line of its framing ends at
+    64 KiB, and a compressed body is decoded no further than each read asks.
+
+    It sends no credential of its environment: its own ``auth``
+    (:func:`_own_credentials`) stands where requests would read ``.netrc``.
+    It keeps the rest of its environment (``trust_env``): the proxies and the
+    CA bundle the operator set.
+
+    Its connections call :func:`_opened` as each opens its socket, for the
+    deadline of the request being sent (:func:`_watching`).
     """
     import requests
+    from requests.adapters import HTTPAdapter
+
+    class WatchedAdapter(HTTPAdapter):
+        def init_poolmanager(self, *args, **kwargs):
+            super().init_poolmanager(*args, **kwargs)
+            _watching(self.poolmanager)
+
+        def proxy_manager_for(self, proxy, **proxy_kwargs):
+            return _watching(super().proxy_manager_for(proxy, **proxy_kwargs))
 
     class NoRedirectSession(requests.Session):
+        def __init__(self) -> None:
+            super().__init__()
+            self.auth = _own_credentials
+            # The coding egress reads (:data:`_READ_CODINGS`), and no other.
+            self.headers["Accept-Encoding"] = "gzip"
+            for prefix in ("https://", "http://"):
+                self.mount(prefix, WatchedAdapter())
+
         def get_redirect_target(self, resp):  # noqa: ARG002 - no answer is a redirect here
             return None
 
@@ -133,28 +456,139 @@ def _session_type():
 def _session_request(method: str, url: str, **kwargs):
     """One request as ``requests.request`` sends it, on a session of its own
     that no cookie or connection outlives, but with :func:`_session_type`'s
-    session: no redirect followed, no body read. A test with no socket
-    stands in for it."""
+    session: no redirect followed, no body read, no credential of the
+    environment sent. A test with no socket stands in for it."""
     with _session_type()() as session:
         return session.request(method, url, allow_redirects=False, stream=True, **kwargs)
 
 
-def send(method: str, url: str, *, trusted_host=None, **kwargs):
+def send(method: str, url: str, *, deadline: Deadline, trusted_host=None, **kwargs):
     """One egress request (:func:`_session_request`), handed back once the
     address its connection reached passes the peer check
     (:func:`confirm_peer`), before any of its body is read; refused
     otherwise, with its connection closed. ``kwargs`` are ``requests``'
     own (``timeout``, ``headers``).
 
+    *deadline* watches each connection the request opens, and is checked
+    before it is sent and once its answer's headers have come; a
+    ``timeout`` is cut to what is left of it. An answer coded otherwise than
+    one gzip layer (:data:`_READ_CODINGS`) is refused too, before any of its
+    body is read.
+
     The one way an egress request is sent: each transport here and the
-    Discovery Catalog's metadata transport send through it."""
-    resp = _session_request(method, url, **kwargs)
+    Discovery Catalog's metadata transport send through it, and read its
+    body through :func:`read_body` or :func:`body_chunks`."""
+    deadline.check()
+    # Every earlier hop's answer is closed before the next hop is sent.
+    deadline.let_go()
+    if kwargs.get("timeout") is not None:
+        kwargs["timeout"] = min(kwargs["timeout"], max(deadline.remaining(), 0.001))
+    token = _DEADLINE.set(deadline)
     try:
+        resp = _session_request(method, url, **kwargs)
+    except Exception as exc:
+        refused = _refusal_of(exc, deadline)
+        if refused is None:
+            raise
+        raise refused from None
+    finally:
+        _DEADLINE.reset(token)
+    try:
+        deadline.check()
         confirm_peer(resp, url, trusted_host)
+        _check_coding(resp)
     except BaseException:
         resp.close()
         raise
     return resp
+
+
+def _check_coding(resp) -> None:
+    """Refuse an answer urllib3 would decode otherwise than as one gzip
+    layer (:data:`_READ_CODINGS`), read from its ``Content-Encoding`` as
+    urllib3 reads it (``HTTPResponse._init_decoder``): a value with a comma,
+    which urllib3 decodes in a layer for each word of it, the empty ones
+    and those it does not know among them; or deflate, br or zstd. Any
+    other single word urllib3 decodes nothing for, and the body is read as
+    it came, as before."""
+    coding = str((resp.headers or {}).get("Content-Encoding") or "").lower()
+    if coding in _READ_CODINGS:
+        return
+    if "," in coding:
+        raise EgressRefused("the answer is coded as more than one layer, which egress does not read: refused")
+    if coding in ("deflate", "br", "zstd"):
+        raise EgressRefused(f"the answer is coded as {coding}, which egress does not read: refused")
+
+
+def read_body(resp, max_bytes: int, deadline: Deadline) -> bytes:
+    """*resp*'s body (:func:`_read`), up to one byte past *max_bytes*: that
+    byte tells an answer exactly at the bound from a longer one."""
+    parts: list[bytes] = []
+    size = 0
+    while size <= max_bytes:
+        chunk = _read(resp, min(_STREAM_CHUNK, max_bytes + 1 - size), deadline)
+        if not chunk:
+            break
+        parts.append(chunk)
+        size += len(chunk)
+    return b"".join(parts)
+
+
+def body_chunks(resp, deadline: Deadline):
+    """*resp*'s body (:func:`_read`), :data:`_STREAM_CHUNK` bytes at most at
+    a time, to its end."""
+    while True:
+        chunk = _read(resp, _STREAM_CHUNK, deadline)
+        if not chunk:
+            return
+        yield chunk
+
+
+def _read(resp, amount: int, deadline: Deadline) -> bytes:
+    """Up to *amount* bytes of *resp*'s body, decoded as its
+    ``Content-Encoding`` says.
+
+    Read through urllib3's ``read``, over http.client's reader, which ends a
+    line of the answer's framing, a chunk-size line among them, at 64 KiB.
+    urllib3 2.6 and later, the backend's floor, decode no more than a read
+    asks. *deadline* is checked after the read, which ends at once when the
+    deadline shuts the connection."""
+    try:
+        chunk = resp.raw.read(amount, decode_content=True)
+    except Exception as exc:
+        refused = _refusal_of(exc, deadline)
+        if refused is None:
+            raise
+        raise refused from None
+    deadline.check()
+    return chunk or b""
+
+
+def _refusal_of(exc: BaseException, deadline: Deadline) -> EgressRefused | None:
+    """The refusal a request or a read that raised *exc* is, or None when it
+    is the network's own failure: the deadline's, once it has passed (it
+    shut the connection), or that of a line of the answer's framing longer
+    than 64 KiB (http.client's ``LineTooLong``, which urllib3 and requests
+    wrap)."""
+    import http.client
+
+    if deadline.passed:
+        try:
+            deadline.check()
+        except EgressRefused as refused:
+            return refused
+    seen: set[int] = set()
+    cause: BaseException | None = exc
+    while cause is not None and id(cause) not in seen:
+        if isinstance(cause, http.client.LineTooLong):
+            return EgressRefused(
+                f"the answer's framing has a line longer than {_LONGEST_LINE // 1024} KiB: refused"
+            )
+        seen.add(id(cause))
+        cause = cause.__cause__ or cause.__context__ or next(
+            (arg for arg in getattr(cause, "args", ()) if isinstance(arg, BaseException)), None
+        )
+    return None
 
 
 def _default_request(
@@ -172,29 +606,25 @@ def _default_request(
     ``truncated`` then compared a 256 KiB body against a larger bound and
     reported False. A caller got a silently cut document and no indication of
     it - which is how a 425 KB WFS capabilities response turned into an XML
-    parse error a long way from here.
+    parse error a long way from here. The body is read to one byte past the
+    bound (:func:`read_body`), so ``fetch`` can tell "exactly at the bound"
+    from "truncated".
+
+    Within the deadline of the :func:`fetch` it runs in, or one of
+    :data:`DEADLINE_S` of its own (:func:`deadline_of`).
     """
-    resp = send(
-        method, url, trusted_host=trusted_host, timeout=TIMEOUT_S,
-        headers=dict(headers) if headers else None,
-    )
-    try:
-        body = b""
-        for chunk in resp.iter_content(chunk_size=8192):
-            # Checked BEFORE appending: appending first let a whole extra chunk
-            # past the bound on every iteration, so the cap overshot by up to a
-            # chunk (and ``chunk_size`` is only a hint, so possibly more). One
-            # byte past the bound is read deliberately, so ``fetch`` can tell
-            # "exactly at the bound" from "truncated".
-            if len(body) + len(chunk) > max_bytes:
-                body += chunk[: max(0, max_bytes + 1 - len(body))]
-                break
-            body += chunk
-        return resp.status_code, dict(resp.headers), body, resp.headers.get("Location")
-    finally:
-        # ``stream=True`` leaves the connection open until the body is drained;
-        # breaking out of the loop above skipped that and leaked it.
-        resp.close()
+    with deadline_of(DEADLINE_S) as deadline:
+        resp = send(
+            method, url, deadline=deadline, trusted_host=trusted_host, timeout=TIMEOUT_S,
+            headers=dict(headers) if headers else None,
+        )
+        try:
+            body = read_body(resp, max_bytes, deadline)
+            return resp.status_code, dict(resp.headers), body, resp.headers.get("Location")
+        finally:
+            # ``stream=True`` leaves the connection open until the body is
+            # drained, which a read that stops at the bound does not do.
+            resp.close()
 
 
 def with_params(url: str, params: dict | None) -> str:
@@ -221,29 +651,50 @@ def _default_stream_request(
     ``Accept-Encoding: identity`` because the cap counts bytes written to the
     sink: a server that gzips a 10 GB file into a 40 MB response would
     otherwise sail past a byte bound that was meant to protect the disk.
+
+    Within the deadline of the :func:`download` it runs in, or one of
+    :data:`DOWNLOAD_DEADLINE_S` of its own, which the stream's ``close``
+    lets go.
     """
     sent = {"Accept-Encoding": "identity"}
     sent.update(headers or {})
-    resp = send(method, url, trusted_host=trusted_host, timeout=timeout_s, headers=sent)
+    deadline = _DEADLINE.get()
+    own = deadline is None
+    if own:
+        deadline = Deadline(DOWNLOAD_DEADLINE_S)
+    try:
+        resp = send(method, url, deadline=deadline, trusted_host=trusted_host, timeout=timeout_s, headers=sent)
+    except BaseException:
+        if own:
+            deadline.stop()
+        raise
     return (
         resp.status_code,
         dict(resp.headers),
         resp.headers.get("Location"),
-        _ResponseStream(resp),
+        _ResponseStream(resp, deadline, own=own),
     )
 
 
 class _ResponseStream:
-    """A closeable chunk iterator over a streamed response."""
+    """A closeable chunk iterator over a streamed response
+    (:func:`body_chunks`). Its ``close`` closes the response, and lets go of
+    a deadline the request had of its own."""
 
-    def __init__(self, resp):
+    def __init__(self, resp, deadline: Deadline, *, own: bool = False):
         self._resp = resp
+        self._deadline = deadline
+        self._own = own
 
     def __iter__(self):
-        return self._resp.iter_content(chunk_size=_STREAM_CHUNK)
+        return body_chunks(self._resp, self._deadline)
 
     def close(self):
-        self._resp.close()
+        try:
+            self._resp.close()
+        finally:
+            if self._own:
+                self._deadline.stop()
 
 
 def _accepted_kwargs(request_fn, candidates: dict) -> dict:
@@ -265,15 +716,18 @@ def _accepted_kwargs(request_fn, candidates: dict) -> dict:
     return {k: v for k, v in candidates.items() if k in params}
 
 
-def _policy_hop(url: str, *, resolver, trusted_host, budget) -> None:
+def _policy_hop(url: str, *, resolver, trusted_host, budget, deadline: Deadline) -> None:
     """Clear one hop through the policy, or raise.
 
     The single implementation of "check this URL, then charge it", shared by
     :func:`fetch` and :func:`download` so the SSRF walk, the scheme allowlist
-    and the budget accounting cannot drift between the two.
+    and the budget accounting cannot drift between the two. Its name lookup
+    keeps to *deadline* (:func:`_resolver_within`).
     """
-    ok, reason = check_url(url, resolver=resolver, trusted_host=trusted_host)
+    ok, reason = check_url(url, resolver=_resolver_within(resolver, deadline), trusted_host=trusted_host)
     if not ok:
+        # A lookup the deadline cut short is the deadline's refusal.
+        deadline.check()
         raise EgressRefused(reason)
     # Charged per hop, so a redirect chain costs what it actually costs.
     if budget is not None:
@@ -316,13 +770,49 @@ def _content_type(headers: dict) -> str:
 
 
 def _carries(url: str, values) -> bool:
-    """Whether *url* holds one of *values*, or a long word of one such as
-    the token of ``Bearer <token>``: as written, or as a URL or JSON writes
-    it, read as written and decoded again and again
-    (``redaction.holds``)."""
-    from utk_curio.common.redaction import holds
+    """Whether *url* holds one of *values*.
 
-    return holds(url, [str(value) for value in values])
+    A value of ``redaction.MIN_REDACT_CHARS`` characters or more anywhere in
+    it, or a long word of one such as the token of ``Bearer <token>``: as
+    written, or as a URL, JSON or HTML writes it, read as written and decoded
+    again and again (``redaction.holds``). A shorter value, which is a part
+    of many words, only as a whole piece of it (:func:`_whole_pieces`), read
+    the same ways (``redaction.readings``)."""
+    from utk_curio.common.redaction import MIN_REDACT_CHARS, holds, readings
+
+    values = [str(value) for value in values if str(value)]
+    if holds(url, [value for value in values if len(value) >= MIN_REDACT_CHARS]):
+        return True
+    short = {value for value in values if len(value) < MIN_REDACT_CHARS}
+    return bool(short) and any(
+        form in short
+        for reading in readings(url)
+        for piece in _whole_pieces(reading)
+        for form in readings(piece)
+    )
+
+
+def _whole_pieces(url: str) -> list[str]:
+    """The pieces of *url* a short value is compared with whole: its user
+    name and password, each label of its host, each path segment, each of
+    its ``;`` parameters and their names and values, and each query piece,
+    its name and its value, as written; none for a URL that does not
+    split."""
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return []
+    userinfo, _, host = parts.netloc.rpartition("@")
+    pieces = userinfo.split(":", 1) if userinfo else []
+    host = host[1:].partition("]")[0] if host.startswith("[") else host.rpartition(":")[0] or host
+    pieces += host.split(".")
+    for segment in parts.path.split("/"):
+        pieces.append(segment)
+        for parameter in segment.split(";"):
+            pieces += [parameter, *parameter.split("=", 1)]
+    for query in re.split(r"[&;]", parts.query) if parts.query else []:
+        pieces += [query, *query.split("=", 1)]
+    return pieces
 
 
 def _hop_headers(headers: dict | None, secret_headers: dict | None, current: str, first: str) -> dict:
@@ -353,10 +843,15 @@ def fetch(
     params: dict | None = None,
     max_bytes: int = MAX_BODY_BYTES,
     secret_headers: dict | None = None,
+    deadline_s: float | None = None,
 ) -> EgressResult:
     """Fetch one URL under the full policy. Raises :class:`EgressRefused` on
     a policy violation (any hop); transport errors propagate (the caller maps
     them to an unreachable/infrastructure outcome).
+
+    ``deadline_s`` (:data:`DEADLINE_S` when None): when the request must
+    have ended, every hop and the body's read together (:class:`Deadline`);
+    it is refused then.
 
     ``trusted_host`` (dev/90 A2): the operator-declared provider key from
     :func:`trusted_host_of` - every hop is still re-checked, so a redirect
@@ -383,52 +878,54 @@ def fetch(
     keys = _keys_of(params, secret_headers)
     current = url
     redirects = 0
-    while True:
-        _policy_hop(current, resolver=resolver, trusted_host=trusted_host, budget=budget)
-        # ``trusted_host`` so the peer check knows which host the operator
-        # exempted; ``max_bytes`` so the transport stops reading at the bound
-        # the CALLER set rather than this module's default; ``headers`` so a
-        # keyed probe sends its credential (dev/116). Only the kwargs a given
-        # request_fn declares are passed, so every two-argument test double
-        # keeps working unchanged.
-        candidates = {"trusted_host": trusted_host, "max_bytes": max_bytes}
-        hop_headers = _hop_headers(headers, secret_headers, current, url)
-        if hop_headers:
-            candidates["headers"] = hop_headers
-        extra = _accepted_kwargs(request_fn, candidates)
-        # Unpacked as ``resp_headers``: ``headers`` is this call's REQUEST
-        # headers, and rebinding it here would send the previous response's
-        # headers on the next hop of a redirect chain.
-        status, resp_headers, body, location = request_fn(method, current, **extra)
-        following = _next_hop(status, location, current, redirects, url, keys)
-        if following is not None:
-            redirects += 1
-            current = following
-            continue
-        truncated = len(body) > max_bytes
-        text = body[:max_bytes].decode("utf-8", errors="replace")
-        if truncated:
-            text += "\n" + agent_text.message("egress.body-truncated")
-        result = EgressResult(
-            url=url,
-            final_url=current,
-            status=int(status),
-            content_type=_content_type(resp_headers),
-            body=text,
-            truncated=truncated,
-            redirects=redirects,
-            elapsed_ms=int((time.monotonic() - started) * 1000),
-            headers=dict(resp_headers or {}),
-        )
-        result.audit = {
-            "url": url,
-            "finalUrl": current,
-            "status": result.status,
-            "bytes": len(body),
-        }
-        if audit is not None:
-            audit.append(result.audit)
-        return result
+    with _deadline_for(DEADLINE_S if deadline_s is None else deadline_s) as deadline:
+        while True:
+            deadline.check()
+            _policy_hop(current, resolver=resolver, trusted_host=trusted_host, budget=budget, deadline=deadline)
+            # ``trusted_host`` so the peer check knows which host the operator
+            # exempted; ``max_bytes`` so the transport stops reading at the
+            # bound the CALLER set rather than this module's default;
+            # ``headers`` so a keyed probe sends its credential (dev/116).
+            # Only the kwargs a given request_fn declares are passed, so every
+            # two-argument test double keeps working unchanged.
+            candidates = {"trusted_host": trusted_host, "max_bytes": max_bytes}
+            hop_headers = _hop_headers(headers, secret_headers, current, url)
+            if hop_headers:
+                candidates["headers"] = hop_headers
+            extra = _accepted_kwargs(request_fn, candidates)
+            # Unpacked as ``resp_headers``: ``headers`` is this call's REQUEST
+            # headers, and rebinding it here would send the previous
+            # response's headers on the next hop of a redirect chain.
+            status, resp_headers, body, location = request_fn(method, current, **extra)
+            following = _next_hop(status, location, current, redirects, url, keys)
+            if following is not None:
+                redirects += 1
+                current = following
+                continue
+            truncated = len(body) > max_bytes
+            text = body[:max_bytes].decode("utf-8", errors="replace")
+            if truncated:
+                text += "\n" + agent_text.message("egress.body-truncated")
+            result = EgressResult(
+                url=url,
+                final_url=current,
+                status=int(status),
+                content_type=_content_type(resp_headers),
+                body=text,
+                truncated=truncated,
+                redirects=redirects,
+                elapsed_ms=int((time.monotonic() - started) * 1000),
+                headers=dict(resp_headers or {}),
+            )
+            result.audit = {
+                "url": url,
+                "finalUrl": current,
+                "status": result.status,
+                "bytes": len(body),
+            }
+            if audit is not None:
+                audit.append(result.audit)
+            return result
 
 
 def download(
@@ -448,8 +945,10 @@ def download(
     secret_headers: dict | None = None,
     before_body=None,
     params: dict | None = None,
+    deadline_s: float | None = None,
 ) -> DownloadResult:
-    """Stream one URL to *sink* under the same policy :func:`fetch` uses.
+    """Stream one URL to *sink* under the same policy :func:`fetch` uses,
+    with a deadline of ``deadline_s``, :data:`DOWNLOAD_DEADLINE_S` when None.
 
     ``sink`` is any callable taking ``bytes`` - a file object's ``.write`` is
     one. Nothing is buffered in memory beyond a chunk, which is the whole
@@ -482,82 +981,85 @@ def download(
     keys = _keys_of(params, secret_headers)
     current = url
     redirects = 0
-    while True:
-        _policy_hop(current, resolver=resolver, trusted_host=trusted_host, budget=budget)
-        status, response_headers, location, chunks = request_fn(
-            method, current, trusted_host=trusted_host,
-            headers=_hop_headers(headers, secret_headers, current, url), timeout_s=timeout_s,
-        )
-        try:
-            following = _next_hop(status, location, current, redirects, url, keys)
-        except BaseException:
-            _close(chunks)
-            raise
-        if following is not None:
-            _close(chunks)
-            redirects += 1
-            current = following
-            continue
-
-        if before_body is not None:
+    with _deadline_for(DOWNLOAD_DEADLINE_S if deadline_s is None else deadline_s) as deadline:
+        while True:
+            deadline.check()
+            _policy_hop(current, resolver=resolver, trusted_host=trusted_host, budget=budget, deadline=deadline)
+            status, response_headers, location, chunks = request_fn(
+                method, current, trusted_host=trusted_host,
+                headers=_hop_headers(headers, secret_headers, current, url), timeout_s=timeout_s,
+            )
             try:
-                # The status only to a callable that takes it, so every
-                # two-argument one keeps working unchanged.
-                before_body(
-                    dict(response_headers or {}), current,
-                    **_accepted_kwargs(before_body, {"status": int(status)}),
-                )
+                following = _next_hop(status, location, current, redirects, url, keys)
             except BaseException:
                 _close(chunks)
                 raise
+            if following is not None:
+                _close(chunks)
+                redirects += 1
+                current = following
+                continue
 
-        declared = _declared_length(response_headers)
-        if declared is not None and declared > max_bytes:
-            _close(chunks)
-            raise EgressTooLarge(
-                f"the response declares {declared} bytes, over the {max_bytes}-byte bound"
-            )
-
-        digest = hashlib.sha256()
-        written = 0
-        try:
-            for chunk in chunks:
-                if not chunk:
-                    continue
-                # Checked BEFORE writing, so the sink never sees a byte past
-                # the bound even when Content-Length lied or was absent.
-                if written + len(chunk) > max_bytes:
-                    raise EgressTooLarge(
-                        f"the response exceeded the {max_bytes}-byte bound while streaming"
+            if before_body is not None:
+                try:
+                    # The status only to a callable that takes it, so every
+                    # two-argument one keeps working unchanged.
+                    before_body(
+                        dict(response_headers or {}), current,
+                        **_accepted_kwargs(before_body, {"status": int(status)}),
                     )
-                sink(chunk)
-                digest.update(chunk)
-                written += len(chunk)
-                if progress is not None:
-                    progress(written, declared)
-        finally:
-            _close(chunks)
+                except BaseException:
+                    _close(chunks)
+                    raise
 
-        result = DownloadResult(
-            url=url,
-            final_url=current,
-            status=int(status),
-            content_type=_content_type(response_headers),
-            bytes_written=written,
-            sha256=digest.hexdigest(),
-            headers=dict(response_headers),
-            redirects=redirects,
-            elapsed_ms=int((time.monotonic() - started) * 1000),
-        )
-        result.audit = {
-            "url": url,
-            "finalUrl": current,
-            "status": result.status,
-            "bytes": written,
-        }
-        if audit is not None:
-            audit.append(result.audit)
-        return result
+            declared = _declared_length(response_headers)
+            if declared is not None and declared > max_bytes:
+                _close(chunks)
+                raise EgressTooLarge(
+                    f"the response declares {declared} bytes, over the {max_bytes}-byte bound"
+                )
+
+            digest = hashlib.sha256()
+            written = 0
+            try:
+                for chunk in chunks:
+                    if not chunk:
+                        continue
+                    # Checked BEFORE writing, so the sink never sees a byte
+                    # past the bound even when Content-Length lied or was
+                    # absent.
+                    if written + len(chunk) > max_bytes:
+                        raise EgressTooLarge(
+                            f"the response exceeded the {max_bytes}-byte bound while streaming"
+                        )
+                    sink(chunk)
+                    digest.update(chunk)
+                    written += len(chunk)
+                    if progress is not None:
+                        progress(written, declared)
+            finally:
+                _close(chunks)
+
+            result = DownloadResult(
+                url=url,
+                final_url=current,
+                status=int(status),
+                content_type=_content_type(response_headers),
+                bytes_written=written,
+                sha256=digest.hexdigest(),
+                headers=dict(response_headers),
+                redirects=redirects,
+                elapsed_ms=int((time.monotonic() - started) * 1000),
+            )
+            result.audit = {
+                "url": url,
+                "finalUrl": current,
+                "status": result.status,
+                "bytes": written,
+            }
+            if audit is not None:
+                audit.append(result.audit)
+            return result
 
 
 def _declared_length(headers: dict) -> int | None:

@@ -1374,3 +1374,26 @@ class TestWebSearchProviderShapes:
     def test_unrecognized_shape_yields_empty_rows_not_an_error(self, monkeypatch):
         rows = self._search(monkeypatch, json.dumps({"answers": ["42"]}))
         assert rows == []
+
+
+class TestARequestPastItsDeadline:
+    """The fetch and web search tools say a request ran past its deadline
+    as an error the agent may ask again about, never as a refusal of the
+    egress policy."""
+
+    @pytest.mark.parametrize("tool", ["web.fetch", "web.search"])
+    def test_a_deadline_reads_as_a_request_past_it(self, monkeypatch, tool):
+        from utk_curio.backend.app.agents.infrastructure import egress
+
+        def _past(*args, **kwargs):
+            raise egress.EgressDeadlinePassed(
+                "the request was still running at its deadline of 60 seconds, every hop and its body together: refused"
+            )
+
+        monkeypatch.setattr(egress, "fetch", _past)
+        if tool == "web.fetch":
+            status, text = tools._execute_web_fetch({"url": "https://data.example.org/x"})
+        else:
+            status, text = tools._execute_web_search({"q": "bike lanes"})
+        assert status == "error"
+        assert "ran past its deadline" in text and "refused" not in text, text

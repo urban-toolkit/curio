@@ -3,10 +3,17 @@ redirects and bodies, auditable. No test touches the network."""
 
 from __future__ import annotations
 
+import base64
 import contextlib
+import functools
+import re
 import threading
+import time
+import tracemalloc
 import types
+import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from urllib.parse import quote, quote_plus
 
 import pytest
@@ -489,6 +496,404 @@ class TestARedirectIsReadNoFurtherThanTheBound:
             assert len(answer[2]) <= bound + 1
 
 
+def _answered(transport: str, url: str):
+    """What *transport* answers *url*, the operator's own URL (dev/90 A2),
+    which the address policy exempts: its body is read to its end or to the
+    transport's bound, and a download's stream is closed. A download waits
+    :data:`egress.DOWNLOAD_TIMEOUT_S` for each read, as it is when called."""
+    trusted = egress.trusted_host_of(url)
+    if transport == "download":
+        answer = egress._default_stream_request("GET", url, trusted_host=trusted, timeout_s=egress.DOWNLOAD_TIMEOUT_S)
+        try:
+            return answer[0], answer[1], b"".join(answer[3])
+        finally:
+            answer[3].close()
+    return _transports()[transport]("GET", url, trusted_host=trusted)
+
+
+class _EndlessChunkSize(BaseHTTPRequestHandler):
+    """A chunked 200 whose first chunk-size line never ends: hex digits and
+    no line break. It sends twice the 64 KiB http.client reads of a line,
+    then holds the rest back until the test ends, as :class:`_HeldRedirect`
+    holds its body: a transport that read the line past that bound would
+    wait for bytes that never come, and end on its read timeout."""
+
+    protocol_version = "HTTP/1.1"
+    SENT = 2 * 64 * 1024
+
+    def do_GET(self):  # noqa: N802 - the handler's name for a GET
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Transfer-Encoding", "chunked")
+        self.end_headers()
+        try:
+            self.wfile.write(b"f" * self.SENT)
+        except OSError:
+            return  # the transport closed the connection: what it should do
+        self.server.held.wait(30)
+        self.close_connection = True
+
+    def log_message(self, *args):
+        pass
+
+
+class TestAChunkSizeLineIsReadNoFurtherThanItsBound:
+    """Each transport reads an answer's body through http.client's reader,
+    which ends a line at 64 KiB. An answer whose chunk-size line never ends
+    is refused at once, in Curio's words, well before the read timeout a
+    transport that read on would wait for."""
+
+    @pytest.fixture
+    def endless(self, no_proxy, monkeypatch):
+        from utk_curio.backend.app.discovery.infrastructure import transport
+
+        # A transport that read past the bound waits this long, then fails.
+        monkeypatch.setattr(egress, "TIMEOUT_S", 5)
+        monkeypatch.setattr(transport, "METADATA_TIMEOUT_S", 5)
+        monkeypatch.setattr(egress, "DOWNLOAD_TIMEOUT_S", 5)
+        servers = _serve(_EndlessChunkSize)
+        servers[0].held = threading.Event()
+        yield f"http://127.0.0.1:{servers[0].server_address[1]}/endless"
+        servers[0].held.set()
+        _stop(servers)
+
+    @pytest.mark.parametrize("transport", ["fetch", "download", "metadata"])
+    def test_an_endless_chunk_size_line_is_refused_at_once(self, endless, transport):
+        started = time.monotonic()
+        with pytest.raises(egress.EgressRefused, match="a line longer than 64 KiB"):
+            _answered(transport, endless)
+        assert time.monotonic() - started < 4, "the transport read the line past its bound"
+
+
+class _RecordsAuthorization(BaseHTTPRequestHandler):
+    """A JSON 200 that keeps the ``Authorization`` header each request came
+    with, None for a request with none, and its ``Accept-Encoding``."""
+
+    protocol_version = "HTTP/1.1"
+
+    def do_GET(self):  # noqa: N802 - the handler's name for a GET
+        self.server.seen.append(self.headers.get("Authorization"))
+        self.server.codings.append(self.headers.get("Accept-Encoding"))
+        body = b"{}"
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+class TestNoCredentialOfTheEnvironmentIsSent:
+    """requests reads ``.netrc``, or the file ``NETRC`` names, for a request
+    that names no credential of its own. No transport sends an entry of it:
+    neither its ``default`` entry, which names every host, nor the entry of
+    the host asked. The credentials a request's own URL names still go."""
+
+    @pytest.fixture
+    def server(self, no_proxy):
+        servers = _serve(_RecordsAuthorization)
+        servers[0].seen = []
+        servers[0].codings = []
+        yield servers[0]
+        _stop(servers)
+
+    @pytest.mark.parametrize("transport, asked", [("fetch", "gzip"), ("download", "identity"), ("metadata", "identity")])
+    def test_each_transport_asks_only_for_the_coding_it_reads(self, server, transport, asked):
+        """A fetch reads one gzip layer; a download and Discovery's metadata
+        ask for the body as it is."""
+        _answered(transport, f"http://127.0.0.1:{server.server_address[1]}/data")
+        assert server.codings == [asked]
+
+    @pytest.mark.parametrize("transport", ["fetch", "download", "metadata"])
+    @pytest.mark.parametrize("entry", ["default", "machine 127.0.0.1"])
+    def test_no_netrc_entry_is_sent(self, server, tmp_path, monkeypatch, transport, entry):
+        netrc = tmp_path / "netrc"
+        netrc.write_text(f"{entry} login curio password fake-netrc-password\n", encoding="utf-8")
+        monkeypatch.setenv("NETRC", str(netrc))
+        _answered(transport, f"http://127.0.0.1:{server.server_address[1]}/data")
+        assert server.seen == [None]
+
+    def test_the_credentials_a_url_names_still_go(self, server):
+        _answered("fetch", f"http://fake-user:fake-pass@127.0.0.1:{server.server_address[1]}/data")
+        assert server.seen == ["Basic " + base64.b64encode(b"fake-user:fake-pass").decode("ascii")]
+
+
+class _Drip(BaseHTTPRequestHandler):
+    """An answer that sends a byte every :data:`EVERY` seconds, each well
+    inside every read timeout: in its headers (path ``/headers``) or in its
+    body (``/body``), for :data:`DRIP_FOR` seconds, then closes the
+    connection; or a redirect to itself whose headers take :data:`HOP_FOR`
+    seconds each time (``/hop``)."""
+
+    protocol_version = "HTTP/1.1"
+    EVERY = 0.05
+    DRIP_FOR = 8
+    HOP_FOR = 0.9
+
+    def _drip(self, seconds: float) -> bool:
+        ends = time.monotonic() + seconds
+        try:
+            while time.monotonic() < ends:
+                self.wfile.write(b"a")
+                time.sleep(self.EVERY)
+        except OSError:
+            return False  # the transport closed the connection
+        return True
+
+    def do_GET(self):  # noqa: N802 - the handler's name for a GET
+        self.close_connection = True
+        try:
+            if self.path == "/hop":
+                self.wfile.write(b"HTTP/1.1 302 Found\r\nX-Drip: ")
+                if self._drip(self.HOP_FOR):
+                    self.wfile.write(b"\r\nLocation: /hop\r\nContent-Length: 0\r\n\r\n")
+            elif self.path == "/headers":
+                self.wfile.write(b"HTTP/1.1 200 OK\r\nX-Drip: ")
+                self._drip(self.DRIP_FOR)
+            else:
+                self.wfile.write(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 1048576\r\n\r\n")
+                self._drip(self.DRIP_FOR)
+        except OSError:
+            return
+
+    def log_message(self, *args):
+        pass
+
+
+class TestEveryRequestEndsByItsDeadline:
+    """A server that sends a byte now and then, each inside the read
+    timeout, keeps no request open past its deadline: every hop and the
+    body's read together. Each transport ends at the deadline whether the
+    headers or the body drip, refused in Curio's words, and a redirect
+    chain whose hops each take less than the deadline ends at it too."""
+
+    DEADLINE = 1.5
+
+    @pytest.fixture
+    def drip(self, no_proxy, monkeypatch):
+        monkeypatch.setattr(egress, "DEADLINE_S", self.DEADLINE)
+        monkeypatch.setattr(egress, "DOWNLOAD_DEADLINE_S", self.DEADLINE)
+        servers = _serve(_Drip)
+        yield f"http://127.0.0.1:{servers[0].server_address[1]}"
+        _stop(servers)
+
+    @pytest.mark.parametrize("transport", ["fetch", "download", "metadata"])
+    @pytest.mark.parametrize("where", ["headers", "body"])
+    def test_a_dripping_answer_ends_by_the_deadline(self, drip, transport, where):
+        started = time.monotonic()
+        with pytest.raises(egress.EgressRefused, match="deadline"):
+            _answered(transport, f"{drip}/{where}")
+        assert time.monotonic() - started < self.DEADLINE + 3
+
+    @pytest.mark.parametrize("call", ["fetch", "download"])
+    def test_the_deadline_covers_every_hop(self, drip, call):
+        url = f"{drip}/hop"
+        trusted = egress.trusted_host_of(url)
+        started = time.monotonic()
+        with pytest.raises(egress.EgressRefused, match="deadline"):
+            if call == "fetch":
+                egress.fetch(url, trusted_host=trusted)
+            else:
+                egress.download(url, sink=lambda chunk: None, max_bytes=1024, trusted_host=trusted)
+        assert time.monotonic() - started < self.DEADLINE + 3
+
+
+#: Addresses no connection to which is ever answered (TEST-NET-3).
+_SILENT = [f"203.0.113.{n}" for n in range(1, 7)]
+
+
+class TestTheDeadlineCoversTheConnection:
+    """A request ends by its deadline before its connection is made too: when
+    its host's name gives many addresses and none of them answers, and when
+    a lookup of its name does not answer. No socket leaves the process: the
+    lookup and the dial are stood in for."""
+
+    DEADLINE = 1.5
+    URL = "http://slow.example/data"
+
+    @pytest.fixture
+    def silent(self, monkeypatch):
+        import socket
+
+        from utk_curio.backend.app.discovery.infrastructure import transport
+
+        monkeypatch.setattr(egress, "DEADLINE_S", self.DEADLINE)
+        monkeypatch.setattr(egress, "DOWNLOAD_DEADLINE_S", self.DEADLINE)
+        for module, name in ((egress, "TIMEOUT_S"), (egress, "DOWNLOAD_TIMEOUT_S"), (transport, "METADATA_TIMEOUT_S")):
+            monkeypatch.setattr(module, name, 1)
+
+        def _lookup(host, port, *args, **kwargs):
+            addresses = [host] if host[0].isdigit() else _SILENT
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, port)) for address in addresses]
+
+        def _never_answered(sock, address):
+            time.sleep(sock.gettimeout() or 0)
+            raise TimeoutError("timed out")
+
+        monkeypatch.setattr(socket, "getaddrinfo", _lookup)
+        monkeypatch.setattr(socket.socket, "connect", _never_answered)
+        return monkeypatch
+
+    @pytest.mark.parametrize("transport", ["fetch", "download", "metadata"])
+    def test_many_addresses_that_never_answer_end_by_the_deadline(self, silent, transport):
+        started = time.monotonic()
+        with pytest.raises(egress.EgressRefused, match="deadline"):
+            _answered(transport, self.URL)
+        assert time.monotonic() - started < self.DEADLINE + 3
+
+    @pytest.mark.parametrize("lookup", ["policy", "connection"])
+    def test_a_lookup_that_does_not_answer_ends_by_the_deadline(self, silent, lookup):
+        import socket
+
+        def _slow(host, *args, **kwargs):
+            time.sleep(6)
+            return ["93.184.216.34"] if lookup == "policy" else []
+
+        started = time.monotonic()
+        with pytest.raises(egress.EgressRefused, match="deadline"):
+            if lookup == "policy":
+                egress.fetch(self.URL, resolver=_slow)
+            else:
+                silent.setattr(socket, "getaddrinfo", _slow)
+                _answered("fetch", self.URL)
+        assert time.monotonic() - started < self.DEADLINE + 3
+
+
+@functools.cache
+def _gzip_of_zeros(size: int) -> bytes:
+    """A gzip stream of *size* zero bytes, made a MiB at a time."""
+    packer = zlib.compressobj(9, zlib.DEFLATED, 31)
+    block = bytes(1024 * 1024)
+    return b"".join([packer.compress(block) for _ in range(size // len(block))] + [packer.flush()])
+
+
+#: The ``Content-Encoding`` lines of the answers, coded otherwise than as one
+#: gzip layer, that urllib3 would decode in more than one layer or as
+#: deflate (:func:`_coded`).
+_LAYERED = {
+    "/identity-gzip": ["identity, gzip"],
+    "/gzip-identity": ["gzip, identity"],
+    "/gzip-comma": ["gzip,"],
+    "/comma-gzip": [", gzip"],
+    "/x-gzip-identity": ["x-gzip, identity"],
+    "/two-lines": ["gzip", "identity"],
+}
+
+
+@functools.cache
+def _coded(path: str) -> tuple[list[str], bytes]:
+    """The ``Content-Encoding`` lines and the body of each coded answer
+    :class:`_Compressed` sends, by its path:
+    - one gzip layer that expands to :data:`_Compressed.EXPANDED` bytes;
+    - three gzip layers;
+    - a deflate stream of empty blocks, which decodes to nothing however
+      long it is;
+    - a coding no transport asks for;
+    - the codings of :data:`_LAYERED`;
+    - ``/as-is/<word>``: a word urllib3 decodes nothing for, over a body as
+      it is."""
+    import gzip
+
+    if path == "/gzip3":
+        return ["gzip, gzip, gzip"], gzip.compress(gzip.compress(_gzip_of_zeros(16 * 1024 * 1024)))
+    if path == "/deflate":
+        empty = bytes([0x78, 0x9C]) + bytes([0, 0, 0, 0xFF, 0xFF]) * 13000 + bytes([3, 0])
+        return ["deflate"], empty + zlib.adler32(b"").to_bytes(4, "big")
+    if path == "/br":
+        return ["br"], b"no brotli stream"
+    if path in _LAYERED:
+        return _LAYERED[path], gzip.compress(b'{"ok": true}')
+    if path.startswith("/as-is/"):
+        return [path.removeprefix("/as-is/")], b'{"ok": true}'
+    return ["gzip"], _gzip_of_zeros(_Compressed.EXPANDED)
+
+
+class _Compressed(BaseHTTPRequestHandler):
+    """A coded answer, as :func:`_coded` makes it for the path asked."""
+
+    protocol_version = "HTTP/1.1"
+    EXPANDED = 64 * 1024 * 1024
+
+    def do_GET(self):  # noqa: N802 - the handler's name for a GET
+        codings, body = _coded(self.path)
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        for coding in codings:
+            self.send_header("Content-Encoding", coding)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        try:
+            self.wfile.write(body)
+        except OSError:
+            return  # the transport closed the connection at its bound
+
+    def log_message(self, *args):
+        pass
+
+
+class TestACompressedAnswerIsDecodedNoFurtherThanTheBound:
+    """A small gzip answer that expands far past a transport's bound is cut
+    at the bound, and decoded no further than it: urllib3 2.6 decodes no
+    more than a read asks, where an older one decoded every byte it read at
+    once, and the backend asks for 2.6 or later."""
+
+    @pytest.fixture
+    def server(self, no_proxy):
+        _gzip_of_zeros(_Compressed.EXPANDED)
+        servers = _serve(_Compressed)
+        yield f"http://127.0.0.1:{servers[0].server_address[1]}"
+        _stop(servers)
+
+    @pytest.mark.parametrize("transport", ["fetch", "download", "metadata"])
+    def test_a_small_gzip_answer_is_cut_at_the_bound(self, server, transport):
+        from utk_curio.backend.app.discovery.infrastructure.transport import MAX_METADATA_BYTES
+
+        compressed = f"{server}/compressed"
+        trusted = egress.trusted_host_of(compressed)
+        tracemalloc.start()
+        try:
+            if transport == "download":
+                written = []
+                with pytest.raises(egress.EgressTooLarge):
+                    egress.download(compressed, sink=lambda chunk: written.append(len(chunk)),
+                                    max_bytes=egress.MAX_BODY_BYTES, trusted_host=trusted)
+                read, bound = sum(written), egress.MAX_BODY_BYTES
+            else:
+                read = len(_transports()[transport]("GET", compressed, trusted_host=trusted)[2])
+                bound = (egress.MAX_BODY_BYTES if transport == "fetch" else MAX_METADATA_BYTES) + 1
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        assert read <= bound
+        assert peak < 16 * 1024 * 1024, f"decoding took {peak} bytes at its peak: it went past the bound"
+
+    @pytest.mark.parametrize("transport", ["fetch", "download", "metadata"])
+    @pytest.mark.parametrize("path", ["/gzip3", "/deflate", "/br", *_LAYERED])
+    def test_an_answer_coded_otherwise_than_one_gzip_layer_is_refused(self, server, transport, path):
+        """Several layers, however written (a word urllib3 decodes nothing
+        for among them, an empty one, or two header lines), deflate, or a
+        coding no transport asks for: refused before any of the body is
+        read, in Curio's words."""
+        with pytest.raises(egress.EgressRefused, match="is coded as"):
+            _answered(transport, f"{server}{path}")
+
+    @pytest.mark.parametrize("transport", ["fetch", "download", "metadata"])
+    @pytest.mark.parametrize("word", ["identity", "utf-8", "binary", "aws-chunked"])
+    def test_an_answer_coded_as_a_word_urllib3_decodes_nothing_for_is_read_as_it_is(self, server, transport, word):
+        """A server's mislabelled coding, one word urllib3 decodes nothing
+        for: the body is read as it came."""
+        assert _answered(transport, f"{server}/as-is/{word}")[2] == b'{"ok": true}'
+
+    def test_the_backend_asks_for_a_urllib3_that_decodes_no_further_than_a_read(self):
+        """Both lists of the backend's libraries ask for urllib3 2.6 or later."""
+        root = Path(__file__).resolve().parents[4]
+        for name in ("requirements.txt", "pyproject.toml"):
+            floors = re.findall(r"urllib3\s*>=\s*(\d+)\.(\d+)", (root / name).read_text(encoding="utf-8"))
+            assert floors and (int(floors[0][0]), int(floors[0][1])) >= (2, 6), f"{name} asks for no urllib3 2.6"
+
+
 # ---------------------------------------------------------------------------
 # The gaps the merge review found
 # ---------------------------------------------------------------------------
@@ -831,6 +1236,58 @@ class TestASecretStaysOnItsOrigin:
         )
         assert [dialed(hop[0]) for hop in seen] == [("https", "api.example.org", 443)] * 2
         assert seen[1][1] == {"X-Api-Key": ESCAPED}
+
+
+#: A fake header key shorter than the redactor's floor of 8 characters, with
+#: a character a URL escapes.
+SHORT = "k3y+4"
+
+
+class TestAShortKeyIsMatchedOnlyWhole:
+    """A key shorter than 8 characters is a part of many words. A redirect to
+    another origin is refused when its URL carries such a key as a whole
+    piece of it, as written or escaped: a path segment or one of its
+    parameters, a query piece, name or value, a host label, a user name or a
+    password. It is followed when the key is only a part of a longer word."""
+
+    def _fetch(self, location: str) -> list:
+        seen = []
+
+        def _fn(method, url, headers=None):
+            seen.append(url)
+            if url.startswith("https://api.example.org/"):
+                return _response(status=302, location=location, body=b"")
+            return _response()
+
+        egress.fetch("https://api.example.org/file", resolver=TWO_HOSTS, request_fn=_fn,
+                     secret_headers={"X-Api-Key": SHORT})
+        return seen
+
+    @pytest.mark.parametrize("location", [
+        f"https://cdn.example.net/{SHORT}",
+        f"https://cdn.example.net/a/{quote(SHORT, safe='')}/b",
+        f"https://cdn.example.net/a?k={SHORT}",
+        f"https://cdn.example.net/a?x=1&k={quote(quote(SHORT, safe=''), safe='')}",
+        f"https://u:{SHORT}@cdn.example.net/file",
+        f"https://{SHORT}:p@cdn.example.net/file",
+        f"https://{SHORT}.cdn.example.net/file",
+        f"https://cdn.example.net/file?{SHORT}",
+        f"https://cdn.example.net/file?{SHORT}=1",
+        f"https://cdn.example.net/{SHORT};v=1/file",
+        f"https://cdn.example.net/file;{SHORT}",
+    ])
+    def test_a_redirect_that_carries_it_whole_is_not_followed(self, location):
+        with pytest.raises(egress.EgressRefused, match="with the request's key in its URL"):
+            self._fetch(location)
+
+    @pytest.mark.parametrize("location", [
+        f"https://cdn.example.net/x{SHORT}y",
+        f"https://cdn.example.net/files/{SHORT}.csv",
+        f"https://cdn.example.net/a?k={SHORT}5",
+        f"https://cdn.example.net/a?k=x{quote(SHORT, safe='')}",
+    ])
+    def test_a_redirect_whose_longer_word_holds_it_is_followed(self, location):
+        assert self._fetch(location) == ["https://api.example.org/file", location]
 
 
 class TestFetchReportsTheResponseHeaders:

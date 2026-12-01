@@ -8,8 +8,9 @@ lookup, a loud miss, and a refusal to activate anywhere that is not a test rig.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
-from urllib.parse import quote_plus
+from urllib.parse import quote, quote_plus, unquote
 
 import pytest
 
@@ -264,15 +265,10 @@ class _Wire:
 
 
 class _FakeResponse:
-    raw = connected_to()
-
     def __init__(self, status, headers, body):
         self.status_code = status
         self.headers = dict(headers)
-        self._body = body
-
-    def iter_content(self, chunk_size=8192):
-        yield self._body
+        self.raw = connected_to(body=body)
 
     def close(self):
         pass
@@ -328,6 +324,31 @@ class TestTheRealTransport:
         with pytest.raises(T.DiscoveryTransportError, match=f"answered {status}") as raised:
             T.HttpDiscoveryTransport().get_page(url)
         assert raised.value.unanswered is unanswered
+
+    @pytest.mark.parametrize("credential", [None, "?key=s3cr3t-value-0123"], ids=["no-key", "query-key"])
+    @pytest.mark.parametrize("ask", ["listing", "download"])
+    def test_an_answer_that_outlasts_the_deadline_gave_no_answer(self, wire, monkeypatch, ask, credential):
+        """A portal whose answer outlasts the request's deadline gave no
+        answer this time, which asking again later may get, as a portal
+        never reached gave none: said in the deadline's own words."""
+        import time
+
+        monkeypatch.setattr(egress, "DEADLINE_S", 0.5)
+        monkeypatch.setattr(egress, "DOWNLOAD_DEADLINE_S", 0.5)
+
+        def _slow(method, url, **kwargs):
+            time.sleep(1.0)
+            return _FakeResponse(200, {"Content-Length": "2"}, b"{}")
+
+        monkeypatch.setattr(egress, "_session_request", _slow)
+        live = T.HttpDiscoveryTransport()
+        with pytest.raises(T.DiscoveryTransportError, match="deadline") as raised:
+            if ask == "listing":
+                live.get_page("https://portal.example/api/x", credential=credential)
+            else:
+                live.download("https://portal.example/file.csv", [].append, max_bytes=100, credential=credential)
+        assert raised.value.unanswered is True
+        assert "s3cr3t-value-0123" not in str(raised.value)
 
     def test_a_portal_never_reached_gave_no_answer(self, wire, monkeypatch):
         """``wire`` answers the policy's name lookup; the connection fails."""
@@ -400,6 +421,105 @@ class TestTheRealTransport:
         body = T.HttpDiscoveryTransport().get_page(url, credential=credential)[0]
         assert body == "{}"
         assert [hop[0] for hop in fake.sent] == [sent, moved]
+
+
+#: A fake key with characters a URL escapes.
+SECRET = "s3cr3t+value/0123=="
+#: The key sent as a query key, or in a header.
+CREDENTIALS = {"query key": f"?key={SECRET}", "header key": f"X-App-Token:{SECRET}"}
+#: How a text may write the key: as written, escaped once or twice as a URL
+#: escapes it, or each character in JSON's escape of four hex digits.
+FORMS = {
+    "as written": lambda value: value,
+    "escaped once": lambda value: quote(value, safe=""),
+    "escaped twice": lambda value: quote(quote(value, safe=""), safe=""),
+    "in json escapes": lambda value: "".join(chr(92) + "u" + format(ord(c), "04x") for c in value),
+}
+_JSON_ESCAPE = re.compile(re.escape(chr(92)) + "u([0-9a-fA-F]{4})")
+
+
+def _holds_a_part(text: str, value: str) -> bool:
+    """Whether *text* holds a run of 8 characters of *value*, as written, or
+    once its URL escapes (up to three times) and JSON escapes are read."""
+    readings = [text]
+    for _ in range(3):
+        readings.append(unquote(readings[-1]))
+    readings += [unquote(_JSON_ESCAPE.sub(lambda m: chr(int(m.group(1), 16)), reading)) for reading in readings]
+    return any(value[at:at + 8] in reading for reading in readings for at in range(len(value) - 7))
+
+
+class TestNoKeyInWhatTheTransportSays:
+    """A source's key, a query key or a header key, is taken out of every
+    text the transport hands back, in each form a URL or JSON writes it: a
+    listing's error, a download's error, a download's final URL after a
+    redirect on the source's own origin, which carries the key, the final
+    URL the caller's look before the body gets, and that look's refusal."""
+
+    @pytest.mark.parametrize("form", list(FORMS))
+    @pytest.mark.parametrize("credential", list(CREDENTIALS))
+    def test_an_error_holds_no_part_of_the_key(self, wire, monkeypatch, credential, form):
+        import requests
+
+        def _refused(method, url, **kwargs):
+            raise requests.ConnectionError(f"Max retries exceeded with url: /login?next={FORMS[form](SECRET)}")
+
+        monkeypatch.setattr(egress, "_session_request", _refused)
+        live = T.HttpDiscoveryTransport()
+        with pytest.raises(T.DiscoveryTransportError) as listing:
+            live.get_page("https://portal.example/api/x", credential=CREDENTIALS[credential])
+        with pytest.raises(T.DiscoveryTransportError) as download:
+            live.download("https://portal.example/file.csv", [].append, max_bytes=100,
+                          credential=CREDENTIALS[credential])
+        assert str(listing.value).startswith("could not reach portal.example")
+        assert str(download.value).startswith("could not download from portal.example")
+        assert not _holds_a_part(str(listing.value), SECRET), str(listing.value)
+        assert not _holds_a_part(str(download.value), SECRET), str(download.value)
+
+    @pytest.mark.parametrize("form", list(FORMS))
+    @pytest.mark.parametrize("credential", list(CREDENTIALS))
+    def test_a_downloads_final_url_holds_no_part_of_the_key(self, wire, credential, form):
+        url = "https://portal.example/file.csv"
+        sent = T._keyed(url, CREDENTIALS[credential])[0]
+        moved = f"https://portal.example/moved?next={FORMS[form](SECRET)}"
+        wire({sent: (302, {"Location": moved}, b""), moved: (200, {"Content-Length": "8"}, b"a,b\n1,2\n")})
+        result = T.HttpDiscoveryTransport().download(url, [].append, max_bytes=100,
+                                                     credential=CREDENTIALS[credential])
+        assert not _holds_a_part(result.final_url, SECRET), result.final_url
+        assert not any(_holds_a_part(str(value), SECRET) for value in result.audit.values()), result.audit
+
+    @pytest.mark.parametrize("credential", list(CREDENTIALS))
+    def test_the_look_before_the_body_is_handed_a_final_url_with_no_key(self, wire, credential):
+        """The caller's look at the answer before its body (``before_body``)
+        gets its final URL with the key taken out: here a redirect on the
+        source's own origin to a path that holds the key."""
+        url = "https://portal.example/file.csv"
+        sent = T._keyed(url, CREDENTIALS[credential])[0]
+        moved = f"https://portal.example/{quote(SECRET, safe='')}/file.csv"
+        wire({sent: (302, {"Location": moved}, b""), moved: (200, {"Content-Length": "8"}, b"a,b\n1,2\n")})
+        handed = []
+        T.HttpDiscoveryTransport().download(url, [].append, max_bytes=100, credential=CREDENTIALS[credential],
+                                            before_body=lambda headers, final_url: handed.append(final_url))
+        assert handed and not any(_holds_a_part(final_url, SECRET) for final_url in handed), handed
+
+    @pytest.mark.parametrize("credential", list(CREDENTIALS))
+    def test_a_refusal_before_the_body_holds_no_key(self, wire, credential):
+        """The caller's own refusal from that look, which names the file the
+        answer names (its ``Content-Disposition``, which echoes the key
+        here), comes back with the key taken out."""
+        from utk_curio.backend.app.discovery.domain.errors import UnsupportedFormatError
+
+        url = "https://portal.example/file.csv"
+        sent = T._keyed(url, CREDENTIALS[credential])[0]
+        named = {"Content-Disposition": f'attachment; filename="{SECRET}.7z"', "Content-Length": "8"}
+        wire({sent: (200, named, b"a,b\n1,2\n")})
+
+        def _refuses(headers, final_url):
+            raise UnsupportedFormatError(f"'{headers['Content-Disposition']}' is a 7z archive")
+
+        with pytest.raises(UnsupportedFormatError) as refused:
+            T.HttpDiscoveryTransport().download(url, [].append, max_bytes=100, credential=CREDENTIALS[credential],
+                                                before_body=_refuses)
+        assert not _holds_a_part(str(refused.value), SECRET), str(refused.value)
 
 
 def _cancels():

@@ -164,13 +164,8 @@ class _Wire:
 
 
 class _Response:
-    raw = connected_to()
-
     def __init__(self, status, headers, body):
-        self.status_code, self.headers, self._body = status, dict(headers), body
-
-    def iter_content(self, chunk_size=8192):
-        yield self._body
+        self.status_code, self.headers, self.raw = status, dict(headers), connected_to(body=body)
 
     def close(self):
         pass

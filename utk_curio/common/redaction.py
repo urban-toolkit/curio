@@ -13,12 +13,16 @@ handed — never a global scan, never a heuristic.
 
 A value is found as written and as a URL or JSON writes it
 (:func:`written_forms`), and so is each long word of it, such as the token of
-``Bearer <token>`` (:func:`secret_words`).
+``Bearer <token>`` (:func:`secret_words`). A text that still holds one once
+its URL escapes, its JSON escapes and its HTML character references are read
+(:func:`readings`) is replaced whole by :func:`redact_text`.
 """
 
 from __future__ import annotations
 
+import html
 import json
+import re
 from typing import Iterable, Mapping
 from urllib.parse import quote, quote_plus, unquote, unquote_plus
 
@@ -28,8 +32,13 @@ MIN_REDACT_CHARS = 8
 
 REDACTED_TEMPLATE = "«redacted:{name}»"
 
-#: How many times :func:`readings` decodes a text's URL escapes, at most.
+#: How many times :func:`readings` decodes a text's escapes, at most.
 _DECODINGS = 4
+
+#: A JSON string's escape: a character's code in four hex digits, in either
+#: case, or one of the characters JSON escapes with a letter or itself.
+_JSON_ESCAPE = re.compile(r"\\(u[0-9a-fA-F]{4}|[\"\\/bfnrt])")
+_JSON_LETTERS = {'"': '"', "\\": "\\", "/": "/", "b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t"}
 
 
 def secret_words(value: str) -> list[str]:
@@ -53,27 +62,46 @@ def written_forms(value: str) -> set[str]:
     return forms
 
 
+def _json_unescaped(text: str) -> str:
+    """*text* with its JSON escapes read, wherever they stand: a character
+    written by its code, a pair of surrogates joined, and the characters
+    JSON escapes with a letter or itself."""
+    if "\\" not in text:
+        return text
+
+    def _one(match: re.Match) -> str:
+        escape = match.group(1)
+        return chr(int(escape[1:], 16)) if escape[0] == "u" else _JSON_LETTERS[escape]
+
+    read = _JSON_ESCAPE.sub(_one, text)
+    return read.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+
+
 def readings(text: str) -> list[str]:
-    """*text*, and what it reads as once its URL escapes are decoded, by
-    ``unquote`` and by ``unquote_plus``, again and again until nothing
-    changes, :data:`_DECODINGS` times at most."""
+    """*text*, and what it reads as once its escapes are decoded: its JSON
+    escapes (:func:`_json_unescaped`), its HTML and XML character references
+    (``html.unescape``), then its URL escapes, by ``unquote`` and by
+    ``unquote_plus``, each in turn, again and again until nothing changes,
+    :data:`_DECODINGS` times at most."""
     out = [text]
-    for decode in (unquote, unquote_plus):
+    for unquote_url in (unquote, unquote_plus):
         current = text
         for _ in range(_DECODINGS):
-            decoded = decode(current)
-            if decoded == current:
+            before = current
+            for decode in (_json_unescaped, html.unescape, unquote_url):
+                current = decode(current)
+                if current not in out:
+                    out.append(current)
+            if current == before:
                 break
-            if decoded not in out:
-                out.append(decoded)
-            current = decoded
     return out
 
 
 def holds(text: str, values: Iterable[str]) -> bool:
     """Whether *text* holds one of *values*, or a long word of one
     (:func:`secret_words`), in any of its :func:`written_forms`, as written or
-    once its escapes are decoded (:func:`readings`)."""
+    once its escapes are decoded (:func:`readings`). A value of any length:
+    a caller that matches a short one in a URL compares it whole."""
     forms = {
         form
         for value in values if isinstance(value, str) and value
@@ -83,9 +111,11 @@ def holds(text: str, values: Iterable[str]) -> bool:
     return bool(forms) and any(form in reading for reading in readings(text) for form in forms)
 
 
-def redact(text: str | None, values: Mapping[str, str] | None) -> str | None:
-    """Replace every occurrence of each value in *values* with
-    ``«redacted:<name>»``: the value and each long word of it
+def redact(
+    text: str | None, values: Mapping[str, str] | None, *, template: str = REDACTED_TEMPLATE,
+) -> str | None:
+    """Replace every occurrence of each value in *values* with *template*
+    for its name (``«redacted:<name>»``): the value and each long word of it
     (:func:`secret_words`), in each of its :func:`written_forms`. Longest
     first, so a value that contains another is replaced whole. ``None``
     passes through; an empty mapping is a no-op."""
@@ -107,7 +137,7 @@ def redact(text: str | None, values: Mapping[str, str] | None) -> str | None:
     out = text
     for form, name in ordered:
         if form in out:
-            out = out.replace(form, REDACTED_TEMPLATE.format(name=name))
+            out = out.replace(form, template.format(name=name))
     return out
 
 
@@ -116,18 +146,20 @@ def redact_all(texts: Mapping[str, str | None], values: Mapping[str, str] | None
     return {key: redact(text, values) for key, text in texts.items()}
 
 
-def redact_text(text: str | None, values: Mapping[str, str] | None) -> str | None:
-    """:func:`redact`, then *text* replaced whole when it still holds one of
-    *values* once its escapes are decoded (:func:`holds`). The rule for a
-    text that is kept, as what a probe says it saw is, and so for a text
-    before it is cut: cut first, it could keep a part of a value no
-    redaction recognises."""
-    out = redact(text, values)
+def redact_text(
+    text: str | None, values: Mapping[str, str] | None, *, template: str = REDACTED_TEMPLATE,
+) -> str | None:
+    """:func:`redact`, then *text* replaced whole by *template* for a value's
+    name when it still holds that value once its escapes are decoded
+    (:func:`holds`). The rule for a text that is kept, as what a probe says
+    it saw is, and so for a text before it is cut: cut first, it could keep
+    a part of a value no redaction recognises."""
+    out = redact(text, values, template=template)
     if not isinstance(out, str) or not values:
         return out
     for name, secret in values.items():
         if isinstance(secret, str) and len(secret) >= MIN_REDACT_CHARS and holds(out, [secret]):
-            return REDACTED_TEMPLATE.format(name=name)
+            return template.format(name=name)
     return out
 
 

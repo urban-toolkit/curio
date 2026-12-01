@@ -38,9 +38,11 @@ its weights, a parquet's sidecar beside the parquet.
 - One download per file at a time: a reader that finds another downloading
   the file waits for it (:func:`one_download_at_a_time`), then reads what it
   placed.
-- A download has no time limit of its own: it fails when the network sends
-  nothing for :data:`IDLE_TIMEOUT_S`, so a big file takes as long as its bytes
-  take to come. It says how far it has come to whoever runs what reads it
+- A download fails when the network sends nothing for :data:`IDLE_TIMEOUT_S`,
+  or when it is still running at the deadline of every egress download
+  (``egress.DOWNLOAD_DEADLINE_S``, hours), so a big file takes as long as its
+  bytes take to come, within that; what came stays for the next to go on
+  from. It says how far it has come to whoever runs what reads it
   (:func:`reporting`): a run on the server shows it on the node.
 - ``<state>/fetched`` is its owner's alone, as the sandbox's isolation leaves
   the shipped model packages' weights (``sandbox/isolation/hardening.py``
@@ -102,7 +104,8 @@ RAW = "https://raw.githubusercontent.com/urban-toolkit/curio"
 FETCHED = "fetched"
 #: The longest a download waits for its connection, and then for its next
 #: bytes, before it fails: the transport's connect and read timeout
-#: (``egress.download``). It bounds a stall, never the whole download.
+#: (``egress.download``). It bounds a stall; egress's deadline bounds the
+#: whole download (``egress.DOWNLOAD_DEADLINE_S``).
 IDLE_TIMEOUT_S = 600
 #: What a partial file's name ends with.
 PARTIAL_SUFFIX = ".part"
@@ -729,7 +732,7 @@ def download_checked(
     downloads on first use.
 
     The bytes stream through the egress policy (``egress.download``, which
-    waits :data:`IDLE_TIMEOUT_S` for each and has no limit on the whole) into
+    waits :data:`IDLE_TIMEOUT_S` for each, within its deadline) into
     a file of *partial_dir*, on *target*'s file system, up to *max_bytes*.
     *check(result, partial)* says why they are not the file asked for, or
     None: *result* is what came (:class:`Received`), the whole file's bytes

@@ -10,7 +10,9 @@ wherever the probe cuts a text short."""
 
 from __future__ import annotations
 
+import html
 import json
+import re
 from urllib.parse import quote, quote_plus
 
 import pytest
@@ -58,9 +60,46 @@ def _forms(value: str) -> set[str]:
     return forms
 
 
+#: JSON's escape of a character by its code in four hex digits.
+_JSON_ESCAPE = re.compile(re.escape(chr(92)) + "u([0-9a-fA-F]{4})")
+
+
+def _json_escaped(value: str) -> str:
+    """*value* with each character in JSON's escape of four hex digits, in
+    small letters and capitals in turn."""
+    return "".join(
+        chr(92) + "u" + format(ord(character), "04X" if at % 2 else "04x") for at, character in enumerate(value)
+    )
+
+
+def _html_referenced(value: str) -> str:
+    """*value* with each character an HTML character reference."""
+    return "".join(f"&#{ord(character)};" for character in value)
+
+
+def _strings(value):
+    """Every text *value* holds, however deep, a dict's keys among them."""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            yield from _strings(key)
+            yield from _strings(item)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            yield from _strings(item)
+
+
+def _read(text: str) -> str:
+    """*text* with its JSON escapes and HTML character references read."""
+    return html.unescape(_JSON_ESCAPE.sub(lambda match: chr(int(match.group(1), 16)), text))
+
+
 def _parts_of_the_key(entry) -> list[str]:
-    """Each run of 8 characters of a form of :data:`KEY` that *entry* holds."""
-    texts = (repr(entry), json.dumps(entry, ensure_ascii=False))
+    """Each run of 8 characters of a form of :data:`KEY` that *entry* holds,
+    as written, or once the JSON escapes and HTML references of a text of it
+    are read."""
+    texts = (repr(entry), json.dumps(entry, ensure_ascii=False), *(_read(text) for text in _strings(entry)))
     return sorted({
         form[start:start + 8]
         for form in _forms(KEY)
@@ -95,6 +134,21 @@ def _unreachable_twice(url: str) -> tuple:
     raise ConnectionError(head + "p" * (190 - len(head)) + _twice(KEY))
 
 
+def _moved_in_json_escapes(url: str) -> tuple:
+    """A redirect on the key's own origin whose query holds the key in
+    JSON's escapes, at a length that cuts the final URL short inside it."""
+    if "/moved/" in url:
+        return _json("{}")
+    return 301, {}, b"", f"/moved/{'p' * 100}?k={_json_escaped(KEY)}"
+
+
+def _unreachable_in_json_escapes(url: str) -> tuple:
+    """The transport's error, naming the request with the key in JSON's
+    escapes, cut short inside the key."""
+    head = f"HTTPSConnectionPool(host='{HOME}', port=443): Max retries exceeded with url: /"
+    raise ConnectionError(head + "p" * (110 - len(head)) + _json_escaped(KEY))
+
+
 def _sign_in(url: str) -> tuple:
     """A sign-in redirect on the key's own origin, whose ``next=`` holds the
     request's URL, so the key escaped twice, at a length that cuts the final
@@ -127,6 +181,20 @@ ANSWERS = {
     "a content type": lambda url: (200, {"Content-Type": f"application/json; p={'p' * 70}{KEY}"}, b"{}", None),
     "a content type, escaped twice": lambda url: (
         200, {"Content-Type": f"application/json; p={'p' * 70}{_twice(KEY)}"}, b"{}", None,
+    ),
+    "a redirect, in json escapes": _moved_in_json_escapes,
+    "an error, in json escapes": _unreachable_in_json_escapes,
+    "a text, in json escapes": lambda url: (
+        400, {"Content-Type": "text/plain"}, f"{'x' * 20}{_json_escaped(KEY)} is no key".encode(), None,
+    ),
+    "a page title, in json escapes": lambda url: (
+        200, {"Content-Type": "text/html"}, f"<title>{'t' * 10}{_json_escaped(KEY)}</title>".encode(), None,
+    ),
+    "a page title, in html references": lambda url: (
+        200, {"Content-Type": "text/html"}, f"<title>{'t' * 10}{_html_referenced(KEY)}</title>".encode(), None,
+    ),
+    "a content type, in json escapes": lambda url: (
+        200, {"Content-Type": f"application/json; p={'p' * 10}{_json_escaped(KEY)}"}, b"{}", None,
     ),
 }
 
@@ -196,6 +264,43 @@ class TestTheEvidenceHoldsNoPartOfTheKey:
         entry = _probe(kind, portal, f"https://{HOME}/resource/abcd-1234.json")
         assert portal.keyed() and set(portal.keyed()) == {HOME_ORIGIN}, portal.seen
         assert _parts_of_the_key(entry) == [], entry
+
+    @pytest.mark.parametrize("kind", PROBES)
+    def test_a_refinements_evidence_holds_no_part_of_a_key_in_json_escapes(self, kind):
+        """A Socrata view document whose name holds the key in JSON's
+        escapes, which its JSON reads as the key itself, at a length its
+        evidence cuts short inside the key."""
+        def _answer(url):
+            if "/api/views/" in url:
+                return _json('{"name": "' + "n" * 110 + _json_escaped(KEY) + '", "columns": []}')
+            return _json("[]")
+
+        portal = _Portal(_answer)
+        entry = _probe(kind, portal, f"https://{HOME}/resource/abcd-1234.json")
+        assert portal.keyed() and set(portal.keyed()) == {HOME_ORIGIN}, portal.seen
+        assert _parts_of_the_key(entry) == [], entry
+
+    @pytest.mark.parametrize("kind", ["keyed query", "keyed header"])
+    def test_a_text_refinement_makes_its_evidence_of_a_document_with_the_key_taken_out(self, kind, monkeypatch):
+        """A WFS capabilities document is text its provider parses: a layer
+        name that holds the key split across two CDATA sections reads as the
+        key only once parsed. The provider makes its evidence of the parsed
+        document with the key taken out, before it cuts anything of it."""
+        from utk_curio.backend.app.discovery.providers import wfs
+
+        handed = []
+        made = wfs.metadata_evidence
+        monkeypatch.setattr(wfs, "metadata_evidence", lambda document: handed.append(document) or made(document))
+        capabilities = (
+            "<WFS_Capabilities><FeatureTypeList><FeatureType>"
+            f"<Name><![CDATA[{KEY[:12]}]]><![CDATA[{KEY[12:]}]]></Name><Title>t</Title>"
+            "</FeatureType></FeatureTypeList></WFS_Capabilities>"
+        )
+        portal = _Portal(lambda url: (200, {"Content-Type": "text/xml"}, capabilities.encode(), None))
+        _probe(kind, portal, f"https://{HOME}/geoserver/wfs?service=WFS&request=GetFeature&typeName=a:b")
+        assert portal.keyed() and set(portal.keyed()) == {HOME_ORIGIN}, portal.seen
+        assert handed, "the provider made no evidence"
+        assert _parts_of_the_key(handed) == [], handed
 
 
 class TestAKeyGoesOnlyToItsOrigin:
