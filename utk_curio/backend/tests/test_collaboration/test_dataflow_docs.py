@@ -1298,9 +1298,11 @@ def test_a_doc_whose_log_replays_short_is_not_put_back_under_the_client_id_it_ha
     is never cut below the place the file was written from: from the file,
     which holds the writer's change, as a doc of its own under a client id of
     its own. Her tab is told to reload, and a tab that does holds the next
-    writer's change, as the server's doc does. Put back in place under the
-    client id it had, the doc wrote the next change at the clocks of the one
-    it lost, which her tab held as another: the two never met again."""
+    writer's change, as the server's doc does. Her refused edit ends with the
+    reload: on the canvas, a start answered ``reload`` while the tab holds a
+    change ends at the final refusal, which says so. Put back in place under
+    the client id it had, the doc wrote the next change at the clocks of the
+    one it lost, which her tab held as another: the two never met again."""
     from utk_curio.backend.app.collaboration.dataflow_docs import by_curio, live, write
 
     def named(name: str) -> None:
@@ -1434,6 +1436,40 @@ def test_a_log_its_open_cannot_cut_back_takes_nothing_past_its_record_cut_short(
     assert written is True, "the writer was refused, though the doc could be built anew from its log"
     assert start.get("ok") is True, start
     assert _code(room.live()["dataflow"]) == _code(carol.dataflow()) == "# one\nx = 1\n"
+
+
+def test_a_doc_built_anew_from_its_log_keeps_what_the_file_lacks_through_a_write_outside_it(room, monkeypatch):
+    """A tab's change is logged and not yet in the file when a backend stops
+    in the middle of its next append, and the doc's next open cannot cut its
+    log back, so the doc is built anew from what its log replays, the change
+    with it. Before the doc writes the file, the file is written outside it,
+    and the backend stops again. When the doc opens once more, it keeps the
+    change, and carries in the write outside it. Before, the new log began
+    with the change while the pointer named the file's older revision as
+    what it began with: that open took the change for the file's, and the
+    write outside it, which lacked the change, took it out."""
+    alice = room.tab("alice")
+    assert alice.sync()["ok"] is True
+    assert alice.edit(_type("# kept\n"))[0]["ok"] is True  # logged, not in the file yet
+    entry = room.server_doc()
+    _, path = room.docs._segment_files(entry.log_dir(), entry.segment)
+    room.docs.reset_for_tests()  # the backend stopped in the middle of its next append
+    with open(path, "ab") as log:
+        log.write(b"\x40\x00\x01")
+    cuts = _CutsFail(monkeypatch, room.docs)
+    assert room.tab("bob").sync()["ok"] is True  # the doc opens, built anew from its log
+    assert cuts.failed, "the open never tried to cut the log back"
+    cuts.on = False
+    spec = room.on_disk()
+    spec["dataflow"]["name"] = "Elsewhere"
+    room.write_elsewhere(spec)  # a write outside the doc, before the doc wrote the file
+    room.docs.reset_for_tests()  # the backend stopped again, the file not written by the doc
+    carol = room.tab("carol")
+    assert carol.sync()["ok"] is True
+
+    dataflow = room.live()["dataflow"]
+    assert _code(dataflow) == "# kept\nx = 1\n", "the open took out a change its log held, which the file lacked"
+    assert dataflow["name"] == "Elsewhere", "the open lost the write outside the doc"
 
 
 def test_an_open_never_cuts_its_log_below_a_place_its_history_names(room):
