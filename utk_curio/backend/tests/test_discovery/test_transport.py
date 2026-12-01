@@ -893,7 +893,9 @@ class TestAFileIsNeverNamedAfterTheKey:
         download's failure says holds no part of the key, in any case."""
         from utk_curio.backend.app.discovery.domain.errors import UnsupportedFormatError
 
-        body = _zipped_files({**GTFS_TABLES, f"{MIXED_HEX_KEY}.txt": b"x,y\n1,2\n\xff"})
+        # UTF-8 that holds a character of two bytes, then bytes that are not.
+        unreadable = ("x,y\nS" + chr(227) + "o,1\n").encode("utf-8") + b"\xff\xfe,2\n"
+        body = _zipped_files({**GTFS_TABLES, f"{MIXED_HEX_KEY}.txt": unreadable})
         download = _download(wire, monkeypatch, tmp_path, f"?key={MIXED_HEX_KEY}",
                              ({"Content-Type": "application/zip"}, body, None), formats=("parquet", "csv"))
         with pytest.raises(UnsupportedFormatError, match="as text") as refused:
