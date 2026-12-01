@@ -85,10 +85,13 @@ def listed_of(project_id: str, user=None) -> set[str]:
 
 def datasets_in(items, listed=None) -> tuple[block.Dataset, ...]:
     """The rows of a Data Catalog listing read for a dataflow that the
-    dataflow has installed, each with the line the catalog gives it: with
+    dataflow has installed, each with the line that loads it by its id, as
+    catalog.search gives a row its line (``tools._loader_line``): with
     *listed* (:func:`listed_of`), only those the dataflow lists by the one
-    rule."""
-    from utk_curio.backend.app.datasets.domain.catalog_item import loader_snippet
+    rule. A dataset whose id no code can name is left out: its line would
+    name its file's path on the server, which no agent is shown (dev check
+    of 11-30, side finding 5)."""
+    from utk_curio.backend.app.agents.application import tools as agents_tools
 
     rows = []
     for item in items or ():
@@ -96,11 +99,11 @@ def datasets_in(items, listed=None) -> tuple[block.Dataset, ...]:
             continue
         if listed is not None and str(item["id"]) not in listed:
             continue
-        snippet = item.get("loaderSnippet")
-        if not (isinstance(snippet, dict) and isinstance(snippet.get("code"), str) and snippet["code"].strip()):
-            snippet = loader_snippet(item.get("format") or "", item.get("path"), dataset_id=item["id"])
+        loader = agents_tools._loader_line(item)
+        if loader is None:
+            continue
         rows.append(block.Dataset(id=str(item["id"]), title=str(item.get("title") or item["id"]),
-                                  format=str(item.get("format") or ""), loader=snippet["code"]))
+                                  format=str(item.get("format") or ""), loader=loader))
     return tuple(rows)
 
 
