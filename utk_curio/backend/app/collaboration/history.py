@@ -339,12 +339,13 @@ def _a_changes_own_points():
     """While changes' own points are made: a change's as it is recorded
     (:func:`recorded`), and a typing's as the doc ends it, once it pauses,
     its editor is left, its tab leaves, its day ends or its doc closes
-    (:func:`close_typing`, :func:`typing_due`, :func:`left_editors`). One
-    that cannot reach the disk is logged, never the failure of what made
-    it, since every change it holds landed in the doc and went to every tab
-    already: a day's roll, a stop or a tab's leave goes on, and a change its
-    log holds is answered as kept. Any other point that cannot reach the
-    disk fails what asked for it: File > Save, a run's note, an edit's."""
+    (:func:`close_typing`, :func:`typing_due`, :func:`left_editors`). Such a
+    point's disk sync, which waits until the thread holds no lock a read
+    waits for, is logged when it fails, never the failure of what made the
+    point, since every change it holds landed in the doc and went to every
+    tab already: a day's roll, a stop or a tab's leave goes on, and a change
+    its log holds is answered as kept. Any other point whose sync fails
+    fails what asked for it: File > Save, a run's note, an edit's."""
     before = getattr(_recording, "on", False)
     _recording.on = True
     try:

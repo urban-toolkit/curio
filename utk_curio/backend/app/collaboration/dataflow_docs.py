@@ -1242,14 +1242,25 @@ def _named_places(entry: _OpenDoc, pointer: dict) -> float:
     return furthest
 
 
+class _Base(NamedTuple):
+    """The file the doc last read or wrote, as an open takes it
+    (:func:`_base_at_open`): its revision, the doc's part of what it held,
+    and the place in the log it was written from."""
+
+    revision: int
+    base: dict
+    folded: dict
+
+
 def _base_at_open(folder: Path, file: "storage.SpecFile", pointer: dict, *,
-                  quiet: bool = False) -> tuple[int, dict]:
-    """The revision of the file the doc last read or wrote, and the doc's
-    part of what the file held then, as an open takes them (:func:`_load`),
-    and another process's read (:func:`_replay_doc`, *quiet*): the pointer's
-    revision and the file itself, while the file is that revision; else that
-    revision and the log at the place the pointer names, against which the
-    file's own changes since are carried in (:func:`_catch_up`). When that
+                  quiet: bool = False) -> _Base:
+    """The revision of the file the doc last read or wrote, the doc's part
+    of what the file held then, and the place in the log it was written
+    from, as an open takes them (:func:`_load`), and another process's read
+    (:func:`_replay_doc`, *quiet*): the pointer's revision and place and the
+    file itself, while the file is that revision; else that revision and
+    place and the log there, against which the file's own changes since are
+    carried in (:func:`_catch_up`). When that
     place does not read, or its replay stops short of it, at a record cut
     short or one that does not apply, nothing tells what the file changed
     since from what the log changed, and a change the log holds is never
@@ -1260,23 +1271,25 @@ def _base_at_open(folder: Path, file: "storage.SpecFile", pointer: dict, *,
     A file that reads as the log at the place the pointer names as one a
     write of the spec was under way from (``writing``, :func:`_written`) is
     that write, the doc's own, whose pointer write failed after it: the
-    file as it is now, with its revision, so nothing of it is carried in.
-    Read against the older place, it would take back a field the log
-    changed since. A file that does not read so is read as before."""
-    if file.revision == pointer["specRevision"]:
-        return pointer["specRevision"], _owned(file.spec)
-    if _the_docs_own_write(folder, pointer, file, quiet=quiet):
-        return file.revision, _owned(file.spec)
+    file as it is now, with its revision, and that place, so nothing of it
+    is carried in, and the doc's next pointer names the place the file was
+    written from. Read against the older place, it would take back a field
+    the log changed since. A file that does not read so is read as
+    before."""
     folded = pointer["folded"]
+    if file.revision == pointer["specRevision"]:
+        return _Base(pointer["specRevision"], _owned(file.spec), folded)
+    if _the_docs_own_write(folder, pointer, file, quiet=quiet):
+        return _Base(file.revision, _owned(file.spec), pointer["writing"])
     try:
-        return pointer["specRevision"], doc_mapping.doc_to_dataflow(
+        return _Base(pointer["specRevision"], doc_mapping.doc_to_dataflow(
             _rebuild(folder, pointer["doc"], folded["segment"], upto=folded["offset"], quiet=quiet, whole=True)
-        )
+        ), folded)
     except (OSError, ValueError, RuntimeError) as exc:
         logger.warning("the log of the dataflow in %s does not read whole where its spec was last written from "
                        "(%s, %d: %s); the spec's changes since are not carried into its doc, which keeps every "
                        "change its log holds", folder.name, folded["segment"], folded["offset"], exc)
-        return file.revision, _owned(file.spec)
+        return _Base(file.revision, _owned(file.spec), folded)
 
 
 def _the_docs_own_write(folder: Path, pointer: dict, file: "storage.SpecFile", *, quiet: bool) -> bool:
@@ -1342,9 +1355,9 @@ def _load(entry: _OpenDoc) -> None:
             doc = None
     if doc is not None:
         _attach(entry, doc)
-        entry.segment, entry.folded = pointer["segment"], pointer["folded"]
+        entry.segment = pointer["segment"]
         entry.logged_end = log_end(entry)[2]
-        entry.revision, entry.base = _base_at_open(folder, file, pointer)
+        entry.revision, entry.base, entry.folded = _base_at_open(folder, file, pointer)
     elif uncut is not None and not (pointer["folded"]["segment"] == pointer["segment"]
                                     and pointer["folded"]["offset"] > uncut.replayed):
         # The file holds nothing the replay does not. The new log begins with
@@ -1352,7 +1365,8 @@ def _load(entry: _OpenDoc) -> None:
         # says, and takes what the old log holds past that as its first
         # change; only then does the pointer name the new doc, so a failure
         # before leaves the old one named, its log as it is.
-        entry.revision, entry.base = _base_at_open(folder, file, pointer)
+        opened = _base_at_open(folder, file, pointer)
+        entry.revision, entry.base = opened.revision, opened.base
         _built_anew(entry, _owned(_in_sets({"dataflow": entry.base})),
                     carrying=doc_mapping.doc_to_dataflow(uncut.doc))
     else:
@@ -1987,10 +2001,10 @@ def _replay_doc(folder: Path, pointer: dict, file: "storage.SpecFile"):
     doc = _rebuild(folder, pointer["doc"], pointer["segment"], quiet=True)
     if doc_mapping.doc_id(doc) != pointer["doc"]:
         return None
-    revision, base = _base_at_open(folder, file, pointer, quiet=True)
-    if file.revision != revision:
+    opened = _base_at_open(folder, file, pointer, quiet=True)
+    if file.revision != opened.revision:
         with doc.transaction(origin=SPEC_ORIGIN):
-            doc_mapping.apply_dataflow(doc, base, _owned(_in_sets(file.spec)))
+            doc_mapping.apply_dataflow(doc, opened.base, _owned(_in_sets(file.spec)))
             _take_out(doc, tuple(_dangling(doc)))
     return doc
 
