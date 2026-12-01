@@ -745,6 +745,34 @@ def test_a_batch_whose_log_write_fails_partway_leaves_none_of_it_and_the_next_ch
         assert line in code, f"the log lost {line!r}: {code!r}"
 
 
+def test_a_batch_whose_cut_short_log_write_cannot_be_taken_off_again_leaves_none_of_it(room, monkeypatch):
+    """Behind alice's update, ana's and bob's come in one batch, whose log
+    write a full disk cuts short, its first record whole and a byte of its
+    second, and taking that write off the file fails too. Nothing of the
+    batch stays all the same, in the log, the doc or a tab that did not make
+    it: the doc's log is cut back to where its last write that held ended.
+    ana's and bob's tabs are each told their change was not applied, and
+    their new syncs keep the changes. Before, the byte was cut off and ana's
+    whole record stayed: the doc was put back holding her change, which no
+    other tab got and her tab had been told was not applied."""
+    from ._support import log_fails
+
+    failed: list = []
+    tabs, everyone = _ana_and_bob_behind_alice(
+        room, monkeypatch,
+        lambda: failed.append(log_fails(monkeypatch, room.docs, skip=1, records=1, truncate_fails=True)),
+    )
+    doc_id = tabs["alice"].doc_id
+
+    assert len(failed[0]) == 1, f"{len(failed[0])} of the log's writes failed, not the batch's"
+    _held_nowhere(room, everyone, doc_id)
+    _not_applied_then_kept(tabs, room)
+    room.docs.reset_for_tests()  # the backend stopped: what it kept is its log
+    code = _code(_as_logged(room, doc_id))
+    for line in ("# alice", "# ana", "# bob"):
+        assert line in code, f"the log lost {line!r}: {code!r}"
+
+
 def test_a_batch_that_fails_before_its_log_write_is_held_nowhere_and_each_tab_is_told(room, monkeypatch):
     """Behind alice's update, ana's and bob's come in one batch, which fails
     after it applied ana's and before the log took either: the rule for a

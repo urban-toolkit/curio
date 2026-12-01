@@ -82,11 +82,14 @@ def _record_end(data: bytes) -> int:
             return at + length
 
 
-def log_fails(monkeypatch, docs, *, appends: int = 1, skip: int = 0, records: int | None = None) -> list:
+def log_fails(monkeypatch, docs, *, appends: int = 1, skip: int = 0, records: int | None = None,
+              truncate_fails: bool = False) -> list:
     """The doc server *docs*' next *appends* appends to a doc's update log,
     after the next *skip*, fail as a full disk fails a write: nothing of the
     append reaches the file, or, with *records*, that many of its records
     whole and one byte of the next, and then the write raises ``ENOSPC``.
+    With *truncate_fails*, the append's own taking off of what reached the
+    file fails too (``EIO``), so what reached it stays there.
     Only the doc module's own ``open`` is patched, which the log's append
     alone calls; every other file of the doc is written through ``pathlib``.
     The paths the failed appends wrote to, in order."""
@@ -130,6 +133,11 @@ def log_fails(monkeypatch, docs, *, appends: int = 1, skip: int = 0, records: in
             if len(fits) < len(data):
                 raise OSError(errno.ENOSPC, "No space left on device")
             return len(fits)
+
+        def truncate(self, *args):
+            if truncate_fails:
+                raise OSError(errno.EIO, "Input/output error")
+            return self._real.truncate(*args)
 
     def opened(file, mode="r", *args, **kwargs):
         real = builtins.open(file, mode, *args, **kwargs)
