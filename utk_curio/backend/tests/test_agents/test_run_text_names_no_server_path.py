@@ -14,7 +14,9 @@ showed it in the Solve's card. The sandbox redacts saved keys only.
 Now each text a run leaves names a path into Curio's state folder as the
 person knows it: the dataset the run was handed, by its id, or "a file of this
 dataflow". A dataset the run was not handed is never named by its path: the
-reader of the run's text may not read it (#1673).
+reader of the run's text may not read it (#1673). The error a run on the
+server stops on is told the same way, and a step's live event names the
+dataset its run saved by the dataset's id alone.
 
 alice owns the dataflow. It lists her street trees, and not her salaries; bob
 edits it. The sandbox is a fake behind ``node_exec.sandbox_request`` (Play)
@@ -266,6 +268,157 @@ def test_a_live_step_of_a_run_on_the_server_names_no_path_of_her_store(app, clie
         assert _names_the_server(_whole(shown), flow, tmp_curio) == [], (who, shown)
         _a_useful_message(_printed(shown), flow.trees)
         _a_useful_message(_printed(shown["reply"]), flow.trees)
+
+
+# ---------------------------------------------------------------------------
+# What an editor's run on the server saved, and the error it stopped on
+# ---------------------------------------------------------------------------
+
+def _in_his_store(path: str, flow) -> None:
+    """The test's premise: *path* is a file in bob's store on the server,
+    his account's number in it."""
+    assert "/.curio/" in path and f"users/{flow.people['bob'].id}/" in path, path
+
+
+def _his_key(flow) -> str:
+    """bob's storage key, which a run he started names him by."""
+    from utk_curio.backend.app.projects.services import _user_dir_key
+
+    return _user_dir_key(flow.people["bob"])
+
+
+def _what_his_step_saved(flow) -> tuple[dict, dict]:
+    """``(installedDataset, datasetDiagnostic)`` of a step of bob's run that
+    saved its output, as ``auto_install_node_output`` makes them: the
+    computed dataset it installed in his store, its path there in both."""
+    from utk_curio.backend.app.datasets.application.auto_install import _diagnostic
+    from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
+    from utk_curio.backend.app.datasets.install.installer import computed_dataset_id
+
+    dataset_id = computed_dataset_id("fails", flow.pid)
+    folder = f"{dataset_id}@1"
+    installed = {
+        "id": dataset_id, "dirName": folder, "origin": "computed", "format": "parquet",
+        "path": (dataset_dir(_his_key(flow), folder) / "data" / "output.parquet").as_posix(),
+        "producerNodeId": "fails", "replaced": False,
+    }
+    return installed, _diagnostic("installed", node_id="fails", data_type="dataframe", dataset=installed)
+
+
+def test_his_runs_live_step_names_what_it_saved_by_the_datasets_id_alone(app, client, flow, tmp_curio):
+    """bob runs ``fails`` on the server, and its step saves its output as a
+    computed dataset in his store: the step's event carries what the run
+    installed (``installedDataset``) and the install's diagnostic
+    (``datasetDiagnostic``), each with the dataset's path in his store.
+    alice follows his run live, as the owner follows every run of her
+    dataflow, and bob follows it too: neither reads a path of the server or
+    an account's number in the event, whether its text is theirs to read or
+    withheld, and both read which dataset it saved, by its id."""
+    from utk_curio.backend.app.execution import run_text
+    from utk_curio.backend.app.runs import service
+
+    installed, diagnostic = _what_his_step_saved(flow)
+    _in_his_store(installed["path"], flow)
+    output = {"path": "1764547200000_ab12cd34_output.parquet", "dataType": "dataframe"}
+    for reads in ({"datasets": [flow.trees], "collections": []}, None):
+        payload = {
+            "nodeId": "fails", "status": "ok", "stdoutTail": "saved", "output": output,
+            "reply": {"stdout": ["saved"], "stderr": "", "output": output, "installedDataset": installed,
+                      "datasetDiagnostic": diagnostic, "reads": reads},
+        }
+        for who in ("alice", "bob"):
+            text = run_text.RunText(flow.people[who], store_key=flow.key, dataflow_id=flow.pid)
+            shown = service._event_for("step_finished", payload, text, _his_key(flow))
+            # Both ways an event is read: alice is withheld the text of a run
+            # that says nothing of what it read, as the rule has it.
+            assert bool(shown.get(run_text.WITHHELD)) == (who == "alice" and reads is None), (who, reads, shown)
+            assert _names_the_server(_whole(shown), flow, tmp_curio) == [], (who, reads, shown)
+            reply = shown["reply"]
+            assert reply["installedDataset"]["id"] == installed["id"], (who, reads, reply)
+            assert reply["datasetDiagnostic"]["status"] == "installed", (who, reads, reply)
+            assert reply["datasetDiagnostic"]["dataset"]["id"] == installed["id"], (who, reads, reply)
+
+
+def _a_failure_in_his_store(flow) -> FileNotFoundError:
+    """A read of a file in bob's store that failed, as Python raises it."""
+    from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
+
+    path = (dataset_dir(_his_key(flow), "imported.x0b0b0b0b0b0b@1") / "data" / "his.csv").as_posix()
+    _in_his_store(path, flow)
+    return FileNotFoundError(2, "No such file or directory", path)
+
+
+def _his_run(flow) -> str:
+    """A run bob starts on alice's dataflow, as ``start_run`` records it: its id."""
+    from utk_curio.backend.app.runs import jobs
+    from utk_curio.backend.app.runs import repositories as runs_repo
+
+    run = runs_repo.create_run(
+        project_id=flow.pid, user_id=flow.people["bob"].id, trigger="all", boot_id=jobs.BOOT_ID,
+        steps=[{"node_id": "fails", "label": "fails", "node_type": CODE, "level": 0, "role": "run"}],
+    )
+    return run.id
+
+
+def _errors_she_reads(client, flow, run_id: str) -> dict:
+    """The error of bob's run *run_id* as alice reads it: in her dataflow's
+    list of runs, every account's, and in the run itself."""
+    listed = client.get(f"/api/projects/{flow.pid}/runs", headers=auth_headers(flow.tokens["alice"]))
+    assert listed.status_code == 200, listed.get_data(as_text=True)
+    one = client.get(f"/api/runs/{run_id}", headers=auth_headers(flow.tokens["alice"]))
+    assert one.status_code == 200, one.get_data(as_text=True)
+    (row,) = [run for run in listed.get_json()["runs"] if run["id"] == run_id]
+    return {"her list": row.get("error"), "the run": one.get_json().get("error")}
+
+
+def test_his_run_that_stops_on_an_error_names_no_folder_of_his_store_to_her(app, client, flow, tmp_curio,
+                                                                         monkeypatch):
+    """bob's run on the server stops on an error that names a file in his
+    store, as a failing read says it. The run's record keeps the error
+    ("The run stopped: ..."), which alice reads in her dataflow's list of
+    runs and in the run: none of it names a path of the server or an
+    account's number, neither the error kept from now on nor one a record
+    kept as it was before, and each still says what failed."""
+    from utk_curio.backend.app.execution import run_engine
+    from utk_curio.backend.app.runs import repositories as runs_repo
+    from utk_curio.backend.app.runs import service
+
+    failure = _a_failure_in_his_store(flow)
+
+    def run_events(*_args, **_kwargs):
+        raise failure
+
+    monkeypatch.setattr(run_engine, "run_events", run_events)
+    stopped = _his_run(flow)
+    with pytest.raises(FileNotFoundError):
+        list(service._run_thread(
+            app, stopped, flow.people["bob"].id, BOB_TOKEN, flow.pid, None, None, flow.key, records_outputs=False,
+        ))
+    kept_before = _his_run(flow)
+    runs_repo.update_run(kept_before, status="failed", error=f"The run stopped: FileNotFoundError: {failure}")
+    assert runs_repo.get_run(stopped).status == "failed"
+    for run_id in (stopped, kept_before):
+        for where, error in _errors_she_reads(client, flow, run_id).items():
+            assert error and _names_the_server(error, flow, tmp_curio) == [], (run_id, where, error)
+            assert "FileNotFoundError" in error and "No such file or directory" in error, (run_id, where, error)
+    kept = runs_repo.get_run(stopped).error
+    assert _names_the_server(kept, flow, tmp_curio) == [], kept
+
+
+def test_his_runs_live_error_names_no_folder_of_his_store_to_her(app, client, flow, tmp_curio):
+    """The error event of bob's run's stream as alice follows it live: the
+    failure of the run's job, which its job registry sends as ``job failed:
+    ...`` (``common/job_registry``), names a file in his store. What she
+    reads of it names no path of the server and no account's number, and
+    still says what failed."""
+    from utk_curio.backend.app.execution import run_text
+    from utk_curio.backend.app.runs import service
+
+    sent = f"job failed: {_a_failure_in_his_store(flow)}"[:300]
+    text = run_text.RunText(flow.people["alice"], store_key=flow.key, dataflow_id=flow.pid)
+    shown = service._event_for("error", sent, text, _his_key(flow))
+    assert _names_the_server(_whole(shown), flow, tmp_curio) == [], shown
+    assert "No such file or directory" in str(shown), shown
 
 
 # ---------------------------------------------------------------------------
