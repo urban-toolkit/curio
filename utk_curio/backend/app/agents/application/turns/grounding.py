@@ -1485,6 +1485,21 @@ def _session_grounding_evidence(
     return texts, verified
 
 
+def _grounding_catalog(project_id: str, base: dict | None) -> tuple[dict, dict, bool, object]:
+    """``(by path, by id, read, read again)``: the Data Catalog a grounding
+    context judges by (:func:`_grounding_context`), a Solve batch's base's
+    when given (:func:`_solve_grounding_base`), else read now as the
+    request's account (:func:`_catalog_listing_items`); whether that listing
+    was read (``GroundingContext.catalog_read``); and the base's reader of it
+    again, None for a catalog read now."""
+    if base is not None:
+        return (base.get("catalog_paths") or {}, base.get("catalog_ids") or {},
+                bool(base.get("catalog_read", True)), base.get("read_catalog"))
+    items = _catalog_listing_items(project_id)
+    by_path, by_id = _catalog_grounding_refs(project_id, items or [])
+    return by_path, by_id, items is not None, None
+
+
 def _grounding_context(
     user_key: str,
     project_id: str,
@@ -1531,20 +1546,13 @@ def _grounding_context(
         )
     base_of = base if base is not None else {}
     keys = _keys_of(base, user_key)
+    catalog_paths, catalog_ids, catalog_read, read_catalog = _grounding_catalog(project_id, base)
     if base is not None:
-        catalog_paths = base.get("catalog_paths") or {}
-        catalog_ids = base.get("catalog_ids") or {}
-        catalog_read = bool(base.get("catalog_read", True))
-        read_catalog = base.get("read_catalog")
         texts = list(base.get("texts") or [])
         verified = dict(base.get("verified") or {})
         secrets = dict(base["secrets"]) if "secrets" in base else _connection_key_refs(keys)
         messages: tuple[str, ...] = ()
     else:
-        items = _catalog_listing_items(project_id)
-        catalog_paths, catalog_ids = _catalog_grounding_refs(project_id, items or [])
-        catalog_read = items is not None
-        read_catalog = None
         texts, verified = _session_grounding_evidence(user_key, project_id, loop_ctx)
         secrets = _connection_key_refs(keys)
         messages = tuple(texts)
