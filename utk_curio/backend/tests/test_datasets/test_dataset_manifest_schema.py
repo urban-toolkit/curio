@@ -326,8 +326,8 @@ REFUSED = [
 )
 def test_a_value_the_parser_refuses_the_schema_refuses(field, value):
     raw = {**EVERY_FIELD, field: value}
-    # A ManifestError, or the ValueError int() raises for a count.
-    with pytest.raises(ValueError):
+    # A ManifestError, which the catalog's registry skips a dataset for.
+    with pytest.raises(ManifestError):
         _parse(raw)
     assert _errors(raw), f"the schema takes {field} = {value!r}"
 

@@ -930,6 +930,7 @@ def _catalog_listing_rows(user_key: str, project_id: str, params: dict, *, user=
     from utk_curio.backend.app.datasets.application.catalog_service import (
         DatasetCatalogService,
     )
+    from utk_curio.backend.app.datasets.domain.catalog_item import loader_line_by_id
 
     if user is None:
         user = getattr(g, "user", None)
@@ -970,8 +971,6 @@ def _catalog_listing_rows(user_key: str, project_id: str, params: dict, *, user=
         # finding 5).
         path = item.get("path")
         if isinstance(path, str) and path.strip():
-            from utk_curio.backend.app.datasets.domain.catalog_item import loader_line_by_id
-
             loader = loader_line_by_id(item)
             if loader:
                 row["loader"] = loader

@@ -728,11 +728,16 @@ def _to_js_value(obj):
     """Convert a Python value to a JSON-serializable form for JS consumption.
 
     DataFrames → list of row dicts, GeoDataFrames → GeoJSON FeatureCollection -
-    matching what the old JS loadFromDuckdb returned to user code.
+    matching what the old JS loadFromDuckdb returned to user code. A frame's
+    times, dates and durations go as the JSON route sends them, ISO text and
+    counts of a unit (``parsers.temporal_columns_for_json``): ``json.dumps``
+    and ``to_json()`` refuse a Timestamp, a Timedelta and a date.
     """
     import json
     import pandas as pd
     import geopandas as gpd
+
+    from utk_curio.sandbox.util.parsers import temporal_columns_for_json
 
     if obj is None:
         return None
@@ -741,7 +746,7 @@ def _to_js_value(obj):
     if isinstance(obj, (int, float, str)):
         return obj
     if isinstance(obj, gpd.GeoDataFrame):
-        fc = json.loads(obj.to_json())
+        fc = json.loads(temporal_columns_for_json(obj).to_json())
         # A frame's layer name rides as the FeatureCollection's own `name`, so
         # a layer chip finds it (curio_layer in util/js_wrapper.mjs), and so do
         # the workspace its table is in and its layer type, as a layer record
@@ -755,7 +760,7 @@ def _to_js_value(obj):
                     fc[key] = meta[key]
         return fc
     if isinstance(obj, pd.DataFrame):
-        return obj.to_dict(orient='records')
+        return temporal_columns_for_json(obj).to_dict(orient='records')
     if isinstance(obj, (list, tuple)):
         return [_to_js_value(item) for item in obj]
     if isinstance(obj, dict):

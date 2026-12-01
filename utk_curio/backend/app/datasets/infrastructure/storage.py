@@ -133,7 +133,14 @@ def list_catalog_datasets() -> list[Path]:
             continue
         if not DATASET_DIR_RE.match(entry.name):
             continue
-        if not (entry / "manifest.json").is_file():
+        try:
+            has_manifest = (entry / "manifest.json").is_file()
+        except OSError:
+            # A dataset folder the server cannot look into (no permission,
+            # say), where Python 3.12's is_file() raises: left out alone, as
+            # a manifest it cannot read is (repositories/registry.py).
+            continue
+        if not has_manifest:
             continue
         out.append(entry.resolve())
     return out

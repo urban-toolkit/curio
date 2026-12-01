@@ -36,7 +36,11 @@ class DatasetRegistryRepository:
         for dataset_root in list_catalog_datasets():
             try:
                 manifest = load_dataset_manifest_from_dir(dataset_root)
-            except ManifestError:
+            except (ManifestError, OSError):
+                # A manifest the parser refuses, or one the server cannot read
+                # (no permission, say): that dataset drops out of the listing
+                # alone. The parser leaves an OSError as it is, for its other
+                # callers.
                 continue
             yield manifest, dataset_root
 

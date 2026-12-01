@@ -589,8 +589,9 @@ def _blocker_signature(spec: dict | None, node_id: str, *, user_key: str | None 
     whether a dataset listed since its Dataset Finder found nothing ended its
     wait for another search (``dataset_resolution.search_ended``), which
     changes nothing its record holds. It holds the datasets the node names
-    too (``source_grounding.dataset_ids_named_by``: its Data widgets' and the
-    ids its goal writes), and, with *listed*, which of those the dataflow
+    too (``source_grounding.dataset_ids_named_by``: its Data widgets', the
+    choices of one an input picks for among them, and the ids its goal
+    writes), and, with *listed*, which of those the dataflow
     lists: a loader that holds no code names its dataset in no code a length
     reads, and a fix of its widget, or its owner's add of what it names, is
     what a loader nothing else stands in for waits on.
@@ -624,7 +625,7 @@ def _blocker_signature(spec: dict | None, node_id: str, *, user_key: str | None 
     record = agents_dataset_resolution.source_record(spec, node_id, user_key=user_key) or {}
     finder = agents_dataset_resolution.finder_attachment(spec, node_id, user_key=user_key) if listed is not None else None
     node = next((n for n in dataflow.get("nodes") or [] if isinstance(n, dict) and n.get("id") == node_id), None)
-    named = sorted(source_grounding.dataset_ids_named_by(node))
+    named = sorted(source_grounding.dataset_ids_named_by(node, choices=True))
     return (
         len(nodes.get(node_id) or ""),
         tuple(sorted((up, len(nodes.get(up) or "")) for up in upstreams)),
