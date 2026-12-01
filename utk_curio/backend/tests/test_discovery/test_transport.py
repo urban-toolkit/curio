@@ -18,7 +18,7 @@ from utk_curio.backend.app.agents.infrastructure import egress
 from utk_curio.backend.app.discovery.domain.errors import DownloadTooLarge
 from utk_curio.backend.app.discovery.infrastructure import transport as T
 from utk_curio.backend.tests._support.peers import connected_to
-from utk_curio.backend.tests._support.short_keys import SHORT, WHOLE, WITHIN, forms
+from utk_curio.backend.tests._support.short_keys import SHORT, WHOLE, WITHIN, forms, pieces_word
 from utk_curio.common import redaction
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
@@ -621,15 +621,21 @@ DISPOSITIONS = {
 UNDERSCORED_KEY = "s3cr3t_value-0123"
 
 
-def _zipped(name: str, data: bytes) -> bytes:
-    """A zip archive of one file named *name*."""
+def _zipped_files(files: dict) -> bytes:
+    """A zip archive of *files*, each its name and its data."""
     import io
     import zipfile
 
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
-        archive.writestr(name, data)
+        for name, data in files.items():
+            archive.writestr(name, data)
     return buffer.getvalue()
+
+
+def _zipped(name: str, data: bytes) -> bytes:
+    """A zip archive of one file named *name*."""
+    return _zipped_files({name: data})
 
 
 #: How an answer names its file so that the name a file is stored under
@@ -651,6 +657,16 @@ def _acquired(wire, monkeypatch, tmp_path, key: str, answer: tuple) -> dict:
     """What a Discovery download through the real transport installs, with
     the source's credential *key*, of an answer (headers, body, and the
     path a redirect on the source's origin sends it to first, or None)."""
+    work, manifest, installed = _download(wire, monkeypatch, tmp_path, key, answer)
+    work.acquire(manifest, "r1")
+    assert len(installed) == 1 and installed[0]["format"] == "csv", installed
+    return installed[0]
+
+
+def _download(wire, monkeypatch, tmp_path, key: str, answer: tuple, formats=("csv",)) -> tuple:
+    """A Discovery download through the real transport of an answer, as
+    :func:`_acquired` takes one, for a source that offers *formats*: the
+    work that acquires it, its source, and the list each install joins."""
     from types import SimpleNamespace
 
     from utk_curio.backend.app.discovery.application import acquire as A
@@ -669,7 +685,7 @@ def _acquired(wire, monkeypatch, tmp_path, key: str, answer: tuple) -> dict:
     installed = []
     manifest = SimpleNamespace(
         name="Portal", dir_name="source.portal@1",
-        capabilities=SimpleNamespace(download=True, max_download_bytes=100000, formats=("csv",)),
+        capabilities=SimpleNamespace(download=True, max_download_bytes=100000, formats=tuple(formats)),
     )
     work = A.DiscoveryAcquire(
         user=None, user_key="1",
@@ -684,9 +700,16 @@ def _acquired(wire, monkeypatch, tmp_path, key: str, answer: tuple) -> dict:
         ) or {"id": "d1"},
         find_held=lambda *_args: None,
     )
-    work.acquire(manifest, "r1")
-    assert len(installed) == 1 and installed[0]["format"] == "csv", installed
-    return installed[0]
+    return work, manifest, installed
+
+
+#: A fake key in small hex digits, which a GTFS feed's table may be named.
+HEX_KEY = "0123456789abcdef0123456789abcdef"
+#: The two tables of a small GTFS feed.
+GTFS_TABLES = {
+    "stops.txt": "stop_id,stop_name,stop_lat,stop_lon\ns1,One,40.0,-73.0\n",
+    "routes.txt": "route_id,route_short_name,route_type\nr1,1,3\n",
+}
 
 
 class TestAFileIsNeverNamedAfterTheKey:
@@ -717,6 +740,32 @@ class TestAFileIsNeverNamedAfterTheKey:
         texts = [installed["filename"], installed["title"]]
         assert not any(_holds_a_part(text, UNDERSCORED_KEY) for text in texts), texts
 
+    @pytest.mark.parametrize("credential", ["query key", "header key"])
+    def test_a_feeds_tables_are_never_named_after_the_key(self, wire, monkeypatch, tmp_path, credential):
+        """A GTFS feed whose zip holds a table named after the key: each of
+        its datasets' file, title and table name holds no part of it."""
+        key = {"query key": f"?key={HEX_KEY}", "header key": f"X-App-Token:{HEX_KEY}"}[credential]
+        body = _zipped_files({**GTFS_TABLES, f"{HEX_KEY}.txt": "x,y\n1,2\n"})
+        work, manifest, installed = _download(wire, monkeypatch, tmp_path, key,
+                                              ({"Content-Type": "application/zip"}, body, None),
+                                              formats=("parquet", "csv"))
+        work.acquire(manifest, "r1")
+        texts = [str(item.get(field)) for item in installed for field in ("filename", "title", "layer_name")]
+        assert len(installed) == 3 and not any(_holds_a_part(text, HEX_KEY) for text in texts), texts
+
+    @pytest.mark.parametrize("credential", ["query key", "header key"])
+    def test_what_a_download_says_of_the_files_it_holds_holds_no_key(self, wire, monkeypatch, tmp_path, credential):
+        """A zip of two data files, one named after the key, which Curio
+        does not take: what the refusal says names no part of the key."""
+        from utk_curio.backend.app.discovery.domain.errors import UnsupportedFormatError
+
+        key = {"query key": f"?key={UNDERSCORED_KEY}", "header key": f"X-App-Token:{UNDERSCORED_KEY}"}[credential]
+        body = _zipped_files({f"{UNDERSCORED_KEY}.csv": "a,b\n1,2\n", "x.csv": "a,b\n3,4\n"})
+        download = _download(wire, monkeypatch, tmp_path, key, ({"Content-Type": "application/zip"}, body, None))
+        with pytest.raises(UnsupportedFormatError, match="data files") as refused:
+            download[0].acquire(download[1], "r1")
+        assert not _holds_a_part(str(refused.value), UNDERSCORED_KEY), str(refused.value)
+
 
 class TestAnAnswersHeadersAreReadInBoundedTime:
     """An answer whose many long headers a short key fills, word after word
@@ -742,6 +791,26 @@ class TestAnAnswersHeadersAreReadInBoundedTime:
                                                      before_body=lambda headers, final_url: None)
         took = time.monotonic() - started
         assert not any(redaction.holds(str(value), [SHORT]) for value in result.headers.values())
+        assert took < 20, f"reading the headers took {took:.1f} s"
+
+    @pytest.mark.parametrize("credential", ["query key", "header key"])
+    def test_many_long_headers_whose_pieces_are_much_work(self, wire, credential):
+        """Headers whose short key stands before a URL of many nested
+        pieces, their escapes deep: the work of reading them all is bounded
+        for the whole answer, its look before the body and its result
+        together."""
+        import time
+
+        key = {"query key": f"?key={SHORT}", "header key": f"X-App-Token:{SHORT}"}[credential]
+        url = "https://portal.example/file.csv"
+        sent = T._keyed(url, key)[0]
+        echoes = {f"X-Pieces-{at}": pieces_word() for at in range(8)}
+        wire({sent: (200, {**echoes, "Content-Length": "8"}, b"a,b\n1,2\n")})
+        started = time.monotonic()
+        result = T.HttpDiscoveryTransport().download(url, [].append, max_bytes=100, credential=key,
+                                                     before_body=lambda headers, final_url: None)
+        took = time.monotonic() - started
+        assert set(echoes) <= set(result.headers), sorted(result.headers)
         assert took < 20, f"reading the headers took {took:.1f} s"
 
 

@@ -4,7 +4,7 @@ from urllib.parse import quote, quote_plus
 
 import pytest
 
-from utk_curio.backend.tests._support.short_keys import SHORT, WHOLE, WITHIN, forms
+from utk_curio.backend.tests._support.short_keys import SHORT, WHOLE, WITHIN, forms, pieces_word
 from utk_curio.common import redaction
 from utk_curio.common.redaction import MIN_REDACT_CHARS, redact, redact_all
 
@@ -123,6 +123,21 @@ def test_a_text_full_of_a_short_value_is_redacted_in_time_that_grows_with_it():
     took = time.monotonic() - started
     assert not redaction.holds(out, [SHORT]), out[:200]
     assert took < 20, f"redacting it took {took:.1f} s"
+
+
+def test_a_text_whose_pieces_are_much_work_is_read_within_a_bound():
+    """A short value before a URL of many nested pieces, whose escapes go
+    deep, so its readings are many: looking for the value's whole pieces in
+    all of them is bounded work, and a text past the bound holds the value."""
+    import time
+
+    text = pieces_word()
+    started = time.monotonic()
+    out = redaction.redact_text(text, {"k": SHORT})
+    redaction.holds(text, [SHORT])
+    took = time.monotonic() - started
+    assert out == "«redacted:k»" or not redaction.holds(out, [SHORT]), out[:200]
+    assert took < 5, f"it took {took:.1f} s"
 
 
 @pytest.mark.parametrize("text", WITHIN)
