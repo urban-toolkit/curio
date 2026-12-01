@@ -214,6 +214,60 @@ def test_a_path_of_her_store_the_run_was_not_handed_names_no_dataset(app, client
     _a_useful_message(_printed(json.loads(text)), A_FILE)
 
 
+def _her_failure_as_the_sandbox_printed_it(flow) -> dict:
+    """What the sandbox answers a run of ``fails`` by alice, the path of her
+    trees in her store in it, as it reached the journal and a run's events
+    before their text was told as its reader knows it."""
+    from utk_curio.backend.app.execution import node_exec
+
+    path = node_exec.resolve_dataset_ids([flow.trees], flow.pid, flow.people["alice"])[flow.trees]
+    _in_her_store(path, flow)
+    return _answer({"code": flow.nodes["fails"]["content"], "dataset_paths": {flow.trees: path}}, flow.paths)
+
+
+def test_a_record_the_journal_held_before_reads_without_the_path_of_her_store(app, client, flow, tmp_curio):
+    """A record of ``fails`` that the journal held as the sandbox printed it,
+    written before its text was told as its reader knows it: what her agent
+    and his agent read of it names no path of the server and no account's
+    number, and still says what failed, the dataset by its id."""
+    from utk_curio.backend.app.execution import runtime_journal
+
+    printed = _her_failure_as_the_sandbox_printed_it(flow)
+    runtime_journal.record_execution(
+        flow.key, flow.pid, "fails", code=flow.nodes["fails"]["content"], stdout=printed["stdout"],
+        stderr=printed["stderr"], output=printed["output"], started_at="2026-12-01T00:00:00Z", duration_ms=5,
+        ran_by=flow.key, reads={"datasets": [flow.trees], "collections": []},
+    )
+    for who in ("alice", "bob"):
+        text = _agent_reads(app, flow, who, "fails")
+        assert _names_the_server(text, flow, tmp_curio) == [], (who, text)
+        _a_useful_message(_printed(json.loads(text)), flow.trees)
+
+
+def test_a_live_step_of_a_run_on_the_server_names_no_path_of_her_store(app, client, flow, tmp_curio):
+    """A finished step's event of a run on the server, as its follower reads
+    it while the run goes (``runs/service._event_for``), its text as the
+    sandbox printed it: alice, who ran it, and bob, who may read every
+    dataset it read, read no path of the server in its tails or its reply,
+    and what failed, the dataset by its id."""
+    from utk_curio.backend.app.execution import run_text
+    from utk_curio.backend.app.runs import service
+
+    printed = _her_failure_as_the_sandbox_printed_it(flow)
+    payload = {
+        "nodeId": "fails", "status": "error", "stdoutTail": "\n".join(printed["stdout"]),
+        "stderrTail": printed["stderr"],
+        "reply": {**printed, "reads": {"datasets": [flow.trees], "collections": []}},
+    }
+    for who in ("alice", "bob"):
+        text = run_text.RunText(flow.people[who], store_key=flow.key, dataflow_id=flow.pid)
+        shown = service._event_for("step_finished", payload, text, flow.key)
+        assert not shown.get(run_text.WITHHELD), (who, shown)
+        assert _names_the_server(_whole(shown), flow, tmp_curio) == [], (who, shown)
+        _a_useful_message(_printed(shown), flow.trees)
+        _a_useful_message(_printed(shown["reply"]), flow.trees)
+
+
 # ---------------------------------------------------------------------------
 # What a Solve's rounds hand the builder and show in the Solve's card
 # ---------------------------------------------------------------------------
@@ -298,13 +352,13 @@ def test_his_solves_corrections_and_its_refusal_name_no_path_of_her_store(app, c
 # ---------------------------------------------------------------------------
 
 def test_a_path_into_the_state_folder_is_told_as_the_person_knows_it(monkeypatch, tmp_path):
-    """Each shape a path into the state folder takes in a run's text: quoted
+    """Each shape a path into the state folders takes in a run's text: quoted
     in a traceback, bare in what code printed, followed by a colon, relative
     to the launch folder, written with backslashes, under the test rig's
-    ``test`` folder, and under a ``CURIO_STATE_DIR`` that holds no
-    ``.curio``. A dataset's file is told by the dataset's id only when the
-    run was handed it; anything else is a file of this dataflow. A path
-    outside the state folder stays as it is."""
+    ``test`` folder, under a ``CURIO_STATE_DIR`` that holds no ``.curio``,
+    and beside a ``CURIO_SHARED_DATA`` outside both. A dataset's file is told
+    by the dataset's id only when the run was handed it; anything else is a
+    file of this dataflow. A path outside the state folders stays as it is."""
     from utk_curio.backend.app.execution import run_text
 
     state = tmp_path / "state with space"
@@ -334,4 +388,9 @@ def test_a_path_into_the_state_folder_is_told_as_the_person_knows_it(monkeypatch
     assert run_text.without_server_paths(relocated, [handed]) == (
         f"read data/trees.csv of the dataset {handed}, then"), relocated
     assert run_text.without_server_paths(relocated, []) == f"read {A_FILE}, then", relocated
+    # The sandbox's data folder outside both, and the folder of each account's
+    # isolated runs beside it (``supervisor.user_work_dir``).
+    monkeypatch.setenv("CURIO_SHARED_DATA", str(tmp_path / "shared" / "data"))
+    beside = f'  File "{tmp_path}/shared/exec-scratch/users/7/run/x.py", line 3'
+    assert run_text.without_server_paths(beside) == f'  File "{A_FILE}", line 3', beside
     assert run_text.without_server_paths(None) is None
