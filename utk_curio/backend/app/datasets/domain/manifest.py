@@ -358,6 +358,8 @@ def _read_manifest_json(dataset_root: Path) -> dict[str, Any]:
         raw = json.loads(manifest_path.read_text(encoding="utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ManifestError(f"manifest.json is not valid JSON: {exc}") from exc
+    except RecursionError as exc:
+        raise ManifestError("manifest.json is nested too deep to read") from exc
     if not isinstance(raw, dict):
         raise ManifestError("manifest.json must be a JSON object")
     return raw
