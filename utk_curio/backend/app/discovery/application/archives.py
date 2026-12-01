@@ -90,8 +90,8 @@ class Shapefile:
 @dataclass(frozen=True)
 class GtfsFeed:
     """A GTFS feed's tables, by name (``stops``, ``routes``, ...), each a
-    ``.txt``, and the name of each as its archive spells it, in any case,
-    less its ``.txt``."""
+    ``.txt`` file of a name of Curio's own, and the name of each as its
+    archive spells it, in any case, less its ``.txt``."""
 
     tables: dict[str, Path]
     spelled: dict[str, str] = field(default_factory=dict)
@@ -252,7 +252,9 @@ def _extract_feed(zf, tables: list[_Member], work: Path, budget, check) -> GtfsF
         table = member.lowered[: -len(".txt")]
         if not _TABLE_NAME.match(table) or table in staged:
             continue
-        dest = folder / f"{table}.txt"
+        # A name of Curio's own: what reads the file, and what a failure of
+        # that says, never names the archive's member.
+        dest = folder / f"{len(staged)}.txt"
         _copy(zf, member.info, dest, budget, check)
         staged[table] = dest
         spelled[table] = member.name[: -len(".txt")]
