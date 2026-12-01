@@ -32,6 +32,12 @@ room (``join_session``, ``events.py``) takes part.
   waiting for it goes to its own tab too (:func:`_apply_updates`). Each
   socket whose updates it held gets one :data:`KEPT_EVENT` message,
   ``{projectId, answered, kept}``, with ``refused``, by why, when some were.
+* A change is kept once the log holds it, and held nowhere before. A batch
+  whose log write fails, as on a full disk, or that fails before it, is
+  taken back out of the doc (:func:`_put_back`), and no tab gets any of it:
+  each of its updates is refused :data:`NOT_APPLIED`, which a new sync
+  carries again. Once the log holds a batch, its updates are kept, whatever
+  fails after.
 * A watcher's step 2 and updates are dropped, ``read_only``: nothing is applied
   or relayed. The role is the room's (``room_state``), which a change to the
   editors updates at once (``roles.py``).
@@ -73,6 +79,10 @@ beside ``spec.trill.json``, in ``ydoc/<doc id>/``, as a segment a day (UTC):
 the doc at any place in the log is that day's checkpoint and the updates up to
 it (:func:`rebuilt`), and a damaged segment loses that day only. The doc keeps
 garbage collection on, so no tab ever receives text deleted before it joined.
+The doc holds only what its log holds: a change goes to the tabs, the spec,
+the history and the owner's record once its log write is done, and one whose
+log write fails leaves no part of it in the log and is taken back out of the
+doc (:func:`_logged`), the doc replayed from its log in place, with its tabs.
 
 ``ydoc.json`` says where the log is: the doc, its segment of today, and the
 place in the log the spec was last written from, with that write's revision
@@ -125,6 +135,8 @@ it, so every change reaches the doc's tabs and its log:
   :func:`create`.
 * The file is written at once, from the doc, each part that reads as the file
   holds it kept as the file holds it.
+* A write whose change the log cannot take writes nothing: the doc takes the
+  change back out, and the write raises :class:`NotLogged`, an ``OSError``.
 
 **What the owner put in.** Each transaction's origin says whether the items of
 the owner's store it names anew (a dataset, a package, a model) are within her
@@ -179,6 +191,7 @@ file.
 from __future__ import annotations
 
 import copy
+import errno
 import json
 import logging
 import os
@@ -234,6 +247,10 @@ logger = logging.getLogger(__name__)
 EVENT = doc_mapping.EVENT
 #: What answers a tab's queued updates once their batch is applied (:func:`_update`).
 KEPT_EVENT = doc_mapping.KEPT_EVENT
+#: The refusal of a tab's update whose batch failed before the doc's log held
+#: it: the doc took the batch back out (:func:`_put_back`), so it does not hold
+#: the update, and a new sync carries it again (:func:`_apply_updates`).
+NOT_APPLIED = "not_applied"
 
 #: Beside ``spec.trill.json``: the docs' logs, a folder per doc.
 LOG_DIR = "ydoc"
@@ -297,6 +314,12 @@ def _today() -> str:
 
 class _NoDataflow(Exception):
     """The dataflow has no spec on disk."""
+
+
+class NotLogged(OSError):
+    """A change to a dataflow's doc could not be added to its log, as on a
+    full disk: the doc took it back out (:func:`_put_back`), and no tab, spec
+    or history got any of it. What a writer's :func:`write` raises then."""
 
 
 #: The kinds of a tab's message to the doc (:class:`_Queued`): its sync step 2
@@ -440,6 +463,10 @@ class _OpenDoc:
         self.uses = None
         self.uses_touched = False
         self.uses_watching = None
+        #: What the owner's changes since the log's last write named anew,
+        #: which goes on her record once the log holds them
+        #: (``owner_uses.put_in``, :func:`_logged`).
+        self.uses_later: list = []
         #: Whether a transaction since the last commit changed the dataflow's
         #: datasets, and the observer that notes it (:func:`_watch_datasets`).
         self.datasets_touched = False
@@ -536,12 +563,14 @@ def _segment_files(log_dir: Path, day: str) -> tuple[Path, Path]:
     return log_dir / f"{day}.bin", log_dir / f"{day}.updates"
 
 
-def _rebuild(folder: Path, doc_id: str, day: str, *, upto: Optional[int] = None, quiet: bool = False):
+def _rebuild(folder: Path, doc_id: str, day: str, *, upto: Optional[int] = None, quiet: bool = False,
+             client_id: Optional[int] = None):
     """The doc *doc_id* as its log holds it at the end of *day*'s segment, or
     *upto* bytes into its updates: the day's checkpoint, then its updates.
-    *quiet*: another process writes the log (:func:`_records`)."""
+    *quiet*: another process writes the log (:func:`_records`). *client_id*:
+    the doc's own, else a random one."""
     checkpoint, updates = _segment_files(folder / LOG_DIR / doc_id, day)
-    doc = doc_mapping.new_doc()
+    doc = doc_mapping.new_doc(client_id)
     doc.apply_update(checkpoint.read_bytes())
     try:
         data = updates.read_bytes()
@@ -645,12 +674,28 @@ def _roll(entry: _OpenDoc) -> None:
 
 
 def _append(entry: _OpenDoc, updates: list[bytes]) -> tuple[int, int]:
-    """Add *updates* to the log's segment; where in it they start and end."""
+    """Add *updates* to the log's segment, whole or not at all; where in it
+    they start and end. A write a full disk cuts short is taken off again
+    (``OSError``): a record left cut short would end the segment for every
+    record written after it (:func:`_records`)."""
     _, path = _segment_files(entry.log_dir(), entry.segment)
-    with open(path, "ab") as log:
+    data = memoryview(b"".join(write_message(update) for update in updates))
+    # Unbuffered, so what failed is not written again as the file closes.
+    with open(path, "ab", buffering=0) as log:
         start = log.seek(0, os.SEEK_END)
-        for update in updates:
-            log.write(write_message(update))
+        try:
+            while data:
+                written = log.write(data)
+                if not written:
+                    raise OSError(errno.ENOSPC, "the log's records could not be written whole", str(path))
+                data = data[written:]
+        except BaseException:
+            try:
+                log.truncate(start)
+            except OSError:
+                logger.error("dataflow %s: a write its log could not take could not be taken off again; the "
+                             "segment ends with it", entry.project_id, exc_info=True)
+            raise
         return start, log.tell()
 
 
@@ -801,7 +846,10 @@ def _catch_up(entry: _OpenDoc, file: "storage.SpecFile") -> None:
     the file, into the doc: one transaction of what that write changed, logged
     and relayed to every tab like a person's. A connection it leaves pointing
     at a node that is gone is taken out in it, by the rule a tab's change
-    meets (:func:`_drop_dangling_connections`)."""
+    meets (:func:`_drop_dangling_connections`). The doc takes the file's
+    revision as the one it read only once its log holds the change: one the
+    log does not take (:class:`NotLogged`) is carried in again the next time,
+    the file keeping it meanwhile."""
     if file.revision == entry.revision or not isinstance(file.spec, dict):
         return
     # The doc takes the file's scenarios in sets; its base is the file.
@@ -823,8 +871,8 @@ def _catch_up(entry: _OpenDoc, file: "storage.SpecFile") -> None:
     for node_id in refused:
         logger.warning("dataflow %s: node %s's code changed outside its doc and in it; the doc's stays",
                        entry.project_id, node_id)
-    entry.revision, entry.base = file.revision, _owned(file.spec)
     _commit(entry, skip_sid=None, origin=SPEC_ORIGIN if own else TAKEN_IN_ORIGIN)
+    entry.revision, entry.base = file.revision, _owned(file.spec)
     _tell(notices)
 
 
@@ -832,20 +880,33 @@ def _catch_up(entry: _OpenDoc, file: "storage.SpecFile") -> None:
 # Opening, writing and closing a doc
 # ---------------------------------------------------------------------------
 
-def _attach(entry: _OpenDoc, doc) -> None:
+#: The origin of the tabs' presence as it moves to a doc put back
+#: (:func:`_attach`).
+MOVED_ORIGIN = "moved"
+
+
+def _attach(entry: _OpenDoc, doc, *, again: bool = False) -> None:
     """Make *doc* the open doc's, with the client ids its log's folder binds
     (``client_ids.py``), when it has one: a doc built anew or a hosted guest's
     copy not made yet starts its file as its log begins (:func:`_begin_log`).
     Raises ``OSError`` when the file cannot be read or written, so the doc
-    never opens with ids it cannot keep."""
-    entry.doc_id = doc_mapping.doc_id(doc)
-    entry.clients = client_ids.Bindings()
-    entry.named_ids = {}
-    logged = entry.folder() / LOG_DIR / entry.doc_id
-    if logged.is_dir():
-        entry.clients.load(logged / client_ids.FILE, _clocks(doc))
-    doc = _with_a_client_of_its_own(entry, doc)
-    entry.clients.bind(doc.client_id, client_ids.SERVER)
+    never opens with ids it cannot keep. *again*: *doc* is the open doc's own
+    log replayed under the client id the doc had, the server's already
+    (:func:`_put_back`), so the entry keeps the bindings it holds, writing
+    none, and its tabs' presence moves to *doc*'s awareness as it was, the
+    agents' put back as at every attach."""
+    presence = None
+    if again:
+        presence = _tabs_presence(entry)
+    else:
+        entry.doc_id = doc_mapping.doc_id(doc)
+        entry.clients = client_ids.Bindings()
+        entry.named_ids = {}
+        logged = entry.folder() / LOG_DIR / entry.doc_id
+        if logged.is_dir():
+            entry.clients.load(logged / client_ids.FILE, _clocks(doc))
+        doc = _with_a_client_of_its_own(entry, doc)
+        entry.clients.bind(doc.client_id, client_ids.SERVER)
     entry.doc = doc
     entry.updates = []
     entry.shape = update_reads.Shape()
@@ -854,11 +915,21 @@ def _attach(entry: _OpenDoc, doc) -> None:
     entry.awareness = Awareness(doc)
     entry.awareness.set_local_state(None)  # the server is no one in the room
     _put_agents_back(entry)
+    if presence is not None:
+        entry.awareness.apply_awareness_update(presence, MOVED_ORIGIN)
     doc.observe(entry.on_update)
     entry.awareness.observe(entry.on_awareness)
     history.observe(entry)
     owner_uses.watch(entry)
     _watch_datasets(entry)
+
+
+def _tabs_presence(entry: _OpenDoc) -> Optional[bytes]:
+    """The presence the open doc's tabs set (:attr:`_OpenDoc.awareness_owners`),
+    as an awareness update, each state at its clock; ``None`` for none."""
+    states = entry.awareness.states
+    ids = sorted(client for client in entry.awareness_owners if states.get(client) is not None)
+    return entry.awareness.encode_awareness_update(ids) if ids else None
 
 
 def _with_a_client_of_its_own(entry: _OpenDoc, doc):
@@ -1439,7 +1510,8 @@ def read(user_key: str, project_id: str) -> Optional[dict]:
     a stopped backend can leave, is opened to read them. In a process that
     does not own the dataflow (``owner_guard.py``), whose owner may hold the
     doc open, the file and its log are replayed into a doc this process does
-    not keep (:func:`_replayed`)."""
+    not keep (:func:`_replayed`), and so they are when the doc's log could not
+    take a spec written outside it (:class:`NotLogged`)."""
     user_key = str(user_key)
     spec = storage.read_spec(user_key, project_id)
     if spec is None:
@@ -1456,6 +1528,8 @@ def read(user_key: str, project_id: str) -> Optional[dict]:
             return _as_read(spec, entry)
     except (_NoDataflow, doc_mapping.DocMappingError):
         return spec
+    except NotLogged:
+        return _replayed(user_key, project_id, spec)
 
 
 def _as_read(spec: dict, entry: _OpenDoc) -> dict:
@@ -1680,9 +1754,11 @@ def live(user_key: str, project_id: str) -> Optional[Live]:
     """The dataflow's spec as it is now, for a writer to change and hand to
     :func:`write`: its open doc's dataflow over what ``spec.trill.json``
     holds (a doc whose log holds changes the file does not is opened to read
-    them), without the history. ``None`` when the dataflow has no spec. A
-    writer's read is refused in a process that does not own the dataflow
-    (``owner_guard.NotTheOwner``): only its owner writes it."""
+    them), without the history, or the file and its log replayed when the
+    doc's log could not take a spec written outside it (:func:`read`). ``None``
+    when the dataflow has no spec. A writer's read is refused in a process
+    that does not own the dataflow (``owner_guard.NotTheOwner``): only its
+    owner writes it."""
     user_key = str(user_key)
     owner_guard.refuse(project_id, what="a writer's read of it")
     file = storage.read_spec_file(user_key, project_id)
@@ -1691,11 +1767,14 @@ def live(user_key: str, project_id: str) -> Optional[Live]:
     spec = file.spec
     if _open_entry(project_id, user_key) is not None or _behind(user_key, project_id):
         with suppress(_NoDataflow, doc_mapping.DocMappingError):
-            with _held(project_id, user_key) as entry:
-                now = _spec_file(entry)
-                if isinstance(now.spec, dict):
-                    _catch_up(entry, now)
-                    spec = _as_read(now.spec, entry)
+            try:
+                with _held(project_id, user_key) as entry:
+                    now = _spec_file(entry)
+                    if isinstance(now.spec, dict):
+                        _catch_up(entry, now)
+                        spec = _as_read(now.spec, entry)
+            except NotLogged:
+                spec = _replayed(user_key, project_id, spec)
     return Live(_writable(spec), user_key=user_key, project_id=project_id)
 
 
@@ -1751,6 +1830,10 @@ def write(user_key: str, project_id: str, spec: Live, actor: Actor, *,
       (``spec_packages.project_packages``): writing them down is no one's
       choice of them, so their lockfile entries put none of them on the record
       of what the owner put in (``owner_uses.py``).
+    * A change the doc's log cannot take, as on a full disk, is taken back out
+      of the doc, and nothing is written, relayed or recorded: the write
+      raises :class:`NotLogged`, an ``OSError``, and *spec* stays as it was
+      handed, so a write of it again tries the same change.
 
     *spec* then remembers what it holds as written, so its next write applies
     only what changed after this one."""
@@ -1881,7 +1964,10 @@ def _made_from_its_doc(user_key: str, project_id: str, spec: dict, actor: Actor)
     now, changed since it was built (one transaction, relayed to its tabs),
     and ``spec.trill.json`` is written from it. The doc keeps its id, so its
     tabs sync on. Whether such a doc was open. Under the copy's spec lock, as
-    ``visitor_copies.make`` takes it, then the doc's."""
+    ``visitor_copies.make`` takes it, then the doc's. A copy whose log or
+    spec cannot be written is not made: its doc leaves memory, writing
+    nothing more, and the error is raised, so its tabs' next start opens
+    the copy not made yet again (``visitor_copies.make``)."""
     entry = _open_entry(project_id, user_key)
     if entry is None:
         return False
@@ -1890,20 +1976,24 @@ def _made_from_its_doc(user_key: str, project_id: str, spec: dict, actor: Actor)
         if entry.closed or entry.unmade is None or not entry.loaded:
             return False
         entry.unmade = None
-        _begin_log(entry)
-        history.first_points(entry)
-        theirs = doc_mapping.owned(_dataflow_of(mine))
-        if doc_mapping.mappable(theirs):
-            _roll(entry)
-            before = _clocks(entry.doc)
-            with entry.doc.transaction(origin=actor):
-                doc_mapping.apply_dataflow(entry.doc, doc_mapping.doc_to_dataflow(entry.doc), theirs)
-            own = _the_servers_own(entry, before)
-            _noted(entry, actor, own)
-            _commit(entry, skip_sid=None, origin=actor if own else TAKEN_IN_ORIGIN)
-        _written(entry, storage.SpecFile(mine, 0), mine, history={
-            key: spec[key] for key in storage.HISTORY_KEYS if key in spec
-        })
+        try:
+            _begin_log(entry)
+            history.first_points(entry)
+            theirs = doc_mapping.owned(_dataflow_of(mine))
+            if doc_mapping.mappable(theirs):
+                _roll(entry)
+                before = _clocks(entry.doc)
+                with entry.doc.transaction(origin=actor):
+                    doc_mapping.apply_dataflow(entry.doc, doc_mapping.doc_to_dataflow(entry.doc), theirs)
+                own = _the_servers_own(entry, before)
+                _noted(entry, actor, own)
+                _commit(entry, skip_sid=None, origin=actor if own else TAKEN_IN_ORIGIN)
+            _written(entry, storage.SpecFile(mine, 0), mine, history={
+                key: spec[key] for key in storage.HISTORY_KEYS if key in spec
+            })
+        except BaseException:
+            _discard(entry)
+            raise
     _made_anew(user_key, project_id, actor)
     return True
 
@@ -2370,58 +2460,132 @@ def _the_servers_own(entry: _OpenDoc, before: dict[int, int]) -> bool:
 def _noted(entry: _OpenDoc, origin, own: bool, *, backfilled: Iterable[str] = ()) -> None:
     """What the owner's record makes of the open doc's last transaction, of
     *origin* (``owner_uses.noted``), *own* whether it took in only what its
-    input carried (:func:`_its_own`). One that took in more is no one's,
-    whatever its origin: nothing it names goes on the record, and what it
-    takes out of the dataflow, made with the owner's origin, leaves the record
-    as her own change takes it off (``owner_uses.noted_taking_out``)."""
+    input carried (:func:`_its_own`): what it names anew goes on the record
+    once the log holds it (:func:`_logged`). One that took in more is no
+    one's, whatever its origin: nothing it names goes on the record, and what
+    it takes out of the dataflow, made with the owner's origin, leaves the
+    record as her own change takes it off (``owner_uses.noted_taking_out``)."""
     by_owner = _by_its_owner(entry.user_key, origin)
     if own or not by_owner:
-        owner_uses.noted(entry, by_owner=by_owner, backfilled=backfilled)
+        owner_uses.noted(entry, by_owner=by_owner, backfilled=backfilled, later=entry.uses_later)
     else:
         owner_uses.noted_taking_out(entry)
 
 
 def _commit(entry: _OpenDoc, *, skip_sid: Optional[str], origin=None,
-            point: Optional[dict] = None) -> bool:
+            point: Optional[dict] = None) -> None:
     """Log and relay what the doc's last transaction changed, *skip_sid* the
     socket whose update it applied, if any, and *origin* its origin: the tab
     (``history.Tab``), a writer's :class:`Actor`, :data:`SPEC_ORIGIN`. While the
     history records, the change is a point of it, or *point*, as the writer
-    names it (``history.py``). Whether the log has it."""
+    names it (``history.py``). Raises :class:`NotLogged` when the log cannot
+    take it: the doc took it back out (:func:`_logged`)."""
     updates, entry.updates = entry.updates, []
     touched = history.take_touched(entry)
-    return _logged_and_relayed(entry, [(skip_sid, updates)], [(origin, touched)], point=point)
+    _logged_and_relayed(entry, [(skip_sid, updates)], [(origin, touched)], point=point)
 
 
 def _logged_and_relayed(entry: _OpenDoc, changes: list[tuple[Optional[str], list[bytes]]],
-                        taken: Optional[list[tuple]] = None, *, point: Optional[dict] = None) -> bool:
-    """Add what the doc's transactions changed to its log, in one write, and
-    relay it to the doc's tabs (:func:`_relay`). *changes* are each
-    transaction's updates as the doc observed them, in order, each with the
-    socket whose update the transaction applied, or ``None``. Each update is
-    a record of its own: the log, the dataflow's one history, never merges
-    two tabs' changes. *taken*, each change's origin and what it touched in
-    the same order, makes each a point of the history while it records
-    (:func:`_spans`). Whether the log has them."""
-    updates = [update for _sid, observed in changes for update in observed]
-    if not updates:
-        return True
-    logged = True
-    span = None
+                        taken: Optional[list[tuple]] = None, *, point: Optional[dict] = None) -> None:
+    """Add what the doc's transactions changed to its log, in one write
+    (:func:`_logged`), and then relay it to the doc's tabs and make each
+    change a point of the history (:func:`_relayed`): the one way a change
+    to the doc is kept, a writer's (:func:`_commit`) and a batch of tabs'
+    updates (:func:`_apply_updates`) alike. *changes* are each transaction's
+    updates as the doc observed them, in order, each with the socket whose
+    update the transaction applied, or ``None``. *taken*, each change's
+    origin and what it touched in the same order. Raises :class:`NotLogged`
+    when the log cannot take them: the doc took them back out, and no tab got
+    any of them. Once the log holds them they are kept, whatever fails
+    after."""
+    span = _logged(entry, changes)
+    if span is None:
+        return
     try:
-        # A struct's client id is bound on the disk before the log holds it.
-        entry.clients.sync()
-        span = _append(entry, updates)
-    except OSError:
-        logged = False
-        logger.error("dataflow %s: a change could not be added to its update log", entry.project_id,
-                     exc_info=True)
+        _relayed(entry, changes, taken, span, point=point)
+    except Exception:  # noqa: BLE001 - the log holds the change: it is kept
+        logger.exception("dataflow %s: a change its log holds could not be relayed to every tab", entry.project_id)
+
+
+def _logged(entry: _OpenDoc, changes: list[tuple[Optional[str], list[bytes]]]) -> Optional[tuple[int, int]]:
+    """Add the updates of *changes* (:func:`_logged_and_relayed`) to the doc's
+    log, in one write, each a record of its own: the log, the dataflow's one
+    history, never merges two tabs' changes. Then what the owner's changes
+    named anew goes on her record (``owner_uses.put_in``). Where in the
+    segment the write starts and ends; ``None`` when they changed nothing.
+
+    A change is kept once its log holds it, and held nowhere else before: a
+    write that fails, as on a full disk, leaves no part of it in the log
+    (:func:`_append`), and the doc takes back out every change its log does
+    not hold (:func:`_put_back`). No tab was sent any of them, so no tab, and
+    no write of the spec, which is written from the doc, holds them, nor does
+    the owner's record take what they named; this raises
+    :class:`NotLogged`."""
+    updates = [update for _sid, observed in changes for update in observed]
+    span = None
+    if updates:
+        try:
+            # A struct's client id is bound on the disk before the log holds it.
+            entry.clients.sync()
+            span = _append(entry, updates)
+        except BaseException as exc:
+            _put_back(entry)
+            if not isinstance(exc, Exception):
+                raise
+            logger.error("dataflow %s: a change could not be added to its update log; the doc took it back "
+                         "out", entry.project_id, exc_info=True)
+            raise NotLogged(getattr(exc, "errno", None) or errno.EIO,
+                            f"dataflow {entry.project_id}: a change could not be added to its update log") from exc
+    later, entry.uses_later = entry.uses_later, []
+    if later:
+        owner_uses.put_in(entry.user_key, entry.project_id, later, entry.uses)
+    return span
+
+
+def _relayed(entry: _OpenDoc, changes: list[tuple[Optional[str], list[bytes]]], taken: Optional[list[tuple]],
+             span: tuple[int, int], *, point: Optional[dict] = None) -> None:
+    """Once the doc's log holds *changes* from *span*'s start
+    (:func:`_logged`): relay them to the doc's tabs (:func:`_relay`), note the
+    spec is behind the doc, tell the dataflow's datasets changed when they
+    did (:func:`_tell_datasets`), and make each change a point of the history
+    while it records (:func:`_spans`), *point* the writer's own name for it."""
     _relay(entry, changes)
     _changed(entry)
     _tell_datasets(entry)
-    if span is not None and taken:
+    if taken:
         history.recorded(entry, _spans(changes, taken, span[0]), point=point)
-    return logged
+
+
+def _put_back(entry: _OpenDoc) -> None:
+    """Take every change the open doc *entry* holds that its log does not
+    out of it, under its lock: the doc becomes its log replayed, under the
+    client id the server writes the doc under, so no binding is written
+    (:func:`_attach`'s *again*). The doc keeps its id, its tabs, their
+    presence and its history's typing under way, whose places are the log's;
+    a tab that holds one of the changes taken out was told so
+    (:data:`NOT_APPLIED`), and no other got any of them. What the owner's
+    changes named anew goes on her record no more (``owner_uses.put_in``),
+    and who drew or removed what holds only for what the doc still holds. A
+    doc whose log cannot be replayed now leaves memory, writing nothing, and
+    opens again from its files at its next use, as after a restart: its tabs'
+    next message finds no sync (``not_synced``), and a new one carries what
+    the server lacks."""
+    entry.uses_later = []
+    try:
+        doc = _rebuild(entry.folder(), entry.doc_id, entry.segment, client_id=entry.doc.client_id)
+        if doc_mapping.doc_id(doc) != entry.doc_id:
+            raise ValueError(f"the log holds another doc than {entry.doc_id}")
+        _attach(entry, doc, again=True)
+    except Exception:  # noqa: BLE001 - the doc leaves memory, and opens again from its files
+        logger.error("dataflow %s: its doc could not be put back to what its log holds; it leaves memory",
+                     entry.project_id, exc_info=True)
+        _discard(entry)
+        return
+    nodes, edges = _graph_keys(entry.doc)
+    for edge_id in [edge_id for edge_id in entry.edge_authors if edge_id not in edges]:
+        del entry.edge_authors[edge_id]
+    for node_id in [node_id for node_id in entry.removers if node_id in nodes]:
+        del entry.removers[node_id]
 
 
 def _spans(changes: list[tuple[Optional[str], list[bytes]]], taken: list[tuple], start: int) -> list:
@@ -2831,7 +2995,7 @@ def _drain(entry: _OpenDoc) -> None:
                 answers = _apply_batch(entry, batch)
         except BaseException:  # noqa: BLE001 - the doc's turn must outlive a batch that failed
             logger.exception("dataflow %s: a batch of its tabs' messages could not be applied", entry.project_id)
-            answers = _unkept(batch)
+            answers = _unkept(entry, batch)
         _send_kept(entry, answers)
 
 
@@ -2847,13 +3011,21 @@ def _refuse(answers: dict[str, dict], sid: str, error: str, count: int = 1) -> N
     refused[error] = refused.get(error, 0) + count
 
 
-def _unkept(batch: list[_Queued]) -> dict[str, dict]:
-    """What a batch that could not be applied answers: no update kept."""
+def _unkept(entry: _OpenDoc, batch: list[_Queued]) -> dict[str, dict]:
+    """What a batch that failed past what its own answers say answers
+    (:func:`_drain`): the doc takes back out every change its log does not
+    hold (:func:`_put_back`), so each of the batch's updates is one the doc
+    holds only if its log does, and is refused :data:`NOT_APPLIED`: a new
+    sync carries it again, or finds the log holding it already."""
     answers: dict[str, dict] = {}
+    if any(item.kind == _UPDATE for item in batch):
+        with entry.lock:
+            if not entry.closed and entry.loaded:
+                _put_back(entry)
     for item in batch:
         if item.kind == _UPDATE:
             answers.setdefault(item.sid, _answer())["answered"] += 1
-            _refuse(answers, item.sid, "not_kept")
+            _refuse(answers, item.sid, NOT_APPLIED)
     return answers
 
 
@@ -2905,13 +3077,64 @@ def _apply_batch(entry: _OpenDoc, batch: list[_Queued]) -> dict[str, dict]:
     if updates:
         _apply_updates(entry, updates, answers)
     if states:
-        _apply_states(entry, states)
+        try:
+            _apply_states(entry, states)
+        except Exception:
+            if not updates:
+                raise
+            # The batch's updates are answered already, as their log holds them or not.
+            logger.exception("dataflow %s: the presence a batch of its tabs' messages held could not be applied",
+                             entry.project_id)
     return answers
 
 
 def _apply_updates(entry: _OpenDoc, updates: dict[str, list[_Queued]], answers: dict[str, dict]) -> None:
-    """A batch's updates (:func:`_apply_batch`), each socket's as one
-    transaction, the sockets in the order each first came.
+    """A batch's updates (:func:`_apply_batch`): applied (:func:`_applied`),
+    added to the doc's log in one write and then relayed to the doc's tabs,
+    each change a point of the history (:func:`_logged_and_relayed`), and
+    the tabs a rule names told.
+
+    A batch is kept once its log holds it, or not at all. One whose log write
+    fails, as on a full disk, or that fails before it, keeps none of its
+    changes: the doc takes them back out (:func:`_put_back`), no tab is sent
+    any of them, the owner's record takes none of what they named, and each
+    update of the batch the door let in is refused :data:`NOT_APPLIED`, which
+    a new sync carries again. Once the log holds the batch, its answers
+    stand, whatever fails after."""
+    for sid, items in updates.items():
+        answers.setdefault(sid, _answer())["answered"] += len(items)
+    try:
+        changes, taken, notices = _applied(entry, updates, answers)
+        _logged_and_relayed(entry, changes, taken)
+    except BaseException as exc:
+        if not isinstance(exc, NotLogged):
+            logger.exception("dataflow %s: a batch of its tabs' updates failed before its log held it; the doc "
+                             "takes it back out", entry.project_id)
+            _put_back(entry)
+        for sid in updates:
+            answer = answers[sid]
+            unanswered = answer["answered"] - sum(answer["refused"].values())
+            if unanswered > 0:
+                _refuse(answers, sid, NOT_APPLIED, unanswered)
+            answer["kept"] = {}
+        if isinstance(exc, Exception):
+            return
+        raise
+    try:
+        _tell(notices)
+    except Exception:  # noqa: BLE001 - the log holds the batch: its answers stand
+        logger.exception("dataflow %s: a batch its log holds could not tell the tabs its rules name",
+                         entry.project_id)
+
+
+def _applied(entry: _OpenDoc, updates: dict[str, list[_Queued]],
+             answers: dict[str, dict]) -> tuple[list[tuple[Optional[str], list[bytes]]], list[tuple],
+                                                list[tuple[str, dict]]]:
+    """Apply a batch's updates (:func:`_apply_updates`), each socket's as one
+    transaction, the sockets in the order each first came: each transaction's
+    updates as the doc observed them, with the socket whose update it
+    applied (:func:`_logged_and_relayed`), each one's origin and what it
+    touched, and what the rules tell the tabs they name.
 
     Each update comes to the door first (:func:`_at_the_door`), each on the
     doc as the socket's earlier ones left it: one that would leave anything
@@ -2932,8 +3155,7 @@ def _apply_updates(entry: _OpenDoc, updates: dict[str, list[_Queued]], answers: 
     taken: list[tuple] = []
     notices: list[tuple[str, dict]] = []
     for sid, items in updates.items():
-        answer = answers.setdefault(sid, _answer())
-        answer["answered"] += len(items)
+        answer = answers[sid]
         graph = _graph_keys(entry.doc)
         #: The connections the socket's updates drew, with their ends, read
         #: after an update that leaves the doc more connections than it found:
@@ -2998,21 +3220,14 @@ def _apply_updates(entry: _OpenDoc, updates: dict[str, list[_Queued]], answers: 
         taken.append((tab if own else TAKEN_IN_ORIGIN, history.take_touched(entry)))
         answer["kept"] = {str(client): clock for client, clock in now.items() if clocks.get(client) != clock}
         notices += _drop_dangling_connections(entry, sid, items[-1].me, graph, appeared)
-        owner_uses.noted(entry, by_owner=_by_its_owner(entry.user_key, RULES_ORIGIN))
+        owner_uses.noted(entry, by_owner=_by_its_owner(entry.user_key, RULES_ORIGIN), later=entry.uses_later)
         ruled, entry.updates = entry.updates, []
         if ruled:
             changes.append((None, ruled))
             taken.append((RULES_ORIGIN, history.take_touched(entry)))
             now = _clocks(entry.doc)
         clocks = now
-    if not _logged_and_relayed(entry, changes, taken):
-        for sid in updates:
-            answer = answers[sid]
-            applied = answer["answered"] - sum(answer["refused"].values())
-            if applied > 0:
-                _refuse(answers, sid, "not_kept", applied)
-            answer["kept"] = {}
-    _tell(notices)
+    return changes, taken, notices
 
 
 def _apply_states(entry: _OpenDoc, states: dict[str, list[_Queued]]) -> None:

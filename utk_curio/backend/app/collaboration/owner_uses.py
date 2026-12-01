@@ -32,6 +32,11 @@ which tells each change to :func:`noted` with the transaction that made it).
   transaction (``dataflow_docs._its_own``). It names nothing anew on the
   record, and with the owner's origin what it takes out leaves the record
   (:func:`noted_taking_out`).
+* What an owner's change in the doc names anew goes on the record once the
+  doc's log holds the change (:func:`put_in`), and what it takes off goes at
+  once: a change the log does not take, which the doc takes back out
+  (``dataflow_docs._put_back``), brings nothing into her editors' reach, and
+  what it took off stays off, since in doubt an item leaves their reach.
 
 The record is ``owner-uses.json`` beside the spec, which the doc does not
 carry and no tab receives. A dataflow without one, made before the record was
@@ -281,7 +286,7 @@ def recorded(user_key: str, project_id: str) -> Record:
 
 
 def changed(user_key: str, project_id: str, before: Counter, after: Counter, *, by_owner: bool,
-            backfilled: Iterable[str] = ()) -> None:
+            backfilled: Iterable[str] = (), later: Optional[list] = None) -> None:
     """A change made the dataflow's lists name *after* (:func:`entries`) in
     place of *before*. The owner's change (*by_owner*) adds to the record each
     item it named anew and takes off it each item the dataflow names nowhere
@@ -292,7 +297,13 @@ def changed(user_key: str, project_id: str, before: Counter, after: Counter, *, 
     again in place, as her Unpublish rewrites one
     (``mutations.clearing_published``), names nothing anew, so the folder of a
     ref an editor wrote stays off the record. A dataflow with no record yet
-    is first recorded with *before*. Never raises: what a ref holds never
+    is first recorded with *before*. *later*, given, takes the items her
+    change names anew in place of the record, which they go on once the
+    change is kept (:func:`put_in`), while what it takes off the record goes
+    now: a change the doc's log does not take, which the doc takes back out
+    (``dataflow_docs._put_back``), brings nothing of hers into her editors'
+    reach, and what it took off stays off, as in doubt an item leaves their
+    reach and never comes into it. Never raises: what a ref holds never
     fails the change that wrote it, which the record then leaves as it was."""
     try:
         path = _path(user_key, project_id)
@@ -301,7 +312,7 @@ def changed(user_key: str, project_id: str, before: Counter, after: Counter, *, 
     with _record_lock(user_key, project_id):
         held = _read(path)
         try:
-            record = _recorded_after(held, before, after, by_owner=by_owner, backfilled=backfilled)
+            record = _recorded_after(held, before, after, by_owner=by_owner, backfilled=backfilled, later=later)
         except Exception:  # noqa: BLE001 - the change stands; the record stays as it was
             logger.exception("dataflow %s: what its change names does not read; its record stays", project_id)
             return
@@ -310,9 +321,10 @@ def changed(user_key: str, project_id: str, before: Counter, after: Counter, *, 
 
 
 def _recorded_after(held: Optional[Record], before: Counter, after: Counter, *, by_owner: bool,
-                    backfilled: Iterable[str]) -> Record:
+                    backfilled: Iterable[str], later: Optional[list] = None) -> Record:
     """The record *held* (none yet: what *before* names) once a change named
-    *after* in place of *before* (:func:`changed`)."""
+    *after* in place of *before* (:func:`changed`); the items it names anew
+    added to *later* in place of the record, when given."""
     record = held if held is not None else Record(_items(before))
     if not by_owner:
         return record
@@ -321,7 +333,41 @@ def _recorded_after(held: Optional[Record], before: Counter, after: Counter, *, 
         anew.pop((PACKAGES, package, _LOCKFILE), None)
     for entry in [entry for entry in anew if entry[0] == DATASETS and not _an_add(entry, before, after)]:
         anew.pop(entry)
-    return Record((record.items | _items(anew)) - (_items(before) - _items(after)))
+    named = _items(anew)
+    if later is not None:
+        later.extend(named)
+        named = frozenset()
+    return Record((record.items | named) - (_items(before) - _items(after)))
+
+
+def put_in(user_key: str, project_id: str, items: Iterable[tuple], named: Optional[Counter]) -> None:
+    """Put *items* on the record of the dataflow the store *user_key* holds:
+    those the owner's changes named anew (:func:`changed`'s *later*), once
+    the doc's log holds the changes. Each goes on it while the dataflow still
+    names it after them (*named*, :func:`entries`), so one a later change of
+    the same write took out again stays off; none goes on a record not made
+    yet, which is made from what the dataflow names when it is next read or
+    changed. Never raises: the changes stand whatever their record makes of
+    them."""
+    if named is None:
+        return
+    wanted = frozenset(items) & _items(named)
+    if not wanted:
+        return
+    try:
+        path = _path(user_key, project_id)
+    except (OSError, ValueError):
+        return
+    try:
+        with _record_lock(user_key, project_id):
+            held = _read(path)
+            if held is None:
+                return
+            record = Record(held.items | wanted)
+            if record != held:
+                _write(path, record)
+    except Exception:  # noqa: BLE001 - the changes stand whatever their record makes of them
+        logger.exception("dataflow %s: the record of what its owner put in was not kept", project_id)
 
 
 def forget(user_key: str, project_id: str) -> None:
@@ -437,14 +483,15 @@ def _named_in(entry) -> Optional[Counter]:
         return None
 
 
-def noted(entry, *, by_owner: bool, backfilled: Iterable[str] = ()) -> None:
+def noted(entry, *, by_owner: bool, backfilled: Iterable[str] = (), later: Optional[list] = None) -> None:
     """After a transaction on the open doc *entry*, under its lock: when it
     may have changed what the dataflow names (:func:`watch`), what it names
     now goes to the record as :func:`changed` says, the change the owner's
     when *by_owner*, *backfilled* the packages it named in a lockfile that
-    read as them already. A change made while what the doc named could not
-    be read puts nothing on the record. Never raises: the doc's change
-    stands."""
+    read as them already, and *later*, given, taking what it names anew until
+    the doc's log holds it (:func:`put_in`). A change made while what the doc
+    named could not be read puts nothing on the record. Never raises: the
+    doc's change stands."""
     if not entry.uses_touched:
         return
     entry.uses_touched = False
@@ -452,6 +499,7 @@ def noted(entry, *, by_owner: bool, backfilled: Iterable[str] = ()) -> None:
     if before is None or entry.uses is None or before == entry.uses:
         return
     try:
-        changed(entry.user_key, entry.project_id, before, entry.uses, by_owner=by_owner, backfilled=backfilled)
+        changed(entry.user_key, entry.project_id, before, entry.uses, by_owner=by_owner, backfilled=backfilled,
+                **({} if later is None else {"later": later}))
     except Exception:  # noqa: BLE001 - the doc's change stands whatever its record makes of it
         logger.exception("dataflow %s: the record of what its owner put in was not kept", entry.project_id)
