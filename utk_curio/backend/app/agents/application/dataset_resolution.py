@@ -382,12 +382,21 @@ def _widget_holds(widget: dict) -> object:
 def _dataset_picks(picks) -> list[dict]:
     """The picks of *picks* that name a Data Catalog dataset, now or once
     their download lands (:func:`_names_no_dataset_yet`), in the order they
-    were picked."""
-    return [
-        pick for pick in picks or ()
-        if isinstance(pick, dict) and pick.get("lane") == "catalog"
-        and (pick.get("datasetId") or _names_no_dataset_yet(pick))
-    ]
+    were picked, each dataset once: a row whose download landed before the
+    pick as a dataset picked beside it counts as that one pick."""
+    out: list[dict] = []
+    seen: set[str] = set()
+    for pick in picks or ():
+        if not isinstance(pick, dict) or pick.get("lane") != "catalog":
+            continue
+        if pick.get("datasetId"):
+            if str(pick["datasetId"]) in seen:
+                continue
+            seen.add(str(pick["datasetId"]))
+        elif not _names_no_dataset_yet(pick):
+            continue
+        out.append(pick)
+    return out
 
 
 def _pick_key(pick: dict) -> dict:
@@ -436,8 +445,8 @@ def pick_plan(node: dict | None, picks, replaced) -> dict | None:
     picks enough (``paired``), else the first. So a pick lands on its own
     widget beside a download, and the download, which names its dataset only
     when it lands, lands on its own (:func:`name_the_pick`). A download that
-    fails is no pick any more: the plan is read again from the picks left
-    (:func:`settle_failed_downloads`)."""
+    fails is no pick any more: the widgets that waited for it take the picks
+    left (:func:`_plan_for_the_picks_left`)."""
     if not isinstance(node, dict):
         return None
     sources = _dataset_picks(picks)
@@ -453,6 +462,38 @@ def pick_plan(node: dict | None, picks, replaced) -> dict | None:
     return {"paired": paired, "targets": [
         {"at": at, "held": held[at], "pick": _pick_key(sources[order] if paired else sources[0])}
         for order, at in enumerate(targets)
+    ]}
+
+
+def _plan_for_the_picks_left(node: dict | None, picks, replaced, plan: object) -> dict | None:
+    """The plan (:func:`pick_plan`) once a download that *plan* gave a widget
+    failed, *picks* the picks left: the widgets that still wait, those that
+    hold what they held when the pick was made, take the picks left, in the
+    order picked, that no widget of the loader holds (all of them when every
+    one is held). With several widgets, one each while there are picks
+    enough, else the first, and the goal's word for what a widget held gives
+    way to what it takes; the loader's one widget takes the first, and its
+    goal's words give way to every pick, as when the pick was made. A record
+    kept before plans reads one off the loader (:func:`pick_plan`)."""
+    if not isinstance(node, dict):
+        return None
+    if not isinstance(plan, dict):
+        return pick_plan(node, picks, replaced)
+    plain = _plain_dataset_widgets(node)
+    holds = [_widget_holds(widget) for widget in plain]
+    waiting = [
+        target for target in plan.get("targets") or []
+        if isinstance(target, dict) and isinstance(target.get("at"), int)
+        and 0 <= target["at"] < len(plain) and holds[target["at"]] == target.get("held")
+    ]
+    sources = _dataset_picks(picks)
+    if not sources:
+        return None
+    left = [pick for pick in sources if not (pick.get("datasetId") and str(pick["datasetId"]) in holds)] or sources
+    paired = len(plain) > 1 and len(left) >= len(waiting) > 0
+    return {"paired": paired, "targets": [
+        {"at": target["at"], "held": target.get("held"), "pick": _pick_key(left[order] if paired else left[0])}
+        for order, target in enumerate(waiting)
     ]}
 
 
@@ -1144,10 +1185,10 @@ def settle_failed_downloads(spec: dict, failed: dict[str, str]) -> list[str]:
     their row is its resource's row, by its coordinate, which the card finds
     it by (:func:`downloads_failed`). What waited on the loader for the
     download, a Data widget and its goal's word for what the pick replaced,
-    is named by the picks left, as if it had never been picked
-    (:func:`pick_plan`, :func:`name_the_pick`), unless the user changed the
-    loader's code or widgets since the pick, as a landing does
-    (:func:`settle_acquisitions`). Returns the attachment ids that changed."""
+    is named by the picks left (:func:`_plan_for_the_picks_left`,
+    :func:`name_the_pick`), unless the user changed the loader's code or
+    widgets since the pick, as a landing does (:func:`settle_acquisitions`).
+    Returns the attachment ids that changed."""
     changed: list[str] = []
     for record in attachments.list_attachments(spec):
         state = record.get(RECORD_KEY)
@@ -1171,7 +1212,7 @@ def settle_failed_downloads(spec: dict, failed: dict[str, str]) -> list[str]:
         since = held_since(state.get("held"), node)
         downloading = any(_names_no_dataset_yet(p) for p in picks)
         if not (since.code or since.datasets):
-            plan = pick_plan(node, picks, state.get("replaces"))
+            plan = _plan_for_the_picks_left(node, picks, state.get("replaces"), state.get("plan"))
             if name_the_pick(node, picks, state.get("replaces"), plan):
                 state["held"] = held_by(node)
             if plan is not None and downloading:
