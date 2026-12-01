@@ -724,17 +724,21 @@ def _start_segment(entry: _OpenDoc, day: str) -> None:
     checkpoint, updates = _segment_files(log_dir, day)
     _write_atomically(checkpoint, entry.doc.get_update())
     updates.touch(exist_ok=True)
+    size = updates.stat().st_size
     entry.segment = day
-    entry.logged_end = updates.stat().st_size
+    entry.logged_end = size
 
 
-def _begin_log(entry: _OpenDoc) -> None:
+def _begin_log(entry: _OpenDoc, *, named: bool = True) -> None:
     """A log for a doc built anew, its first segment today, and the file of
-    its client ids, with those bound so far (``client_ids.py``)."""
+    its client ids, with those bound so far (``client_ids.py``). *named*:
+    the pointer names it at once; else the caller writes the pointer once
+    the log holds what it must (:func:`_load`)."""
     _start_segment(entry, _today())
     entry.clients.start_file(entry.log_dir() / client_ids.FILE)
     entry.folded = {"segment": entry.segment, "offset": 0}
-    _write_pointer(entry)
+    if named:
+        _write_pointer(entry)
 
 
 def _roll(entry: _OpenDoc) -> None:
@@ -953,6 +957,30 @@ def _catch_up(entry: _OpenDoc, file: "storage.SpecFile") -> None:
     _tell(notices)
 
 
+def _carried_from_its_old_log(entry: _OpenDoc, replayed) -> None:
+    """The open doc *entry*, just built anew from what the file held when its
+    old doc last wrote it, takes what the old doc's log holds past that,
+    *replayed* (:func:`_load`): one transaction, no one's, logged as the new
+    log's first change, as a spec written outside the doc is carried in
+    (:func:`_catch_up`). The new log then begins with what the file held, as
+    the pointer says, so a later open reads only the file's own changes
+    against it. Raises :class:`NotLogged` when the log does not take it."""
+    mine = doc_mapping.doc_to_dataflow(entry.doc)
+    theirs = doc_mapping.doc_to_dataflow(replayed)
+    if doc_mapping.same(mine, theirs):
+        return
+    graph = _graph_keys(entry.doc)
+    notices: list[tuple[str, dict]] = []
+    before = _clocks(entry.doc)
+    with _logged_or_taken_out(entry):
+        with entry.doc.transaction(origin=TAKEN_IN_ORIGIN):
+            doc_mapping.apply_dataflow(entry.doc, mine, theirs)
+            notices = _drop_dangling_connections(entry, None, {}, graph, held=True)
+        _noted(entry, TAKEN_IN_ORIGIN, _the_servers_own(entry, before))
+        _commit(entry, skip_sid=None, origin=TAKEN_IN_ORIGIN)
+    _tell(notices)
+
+
 # ---------------------------------------------------------------------------
 # Opening, writing and closing a doc
 # ---------------------------------------------------------------------------
@@ -1060,13 +1088,14 @@ def _tell_datasets(entry: _OpenDoc) -> None:
     _attachments_word.tell(entry.project_id)
 
 
-def _built_anew(entry: _OpenDoc, dataflow: dict) -> None:
+def _built_anew(entry: _OpenDoc, dataflow: dict, *, named: bool = True) -> None:
     """Make the open doc one built anew from *dataflow*, with a new id and a
-    new log; the old doc's log stays where it is."""
+    new log; the old doc's log stays where it is. *named*: as
+    :func:`_begin_log`'s."""
     doc = doc_mapping.new_doc()
     doc_mapping.dataflow_to_doc(dataflow, doc, doc_id=uuid.uuid4().hex)
     _attach(entry, doc)
-    _begin_log(entry)
+    _begin_log(entry, named=named)
 
 
 def _load_unmade(entry: _OpenDoc) -> None:
@@ -1136,8 +1165,12 @@ def _load(entry: _OpenDoc) -> None:
     past a record a backend left cut short before each open cut the log
     back, is left as it is, and nothing is appended to it: the doc is built
     anew, from the file when the file was written from past where the replay
-    stops in that segment, else from the log replayed, a spec written outside
-    it carried in as at any open. Its tabs are answered ``reload``."""
+    stops in that segment. Else its new log begins with what the file held
+    when the old doc last wrote it, and takes what the old log holds past
+    that as its first change (:func:`_carried_from_its_old_log`), so the log
+    at the place the pointer names is what the file at the pointer's
+    revision holds, as at any open, and a spec written outside it is carried
+    in. Its tabs are answered ``reload``."""
     if entry.unmade is not None:
         if not _has_spec(entry.user_key, entry.project_id):
             _load_unmade(entry)
@@ -1173,11 +1206,16 @@ def _load(entry: _OpenDoc) -> None:
         entry.base = _base_at_open(folder, file, pointer, doc)
     elif uncut is not None and not (pointer["folded"]["segment"] == pointer["segment"]
                                     and pointer["folded"]["offset"] > uncut.replayed):
-        # The file holds nothing the replay does not: built from the replay,
-        # which may hold more, the file read as at any open.
+        # The file holds nothing the replay does not. The new log begins with
+        # what the file held when the old doc last wrote it, as the pointer
+        # says, and takes what the old log holds past that as its first
+        # change; only then does the pointer name the new doc, so a failure
+        # before leaves the old one named, its log as it is.
         entry.revision = pointer["specRevision"]
         entry.base = _base_at_open(folder, file, pointer, uncut.doc)
-        _built_anew(entry, doc_mapping.doc_to_dataflow(uncut.doc))
+        _built_anew(entry, _owned(_in_sets({"dataflow": entry.base})), named=False)
+        _carried_from_its_old_log(entry, uncut.doc)
+        _write_pointer(entry)
     else:
         # Built with its scenarios in sets; a file saved before sets is then
         # behind the doc, and written so.
