@@ -579,3 +579,253 @@ class TestAHeldNodeGoesOnOnceItsUpstreamsSourceWaitsNoMore:
             assert asked.get(ids[ref], 0) == 1, (ref, asked, body.get("passes"), body["results"].get(ids[ref]))
             assert body["results"][ids[ref]]["status"] == "solved", body["results"][ids[ref]]
         assert body["endedBy"] == "complete", (body.get("endedBy"), body.get("passes"))
+
+    def test_a_dataset_added_while_the_solve_waits_builds_the_loader_that_waited_on_its_search(
+        self, client, user_and_token, tmp_curio, monkeypatch,
+    ):
+        """Step 5.17, from the fix round of #1668's review: the loader of plan
+        P is a target of the Solve, and waits for another search, its Finder
+        having found nothing. A dataset the person adds while the Solve waits
+        ends that wait (``search_ended``), so the next pass asks the loader's
+        builder, which loads it, then the count's and the chart's. On main the
+        loader's signature read nothing of its search, and its last result
+        still said it waited for the person, so neither it nor what reads it
+        was asked again: the Solve waited to its end."""
+        from utk_curio.backend.app.agents.application.solve import session as solve_session
+        from utk_curio.backend.tests.test_agents.test_dataset_discovery_routes import (
+            _a_dataset,
+            _in_the_dataflow,
+            _reads,
+        )
+
+        user, token = user_and_token
+        dataset_id = _a_dataset(user, "Ward offices")
+        h = _Harness(client, user, token, monkeypatch, plan=UNICORN_STABLES, prepare=_with_a_chart,
+                     discover_replies=[NOTHING_FOUND], dl_replies=[_reads(dataset_id)])
+        ids = h.ref_ids()
+        asked = _asked_by_node(h, monkeypatch, {ids["count"]: _code_of("count"), ids["chart"]: CHART})
+        _bound_session_by_passes(monkeypatch, 4)
+        wait = solve_session._wait_for_stop
+        added: list = []
+
+        def _while_it_waits(stop, seconds):
+            if not added:
+                added.append((len(h.dl_calls), dict(asked)))
+                _in_the_dataflow(h, dataset_id)
+            return wait(stop, seconds)
+
+        monkeypatch.setattr(solve_session, "_wait_for_stop", _while_it_waits)
+        body = h.solve()
+        # The premise: the loader waited for another search, and nothing was
+        # asked of any builder before the add.
+        assert added == [(0, {})], added
+        loader = body["results"][ids["stables"]]
+        assert loader["status"] == "solved", (loader, body.get("passes"), body.get("endedBy"))
+        assert dataset_id in h.node_content(ids["stables"])
+        for ref in ("count", "chart"):
+            assert asked.get(ids[ref], 0) == 1, (ref, asked, body.get("passes"), body["results"].get(ids[ref]))
+            assert body["results"][ids[ref]]["status"] == "solved", body["results"][ids[ref]]
+        assert body["endedBy"] == "complete", (body.get("endedBy"), body.get("passes"))
+
+
+# ── 6. A node that answered in one line, then was held ───────────────────────
+
+
+def _its_search_waits(h, node_id: str) -> None:
+    """The Dataset Finder of the loader *node_id* found no usable source: the
+    loader waits for another search, as its Finder's record says, by what the
+    dataflow lists now."""
+    from utk_curio.backend.app.agents.application import dataset_resolution as dr
+
+    with projects_storage.spec_write_lock(h.ukey, h.pid):
+        spec = dataflow_docs.live(h.ukey, h.pid)
+        finder = dr.finder_attachment(spec, node_id, user_key=h.ukey)
+        assert finder is not None, f"node {node_id} has no Dataset Finder"
+        recorded = dr.mark_found_nothing(spec, finder["attachmentId"], detail=dr.found_nothing_said("Dataset Finder"),
+                                         listed=dr.held_datasets(spec))
+        assert recorded is not None, finder
+        dataflow_docs.write(h.ukey, h.pid, spec, dataflow_docs.by_curio(h.ukey, "dataset"))
+
+
+class TestANodeThatAnsweredThenWasHeld:
+    def test_its_builder_is_asked_again_once_the_rule_lets_it_go(
+        self, client, user_and_token, tmp_curio, monkeypatch,
+    ):
+        """Step 5.17, from the fix round of #1668's review. A first Solve
+        leaves plan P's loader waiting for another search; the person fills
+        it and adds the dataset it reads, which ends that wait. In the next
+        Solve the count's builder answers in one line. While that Solve waits,
+        the loader's search waits again and the person edits its code, so the
+        next pass targets the count, and the upstream rule holds it. While the
+        Solve waits again, the person adds another dataset, which ends the
+        loader's wait: the rule lets the count go, with no code upstream
+        changed since. Its builder is asked again. On main the held record
+        kept the answer's ``stoppedBy``, copied from the record before it, so
+        the count stayed out of every pass, as a node whose builder answered
+        and whose inputs did not change."""
+        from utk_curio.backend.app.agents.application.solve import session as solve_session
+        from utk_curio.backend.tests.test_agents.test_dataset_discovery_routes import (
+            _a_dataset,
+            _in_the_dataflow,
+            _reads,
+            _the_loader_holds,
+        )
+
+        user, token = user_and_token
+        h = _Harness(client, user, token, monkeypatch, plan=UNICORN_STABLES, prepare=_with_a_chart,
+                     discover_replies=[NOTHING_FOUND])
+        ids = h.ref_ids()
+        h.solve()
+        # The premise: the first Solve left the loader waiting for another search.
+        assert h.cards()[h.att].get("waitsForSearch") == [ids["stables"]], h.cards()[h.att]
+        offices, counts = _a_dataset(user, "Ward offices"), _a_dataset(user, "Bilby counts")
+        _the_loader_holds(h, content=_reads(offices))
+        _in_the_dataflow(h, offices)
+        asked = _asked_by_node(h, monkeypatch, {ids["count"]: NO_OPERATOR, ids["chart"]: CHART})
+        _bound_session_by_passes(monkeypatch, 5)
+        wait = solve_session._wait_for_stop
+        waits: list = []
+
+        def _while_it_waits(stop, seconds):
+            waits.append(dict(asked))
+            if len(waits) == 1:
+                _its_search_waits(h, ids["stables"])
+                _a_person_types(h.ukey, h.pid, ids["stables"], _reads(offices) + "\n# the stables, by hand")
+            elif len(waits) == 2:
+                _in_the_dataflow(h, counts)
+            return wait(stop, seconds)
+
+        monkeypatch.setattr(solve_session, "_wait_for_stop", _while_it_waits)
+        body = h.solve()
+        # The premises: the count answered in the first pass, and the second
+        # pass held it after the loader, whose search waited then.
+        assert waits[:2] == [{ids["count"]: 1}, {ids["count"]: 1}], waits
+        assert asked.get(ids["count"], 0) == 2, (asked, waits, body.get("passes"), body["results"].get(ids["count"]))
+        count = body["results"][ids["count"]]
+        assert (count["status"], count["stoppedBy"]) == ("failed", "answer"), count
+
+
+# ── 7. A Solve that nothing can move ends ────────────────────────────────────
+#
+# From #1668's review (N4): a node the upstream rule holds after a node that
+# runs code and holds none, which no pass of the Solve builds, waited to the
+# Solve's deadline, saying only what it waited on: two nodes with no code that
+# read each other, each named as the other's, or a node after one the Solve
+# does not target. Nothing a pass does can move them, and no person is asked.
+
+#: A loader of the heat tracts, then two Python nodes, the second reading the first.
+A_CHAIN = {
+    "goal": "list the tracts twice",
+    "nodes": [
+        TRACTS,
+        {"ref": "first", "nodeType": CA, "title": "Tracts listed once", "intent": "list the tracts"},
+        {"ref": "second", "nodeType": CA, "title": "Tracts listed twice", "intent": "list the tracts again"},
+    ],
+    "edges": [{"from": "tracts", "to": "first"}, {"from": "first", "to": "second"}],
+}
+
+
+def _a_person_links(h, source: str, target: str, handle: str = "in_1") -> None:
+    """A person's connection from the node *source* into *target*, through
+    the dataflow's one writer, as a tab's drag reaches it."""
+    with projects_storage.spec_write_lock(h.ukey, h.pid):
+        live = dataflow_docs.live(h.ukey, h.pid)
+        live["dataflow"]["edges"].append({
+            "id": f"reactflow__edge-{source}out-{target}{handle}",
+            "source": source, "sourceHandle": "out", "target": target, "targetHandle": handle,
+        })
+        dataflow_docs.write(h.ukey, h.pid, live, dataflow_docs.person(h.ukey, "edit"))
+
+
+def _a_person_adds(h, node_id: str, *, like: str, title: str) -> None:
+    """A person's node *node_id*, of the kind of the node *like*, titled
+    *title*, holding no code, which no plan made."""
+    with projects_storage.spec_write_lock(h.ukey, h.pid):
+        live = dataflow_docs.live(h.ukey, h.pid)
+        kind = next(n["type"] for n in live["dataflow"]["nodes"] if n["id"] == like)
+        live["dataflow"]["nodes"].append({"id": node_id, "type": kind, "title": title, "content": "", "goal": ""})
+        dataflow_docs.write(h.ukey, h.pid, live, dataflow_docs.person(h.ukey, "edit"))
+
+
+class TestASolveThatNothingCanMoveEnds:
+    """The Solve ends once every node left waits after a node with no code
+    that it does not build, and its reason says so, in the done payload and
+    on the plan's ledger, which every tab reads. A node that waits for a
+    source, or whose builder answered, still keeps it waiting
+    (:class:`TestTheDevChecksShape`, :class:`TestAnAnswerInOneLine`)."""
+
+    def test_two_nodes_with_no_code_that_read_each_other_end_it(
+        self, client, user_and_token, tmp_curio, monkeypatch,
+    ):
+        _bound_session_by_passes(monkeypatch, 4)
+        h = _a_plan_of_tracts(client, user_and_token, monkeypatch, A_CHAIN)
+        ids = h.ref_ids()
+        _a_person_links(h, ids["second"], ids["first"])
+        asked = _asked_by_node(h, monkeypatch, {ids["first"]: _code_of("first"), ids["second"]: _code_of("second")})
+        body = h.solve()
+        assert body["results"][ids["tracts"]]["status"] == "solved", body["results"][ids["tracts"]]
+        assert asked == {}, asked
+        assert (body["endedBy"], body["passes"]) == ("held", 1), (body.get("endedBy"), body.get("passes"))
+        reason = body.get("reason") or ""
+        assert reason.startswith("nothing left can move"), reason
+        assert "Tracts listed once" in reason and "Tracts listed twice" in reason, reason
+        assert h.cards()[h.att]["builderSession"].get("batchReason") == reason
+
+    def test_a_node_after_a_node_no_solve_builds_ends_it(
+        self, client, user_and_token, tmp_curio, monkeypatch,
+    ):
+        _bound_session_by_passes(monkeypatch, 4)
+        h = _a_plan_of_tracts(client, user_and_token, monkeypatch, A_CHAIN)
+        ids = h.ref_ids()
+        _a_person_adds(h, "by-hand", like=ids["first"], title="Tracts kept by hand")
+        _a_person_links(h, "by-hand", ids["first"])
+        asked = _asked_by_node(h, monkeypatch, {ids["first"]: _code_of("first"), ids["second"]: _code_of("second")})
+        body = h.solve()
+        assert asked == {}, asked
+        assert (body["endedBy"], body["passes"]) == ("held", 1), (body.get("endedBy"), body.get("passes"))
+        reason = body.get("reason") or ""
+        assert reason.startswith("nothing left can move"), reason
+        assert "Tracts kept by hand" in reason, reason
+        for ref in ("first", "second"):
+            assert body["results"][ids[ref]]["status"] == "pending", body["results"][ids[ref]]
+
+    def test_a_node_after_one_it_built_and_could_not_write_keeps_it_waiting(
+        self, client, user_and_token, tmp_curio, monkeypatch,
+    ):
+        """A guard, which passes on main, of when a Solve ends: a person is in
+        the plan's first Python node when the Solve's wave writes it, so the
+        Solve leaves it as it was, blank, and the second waits after it. That
+        is no node the Solve does not build: it waits, and once the person
+        fills the first, it asks for the second. A Solve that ended there would
+        say, wrongly, that no pass builds the first."""
+        from utk_curio.backend.app.agents.application.solve import session as solve_session
+        from utk_curio.backend.app.collaboration import agent_peers
+
+        _bound_session_by_passes(monkeypatch, 4)
+        h = _a_plan_of_tracts(client, user_and_token, monkeypatch, A_CHAIN)
+        ids = h.ref_ids()
+        asked = _asked_by_node(h, monkeypatch, {ids["first"]: _code_of("first"), ids["second"]: _code_of("second")})
+        wait_for_people = agent_peers.wait_for_people
+        in_it: list = [True]
+
+        def _the_person_in_first(project_id, node_ids, *args, **kwargs):
+            if in_it and ids["first"] in node_ids:
+                return "Bob"
+            return wait_for_people(project_id, node_ids, *args, **kwargs)
+
+        monkeypatch.setattr(agent_peers, "wait_for_people", _the_person_in_first)
+        wait = solve_session._wait_for_stop
+
+        def _while_it_waits(stop, seconds):
+            if in_it:
+                in_it.clear()
+                _a_person_types(h.ukey, h.pid, ids["first"], _code_of("first, by hand"))
+            return wait(stop, seconds)
+
+        monkeypatch.setattr(solve_session, "_wait_for_stop", _while_it_waits)
+        body = h.solve()
+        assert not in_it, "the Solve never waited after it left the first node blank"
+        assert asked.get(ids["first"], 0) == 1, asked
+        assert asked.get(ids["second"], 0) == 1, (asked, body.get("passes"), body.get("endedBy"))
+        assert body["results"][ids["second"]]["status"] == "solved", body["results"][ids["second"]]
+        assert body["endedBy"] == "complete", (body.get("endedBy"), body.get("passes"))

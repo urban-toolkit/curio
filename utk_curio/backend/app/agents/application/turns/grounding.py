@@ -474,13 +474,17 @@ def _named_ids(node: dict | None, catalog_ids: dict | None) -> set[str]:
 def _names_unless_picked(spec: dict | None, node: dict | None, *, user_key: str) -> dict | None:
     """What a build's round of *node* is tied by, as :func:`_grounding_context`'s
     *names_of*: *node*, whose named datasets tie it, unless the user's pick
-    resolved its source (``dataset_resolution.confirmed_source`` in *spec*),
-    which is its source then, whatever the node names: None. A pick that
-    waits for its download or install leaves the node named; it waits
-    either way. The one test of a build's verified rounds and of a Solve's
-    unverified write."""
+    of a dataset of the Data Catalog resolved its source
+    (``dataset_resolution.confirmed_source`` in *spec*), which is its source
+    then, whatever the node names: None. A pick of a URL, which is no
+    dataset of the Data Catalog, leaves the node named, so the tie of its
+    pick still holds no dataset of its dataflow in the URL's place, as none
+    stood in for what it named. A pick that waits for its download or
+    install leaves the node named; it waits either way. The one test of a
+    build's verified rounds and of a Solve's unverified write."""
     node_id = str((node or {}).get("id") or "")
-    if node_id and agents_dataset_resolution.confirmed_source(spec, node_id, user_key=user_key) is not None:
+    confirmed = agents_dataset_resolution.confirmed_source(spec, node_id, user_key=user_key) if node_id else None
+    if source_grounding.confirmed_dataset_ids(confirmed):
         return None
     return node
 
@@ -782,6 +786,18 @@ def _rounds_at_most(node: dict | None, ctx, *, texts=()) -> int | None:
     return agents_budgets.FOUND_NOTHING_MAX_ATTEMPTS if _another_source_in(ctx) else 0
 
 
+def nothing_stands_in_said(ctx, finder: str) -> str:
+    """Why a loader that names datasets none of which is tied to it ran no
+    round while its Dataset Finder could not run (*finder*, why that run
+    failed, as ``dataset_resolution.initiate`` says it): nothing else stands
+    in for what it names. The same words, by the ids the node names, for an
+    id that exists nowhere and, for an invited editor, for a dataset of the
+    owner's that the dataflow does not list."""
+    named = ", ".join(repr(dataset_id) for dataset_id in sorted(getattr(ctx, "named", None) or ()))
+    return (f"this loader names {named}, which the Data Catalog does not hold, and nothing else stands in "
+            f"for what it names, so no round ran; {finder}")
+
+
 def _rounds_since_found_nothing(spec: dict | None, node: dict, ctx, *, user_key: str, project_id: str,
                                 texts=()) -> int | None:
     """:func:`_rounds_at_most` of *node*, a loader that waits for another
@@ -993,6 +1009,13 @@ def _source_resolver(
             )
             if waiting is not None:
                 return waiting
+        if (stage == "pre" and started["status"] == "unavailable" and getattr(grounding_ctx, "named", None)
+                and _rounds_at_most(node, grounding_ctx, texts=extra_texts) == 0):
+            # Its Finder could not run, and the node names datasets none of
+            # which is tied to it: nothing else stands in for what it names,
+            # so no round runs (``VerifiedRounds``), and its Finder is asked
+            # again after them, as after rounds refused for their source.
+            at_most = 0
         came = _came_while_it_ran(user_key, project_id, node, attachment_id)
         if came is not None:
             return came
@@ -1005,7 +1028,7 @@ def _source_resolver(
         return {"state": "unresolved", "detail": started["detail"],
                 "attachmentId": started.get("attachmentId"),
                 "discovery": started["status"], "offer": _card_on_offer(spec, node_id, user_key=user_key),
-                **({"roundsAtMost": at_most} if at_most else {})}
+                **({"roundsAtMost": at_most} if at_most is not None else {})}
 
     return _resolve
 
