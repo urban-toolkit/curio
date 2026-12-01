@@ -143,9 +143,9 @@ class TestTrustedHost:
 
     def test_trusted_host_of_parses_operator_urls(self):
         assert egress.trusted_host_of(
-            "http://localhost:8888/search?q={q}&format=json") == ("localhost", 8888)
+            "http://localhost:8888/search?q={q}&format=json") == ("http", "localhost", 8888)
         assert egress.trusted_host_of("https://searx.example/search?q={q}") == (
-            "searx.example", None)
+            "https", "searx.example", None)
         assert egress.trusted_host_of("not a url") is None
         assert egress.trusted_host_of("") is None
 
@@ -154,17 +154,17 @@ class TestTrustedHost:
         ok, reason = egress.check_url(url, resolver=self.LOCAL)
         assert not ok and "non-public address" in reason
         ok, reason = egress.check_url(
-            url, resolver=self.LOCAL, trusted_host=("localhost", 8888))
+            url, resolver=self.LOCAL, trusted_host=("http", "localhost", 8888))
         assert ok, reason
-        # The exemption is EXACT (hostname AND port): another port stays refused.
+        # The exemption is EXACT (scheme, hostname AND port): another port stays refused.
         ok, _ = egress.check_url(
-            url, resolver=self.LOCAL, trusted_host=("localhost", 9999))
+            url, resolver=self.LOCAL, trusted_host=("http", "localhost", 9999))
         assert not ok
 
     def test_trusted_host_never_bypasses_the_scheme_allowlist(self):
         ok, reason = egress.check_url(
             "file:///etc/passwd", resolver=self.LOCAL,
-            trusted_host=("localhost", None))
+            trusted_host=("file", "localhost", None))
         assert not ok and "scheme" in reason
 
     def test_fetch_works_against_a_trusted_local_provider(self):
@@ -172,7 +172,7 @@ class TestTrustedHost:
             "http://localhost:8888/search?q=paris&format=json",
             request_fn=lambda m, u: _response(body=b'{"results": []}'),
             resolver=self.LOCAL,
-            trusted_host=("localhost", 8888),
+            trusted_host=("http", "localhost", 8888),
         )
         assert result.status == 200 and '"results"' in result.body
 
@@ -189,7 +189,7 @@ class TestTrustedHost:
                 "http://localhost:8888/search?q=x",
                 request_fn=_request,
                 resolver=self.LOCAL,
-                trusted_host=("localhost", 8888),
+                trusted_host=("http", "localhost", 8888),
             )
 
     @pytest.mark.parametrize("url", [
@@ -205,13 +205,13 @@ class TestTrustedHost:
             asked.append(host)
             return ["10.0.0.9"]
 
-        trusted = ("localhost", 8888)
+        trusted = ("http", "localhost", 8888)
         exempt = egress.check_url(url, resolver=_resolve, trusted_host=trusted)[0] and not asked
         sent = dialed(url)
-        assert not exempt or (sent is not None and sent[1:] == trusted), (url, sent)
+        assert not exempt or (sent is not None and sent == trusted), (url, sent)
 
     def test_the_peer_check_exempts_only_the_host_the_client_sends_to(self):
-        trusted = ("localhost", 8888)
+        trusted = ("http", "localhost", 8888)
         egress.confirm_peer(_ConnectedTo("10.0.0.9"), "http://localhost:8888/search?q=x", trusted)
         with pytest.raises(egress.EgressRefused, match="non-public address"):
             egress.confirm_peer(

@@ -1888,7 +1888,7 @@ def search_provider() -> str | None:
         return None
     if provider is None:
         return None
-    host, port = provider
+    host, port = provider[1], provider[2]
     if ":" in host:
         host = f"[{host}]"
     return host if port is None else f"{host}:{port}"
