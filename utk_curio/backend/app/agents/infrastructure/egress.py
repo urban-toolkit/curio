@@ -276,7 +276,7 @@ def _looked_up(lookup, deadline: Deadline):
     def _look() -> None:
         try:
             outcome["found"] = lookup()
-        except BaseException as exc:  # noqa: BLE001 - handed to the thread that waits
+        except Exception as exc:  # noqa: BLE001 - handed to the thread that waits
             outcome["failed"] = exc
         finally:
             done.set()
@@ -284,9 +284,9 @@ def _looked_up(lookup, deadline: Deadline):
     threading.Thread(target=_look, name="egress-lookup", daemon=True).start()
     while not done.wait(deadline.remaining()):
         deadline.check()
-    if "failed" in outcome:
-        raise outcome["failed"]
-    return outcome["found"]
+    if "found" in outcome:
+        return outcome["found"]
+    raise outcome.get("failed") or EgressRefused("the name lookup ended with no answer: refused")
 
 
 def _resolver_within(resolver, deadline: Deadline):
