@@ -319,13 +319,14 @@ class TestMorePicksThanWidgets:
     hold what sent the loader to its card in the order they were picked while
     there are picks enough, so a download among them names its own widget,
     and no widget takes another's pick. Step 5.36: the pick no widget takes is
-    named in the goal after the last widget's dataset."""
+    named in the goal after the last widget's dataset, once no download runs
+    that, failing, would give it to the widget that waited for it."""
 
     def test_a_download_first_of_three_picks_for_two_widgets_lands_on_the_first(self):
         spec = _spec(f"Load {TYPO} and {OTHER}", widgets=[("data", TYPO), ("more", OTHER)])
         dr.record_selection(spec, "f1", [_downloading("a"), _catalog_pick(PICK), _catalog_pick(PICK2)], listing=set())
         node = _loader(spec, "n1")
-        assert (_held(node), node["goal"]) == ([TYPO, PICK], f"Load {TYPO} and {PICK} and {PICK2}"), node
+        assert (_held(node), node["goal"]) == ([TYPO, PICK], f"Load {TYPO} and {OTHER}"), node
         dr.settle_acquisitions(spec, {(CHICAGO, "a"): LANDED})
         node = _loader(spec, "n1")
         assert (_held(node), node["goal"]) == ([LANDED, PICK], f"Load {LANDED} and {PICK} and {PICK2}"), node
