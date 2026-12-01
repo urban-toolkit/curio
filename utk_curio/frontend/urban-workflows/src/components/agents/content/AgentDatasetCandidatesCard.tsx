@@ -137,54 +137,59 @@ export function rowWarning(lane: Lane, row: AgentDatasetCandidateRow): string | 
  * builder to build from the selection). */
 export type CandidatesVariant = "finder" | "builder";
 
-/** Compose the docs/06 confirmation prompt from the current selection —
- * catalog picks route to the reviewed install, external picks to the
- * DEC-047 Node Builder handoff. In a Node Builder chat (dev/114) the same
- * selection reads as the build request instead. Exported for tests. */
-export function composeConfirmationPrompt(
-  catalogRows: AgentDatasetCandidateRow[],
-  externalRows: AgentDatasetCandidateRow[],
+/** A row a person ticked on the card, with its lane. */
+export type TickedRow = { lane: "external" | "catalog"; row: AgentDatasetCandidateRow };
+
+/** Compose the docs/06 confirmation prompt from the rows *ticked*, in the
+ * order they were ticked — catalog picks route to the reviewed install,
+ * external picks to the DEC-047 Node Builder handoff, each run of rows that
+ * go one way one part, so the message names the rows in the order the pick
+ * sends them. In a Node Builder chat (dev/114) the same selection reads as
+ * the build request instead. Exported for tests. */
+export function composeTickedPrompt(
+  ticked: TickedRow[],
   variant: CandidatesVariant = "finder",
   /** The agent the rest go to, by its manifest's name: the one the host
    * agent hands nodes to build to. */
   handoffName?: string | null,
 ): string {
-  const bits: string[] = [];
-  if (variant === "builder") {
-    if (catalogRows.length) {
-      bits.push(
-        `load from the Data Catalog: ${catalogRows
-          .map((r) => `${r.name} (${r.datasetId ?? "?"})`)
-          .join(", ")}`,
-      );
-    }
-    const fetched = externalRows.filter((r) => !r.acquirable);
-    if (fetched.length) {
-      bits.push(
-        `fetch from: ${fetched
-          .map((r) => (r.url ? `${r.name} (${r.url})` : r.name))
-          .join(", ")}`,
-      );
-    }
-    return bits.length ? `Build the data-loading node. ${sentence(bits)}` : "";
-  }
-  if (catalogRows.length) {
-    bits.push(
-      `install from the Data Catalog: ${catalogRows
-        .map((r) => `${r.name} (${r.datasetId ?? "?"})`)
-        .join(", ")}`,
-    );
-  }
+  const builder = variant === "builder";
+  const handoff = `hand off to ${(handoffName ?? "").trim() || "an agent that builds nodes"}`;
   // A row Curio can download is downloaded by its own button on the card, not
   // asked for in the chat. The rest go to the agent that builds nodes, which
   // is the right answer for a source no provider covers.
-  const handoff = externalRows.filter((r) => !r.acquirable);
-  if (handoff.length) {
-    bits.push(
-      `hand off to ${(handoffName ?? "").trim() || "an agent that builds nodes"}: ${handoff.map((r) => r.name).join(", ")}`,
-    );
-  }
-  return bits.length ? `Confirm my selection. ${sentence(bits)}` : "";
+  const parts: { head: string; names: string[] }[] = [];
+  ticked.forEach(({ lane, row }) => {
+    if (lane === "external" && row.acquirable) return;
+    const head =
+      lane === "catalog" ? `${builder ? "load" : "install"} from the Data Catalog` : builder ? "fetch from" : handoff;
+    const name =
+      lane === "catalog" ? `${row.name} (${row.datasetId ?? "?"})` : builder && row.url ? `${row.name} (${row.url})` : row.name;
+    const last = parts[parts.length - 1];
+    if (last && last.head === head) last.names.push(name);
+    else parts.push({ head, names: [name] });
+  });
+  if (!parts.length) return "";
+  const bits = parts.map(({ head, names }) => `${head}: ${names.join(", ")}`);
+  return `${builder ? "Build the data-loading node." : "Confirm my selection."} ${sentence(bits)}`;
+}
+
+/** The confirmation prompt of a selection whose catalog rows were ticked
+ * before its external ones (`composeTickedPrompt`). Exported for tests. */
+export function composeConfirmationPrompt(
+  catalogRows: AgentDatasetCandidateRow[],
+  externalRows: AgentDatasetCandidateRow[],
+  variant: CandidatesVariant = "finder",
+  handoffName?: string | null,
+): string {
+  return composeTickedPrompt(
+    [
+      ...catalogRows.map((row) => ({ lane: "catalog" as const, row })),
+      ...externalRows.map((row) => ({ lane: "external" as const, row })),
+    ],
+    variant,
+    handoffName,
+  );
 }
 
 /** *bits*, the parts of a selection's message, as one sentence: joined with
@@ -379,8 +384,8 @@ export const AgentDatasetCandidatesCard: React.FC<{
    * order its keys were added in): the order the server names them on the
    * loader's Data widgets (`dataset_resolution.pick_plan`), and the order
    * the message a tick writes names them in. */
-  const tickedRows = (keys: Set<string>): { lane: "external" | "catalog"; row: AgentDatasetCandidateRow }[] => {
-    const out: { lane: "external" | "catalog"; row: AgentDatasetCandidateRow }[] = [];
+  const tickedRows = (keys: Set<string>): TickedRow[] => {
+    const out: TickedRow[] = [];
     keys.forEach((ticked) => {
       const [lane, index] = ticked.split(":");
       if (lane !== "catalog" && lane !== "external") return;
@@ -534,11 +539,9 @@ export const AgentDatasetCandidatesCard: React.FC<{
     if (next.has(key)) next.delete(key);
     else next.add(key);
     setSelected(next);
-    // The rows of each lane in the order they were ticked, as the pick
+    // The rows in the order they were ticked, across both lanes, as the pick
     // sends them (`picksFor`).
-    const ticked = tickedRows(next);
-    const pick = (l: "external" | "catalog") => ticked.filter(({ lane }) => lane === l).map(({ row }) => row);
-    onComposePrompt?.(composeConfirmationPrompt(pick("catalog"), pick("external"), variant, handoffName));
+    onComposePrompt?.(composeTickedPrompt(tickedRows(next), variant, handoffName));
   };
 
   const toggleHowTo = (key: string) => {
