@@ -415,7 +415,7 @@ def _first_attempt_literals(
     not name stands in for what it names, so its Finder is asked before any
     round, with or without one of its own, and the user's pick on its card,
     or a change of what the node names, is the way on."""
-    if _names_none_held(ctx):
+    if _names_none_held(ctx) and getattr(ctx, "catalog_read", True):
         return None, None
     literal = _node_grounded_literal(node, ctx, extra_texts=extra_texts)
     node_id = str(node.get("id") or "")
@@ -433,7 +433,7 @@ def _what_it_loads(ctx) -> frozenset:
     for (``GroundingContext.named``), one of which it loads. Those choices
     count for nothing beside an id the node names itself: one the listing
     holds hides no id the node names, and one it does not adds none."""
-    return getattr(ctx, "named_itself", None) or getattr(ctx, "named", None) or frozenset()
+    return getattr(ctx, "named_itself", None) or frozenset()
 
 
 def _names_none_held(ctx) -> bool:

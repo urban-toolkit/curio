@@ -483,7 +483,7 @@ def start_run(
     except jobs.JobRefused as exc:
         # Lost a race with another start between the check and here.
         runs_repo.update_run(
-            run_id, status="cancelled", error=failure_text(exc, _token_taken_out(token)),
+            run_id, status="cancelled", error=str(exc),
             finished_at=datetime.now(timezone.utc),
         )
         raise RunError(str(exc), exc.status, runId=exc.job_id) from exc
