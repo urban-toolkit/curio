@@ -84,7 +84,7 @@ SANTA_FE_SERVICE = (
 #: Where ArcGIS Hub said the file it made is: on that service.
 SANTA_FE_MADE = f"{SANTA_FE_SERVICE}/replicafilescache/CityZipCodeBoundary_1_2764593636677654684.geojson"
 #: The words of a file's address Curio refuses, which say what Curio refused.
-REFUSED = "Curio refused to download the file ArcGIS Hub Open Data made from"
+REFUSED = "Curio refused to download the file ArcGIS Hub Open Data made: it is"
 
 
 @pytest.fixture()
@@ -354,8 +354,7 @@ class TestAFileOffTheSiteAndTheLayersServiceIsRefused:
         _answers(monkeypatch, SANTA_FE_ASK, _completed_at(elsewhere))
         job = wait_for(client, auth, acquire(client, auth, HUB, SANTA_FE, format="geojson").get_json()["jobId"])
         assert job["status"] == "failed", job
-        assert job["error"].startswith(REFUSED), job["error"]
-        assert "services7.arcgis.com" in job["error"], job["error"]
+        assert job["error"].startswith(f"{REFUSED} on services7.arcgis.com,"), job["error"]
         assert "outside its own site" not in job["error"], job["error"]
         assert _held_from_the_hub(client, auth) == []
 

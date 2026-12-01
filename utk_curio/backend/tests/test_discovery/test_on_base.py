@@ -359,7 +359,7 @@ class TestEveryCheckOfAUrlAgainstABaseIsTheSame:
             assert target.made(False) == result_url
             assert answers.calls == [target.url]
         else:
-            with pytest.raises(ResourceNotFound, match="^Curio refused to download the file ArcGIS Hub Open Data made from"):
+            with pytest.raises(ResourceNotFound, match="^Curio refused to download the file ArcGIS Hub Open Data made: it is "):
                 target.made(False)
             assert answers.calls == [
                 target.url, f"https://hub.arcgis.com/api/v3/datasets/{HUB_LAYER}?fields[datasets]=url",
