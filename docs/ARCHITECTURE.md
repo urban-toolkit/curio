@@ -2124,6 +2124,8 @@ The pool writes its `interacted` flags into a copy of its output (`utils/poolFla
 
 A Data Pool linked to another Data Pool by an interaction edge hands it the flags of the rows its `linked` column names (`INodeData.propagation`, through `applyNewPropagation`), and flips that pool's `newPropagation`, so the other pool flags those rows too.
 
+A pool's body shows the server's preview of its active tab's input, the first 100 rows `/get-preview` reads, once that has come (`DataPoolContent`). A selection that reaches the pool, a chart's or a linked pool's, shows the pool's own table in its place, with the flags the selection set (`selectionShown` in `dataPoolBehavior`), until a new input shows its preview again. Nothing else switches it: not a redraw, not the pool's read of its input, whether it lands before the preview or after it, nor a run that resets the pool's output or reads its input again. A tab that is not one table a node returned, such as an Autark node's tables, has no preview and shows the pool's own table. While a preview is on its way the body shows the pool's own table under "Loading preview..." and marks itself `data-curio-preview="loading"`, which the e2e captures wait out (`_wait_for_previews_read`).
+
 ### Selection tags
 
 A node's code reads a view's current selection as `[!! selection name !!]`: the ids of the selected rows, a list. The tag lives on the node that reads it, in `data.selections` and in the spec at `metadata.selections` (`{name, node, column, ids}`), so a run on the server and the headless runner read the ids from the saved dataflow, as the browser does.

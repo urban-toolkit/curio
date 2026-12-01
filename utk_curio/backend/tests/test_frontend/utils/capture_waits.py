@@ -1,6 +1,7 @@
 """What a capture waits for first: the dataflow a canvas page opens, the
-viewport fit, toasts swept away, the webfont, no node running, and the server
-holding the tab's last change. Also a viewport that has landed after a move.
+viewport fit, toasts swept away, the webfont, no node running, the server
+holding the tab's last change, and each Data Pool's preview read. Also a
+viewport that has landed after a move.
 """
 
 import contextlib
@@ -484,6 +485,31 @@ def _wait_for_functions_read(page) -> bool:
     """
     try:
         page.wait_for_function(_FUNCTIONS_READ_JS, timeout=FUNCTIONS_READ_TIMEOUT_MS)
+        return True
+    except Exception:  # noqa: BLE001 - a settle wait must never fail a test
+        return False
+
+
+#: How long a capture waits for the Data Pools on the page to have read the
+#: server's preview of their input.
+PREVIEWS_READ_TIMEOUT_MS = 15000
+
+# True once no Data Pool's body is still reading the server's preview of its
+# input (``data-curio-preview`` on DataPoolContent's body): until it has, the
+# pool shows its own table, with its ``interacted`` column, under "Loading
+# preview...".
+_PREVIEWS_READ_JS = """() => !document.querySelector('[data-curio-preview="loading"]')"""
+
+
+def _wait_for_previews_read(page) -> bool:
+    """Wait until every Data Pool on the page has read the server's preview of
+    its input, so a frame shows the preview, not the pool's own table a moment
+    before it. Returns whether it did.
+
+    Never raises: a preview that never comes shows up as a diff.
+    """
+    try:
+        page.wait_for_function(_PREVIEWS_READ_JS, timeout=PREVIEWS_READ_TIMEOUT_MS)
         return True
     except Exception:  # noqa: BLE001 - a settle wait must never fail a test
         return False

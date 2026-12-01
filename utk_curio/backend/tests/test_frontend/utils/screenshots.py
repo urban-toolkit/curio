@@ -21,6 +21,7 @@ from .capture_waits import (
     _wait_for_changes_kept,
     _wait_for_functions_read,
     _wait_for_no_node_running,
+    _wait_for_previews_read,
     _wait_for_reactflow_ready,
     _wait_for_webfont,
     dismiss_toasts,
@@ -823,6 +824,9 @@ def save_workflow_test_screenshot(
     _wait_for_changes_kept(page)
     # A code editor's header shows Functions once their list has come back.
     _wait_for_functions_read(page)
+    # A Data Pool shows the server's preview of its input once it has read it,
+    # and its own table under "Loading preview..." until then.
+    _wait_for_previews_read(page)
     _wait_for_webfont(page)
 
     # Options only when asked for: a plain capture is the call it always was.

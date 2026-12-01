@@ -46,6 +46,12 @@ interface DataPoolContentProps {
   onSelectTab: (tab: string) => void;
   tabData: any[];
   tableData: Record<string, unknown>[];
+  /**
+   * Has a selection reached the pool since its input did? The body then shows
+   * the pool's own table, with the flags the selection set, in place of the
+   * server's preview of its input.
+   */
+  selectionShown?: boolean;
   data?: any;
   /**
    * Is anything wired into this pool's input?
@@ -82,60 +88,45 @@ interface DataPoolContentProps {
   onBetweenChartsModeChange?: (mode: string) => void;
 }
 
+/** The server's preview of an artifact: its first 100 rows, and how many it has. */
+interface Preview {
+  /** The artifact it was read from, once its read has ended. */
+  of: string | null;
+  rows: Record<string, unknown>[];
+  total?: number;
+}
+
 const ContentComponent = ({
   outputTable,
   data,
+  selectionShown,
 }: {
   outputTable: any;
   data: any;
+  selectionShown: boolean;
 }) => {
-  const [previewTable, setPreviewTable] = useState<any[]>([]);
-  // The server previews the first 100 rows and says how many there are.
-  const [previewTotal, setPreviewTotal] = useState<number | undefined>(undefined);
-  const [isLoadingPreview, setIsLoadingPreview] = useState(false);
-  const [usePreview, setUsePreview] = useState(false);
-
-  // When outputTable changes (e.g. from an interaction), override the stale
-  // server preview so the live interacted data is always shown.
-  useEffect(() => {
-    if (!outputTable || outputTable.length === 0) return;
-    setUsePreview(false);
-    setIsLoadingPreview(false);
-  }, [outputTable]);
+  const [preview, setPreview] = useState<Preview>({ of: null, rows: [] });
+  // The artifact the server previews for the tab's input: none when the tab
+  // is not one table a node returned.
+  const artifact = sandboxArtifactId(data.input);
 
   useEffect(() => {
+      const fileId = sandboxArtifactId(data.input);
+      if (!fileId) return;
       let cancelled = false;
 
       const loadPreviewData = async () => {
-          const fileId = sandboxArtifactId(data.input);
-
-          if (!fileId) {
-              setPreviewTable([]);
-              setUsePreview(false);
-              return;
-          }
-
-          setIsLoadingPreview(true);
+          // A read that fails, or finds no rows, has ended too: the table
+          // stays the pool's own.
+          let read: Preview = { of: fileId, rows: [] };
           try {
               const previewData = await fetchPreviewData(fileId);
-              const nextPreviewTable = rowsFromParseOutput(previewData);
-
-              if (cancelled) return;
-
-              setPreviewTable(nextPreviewTable);
-              setPreviewTotal(previewTotalRows(previewData));
-              // Keep the already-rendered output table when preview returns
-              // no rows or resolves after the input has moved on.
-              setUsePreview(nextPreviewTable.length > 0);
+              read = { of: fileId, rows: rowsFromParseOutput(previewData), total: previewTotalRows(previewData) };
           } catch (error) {
-              if (cancelled) return;
               console.log("[ContentComponent] Preview fetch failed, falling back to outputTable:", error);
-              setUsePreview(false);
-          } finally {
-              if (!cancelled) {
-                  setIsLoadingPreview(false);
-              }
           }
+          // Not once the input has moved on.
+          if (!cancelled) setPreview(read);
       };
 
       loadPreviewData();
@@ -145,16 +136,26 @@ const ContentComponent = ({
       };
   }, [data.input]);
 
-  // Use preview data if available, otherwise fall back to outputTable. Either
-  // way the table shows at most 100 rows and says how many there are.
-  const showingPreview = usePreview && previewTable.length > 0;
-  const displayTable = showingPreview ? previewTable : outputTable;
-  const displayTotal = showingPreview ? previewTotal : outputTable?.length;
+  // The body shows the server's preview of its input once that has come, and
+  // the pool's own table until then, under "Loading preview...". Only a
+  // selection that reached the pool since its input did shows the pool's own
+  // table in its place, with the flags the selection set. Nothing else does:
+  // not the pool's read of its input, whether it lands before the preview or
+  // after it, nor a run that reads the input again. Either way the table shows
+  // at most 100 rows and says how many there are.
+  const previewRead = artifact !== null && preview.of === artifact;
+  const showingPreview = !selectionShown && previewRead && preview.rows.length > 0;
+  const waitingForPreview = !selectionShown && artifact !== null && !previewRead;
+  const displayTable = showingPreview ? preview.rows : outputTable;
+  const displayTotal = showingPreview ? preview.total : outputTable?.length;
 
   return (
       <div
           className="nowheel"
           data-curio-datapool-scroll="true"
+          // Whether the body waits for the preview, shows it, or shows the
+          // pool's own table: the e2e captures wait while it says "loading".
+          data-curio-preview={waitingForPreview ? "loading" : showingPreview ? "shown" : "none"}
           // overflow:'auto' is what makes this the scroll owner. The outer clamp
           // below is overflow:'hidden', so without it the rows are simply clipped
           // and the user has to resize the node to see them (#156).
@@ -164,7 +165,7 @@ const ContentComponent = ({
               rows={displayTable}
               totalRows={displayTotal}
               rowKeyPrefix={data.nodeId}
-              loading={isLoadingPreview}
+              loading={waitingForPreview}
               excludeColumns={[]}
           />
       </div>
@@ -172,7 +173,7 @@ const ContentComponent = ({
 };
 
 export default function DataPoolContent({
-  activeTab, onSelectTab, tabData, tableData, data = { nodeId: '', input: '' }, connected = false, upstreamErrored = false,
+  activeTab, onSelectTab, tabData, tableData, selectionShown = false, data = { nodeId: '', input: '' }, connected = false, upstreamErrored = false,
   upstreamRunning = false, upstreamStopped = null, upstreamDownloads, reading = false, onDashboard = false,
   insideChartMode = ResolutionType.OVERWRITE, betweenChartsMode = ResolutionType.OVERWRITE,
   onInsideChartModeChange, onBetweenChartsModeChange,
@@ -260,6 +261,7 @@ export default function DataPoolContent({
           <ContentComponent
             key={activeIndex}
             outputTable={tableData}
+            selectionShown={selectionShown}
             data={{ ...data, input: activeTabInput }}
           />
         ) : (
