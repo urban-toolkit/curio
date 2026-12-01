@@ -1079,6 +1079,66 @@ test("a reconnect's start answered with another doc while the tab holds nothing 
 });
 
 /*
+ * The server built its doc anew while this tab held the doc it replaced: it
+ * tells the tab so at once (`yjs_reload`, `reloadEvent` in
+ * `src/contracts/dataflowDoc.json`), and relays it nothing of the new doc. The
+ * tab does what a start answered `reload` does: a tab that holds a change the
+ * server lacks says so, and one that holds none, a watcher's among them,
+ * starts again on the server's doc.
+ */
+
+/** The server's word that it built its doc anew. */
+const RELOAD = "yjs_reload";
+
+test("a tab told its doc was built anew starts again on the server's at once", () => {
+    const server = new FakeServer(DATAFLOW);
+    const onRefused = jest.fn();
+    const onReload = jest.fn();
+    const { socket } = syncedTab(server, { onRefused, onReload });
+
+    // Another dataflow's word, and a word of the doc the tab holds, are not its.
+    socket.deliver(RELOAD, { projectId: "another-dataflow", docId: "doc-2" });
+    socket.deliver(RELOAD, { projectId: PROJECT, docId: "doc-1" });
+    expect(onReload).not.toHaveBeenCalled();
+    socket.deliver(RELOAD, { projectId: PROJECT, docId: "doc-2" });
+
+    expect(onReload).toHaveBeenCalledTimes(1);
+    expect(onReload).toHaveBeenCalledWith("doc-2");
+    expect(onRefused).not.toHaveBeenCalled();
+});
+
+test("a tab told its doc was built anew while it holds a change the server lacks says it cannot be kept", async () => {
+    const server = new FakeServer(DATAFLOW);
+    const onRefused = jest.fn();
+    const onReload = jest.fn();
+    const { socket, provider } = syncedTab(server, { onRefused, onReload });
+    typeInto(provider.doc, "# unanswered\n");
+    expect(sentOf(socket, "update")).toHaveLength(1);
+
+    socket.deliver(RELOAD, { projectId: PROJECT, docId: "doc-2" });
+
+    expect(onReload).not.toHaveBeenCalled();
+    expect(onRefused).toHaveBeenCalledTimes(1);
+    expect(provider.refused).toBe(true);
+    await expect(provider.whenKept(1000)).resolves.toBe(false);
+});
+
+test("a watcher's tab told its doc was built anew starts again on the server's too", () => {
+    const server = new FakeServer(DATAFLOW);
+    const onReload = jest.fn();
+    const socket = new FakeSocket();
+    const provider = new DataflowDocProvider(PROJECT, { canWrite: false, onReload });
+    provider.attach(socket);
+    server.start(socket, socket.messages()[0], { asEditor: false });
+    expect(provider.synced).toBe(true);
+
+    socket.deliver(RELOAD, { projectId: PROJECT, docId: "doc-2" });
+
+    expect(onReload).toHaveBeenCalledWith("doc-2");
+    provider.destroy();
+});
+
+/*
  * A start the server refuses for a reason no later start on the same socket
  * changes: the room no longer has the socket (`not_joined`), it has no
  * sign-in (`unauthorized`), another process keeps the dataflow

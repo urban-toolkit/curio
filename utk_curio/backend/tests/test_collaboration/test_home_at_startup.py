@@ -18,7 +18,10 @@ the next start's home, process 0, with no other process listening.
 from __future__ import annotations
 
 import copy
+import errno
 import socket
+
+import pytest
 
 from ._processes import as_process, owned_by
 from ._support import make_project, make_user
@@ -83,3 +86,76 @@ def test_alone_at_startup_home_writes_every_dataflow_then_keeps_no_doc_another_p
     assert _code(on_disk["dataflow"]) == TYPED + "x = 1\n", "home dropped the doc without writing what it held"
     assert "sent" not in owner_guard.counts(), "home sent a change to a process that does not listen yet"
     assert owner_guard.elsewhere(theirs) == 1, "after the startup work the dataflow is process 1's again"
+
+
+@pytest.mark.parametrize("failing", ["write", "typing"])
+def test_home_writes_and_drops_each_doc_another_process_owns_though_one_cannot_be_written(
+        doc_app, monkeypatch, failing):
+    """Two of alice's dataflows belong to process 1, which held a change of
+    each in their logs alone when it stopped. Home's startup work reads both
+    through their docs. As the work ends, the first one's doc cannot be
+    written, or its typing under way cannot be made a point, as on a full
+    disk. Home writes and drops the second all the same, and drops the first
+    too, its log holding its change: no doc of either stays in home, which
+    process 1 opens too once it serves. Before, the first failure ended the
+    hand-over: the second stayed in home's memory unwritten, a live doc in
+    two processes once process 1 served."""
+    from utk_curio.backend.app.collaboration import history, owner_guard
+    from utk_curio.backend.app.projects import storage
+
+    application, socketio = doc_app
+    alice_user, session = make_user("alice")
+    users, tokens = {"alice": alice_user}, {"alice": session.token}
+    rooms = []
+    for _dataflow in range(2):
+        project_id = make_project(users["alice"], owned_by(1))
+        room = _Room(application, socketio, users, tokens, project_id)
+        storage.write_spec(room.owner_key, project_id, copy.deepcopy(SPEC))
+        rooms.append(room)
+    first, second = rooms
+    docs = first.docs
+    monkeypatch.setattr(docs, "_today", lambda: first.day)
+
+    # Their owner, process 1, held both docs and stopped before writing them.
+    as_process(monkeypatch, 1)
+    for room in rooms:
+        tab = room.tab("alice")
+        assert tab.sync()["ok"] is True
+        tab.edit(_type(TYPED))
+    docs.reset_for_tests()
+
+    # The next start's home process, whose startup work reads both.
+    as_process(monkeypatch, 0)
+    owner_guard.reset_for_tests()
+    if failing == "write":
+        flush = docs._flush
+
+        def fails(entry):
+            if entry.project_id == first.project_id:
+                raise OSError(errno.ENOSPC, "No space left on device")
+            return flush(entry)
+
+        monkeypatch.setattr(docs, "_flush", fails)
+    else:
+        close_typing = history.close_typing
+
+        def fails(entry, **kwargs):
+            if entry.project_id == first.project_id:
+                raise OSError(errno.ENOSPC, "No space left on device")
+            return close_typing(entry, **kwargs)
+
+        monkeypatch.setattr(history, "close_typing", fails)
+
+    with application.test_request_context():
+        try:
+            with owner_guard.before_the_others_serve(True):
+                for room in rooms:
+                    assert _code(room.live()["dataflow"]) == TYPED + "x = 1\n", "the read missed the log's change"
+            stopped = None
+        except OSError as exc:
+            stopped = exc
+
+    assert stopped is None and all(docs._open_entry(room.project_id) is None for room in rooms), (
+        f"home's hand-over stopped at a doc it could not write or close the typing of: {stopped!r}"
+    )
+    assert _code(second.on_disk()["dataflow"]) == TYPED + "x = 1\n", "home dropped the second doc unwritten"
