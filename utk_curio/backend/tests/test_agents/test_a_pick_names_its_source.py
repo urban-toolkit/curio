@@ -291,3 +291,76 @@ class TestTwoWidgetsTwoPicks:
         record = dr.source_record(spec, "n1")
         assert record["status"] == dr.STATE_RESOLVED, record
         assert (record.get("held") or {}).get("datasets") == named, record.get("held")
+
+
+#: Two more datasets a pick names.
+PICK2 = "imported.xd1d2d3d4d5d6"
+PICK3 = "imported.xe1e2e3e4e5e6"
+
+
+class TestMorePicksThanWidgets:
+    """From the review of step 5.30: picks pair with the Data widgets that
+    hold what sent the loader to its card in the order they were picked while
+    there are picks enough, so a download among them names its own widget,
+    and no widget takes another's pick."""
+
+    def test_a_download_first_of_three_picks_for_two_widgets_lands_on_the_first(self):
+        spec = _spec(f"Load {TYPO} and {OTHER}", widgets=[("data", TYPO), ("more", OTHER)])
+        dr.record_selection(spec, "f1", [_downloading("a"), _catalog_pick(PICK), _catalog_pick(PICK2)], listing=set())
+        node = _loader(spec, "n1")
+        assert (_held(node), node["goal"]) == ([TYPO, PICK], f"Load {TYPO} and {PICK}"), node
+        dr.settle_acquisitions(spec, {(CHICAGO, "a"): LANDED})
+        node = _loader(spec, "n1")
+        assert (_held(node), node["goal"]) == ([LANDED, PICK], f"Load {LANDED} and {PICK}"), node
+
+    def test_three_datasets_picked_for_two_widgets_go_one_to_each_in_the_order_picked(self):
+        spec = _spec(f"Load {TYPO} and {OTHER}", widgets=[("data", TYPO), ("more", OTHER)])
+        dr.record_selection(spec, "f1", [_catalog_pick(PICK2), _catalog_pick(PICK), _catalog_pick(PICK3)], listing=set())
+        node = _loader(spec, "n1")
+        assert (_held(node), node["goal"]) == ([PICK2, PICK], f"Load {PICK2} and {PICK}"), node
+
+
+class TestADownloadThatFailsAfterThePick:
+    """From the review of step 5.30: a pick whose download fails after the
+    pick's wait is no pick of the loader any more, so what waited for it is
+    named by the picks left, as if it had never been picked: the loader's one
+    Data widget takes the first of them, and its goal's word for what the
+    pick replaced gives way to them once nothing downloads."""
+
+    @pytest.mark.parametrize("order", ["download first", "catalog first"])
+    def test_the_loaders_one_widget_and_its_goal_name_the_pick_left(self, order):
+        spec = _spec(INTENT.format(id=TYPO), widgets=[("data", TYPO)])
+        picks = [_downloading("a"), _catalog_pick(PICK)]
+        if order == "catalog first":
+            picks.reverse()
+        dr.record_selection(spec, "f1", picks, listing=set())
+        assert dr.settle_failed_downloads(spec, {"job-a": "the portal answered 404"}) == ["f1"]
+        node = _loader(spec, "n1")
+        assert (_held(node), node["goal"]) == ([PICK], INTENT.format(id=PICK)), node
+        record = dr.source_record(spec, "n1")
+        assert record["status"] == dr.STATE_RESOLVED, record
+        assert (record.get("held") or {}).get("datasets") == [PICK], record.get("held")
+
+    def test_a_goal_with_no_widget_names_the_pick_left(self):
+        spec = _spec(INTENT.format(id=TYPO))
+        dr.record_selection(spec, "f1", [_downloading("a"), _catalog_pick(PICK)], listing=set())
+        dr.settle_failed_downloads(spec, {"job-a": "the portal answered 404"})
+        assert _loader(spec, "n1")["goal"] == INTENT.format(id=PICK)
+
+    def test_one_download_landed_and_one_failed_name_the_landed_one(self):
+        spec = _spec(INTENT.format(id=TYPO), widgets=[("data", TYPO)])
+        dr.record_selection(spec, "f1", [_downloading("a"), _downloading("b")], listing=set())
+        dr.settle_acquisitions(spec, {(CHICAGO, "a"): LANDED})
+        dr.settle_failed_downloads(spec, {"job-b": "the portal answered 404"})
+        node = _loader(spec, "n1")
+        assert (_held(node), node["goal"]) == ([LANDED], INTENT.format(id=LANDED)), node
+
+    def test_a_loader_the_user_changed_since_the_pick_keeps_what_the_user_gave_it(self):
+        """Guard: as a landing does, a failure names nothing on a loader whose
+        Data widget the user changed since the pick."""
+        spec = _spec(INTENT.format(id=TYPO), widgets=[("data", TYPO)])
+        dr.record_selection(spec, "f1", [_downloading("a"), _catalog_pick(PICK)], listing=set())
+        _loader(spec, "n1")["metadata"]["widgets"][0]["value"] = LISTED
+        dr.settle_failed_downloads(spec, {"job-a": "the portal answered 404"})
+        node = _loader(spec, "n1")
+        assert _held(node) == [LISTED], node["metadata"]
