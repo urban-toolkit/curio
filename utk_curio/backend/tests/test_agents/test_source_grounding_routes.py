@@ -1017,19 +1017,19 @@ class TestSolveSourceGrounding:
         nodes = {n["id"]: n for n in spec["dataflow"]["nodes"]}
         assert nodes[load]["content"] == ""  # nothing fabricated reached the spec
         assert nodes[stats]["content"] == ""  # it waited
-        # The data-loading child was HANDED the catalog's real path.
+        # The data-loading child was HANDED the catalog's dataset, by its id
+        # and the line that reads it by its id, and no path of the server
+        # (step 5.24, item 5): an agent's text never holds one.
         dl_frame = next(c[-1]["content"] for c in calls if f'"nodeType": "{DL}"' in c[-1]["content"])
-        assert '"sourceGrounding"' in dl_frame and dataset_id in dl_frame and "heat_tracts.csv" in dl_frame
+        assert '"sourceGrounding"' in dl_frame and dataset_id in dl_frame
         assert '"catalogDatasets"' in dl_frame
-        # Retry with the grounded path solves.
-        path = json.loads(dl_frame.split("\n", 1)[1])["sourceGrounding"]["catalogDatasets"][0]["path"] \
-            if dl_frame.split("\n", 1)[1].lstrip().startswith("{") else None
-        if path is None:
-            import re
-            path = re.search(r'"path": "([^"]+heat_tracts\.csv)"', dl_frame).group(1)
+        use = f'dataset_path = curio_data_path(\\"{dataset_id}\\")'
+        assert use in dl_frame, dl_frame
+        assert "/.curio/" not in dl_frame and str(tmp_curio) not in dl_frame, dl_frame
+        # Retry with the grounded dataset, read by its id, solves.
 
         def child2(frame):
-            return f'import pandas as pd\ndataset_path = "{path}"\ndf = pd.read_csv(dataset_path)\nreturn df'
+            return f'import pandas as pd\ndataset_path = curio_data_path("{dataset_id}")\ndf = pd.read_csv(dataset_path)\nreturn df'
 
         _script(monkeypatch, [lambda calls: child2(calls[-1][-1]["content"])])
         body2 = self._solve(client, token, project, att, node_ids=[load])
@@ -1039,9 +1039,9 @@ class TestSolveSourceGrounding:
         # in the stats slice, then stats) + the retried loader = three; the
         # retry ran exactly one node, the grounded loader.
         assert len(exec_payloads) == 1 and exec_payloads[-1]["nodeType"] == DL  # the retried loader alone
-        assert path in exec_payloads[-1]["code"]
+        assert f'curio_data_path("{dataset_id}")' in exec_payloads[-1]["code"]
         spec = projects_storage.read_spec(_user_dir_key(user), project)
-        assert path in next(n for n in spec["dataflow"]["nodes"] if n["id"] == load)["content"]
+        assert f'curio_data_path("{dataset_id}")' in next(n for n in spec["dataflow"]["nodes"] if n["id"] == load)["content"]
 
 
 class TestSolveRequestedDatasets:

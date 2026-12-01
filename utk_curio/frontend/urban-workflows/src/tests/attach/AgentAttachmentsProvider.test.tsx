@@ -89,6 +89,7 @@ import {
   useAgentAttachmentsContext,
 } from "../../providers/agents";
 import { AgentChatPanel } from "../../components/agents/attach/AgentChatPanel";
+import { AT_WORK_RUNS } from "../../components/agents/attach/builderStrip/builderStripDerived";
 import { upstreamGraphOf } from "../../components/agents/attach/upstreamGraph";
 
 const api = agentsApi as jest.Mocked<typeof agentsApi>;
@@ -1539,6 +1540,57 @@ describe("AgentAttachmentsProvider streamed solve (dev/63)", () => {
   });
 
 
+
+  // The batched dev check of 11-30 (ci-reports/batch-dev-1130/SUMMARY.md,
+  // side finding 3): a node's validation runs the nodes upstream of it again,
+  // and each of those runs comes as `node_executed` naming the node that ran.
+  // The Solve line counted each one as a node at work. Only the node the
+  // Solve works on is at work: a run it causes upstream leaves the node that
+  // ran as it was, whether this Solve built it or never worked on it.
+  it("an upstream run that a node's validation causes is no node at work: only the node the Solve works on is", async () => {
+    let emit: (name: string, payload: Record<string, unknown>) => void = () => undefined;
+    let finish: (r: Awaited<ReturnType<typeof api.solveAttachmentStream>>) => void = () => undefined;
+    api.solveAttachmentStream.mockImplementation(
+      (_p: string, _a: string, onEvent: (n: string, pl: Record<string, unknown>) => void) => {
+        emit = onEvent;
+        return new Promise((res) => {
+          finish = res as (r: unknown) => void;
+        }) as ReturnType<typeof api.solveAttachmentStream>;
+      },
+    );
+    renderProvider();
+    fireEvent.click(screen.getByText("solve"));
+    await waitFor(() => expect(api.solveAttachmentStream).toHaveBeenCalled());
+    act(() => {
+      emit("solve_wave", { wave: 1, of: 2, nodeIds: ["n1"] });
+      emit("node_started", { nodeId: "n1" });
+      emit("node_result", { nodeId: "n1", status: "solved", verdict: "pass", content: "df" });
+      emit("solve_wave", { wave: 2, of: 2, nodeIds: ["n2"] });
+      emit("node_started", { nodeId: "n2" });
+      emit("node_round", { nodeId: "n2", round: 1 });
+      // n2's slice runs n0, which this Solve never worked on, then n1, which
+      // it built, then n2 itself.
+      emit("node_executed", { nodeId: "n0", index: 0, total: 3 });
+      emit("node_executed", { nodeId: "n1", index: 1, total: 3 });
+      emit("node_executed", { nodeId: "n2", index: 2, total: 3 });
+    });
+    expect(screen.getByTestId("solve-progress")).toHaveTextContent(/^n1:verified\|n2:verifying$/);
+    // What the Solve line counts as at work: the node the Solve works on alone.
+    const runs = (screen.getByTestId("solve-progress").textContent ?? "").split("|").map((entry) => entry.split(":"));
+    expect(runs.filter(([, run]) => AT_WORK_RUNS.has(run)).map(([nodeId]) => nodeId)).toEqual(["n2"]);
+    // Its own failed round and the next one keep it at work, and the run of n1
+    // that the next round causes leaves n1 built.
+    act(() => {
+      emit("node_verdict", { nodeId: "n2", verdict: "fail" });
+      emit("node_round", { nodeId: "n2", round: 2 });
+      emit("node_executed", { nodeId: "n1", index: 1, total: 3 });
+      emit("node_executed", { nodeId: "n2", index: 2, total: 3 });
+    });
+    expect(screen.getByTestId("solve-progress")).toHaveTextContent(/^n1:verified\|n2:verifying$/);
+    await act(async () => {
+      finish({ attachmentId: "a1", executionId: "e1", results: {}, appliedContents: [], builderSession: { phase: "applied" } });
+    });
+  });
 
   it("runSimulation hands each validated node's landed code to the canvas bridge, marked landed (dev/67-9)", async () => {
     const first = { kind: "node-content-applied", nodeId: "n1", content: "print(1)", agent: "Node Builder" };

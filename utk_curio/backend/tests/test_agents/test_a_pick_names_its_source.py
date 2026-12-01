@@ -1,0 +1,165 @@
+"""Step 5.24 of the agent chat plan, item 4: a pick names what it picked.
+
+The batched dev check of 11-30 (ci-reports/batch-dev-1130/SUMMARY.md, side
+finding 4) found that after a pick on a loader's card the loader's Data widget
+and its goal still named the old id, while its code loaded the pick. A pick is
+the loader's source (#1670's tie), so the pick now sets the loader's dataset
+widget to the picked dataset, and the id its goal writes to the picked one,
+in the same write that records the pick: one change, whose record keeps what
+the loader holds with the pick on it.
+
+A pick whose download outlasted the pick's wait names no dataset yet: its
+landing names it the same way (``dataset_resolution.settle_acquisitions``).
+
+Names main lacks are read inside each test, so the module imports on main and
+each test fails at its own check.
+"""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from utk_curio.backend.app.agents.application import dataset_resolution as dr
+from utk_curio.backend.app.agents.application.solve import budgets
+from utk_curio.backend.app.collaboration import dataflow_docs
+from utk_curio.backend.app.datasets.domain.code_refs import dataset_widget_ids
+from utk_curio.backend.tests.test_agents.test_dataset_discovery_routes import (
+    _a_dataset,
+    _Harness,
+    _in_the_dataflow,
+    _pick_on,
+    _reads,
+    _source_picks,
+)
+from utk_curio.backend.tests.test_agents.test_finder_candidates_usable import _catalog_candidates
+from utk_curio.backend.tests.test_agents.test_no_dataset_swap import CHIP, INTENT, TYPO, _the_loader_names
+
+#: The Discovery Catalog source a landed download's pick names.
+CHICAGO = "source.cityofchicago.data-portal@1"
+
+
+def _loader(spec: dict, node_id: str) -> dict:
+    return next(n for n in spec["dataflow"]["nodes"] if n.get("id") == node_id)
+
+
+def _writes_of(monkeypatch, node_id: str) -> list[dict]:
+    """Every write of the dataflow from now on, as what it writes of the
+    loader *node_id*: its goal and the ids its dataset widgets hold, and its
+    Dataset Finder's record's status; filled as the writes come."""
+    write = dataflow_docs.write
+    seen: list[dict] = []
+
+    def _write(user_key, project_id, spec, *args, **kwargs):
+        node = next((n for n in (spec.get("dataflow") or {}).get("nodes") or [] if n.get("id") == node_id), {})
+        record = dr.source_record(spec, node_id) or {}
+        seen.append({"goal": node.get("goal"), "widgets": dataset_widget_ids(node), "status": record.get("status")})
+        return write(user_key, project_id, spec, *args, **kwargs)
+
+    monkeypatch.setattr(dataflow_docs, "write", _write)
+    return seen
+
+
+class TestAPickNamesWhatItPicked:
+    @pytest.fixture(autouse=True)
+    def _six_actions(self, monkeypatch):
+        monkeypatch.setattr(budgets, "SIMULATE_MAX_ACTIONS", 6)
+
+    @pytest.mark.parametrize("where", ["widget", "goal", "both"])
+    def test_the_pick_sets_the_widget_and_the_goals_id_to_the_picked_dataset_as_one_change(
+        self, client, user_and_token, tmp_curio, monkeypatch, where
+    ):
+        """The loader's Data widget, its goal or both name an id no listing
+        holds, the dataflow lists L, and the Finder's card offers L. The pick
+        of L sets the widget to L and the id the goal writes to L, and leaves
+        the goal's other words as they were, in the one write that records
+        the pick. The record keeps what the loader holds with the pick on it,
+        so nothing reads the widget as the user's change since the pick."""
+        user, token = user_and_token
+        listed = _a_dataset(user, "Bilby counts")
+        h = _Harness(client, user, token, monkeypatch,
+                     discover_replies=[_catalog_candidates((listed, "Bilby counts", 90))],
+                     dl_replies=[_reads(listed)])
+        _in_the_dataflow(h, listed)
+        _the_loader_names(h, h.ukey, widget=TYPO if where != "goal" else None,
+                          goal=INTENT.format(id=TYPO) if where != "widget" else None)
+        h.simulate("auto")
+        (card,) = _source_picks(h, h.att)
+        writes = _writes_of(monkeypatch, h.load)
+        picked = _pick_on(h, card["finderAttachmentId"], card.get("discoveryId"), [{"lane": "catalog", "key": listed}])
+        assert picked.status_code == 200, picked.get_data(as_text=True)
+        node = _loader(h.spec(), h.load)
+        if where != "goal":
+            assert dataset_widget_ids(node) == [listed], node.get("metadata")
+        if where != "widget":
+            assert node.get("goal") == INTENT.format(id=listed), node.get("goal")
+        assert TYPO not in json.dumps(node), node
+        # One change: the first write that names the pick on the loader is the
+        # write that records the pick, and no write before it changed the loader.
+        named = [at for at, written in enumerate(writes)
+                 if TYPO not in json.dumps(written) and (written["widgets"] or written["goal"])]
+        assert named, writes
+        assert writes[named[0]]["status"] in (dr.STATE_RESOLVED, dr.STATE_AWAITING_INSTALL), writes
+        assert all(TYPO in json.dumps(written) for written in writes[:named[0]]), writes
+        record = dr.source_record(h.spec(), h.load) or {}
+        assert (record.get("held") or {}).get("datasets") == dataset_widget_ids(node), record.get("held")
+
+    def test_the_goals_id_is_replaced_as_a_whole_word_and_its_other_words_stay(self):
+        """The goal writes the id at the end of a sentence and a longer id that
+        begins with it, which the loader names too, and a URL holding it, which
+        names no dataset: the pick replaces the ids the loader names, each
+        whole, keeps the sentence's period, and leaves the URL as it was."""
+        longer = f"{TYPO}9"
+        url = f"https://data.example.org/{TYPO}/rows.csv"
+        node = {"id": "n1", "goal": f"Load {TYPO}. Compare with {longer}, not with {url}."}
+        assert dr.name_the_pick(node, [{"lane": "catalog", "datasetId": "imported.xb1b2b3b4b5b6"}]) is True
+        assert node["goal"] == f"Load imported.xb1b2b3b4b5b6. Compare with imported.xb1b2b3b4b5b6, not with {url}."
+
+    def test_a_pick_that_names_no_dataset_yet_changes_nothing(self):
+        """A pick whose download still runs names no dataset, so the loader
+        keeps what it names until its landing."""
+        node = {"id": "n1", "goal": INTENT.format(id=TYPO), "metadata": {"widgets": [
+            {"type": "dataset", "name": "data", "label": "Data", "default": "", "value": TYPO}]}}
+        acquiring = dr.acquiring_pick({"name": "Areas", "sourceId": CHICAGO, "resourceId": "a"}, "job-1")
+        assert dr.name_the_pick(node, [acquiring]) is False
+        assert dataset_widget_ids(node) == [TYPO] and node["goal"] == INTENT.format(id=TYPO)
+
+
+class TestADownloadThatLandsNamesItself:
+    """A pick whose download outlasted the pick's wait names no dataset when it
+    is recorded; when the download lands, the dataset it landed as is named
+    on the loader the same way, in the settle's one write."""
+
+    def _spec(self, picks):
+        return {"dataflow": {
+            "nodes": [{"id": "n1", "goal": INTENT.format(id=TYPO), "metadata": {"widgets": [
+                {"type": "dataset", "name": "data", "label": "Data", "default": "", "value": TYPO}]}}],
+            "agentAttachments": [{
+                "attachmentId": "f1", "coord": "agent.curio.dataset-finder@1",
+                "target": {"kind": "node", "targetId": "n1"},
+                dr.RECORD_KEY: {"status": dr.STATE_AWAITING_INSTALL, "picks": picks},
+            }],
+        }}
+
+    def test_the_landed_dataset_is_named_on_the_loader(self):
+        spec = self._spec([dr.acquiring_pick({"name": "Areas", "sourceId": CHICAGO, "resourceId": "a"}, "job-1")])
+        assert dr.settle_acquisitions(spec, {(CHICAGO, "a"): "imported.xa1a2a3a4a5a6"}) == ["f1"]
+        node = _loader(spec, "n1")
+        assert dataset_widget_ids(node) == ["imported.xa1a2a3a4a5a6"], node["metadata"]
+        assert node["goal"] == INTENT.format(id="imported.xa1a2a3a4a5a6"), node["goal"]
+
+    def test_while_another_pick_still_waits_the_record_keeps_what_the_loader_holds_now(self):
+        """The other pick still downloads, so the loader waits: what the
+        record keeps of the loader holds the landed dataset, so the widget the
+        landing set reads as no change of the user's since."""
+        spec = self._spec([
+            dr.acquiring_pick({"name": "Areas", "sourceId": CHICAGO, "resourceId": "a"}, "job-1"),
+            dr.acquiring_pick({"name": "Wards", "sourceId": CHICAGO, "resourceId": "b"}, "job-2"),
+        ])
+        dr.settle_acquisitions(spec, {(CHICAGO, "a"): "imported.xa1a2a3a4a5a6"})
+        record = dr.source_record(spec, "n1")
+        assert record["status"] == dr.STATE_AWAITING_INSTALL
+        kept = dr.held_while_waiting(record) or {}
+        assert kept.get("datasets") == ["imported.xa1a2a3a4a5a6"], record.get("held")
+        assert dr.held_since(kept, _loader(spec, "n1")).datasets == frozenset()
