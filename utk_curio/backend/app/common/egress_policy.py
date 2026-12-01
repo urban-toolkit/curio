@@ -80,13 +80,15 @@ def _default_resolver(host: str) -> list[str]:
     return sorted({info[4][0] for info in infos})
 
 
-def trusted_host_of(url: str) -> tuple[str, int | None] | None:
-    """The ``(hostname, port)`` key of an OPERATOR-declared URL (dev/90 A2).
+def trusted_host_of(url: str) -> tuple[str, str, int | None] | None:
+    """The ``(scheme, hostname, port)`` key of an OPERATOR-declared URL (dev/90 A2).
 
     Only deployment configuration may mint this key (today: the
     ``CURIO_SEARCH_URL`` provider template) - never model output, and never a
-    catalog manifest. The host is read as :func:`check_url` reads the host it
-    compares with this key: lowercased, in the form DNS is asked it. None
+    catalog manifest. The URL is read as :func:`check_url` reads the URL it
+    compares with this key (:func:`_trusted_key`): its scheme, its host
+    lowercased in the form DNS is asked it, and its port as written. So the
+    same host and port over another scheme is not the operator's URL. None
     when the URL has no usable host or no single reading; a port that is not
     a number raises ``ValueError``, as ``urlsplit`` reads it.
     """
@@ -94,7 +96,12 @@ def trusted_host_of(url: str) -> tuple[str, int | None] | None:
     if parts is None or not parts.hostname:
         return None
     host = _dns_name(parts.hostname)
-    return None if host is None else (host, parts.port)
+    return None if host is None else (parts.scheme, host, parts.port)
+
+
+def _trusted_key(read) -> tuple[str, str, int | None]:
+    """The key :func:`trusted_host_of` mints, of a URL as :func:`_read` read it."""
+    return (read[0].scheme, read[1], read[2])
 
 
 def url_origin(url: str) -> tuple[str, str, int | None] | None:
@@ -254,18 +261,19 @@ def _at_or_under(path: str, root: str) -> bool:
 
 def check_url(
     url: str, *, resolver=None,
-    trusted_host: tuple[str, int | None] | None = None,
+    trusted_host: tuple[str, str, int | None] | None = None,
 ) -> tuple[bool, str]:
     """``(ok, reason)`` - scheme allowlist + post-DNS address policy, on the
     host every HTTP client Curio sends through reads in *url* (:func:`_read`):
     a URL with no single reading is refused before anything is resolved, and
     the name resolved is the one the client asks DNS.
 
-    ``trusted_host`` (dev/90 A2) exempts EXACTLY that (hostname, port) from
-    the address policy: the operator declared the host by configuring it, so
-    a loopback/private search provider (local SearXNG) is reachable. The
-    scheme allowlist still applies, and any OTHER host - including every
-    redirect hop off the provider - gets the full default-deny policy.
+    ``trusted_host`` (dev/90 A2) exempts EXACTLY that (scheme, hostname, port)
+    from the address policy: the operator declared the URL by configuring it,
+    so a loopback/private search provider (local SearXNG) is reachable. The
+    scheme allowlist still applies, and any OTHER scheme, host or port -
+    including every redirect hop off the provider - gets the full
+    default-deny policy.
     """
     resolver = resolver or _default_resolver
     try:
@@ -279,9 +287,9 @@ def check_url(
     read = _read(url)
     if read is None:
         return False, "the URL's host or port has no single reading"
-    host, port = read[1], read[2]
-    if trusted_host is not None and (host, port) == trusted_host:
-        return True, ""  # operator-declared provider host (dev/90 A2)
+    host = read[1]
+    if trusted_host is not None and _trusted_key(read) == trusted_host:
+        return True, ""  # operator-declared provider URL (dev/90 A2)
     try:
         public_addresses(host, resolver=resolver)
     except EgressRefused as refused:
@@ -341,18 +349,35 @@ def _address_is_public(address: str, host: str) -> tuple[bool, str]:
     return True, ""
 
 
+def _connection_socket(resp):
+    """The socket urllib3's connection of *resp* holds."""
+    return resp.raw._connection.sock  # type: ignore[attr-defined]
+
+
+def _response_socket(resp):
+    """The socket the stream *resp* reads from holds (``socket.makefile``'s
+    reader, under http.client's response)."""
+    return resp.raw._fp.fp.raw._sock  # type: ignore[attr-defined]
+
+
 def _peer_address(resp) -> str | None:
     """The IP this response is actually connected to, or None if unavailable.
 
-    Reaches through requests into urllib3's socket. Best-effort by nature: the
-    attribute chain is private and varies by version, so a None means "could
+    Reaches through requests into the socket: urllib3's connection holds it,
+    unless the response closes the connection (HTTP/1.0, or ``Connection:
+    close``), when http.client hands the socket to the response and the
+    stream the response reads from holds it. Best-effort by nature: the
+    attribute chains are private and vary by version, so a None means "could
     not confirm" rather than "not connected".
     """
-    try:
-        sock = resp.raw._connection.sock  # type: ignore[attr-defined]
-        return sock.getpeername()[0]
-    except Exception:  # noqa: BLE001 - any failure means "unknown"
-        return None
+    for reach in (_connection_socket, _response_socket):
+        try:
+            sock = reach(resp)
+            if sock is not None:
+                return sock.getpeername()[0]
+        except Exception:  # noqa: BLE001 - any failure means "unknown"
+            continue
+    return None
 
 
 def confirm_peer(resp, url: str, trusted_host=None) -> None:
@@ -372,12 +397,13 @@ def confirm_peer(resp, url: str, trusted_host=None) -> None:
     prevented, only its response is withheld. Closing that needs the
     connection-factory work.
 
-    The operator's host is exempt only as :func:`check_url` reads *url*
-    (:func:`_read`): a URL with no single reading is exempt from nothing.
+    The operator's URL is exempt only as :func:`check_url` reads *url*
+    (:func:`_read`, :func:`_trusted_key`): a URL with no single reading is
+    exempt from nothing.
     """
     read = _read(url)
     host = read[1] if read is not None else ""
-    if trusted_host is not None and read is not None and (host, read[2]) == trusted_host:
+    if trusted_host is not None and read is not None and _trusted_key(read) == trusted_host:
         return
     peer = _peer_address(resp)
     if peer is None:

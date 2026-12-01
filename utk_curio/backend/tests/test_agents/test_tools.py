@@ -1101,7 +1101,7 @@ class TestWebTools:
         assert "q=chicago%20heat%20dataset" in seen["url"]
         # The default names the host, so it is operator-trusted the same way a
         # configured one is - not because the model asked for it.
-        assert seen["trusted_host"] == ("api.duckduckgo.com", None)
+        assert seen["trusted_host"] == ("https", "api.duckduckgo.com", None)
 
     def test_a_template_without_the_placeholder_errors_honestly(self, monkeypatch):
         # The remaining misconfiguration: a template that cannot carry a query.
@@ -1258,7 +1258,7 @@ class TestWebSearchTrustedProvider:
             params={"q": "cool roofs in Chicago"},
         )
         assert status == "ok" and "18C" in text
-        assert seen["trusted_host"] == ("localhost", 8888)
+        assert seen["trusted_host"] == ("http", "localhost", 8888)
         assert "q=cool%20roofs%20in%20Chicago" in seen["url"]
 
     def test_web_fetch_never_passes_a_trusted_host(self, monkeypatch):

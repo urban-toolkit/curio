@@ -4,7 +4,9 @@ redirects and bodies, auditable. No test touches the network."""
 from __future__ import annotations
 
 import contextlib
+import threading
 import types
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
@@ -143,9 +145,9 @@ class TestTrustedHost:
 
     def test_trusted_host_of_parses_operator_urls(self):
         assert egress.trusted_host_of(
-            "http://localhost:8888/search?q={q}&format=json") == ("localhost", 8888)
+            "http://localhost:8888/search?q={q}&format=json") == ("http", "localhost", 8888)
         assert egress.trusted_host_of("https://searx.example/search?q={q}") == (
-            "searx.example", None)
+            "https", "searx.example", None)
         assert egress.trusted_host_of("not a url") is None
         assert egress.trusted_host_of("") is None
 
@@ -154,17 +156,17 @@ class TestTrustedHost:
         ok, reason = egress.check_url(url, resolver=self.LOCAL)
         assert not ok and "non-public address" in reason
         ok, reason = egress.check_url(
-            url, resolver=self.LOCAL, trusted_host=("localhost", 8888))
+            url, resolver=self.LOCAL, trusted_host=("http", "localhost", 8888))
         assert ok, reason
-        # The exemption is EXACT (hostname AND port): another port stays refused.
+        # The exemption is EXACT (scheme, hostname AND port): another port stays refused.
         ok, _ = egress.check_url(
-            url, resolver=self.LOCAL, trusted_host=("localhost", 9999))
+            url, resolver=self.LOCAL, trusted_host=("http", "localhost", 9999))
         assert not ok
 
     def test_trusted_host_never_bypasses_the_scheme_allowlist(self):
         ok, reason = egress.check_url(
             "file:///etc/passwd", resolver=self.LOCAL,
-            trusted_host=("localhost", None))
+            trusted_host=("file", "localhost", None))
         assert not ok and "scheme" in reason
 
     def test_fetch_works_against_a_trusted_local_provider(self):
@@ -172,7 +174,7 @@ class TestTrustedHost:
             "http://localhost:8888/search?q=paris&format=json",
             request_fn=lambda m, u: _response(body=b'{"results": []}'),
             resolver=self.LOCAL,
-            trusted_host=("localhost", 8888),
+            trusted_host=("http", "localhost", 8888),
         )
         assert result.status == 200 and '"results"' in result.body
 
@@ -189,7 +191,7 @@ class TestTrustedHost:
                 "http://localhost:8888/search?q=x",
                 request_fn=_request,
                 resolver=self.LOCAL,
-                trusted_host=("localhost", 8888),
+                trusted_host=("http", "localhost", 8888),
             )
 
     @pytest.mark.parametrize("url", [
@@ -205,18 +207,31 @@ class TestTrustedHost:
             asked.append(host)
             return ["10.0.0.9"]
 
-        trusted = ("localhost", 8888)
+        trusted = ("http", "localhost", 8888)
         exempt = egress.check_url(url, resolver=_resolve, trusted_host=trusted)[0] and not asked
         sent = dialed(url)
-        assert not exempt or (sent is not None and sent[1:] == trusted), (url, sent)
+        assert not exempt or (sent is not None and sent == trusted), (url, sent)
 
     def test_the_peer_check_exempts_only_the_host_the_client_sends_to(self):
-        trusted = ("localhost", 8888)
+        trusted = ("http", "localhost", 8888)
         egress.confirm_peer(_ConnectedTo("10.0.0.9"), "http://localhost:8888/search?q=x", trusted)
         with pytest.raises(egress.EgressRefused, match="non-public address"):
             egress.confirm_peer(
                 _ConnectedTo("10.0.0.9"), f"http://{ELSEWHERE}\\@localhost:8888/search?q=x", trusted,
             )
+
+    def test_the_exemption_holds_for_the_operators_scheme_only(self):
+        """The operator declared a URL, its scheme with it: the same host and
+        port over another scheme gets the full policy, in the address check
+        and in the peer check."""
+        trusted = egress.trusted_host_of("http://localhost:8888/search?q={q}&format=json")
+        ok, reason = egress.check_url("https://localhost:8888/search?q=x", resolver=self.LOCAL, trusted_host=trusted)
+        assert not ok and "non-public address" in reason
+        with pytest.raises(egress.EgressRefused, match="non-public address"):
+            egress.confirm_peer(_ConnectedTo("127.0.0.1"), "https://localhost:8888/search?q=x", trusted)
+        ok, reason = egress.check_url("http://localhost:8888/search?q=x", resolver=self.LOCAL, trusted_host=trusted)
+        assert ok, reason
+        egress.confirm_peer(_ConnectedTo("127.0.0.1"), "http://localhost:8888/search?q=x", trusted)
 
 
 class _ConnectedTo:
@@ -225,6 +240,109 @@ class _ConnectedTo:
     def __init__(self, address: str) -> None:
         sock = types.SimpleNamespace(getpeername=lambda: (address, 80))
         self.raw = types.SimpleNamespace(_connection=types.SimpleNamespace(sock=sock))
+
+
+class _HandedToTheResponse:
+    """A response that closes its connection (HTTP/1.0, or ``Connection:
+    close``), connected to *address*: http.client hands the socket to the
+    response, so urllib3's connection holds none, and the stream the
+    response reads from holds it (``fp.raw._sock``, what
+    ``socket.makefile`` makes)."""
+
+    def __init__(self, address: str) -> None:
+        sock = types.SimpleNamespace(getpeername=lambda: (address, 443))
+        stream = types.SimpleNamespace(raw=types.SimpleNamespace(_sock=sock))
+        self.raw = types.SimpleNamespace(
+            _connection=types.SimpleNamespace(sock=None), _fp=types.SimpleNamespace(fp=stream),
+        )
+
+
+class TestThePeerCheck:
+    """The address a response is connected to is checked once it is
+    connected, however the response treats its connection."""
+
+    URL = "https://data.example.gov/x"
+
+    def test_a_response_that_keeps_its_connection_is_checked(self):
+        with pytest.raises(egress.EgressRefused, match="non-public address"):
+            egress.confirm_peer(_ConnectedTo("10.0.0.9"), self.URL)
+        egress.confirm_peer(_ConnectedTo("93.184.216.34"), self.URL)
+
+    @pytest.mark.parametrize("address", ["10.0.0.9", "169.254.169.254", "127.0.0.1"])
+    def test_a_response_that_closes_its_connection_is_checked_too(self, address):
+        with pytest.raises(egress.EgressRefused, match="non-public address"):
+            egress.confirm_peer(_HandedToTheResponse(address), self.URL)
+
+    def test_a_public_peer_of_a_response_that_closes_its_connection_passes(self):
+        egress.confirm_peer(_HandedToTheResponse("93.184.216.34"), self.URL)
+
+
+class _Answer(BaseHTTPRequestHandler):
+    """A 200 with a small JSON body, over HTTP/1.1: the connection kept, or
+    closed after the answer for a path under ``/close``."""
+
+    protocol_version = "HTTP/1.1"
+
+    def do_GET(self):  # noqa: N802 - the handler's name for a GET
+        body = b"{}"
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        if self.path.startswith("/close"):
+            self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+class _AnswerOverHttp10(_Answer):
+    """The same answer over HTTP/1.0, which closes the connection after it."""
+
+    protocol_version = "HTTP/1.0"
+
+
+def _transports():
+    """Each transport that sends a request and checks its peer: the agents'
+    fetch and download, and the Discovery Catalog's metadata."""
+    from utk_curio.backend.app.discovery.infrastructure import transport
+
+    return {
+        "fetch": egress._default_request,
+        "download": egress._default_stream_request,
+        "metadata": transport._metadata_request,
+    }
+
+
+class TestThePeerCheckOverARealConnection:
+    """Each transport reads the peer of a real connection on 127.0.0.1, which
+    the address policy refuses, whatever the response does with the
+    connection: so a URL whose name the check saw public but whose connection
+    reached loopback is refused."""
+
+    @pytest.fixture
+    def urls(self, monkeypatch):
+        for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
+            monkeypatch.delenv(name, raising=False)
+        servers = [ThreadingHTTPServer(("127.0.0.1", 0), handler) for handler in (_Answer, _AnswerOverHttp10)]
+        for server in servers:
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+        one_one, one_oh = (server.server_address[1] for server in servers)
+        yield {
+            "kept": f"http://127.0.0.1:{one_one}/kept",
+            "closed": f"http://127.0.0.1:{one_one}/close",
+            "http/1.0": f"http://127.0.0.1:{one_oh}/one-oh",
+        }
+        for server in servers:
+            server.shutdown()
+            server.server_close()
+
+    @pytest.mark.parametrize("transport", ["fetch", "download", "metadata"])
+    @pytest.mark.parametrize("answer", ["kept", "closed", "http/1.0"])
+    def test_each_transport_checks_the_peer_of_each_answer(self, urls, transport, answer):
+        with pytest.raises(egress.EgressRefused, match="non-public address"):
+            _transports()[transport]("GET", urls[answer])
 
 
 # ---------------------------------------------------------------------------

@@ -54,6 +54,7 @@ from utk_curio.backend.app.common.egress_policy import (  # noqa: F401 - re-expo
     check_url,
     confirm_peer,
     trusted_host_of,
+    url_host,
     url_origin,
 )
 from utk_curio.backend.app.agents.domain import agent_text
@@ -255,6 +256,21 @@ def _content_type(headers: dict) -> str:
     return str(headers.get("Content-Type") or headers.get("content-type") or "")
 
 
+def _carries(url: str, values) -> bool:
+    """Whether *url* holds one of *values*: as written, or as a URL encodes
+    it (``quote``, or ``quote_plus`` as ``urlencode`` writes a query), read
+    as written and decoded."""
+    from urllib.parse import quote, quote_plus, unquote, unquote_plus
+
+    readings = (url, unquote(url), unquote_plus(url))
+    for value in values:
+        text = str(value)
+        forms = {text, quote(text, safe=""), quote_plus(text)} if text else set()
+        if any(form in reading for form in forms for reading in readings):
+            return True
+    return False
+
+
 def _hop_headers(headers: dict | None, secret_headers: dict | None, current: str, first: str) -> dict:
     """What one hop sends: *headers* always, *secret_headers* only while the
     hop is on the origin the request started at.
@@ -277,7 +293,7 @@ def fetch(
     request_fn=None,
     resolver=None,
     audit: list | None = None,
-    trusted_host: tuple[str, int | None] | None = None,
+    trusted_host: tuple[str, str, int | None] | None = None,
     budget: "CallBudget | None" = None,
     headers: dict | None = None,
     params: dict | None = None,
@@ -299,6 +315,10 @@ def fetch(
 
     ``secret_headers`` (a source's key) go only to hops on the origin *url*
     starts at; a redirect elsewhere gets ``headers`` alone.
+
+    ``params`` are a keyed probe's query, which holds a saved key: they go
+    only to *url*'s host, so a redirect to another host whose URL carries
+    one of their values is refused, never followed.
     """
     request_fn = request_fn or _default_request
     started = time.monotonic()
@@ -326,6 +346,10 @@ def fetch(
         status, resp_headers, body, location = request_fn(method, current, **extra)
         following = _next_redirect(status, location, current, redirects)
         if following is not None:
+            if params and url_host(following) != url_host(url) and _carries(following, params.values()):
+                raise EgressRefused(
+                    "the answer redirects to another host with the request's key in its URL: not followed"
+                )
             redirects += 1
             current = following
             continue
@@ -364,7 +388,7 @@ def download(
     request_fn=None,
     resolver=None,
     audit: list | None = None,
-    trusted_host: tuple[str, int | None] | None = None,
+    trusted_host: tuple[str, str, int | None] | None = None,
     budget: "CallBudget | None" = None,
     headers: dict | None = None,
     timeout_s: int = DOWNLOAD_TIMEOUT_S,
