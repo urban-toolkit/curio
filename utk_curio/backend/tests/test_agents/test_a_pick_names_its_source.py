@@ -319,13 +319,25 @@ class TestMorePicksThanWidgets:
         node = _loader(spec, "n1")
         assert (_held(node), node["goal"]) == ([PICK2, PICK], f"Load {PICK2} and {PICK}"), node
 
+    def test_a_dataset_two_picks_name_counts_once(self):
+        """From the delta review: a pick of a Data Catalog dataset, a pick of
+        a row whose download had landed as that same dataset before the pick,
+        and another dataset, for two widgets: the widgets take the two
+        datasets, as on main, never the same one twice."""
+        spec = _spec(f"Load {TYPO} and {OTHER}", widgets=[("data", TYPO), ("more", OTHER)])
+        landed_before = dr.acquired_pick({"name": "a", "sourceId": CHICAGO, "resourceId": "a"}, PICK)
+        dr.record_selection(spec, "f1", [_catalog_pick(PICK), landed_before, _catalog_pick(PICK2)], listing=set())
+        node = _loader(spec, "n1")
+        assert (_held(node), node["goal"]) == ([PICK, PICK2], f"Load {PICK} and {PICK2}"), node
+
 
 class TestADownloadThatFailsAfterThePick:
     """From the review of step 5.30: a pick whose download fails after the
     pick's wait is no pick of the loader any more, so what waited for it is
-    named by the picks left, as if it had never been picked: the loader's one
-    Data widget takes the first of them, and its goal's word for what the
-    pick replaced gives way to them once nothing downloads."""
+    named by the picks left: the loader's one Data widget takes the first of
+    them, a widget among several one that no widget holds, and the goal's
+    word for what the pick replaced gives way to them once nothing
+    downloads."""
 
     @pytest.mark.parametrize("order", ["download first", "catalog first"])
     def test_the_loaders_one_widget_and_its_goal_name_the_pick_left(self, order):
@@ -354,6 +366,23 @@ class TestADownloadThatFailsAfterThePick:
         dr.settle_failed_downloads(spec, {"job-b": "the portal answered 404"})
         node = _loader(spec, "n1")
         assert (_held(node), node["goal"]) == ([LANDED], INTENT.format(id=LANDED)), node
+
+    @pytest.mark.parametrize("order", ["download first", "download second"])
+    def test_a_widget_whose_download_failed_takes_a_pick_no_widget_holds(self, order):
+        """From the delta review: two widgets and three picks, a download
+        among them, which fails. The widget the download paired with takes the
+        pick left that neither widget holds, never the one the other widget
+        took, and the goal names what each widget holds."""
+        spec = _spec(f"Load {TYPO} and {OTHER}", widgets=[("data", TYPO), ("more", OTHER)])
+        picks = [_downloading("a"), _catalog_pick(PICK), _catalog_pick(PICK2)]
+        if order == "download second":
+            picks[0], picks[1] = picks[1], picks[0]
+        dr.record_selection(spec, "f1", picks, listing=set())
+        dr.settle_failed_downloads(spec, {"job-a": "the portal answered 404"})
+        node = _loader(spec, "n1")
+        held = _held(node)
+        assert sorted(held) == sorted([PICK, PICK2]), node["metadata"]
+        assert node["goal"] == f"Load {held[0]} and {held[1]}", node["goal"]
 
     def test_a_loader_the_user_changed_since_the_pick_keeps_what_the_user_gave_it(self):
         """Guard: as a landing does, a failure names nothing on a loader whose
