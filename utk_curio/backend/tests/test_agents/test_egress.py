@@ -567,12 +567,13 @@ class TestAChunkSizeLineIsReadNoFurtherThanItsBound:
 
 class _RecordsAuthorization(BaseHTTPRequestHandler):
     """A JSON 200 that keeps the ``Authorization`` header each request came
-    with, None for a request with none."""
+    with, None for a request with none, and its ``Accept-Encoding``."""
 
     protocol_version = "HTTP/1.1"
 
     def do_GET(self):  # noqa: N802 - the handler's name for a GET
         self.server.seen.append(self.headers.get("Authorization"))
+        self.server.codings.append(self.headers.get("Accept-Encoding"))
         body = b"{}"
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
@@ -594,8 +595,16 @@ class TestNoCredentialOfTheEnvironmentIsSent:
     def server(self, no_proxy):
         servers = _serve(_RecordsAuthorization)
         servers[0].seen = []
+        servers[0].codings = []
         yield servers[0]
         _stop(servers)
+
+    @pytest.mark.parametrize("transport, asked", [("fetch", "gzip"), ("download", "identity"), ("metadata", "identity")])
+    def test_each_transport_asks_only_for_the_coding_it_reads(self, server, transport, asked):
+        """A fetch reads one gzip layer; a download and Discovery's metadata
+        ask for the body as it is."""
+        _answered(transport, f"http://127.0.0.1:{server.server_address[1]}/data")
+        assert server.codings == [asked]
 
     @pytest.mark.parametrize("transport", ["fetch", "download", "metadata"])
     @pytest.mark.parametrize("entry", ["default", "machine 127.0.0.1"])
@@ -691,6 +700,67 @@ class TestEveryRequestEndsByItsDeadline:
         assert time.monotonic() - started < self.DEADLINE + 3
 
 
+#: Addresses no connection to which is ever answered (TEST-NET-3).
+_SILENT = [f"203.0.113.{n}" for n in range(1, 7)]
+
+
+class TestTheDeadlineCoversTheConnection:
+    """A request ends by its deadline before its connection is made too: when
+    its host's name gives many addresses and none of them answers, and when
+    a lookup of its name does not answer. No socket leaves the process: the
+    lookup and the dial are stood in for."""
+
+    DEADLINE = 1.5
+    URL = "http://slow.example/data"
+
+    @pytest.fixture
+    def silent(self, monkeypatch):
+        import socket
+
+        from utk_curio.backend.app.discovery.infrastructure import transport
+
+        monkeypatch.setattr(egress, "DEADLINE_S", self.DEADLINE)
+        monkeypatch.setattr(egress, "DOWNLOAD_DEADLINE_S", self.DEADLINE)
+        for module, name in ((egress, "TIMEOUT_S"), (egress, "DOWNLOAD_TIMEOUT_S"), (transport, "METADATA_TIMEOUT_S")):
+            monkeypatch.setattr(module, name, 1)
+
+        def _lookup(host, port, *args, **kwargs):
+            addresses = [host] if host[0].isdigit() else _SILENT
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, port)) for address in addresses]
+
+        def _never_answered(sock, address):
+            time.sleep(sock.gettimeout() or 0)
+            raise TimeoutError("timed out")
+
+        monkeypatch.setattr(socket, "getaddrinfo", _lookup)
+        monkeypatch.setattr(socket.socket, "connect", _never_answered)
+        return monkeypatch
+
+    @pytest.mark.parametrize("transport", ["fetch", "download", "metadata"])
+    def test_many_addresses_that_never_answer_end_by_the_deadline(self, silent, transport):
+        started = time.monotonic()
+        with pytest.raises(egress.EgressRefused, match="deadline"):
+            _answered(transport, self.URL)
+        assert time.monotonic() - started < self.DEADLINE + 3
+
+    @pytest.mark.parametrize("lookup", ["policy", "connection"])
+    def test_a_lookup_that_does_not_answer_ends_by_the_deadline(self, silent, lookup):
+        import socket
+
+        def _slow(host, *args, **kwargs):
+            time.sleep(6)
+            return ["93.184.216.34"] if lookup == "policy" else []
+
+        started = time.monotonic()
+        with pytest.raises(egress.EgressRefused, match="deadline"):
+            if lookup == "policy":
+                egress.fetch(self.URL, resolver=_slow)
+            else:
+                silent.setattr(socket, "getaddrinfo", _slow)
+                _answered("fetch", self.URL)
+        assert time.monotonic() - started < self.DEADLINE + 3
+
+
 @functools.cache
 def _gzip_of_zeros(size: int) -> bytes:
     """A gzip stream of *size* zero bytes, made a MiB at a time."""
@@ -699,17 +769,36 @@ def _gzip_of_zeros(size: int) -> bytes:
     return b"".join([packer.compress(block) for _ in range(size // len(block))] + [packer.flush()])
 
 
+@functools.cache
+def _coded(path: str) -> tuple[str, bytes]:
+    """The ``Content-Encoding`` and the body of each coded answer
+    :class:`_Compressed` sends, by its path: one gzip layer that expands to
+    :data:`_Compressed.EXPANDED` bytes; three gzip layers; a deflate stream
+    of empty blocks, which decodes to nothing however long it is; and a
+    coding no transport asks for."""
+    if path == "/gzip3":
+        import gzip
+
+        return "gzip, gzip, gzip", gzip.compress(gzip.compress(_gzip_of_zeros(16 * 1024 * 1024)))
+    if path == "/deflate":
+        empty = bytes([0x78, 0x9C]) + bytes([0, 0, 0, 0xFF, 0xFF]) * 13000 + bytes([3, 0])
+        return "deflate", empty + zlib.adler32(b"").to_bytes(4, "big")
+    if path == "/br":
+        return "br", b"no brotli stream"
+    return "gzip", _gzip_of_zeros(_Compressed.EXPANDED)
+
+
 class _Compressed(BaseHTTPRequestHandler):
-    """A small gzip answer that expands to :data:`EXPANDED` bytes."""
+    """A coded answer, as :func:`_coded` makes it for the path asked."""
 
     protocol_version = "HTTP/1.1"
     EXPANDED = 64 * 1024 * 1024
 
     def do_GET(self):  # noqa: N802 - the handler's name for a GET
-        body = _gzip_of_zeros(self.EXPANDED)
+        coding, body = _coded(self.path)
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Encoding", "gzip")
+        self.send_header("Content-Encoding", coding)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         try:
@@ -728,16 +817,17 @@ class TestACompressedAnswerIsDecodedNoFurtherThanTheBound:
     once, and the backend asks for 2.6 or later."""
 
     @pytest.fixture
-    def compressed(self, no_proxy):
+    def server(self, no_proxy):
         _gzip_of_zeros(_Compressed.EXPANDED)
         servers = _serve(_Compressed)
-        yield f"http://127.0.0.1:{servers[0].server_address[1]}/compressed"
+        yield f"http://127.0.0.1:{servers[0].server_address[1]}"
         _stop(servers)
 
     @pytest.mark.parametrize("transport", ["fetch", "download", "metadata"])
-    def test_a_small_gzip_answer_is_cut_at_the_bound(self, compressed, transport):
+    def test_a_small_gzip_answer_is_cut_at_the_bound(self, server, transport):
         from utk_curio.backend.app.discovery.infrastructure.transport import MAX_METADATA_BYTES
 
+        compressed = f"{server}/compressed"
         trusted = egress.trusted_host_of(compressed)
         tracemalloc.start()
         try:
@@ -755,6 +845,14 @@ class TestACompressedAnswerIsDecodedNoFurtherThanTheBound:
             tracemalloc.stop()
         assert read <= bound
         assert peak < 16 * 1024 * 1024, f"decoding took {peak} bytes at its peak: it went past the bound"
+
+    @pytest.mark.parametrize("transport", ["fetch", "download", "metadata"])
+    @pytest.mark.parametrize("path", ["/gzip3", "/deflate", "/br"])
+    def test_an_answer_coded_otherwise_than_one_gzip_layer_is_refused(self, server, transport, path):
+        """Several layers, deflate or a coding no transport asks for: refused
+        before any of the body is read, in Curio's words."""
+        with pytest.raises(egress.EgressRefused, match="is coded as"):
+            _answered(transport, f"{server}{path}")
 
     def test_the_backend_asks_for_a_urllib3_that_decodes_no_further_than_a_read(self):
         """Both lists of the backend's libraries ask for urllib3 2.6 or later."""
@@ -1115,9 +1213,10 @@ SHORT = "k3y+4"
 
 class TestAShortKeyIsMatchedOnlyWhole:
     """A key shorter than 8 characters is a part of many words. A redirect to
-    another origin is refused when its URL carries such a key as a whole path
-    segment or query value, as written or escaped, and followed when the key
-    is only a part of a longer one."""
+    another origin is refused when its URL carries such a key as a whole
+    piece of it, as written or escaped: a path segment or one of its
+    parameters, a query piece, name or value, a host label, a user name or a
+    password. It is followed when the key is only a part of a longer word."""
 
     def _fetch(self, location: str) -> list:
         seen = []
@@ -1137,9 +1236,16 @@ class TestAShortKeyIsMatchedOnlyWhole:
         f"https://cdn.example.net/a/{quote(SHORT, safe='')}/b",
         f"https://cdn.example.net/a?k={SHORT}",
         f"https://cdn.example.net/a?x=1&k={quote(quote(SHORT, safe=''), safe='')}",
+        f"https://u:{SHORT}@cdn.example.net/file",
+        f"https://{SHORT}:p@cdn.example.net/file",
+        f"https://{SHORT}.cdn.example.net/file",
+        f"https://cdn.example.net/file?{SHORT}",
+        f"https://cdn.example.net/file?{SHORT}=1",
+        f"https://cdn.example.net/{SHORT};v=1/file",
+        f"https://cdn.example.net/file;{SHORT}",
     ])
     def test_a_redirect_that_carries_it_whole_is_not_followed(self, location):
-        with pytest.raises(egress.EgressRefused):
+        with pytest.raises(egress.EgressRefused, match="with the request's key in its URL"):
             self._fetch(location)
 
     @pytest.mark.parametrize("location", [

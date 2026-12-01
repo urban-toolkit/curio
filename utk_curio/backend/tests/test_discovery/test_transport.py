@@ -426,8 +426,9 @@ def _holds_a_part(text: str, value: str) -> bool:
 class TestNoKeyInWhatTheTransportSays:
     """A source's key, a query key or a header key, is taken out of every
     text the transport hands back, in each form a URL or JSON writes it: a
-    listing's error, a download's error, and a download's final URL after a
-    redirect on the source's own origin, which carries the key."""
+    listing's error, a download's error, a download's final URL after a
+    redirect on the source's own origin, which carries the key, the final
+    URL the caller's look before the body gets, and that look's refusal."""
 
     @pytest.mark.parametrize("form", list(FORMS))
     @pytest.mark.parametrize("credential", list(CREDENTIALS))
@@ -460,6 +461,40 @@ class TestNoKeyInWhatTheTransportSays:
                                                      credential=CREDENTIALS[credential])
         assert not _holds_a_part(result.final_url, SECRET), result.final_url
         assert not any(_holds_a_part(str(value), SECRET) for value in result.audit.values()), result.audit
+
+    @pytest.mark.parametrize("credential", list(CREDENTIALS))
+    def test_the_look_before_the_body_is_handed_a_final_url_with_no_key(self, wire, credential):
+        """The caller's look at the answer before its body (``before_body``)
+        gets its final URL with the key taken out: here a redirect on the
+        source's own origin to a path that holds the key."""
+        url = "https://portal.example/file.csv"
+        sent = T._keyed(url, CREDENTIALS[credential])[0]
+        moved = f"https://portal.example/{quote(SECRET, safe='')}/file.csv"
+        wire({sent: (302, {"Location": moved}, b""), moved: (200, {"Content-Length": "8"}, b"a,b\n1,2\n")})
+        handed = []
+        T.HttpDiscoveryTransport().download(url, [].append, max_bytes=100, credential=CREDENTIALS[credential],
+                                            before_body=lambda headers, final_url: handed.append(final_url))
+        assert handed and not any(_holds_a_part(final_url, SECRET) for final_url in handed), handed
+
+    @pytest.mark.parametrize("credential", list(CREDENTIALS))
+    def test_a_refusal_before_the_body_holds_no_key(self, wire, credential):
+        """The caller's own refusal from that look, which names the file the
+        answer names (its ``Content-Disposition``, which echoes the key
+        here), comes back with the key taken out."""
+        from utk_curio.backend.app.discovery.domain.errors import UnsupportedFormatError
+
+        url = "https://portal.example/file.csv"
+        sent = T._keyed(url, CREDENTIALS[credential])[0]
+        named = {"Content-Disposition": f'attachment; filename="{SECRET}.7z"', "Content-Length": "8"}
+        wire({sent: (200, named, b"a,b\n1,2\n")})
+
+        def _refuses(headers, final_url):
+            raise UnsupportedFormatError(f"'{headers['Content-Disposition']}' is a 7z archive")
+
+        with pytest.raises(UnsupportedFormatError) as refused:
+            T.HttpDiscoveryTransport().download(url, [].append, max_bytes=100, credential=CREDENTIALS[credential],
+                                                before_body=_refuses)
+        assert not _holds_a_part(str(refused.value), SECRET), str(refused.value)
 
 
 def _cancels():
