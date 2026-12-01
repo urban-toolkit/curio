@@ -375,6 +375,13 @@ class CredentialedTransport:
     def calls(self):
         return getattr(self._inner, "calls", [])
 
+    def without_keys(self, text: str | None) -> str | None:
+        """*text*, a name Curio makes of what the source answered, such as a
+        downloaded file's, with the source's key taken out (:func:`_redact`),
+        however the name was made: the answer's texts hold no key as the
+        transport hands them back, but a name made of them can spell one."""
+        return _redact(text, _keys(self._credential))
+
     def _for(self, url: str, credential: str | None) -> str | None:
         if credential:
             return credential

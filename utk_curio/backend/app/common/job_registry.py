@@ -58,16 +58,17 @@ FAILURE_TEXT_CHARS = 300
 
 def failure_text(text: object, redact_values: dict | None) -> str:
     """*text*, what a failure says, as a job's ``error`` event keeps it: each
-    of *redact_values* taken out by the one redactor's rule for a kept text
-    (``redaction.redact_text``), which replaces it whole when it still holds
-    one once its escapes are read, then cut to :data:`FAILURE_TEXT_CHARS`.
-    Taken out before the cut, so no part of a value outlives it. Every text
-    of a failure a job's work keeps goes through it: the events of
-    :meth:`JobRegistry.fail` and of a generator that raised, and a dataflow
-    run's error (``runs/service.py``)."""
-    from utk_curio.common.redaction import redact_text
+    of *redact_values* taken out by the one redactor's rule for a kept text,
+    which replaces it whole when it still holds one once its escapes are
+    read, then cut to :data:`FAILURE_TEXT_CHARS`, a cut that leaves one
+    standing whole replaced too (``redaction.redact_cut``). Taken out before
+    the cut, so no part of a value outlives it. Every text of a failure a
+    job's work keeps goes through it: the events of :meth:`JobRegistry.fail`
+    and of a generator that raised, and a dataflow run's error
+    (``runs/service.py``)."""
+    from utk_curio.common.redaction import redact_cut
 
-    return (redact_text("" if text is None else str(text), redact_values) or "")[:FAILURE_TEXT_CHARS]
+    return redact_cut(text, redact_values, FAILURE_TEXT_CHARS)
 
 
 def app_context_at_hand() -> Callable | None:

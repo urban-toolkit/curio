@@ -34,7 +34,7 @@ from urllib.parse import urlparse
 
 from utk_curio.backend.app.agents.domain import labels
 from utk_curio.backend.app.agents.infrastructure import egress
-from utk_curio.common.redaction import redact_text, redact_tree
+from utk_curio.common.redaction import redact_cut, redact_text, redact_tree
 
 _SAMPLE_KEYS_MAX = 12
 _DETAIL_MAX = 200
@@ -120,10 +120,10 @@ def _sent_keys(headers, params) -> dict:
 
 
 def _cut(text: str, limit: int, keys: dict) -> str:
-    """*text* with *keys* redacted (``redaction.redact_text``), then cut to
-    *limit*: never cut first, which could leave part of a key no redaction
-    recognises."""
-    return (redact_text(text, keys) or "")[:limit]
+    """*text* with *keys* redacted, then cut to *limit*
+    (``redaction.redact_cut``): never cut first, which could leave part of a
+    key no redaction recognises, and no key standing whole where it ends."""
+    return redact_cut(text, keys, limit)
 
 
 def verify_endpoint(url: str, *, request_fn=None, resolver=None, budget=None,

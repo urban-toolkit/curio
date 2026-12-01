@@ -175,6 +175,11 @@ class DiscoveryAcquire:
 
         bound = min(manifest.capabilities.max_download_bytes, MAX_DISCOVERY_DOWNLOAD_BYTES)
         transport = self._transport_for(manifest)
+        # The names Curio makes of what the source answered, with the
+        # source's key taken out however a name spells it: the transport
+        # hands back texts that hold none, but a file's name made safe, or a
+        # file an archive names, can spell it.
+        without_keys = getattr(transport, "without_keys", None) or (lambda text: text)
 
         tmp_dir = self._tmp_dir()
         tmp_path = tmp_dir / f"{validate_component(_token())}.part"
@@ -250,7 +255,7 @@ class DiscoveryAcquire:
                         stage("Converting the GTFS feed…")
                     dataset = self._add_feed(
                         unpacked, work,
-                        prefix=(title or "").strip() or default_title or "GTFS feed",
+                        prefix=without_keys((title or "").strip() or default_title or "GTFS feed"),
                         discovery_source=discovery_source,
                         check=check,
                     )
@@ -295,11 +300,12 @@ class DiscoveryAcquire:
 
             # The file moves into the Data Catalog as it is, never through
             # memory: the install consumes the temp file.
+            filename = _named_without_keys(filename, fmt_detected, without_keys)
             dataset = self._install_path(
                 source_path,
                 filename,
                 fmt_detected,
-                title=title or (default_title or filename),
+                title=without_keys(title or (default_title or filename)),
                 discovery_source=discovery_source,
             )
         except _Cancelled:
@@ -549,6 +555,16 @@ def _archive_of(
         inner = archives.gzip_member_name(name, head)
         return ("gzip", inner) if sniffed == "gzip" else (None, inner)
     return None, None
+
+
+def _named_without_keys(name: str, fmt: str, without_keys: Callable[[str], str]) -> str:
+    """*name*, the file a download is stored under, with the source's key
+    taken out however the name spells it (*without_keys*), made a safe name
+    again with its format's extension (``resolve_format``)."""
+    kept = without_keys(name)
+    if kept == name:
+        return name
+    return resolve_format(declared=fmt, final_url="", headers={}, allowed=(fmt,), filename=kept)[1]
 
 
 def _without_archive_suffix(name: str) -> str:
