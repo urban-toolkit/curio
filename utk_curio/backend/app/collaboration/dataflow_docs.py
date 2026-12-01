@@ -1276,8 +1276,8 @@ def _base_at_open(folder: Path, file: "storage.SpecFile", pointer: dict, *,
     a write beside the doc then read against it, taking a change back. So
     when the doc holds what the file holds, an open pairs the file's
     revision with the place its log ends (:func:`_load`); when it does not,
-    the doc is due to write the file, and its write names a pair that
-    holds.
+    the doc is due to write the file, and once a write of it lands, the
+    pointer names a pair that holds.
 
     A file that reads as the log at the place the pointer names as one a
     write of the spec was under way from (``writing``, :func:`_written`) is
@@ -2548,9 +2548,9 @@ def _written_once_logged(entry: _OpenDoc, file: "storage.SpecFile", spec: dict, 
     pointer around it, that then fails, as on a full disk, is logged, not
     raised: the doc stays due, and its next write holds the change. What only
     the file keeps, *spec*'s members beside the doc and the history sections
-    *history*, is kept once the file holds it: when the write changed any of
-    it and the file did not take it, the failure is raised, as that part is
-    not kept."""
+    *history*, is kept once the file holds it: when the write changed a
+    member beside the doc, or puts history sections on record, and the file
+    did not take it, the failure is raised, as that part is not kept."""
     revision = entry.revision
     try:
         _written(entry, file, spec, history=history)
