@@ -472,12 +472,14 @@ def pick_plan(node: dict | None, picks, replaced) -> dict | None:
     Catalog dataset, now or once its download lands.
 
     The picks that name a dataset count in the order they were picked, a
-    download still running among them. The loader's one widget, or the one
-    of several that holds a replaced id, takes the first of them whatever it
-    holds. Several that hold a replaced id take one pick each, in their
-    order, and a widget no pick is left for keeps what it holds; the picks
-    left over are named in the goal (:func:`name_the_pick`). Ids are read
-    bare (:func:`_bare_ids`). So a pick lands on its own widget beside a
+    download still running among them. The widgets that take them are the
+    loader's one widget, whatever it holds, or those of several that hold a
+    replaced id; each takes, in their order, a pick whose dataset no other
+    Data widget holds, by the rule a widget whose download failed takes one
+    by (:func:`_picks_left_for`): once there is none, a widget of several
+    keeps what it holds, and the one takes the first pick. The picks left
+    over are named in the goal (:func:`name_the_pick`). Ids are read bare
+    (:func:`_bare_ids`). So a pick lands on its own widget beside a
     download, and the download, which names its dataset only when it lands,
     lands on its own. A download that fails is no pick any more: each widget
     that waited for it takes a pick left that no widget holds or waits for,
@@ -492,11 +494,27 @@ def pick_plan(node: dict | None, picks, replaced) -> dict | None:
     targets = list(range(len(held))) if len(held) == 1 else [
         at for at, value in enumerate(held) if isinstance(value, str) and source_grounding.bare_dataset_id(value) in gone
     ]
+    beside = _bare_ids(value for at, value in enumerate(held) if at not in targets)
+    taken = _picks_left_for(len(targets), sources, beside, [], several=len(targets) > 1)
     goal = node.get("goal") if isinstance(node.get("goal"), str) else ""
     return {"targets": [
-        {"at": at, "held": held[at], "pick": _pick_key(sources[order]) if order < len(sources) else None}
-        for order, at in enumerate(targets)
+        {"at": at, "held": held[at], "pick": None if pick is None else _pick_key(pick)}
+        for at, pick in zip(targets, taken)
     ], "beyond": _the_word_beyond(goal, [held[at] for at in targets], gone)}
+
+
+def _picks_left_for(count: int, sources: list[dict], held_ids: set[str], kept: list, *, several: bool) -> list:
+    """The picks *count* widgets take, in their order, of *sources*, the
+    picks that name a dataset in the order picked: each the next pick whose
+    dataset no other Data widget holds (*held_ids*, read bare) and that no
+    other widget kept (*kept*). Once there is none, a widget of *several*
+    takes none (None) and keeps what it holds, and the loader's one widget
+    takes the first pick no other widget holds, else the first pick. The one
+    rule of the pick (:func:`pick_plan`) and of a pick left once a download
+    failed (:func:`_plan_for_the_picks_left`)."""
+    unheld = [pick for pick in sources if not (_bare_ids([pick.get("datasetId")]) & held_ids)]
+    free = [pick for pick in unheld if not any(pick is own for own in kept)]
+    return [free.pop(0) if free else (None if several else (unheld or sources)[0]) for _ in range(count)]
 
 
 def _the_word_beyond(goal: str, held: list, gone: set[str]) -> str | None:
@@ -516,8 +534,9 @@ def _plan_for_the_picks_left(node: dict | None, picks, replaced, plan: object) -
     that hold what they held when the pick was made, each whose own pick
     lives (:func:`_the_pick_of`) keeps it, and each no pick was left for
     keeps what it holds. Each whose download failed takes, in the order
-    picked, a pick that no other widget holds and no other widget waits for:
-    a pick that only a waiting widget holds counts as unheld. Once there is none,
+    picked, a pick that no other widget holds and no other widget waits for,
+    by the rule of the pick (:func:`_picks_left_for`): a pick that only a
+    waiting widget holds counts as unheld. Once there is none,
     a widget of several that the picks went one to each of keeps what it
     holds, as one no pick was left for does; the one widget that took the
     first pick takes the first pick no other widget holds, else the first
@@ -548,12 +567,15 @@ def _plan_for_the_picks_left(node: dict | None, picks, replaced, plan: object) -
     waiting = {target.get("at") for target in planned if _waits(target)}
     held_ids = _bare_ids(value for at, value in enumerate(holds) if at not in waiting)
     kept = [_the_pick_of(picks, target.get("pick")) for target in planned if _waits(target)]
-    unheld = [pick for pick in sources if not (_bare_ids([pick.get("datasetId")]) & held_ids)]
-    free = [pick for pick in unheld if not any(pick is own for own in kept)]
+    failed = [
+        target for target in planned
+        if _waits(target) and target.get("pick") is not None and _the_pick_of(picks, target["pick"]) is None
+    ]
+    given = iter(_picks_left_for(len(failed), sources, held_ids, kept, several=several))
     targets: list[dict] = []
     for target in planned:
-        if _waits(target) and target.get("pick") is not None and _the_pick_of(picks, target["pick"]) is None:
-            pick = free.pop(0) if free else (None if several else (unheld or sources)[0])
+        if any(target is lost for lost in failed):
+            pick = next(given)
             target = {"at": target["at"], "held": target.get("held"), "pick": None if pick is None else _pick_key(pick)}
         targets.append(target)
     return {"targets": targets, **({"beyond": plan["beyond"]} if "beyond" in plan else {})}
