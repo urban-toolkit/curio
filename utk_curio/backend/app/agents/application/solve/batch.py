@@ -1645,8 +1645,11 @@ class SolveBatch:
         node's rounds, its builder's dataflow block and its Dataset Finder
         decide on a read that works, which the batch then keeps for the rest
         of its pass: a node whose rounds start after it reads it no more. The
-        check and the read hold the batch's lock, so two nodes' threads never
-        both read."""
+        check is made again holding the batch's lock, with the read, so two
+        nodes' threads never both read, and a node takes no lock once the
+        listing was read."""
+        if self.solve_ground.get("catalog_read", True):
+            return
         with self.dataset_lookups:
             if not self.solve_ground.get("catalog_read", True):
                 self._read_the_data_catalog_again()
@@ -1822,9 +1825,11 @@ class SolveBatch:
         return None
 
     def _dataflow_block(self, node_id: str) -> str | None:
-        """The dataflow block of *node_id*'s content-mode runs, composed once:
-        its template, and the dataflow's datasets as the batch read them when
-        it started (the grounding base), since a worker holds no request."""
+        """The dataflow block of *node_id*'s content-mode runs, composed once
+        for each read of the listing the batch keeps: its template, and the
+        dataflow's datasets as the batch's last read that worked gave them
+        (the grounding base, :meth:`_read_the_data_catalog_again`), since a
+        worker holds no request."""
         if node_id not in self.dataflow_blocks:
             node = self.nodes_by_id.get(node_id) or {}
             self.dataflow_blocks[node_id] = agents_dataflow_block.compose(

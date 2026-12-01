@@ -376,7 +376,9 @@ def _run_node_loop(
     # The saved keys of whoever asked, as the request recorded them in the base.
     keys = agents_grounding._keys_of(grounding_base, user_key, acting_user)
     # The dataflow block of every round's content-mode run, with the datasets
-    # the request read before the job started (the grounding base).
+    # of the grounding base: as the request read them before the job started,
+    # or as the job read them again when the request could not
+    # (:func:`_the_listing_before_the_rounds`).
     dataflow_block = agents_dataflow_block.compose(
         user_key, project_id, node_type=node.get("type"),
         datasets=(grounding_base or {}).get("dataflow_datasets"), user=acting_user, keys=keys,
