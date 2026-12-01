@@ -3,6 +3,10 @@
 The canvas is about to start asking for this format, so the parts the JSON
 body carries inline have to arrive in headers, and the one part the client
 cannot yet decode -- WKB geometry -- has to be refused rather than served.
+
+Beside the routes, what a JavaScript node gets of the same stored table: the
+cells the JSON route sends for its dates, times and durations, and every
+other cell as it got it before.
 """
 
 import json
@@ -44,6 +48,19 @@ class ArrowRouteTestCase(unittest.TestCase):
         return self.client.get(
             "/get", query_string={"fileName": art_id}, headers=headers
         )
+
+    def javascript_reads(self, code, art_id, data_type="dataframe"):
+        """What a JavaScript node returns whose ``input_0`` is the stored
+        artifact *art_id*, run as Play runs it (``worker.execute_js_code``)."""
+        from utk_curio.sandbox.app.worker import execute_js_code
+
+        result = execute_js_code(
+            code, art_id, "curio.builtin/js-computation", data_type, save_dataset=False,
+        )
+        # A run with no value says why in its error: a cell json.dumps
+        # refused, say, before Node started.
+        self.assertTrue(result["output"]["path"], result["stderr"])
+        return parsers.load_from_duckdb(result["output"]["path"])
 
     def frame(self):
         return pd.DataFrame({
@@ -129,22 +146,25 @@ class TemporalCellsTest(ArrowRouteTestCase):
     """What the JSON path sends for dates and timestamps, and the Arrow types
     they arrive as. The canvas's arrowEnvelope.ts turns those types back into
     exactly these strings (arrowEnvelope.test.ts); a change on either side has
-    to move both, or the two paths show different values for one cell.
+    to move both, or the two paths show different values for one cell. A
+    JavaScript node gets the same strings.
     """
 
-    def test_dates_and_timestamps_are_isoformat_strings(self):
+    def frame(self):
         import datetime
 
-        import pyarrow as pa
-
-        frame = pd.DataFrame({
+        return pd.DataFrame({
             "day": [datetime.date(2024, 5, 1), None],
             "naive": pd.to_datetime(["2024-05-01 12:30:45.123456", None], format="ISO8601"),
             "zoned": pd.to_datetime(["2024-05-01 00:00:00", None], format="ISO8601")
                        .tz_localize("America/Chicago"),
             "nanos": pd.to_datetime(["2024-05-01 00:00:00.000000001", None], format="ISO8601"),
         })
-        art_id = parsers.save_to_duckdb(frame, "node-1")
+
+    def test_dates_and_timestamps_are_isoformat_strings(self):
+        import pyarrow as pa
+
+        art_id = parsers.save_to_duckdb(self.frame(), "node-1")
 
         data = self.get(art_id, arrow=False).get_json()["data"]
         self.assertEqual(data["day"], ["2024-05-01", None])
@@ -161,12 +181,26 @@ class TemporalCellsTest(ArrowRouteTestCase):
              "zoned": "timestamp[us, tz=UTC]", "nanos": "timestamp[ns]"},
         )
 
+    def test_a_javascript_node_reads_the_strings_the_json_route_sends(self):
+        """A JavaScript node's ``input_0`` is the table's rows, and these are
+        their cells (``worker._to_js_value``). ``json.dumps`` refused a date
+        or a Timestamp cell, so the node failed before it ran."""
+        art_id = parsers.save_to_duckdb(self.frame(), "node-1")
+
+        rows = self.javascript_reads("return input_0;", art_id)
+        body = self.get(art_id, arrow=False).get_json()
+
+        self.assertEqual(
+            {name: [row[name] for row in rows] for name in body["columns"]},
+            body["data"],
+        )
+
 
 class DurationCellsTest(ArrowRouteTestCase):
     """A duration column on every read of a stored table: the next node's,
-    the Arrow route's and the JSON route's. DuckDB writes a duration as a
-    parquet INTERVAL, which pyarrow reads as 12 bytes a cell, and the page
-    showed those bytes as control characters.
+    the Arrow route's, the JSON route's and a JavaScript node's. DuckDB
+    writes a duration as a parquet INTERVAL, which pyarrow reads as 12 bytes
+    a cell, and the page showed those bytes as control characters.
     """
 
     def frame(self):
@@ -216,6 +250,245 @@ class DurationCellsTest(ArrowRouteTestCase):
         self.assertEqual(
             json.loads(arrow.headers["X-Curio-Schema"]), body["schema"]
         )
+
+    def test_a_javascript_node_reads_the_numbers_the_json_route_sends(self):
+        """A JavaScript node gets a duration as the same count of its unit
+        (``worker._to_js_value``), and a NaT as null. ``json.dumps`` refused
+        a Timedelta cell, so the node failed before it ran."""
+        art_id = parsers.save_to_duckdb(self.frame(), "node-1")
+
+        rows = self.javascript_reads("return input_0;", art_id)
+        body = self.get(art_id, arrow=False).get_json()
+
+        self.assertEqual(
+            [row["trip_time"] for row in rows], [1_530_000_000, 3_660_000_000, None]
+        )
+        self.assertEqual([row["trip_time"] for row in rows], body["data"]["trip_time"])
+        self.assertEqual([row["trip"] for row in rows], [1, 2, 3])
+
+
+class GeoTemporalCellsTest(ArrowRouteTestCase):
+    """A GeoDataFrame's times, dates and durations, on the JSON route and in
+    a JavaScript node. Both write it with ``to_json()``, which refuses a
+    Timedelta: the JSON route answered 500. The JSON route turns times and
+    dates into text first (``fix_json_strings``); a JavaScript node's
+    ``to_json()`` refused those too, so the node failed before it ran.
+    """
+
+    def geo_frame(self, **columns):
+        import geopandas as gpd
+        from shapely.geometry import Point
+
+        return gpd.GeoDataFrame(
+            {"n": [1, 2, 3], **columns, "geometry": [Point(0, 0), Point(1, 1), Point(2, 2)]},
+            crs="EPSG:4326",
+        )
+
+    def trip_times(self):
+        pickup = pd.to_datetime(["2024-05-01 08:00:00", "2024-05-01 09:00:00", None])
+        dropoff = pd.to_datetime(["2024-05-01 08:25:30", "2024-05-01 10:01:00", None])
+        return dropoff - pickup
+
+    def test_the_json_route_sends_a_duration_as_a_count_of_its_unit(self):
+        """As it does for a plain table (``DurationCellsTest``)."""
+        art_id = parsers.save_to_duckdb(self.geo_frame(trip_time=self.trip_times()), "node-1")
+
+        response = self.get(art_id, arrow=False)
+
+        self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+        body = response.get_json()
+        self.assertEqual(
+            [feature["properties"]["trip_time"] for feature in body["data"]["features"]],
+            [1_530_000_000, 3_660_000_000, None],
+        )
+        self.assertEqual(body["schema"]["trip_time"], "timedelta64[us]")
+
+    def test_a_javascript_node_reads_the_properties_the_json_route_sends(self):
+        """Times as ISO text, a missing one as "NaT", dates as ISO text and
+        durations as counts of their unit. GeoParquet keeps a column's time
+        zone."""
+        import datetime
+
+        art_id = parsers.save_to_duckdb(self.geo_frame(
+            naive=pd.to_datetime(["2024-05-01 12:30:45.123456", None, "2024-05-02"], format="ISO8601"),
+            zoned=pd.to_datetime(["2024-05-01 00:00:00", None, "2024-05-02"], format="ISO8601")
+                    .tz_localize("America/Chicago"),
+            day=[datetime.date(2024, 5, 1), None, datetime.date(2024, 5, 3)],
+            trip_time=self.trip_times(),
+        ), "node-1")
+
+        properties = self.javascript_reads(
+            "return input_0.features.map((feature) => feature.properties);",
+            art_id, "geodataframe",
+        )
+        body = self.get(art_id, arrow=False).get_json()
+
+        self.assertEqual(properties, [
+            {"n": 1, "naive": "2024-05-01T12:30:45.123456", "zoned": "2024-05-01T00:00:00-05:00",
+             "day": "2024-05-01", "trip_time": 1_530_000_000},
+            {"n": 2, "naive": "NaT", "zoned": "NaT", "day": None, "trip_time": 3_660_000_000},
+            {"n": 3, "naive": "2024-05-02T00:00:00", "zoned": "2024-05-02T00:00:00-05:00",
+             "day": "2024-05-03", "trip_time": None},
+        ])
+        self.assertEqual(
+            properties, [feature["properties"] for feature in body["data"]["features"]]
+        )
+
+
+class CategoryCellsTest(ArrowRouteTestCase):
+    """A category column DuckDB cannot register: of dates, zoned timestamps,
+    times, decimals, intervals (what ``pd.cut`` makes), periods or mixed
+    values. A node whose table held one could not hand it on: the save
+    failed with "Unable to cast Python instance of type <class
+    'numpy.ndarray'>". It is stored as its plain values, as a category of
+    text reads back as text. In a GeoDataFrame, which GeoParquet stores, a
+    category of durations read back as float counts and one of zoned
+    timestamps without its zone: each is stored as its plain values too.
+    """
+
+    def test_a_category_of_dates_or_of_zoned_times_is_stored_as_its_plain_values(self):
+        """They read back as the plain columns do, the dates as dates and the
+        times as the parquet holds them, in UTC, and the JSON route sends
+        them as it sends the plain columns."""
+        import datetime
+
+        plain = pd.DataFrame({
+            "trip": [1, 2, 3],
+            "day": [datetime.date(2024, 5, 1), None, datetime.date(2024, 5, 3)],
+            "pickup": pd.to_datetime(["2024-05-01 08:00", None, "2024-05-02 09:30"])
+                        .tz_localize("America/Chicago"),
+        })
+        category = plain.astype({"day": "category", "pickup": "category"})
+
+        art_id = parsers.save_to_duckdb(category, "node-1")
+        plain_id = parsers.save_to_duckdb(plain, "node-1")
+
+        loaded = parsers.load_from_duckdb(art_id)
+        pd.testing.assert_frame_equal(loaded, parsers.load_from_duckdb(plain_id))
+        self.assertEqual(
+            loaded["day"].tolist(), [datetime.date(2024, 5, 1), None, datetime.date(2024, 5, 3)]
+        )
+        self.assertEqual(loaded["pickup"].iloc[0], pd.Timestamp("2024-05-01 13:00", tz="UTC"))
+        self.assertTrue(pd.isna(loaded["pickup"].iloc[1]))
+        sent = self.get(art_id, arrow=False).get_json()
+        plain_sent = self.get(plain_id, arrow=False).get_json()
+        self.assertEqual(sent["data"], plain_sent["data"])
+        self.assertEqual(sent["schema"], plain_sent["schema"])
+
+    def test_every_category_duckdb_cannot_register_is_stored_as_its_plain_values(self):
+        """Times, decimals, mixed values, intervals and periods read back as
+        their plain columns do."""
+        import datetime
+        import decimal
+
+        cells = {
+            "at": [datetime.time(8, 30), None, datetime.time(9)],
+            "price": [decimal.Decimal("1.5"), None, decimal.Decimal("2.5")],
+            "code": ["a", None, 3],
+            "band": [pd.Interval(0.0, 2.0), None, pd.Interval(2.0, 3.0)],
+            "month": [pd.Period("2024-05", "M"), None, pd.Period("2024-07", "M")],
+        }
+        plain = pd.DataFrame({
+            "trip": [1, 2, 3],
+            **{name: pd.Series(values, dtype=object) for name, values in cells.items()},
+        })
+        category = plain.astype({name: "category" for name in cells})
+
+        loaded = parsers.load_from_duckdb(parsers.save_to_duckdb(category, "node-1"))
+
+        pd.testing.assert_frame_equal(
+            loaded, parsers.load_from_duckdb(parsers.save_to_duckdb(plain, "node-1"))
+        )
+
+    def test_a_geodataframes_category_of_durations_or_of_zoned_times_reads_back_as_its_plain_values(self):
+        """Durations in their unit, and zoned timestamps with the zone
+        GeoParquet keeps. They read back as float counts and as naive UTC."""
+        import geopandas as gpd
+        from geopandas.testing import assert_geodataframe_equal
+        from shapely.geometry import Point
+
+        plain = gpd.GeoDataFrame({
+            "trip": [1, 2, 3],
+            "span": pd.to_timedelta([1530, None, 3660], unit="s"),
+            "pickup": pd.to_datetime(["2024-05-01 08:00", None, "2024-05-02 09:30"])
+                        .tz_localize("America/Chicago"),
+            "geometry": [Point(0, 0), Point(1, 1), Point(2, 2)],
+        }, crs="EPSG:4326")
+        category = plain.astype({"span": "category", "pickup": "category"})
+
+        loaded = parsers.load_from_duckdb(parsers.save_to_duckdb(category, "node-1"))
+        expected = parsers.load_from_duckdb(parsers.save_to_duckdb(plain, "node-1"))
+
+        self.assertEqual(
+            {name: str(loaded[name].dtype) for name in ("span", "pickup")},
+            {name: str(expected[name].dtype) for name in ("span", "pickup")},
+        )
+        assert_geodataframe_equal(loaded, expected)
+
+    def test_a_geodataframes_category_of_text_still_reads_back_as_a_category(self):
+        """Every other category of a GeoDataFrame is stored as it was, and a
+        category of text reads back as a category, with its values."""
+        import geopandas as gpd
+        from shapely.geometry import Point
+
+        frame = gpd.GeoDataFrame({
+            "zone": pd.Series(["a", None, "b"], dtype="category"),
+            "geometry": [Point(0, 0), Point(1, 1), Point(2, 2)],
+        }, crs="EPSG:4326")
+
+        loaded = parsers.load_from_duckdb(parsers.save_to_duckdb(frame, "node-1"))
+
+        self.assertEqual(str(loaded["zone"].dtype), "category")
+        self.assertEqual(loaded["zone"].iloc[0], "a")
+        self.assertTrue(pd.isna(loaded["zone"].iloc[1]))
+        self.assertEqual(loaded["zone"].iloc[2], "b")
+
+
+class JavaScriptInputTest(ArrowRouteTestCase):
+    """What a JavaScript node gets of a table with no time, date or duration
+    column is what it got before, to the byte: the inputs line of its script
+    (``worker.run_js_script``). Its NaN stays a bare ``NaN``, and its
+    JSON-looking text stays text, where the JSON route sends null and an
+    object.
+    """
+
+    def test_a_table_reaches_a_javascript_node_as_before(self):
+        from utk_curio.sandbox.app.worker import _to_js_value
+
+        frame = pd.DataFrame({
+            "n": [1, 2, 3],
+            "rate": [0.5, float("nan"), 2.0],
+            "name": ["x", None, "z"],
+            "payload": ['{"a": 1}', "[1, 2]", "plain"],
+        })
+        stored = parsers.load_artifact(parsers.save_to_duckdb(frame, "node-1"))
+        for table in (frame, stored):
+            self.assertEqual(
+                json.dumps({"input_0": _to_js_value(table)}),
+                json.dumps({"input_0": table.to_dict(orient="records")}),
+            )
+        sent = json.dumps({"input_0": _to_js_value(frame)})
+        self.assertIn('"rate": NaN', sent)
+        self.assertIn('"payload": "{\\"a\\": 1}"', sent)
+
+    def test_a_geodataframe_reaches_a_javascript_node_as_before(self):
+        import geopandas as gpd
+        from shapely.geometry import Point
+
+        from utk_curio.sandbox.app.worker import _to_js_value
+
+        frame = gpd.GeoDataFrame({
+            "n": [1, 2],
+            "rate": [0.5, float("nan")],
+            "payload": ['{"a": 1}', "plain"],
+            "geometry": [Point(0, 0), Point(1, 1)],
+        }, crs="EPSG:4326")
+        stored = parsers.load_artifact(parsers.save_to_duckdb(frame, "node-1"))
+        for table in (frame, stored):
+            self.assertEqual(
+                json.dumps({"input_0": _to_js_value(table)}),
+                json.dumps({"input_0": json.loads(table.to_json())}),
+            )
 
 
 class GeometryOptInTest(ArrowRouteTestCase):

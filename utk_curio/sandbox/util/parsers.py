@@ -29,6 +29,7 @@ from utk_curio.sandbox.util.codec import (
     _duration_ticks,
     _encode_object_cell_for_parquet,
     _is_duration_column,
+    _is_duration_dtype,
     _is_missing_value,
     _json_safe_value,
     _make_serializable,
@@ -203,6 +204,52 @@ def normalize_dataframe_for_json(df):
     return normalized.astype(object).where(pd.notnull(normalized), None)
 
 
+#: What ``infer_dtype`` calls an ``object`` column of dates, of times or of
+#: durations, whose cells ``json.dumps`` refuses.
+_TEMPORAL_OBJECT_CELLS = frozenset({"date", "datetime", "timedelta"})
+
+
+def _temporal_positions(frame):
+    """The positions of *frame*'s columns of times, dates or durations: a
+    ``datetime64`` column, zoned or naive, a duration column, or an
+    ``object`` column of dates, times or ``Timedelta`` cells, as a parquet
+    date column reads back. Read from its dtypes: only an ``object`` column
+    has its cells looked at."""
+    return [
+        position for position, dtype in enumerate(frame.dtypes)
+        if pd.api.types.is_datetime64_any_dtype(dtype) or _is_duration_dtype(dtype)
+        or (
+            pd.api.types.is_object_dtype(dtype)
+            and pd.api.types.infer_dtype(frame.iloc[:, position], skipna=True) in _TEMPORAL_OBJECT_CELLS
+        )
+    ]
+
+
+def temporal_columns_for_json(frame):
+    """*frame* with each column of times, dates or durations as the JSON
+    route sends it (:func:`normalize_dataframe_for_json`): a time as its ISO
+    text and a missing one as ``"NaT"``, a date as its ISO text, a duration
+    as a count of its unit, and a missing date or duration as ``None``.
+
+    What a JavaScript node gets of a table (``worker._to_js_value``), whose
+    ``json.dumps`` refuses a Timestamp, a Timedelta and a date. Every other
+    column stays as it is, its NaN and its JSON-looking text included, and a
+    frame without such a column is *frame* itself: what a node got of it
+    before, it gets now.
+    """
+    positions = _temporal_positions(frame)
+    if not positions:
+        return frame
+    frame = frame.copy(deep=False)
+    for position in positions:
+        # One column at a time, so a name two columns share is no matter. Put
+        # back as the Series it is: an array of text would be read as pandas'
+        # string type, whose missing value is NaN, not None.
+        sent = normalize_dataframe_for_json(frame.iloc[:, [position]])
+        frame.isetitem(position, sent.iloc[:, 0])
+    return frame
+
+
 def fix_json_strings(gdf):
     """Make every non-active column of a GeoDataFrame JSON-safe.
 
@@ -216,6 +263,9 @@ def fix_json_strings(gdf):
     column here: it must not go through `safe_json_loads`, which only makes
     sense for strings, but it does need `_make_serializable` to turn its shapely
     objects into GeoJSON dicts.
+
+    A duration column goes as a count of its unit, as a plain table's
+    (:func:`normalize_dataframe_for_json`): `to_json()` refuses a Timedelta.
     """
     gdf = gdf.copy()
     active = active_geometry_name(gdf)
@@ -223,6 +273,9 @@ def fix_json_strings(gdf):
     for col in gdf.columns:
         if col == active:
             continue
+        if _is_duration_column(gdf[col]):
+            # A count of its unit, as the Arrow route's int64 cell reads.
+            gdf[col] = _duration_ticks(gdf[col])
         if str(gdf[col].dtype) != 'geometry':
             gdf[col] = gdf[col].apply(safe_json_loads)
         gdf[col] = gdf[col].apply(_make_serializable)
