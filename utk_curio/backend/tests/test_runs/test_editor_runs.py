@@ -9,7 +9,8 @@ and stops it, and so may alice, but only his tab finishes it; and its steps
 run as his Play does, their outputs kept as his, with nothing kept or recorded
 as alice's and nothing written into his store. The datasets alice's dataflow
 lists load in his run. erin and carol run nothing, as before. Whatever stops
-his run, the error alice reads of it keeps no part of his sign-in.
+his run, the error alice reads of it keeps no part of his sign-in, a start that
+lost its race to another among them.
 
 The sandbox is a fake behind ``node_exec.sandbox_request``, as in
 ``test_run_routes.py``. Names main lacks are imported inside the tests, so
@@ -445,6 +446,46 @@ def test_a_runs_error_keeps_no_part_of_the_sign_in_it_ran_with(client, people, s
         assert run["status"] == "failed", (where, run)
         assert error.startswith("The run stopped: RuntimeError: the record of the step could not be written for"), (
             where, error)
+        kept = [bob[at:at + 8] for at in range(len(bob) - 7) if bob[at:at + 8] in error]
+        assert not kept, (where, kept, error)
+        assert "«redacted:session»" in error, (where, error)
+
+
+def test_a_start_that_loses_its_race_keeps_no_part_of_the_sign_in_in_its_error(client, people, sandbox, monkeypatch):
+    """Step 5.33 of the agent chat plan, from #1693's review, a guard: a start
+    of bob's that passed the busy check, then lost its race to another start
+    before its job began, is kept cancelled with the refusal as its error, by
+    the same rule as any run's error. Every refusal Curio writes today is a
+    fixed text, so this one holds his sign-in, where the cut falls too: the
+    error holds no part of it for bob or for alice, in the run, in her list
+    of her dataflow's runs and at the head of its stream, and still says why."""
+    from utk_curio.backend.app.runs import jobs
+
+    project_id = _alices(client, people, [_node("a")])
+    bob, alice = people.tokens["bob"], people.tokens["alice"]
+    head = f"another run of this dataflow started first for {bob} "
+    why = head + "." * (292 - len(head) - 1) + f" {bob}"
+    assert why.index(bob, len(head)) == 292
+
+    def _lost_the_race(**kwargs):
+        raise jobs.JobRefused(why, 409, job_id="the-run-that-won")
+
+    monkeypatch.setattr(jobs.REGISTRY, "start", _lost_the_race)
+    refused = _start(client, bob, project_id)
+    assert refused.status_code == 409, refused.get_data(as_text=True)
+    listed = client.get(f"/api/projects/{project_id}/runs", headers=auth_headers(alice))
+    assert listed.status_code == 200, listed.get_data(as_text=True)
+    (cancelled,) = [run for run in listed.get_json()["runs"] if run["status"] == "cancelled"]
+    read = {
+        "his read": _get(client, bob, cancelled["id"]),
+        "her read": _get(client, alice, cancelled["id"]),
+        "her list": cancelled,
+        "the head of her stream": _events(client, alice, cancelled["id"])[0][1],
+    }
+    for where, run in read.items():
+        error = str(run.get("error") or "")
+        assert run["status"] == "cancelled", (where, run)
+        assert error.startswith("another run of this dataflow started first for"), (where, error)
         kept = [bob[at:at + 8] for at in range(len(bob) - 7) if bob[at:at + 8] in error]
         assert not kept, (where, kept, error)
         assert "«redacted:session»" in error, (where, error)

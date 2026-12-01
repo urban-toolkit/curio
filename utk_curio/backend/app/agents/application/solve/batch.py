@@ -245,6 +245,11 @@ class SolveBatch:
         # Re-entrant: what its pool's threads look up of who may read a run's
         # text takes it too (``run_text.carrying``), inside another hold or not.
         self.dataset_lookups = threading.RLock()
+        # A round reads the Data Catalog again when the base's read failed
+        # (``grounding._grounding_catalog``) or its code names an id the base
+        # does not hold (``source_grounding._read_catalog_for``): the database
+        # one pool thread at a time, as the batch's other lookups read it.
+        self.solve_ground = self._read_again_one_at_a_time(self.solve_ground)
         # What those lookups found, kept for the batch's other reads of a
         # run's text, as the paths of its datasets are.
         self.text_lookups: dict = {}
@@ -1592,6 +1597,20 @@ class SolveBatch:
             self.attempted_signature[nid] = agents_session._blocker_signature(
                 settled, nid, user_key=self.user_key, listed=listed,
             )
+
+    def _read_again_one_at_a_time(self, base: dict) -> dict:
+        """*base*, a grounding base (``grounding._solve_grounding_base``),
+        whose reader of the Data Catalog (``read_catalog``) holds the batch's
+        lock over its database reads (``dataset_lookups``) while it reads."""
+        reader = base.get("read_catalog") if isinstance(base, dict) else None
+        if not callable(reader):
+            return base
+
+        def _read():
+            with self.dataset_lookups:
+                return reader()
+
+        return {**base, "read_catalog": _read}
 
     def _read_the_data_catalog_again(self) -> None:
         """The batch's grounding base, read again for a pass after its first
