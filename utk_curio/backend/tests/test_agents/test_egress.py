@@ -479,15 +479,14 @@ class TestARedirectIsReadNoFurtherThanTheBound:
 
         trusted = egress.trusted_host_of(held)
         if transport == "download":
-            status, _headers, location, chunks = egress._default_stream_request(
-                "GET", held, trusted_host=trusted, timeout_s=5,
-            )
-            chunks.close()
+            answer = egress._default_stream_request("GET", held, trusted_host=trusted, timeout_s=5)
+            answer[3].close()
+            assert (answer[0], answer[2]) == (302, "/next")
         else:
-            status, _headers, body, location = _transports()[transport]("GET", held, trusted_host=trusted)
+            answer = _transports()[transport]("GET", held, trusted_host=trusted)
             bound = egress.MAX_BODY_BYTES if transport == "fetch" else MAX_METADATA_BYTES
-            assert len(body) <= bound + 1
-        assert (status, location) == (302, "/next")
+            assert (answer[0], answer[3]) == (302, "/next")
+            assert len(answer[2]) <= bound + 1
 
 
 # ---------------------------------------------------------------------------
@@ -779,7 +778,7 @@ class TestASecretStaysOnItsOrigin:
                 request_fn=self._redirecting(seen, f"{elsewhere}?k={_written(ESCAPED, how)}"),
                 secret_headers={"X-Api-Key": ESCAPED},
             )
-        assert [url for url, _headers in seen] == ["https://api.example.org/file"]
+        assert [hop[0] for hop in seen] == ["https://api.example.org/file"]
 
     @pytest.mark.parametrize("elsewhere", ELSEWHERE_ORIGINS)
     @pytest.mark.parametrize("how", WRITTEN)
@@ -810,7 +809,7 @@ class TestASecretStaysOnItsOrigin:
                 request_fn=self._redirecting(seen, f"https://cdn.example.net/c?t={token}"),
                 secret_headers={"Authorization": f"Bearer {token}"},
             )
-        assert [url for url, _headers in seen] == ["https://api.example.org/file"]
+        assert [hop[0] for hop in seen] == ["https://api.example.org/file"]
 
     @pytest.mark.parametrize("elsewhere", ELSEWHERE_ORIGINS)
     def test_a_query_key_never_follows_a_redirect_to_another_origin(self, elsewhere):
@@ -822,7 +821,7 @@ class TestASecretStaysOnItsOrigin:
                 "https://api.example.org/file", resolver=TWO_HOSTS, params={"key": ESCAPED},
                 request_fn=self._redirecting(seen, f"{elsewhere}?key={quote_plus(ESCAPED)}"),
             )
-        assert [dialed(url) for url, _headers in seen] == [("https", "api.example.org", 443)]
+        assert [dialed(hop[0]) for hop in seen] == [("https", "api.example.org", 443)]
 
     def test_a_redirect_on_the_keys_own_origin_still_carries_it(self):
         seen = []
@@ -830,7 +829,7 @@ class TestASecretStaysOnItsOrigin:
             "https://api.example.org/file", resolver=TWO_HOSTS, secret_headers={"X-Api-Key": ESCAPED},
             request_fn=self._redirecting(seen, f"https://api.example.org:443/next?k={quote_plus(ESCAPED)}"),
         )
-        assert [dialed(url) for url, _headers in seen] == [("https", "api.example.org", 443)] * 2
+        assert [dialed(hop[0]) for hop in seen] == [("https", "api.example.org", 443)] * 2
         assert seen[1][1] == {"X-Api-Key": ESCAPED}
 
 

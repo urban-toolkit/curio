@@ -109,11 +109,12 @@ class HttpDiscoveryTransport:
         return self.get_page(url, credential=credential, headers=headers)[0]
 
     def get_page(self, url, *, credential=None, headers=None):
-        sent, key = _keyed(url, credential)
+        key = _keyed(url, credential)[1]
         failure = None
         try:
             result = egress.fetch(
-                sent,
+                url,
+                params=_query_key(credential),
                 max_bytes=MAX_METADATA_BYTES,
                 budget=self.budget,
                 request_fn=_metadata_request,
@@ -158,7 +159,8 @@ class HttpDiscoveryTransport:
 
         try:
             result = egress.download(
-                sent,
+                url,
+                params=_query_key(credential),
                 sink=_sink,
                 max_bytes=bound,
                 budget=self.budget,
@@ -413,28 +415,38 @@ def _merge(headers: dict[str, str] | None, credential: str | None) -> dict[str, 
     return out
 
 
-def _keyed(url: str, credential: str | None) -> tuple[str, str | None]:
-    """The URL to send, with a ``query`` key added, and the key (or None).
+def _query_key(credential: str | None) -> dict[str, str] | None:
+    """``{name: key}`` for a ``query`` key (``?name=key``), else None.
 
-    The one place a query key becomes part of a URL. The keyed URL goes to
-    the network and nowhere else; every URL and message the transport hands
-    back is the provider's own or :func:`_redact`-ed.
-    """
+    The one place a query key is read out of a credential. ``egress`` joins
+    it to the URL it sends, and to nothing it hands back, and sends it only
+    to the URL's origin: a redirect to another origin whose URL carries it is
+    refused, as a header key's."""
     if not credential or not credential.startswith("?"):
-        return url, None
+        return None
     name, _, value = credential[1:].partition("=")
-    if not name or not value:
+    return {name: value} if name and value else None
+
+
+def _keyed(url: str, credential: str | None) -> tuple[str, str | None]:
+    """The URL ``egress`` sends, with a ``query`` key added
+    (:func:`_query_key`), and the key (or None). Every URL and message the
+    transport hands back is the provider's own or :func:`_redact`-ed.
+    """
+    params = _query_key(credential)
+    if not params:
         return url, None
-    return egress.with_params(url, {name: value}), value
+    return egress.with_params(url, params), next(iter(params.values()))
 
 
 def _redact(text: str | None, key: str | None) -> str | None:
-    """*text* with *key* taken out, as written and as a URL encodes it."""
+    """*text* with *key* taken out, as written and as a URL or JSON writes it
+    (``redaction.written_forms``)."""
     if not text or not key:
         return text
-    from urllib.parse import quote, quote_plus
+    from utk_curio.common.redaction import written_forms
 
-    for form in sorted({key, quote(key, safe=""), quote_plus(key)}, key=len, reverse=True):
+    for form in sorted(written_forms(key), key=lambda form: (len(form), form), reverse=True):
         text = text.replace(form, "<key>")
     return text
 
@@ -442,17 +454,13 @@ def _redact(text: str | None, key: str | None) -> str | None:
 def _metadata_request(method: str, url: str, *, trusted_host=None, headers=None):
     """An ``egress.fetch`` transport for metadata: the catalog's timeout, an
     unencoded body read to :data:`MAX_METADATA_BYTES`, and the headers ``fetch``
-    sends on this hop (a source's key only while the hop is on its origin)."""
-    import requests
-
-    from utk_curio.backend.app.common.egress_policy import confirm_peer
-
-    resp = requests.request(
-        method, url, timeout=METADATA_TIMEOUT_S, allow_redirects=False,
-        stream=True, headers={**(headers or {}), "Accept-Encoding": "identity"},
+    sends on this hop (a source's key only while the hop is on its origin).
+    Sent as every egress request is (``egress.send``)."""
+    resp = egress.send(
+        method, url, trusted_host=trusted_host, timeout=METADATA_TIMEOUT_S,
+        headers={**(headers or {}), "Accept-Encoding": "identity"},
     )
     try:
-        confirm_peer(resp, url, trusted_host)
         body = b""
         for chunk in resp.iter_content(chunk_size=8192):
             if len(body) + len(chunk) > MAX_METADATA_BYTES:

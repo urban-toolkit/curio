@@ -155,6 +155,7 @@ DATA_CATALOG_KINDS = ("dataset", "collection")
 # so a pasted key never executes, never reaches the journal and never lands in
 # a proposal. The calls that name a key are the page's.
 from utk_curio.backend.app.users.connection_keys import (  # noqa: E402
+    HOST_RE as _HOST_RE,
     SECRET_CALL_RE,
     secret_names as _secret_names,
 )
@@ -227,6 +228,18 @@ class SecretRef:
     @property
     def use_line(self) -> str:
         return f'api_key = curio_secret("{self.name}")'
+
+    @property
+    def origin(self) -> tuple[str, str, int] | None:
+        """The one origin the key goes to: its host over https, on the
+        default port. A key is saved with its host alone
+        (``connection_keys.normalize_host``); one saved for no host, or for
+        anything but a hostname, goes to none."""
+        from utk_curio.backend.app.common.egress_policy import url_origin
+
+        if not self.host or not _HOST_RE.match(self.host):
+            return None
+        return url_origin(f"https://{self.host}/")
 
 
 @dataclass
@@ -1142,18 +1155,23 @@ def _host_of(url: str) -> str:
 def key_for(ctx: "GroundingContext", name: str, url: str) -> "SecretRef | None":
     """The saved key *name* when it may be sent to *url*, else None.
 
-    The one rule of where a saved key goes: only to the host it is saved for,
-    *url*'s host as every HTTP client Curio sends through reads it
-    (:func:`_host_of`). So a key saved for no host goes to none, a URL with no
+    The one rule of where a saved key goes: only to the origin it is saved
+    for (:attr:`SecretRef.origin`, its host over https on the default port),
+    *url*'s origin as every HTTP client Curio sends through reads it
+    (``egress_policy.url_origin``). So it never goes over http or to another
+    port of its host, a key saved for no host goes to none, a URL with no
     single reading takes none, and a name the run's saved keys do not list
     (``ctx.secrets``) is sent nowhere."""
+    from utk_curio.backend.app.common.egress_policy import url_origin
+
     ref = (getattr(ctx, "secrets", None) or {}).get(name)
-    host = _host_of(url)
-    return ref if ref is not None and host and ref.host == host else None
+    if ref is None or ref.origin is None:
+        return None
+    return ref if url_origin(url) == ref.origin else None
 
 
 def secret_for_host(ctx: "GroundingContext", url: str) -> "SecretRef | None":
-    """The saved key bound to *url*'s host, if any: the first of the run's
+    """The saved key bound to *url*'s origin, if any: the first of the run's
     saved keys that :func:`key_for` sends to *url*."""
     for name in getattr(ctx, "secrets", None) or {}:
         ref = key_for(ctx, name, url)

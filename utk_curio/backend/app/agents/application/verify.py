@@ -34,6 +34,7 @@ from urllib.parse import urlparse
 
 from utk_curio.backend.app.agents.domain import labels
 from utk_curio.backend.app.agents.infrastructure import egress
+from utk_curio.common.redaction import redact, redact_tree
 
 _SAMPLE_KEYS_MAX = 12
 _DETAIL_MAX = 200
@@ -99,54 +100,78 @@ def _body_evidence(body: str, content_type: str) -> dict:
     return {"bodySample": sample[:_BODY_SAMPLE_MAX]} if sample else {}
 
 
-def _redirect_evidence(url: str, result) -> dict:
-    final = getattr(result, "final_url", None)
-    return {"finalUrl": final[:_DETAIL_MAX]} if isinstance(final, str) and final and final != url else {}
+def _redirect_evidence(url: str, final, keys: dict) -> dict:
+    if not isinstance(final, str) or not final or final == url:
+        return {}
+    return {"finalUrl": _cut(final, _DETAIL_MAX, keys)}
+
+
+def _sent_keys(headers, params) -> dict:
+    """The keys a keyed probe sends (dev/116), by the header or parameter
+    that carries each: every value of *headers* and *params* is a saved key's,
+    which no text the probe keeps may hold."""
+    keys: dict = {}
+    for name, value in (*(params or {}).items(), *(headers or {}).items()):
+        label = str(name)
+        while label in keys:
+            label += "'"
+        keys[label] = str(value)
+    return keys
+
+
+def _cut(text: str, limit: int, keys: dict) -> str:
+    """*text* with *keys* redacted, then cut to *limit*: never cut first,
+    which could leave part of a key no redaction recognises."""
+    return (redact(text, keys) or "")[:limit]
 
 
 def verify_endpoint(url: str, *, request_fn=None, resolver=None, budget=None,
                     headers=None, params=None) -> dict:
     """The GENERIC probe — the universal gate for any dataset API URL.
     ``headers``/``params`` (dev/116): a keyed probe sends a saved connection
-    key the way the API expects it; the caller redacts the outcome. A key's
-    header goes only to hops on *url*'s origin, as a source's key does
-    (``egress.fetch``'s ``secret_headers``). Every probe sends
-    :data:`PROBE_HEADERS` too."""
+    key the way the API expects it. Both go only to *url*'s origin, on every
+    hop (``egress.fetch``'s ``secret_headers`` and ``params``), and every text
+    the outcome keeps of the answer (its body, its content type, its final
+    URL, a transport's error) has their values redacted before it is cut or
+    read (:func:`_sent_keys`). Every probe sends :data:`PROBE_HEADERS` too."""
+    keys = _sent_keys(headers, params)
     try:
         result = egress.fetch(url, request_fn=request_fn, resolver=resolver, budget=budget,
                               headers=PROBE_HEADERS, secret_headers=headers or None, params=params)
     except egress.EgressRefused as exc:
-        return {"status": "refused", "detail": str(exc)[:_DETAIL_MAX], "checkedAt": _now()}
+        return {"status": "refused", "detail": _cut(str(exc), _DETAIL_MAX, keys), "checkedAt": _now()}
     except Exception as exc:  # transport: unreachable, never a policy claim
         return {
             "status": UNREACHABLE,
-            "detail": str(exc)[:_DETAIL_MAX],
+            "detail": _cut(str(exc), _DETAIL_MAX, keys),
             "checkedAt": _now(),
         }
+    body = redact(result.body, keys) or ""
+    content_type = redact(result.content_type, keys) or ""
     if 200 <= result.status < 300:
         return {
             "status": VERIFIED,
             "httpStatus": result.status,
-            "contentType": result.content_type[:100],
+            "contentType": content_type[:100],
             # A page answered, but it is about the data, never the data: no
             # card reads it as verified data.
-            **({"webPage": True} if _content_type_kind(result.content_type) == "page" else {}),
-            **_sample_shape(result.body, result.content_type),
-            **_body_evidence(result.body, result.content_type),
-            **_redirect_evidence(result.url, result),
+            **({"webPage": True} if _content_type_kind(content_type) == "page" else {}),
+            **_sample_shape(body, content_type),
+            **_body_evidence(body, content_type),
+            **_redirect_evidence(result.url, result.final_url, keys),
             "checkedAt": _now(),
             # The body the probe already read. Private (stripped before the
             # outcome reaches a card) and present so a refinement can enrich
             # from it instead of fetching the same URL a second time.
-            "_body": result.body,
+            "_body": body,
         }
     return {
         "status": HTTP_ERROR,
         "httpStatus": result.status,
-        "contentType": result.content_type[:100],
+        "contentType": content_type[:100],
         "detail": f"the endpoint answered {result.status}",
-        **_body_evidence(result.body, result.content_type),
-        **_redirect_evidence(result.url, result),
+        **_body_evidence(body, content_type),
+        **_redirect_evidence(result.url, result.final_url, keys),
         "checkedAt": _now(),
     }
 
@@ -189,9 +214,13 @@ def _refine_with(provider_module):
                 url, request_fn=request_fn, resolver=resolver, budget=budget,
                 headers=headers, params=params
             )
+        # A keyed probe's keys go only to *url*'s origin, the metadata's
+        # included: on another origin it is asked without them.
+        origin = egress.url_origin(url)
+        keyed = origin is not None and egress.url_origin(meta_url) == origin
         outcome = verify_endpoint(
             meta_url, request_fn=request_fn, resolver=resolver, budget=budget,
-            headers=headers, params=params
+            headers=headers if keyed else None, params=params if keyed else None
         )
         outcome["provider"] = provider_module.PROVIDER_TYPE
         outcome["datasetId"] = resource_id
@@ -326,7 +355,9 @@ def verify_external_source(url: str | None, *, request_fn=None, resolver=None, b
     # ``_body`` is an internal handoff between the probe and its refinement.
     # It is raw remote content and must not ride the outcome into a card.
     outcome.pop("_body", None)
-    return outcome
+    # What the answer's JSON or a refinement's evidence holds, decoded: a
+    # keyed probe's outcome keeps no text that holds its keys.
+    return redact_tree(outcome, _sent_keys(headers, params))
 
 
 # --- dev/132: what a verified row actually gives you --------------------------
