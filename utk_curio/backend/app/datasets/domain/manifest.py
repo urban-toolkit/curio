@@ -349,6 +349,9 @@ def replace_manifest(manifest: DatasetManifest, dataset_root: Path) -> None:
         partial.unlink(missing_ok=True)
 
 
+_NESTED_TOO_DEEP = "manifest.json is nested too deep to read"
+
+
 def _read_manifest_json(dataset_root: Path) -> dict[str, Any]:
     """The object in *dataset_root*'s manifest.json, read as UTF-8 JSON."""
     manifest_path = dataset_root / "manifest.json"
@@ -356,17 +359,29 @@ def _read_manifest_json(dataset_root: Path) -> dict[str, Any]:
         raise ManifestError(f"missing manifest.json in {dataset_root}")
     try:
         raw = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+    except ValueError as exc:
+        # Not UTF-8, not JSON, or a number longer than Python reads.
         raise ManifestError(f"manifest.json is not valid JSON: {exc}") from exc
     except RecursionError as exc:
-        raise ManifestError("manifest.json is nested too deep to read") from exc
+        raise ManifestError(_NESTED_TOO_DEEP) from exc
     if not isinstance(raw, dict):
         raise ManifestError("manifest.json must be a JSON object")
     return raw
 
 
+def _read_manifest(dataset_root: Path) -> DatasetManifest:
+    """*dataset_root*'s manifest.json, read and parsed."""
+    raw = _read_manifest_json(dataset_root)
+    try:
+        return _parse_manifest(raw, where="manifest.json")
+    except RecursionError as exc:
+        # A list the JSON reader took, nested deeper than the parser's walk of
+        # a collection block or a download's parameters goes.
+        raise ManifestError(_NESTED_TOO_DEEP) from exc
+
+
 def load_dataset_manifest(dataset_root: Path) -> DatasetManifest:
-    manifest = _parse_manifest(_read_manifest_json(dataset_root), where="manifest.json")
+    manifest = _read_manifest(dataset_root)
     expected_dir = f"{manifest.id}@{manifest.major}"
     if dataset_root.name != expected_dir:
         raise ManifestError(
@@ -377,4 +392,4 @@ def load_dataset_manifest(dataset_root: Path) -> DatasetManifest:
 
 def load_dataset_manifest_from_dir(dataset_root: Path) -> DatasetManifest:
     """Load manifest without enforcing directory-name match (staging/catalog scan)."""
-    return _parse_manifest(_read_manifest_json(dataset_root), where="manifest.json")
+    return _read_manifest(dataset_root)
