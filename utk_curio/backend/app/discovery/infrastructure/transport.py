@@ -166,12 +166,24 @@ class HttpDiscoveryTransport:
                 raised.append(exc)
                 raise
 
+        from utk_curio.common.redaction import Budget
+
+        # One budget of the redactor's work for this answer's texts, and its
+        # headers redacted once, for the caller's look and for the result.
+        work = Budget()
+        handed: dict = {}
+
+        def _handed_headers(response_headers: dict) -> dict:
+            if "headers" not in handed:
+                handed["headers"] = _redact_headers(response_headers, keys, work)
+            return dict(handed["headers"])
+
         def _before_body(response_headers: dict, final_url: str) -> None:
             # The caller's look at the answer, at its headers and its final
             # URL as the transport hands them back: with the keys taken out.
             before_body(
-                _redact_headers(response_headers, keys),
-                url if final_url == sent else _redact(final_url, keys, whole=url),
+                _handed_headers(response_headers),
+                url if final_url == sent else _redact(final_url, keys, whole=url, budget=work),
             )
 
         try:
@@ -237,10 +249,12 @@ class HttpDiscoveryTransport:
             # taken out of it where it stands. The answer's headers and
             # content type, which name the file, with the keys taken out.
             result.url = url
-            result.final_url = url if result.final_url == sent else _redact(result.final_url, keys, whole=url)
+            result.final_url = (
+                url if result.final_url == sent else _redact(result.final_url, keys, whole=url, budget=work)
+            )
             result.audit = {**result.audit, "url": url, "finalUrl": result.final_url}
-            result.headers = _redact_headers(result.headers, keys)
-            result.content_type = _redact(result.content_type, keys)
+            result.headers = _handed_headers(result.headers)
+            result.content_type = _redact(result.content_type, keys, budget=work)
         return result
 
 
@@ -495,27 +509,38 @@ def _keys(credential: str | None) -> list[str]:
 KEY_MARK = "<key>"
 
 
-def _redact(text: str | None, keys: list[str], *, whole: str = KEY_MARK) -> str | None:
+def _redact(text: str | None, keys: list[str], *, whole: str = KEY_MARK, budget=None) -> str | None:
     """*text* with each of *keys* (:func:`_keys`) taken out by the one
     redactor's rule for a text that is kept (``redaction.redact_text``), the
     rule a probe's evidence is redacted by: where it stands, as written and
     as a URL or JSON writes it, or *whole* in its place when it still holds
     one once its escapes are read to their end (escaped twice, say, or in
-    JSON's escapes). A key shorter than the redactor's floor is taken out
-    where it stands whole: a URL's part, a header's value, a word."""
+    JSON's escapes), or needs more work than *budget*, a
+    ``redaction.Budget`` the texts of one answer share, allows. A key
+    shorter than the redactor's floor is taken out where it stands whole: a
+    URL's part, a header's value, a word."""
     if not text or not keys:
         return text
     from utk_curio.common.redaction import redact_text
 
-    return redact_text(text, {f"key{at}": key for at, key in enumerate(keys)}, template=KEY_MARK, whole=whole)
+    return redact_text(
+        text, {f"key{at}": key for at, key in enumerate(keys)}, template=KEY_MARK, whole=whole, budget=budget,
+    )
 
 
-def _redact_headers(headers, keys: list[str]) -> dict:
+def _redact_headers(headers, keys: list[str], budget=None) -> dict:
     """*headers*, an answer's, as the transport hands them back: each name
-    and each value with *keys* taken out (:func:`_redact`)."""
+    and each value with *keys* taken out (:func:`_redact`), within one
+    ``redaction.Budget`` for them all (*budget*, or one of their own)."""
     if not keys:
         return dict(headers or {})
-    return {_redact(str(name), keys): _redact(str(value), keys) for name, value in (headers or {}).items()}
+    from utk_curio.common.redaction import Budget
+
+    budget = budget or Budget()
+    return {
+        _redact(str(name), keys, budget=budget): _redact(str(value), keys, budget=budget)
+        for name, value in (headers or {}).items()
+    }
 
 
 def _redact_carried(value, keys: list[str]):

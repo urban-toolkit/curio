@@ -28,7 +28,6 @@ whose whole pieces take more than :data:`PIECES_BUDGET` to look for.
 from __future__ import annotations
 
 import bisect
-import functools
 import html
 import json
 import re
@@ -51,11 +50,12 @@ REDACTED_TEMPLATE = "«redacted:{name}»"
 #: whole by :func:`redact_text`.
 DECODE_BUDGET = 8 * 1024 * 1024
 #: The most work the search for a short value's whole pieces does for one
-#: text, all its readings together (:func:`_whole_spans`): a unit for each
-#: place a form stands between two edges of a piece, and a word's length,
-#: at least 64, for each word whose pieces are read. A text that takes more
-#: holds every value sought, as one whose escapes still change it does.
-PIECES_BUDGET = 1024 * 1024
+#: text, all its readings together, or for the texts of one answer
+#: (:class:`Budget`, :func:`_whole_spans`): a unit for each place a form
+#: stands, and a unit for each piece read of a word a form stands in
+#: between two edges, a nested URL's pieces among them. A text that takes
+#: more holds every value sought, as one whose escapes still change it does.
+PIECES_BUDGET = 256 * 1024
 #: How deep a URL a query or fragment value holds is read as a URL itself
 #: (:func:`_url_parts`), as a sign-in page's ``next=`` holds the request.
 _NESTED_URLS = 4
@@ -73,11 +73,11 @@ _WORD = re.compile(r"[^\s\"'`()\[\]{}<>,]+")
 _SENTENCE_MARKS = ".:;!?"
 #: A URL's scheme, as ``urlsplit`` reads one.
 _SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*:")
-#: What stands right before and right after every whole piece of a text that
-#: is not at its start or end: white space and the marks that end a word
-#: (:data:`_WORD`), a sentence's punctuation, and the marks that split a URL
-#: (:func:`_url_parts`).
-_EDGES = r"\s\"'`()\[\]{}<>,/?#&=;:@.!"
+#: What stands right before and right after every whole piece of a text
+#: that is not at its start or end, besides white space: the marks that end
+#: a word (:data:`_WORD`), a sentence's punctuation, and the marks that
+#: split a URL (:func:`_url_parts`).
+_EDGE_MARKS = frozenset("\"'`()[]{}<>,/?#&=;:@.!")
 
 
 def secret_words(value: str) -> list[str]:
@@ -117,11 +117,36 @@ def _json_unescaped(text: str) -> str:
 
 
 class _Unsettled(Exception):
-    """The readings of a text decoded :data:`DECODE_BUDGET` characters while
-    its escapes still changed it."""
+    """A text's readings, or the search for a short value's whole pieces in
+    them, ran past their :class:`Budget` while there was more to read."""
 
 
-def _each_reading(text: str):
+class Budget:
+    """The work the redactor does for one text, or for the texts of one
+    answer together, such as its headers: the characters the decodings that
+    change a text read (:data:`DECODE_BUDGET`), and the search for a short
+    value's whole pieces (:data:`PIECES_BUDGET`). A text that needs more
+    holds every value sought: :func:`redact_text` replaces it whole."""
+
+    def __init__(self) -> None:
+        self.decoded = 0
+        self.pieces = 0
+
+    def decode(self, characters: int) -> None:
+        """Count *characters* that a decoding which changed a text read."""
+        self.decoded += characters
+        if self.decoded > DECODE_BUDGET:
+            raise _Unsettled
+
+    def piece(self, units: int) -> None:
+        """Count *units* of the search for whole pieces: a place a form
+        stands, or a piece read."""
+        self.pieces += units
+        if self.pieces > PIECES_BUDGET:
+            raise _Unsettled
+
+
+def _each_reading(text: str, budget: Budget):
     """*text*, then each new reading of it, as each is made: its JSON escapes
     read (:func:`_json_unescaped`), its HTML and XML character references
     (``html.unescape``), then its URL escapes by ``unquote``, each in turn,
@@ -129,11 +154,10 @@ def _each_reading(text: str):
     the HTML references when a reading holds an ``&``, since reading them
     can join the ``&`` that splits a query to the name after it (``&copy=``),
     and again by ``unquote_plus`` when a reading holds a ``+``. Raises
-    :class:`_Unsettled` once the decodings that changed it have read
-    :data:`DECODE_BUDGET` characters and it still changes."""
+    :class:`_Unsettled` once the decodings that changed it have read more
+    than *budget* allows and it still changes."""
     seen = {text}
     yield text
-    work = 0
     held = {"+": "+" in text, "&": "&" in text}
     for plus, with_html in ((False, True), (False, False), (True, True), (True, False)):
         if (plus and not held["+"]) or (not with_html and not held["&"]):
@@ -148,9 +172,7 @@ def _each_reading(text: str):
                 read = decode(current)
                 if read == current:
                     continue
-                work += len(current)
-                if work > DECODE_BUDGET:
-                    raise _Unsettled
+                budget.decode(len(current))
                 current = read
                 held["+"] = held["+"] or "+" in current
                 held["&"] = held["&"] or "&" in current
@@ -171,14 +193,16 @@ def _first_of(text: str, marks: str, start: int, end: int) -> int:
 _MARKS: dict[str, re.Pattern] = {}
 
 
-def _split(text: str, start: int, end: int, marks: str) -> list[tuple[int, int]]:
-    """The spans of ``text[start:end]`` split at each of *marks*."""
+def _split(text: str, start: int, end: int, marks: str, budget: Budget) -> list[tuple[int, int]]:
+    """The spans of ``text[start:end]`` split at each of *marks*, each a
+    unit of *budget*'s search for whole pieces."""
     pattern = _MARKS.get(marks) or _MARKS.setdefault(marks, re.compile("[" + re.escape(marks) + "]"))
     spans = []
     for mark in pattern.finditer(text, start, end):
         spans.append((start, mark.start()))
         start = mark.end()
     spans.append((start, end))
+    budget.piece(len(spans))
     return spans
 
 
@@ -188,22 +212,23 @@ def _named(text: str, start: int, end: int) -> list[tuple[int, int]]:
     return [(start, end), *(((start, equals), (equals + 1, end)) if equals >= 0 else ())]
 
 
-def _query_parts(text: str, start: int, end: int, depth: int) -> list[tuple[int, int]]:
+def _query_parts(text: str, start: int, end: int, budget: Budget, depth: int) -> list[tuple[int, int]]:
     """The pieces of a query or fragment ``text[start:end]``, split at ``&``
-    and ``;``, each with its name and its value; and a value that is a URL
-    itself, as a sign-in page's ``next=`` holds the request it was sent
-    from, read as one too (:func:`_url_parts`), :data:`_NESTED_URLS` deep."""
+    and ``;``, each with its name and its value; and a value that holds a
+    URL or a query itself, as a sign-in page's ``next=`` holds the request it
+    was sent from, read as one too (:func:`_url_parts`), :data:`_NESTED_URLS`
+    deep."""
     spans: list[tuple[int, int]] = []
-    for piece in _split(text, start, end, "&;"):
+    for piece in _split(text, start, end, "&;", budget):
         named = _named(text, *piece)
         spans += named
         value = named[-1]
-        if depth < _NESTED_URLS and any(text.find(mark, *value) >= 0 for mark in "/?#@"):
-            spans += _url_parts(text, *value, depth + 1)
+        if depth < _NESTED_URLS and any(text.find(mark, *value) >= 0 for mark in "/?#@="):
+            spans += _url_parts(text, *value, budget, depth + 1)
     return spans
 
 
-def _url_parts(text: str, start: int, end: int, depth: int = 0) -> list[tuple[int, int]]:
+def _url_parts(text: str, start: int, end: int, budget: Budget, depth: int = 0) -> list[tuple[int, int]]:
     """The spans of the parts of ``text[start:end]`` read as a URL, as
     ``urlsplit`` splits one: its user name and password, each label of its
     host, each path segment and each of the segment's ``;`` parameters with
@@ -223,22 +248,22 @@ def _url_parts(text: str, start: int, end: int, depth: int = 0) -> list[tuple[in
             host = user_end + 1
         if text.startswith("[", host, net_end):
             close = text.find("]", host, net_end)
-            spans += _split(text, host + 1, close if close >= 0 else net_end, ".")
+            spans += _split(text, host + 1, close if close >= 0 else net_end, ".", budget)
         else:
             colon = text.rfind(":", host, net_end)
-            spans += _split(text, host, colon if colon > host else net_end, ".")
+            spans += _split(text, host, colon if colon > host else net_end, ".", budget)
         at = net_end
     path_end = _first_of(text, "?#", at, end)
-    for segment in _split(text, at, path_end, "/"):
+    for segment in _split(text, at, path_end, "/", budget):
         spans.append(segment)
-        for parameter in _split(text, segment[0], segment[1], ";"):
+        for parameter in _split(text, segment[0], segment[1], ";", budget):
             spans += _named(text, *parameter)
     if path_end < end and text[path_end] == "?":
         query_end = _first_of(text, "#", path_end + 1, end)
-        spans += _query_parts(text, path_end + 1, query_end, depth)
+        spans += _query_parts(text, path_end + 1, query_end, budget, depth)
         path_end = query_end
     if path_end < end:
-        spans += _query_parts(text, path_end + 1, end, depth)
+        spans += _query_parts(text, path_end + 1, end, budget, depth)
     return spans
 
 
@@ -250,7 +275,7 @@ def _stripped(text: str, start: int, end: int) -> int:
     return end
 
 
-def _word_pieces(text: str, start: int, end: int) -> set[tuple[int, int]]:
+def _word_pieces(text: str, start: int, end: int, budget: Budget) -> set[tuple[int, int]]:
     """The whole pieces of the word ``text[start:end]``: the word, the word
     less the sentence's punctuation it ends with, and, of each of those, the
     parts of the URL it is (:func:`_url_parts`) and the pieces of the query
@@ -258,34 +283,26 @@ def _word_pieces(text: str, start: int, end: int) -> set[tuple[int, int]]:
     pieces: set[tuple[int, int]] = set()
     for word_end in {end, _stripped(text, start, end)} - {start}:
         pieces.add((start, word_end))
-        pieces.update(_url_parts(text, start, word_end))
-        pieces.update(_query_parts(text, start, word_end, 0))
+        pieces.update(_url_parts(text, start, word_end, budget))
+        pieces.update(_query_parts(text, start, word_end, budget, 0))
     return pieces
 
 
-@functools.lru_cache(maxsize=1024)
-def _bounded(form: str) -> re.Pattern:
-    """Where *form* starts between two edges of a piece (:data:`_EDGES`, or
-    the text's start and end), overlapping places among them: the only
-    places it can stand whole."""
-    return re.compile(rf"(?:(?<=[{_EDGES}])|\A)(?=({re.escape(form)})(?:[{_EDGES}]|\Z))")
+def _at_edge(text: str, at: int) -> bool:
+    """Whether a whole piece of *text* may end right before ``text[at]`` or
+    start right after it: the text's start or end, white space, or one of
+    :data:`_EDGE_MARKS`."""
+    return at < 0 or at >= len(text) or text[at] in _EDGE_MARKS or text[at].isspace()
 
 
-def _spend(spent: list[int], units: int) -> None:
-    """Count *units* of work against :data:`PIECES_BUDGET`."""
-    spent[0] += units
-    if spent[0] > PIECES_BUDGET:
-        raise _Unsettled
-
-
-def _whole_spans(text: str, forms: Iterable[str], spent: list[int], *, first: bool = False) -> list[tuple[int, int]]:
+def _whole_spans(text: str, forms: Iterable[str], budget: Budget, *, first: bool = False) -> list[tuple[int, int]]:
     """Where one of *forms* stands in *text* as a whole piece of it: the
     whole text, as a header's value is, or a whole piece of one of its words
-    (:data:`_WORD`, :func:`_word_pieces`). Only the places a form stands
-    between two edges of a piece are looked at, and each word's pieces are
-    read once; the work counts against :data:`PIECES_BUDGET` in *spent*,
-    which raises :class:`_Unsettled` past it. With *first*, the first place
-    found."""
+    (:data:`_WORD`, :func:`_word_pieces`). Each place a form stands is a
+    unit of *budget*'s search; only those between two edges of a piece
+    (:func:`_at_edge`) are looked at closer, and each word's pieces are read
+    once. Raises :class:`_Unsettled` past *budget*. With *first*, the first
+    place found."""
     present = [form for form in dict.fromkeys(forms) if form and form in text]
     if not present:
         return []
@@ -296,26 +313,27 @@ def _whole_spans(text: str, forms: Iterable[str], spent: list[int], *, first: bo
     words: list[tuple[int, int]] = []
     pieces_of: dict[int, set[tuple[int, int]]] = {}
     for form in present:
-        for place in _bounded(form).finditer(text):
-            start, end = place.span(1)
-            _spend(spent, 1)
-            if not words:
-                words = [word.span() for word in _WORD.finditer(text)]
-                starts = [word[0] for word in words]
-            at = bisect.bisect_right(starts, start) - 1
-            if at < 0 or end > words[at][1]:
-                continue
-            word_start, word_end = words[at]
-            if start == word_start and end in (word_end, _stripped(text, word_start, word_end)):
-                spans.add((start, end))
-            else:
-                if word_start not in pieces_of:
-                    _spend(spent, max(word_end - word_start, 64))
-                    pieces_of[word_start] = _word_pieces(text, word_start, word_end)
-                if (start, end) in pieces_of[word_start]:
-                    spans.add((start, end))
-            if first and spans:
-                return sorted(spans)
+        start = text.find(form)
+        while start >= 0:
+            budget.piece(1)
+            end = start + len(form)
+            if _at_edge(text, start - 1) and _at_edge(text, end):
+                if not words:
+                    words = [word.span() for word in _WORD.finditer(text)]
+                    starts = [word[0] for word in words]
+                at = bisect.bisect_right(starts, start) - 1
+                if at >= 0 and end <= words[at][1]:
+                    word_start, word_end = words[at]
+                    if start == word_start and end in (word_end, _stripped(text, word_start, word_end)):
+                        spans.add((start, end))
+                    else:
+                        if word_start not in pieces_of:
+                            pieces_of[word_start] = _word_pieces(text, word_start, word_end, budget)
+                        if (start, end) in pieces_of[word_start]:
+                            spans.add((start, end))
+                    if first and spans:
+                        return sorted(spans)
+            start = text.find(form, start + 1)
     return sorted(spans)
 
 
@@ -335,24 +353,23 @@ def _forms_by_name(values: Mapping[str, str]) -> dict[str, tuple[set[str], set[s
     return out
 
 
-def _held_name(text: str, values: Mapping[str, str]) -> str | None:
+def _held_name(text: str, values: Mapping[str, str], budget: Budget | None = None) -> str | None:
     """The name of the first of *values* that *text* holds in a form the
     redactor reads, as written or once its escapes are read
     (:func:`_each_reading`): a value of :data:`MIN_REDACT_CHARS` or more,
     or a long word of one, anywhere; a shorter value where it stands whole
-    (:func:`_whole_spans`). A text whose escapes still change it after
-    :data:`DECODE_BUDGET`, or whose whole pieces take more than
-    :data:`PIECES_BUDGET` to look for, holds the first value. None when it
-    holds none."""
+    (:func:`_whole_spans`). A text that needs more work than *budget*
+    allows (a :class:`Budget` of its own when None) holds the first value.
+    None when it holds none."""
     sought = _forms_by_name(values)
     if not sought or not isinstance(text, str):
         return None
-    spent = [0]
+    budget = budget or Budget()
     try:
-        for reading in _each_reading(text):
+        for reading in _each_reading(text, budget):
             for name, (anywhere, whole) in sought.items():
                 if any(form in reading for form in anywhere) or (
-                    whole and _whole_spans(reading, whole, spent, first=True)
+                    whole and _whole_spans(reading, whole, budget, first=True)
                 ):
                     return name
     except _Unsettled:
@@ -360,15 +377,14 @@ def _held_name(text: str, values: Mapping[str, str]) -> str | None:
     return None
 
 
-def holds(text: str, values: Iterable[str]) -> bool:
+def holds(text: str, values: Iterable[str], *, budget: Budget | None = None) -> bool:
     """Whether *text* holds one of *values* in a form the redactor reads, as
     written or once its escapes are read to their end (:func:`_held_name`):
     a value of :data:`MIN_REDACT_CHARS` or more, or a long word of one,
     anywhere in it; a shorter value only where it stands as a whole piece of
-    it (a URL's part, a header's value, a word). A text whose escapes still
-    change it after :data:`DECODE_BUDGET`, or whose whole pieces take more
-    than :data:`PIECES_BUDGET` to look for, holds them all."""
-    return _held_name(text, {str(at): value for at, value in enumerate(values)}) is not None
+    it (a URL's part, a header's value, a word). A text that needs more work
+    than its *budget* allows (:class:`Budget`) holds them all."""
+    return _held_name(text, {str(at): value for at, value in enumerate(values)}, budget) is not None
 
 
 def redact(
@@ -406,12 +422,12 @@ def redact_all(texts: Mapping[str, str | None], values: Mapping[str, str] | None
     return {key: redact(text, values) for key, text in texts.items()}
 
 
-def _redact_whole_pieces(text: str, values: Mapping[str, str], template: str) -> str:
+def _redact_whole_pieces(text: str, values: Mapping[str, str], template: str, budget: Budget) -> str:
     """*text* with each value of *values* shorter than
     :data:`MIN_REDACT_CHARS` replaced by *template* for its name where one
     of its :func:`written_forms` stands as a whole piece (:func:`_whole_spans`),
     from the start, the longest where several start together. Raises
-    :class:`_Unsettled` past :data:`PIECES_BUDGET`."""
+    :class:`_Unsettled` past *budget*."""
     named = {
         form: name
         for name, value in values.items()
@@ -422,7 +438,7 @@ def _redact_whole_pieces(text: str, values: Mapping[str, str], template: str) ->
         return text
     parts: list[str] = []
     reached = 0
-    for start, end in sorted(_whole_spans(text, named, [0]), key=lambda span: (span[0], -span[1])):
+    for start, end in sorted(_whole_spans(text, named, budget), key=lambda span: (span[0], -span[1])):
         if start >= reached:
             parts += [text[reached:start], template.format(name=named[text[start:end]])]
             reached = end
@@ -431,29 +447,30 @@ def _redact_whole_pieces(text: str, values: Mapping[str, str], template: str) ->
 
 def redact_text(
     text: str | None, values: Mapping[str, str] | None, *, template: str = REDACTED_TEMPLATE,
-    whole: str | None = None,
+    whole: str | None = None, budget: Budget | None = None,
 ) -> str | None:
     """:func:`redact`, then each value shorter than :data:`MIN_REDACT_CHARS`
     taken out where it stands whole, then *text* replaced whole when it still
     holds a value once its escapes are read to their end
     (:func:`_held_name`): by *whole* when given, else *template* for the
-    value's name. So is a text whose whole pieces take more than
-    :data:`PIECES_BUDGET` to look for. The rule for a text that is kept, as
-    what a probe says it saw is, and so for a text before it is cut
-    (:func:`redact_cut`): cut first, it could keep a part of a value no
-    redaction recognises."""
+    value's name. So is a text that needs more work than *budget* allows
+    (:class:`Budget`: its own when None, or one the texts of an answer
+    share). The rule for a text that is kept, as what a probe says it saw
+    is, and so for a text before it is cut (:func:`redact_cut`): cut first,
+    it could keep a part of a value no redaction recognises."""
     out = redact(text, values, template=template)
     if not isinstance(out, str) or not values:
         return out
+    budget = budget or Budget()
     try:
-        out = _redact_whole_pieces(out, values, template)
+        out = _redact_whole_pieces(out, values, template, budget)
     except _Unsettled:
         name = next(
             (name for name, value in values.items() if isinstance(value, str) and 0 < len(value) < MIN_REDACT_CHARS),
             None,
         )
     else:
-        name = _held_name(out, values)
+        name = _held_name(out, values, budget)
     if name is None:
         return out
     return whole if whole is not None else template.format(name=name)
