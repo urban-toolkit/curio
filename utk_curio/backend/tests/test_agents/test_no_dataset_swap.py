@@ -526,6 +526,7 @@ class TestNothingStandsInAfterItsFinder:
         from utk_curio.backend.app.agents.application.solve import session as solve_session
         from utk_curio.backend.app.agents.infrastructure import providers
         from utk_curio.backend.tests.test_agents._solve_session import _bound_session_by_passes
+        from utk_curio.backend.tests.test_agents.test_solve_waits_upstream import _asked_by_node
 
         user, token = user_and_token
         listed = _a_dataset(user, "Bilby counts")
@@ -540,6 +541,10 @@ class TestNothingStandsInAfterItsFinder:
             return ask(config, messages, **kwargs)
 
         monkeypatch.setattr(providers, "run_chat_turn", _every_finder_run_fails)
+        # The node that reads the loader is answered by its own task: built in
+        # the pass that builds the loader, its task carries the loader's id in
+        # the rows of what it reads, which the harness takes for the loader's.
+        _asked_by_node(h, monkeypatch, {h.stats: "df = input_0[0]\nreturn df.describe()"})
         _bound_session_by_passes(monkeypatch, 4)
         wait = solve_session._wait_for_stop
         fixed: list = []
