@@ -824,6 +824,23 @@ class TestAFileStaysInTheModelsFolder:
         with pytest.raises(CapabilityUnsupported, match="will not write"):
             _provider().plan("a/b", info)
 
+    @pytest.mark.parametrize("info", [
+        _info("a" * 250 + ".onnx"),
+        _info("w" * 239 + ".safetensors", architectures=["SegformerForSemanticSegmentation"]),
+        _info("onnx" + chr(10) + "/model.onnx"),
+    ], ids=["a graph of 255 characters", "weights of 251 characters", "a folder that ends in a line break"])
+    def test_a_name_no_file_system_holds_with_its_download_suffix_is_refused_before_anything_is_fetched(self, info):
+        """Every part of a file's name, with what it downloads under, fits
+        the 255 characters a name may have on every file system Curio runs
+        on, and holds no line break."""
+        with pytest.raises(CapabilityUnsupported, match="will not write"):
+            _provider().plan("a/b", info)
+
+    def test_weights_of_250_characters_are_fetched(self):
+        plan = _provider().plan("a/b", _info("w" * 238 + ".safetensors",
+                                             architectures=["SegformerForSemanticSegmentation"]))
+        assert [len(path) for path, _size in plan.files][-1] == 250
+
     @pytest.mark.parametrize("graph", ["onnx./model.onnx", "onnx/.model.onnx", "nul/model.onnx"])
     def test_a_graph_the_model_package_cannot_hold_under_its_name_is_refused(self, graph):
         """Its folder too: Windows drops a name's last dot, and keeps a

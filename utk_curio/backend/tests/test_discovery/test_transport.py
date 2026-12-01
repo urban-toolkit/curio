@@ -871,6 +871,36 @@ class TestAFileIsNeverNamedAfterTheKey:
         texts = [str(item.get(field)).casefold() for item in installed for field in ("filename", "title", "layer_name")]
         assert len(installed) == 3 and not any(_holds_a_part(text, MIXED_HEX_KEY.casefold()) for text in texts), texts
 
+    @pytest.mark.parametrize("spelled", ["capitals", "small letters"])
+    def test_a_feeds_table_named_after_the_key_in_other_letters_is_stored_without_it(
+        self, wire, monkeypatch, tmp_path, spelled,
+    ):
+        """A table the feed's archive names after the key in capitals, or in
+        small letters, where the key has both: no file, title or table name
+        Curio makes of it holds a part of the key, in any case."""
+        key = f"?key={MIXED_HEX_KEY}"
+        member = MIXED_HEX_KEY.upper() if spelled == "capitals" else MIXED_HEX_KEY.lower()
+        body = _zipped_files({**GTFS_TABLES, f"{member}.txt": "x,y\n1,2\n"})
+        work, manifest, installed = _download(wire, monkeypatch, tmp_path, key,
+                                              ({"Content-Type": "application/zip"}, body, None),
+                                              formats=("parquet", "csv"))
+        work.acquire(manifest, "r1")
+        texts = [str(item.get(field)).casefold() for item in installed for field in ("filename", "title", "layer_name")]
+        assert len(installed) == 3 and not any(_holds_a_part(text, MIXED_HEX_KEY.casefold()) for text in texts), texts
+
+    def test_what_a_feed_says_of_a_table_named_after_the_key_holds_no_part_of_it(self, wire, monkeypatch, tmp_path):
+        """A table named after the key whose text Curio cannot read: what the
+        download's failure says holds no part of the key, in any case."""
+        from utk_curio.backend.app.discovery.domain.errors import UnsupportedFormatError
+
+        body = _zipped_files({**GTFS_TABLES, f"{MIXED_HEX_KEY}.txt": b"x,y\n1,2\n\xff"})
+        download = _download(wire, monkeypatch, tmp_path, f"?key={MIXED_HEX_KEY}",
+                             ({"Content-Type": "application/zip"}, body, None), formats=("parquet", "csv"))
+        with pytest.raises(UnsupportedFormatError, match="as text") as refused:
+            download[0].acquire(download[1], "r1")
+        said = str(refused.value)
+        assert not _holds_a_part(said.casefold(), MIXED_HEX_KEY.casefold()), said
+
 
 class TestAnAnswersHeadersAreReadInBoundedTime:
     """An answer whose many long headers a short key fills, word after word

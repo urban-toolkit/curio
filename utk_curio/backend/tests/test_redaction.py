@@ -244,6 +244,22 @@ def test_the_short_token_of_a_scheme_and_a_token_is_taken_out_of_prose_and_the_s
     )
 
 
+@pytest.mark.parametrize("values", [{"k": "ab"}, {"auth": "Bearer ab"}], ids=["a short key", "a short token"])
+def test_a_word_of_many_whole_pieces_before_a_long_run_of_marks_is_read_in_time_that_grows_with_it(values):
+    """A word of 64,000 characters: a short value whole in each of its
+    7,000 path segments, then a sentence's marks. Its pieces are taken out
+    in time that grows with the word, not with its square."""
+    import time
+
+    text = "ab/" * 7000 + "!" * 43000
+    started = time.monotonic()
+    out = redaction.redact_text(text, values)
+    held = redaction.holds(text, list(values.values()))
+    took = time.monotonic() - started
+    assert held and not redaction.holds(out, list(values.values())), out[:80]
+    assert took < 10, f"reading it took {took:.1f} s"
+
+
 def test_a_text_whose_pieces_are_past_the_bound_holds_a_short_token_too():
     """A text that holds the token before a URL of more pieces than the
     redactor's bound reads: it holds the token, and is replaced whole."""
