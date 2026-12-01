@@ -1276,10 +1276,11 @@ class VerifiedRounds:
         self.confirmed_source = source_state.get("confirmedSource")
         if self.grounding_ctx is not None:
             # #411: a catalog row the user confirmed for this node is a
-            # dataset they asked for, so the gate holds the code to it.
-            self.grounding_ctx.requested_dataset_ids |= source_grounding.confirmed_dataset_ids(
-                self.confirmed_source
-            )
+            # dataset they asked for, so the gate holds the code to it, and
+            # the code loads every one of them, round 0's current code too.
+            picked = source_grounding.confirmed_dataset_ids(self.confirmed_source)
+            self.grounding_ctx.requested_dataset_ids |= picked
+            self.grounding_ctx.picked_dataset_ids = frozenset(picked)
         if self.confirmed_source is not None:
             # The user's pick is the loader's source: its rounds load a
             # dataset of the listing only when it is tied to the loader, the

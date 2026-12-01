@@ -204,7 +204,7 @@ def _the_listing_before_the_rounds(user_key: str, project_id: str, grounding_bas
     reads them before a node's rounds (``SolveBatch._the_listing_before_the_rounds``):
     for the rounds, the dataflow block, the rows the node's Dataset Finder is
     shown and what the landed code is checked against alike."""
-    rows_unavailable = isinstance(catalog_rows, list) and not catalog_rows
+    rows_unavailable = agents_grounding.rows_unavailable(catalog_rows)
     if acting_user is None or ((grounding_base or {}).get("catalog_read", True) and not rows_unavailable):
         return grounding_base, catalog_rows
     fresh = agents_grounding._listing_read_again(user_key, project_id, grounding_base, catalog_rows, user=acting_user)

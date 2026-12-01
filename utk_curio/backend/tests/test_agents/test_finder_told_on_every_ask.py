@@ -613,14 +613,16 @@ class TestTheBatchsReaderOfTheListing:
         rows_failing = [True, False]
 
         def _rows(user_key, project_id, *, user=None):
-            return [] if rows_failing.pop(0) else [{"id": item["id"], "name": "Rows"}]
+            # A read that fails gives no rows, told apart from a listing with none.
+            return grounding.UnavailableRows() if rows_failing.pop(0) else [{"id": item["id"], "name": "Rows"}]
 
         monkeypatch.setattr(grounding, "_catalog_listing_items", lambda project_id, user=None: [dict(item)])
         monkeypatch.setattr(grounding, "_catalog_rows_for_discovery", _rows)
         batch = self._batch(monkeypatch, {"read_catalog": lambda: None, "catalog_read": base_read},
-                            catalog_rows=[], acting_user=object())
+                            catalog_rows=grounding.UnavailableRows(), acting_user=object())
         batch._the_listing_before_the_rounds()
         assert (batch.solve_ground.get("catalog_read"), batch.catalog_rows) == (True, []), batch.solve_ground
+        assert grounding.rows_unavailable(batch.catalog_rows), batch.catalog_rows
         batch._the_listing_before_the_rounds()
         assert [row.get("id") for row in batch.catalog_rows] == [item["id"]], batch.catalog_rows
         assert rows_failing == [], "the rows were not read again before the next node's work"
@@ -639,14 +641,16 @@ class TestTheBatchsReaderOfTheListing:
         added = {"id": "imported.x0b0b0b0b0b02", "title": "More rows", "format": "csv", "installed": True}
         monkeypatch.setattr(grounding, "_catalog_listing_items",
                             lambda project_id, user=None: [dict(first), dict(added)])
-        monkeypatch.setattr(grounding, "_catalog_rows_for_discovery", lambda user_key, project_id, *, user=None: [])
+        monkeypatch.setattr(grounding, "_catalog_rows_for_discovery",
+                            lambda user_key, project_id, *, user=None: grounding.UnavailableRows())
         base = {"read_catalog": lambda: None, "catalog_read": start == "read",
                 "catalog_ids": {first["id"]: "ref"} if start == "read" else {}}
-        batch = self._batch(monkeypatch, base, catalog_rows=[], acting_user=object())
+        batch = self._batch(monkeypatch, base, catalog_rows=grounding.UnavailableRows(), acting_user=object())
         batch._read_the_data_catalog_again()
         assert batch.solve_ground.get("catalog_read") is True, batch.solve_ground
         assert sorted(batch.solve_ground.get("catalog_ids") or {}) == [first["id"], added["id"]], batch.solve_ground
         assert batch.catalog_rows == [], batch.catalog_rows
+        assert grounding.rows_unavailable(batch.catalog_rows), batch.catalog_rows
 
     def test_it_reads_holding_the_batchs_lock(self, monkeypatch, tmp_curio):
         """While the reader reads, another thread cannot take the batch's lock

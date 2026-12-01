@@ -275,6 +275,11 @@ class GroundingContext:
     #: message that names none, in the user's previous message), and the
     #: catalog rows the user confirmed for the node. Empty restricts nothing.
     requested_dataset_ids: set[str] = field(default_factory=set)
+    #: The catalog rows the user picked for a loader on its Dataset Finder's
+    #: card, as its confirmed source names them (``confirmed_dataset_ids``):
+    #: its code loads every one of them (:func:`_picks_left_out`). Empty
+    #: holds the code to no pick.
+    picked_dataset_ids: frozenset[str] = frozenset()
     #: The engine the node's code runs in (:func:`code_engine`): a function
     #: of the functions page another engine has is refused in it. None, for a
     #: document or a note, judges no engine.
@@ -1864,6 +1869,32 @@ def _unrequested_catalog_reads(catalog_reads: list[tuple[str, str]], ctx: Ground
     ]
 
 
+def _picks_left_out(refs: list[SourceRef], calls: list[FunctionCall], ctx: GroundingContext) -> list[str]:
+    """The refusal of a loader's code that leaves out a dataset the user
+    picked for it (``GroundingContext.picked_dataset_ids``), naming each pick
+    no read of the code names: by its id, a chip's as the run resolves it
+    among them, or by its file's path in the listing, each read bare
+    (:func:`bare_dataset_id`). No source is missing, so the refusal is the
+    code's own (:func:`failure_kind`). A read whose chip the gate could not
+    resolve may load any pick, so code that holds one is not judged, as #411's
+    check does not judge it. None for code that loads every pick."""
+    picked = {bare_dataset_id(dataset_id): dataset_id for dataset_id in sorted(ctx.picked_dataset_ids)}
+    if not picked or any(call.kind in DATA_CATALOG_KINDS and call.unresolved for call in calls):
+        return []
+    read: set[str] = set()
+    for ref in refs:
+        if ref.kind == "catalog-id":
+            read.add(bare_dataset_id(ref.literal))
+        elif ref.kind == "path" and not ref.partial:
+            catalog = _catalog_match(ref.literal, ctx)
+            if catalog is not None:
+                read.add(bare_dataset_id(catalog.dataset_id))
+    left = [dataset_id for bare, dataset_id in picked.items() if bare not in read]
+    if not left:
+        return []
+    return [agent_text.message("grounding.picks-left-out", left=", ".join(repr(d) for d in left))]
+
+
 def _judge_refs(
     refs: list[SourceRef], ctx: GroundingContext, functions: dict,
 ) -> tuple[list[str], list[dict], list[tuple[str, str]]]:
@@ -2141,7 +2172,8 @@ def check_grounding(code: object, engine: str | None, ctx: GroundingContext) -> 
     adds values the user typed (:func:`added_values`) and no other; and a
     data-loading node's code adds no call that makes values up
     (:func:`generated_calls`) unless the user asked for synthetic data, which
-    then labels them. A node that nothing grounds keeps its one refusal, no
+    then labels them; and a loader's code loads every dataset the user picked
+    for it (:func:`_picks_left_out`). A node that nothing grounds keeps its one refusal, no
     grounded source. Deterministic, model-free. *engine* is the language the
     content is read in; ``ctx.code_engine`` the one its code runs in, when it
     is code."""
@@ -2159,6 +2191,7 @@ def check_grounding(code: object, engine: str | None, ctx: GroundingContext) -> 
     violations, source_refs, catalog_reads = _judge_refs(refs, ctx, functions)
     violations.extend(_unrequested_catalog_reads(catalog_reads, ctx))  # #411
     code_violations, key_violations, key_refs = _judge_calls(calls, ctx, functions)
+    code_violations += _picks_left_out(refs, calls, ctx)
     violations += code_violations + key_violations
     source_refs += key_refs
     # A pasted key never executes, never reaches the journal, never lands in a

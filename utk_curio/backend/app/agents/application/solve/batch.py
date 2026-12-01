@@ -1603,14 +1603,25 @@ class SolveBatch:
     def _read_again_one_at_a_time(self, base: dict) -> dict:
         """*base*, a grounding base (``grounding._solve_grounding_base``),
         whose reader of the Data Catalog (``read_catalog``) holds the batch's
-        lock over its database reads (``dataset_lookups``) while it reads."""
+        lock over its database reads (``dataset_lookups``) while it reads.
+        While the batch's listing is unread, it reads as the batch does
+        before a node's rounds (:meth:`_read_the_data_catalog_again`), so the
+        first read that works, a round's own among them
+        (``grounding._grounding_catalog``), is the batch's for the rest of
+        its pass."""
         reader = base.get("read_catalog") if isinstance(base, dict) else None
         if not callable(reader):
             return base
 
         def _read():
             with self.dataset_lookups:
-                return reader()
+                if self.acting_user is None or self.solve_ground.get("catalog_read", True):
+                    return reader()
+                self._read_the_data_catalog_again()
+                kept = self.solve_ground
+                if not kept.get("catalog_read", True):
+                    return None
+                return kept.get("catalog_paths") or {}, kept.get("catalog_ids") or {}
 
         return {**base, "read_catalog": _read}
 
@@ -1658,11 +1669,11 @@ class SolveBatch:
 
     def _the_listing_unavailable(self) -> bool:
         """Whether the batch's listing is unread, or the rows its Dataset
-        Finders are shown are unavailable: none, as a read that failed gives
-        them (``grounding._catalog_rows_for_discovery``). Rows the batch was
-        not given (None) are read by each ask of a Finder itself."""
-        rows = self.catalog_rows
-        return not self.solve_ground.get("catalog_read", True) or (isinstance(rows, list) and not rows)
+        Finders are shown are unavailable, as a read that failed gives them
+        (``grounding.rows_unavailable``); a listing that holds no dataset was
+        read. Rows the batch was not given (None) are read by each ask of a
+        Finder itself."""
+        return not self.solve_ground.get("catalog_read", True) or agents_grounding.rows_unavailable(self.catalog_rows)
 
     def _held_back_in(self, wave: list[str]):
         """The nodes of *wave* to dispatch (returned): each but those the
