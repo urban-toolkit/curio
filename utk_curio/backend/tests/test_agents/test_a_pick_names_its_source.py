@@ -18,7 +18,8 @@ A pick whose download outlasted the pick's wait names no dataset yet: its
 landing names it in place of what the pick replaced
 (``dataset_resolution.settle_acquisitions``), unless the user changed the
 loader's code or widgets since, and an id the user wrote into its goal since
-stays.
+stays. Beside a catalog pick, for two widgets, each pick lands on its own
+widget, the download once it lands (step 5.30).
 
 Names main lacks are read inside each test, so the module imports on main and
 each test fails at its own check.
@@ -243,3 +244,50 @@ class TestADownloadThatLandsNamesItself:
         node = _loader(spec, "n1")
         assert dataset_widget_ids(node) == [LANDED], node["metadata"]
         assert node["goal"] == INTENT.format(id=OTHER), node["goal"]
+
+
+def _held(node: dict) -> list:
+    """What each of *node*'s Data widgets holds, in their order."""
+    return [widget.get("value") for widget in node["metadata"]["widgets"]]
+
+
+class TestTwoWidgetsTwoPicks:
+    """Step 5.30 of the agent chat plan, item 2: a loader whose two Data
+    widgets each hold an id no listing holds, and two picks on its card, one
+    of a dataset of the Data Catalog and one of a row whose download outlasted
+    the pick's wait. The picks pair with the widgets in the order they were
+    picked, the download among them: the catalog pick lands on its own widget
+    at once, and the dataset the download lands as is named on the other once
+    it lands, in the widget and in the goal."""
+
+    @pytest.mark.parametrize("order", ["download first", "catalog first"])
+    def test_the_catalog_pick_lands_on_its_own_widget_alone(self, order):
+        """The widget the download pairs with keeps its id until the download
+        lands, and so does the goal's word for it."""
+        spec = _spec(f"Load {TYPO} and {OTHER}", widgets=[("data", TYPO), ("more", OTHER)])
+        picks = [_downloading("a"), _catalog_pick(PICK)]
+        if order == "catalog first":
+            picks.reverse()
+        dr.record_selection(spec, "f1", picks, listing=set())
+        node = _loader(spec, "n1")
+        waits, takes = (TYPO, OTHER) if order == "download first" else (OTHER, TYPO)
+        held = {TYPO: _held(node)[0], OTHER: _held(node)[1]}
+        assert held == {waits: waits, takes: PICK}, held
+        assert node["goal"] == f"Load {TYPO} and {OTHER}".replace(takes, PICK), node["goal"]
+
+    @pytest.mark.parametrize("order", ["download first", "catalog first"])
+    def test_the_download_names_the_dataset_it_landed_as_on_its_own_widget(self, order):
+        spec = _spec(f"Load {TYPO} and {OTHER}", widgets=[("data", TYPO), ("more", OTHER)])
+        picks = [_downloading("a"), _catalog_pick(PICK)]
+        if order == "catalog first":
+            picks.reverse()
+        dr.record_selection(spec, "f1", picks, listing=set())
+        changed = dr.settle_acquisitions(spec, {(CHICAGO, "a"): LANDED})
+        assert changed == ["f1"]
+        node = _loader(spec, "n1")
+        named = [LANDED, PICK] if order == "download first" else [PICK, LANDED]
+        assert _held(node) == named, node["metadata"]
+        assert node["goal"] == f"Load {named[0]} and {named[1]}", node["goal"]
+        record = dr.source_record(spec, "n1")
+        assert record["status"] == dr.STATE_RESOLVED, record
+        assert (record.get("held") or {}).get("datasets") == named, record.get("held")

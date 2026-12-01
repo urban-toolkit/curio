@@ -8,7 +8,8 @@
  * (`dataset_resolution.name_the_pick`). The card sent its catalog rows first,
  * then its external ones, each lane in the card's order, whatever order the
  * person ticked them in, so which widget took which dataset was the card's
- * choice and not the person's.
+ * choice and not the person's. The message a tick writes into the chat names
+ * the rows in that order too (step 5.30).
  */
 import React from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react";
@@ -73,5 +74,27 @@ describe("A pick of several rows on a candidates card", () => {
       { lane: "catalog", key: "imported.def@1" },
       { lane: "catalog", key: "imported.abc@1" },
     ]);
+  });
+
+  // Step 5.30, from #1687's review: the message a tick writes into the chat
+  // named the rows in the card's order while the pick sends them in the order
+  // they were ticked. Both read the ticks one way.
+  it.each([
+    ["finder", "Confirm my selection. Install from the Data Catalog: Roads (imported.def@1), Cities (imported.abc@1)."],
+    ["builder", "Build the data-loading node. Load from the Data Catalog: Roads (imported.def@1), Cities (imported.abc@1)."],
+  ] as const)("writes the rows into the %s chat's message in the order the person picked them", (variant, message) => {
+    const onComposePrompt = jest.fn();
+    const onRecordSelection = jest.fn().mockResolvedValue(RECORDED);
+    render(
+      <AgentDatasetCandidatesCard
+        part={PART}
+        onComposePrompt={onComposePrompt}
+        onRecordSelection={onRecordSelection}
+        variant={variant}
+      />,
+    );
+    tick("Roads");
+    tick("Cities");
+    expect(onComposePrompt).toHaveBeenLastCalledWith(message);
   });
 });
