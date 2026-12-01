@@ -765,13 +765,16 @@ def _a_describe_that_meets(monkeypatch, answer: str) -> None:
     dataset is not on the portal ("not-on-the-portal")."""
     import requests
 
+    from utk_curio.backend.app.agents.infrastructure import egress
     from utk_curio.backend.app.common import egress_policy
     from utk_curio.backend.app.discovery.domain.errors import RateLimited, ResourceNotFound
     from utk_curio.backend.app.discovery.infrastructure import transport
+    from utk_curio.backend.tests._support.peers import connected_to
 
     class _Answer:
         status_code = int(answer) if answer.isdigit() else 200
         headers = {"Content-Type": "application/json"}
+        raw = connected_to()
 
         def iter_content(self, chunk_size=8192):
             yield b'{"code": "not_found", "error": true}'
@@ -793,7 +796,7 @@ def _a_describe_that_meets(monkeypatch, answer: str) -> None:
             f"{CHICAGO_SOURCE['baseUrl']}/api/views/{resource_id}.json")
 
     monkeypatch.setattr(egress_policy, "_default_resolver", lambda host: ["93.184.216.34"])
-    monkeypatch.setattr(requests, "request", _request)
+    monkeypatch.setattr(egress, "_session_request", _request)
     monkeypatch.setattr(DiscoveryService, "describe_resource", _describe)
 
 

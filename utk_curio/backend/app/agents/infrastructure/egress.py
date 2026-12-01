@@ -36,6 +36,7 @@ Two byte bounds, deliberately separate:
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import time
 from dataclasses import dataclass, field
@@ -109,11 +110,58 @@ class DownloadResult:
     audit: dict = field(default_factory=dict)
 
 
+@functools.cache
+def _session_type():
+    """The ``requests.Session`` every egress request is sent with, built on
+    first use so the import stays local.
+
+    It reads no answer as a redirect. :func:`fetch` and :func:`download`
+    follow each redirect themselves, every hop through the policy, so an
+    answer comes back as it came: its body unread and its connection held,
+    for the peer check to read where it came from, and for the caller to be
+    the first to read its body, up to the caller's own bound.
+    """
+    import requests
+
+    class NoRedirectSession(requests.Session):
+        def get_redirect_target(self, resp):  # noqa: ARG002 - no answer is a redirect here
+            return None
+
+    return NoRedirectSession
+
+
+def _session_request(method: str, url: str, **kwargs):
+    """One request as ``requests.request`` sends it, on a session of its own
+    that no cookie or connection outlives, but with :func:`_session_type`'s
+    session: no redirect followed, no body read. A test with no socket
+    stands in for it."""
+    with _session_type()() as session:
+        return session.request(method, url, allow_redirects=False, stream=True, **kwargs)
+
+
+def send(method: str, url: str, *, trusted_host=None, **kwargs):
+    """One egress request (:func:`_session_request`), handed back once the
+    address its connection reached passes the peer check
+    (:func:`confirm_peer`), before any of its body is read; refused
+    otherwise, with its connection closed. ``kwargs`` are ``requests``'
+    own (``timeout``, ``headers``).
+
+    The one way an egress request is sent: each transport here and the
+    Discovery Catalog's metadata transport send through it."""
+    resp = _session_request(method, url, **kwargs)
+    try:
+        confirm_peer(resp, url, trusted_host)
+    except BaseException:
+        resp.close()
+        raise
+    return resp
+
+
 def _default_request(
     method: str, url: str, *, trusted_host=None, headers=None, max_bytes=MAX_BODY_BYTES
 ):
-    """One non-redirecting HTTP request; returns (status, headers, body_bytes,
-    location). Import stays local so tests never need requests installed.
+    """One non-redirecting HTTP request (:func:`send`); returns (status,
+    headers, body_bytes, location).
 
     ``headers`` (dev/116): a keyed probe's ``Authorization``/API-key header —
     sent, never logged.
@@ -126,14 +174,11 @@ def _default_request(
     it - which is how a 425 KB WFS capabilities response turned into an XML
     parse error a long way from here.
     """
-    import requests
-
-    resp = requests.request(
-        method, url, timeout=TIMEOUT_S, allow_redirects=False, stream=True,
+    resp = send(
+        method, url, trusted_host=trusted_host, timeout=TIMEOUT_S,
         headers=dict(headers) if headers else None,
     )
     try:
-        confirm_peer(resp, url, trusted_host)
         body = b""
         for chunk in resp.iter_content(chunk_size=8192):
             # Checked BEFORE appending: appending first let a whole extra chunk
@@ -177,18 +222,9 @@ def _default_stream_request(
     sink: a server that gzips a 10 GB file into a 40 MB response would
     otherwise sail past a byte bound that was meant to protect the disk.
     """
-    import requests
-
     sent = {"Accept-Encoding": "identity"}
     sent.update(headers or {})
-    resp = requests.request(
-        method, url, timeout=timeout_s, allow_redirects=False, stream=True, headers=sent
-    )
-    try:
-        confirm_peer(resp, url, trusted_host)
-    except BaseException:
-        resp.close()
-        raise
+    resp = send(method, url, trusted_host=trusted_host, timeout=timeout_s, headers=sent)
     return (
         resp.status_code,
         dict(resp.headers),
@@ -252,23 +288,41 @@ def _next_redirect(status, location, current: str, redirects: int) -> str | None
     return None
 
 
+def _next_hop(status, location, current: str, redirects: int, first: str, keys: list) -> str | None:
+    """Where a redirect sends the request next (:func:`_next_redirect`), or
+    None for an answer that is no redirect.
+
+    *keys* are the request's keys (its ``params``' values and its
+    ``secret_headers``' values), which go only to the origin *first* is on:
+    a redirect to any other origin whose URL carries one of them
+    (:func:`_carries`) is refused, never followed. Shared by :func:`fetch`
+    and :func:`download`."""
+    following = _next_redirect(status, location, current, redirects)
+    if following is not None and keys and url_origin(following) != url_origin(first) and _carries(following, keys):
+        raise EgressRefused(
+            "the answer redirects to another origin with the request's key in its URL: not followed"
+        )
+    return following
+
+
+def _keys_of(params: dict | None, secret_headers: dict | None) -> list:
+    """The values a request's keys are: its ``params``' and its
+    ``secret_headers``'."""
+    return [str(value) for value in (*(params or {}).values(), *(secret_headers or {}).values())]
+
+
 def _content_type(headers: dict) -> str:
     return str(headers.get("Content-Type") or headers.get("content-type") or "")
 
 
 def _carries(url: str, values) -> bool:
-    """Whether *url* holds one of *values*: as written, or as a URL encodes
-    it (``quote``, or ``quote_plus`` as ``urlencode`` writes a query), read
-    as written and decoded."""
-    from urllib.parse import quote, quote_plus, unquote, unquote_plus
+    """Whether *url* holds one of *values*, or a long word of one such as
+    the token of ``Bearer <token>``: as written, or as a URL or JSON writes
+    it, read as written and decoded again and again
+    (``redaction.holds``)."""
+    from utk_curio.common.redaction import holds
 
-    readings = (url, unquote(url), unquote_plus(url))
-    for value in values:
-        text = str(value)
-        forms = {text, quote(text, safe=""), quote_plus(text)} if text else set()
-        if any(form in reading for form in forms for reading in readings):
-            return True
-    return False
+    return holds(url, [str(value) for value in values])
 
 
 def _hop_headers(headers: dict | None, secret_headers: dict | None, current: str, first: str) -> dict:
@@ -316,15 +370,17 @@ def fetch(
     ``secret_headers`` (a source's key) go only to hops on the origin *url*
     starts at; a redirect elsewhere gets ``headers`` alone.
 
-    ``params`` are a keyed probe's query, which holds a saved key: they go
-    only to *url*'s host, so a redirect to another host whose URL carries
-    one of their values is refused, never followed.
+    ``params`` are a keyed query, which holds a key: they join *url*. The
+    values of both are keys, which go only to *url*'s origin: a redirect to
+    another origin whose URL carries one of them is refused, never followed
+    (:func:`_next_hop`).
     """
     request_fn = request_fn or _default_request
     started = time.monotonic()
     # dev/116: a keyed probe's query parameters join the URL BEFORE the policy
     # check, so every hop is judged on the request actually made.
     url = with_params(url, params)
+    keys = _keys_of(params, secret_headers)
     current = url
     redirects = 0
     while True:
@@ -344,12 +400,8 @@ def fetch(
         # headers, and rebinding it here would send the previous response's
         # headers on the next hop of a redirect chain.
         status, resp_headers, body, location = request_fn(method, current, **extra)
-        following = _next_redirect(status, location, current, redirects)
+        following = _next_hop(status, location, current, redirects, url, keys)
         if following is not None:
-            if params and url_host(following) != url_host(url) and _carries(following, params.values()):
-                raise EgressRefused(
-                    "the answer redirects to another host with the request's key in its URL: not followed"
-                )
             redirects += 1
             current = following
             continue
@@ -395,6 +447,7 @@ def download(
     progress=None,
     secret_headers: dict | None = None,
     before_body=None,
+    params: dict | None = None,
 ) -> DownloadResult:
     """Stream one URL to *sink* under the same policy :func:`fetch` uses.
 
@@ -414,7 +467,9 @@ def download(
       refused at the chunk that would cross the line, so the sink never
       receives more than the bound.
 
-    ``secret_headers`` go only to hops on *url*'s origin, as in :func:`fetch`.
+    ``secret_headers`` go only to hops on *url*'s origin, and ``params`` join
+    *url*, as in :func:`fetch`; a redirect to another origin whose URL
+    carries a value of either is refused, never followed.
 
     ``before_body(headers, final_url)``, when given, is called with the last
     hop's response headers before a single body byte is read, and with its
@@ -423,6 +478,8 @@ def download(
     """
     request_fn = request_fn or _default_stream_request
     started = time.monotonic()
+    url = with_params(url, params)
+    keys = _keys_of(params, secret_headers)
     current = url
     redirects = 0
     while True:
@@ -431,7 +488,11 @@ def download(
             method, current, trusted_host=trusted_host,
             headers=_hop_headers(headers, secret_headers, current, url), timeout_s=timeout_s,
         )
-        following = _next_redirect(status, location, current, redirects)
+        try:
+            following = _next_hop(status, location, current, redirects, url, keys)
+        except BaseException:
+            _close(chunks)
+            raise
         if following is not None:
             _close(chunks)
             redirects += 1

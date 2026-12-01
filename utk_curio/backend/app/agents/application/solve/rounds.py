@@ -396,12 +396,14 @@ def _placeholder_probe(url: str, ctx) -> dict | None:
     """dev/116 live fix (2026-09-09): a composed request whose parameters carry
     ``curio_secret("<name>")`` placeholders. The saved values are sent in their
     place through the keyed (uncached, never-verified) probe path and the
-    outcome is redacted; the entry shows the call, never the value.
+    outcome is redacted, every text in it, before any is cut; the entry shows
+    the call, never the value.
 
-    Each key goes only to the host it is saved for (``source_grounding.key_for``),
-    read in the request the code composes and in the one the probe sends: when
-    any key of the request may not go there, no value is read, nothing is
-    sent, and the entry says why (:func:`_keys_held_back`)."""
+    Each key goes only to the origin it is saved for
+    (``source_grounding.key_for``), read in the request the code composes and
+    in the one the probe sends: when any key of the request may not go there,
+    no value is read, nothing is sent, and the entry says why
+    (:func:`_keys_held_back`)."""
     bare, secret_params = source_grounding.split_secret_params(url)
     if not secret_params:
         return None
@@ -432,13 +434,7 @@ def _placeholder_probe(url: str, ctx) -> dict | None:
         return entry
     entry["request"] = agent_text.message("solve.url-evidence-placeholder")
     params = {param: values[name] for param, name in secret_params.items()}
-    try:
-        outcome = ctx.probe(bare, params=params) or {}
-    except Exception as exc:
-        outcome = {"status": "unverified", "detail": str(exc)[:200]}
-    from utk_curio.common.redaction import redact
-
-    outcome = {k: (redact(v, values) if isinstance(v, str) else v) for k, v in outcome.items()}
+    outcome = _keyed_outcome(lambda: ctx.probe(bare, params=params), values)
     entry["verification"] = outcome
     note = _endpoint_note(outcome)
     if note:
@@ -446,16 +442,31 @@ def _placeholder_probe(url: str, ctx) -> dict | None:
     return entry
 
 
+def _keyed_outcome(probe, values: dict) -> dict:
+    """What a probe that sends saved keys gives the evidence: its outcome,
+    or its failure, with every text in it redacted of *values* (``{name:
+    value}``), however deep, before any is cut."""
+    from utk_curio.common.redaction import redact_text, redact_tree
+
+    try:
+        outcome = probe() or {}
+    except Exception as exc:  # a broken prober is absence, never a claim
+        outcome = {"status": "unverified", "detail": (redact_text(str(exc), values) or "")[:200]}
+    return redact_tree(outcome, values)
+
+
 def _keys_held_back(names: list[str], urls: tuple[str, ...], ctx) -> str:
     """Why the saved keys *names* may not be sent with a request, read as
     each of *urls* (the request the code composes, then the one the probe
-    would send), or "" when every one may: a key goes only to the host it is
-    saved for (``source_grounding.key_for``). One clause per reason."""
+    would send), or "" when every one may: a key goes only to the origin it
+    is saved for (``source_grounding.key_for``). One clause per reason."""
+    from utk_curio.backend.app.common.egress_policy import origin_text, url_origin
+
     held = [name for name in names if any(source_grounding.key_for(ctx, name, u) is None for u in urls)]
     if not held:
         return ""
     saved = getattr(ctx, "secrets", None) or {}
-    hosts = [source_grounding._host_of(u) for u in urls]
+    origins = [url_origin(u) for u in urls]
     reasons: list[str] = []
     unlisted = [name for name in held if name not in saved]
     if unlisted:
@@ -464,14 +475,15 @@ def _keys_held_back(names: list[str], urls: tuple[str, ...], ctx) -> str:
         ref = saved.get(name)
         if ref is None:
             continue
-        if not ref.host:
+        if ref.origin is None:
             reasons.append(agent_text.message("solve.key-saved-for-no-host", name=repr(name)))
-        elif all(hosts):
-            target = next((host for host in hosts if host != ref.host), "")
+        elif all(origins):
+            target = next((origin for origin in origins if origin != ref.origin), ref.origin)
             reasons.append(agent_text.message(
-                "solve.key-saved-for-another-host", name=repr(name), host=ref.host, target=target,
+                "solve.key-saved-for-another-origin", name=repr(name),
+                origin=origin_text(ref.origin), target=origin_text(target),
             ))
-    if not all(hosts):
+    if not all(origins):
         reasons.append(agent_text.message("solve.key-request-host-unread"))
     return "; ".join(reasons)
 
@@ -506,16 +518,7 @@ def _keyed_probe(candidate: str, url: str, how: str, ctx) -> dict | None:
         return result
     kind, _, target = saved.delivery.partition(":")
     kwargs = {"params": {target: value}} if kind == "query" else {"headers": {target: value}}
-    try:
-        outcome = ctx.probe(url, **kwargs)
-    except Exception as exc:
-        outcome = {"status": "unverified", "detail": str(exc)[:200]}
-    from utk_curio.common.redaction import redact
-
-    outcome = {
-        k: (redact(v, {saved.name: value}) if isinstance(v, str) else v)
-        for k, v in (outcome or {}).items()
-    }
+    outcome = _keyed_outcome(lambda: ctx.probe(url, **kwargs), {saved.name: value})
     result["keyedVerification"] = outcome
     status = outcome.get("status")
     content_type = str(outcome.get("contentType") or "").lower()
