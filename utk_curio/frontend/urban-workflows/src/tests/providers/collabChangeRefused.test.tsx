@@ -1,16 +1,21 @@
 /**
  * A change the server refuses for good (`CollaborationProvider`,
  * `collab/docProvider.ts`): the doc's door refused it (`invalid_message`), and
- * refused it again once a new sync carried it. Every tab that writes the doc
- * says so, an invited editor's among them, which has no save status: a toast
- * that stays, in Curio's words, with a Reload. The tab starts the sync no
- * more, and sends none of its changes.
+ * refused it again once a new sync carried it, or the room no longer has the
+ * tab's socket (`not_joined`). Every tab that writes the doc says so, an
+ * invited editor's among them, which has no save status: a toast that stays,
+ * in Curio's words, with a Reload. The tab starts the sync no more, and sends
+ * none of its changes.
+ *
+ * The toast is the doc's: it goes once the tab leaves the dataflow in the app
+ * or its doc starts again, and a save asked of the refused tab shows it
+ * again, one toast, with its Reload.
  */
 import React from "react";
 import * as Y from "yjs";
 import * as encoding from "lib0/encoding";
 import * as syncProtocol from "y-protocols/sync";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 const mockIo = jest.fn();
 jest.mock("socket.io-client", () => ({
@@ -26,9 +31,15 @@ jest.mock("../../utils/authApi", () => ({
     getMe: () => Promise.resolve({ id: 7, username: "ana" }),
   },
 }));
+// The dataflow the page shows, which a test changes as the app's navigation does.
+let mockProjectId: string | undefined = "project-1";
+const mockProjectListeners = new Set<() => void>();
 jest.mock("../../registry/projectPackagesStore", () => ({
-  getCurrentProjectId: () => "project-1",
-  subscribe: () => () => undefined,
+  getCurrentProjectId: () => mockProjectId,
+  subscribe: (listener: () => void) => {
+    mockProjectListeners.add(listener);
+    return () => mockProjectListeners.delete(listener);
+  },
 }));
 
 import { CollaborationProvider } from "../../providers/CollaborationProvider";
@@ -82,6 +93,8 @@ const Probe = () => {
 beforeEach(() => {
   sockets = [];
   binding = null;
+  mockProjectId = "project-1";
+  mockProjectListeners.clear();
   mockIo.mockReset();
   mockIo.mockImplementation(() => {
     const socket = fakeSocket();
@@ -169,4 +182,78 @@ test("an editor's change the server refuses again after a new sync carried it is
   expect(sentOf(socket, "update")).toHaveLength(1);
   expect(sentOf(socket, "step1")).toHaveLength(2);
   expect(screen.getAllByRole("alert")).toHaveLength(1);
+});
+
+/** An editor's change refused for good, as above: the toast that says so. */
+async function refusedForGood(socket: FakeSocket): Promise<HTMLElement> {
+  renameOnCanvas("Renamed");
+  const [update] = sentOf(socket, "update");
+  act(() => update.ack!({ ok: false, error: "invalid_message" }));
+  const starts = sentOf(socket, "step1");
+  expect(starts).toHaveLength(2);
+  serverStepOne(socket);
+  act(() => starts[1].ack!({ ok: true, docId: "doc-1", role: "editor" }));
+  const [carried] = sentOf(socket, "step2");
+  act(() => carried.ack!({ ok: false, error: "invalid_message" }));
+  return screen.findByRole("alert");
+}
+
+/** What a save asks of a tab whose change the server refused for good: to
+ *  say so again (`DataflowDocProvider.sayRefused`). */
+function sayRefusedAgain() {
+  act(() => {
+    (binding!.provider as unknown as { sayRefused?: () => void }).sayRefused?.();
+  });
+}
+
+test("a change the room no longer takes from this tab's socket is said in the same toast at once", async () => {
+  const socket = await joinedAsAnEditor();
+
+  renameOnCanvas("Renamed");
+  const [update] = sentOf(socket, "update");
+  act(() => update.ack!({ ok: false, error: "not_joined" }));
+
+  const toast = await screen.findByRole("alert");
+  expect(toast.textContent).toContain("Your last change could not be kept");
+  expect(within(toast).getByRole("button", { name: "Reload" })).toBeTruthy();
+  expect(sentOf(socket, "step1")).toHaveLength(1);
+});
+
+test("the toast goes once the tab leaves the dataflow in the app: it describes that dataflow's doc", async () => {
+  const socket = await joinedAsAnEditor();
+  await refusedForGood(socket);
+
+  act(() => {
+    mockProjectId = undefined;
+    mockProjectListeners.forEach((listener) => listener());
+  });
+
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+});
+
+test("the toast goes once the tab's doc starts again, for a role that no longer writes", async () => {
+  const socket = await joinedAsAnEditor();
+  await refusedForGood(socket);
+  const refused = binding!.provider;
+
+  socket.fire("roles_changed", { users: [{ user_id: 7, username: "ana", participant_id: "p-1", role: "watcher" }] });
+
+  await waitFor(() => expect(binding?.provider).not.toBe(refused));
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+});
+
+test("a save asked of the tab once its toast was closed shows it again, with its Reload, and one toast at most", async () => {
+  const socket = await joinedAsAnEditor();
+  const toast = await refusedForGood(socket);
+
+  fireEvent.click(within(toast).getByRole("button", { name: /close/i }));
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  sayRefusedAgain();
+
+  const again = await screen.findByRole("alert");
+  expect(again.textContent).toContain("Your last change could not be kept");
+  expect(within(again).getByRole("button", { name: "Reload" })).toBeTruthy();
+  sayRefusedAgain();
+  expect(screen.getAllByRole("alert")).toHaveLength(1);
+  expect(screen.queryByTestId("toast-count")).toBeNull();
 });

@@ -104,7 +104,9 @@ def scenario_key(name: object) -> str | None:
     """The scenario named *name* as a reader reads its name
     (:func:`title_key`), or None for no scenario: the card names a
     scenario's node with its scenario, and every check of a plan's
-    scenarios reads their names so."""
+    scenarios reads their names so. The canvas reads a set's names by the
+    same rule (``src/contracts/scenarioNames.ts``, its twin); both run
+    ``scenarioNames.cases.json``."""
     return title_key(name) or None
 
 

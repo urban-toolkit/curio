@@ -25,8 +25,10 @@ The bindings are kept in :data:`FILE`, in the doc's log folder, a JSON line a
 binding: ``{"client": id, "holder": who}``, or ``{"client": id, "gone":
 true}`` for one let go. The lines appended since the last sync are synced to
 the disk before the log holds a struct they allow (:meth:`Bindings.sync`,
-which the doc's appends call first). A last line a crash cut short is dropped
-as the file is read, and the file written again without it.
+which the doc's appends call first). A line a full disk cuts short as it is
+written is taken off again at once, so the next line starts whole; a last
+line a crash cut short is dropped as the file is read, and the file written
+again without it.
 
 A person holds at most :data:`UNWRITTEN_CAP` bound ids the doc holds no
 struct under: each page load names a new one. Past that, the one she named
@@ -35,6 +37,7 @@ least recently goes, unless a socket of the doc still names it.
 
 from __future__ import annotations
 
+import errno
 import json
 import logging
 import os
@@ -204,10 +207,24 @@ class Bindings:
         self.unsynced = False
 
     def _append(self, line: dict) -> None:
+        """Add *line* at the file's end, whole or not at all: a write a full
+        disk cuts short leaves no part of it, which the next line would join
+        and the next read drop with it (``OSError``)."""
         if self.path is None:
             return
-        with open(self.path, "a", encoding="utf-8") as file:
-            file.write(json.dumps(line, separators=(",", ":")) + "\n")
+        data = memoryview((json.dumps(line, separators=(",", ":")) + "\n").encode("utf-8"))
+        # Unbuffered, so what failed is not written again as the file closes.
+        with open(self.path, "ab", buffering=0) as file:
+            size = file.seek(0, os.SEEK_END)
+            try:
+                while data:
+                    written = file.write(data)
+                    if not written:
+                        raise OSError(errno.ENOSPC, "the line could not be written whole", str(self.path))
+                    data = data[written:]
+            except OSError:
+                file.truncate(size)
+                raise
         self.lines += 1
         self.unsynced = True
 

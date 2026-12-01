@@ -37,7 +37,9 @@ interface ToastGroup {
 }
 
 interface ToastContextValue {
-    showToast: (message: string, variant?: ToastVariant, options?: ToastOptions) => void;
+    /** Show *message*; what it returns takes that toast down, for a toast
+     *  whose subject went before anyone closed it. */
+    showToast: (message: string, variant?: ToastVariant, options?: ToastOptions) => () => void;
 }
 
 const ToastContext = createContext<ToastContextValue | null>(null);
@@ -112,12 +114,10 @@ export const ToastProvider = ({ children }: { children: ReactNode }) => {
                 : prev.reduce((highest, t) => Math.max(highest, t.seq), -1) + 1;
             return [...prev, { id, seq, message, variant, action: options.action }];
         });
+        const takeDown = () => setToasts((prev) => prev.filter((t) => t.id !== id));
         const after = options.stay ? undefined : AUTO_DISMISS_MS[variant];
-        if (after !== undefined) {
-            setTimeout(() => {
-                setToasts((prev) => prev.filter((t) => t.id !== id));
-            }, after);
-        }
+        if (after !== undefined) setTimeout(takeDown, after);
+        return takeDown;
     }, []);
 
     const dismiss = useCallback((ids: readonly number[]) => {
