@@ -1609,8 +1609,7 @@ class SolveBatch:
             return base
 
         def _read():
-            with self.dataset_lookups:
-                return reader()
+            return reader()
 
         return {**base, "read_catalog": _read}
 

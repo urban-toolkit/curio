@@ -487,10 +487,10 @@ def pick_plan(node: dict | None, picks, replaced) -> dict | None:
     sources = _dataset_picks(picks)
     if not sources:
         return None
-    gone = _bare_ids(replaced) - _bare_ids(pick.get("datasetId") for pick in sources)
+    gone = {str(r) for r in replaced or ()} - {str(p["datasetId"]) for p in sources if p.get("datasetId")}
     held = [_widget_holds(widget) for widget in _plain_dataset_widgets(node)]
     targets = list(range(len(held))) if len(held) == 1 else [
-        at for at, value in enumerate(held) if isinstance(value, str) and source_grounding.bare_dataset_id(value) in gone
+        at for at, value in enumerate(held) if isinstance(value, str) and value in gone
     ]
     goal = node.get("goal") if isinstance(node.get("goal"), str) else ""
     written = [source_grounding.bare_dataset_id(held[at]) for at in targets if isinstance(held[at], str)]
