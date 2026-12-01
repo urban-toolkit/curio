@@ -329,13 +329,88 @@ class TestAChatsDelegation:
         assert delegation.count("listing read") == 1, seen
 
 
+def _the_start_cannot_read_the_listing(monkeypatch) -> dict:
+    """A Solve's start, which reads the Data Catalog listing twice, for its
+    grounding base and for the rows its Dataset Finders are shown, can read
+    it neither time; every read after the start works. Returns how many times
+    the grounding reads the listing after the start, counted as it reads."""
+    from utk_curio.backend.app.agents.application.turns import grounding
+    from utk_curio.backend.app.datasets.application.catalog_service import DatasetCatalogService
+
+    down = {"now": False}
+    reads = {"after the start": 0}
+    list_catalog = DatasetCatalogService.list_catalog
+    base, rows, items = (grounding._solve_grounding_base, grounding._catalog_rows_for_discovery,
+                         grounding._catalog_listing_items)
+
+    def _list_catalog(self, *args, **kwargs):
+        if down["now"]:
+            raise RuntimeError("the Data Catalog cannot be read")
+        return list_catalog(self, *args, **kwargs)
+
+    def _base(*args, **kwargs):
+        down["now"] = True
+        return base(*args, **kwargs)
+
+    def _rows(*args, **kwargs):
+        try:
+            return rows(*args, **kwargs)
+        finally:
+            down["now"] = False
+
+    def _items(project_id, user=None):
+        if not down["now"]:
+            reads["after the start"] += 1
+        return items(project_id, user=user)
+
+    monkeypatch.setattr(DatasetCatalogService, "list_catalog", _list_catalog)
+    monkeypatch.setattr(grounding, "_solve_grounding_base", _base)
+    monkeypatch.setattr(grounding, "_catalog_rows_for_discovery", _rows)
+    monkeypatch.setattr(grounding, "_catalog_listing_items", _items)
+    return reads
+
+
+def _his_solve_of_the_loader(h, asked_by: str):
+    """bob's Solve of the plan (*asked_by* ``solve``), or his Solve this node
+    on the loader, from its Node Builder's chat: the loader's result, or the
+    node Solve's done payload."""
+    from utk_curio.backend.tests.test_agents.test_dataset_discovery_routes import _solve_this_node
+
+    if asked_by == "solve":
+        return h.solve()["results"][h.load]
+    return _solve_this_node(h, h.node_builder_attachment_id())
+
+
+def _the_loaders_builder_calls(h, monkeypatch) -> list:
+    """Every message of each call the loader's own content run is sent from
+    now on, each call answered as before."""
+    from utk_curio.backend.app.agents.infrastructure import providers
+
+    run = providers.run_chat_turn
+    calls: list = []
+
+    def _run(config, messages, **kwargs):
+        frame = str(messages[-1].get("content") or "") if messages else ""
+        first = frame.split("\n", 1)[0]
+        if (first.startswith("[delegated task") and "capability node.content.generate" in first
+                and f'"nodeId": "{h.load}"' in frame):
+            calls.append(messages)
+        return run(config, messages, **kwargs)
+
+    monkeypatch.setattr("utk_curio.backend.app.agents.infrastructure.providers.run_chat_turn", _run)
+    return calls
+
+
 class TestAListingThatCouldNotBeRead:
     """Step 5.30 of the agent chat plan, from #1687's review: when the Data
     Catalog listing could not be read, nothing tells what it holds, so a
     loader's Dataset Finder is told nothing of the ids its loader names, on
     a Solve's ask as on a chat's. Step 5.33 pins that such a loader is still
     sent to its Finder before any round: nothing can build it on what it
-    names, and nothing else may stand in for it."""
+    names, and nothing else may stand in for it. Step 5.36: once a Solve
+    whose start could not read it reads it again, what its Finders are shown
+    and what its builders' dataflow block lists come from that read, which it
+    keeps for the rest of its pass."""
 
     @pytest.fixture(autouse=True)
     def _six_actions(self, monkeypatch):
@@ -431,3 +506,192 @@ class TestAListingThatCouldNotBeRead:
         assert asked.of_the_loader() == {"the loader's Node Builder": 1, "its Dataset Finder": 0}, asked.counts()
         assert load["status"] == "solved", load
         assert _ran(h, listed), h.exec_payloads
+
+    @pytest.mark.parametrize("asked_by", ["solve", "solve this node"])
+    def test_its_finder_is_shown_the_rows_of_a_read_that_works(
+        self, client, people, tmp_curio, monkeypatch, asked_by
+    ):
+        """Step 5.36, from #1698's review: the loader names an id no listing
+        holds, so its Dataset Finder is asked before any round. The Solve's
+        start could read the listing neither for its grounding base nor for
+        the rows its Finders are shown, and every read after it works: bob's
+        Solve, and his Solve this node, show the Finder the listing's rows,
+        as a read that works gives them. Main told it the listing was
+        unavailable for the whole Solve, though the read of what its loader
+        names worked."""
+        from utk_curio.backend.app.agents.domain import agent_text
+
+        h = _his_dataflow(client, people, monkeypatch, named=NOWHERE)
+        _the_loaders_finder(h)
+        _the_start_cannot_read_the_listing(monkeypatch)
+        before = len(h.discover_calls)
+        _his_solve_of_the_loader(h, asked_by)
+        assert len(h.discover_calls) == before + 1, (before, len(h.discover_calls))
+        catalog = _inputs(h.discover_calls[-1]).get("catalog") or {}
+        rows = [row.get("id") for row in catalog.get("rows") or []]
+        assert catalog.get("note") == agent_text.message("dataset.catalog-listed"), catalog
+        assert people[3] in rows, rows
+
+    @pytest.mark.parametrize("asked_by", ["solve", "solve this node"])
+    def test_its_builder_is_handed_the_dataflow_block_of_a_read_that_works(
+        self, client, people, tmp_curio, monkeypatch, asked_by
+    ):
+        """Step 5.36, from #1698's review: the loader names the dataset the
+        dataflow lists, so its builder is asked. The Solve's start could not
+        read the listing, and every read after it works: the dataflow block
+        bob's Solve, and his Solve this node, hand the loader's builder lists
+        the dataflow's dataset with its line. Main's block held the failed
+        read's datasets, none, for the pass, though the loader was decided on
+        the read that worked (#1698)."""
+        from utk_curio.backend.app.agents.domain import dataflow_block
+        from utk_curio.backend.app.datasets.domain.catalog_item import loader_snippet
+
+        listed = people[3]
+        h = _his_dataflow(client, people, monkeypatch, named=listed)
+        calls = _the_loaders_builder_calls(h, monkeypatch)
+        _the_start_cannot_read_the_listing(monkeypatch)
+        _his_solve_of_the_loader(h, asked_by)
+        assert calls, "the loader's builder was never asked"
+        frame = dict(dataflow_block.words())["frame"]
+        blocks = [m for m in calls[0] if str(m.get("content") or "").split("\n", 1)[0] == frame]
+        assert len(blocks) == 1, [str(m.get("content") or "")[:80] for m in calls[0]]
+        line = loader_snippet("csv", None, dataset_id=listed)["code"]
+        assert line in blocks[0]["content"], blocks[0]["content"]
+
+    def test_a_read_again_that_works_is_kept_for_the_rest_of_the_pass(
+        self, client, people, tmp_curio, monkeypatch
+    ):
+        """Step 5.36, from #1698's review: after the Solve's start could not
+        read the listing, it is read again before the loader's rounds, and that
+        read is the Solve's for the rest of the pass: nothing reads it again,
+        for the loader or for the node below it. Main read it again for each
+        grounding context its nodes' work read, three reads here: two for the
+        loader (its builder's inputs and its rounds), one for the node below."""
+        from utk_curio.backend.tests.test_agents.test_solve_waits_upstream import _asked_by_node
+
+        h = _his_dataflow(client, people, monkeypatch, named=people[3])
+        _asked_by_node(h, monkeypatch, {h.stats: "df = input_0[0]\nreturn df.describe()"})
+        reads = _the_start_cannot_read_the_listing(monkeypatch)
+        results = h.solve()["results"]
+        assert (results[h.load]["status"], results[h.stats]["status"]) == ("solved", "solved"), results
+        assert reads == {"after the start": 1}, reads
+
+
+class TestTheBatchsReaderOfTheListing:
+    """Step 5.36 of the agent chat plan, from #1698's review: the reader of
+    the Data Catalog a Solve batch hands its rounds
+    (``SolveBatch._read_again_one_at_a_time``) had no test of its own."""
+
+    @staticmethod
+    def _batch(monkeypatch, base, **batch):
+        import threading
+
+        from utk_curio.backend.app.agents.application.solve import batch as batch_mod
+
+        monkeypatch.setattr(batch_mod.agents_roster, "_roster_templates", lambda user_key, project_id: {})
+        return batch_mod.SolveBatch(
+            "u", "p", "a", None, [], {}, None, "agent.curio.dataflow-builder@1", None, "x", threading.Event(),
+            grounding_base=base, verify=False, collections={}, dataset_paths={}, **batch,
+        )
+
+    @pytest.mark.parametrize("base_read", [False, True], ids=["the base unread too", "the base read"])
+    def test_rows_that_cannot_be_read_are_read_again_before_the_next_nodes_work(
+        self, monkeypatch, tmp_curio, base_read
+    ):
+        """From this PR's reviews: a Solve whose start could not read its
+        Finders' rows, and perhaps its grounding base, reads the listing again
+        before a node's work while either is unavailable. A read whose rows
+        read fails keeps the listing and leaves the rows unavailable, so the
+        next node's start reads them again, and its Finder is shown them. The
+        first review's head kept the listing and read no more, so every
+        Finder of the pass was told the catalog was unavailable; main read
+        neither again in the pass."""
+        from utk_curio.backend.app.agents.application.turns import grounding
+
+        item = {"id": "imported.x0b0b0b0b0b01", "title": "Rows", "format": "csv", "installed": True}
+        # The rows read fails once, then works.
+        rows_failing = [True, False]
+
+        def _rows(user_key, project_id, *, user=None):
+            return [] if rows_failing.pop(0) else [{"id": item["id"], "name": "Rows"}]
+
+        monkeypatch.setattr(grounding, "_catalog_listing_items", lambda project_id, user=None: [dict(item)])
+        monkeypatch.setattr(grounding, "_catalog_rows_for_discovery", _rows)
+        batch = self._batch(monkeypatch, {"read_catalog": lambda: None, "catalog_read": base_read},
+                            catalog_rows=[], acting_user=object())
+        batch._the_listing_before_the_rounds()
+        assert (batch.solve_ground.get("catalog_read"), batch.catalog_rows) == (True, []), batch.solve_ground
+        batch._the_listing_before_the_rounds()
+        assert [row.get("id") for row in batch.catalog_rows] == [item["id"]], batch.catalog_rows
+        assert rows_failing == [], "the rows were not read again before the next node's work"
+
+    @pytest.mark.parametrize("start", ["read", "unread"])
+    def test_a_later_pass_keeps_the_listing_when_its_rows_cannot_be_read(self, monkeypatch, tmp_curio, start):
+        """From this PR's delta review: from its second pass on, a Solve
+        reads the listing again for each pass, and keeps what the listing
+        holds now whatever its Finders' rows read gives, as main does; rows
+        that cannot be read stay as they were. The delta review's branch kept
+        nothing when the rows read failed, so the pass decided on the base its
+        start left, without a dataset added since."""
+        from utk_curio.backend.app.agents.application.turns import grounding
+
+        first = {"id": "imported.x0b0b0b0b0b01", "title": "Rows", "format": "csv", "installed": True}
+        added = {"id": "imported.x0b0b0b0b0b02", "title": "More rows", "format": "csv", "installed": True}
+        monkeypatch.setattr(grounding, "_catalog_listing_items",
+                            lambda project_id, user=None: [dict(first), dict(added)])
+        monkeypatch.setattr(grounding, "_catalog_rows_for_discovery", lambda user_key, project_id, *, user=None: [])
+        base = {"read_catalog": lambda: None, "catalog_read": start == "read",
+                "catalog_ids": {first["id"]: "ref"} if start == "read" else {}}
+        batch = self._batch(monkeypatch, base, catalog_rows=[], acting_user=object())
+        batch._read_the_data_catalog_again()
+        assert batch.solve_ground.get("catalog_read") is True, batch.solve_ground
+        assert sorted(batch.solve_ground.get("catalog_ids") or {}) == [first["id"], added["id"]], batch.solve_ground
+        assert batch.catalog_rows == [], batch.catalog_rows
+
+    def test_it_reads_holding_the_batchs_lock(self, monkeypatch, tmp_curio):
+        """While the reader reads, another thread cannot take the batch's lock
+        over its database reads, and the base keeps all it held but the
+        reader, which it wraps."""
+        import threading
+
+        listing = ({}, {"imported.x1": "ref"})
+        other_took: list = []
+
+        def _reader():
+            def _try():
+                took = batch.dataset_lookups.acquire(blocking=False)
+                if took:
+                    batch.dataset_lookups.release()
+                other_took.append(took)
+
+            other = threading.Thread(target=_try)
+            other.start()
+            other.join(10)
+            return listing
+
+        batch = self._batch(monkeypatch, {"read_catalog": _reader, "catalog_read": True, "texts": ["t"]})
+        read = batch.solve_ground["read_catalog"]
+        assert {k: v for k, v in batch.solve_ground.items() if k != "read_catalog"} == {
+            "catalog_read": True, "texts": ["t"]}
+        assert read is not _reader
+        assert read() == listing
+        assert other_took == [False], other_took
+
+    def test_it_reads_on_a_thread_that_holds_the_batchs_lock(self, monkeypatch, tmp_curio):
+        """A thread that holds the batch's lock reads too: the lock is the one
+        its pool's lookups take inside one another (``run_text.carrying``)."""
+        import threading
+
+        listing = ({}, {"imported.x1": "ref"})
+        batch = self._batch(monkeypatch, {"read_catalog": lambda: listing, "catalog_read": True})
+        read = batch.solve_ground["read_catalog"]
+        again: list = []
+
+        def _holding():
+            with batch.dataset_lookups:
+                again.append(read())
+
+        holder = threading.Thread(target=_holding, daemon=True)
+        holder.start()
+        holder.join(10)
+        assert again == [listing], "a read on a thread that holds the batch's lock did not end"

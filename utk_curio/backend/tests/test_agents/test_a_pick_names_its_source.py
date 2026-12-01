@@ -26,6 +26,13 @@ and a widget no pick is left for keeps what it holds, its goal word with it;
 two widgets that hold the same id each take their own pick, and the goal's
 one word for it names what both hold (step 5.33).
 
+The picks no widget takes are named in the goal after the last widget's
+dataset, as the loader's one widget's goal word names every pick, at the pick
+and after a download fails alike; a goal that writes a shared id once for
+each of its widgets names each widget's own pick in its place; and an id
+reads one way with its version or without in every reading of a pick (step
+5.36).
+
 Names main lacks are read inside each test, so the module imports on main and
 each test fails at its own check.
 """
@@ -311,22 +318,24 @@ class TestMorePicksThanWidgets:
     """From the review of step 5.30: picks pair with the Data widgets that
     hold what sent the loader to its card in the order they were picked while
     there are picks enough, so a download among them names its own widget,
-    and no widget takes another's pick."""
+    and no widget takes another's pick. Step 5.36: the pick no widget takes is
+    named in the goal after the last widget's dataset, once no download runs
+    that, failing, would give it to the widget that waited for it."""
 
     def test_a_download_first_of_three_picks_for_two_widgets_lands_on_the_first(self):
         spec = _spec(f"Load {TYPO} and {OTHER}", widgets=[("data", TYPO), ("more", OTHER)])
         dr.record_selection(spec, "f1", [_downloading("a"), _catalog_pick(PICK), _catalog_pick(PICK2)], listing=set())
         node = _loader(spec, "n1")
-        assert (_held(node), node["goal"]) == ([TYPO, PICK], f"Load {TYPO} and {PICK}"), node
+        assert (_held(node), node["goal"]) == ([TYPO, PICK], f"Load {TYPO} and {OTHER}"), node
         dr.settle_acquisitions(spec, {(CHICAGO, "a"): LANDED})
         node = _loader(spec, "n1")
-        assert (_held(node), node["goal"]) == ([LANDED, PICK], f"Load {LANDED} and {PICK}"), node
+        assert (_held(node), node["goal"]) == ([LANDED, PICK], f"Load {LANDED} and {PICK} and {PICK2}"), node
 
     def test_three_datasets_picked_for_two_widgets_go_one_to_each_in_the_order_picked(self):
         spec = _spec(f"Load {TYPO} and {OTHER}", widgets=[("data", TYPO), ("more", OTHER)])
         dr.record_selection(spec, "f1", [_catalog_pick(PICK2), _catalog_pick(PICK), _catalog_pick(PICK3)], listing=set())
         node = _loader(spec, "n1")
-        assert (_held(node), node["goal"]) == ([PICK2, PICK], f"Load {PICK2} and {PICK}"), node
+        assert (_held(node), node["goal"]) == ([PICK2, PICK], f"Load {PICK2} and {PICK} and {PICK3}"), node
 
     def test_a_dataset_two_picks_name_counts_once(self):
         """From the delta review: a pick of a Data Catalog dataset, a pick of
@@ -548,7 +557,8 @@ class TestAVersionedId:
         elif case == "fewer picks":
             words = [PICK, written[1]]
         else:
-            words = [f"{PICK} and {PICK2}"]
+            # The third pick, which neither widget takes, after them (step 5.36).
+            words = [f"{PICK} and {PICK2} and {PICK3}"]
         assert (_held(node), node["goal"]) == (held, "Load " + " and ".join(words)), node
 
     def test_an_id_kept_in_two_spellings_is_named_once(self):
@@ -561,3 +571,247 @@ class TestAVersionedId:
         dr.record_selection(spec, "f1", [_catalog_pick(PICK)], listing=set())
         node = _loader(spec, "n1")
         assert (_held(node), node["goal"]) == ([PICK, TYPO, f"{TYPO}@1"], f"Load {PICK} and {TYPO}"), node
+
+
+class TestTheOneIdItNamesInTwoSpellings:
+    """Step 5.36 of the agent chat plan, from #1698's review: a loader that
+    names one dataset, which the listing holds, has its pick take that id's
+    place (a card its Finder's own chat offered). That rule counted the id's
+    spellings apart: with its version in the Data widget and in the goal with
+    it or without, the loader named two ids, so the widget took the pick and
+    the goal kept the id, and two widgets that held it in its two spellings
+    took nothing. Spellings of one id are one id."""
+
+    @pytest.mark.parametrize("goal", ["versioned", "bare"])
+    def test_the_widget_and_the_goal_both_name_the_pick(self, goal):
+        written = f"{LISTED}@1" if goal == "versioned" else LISTED
+        spec = _spec(f"Load {written}", widgets=[("data", f"{LISTED}@1")])
+        dr.record_selection(spec, "f1", [_catalog_pick(PICK)], listing={LISTED})
+        node = _loader(spec, "n1")
+        assert (_held(node), node["goal"]) == ([PICK], f"Load {PICK}"), node
+
+    def test_two_widgets_that_hold_it_in_its_two_spellings_take_a_pick_each(self):
+        spec = _spec(f"Load {LISTED}", widgets=[("data", f"{LISTED}@1"), ("more", LISTED)])
+        dr.record_selection(spec, "f1", [_catalog_pick(PICK), _catalog_pick(PICK2)], listing={LISTED})
+        node = _loader(spec, "n1")
+        assert (_held(node), node["goal"]) == ([PICK, PICK2], f"Load {PICK} and {PICK2}"), node
+
+    def test_a_pick_of_that_very_dataset_changes_nothing(self):
+        """Guard, green on main: the pick names the dataset the loader names,
+        in its other spelling. Nothing gives way, as the goal's reading has
+        read it since step 5.33: the widget that writes it with its version
+        keeps it so, and so do the goal and the other widget. It fails when the
+        widgets' reading of a pick (``pick_plan``) reads the id as written."""
+        spec = _spec(f"Load {LISTED}", widgets=[("data", f"{LISTED}@1"), ("more", LISTED)])
+        dr.record_selection(spec, "f1", [_catalog_pick(LISTED)], listing={LISTED})
+        node = _loader(spec, "n1")
+        assert (_held(node), node["goal"]) == ([f"{LISTED}@1", LISTED], f"Load {LISTED}"), node
+
+
+#: A goal that writes one id twice, once for each of two widgets that hold it.
+TWICE = "Compare {} in 2020 with {} in 2021"
+
+
+class TestAGoalThatWritesASharedIdTwice:
+    """Step 5.36 of the agent chat plan, from #1698's review: two Data widgets
+    hold one replaced id, and the goal writes it once for each of them. Each
+    place named what both widgets hold. Now the goal's places pair with the
+    widgets in order, as the picks do, when the goal writes the id as many
+    times as widgets hold it: each place names its own widget's dataset, once
+    neither waits for a download, and a widget that keeps the id keeps its
+    place as the widget writes it."""
+
+    def test_each_place_names_its_own_widgets_pick(self):
+        spec = _spec(TWICE.format(TYPO, TYPO), widgets=[("before", TYPO), ("after", TYPO)])
+        dr.record_selection(spec, "f1", [_catalog_pick(PICK), _catalog_pick(PICK2)], listing=set())
+        node = _loader(spec, "n1")
+        assert (_held(node), node["goal"]) == ([PICK, PICK2], TWICE.format(PICK, PICK2)), node
+
+    def test_the_places_wait_for_a_download_then_each_names_its_own(self):
+        spec = _spec(TWICE.format(TYPO, TYPO), widgets=[("before", TYPO), ("after", TYPO)])
+        dr.record_selection(spec, "f1", [_downloading("a"), _catalog_pick(PICK)], listing=set())
+        node = _loader(spec, "n1")
+        assert (_held(node), node["goal"]) == ([TYPO, PICK], TWICE.format(TYPO, TYPO)), node
+        dr.settle_acquisitions(spec, {(CHICAGO, "a"): LANDED})
+        node = _loader(spec, "n1")
+        assert (_held(node), node["goal"]) == ([LANDED, PICK], TWICE.format(LANDED, PICK)), node
+
+    def test_a_widget_no_pick_is_left_for_keeps_its_place(self):
+        spec = _spec(TWICE.format(TYPO, TYPO), widgets=[("before", TYPO), ("after", TYPO)])
+        dr.record_selection(spec, "f1", [_catalog_pick(PICK)], listing=set())
+        node = _loader(spec, "n1")
+        assert (_held(node), node["goal"]) == ([PICK, TYPO], TWICE.format(PICK, TYPO)), node
+
+    def test_places_that_do_not_pair_with_the_widgets_each_name_them_all(self):
+        """Guard, green on main: three widgets hold the id and the goal writes
+        it twice, so no place is a widget's own: each names what all three
+        hold, as a word the goal writes once does."""
+        spec = _spec(TWICE.format(TYPO, TYPO), widgets=[("a", TYPO), ("b", TYPO), ("c", TYPO)])
+        dr.record_selection(spec, "f1", [_catalog_pick(PICK), _catalog_pick(PICK2), _catalog_pick(PICK3)],
+                            listing=set())
+        node = _loader(spec, "n1")
+        every = f"{PICK} and {PICK2} and {PICK3}"
+        assert (_held(node), node["goal"]) == ([PICK, PICK2, PICK3], TWICE.format(every, every)), node
+
+
+#: A loader that loads an id no listing holds beside a dataset of the listing.
+BESIDE = "Load {} and compare it with {}"
+
+
+class TestTheOneWidgetOfSeveralThatHeldTheId:
+    """Step 5.36 of the agent chat plan, from #1698's review: of the loader's
+    two Data widgets, one holds what sent it to its card and the other a
+    dataset of the listing. The first takes the first pick, and its goal
+    word named every pick at the pick, but only its own widget's after
+    another download failed (#1693's re-plan read the pair as several
+    widgets that the picks went one to each of). Both moments follow the rule
+    of the loader's one Data widget: its word names every pick, its widget's
+    first."""
+
+    def test_its_word_names_every_pick_left_once_its_own_download_failed(self):
+        spec = _spec(BESIDE.format(TYPO, LISTED), widgets=[("data", TYPO), ("other", LISTED)])
+        picks = [_downloading("a"), _catalog_pick(PICK), _catalog_pick(PICK2)]
+        dr.record_selection(spec, "f1", picks, listing={LISTED})
+        dr.settle_failed_downloads(spec, {"job-a": "the portal answered 404"})
+        node = _loader(spec, "n1")
+        assert (_held(node), node["goal"]) == ([PICK, LISTED], BESIDE.format(f"{PICK} and {PICK2}", LISTED)), node
+
+    def test_its_word_names_every_pick_once_its_download_lands_after_another_failed(self):
+        spec = _spec(BESIDE.format(TYPO, LISTED), widgets=[("data", TYPO), ("other", LISTED)])
+        picks = [_downloading("a"), _catalog_pick(PICK), _downloading("b")]
+        dr.record_selection(spec, "f1", picks, listing={LISTED})
+        dr.settle_failed_downloads(spec, {"job-b": "the portal answered 404"})
+        dr.settle_acquisitions(spec, {(CHICAGO, "a"): LANDED})
+        node = _loader(spec, "n1")
+        assert (_held(node), node["goal"]) == ([LANDED, LISTED], BESIDE.format(f"{LANDED} and {PICK}", LISTED)), node
+
+    def test_its_word_names_its_own_pick_first_once_every_download_settled(self):
+        """From this PR's review: the picks are a download, the dataset the
+        other widget holds, another dataset and a second download. The first
+        download fails, so the widget takes the dataset no other widget holds;
+        then the second fails too. Its word names its own pick first, then the
+        rest. The review's branch let go of the widget once it waited for
+        nothing and named the picks in the order picked; main named its own
+        pick alone."""
+        spec = _spec(BESIDE.format(TYPO, LISTED), widgets=[("data", TYPO), ("other", LISTED)])
+        picks = [_downloading("a"), _catalog_pick(LISTED), _catalog_pick(PICK2), _downloading("c")]
+        dr.record_selection(spec, "f1", picks, listing={LISTED})
+        dr.settle_failed_downloads(spec, {"job-a": "the portal answered 404"})
+        dr.settle_failed_downloads(spec, {"job-c": "the portal answered 404"})
+        node = _loader(spec, "n1")
+        assert (_held(node), node["goal"]) == ([PICK2, LISTED], BESIDE.format(f"{PICK2} and {LISTED}", LISTED)), node
+
+    def test_at_the_pick_its_word_names_every_pick(self):
+        """Guard, green on main: the rule both moments follow."""
+        spec = _spec(BESIDE.format(TYPO, LISTED), widgets=[("data", TYPO), ("other", LISTED)])
+        dr.record_selection(spec, "f1", [_catalog_pick(PICK), _catalog_pick(PICK2)], listing={LISTED})
+        node = _loader(spec, "n1")
+        assert (_held(node), node["goal"]) == ([PICK, LISTED], BESIDE.format(f"{PICK} and {PICK2}", LISTED)), node
+
+
+class TestPicksBeyondTheWidgets:
+    """Step 5.36 of the agent chat plan, from #1698's review: with more picks
+    than the Data widgets that held what sent the loader to its card, the
+    picks no widget takes were named nowhere on the loader, though its
+    Dataset Finder's record keeps them as its source, the card's Recorded line
+    names them, and its builder is handed them to load (``confirmed_source``).
+    They are named in the goal now, after the dataset of the last of those
+    widgets whose id the goal writes, as the loader's one Data widget's goal
+    word names every pick: the loader names each dataset its builder is told
+    to load."""
+
+    def test_every_dataset_its_builder_is_handed_is_named_on_the_loader(self):
+        from utk_curio.backend.app.agents.application import source_grounding
+
+        spec = _spec(f"Load {TYPO} and {OTHER}", widgets=[("data", TYPO), ("more", OTHER)])
+        dr.record_selection(spec, "f1", [_catalog_pick(PICK), _catalog_pick(PICK2), _catalog_pick(PICK3)],
+                            listing=set())
+        handed = [pick.get("datasetId") for pick in dr.confirmed_source(spec, "n1")["picks"]]
+        node = _loader(spec, "n1")
+        named = set(_held(node)) | source_grounding.written_dataset_ids([node["goal"]])
+        assert handed == [PICK, PICK2, PICK3], handed
+        assert [dataset_id for dataset_id in handed if dataset_id not in named] == [], (_held(node), node["goal"])
+
+    def test_one_whose_download_outlasted_the_pick_is_named_once_it_lands(self):
+        """The last widget's word waits for the download beyond the widgets,
+        as the one widget's word waits for each of its picks, so it is renamed
+        once."""
+        spec = _spec(f"Load {TYPO} and {OTHER}", widgets=[("data", TYPO), ("more", OTHER)])
+        dr.record_selection(spec, "f1", [_catalog_pick(PICK), _catalog_pick(PICK2), _downloading("a")], listing=set())
+        node = _loader(spec, "n1")
+        assert (_held(node), node["goal"]) == ([PICK, PICK2], f"Load {PICK} and {OTHER}"), node
+        dr.settle_acquisitions(spec, {(CHICAGO, "a"): LANDED})
+        node = _loader(spec, "n1")
+        assert (_held(node), node["goal"]) == ([PICK, PICK2], f"Load {PICK} and {PICK2} and {LANDED}"), node
+
+    def test_a_goal_that_writes_only_the_first_widgets_id_names_them_there(self):
+        spec = _spec(f"Load {TYPO}", widgets=[("data", TYPO), ("more", OTHER)])
+        dr.record_selection(spec, "f1", [_catalog_pick(PICK), _catalog_pick(PICK2), _catalog_pick(PICK3)],
+                            listing=set())
+        node = _loader(spec, "n1")
+        assert (_held(node), node["goal"]) == ([PICK, PICK2], f"Load {PICK} and {PICK3}"), node
+
+
+class TestAWidgetBesideThemHoldsAPicksDatasetInItsOtherSpelling:
+    """Step 5.36 of the agent chat plan, from #1698's review: once a download
+    fails, the widget that waited for it takes a pick no widget holds. That
+    reading compared ids as written, so a pick of a dataset that a third
+    widget holds with its version counted as held by none: the widget took
+    it, and two widgets held one dataset. Ids read one way there too."""
+
+    def test_the_widget_whose_download_failed_keeps_its_id(self):
+        spec = _spec(f"Load {TYPO} and {OTHER}", widgets=[("data", TYPO), ("more", OTHER), ("third", f"{PICK3}@1")])
+        dr.record_selection(spec, "f1", [_catalog_pick(PICK), _downloading("a"), _catalog_pick(PICK3)], listing={PICK3})
+        dr.settle_failed_downloads(spec, {"job-a": "the portal answered 404"})
+        node = _loader(spec, "n1")
+        assert (_held(node), node["goal"]) == ([PICK, OTHER, f"{PICK3}@1"], f"Load {PICK} and {OTHER}"), node
+
+    @pytest.mark.parametrize("spelling", ["as picked", "with its version"])
+    def test_a_widget_whose_download_failed_takes_the_dataset_it_held_when_no_other_widget_holds_it(self, spelling):
+        """From this PR's review: the loader's one Data widget holds a dataset
+        of the listing, and its goal names an id no listing holds, which sent
+        it to its card. The picks are a download, that dataset and another;
+        the download fails. The widget takes the first pick left that no other
+        Data widget holds, the dataset it held, as the guides say. Read bare,
+        the review's branch counted the widget's own hold as held and gave it
+        the other dataset under a goal naming both; main did so for the id
+        written as the pick writes it."""
+        held = LISTED if spelling == "as picked" else f"{LISTED}@1"
+        spec = _spec(f"Load {TYPO}", widgets=[("data", held)])
+        dr.record_selection(spec, "f1", [_downloading("a"), _catalog_pick(LISTED), _catalog_pick(PICK2)],
+                            listing={LISTED})
+        dr.settle_failed_downloads(spec, {"job-a": "the portal answered 404"})
+        node = _loader(spec, "n1")
+        assert (_held(node), node["goal"]) == ([LISTED], f"Load {LISTED} and {PICK2}"), node
+
+
+class TestAPlanKeptBeforeTheWordBeyondTheWidgets:
+    """From this PR's review: a pick whose download outlasts its wait keeps
+    its plan in the Dataset Finder's record, and a record kept by a server
+    before this change holds no word for the picks beyond the widgets
+    (``beyond``). Settled by this one, a download that lands or fails (a
+    restart settles the downloads of an earlier start as failed), the
+    loader's one widget's word names every pick, as when the pick was made.
+    The review's branch named the widget's own pick alone."""
+
+    @staticmethod
+    def _with_its_old_plan(spec: dict) -> None:
+        state = spec["dataflow"]["agentAttachments"][0][dr.RECORD_KEY]
+        state["plan"] = {"paired": False, "targets": state["plan"]["targets"]}
+
+    def test_a_landing_names_every_pick(self):
+        spec = _spec(INTENT.format(id=TYPO), widgets=[("data", TYPO)])
+        dr.record_selection(spec, "f1", [_downloading("a"), _catalog_pick(PICK)], listing=set())
+        self._with_its_old_plan(spec)
+        dr.settle_acquisitions(spec, {(CHICAGO, "a"): LANDED})
+        node = _loader(spec, "n1")
+        assert (_held(node), node["goal"]) == ([LANDED], INTENT.format(id=f"{LANDED} and {PICK}")), node
+
+    def test_a_failure_names_every_pick_left(self):
+        spec = _spec(INTENT.format(id=TYPO), widgets=[("data", TYPO)])
+        dr.record_selection(spec, "f1", [_downloading("a"), _catalog_pick(PICK), _catalog_pick(PICK2)],
+                            listing=set())
+        self._with_its_old_plan(spec)
+        dr.settle_failed_downloads(spec, {"job-a": "the portal answered 404"})
+        node = _loader(spec, "n1")
+        assert (_held(node), node["goal"]) == ([PICK], INTENT.format(id=f"{PICK} and {PICK2}")), node

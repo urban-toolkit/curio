@@ -245,10 +245,12 @@ class SolveBatch:
         # Re-entrant: what its pool's threads look up of who may read a run's
         # text takes it too (``run_text.carrying``), inside another hold or not.
         self.dataset_lookups = threading.RLock()
-        # A round reads the Data Catalog again when the base's read failed
-        # (``grounding._grounding_catalog``) or its code names an id the base
-        # does not hold (``source_grounding._read_catalog_for``): the database
-        # one pool thread at a time, as the batch's other lookups read it.
+        # A round reads the Data Catalog again when the base is still unread
+        # (``grounding._grounding_catalog``; the batch reads it before a
+        # node's rounds first, :meth:`_the_listing_before_the_rounds`) or its
+        # code names an id the base does not hold
+        # (``source_grounding._read_catalog_for``): the database one pool
+        # thread at a time, as the batch's other lookups read it.
         self.solve_ground = self._read_again_one_at_a_time(self.solve_ground)
         # What those lookups found, kept for the batch's other reads of a
         # run's text, as the paths of its datasets are.
@@ -1614,22 +1616,53 @@ class SolveBatch:
 
     def _read_the_data_catalog_again(self) -> None:
         """The batch's grounding base, read again for a pass after its first
-        (``grounding._solve_grounding_base``): the Data Catalog's datasets,
+        (``grounding._solve_grounding_base``), and before a node's rounds while
+        it or the Finders' rows are unavailable
+        (:meth:`_the_listing_before_the_rounds`): the Data Catalog's datasets,
         those the dataflow lists among them, and the dataflow's datasets its
-        builders are handed, as the person the Solve runs for reads them now.
-        A dataset added to the dataflow while the session waited is the
-        dataflow's then, tied to the loaders that read it, as a build reads
-        it. With no such person, or a read that fails, the base stays."""
+        builders' dataflow block lists, as the person the Solve runs for reads
+        them now, and the rows its Dataset Finders are shown while they are
+        unavailable (``grounding._listing_read_again``). A dataset added to the
+        dataflow while the session waited is the dataflow's then, tied to the
+        loaders that read it, as a build reads it. With no such person, or a
+        read of the listing that fails, the base stays. One pool thread at a
+        time (``dataset_lookups``)."""
         if self.acting_user is None:
             return
         with self.dataset_lookups:
-            items = agents_grounding._catalog_listing_items(self.project_id, user=self.acting_user)
-        if items is None:
+            fresh = agents_grounding._listing_read_again(
+                self.user_key, self.project_id, self.solve_ground, self.catalog_rows, user=self.acting_user,
+            )
+            if fresh is None:
+                return
+            self.solve_ground, self.catalog_rows = fresh
+            self.dataflow_blocks = {}
+
+    def _the_listing_before_the_rounds(self) -> None:
+        """Before a node's rounds decide anything, while the batch's listing
+        is unread or the rows its Dataset Finders are shown are unavailable
+        (its start could not read them, and no read since has worked): read
+        it again (:meth:`_read_the_data_catalog_again`), so that the node's
+        rounds, its builder's dataflow block and its Dataset Finder decide on
+        a read that works, which the batch then keeps for the rest of its
+        pass: a node whose rounds start after it reads it no more. Rows that
+        cannot be read stay unavailable, and the next node's start reads them
+        again. The check is made again holding the batch's lock, with the
+        read, so two nodes' threads never both read, and a node takes no lock
+        once both were read."""
+        if not self._the_listing_unavailable():
             return
-        by_path, by_id = agents_grounding._catalog_grounding_refs(self.project_id, items)
-        self.solve_ground = {**self.solve_ground, "catalog_paths": by_path, "catalog_ids": by_id, "catalog_read": True,
-                             "dataflow_datasets": agents_dataflow_block.datasets_in(items)}
-        self.dataflow_blocks = {}
+        with self.dataset_lookups:
+            if self._the_listing_unavailable():
+                self._read_the_data_catalog_again()
+
+    def _the_listing_unavailable(self) -> bool:
+        """Whether the batch's listing is unread, or the rows its Dataset
+        Finders are shown are unavailable: none, as a read that failed gives
+        them (``grounding._catalog_rows_for_discovery``). Rows the batch was
+        not given (None) are read by each ask of a Finder itself."""
+        rows = self.catalog_rows
+        return not self.solve_ground.get("catalog_read", True) or (isinstance(rows, list) and not rows)
 
     def _held_back_in(self, wave: list[str]):
         """The nodes of *wave* to dispatch (returned): each but those the
@@ -1747,6 +1780,7 @@ class SolveBatch:
             if left is not None:
                 queue.put((node_id, *left, None))
                 return
+            self._the_listing_before_the_rounds()
             # dev/67-6: the ONE context composer — the child sees the
             # node's neighborhood (goals, runtime status, datasets),
             # not just its own intent.
@@ -1801,9 +1835,11 @@ class SolveBatch:
         return None
 
     def _dataflow_block(self, node_id: str) -> str | None:
-        """The dataflow block of *node_id*'s content-mode runs, composed once:
-        its template, and the dataflow's datasets as the batch read them when
-        it started (the grounding base), since a worker holds no request."""
+        """The dataflow block of *node_id*'s content-mode runs, composed once
+        for each read of the listing the batch keeps: its template, and the
+        dataflow's datasets as the batch's last read that worked gave them
+        (the grounding base, :meth:`_read_the_data_catalog_again`), since a
+        worker holds no request."""
         if node_id not in self.dataflow_blocks:
             node = self.nodes_by_id.get(node_id) or {}
             self.dataflow_blocks[node_id] = agents_dataflow_block.compose(

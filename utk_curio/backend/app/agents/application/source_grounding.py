@@ -1333,25 +1333,47 @@ def dataset_ids_named_by(node: dict | None, *, choices: bool = False) -> set[str
 _WORD_RE = re.compile(r"""[^\s"'`<>()\[\]{},;]+""")
 
 
-def renamed_dataset_ids(text: str, gone, new: str) -> str:
+def renamed_dataset_ids(text: str, gone, new) -> str:
     """*text* with each word it writes as one of the ids *gone*, read as
     :func:`written_dataset_ids` reads a word (a whole token, its version
     suffix and trailing punctuation left out; a URL or a path holds none),
     written as *new* instead: a pick names its dataset in the goal of the
-    loader it is for (``dataset_resolution.name_the_pick``). An id of *gone*
-    is read the same way (:func:`bare_dataset_id`), so ``x@1`` renames the
-    words ``x`` and ``x@1`` alike. The punctuation after such a word and every
-    other word stay as they were, so an id that begins another, longer one
-    renames only itself."""
+    loader it is for (``dataset_resolution.name_the_pick``). *new* is one
+    text for every such word, or a list of them, one for each word in turn
+    (the last for any past them), as a goal that writes an id once for each
+    widget that held it names each widget's own dataset in its place. An id
+    of *gone* is read the same way (:func:`bare_dataset_id`), so ``x@1``
+    renames the words ``x`` and ``x@1`` alike. The punctuation after such a
+    word and every other word stay as they were, so an id that begins
+    another, longer one renames only itself."""
+    return _dataset_id_words(text, gone, new)[0]
+
+
+def dataset_id_places(text: str, gone) -> int:
+    """How many words of *text* :func:`renamed_dataset_ids` reads as one of
+    the ids *gone*: the places where it writes them, read by the same walk."""
+    return _dataset_id_words(text, gone, None)[1]
+
+
+def _dataset_id_words(text: str, gone, new) -> tuple[str, int]:
+    """``(text renamed, places)``: *text* with each word it writes as one of
+    the ids *gone* written as *new* (:func:`renamed_dataset_ids`), and how
+    many such words it writes; with *new* None, *text* as it is."""
     gone = {bare_dataset_id(str(dataset_id)) for dataset_id in gone or ()}
     if not gone or not isinstance(text, str):
-        return text
+        return text, 0
+    places = [0]
 
     def _token(found: re.Match) -> str:
         token = found.group(0)
         if bare_dataset_id(token) not in gone:
             return token
-        return new + token[len(token.rstrip("._-@")):]
+        at = places[0]
+        places[0] += 1
+        if new is None:
+            return token
+        written = new if isinstance(new, str) else new[min(at, len(new) - 1)]
+        return written + token[len(token.rstrip("._-@")):]
 
     def _word(found: re.Match) -> str:
         word = found.group(0)
@@ -1359,7 +1381,7 @@ def renamed_dataset_ids(text: str, gone, new: str) -> str:
             return word
         return _DATASET_TOKEN_RE.sub(_token, word)
 
-    return _WORD_RE.sub(_word, text)
+    return _WORD_RE.sub(_word, text), places[0]
 
 
 def confirmed_dataset_ids(confirmed: object) -> set[str]:
