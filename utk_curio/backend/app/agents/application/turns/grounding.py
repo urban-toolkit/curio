@@ -1366,9 +1366,17 @@ def _discovery_listing(project_id: str, *, user=None) -> tuple[list[dict], list 
     :func:`_catalog_rows_for_discovery` gives them, and the listing as the
     dataflow lists it, which what its node names is read against
     (:func:`unlisted_for`), as :func:`_catalog_listing_items` gives it.
-    ``([], None)`` when the catalog cannot be read, as each reads one."""
+    ``([], None)`` when the catalog cannot be read, as each reads one, and
+    no rows when they cannot be shaped, logged, as :func:`_catalog_rows_for_discovery`
+    gives none then."""
     raw, items = _catalog_listing(project_id, user=user)
-    return (tools._catalog_rows_of(raw) if raw is not None else []), items
+    if raw is None:
+        return [], items
+    try:
+        return tools._catalog_rows_of(raw), items
+    except Exception:  # noqa: BLE001 - the delegate is told the catalog was unavailable
+        log.warning("Data Catalog listing unavailable for project %s", project_id, exc_info=True)
+        return [], items
 
 
 def _catalog_grounding_refs(project_id: str, items: list | None = None) -> tuple[dict, dict]:
