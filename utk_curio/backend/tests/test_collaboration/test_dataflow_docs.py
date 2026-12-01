@@ -2134,7 +2134,7 @@ def test_an_open_that_cannot_read_where_its_file_was_written_from_takes_nothing_
     _a_roll_and_a_write_beside_the_doc_take_nothing_back(room, monkeypatch, alice)
 
 
-@pytest.mark.parametrize("failing", ["the pointer before the file", "the file"])
+@pytest.mark.parametrize("failing", ["the pointer before the file", "the file"], ids=["pointer", "file"])
 def test_a_writers_change_the_log_holds_is_written_though_the_write_of_its_file_fails(room, monkeypatch, failing):
     """A writer renames the dataflow, and the doc's log holds the change,
     but the write of its file then fails, as on a full disk: the write of
