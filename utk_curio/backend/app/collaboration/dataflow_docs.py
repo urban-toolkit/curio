@@ -893,12 +893,17 @@ def restart_log(entry: _OpenDoc) -> None:
     doc as it is now: its earlier segments go. The doc keeps its id, so its
     tabs sync on. Under the doc's lock, its spec written first.
 
-    The pointer names the segment begun again before the doc writes to it,
-    as it names a day's segment (:func:`_start_segment`): a pointer write
-    that fails leaves the doc writing to the segment the pointer names, and
-    its earlier segments where they are. A segment begun again on the day
-    the doc writes to already holds the doc as it is now, and no updates,
-    whether or not the pointer write holds, and the doc takes it so."""
+    The day's checkpoint is written first, then the pointer naming the
+    segment begun again, and only then does the doc move to it and do the
+    segment's updates go: the pointer names the segment before the doc
+    writes to it, as it names a day's (:func:`_start_segment`). A pointer
+    write that fails leaves the doc writing to the segment the pointer
+    names, and every segment where it was. On the day the doc writes to
+    already, that segment then holds the doc as it is now and the updates
+    it held, which change none of it: the place the pointer names in it,
+    their end, where the file was written from, reads as before, so an
+    open neither cuts the log below a change logged after it nor reads the
+    file against another place."""
     log_dir = entry.log_dir()
     day = _today()
     log_dir.mkdir(parents=True, exist_ok=True)
@@ -906,12 +911,11 @@ def restart_log(entry: _OpenDoc) -> None:
     checkpoint, updates = _segment_files(log_dir, day)
     begun = {"segment": day, "offset": 0}
     _write_atomically(checkpoint, entry.doc.get_update())
-    _write_atomically(updates, b"")
-    if day == entry.segment:
-        entry.logged, entry.logged_end, entry.folded = _clocks(entry.doc), 0, begun
     _write_pointer(entry, segment=day, folded=begun)
-    entry.segment = day
-    entry.logged, entry.logged_end, entry.folded = _clocks(entry.doc), 0, begun
+    entry.segment, entry.folded, entry.logged = day, begun, _clocks(entry.doc)
+    entry.logged_end = log_end(entry)[2]
+    _write_atomically(updates, b"")
+    entry.logged_end = 0
     for path in list(log_dir.glob("*.bin")) + list(log_dir.glob("*.updates")):
         if path.stem != day:
             path.unlink(missing_ok=True)
