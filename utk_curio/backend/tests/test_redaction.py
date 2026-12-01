@@ -112,6 +112,19 @@ def test_a_short_value_is_taken_out_where_a_url_holds_it_whole(text):
     assert not any(form in out for form in forms(SHORT)), out
 
 
+def test_a_text_full_of_a_short_value_is_redacted_in_time_that_grows_with_it():
+    """An answer of 256 KiB that a short value fills, word after word: each
+    goes, in time that grows with the text, not with its square."""
+    import time
+
+    text = f"{SHORT} " * (256 * 1024 // (len(SHORT) + 1))
+    started = time.monotonic()
+    out = redaction.redact_text(text, {"k": SHORT})
+    took = time.monotonic() - started
+    assert not redaction.holds(out, [SHORT]), out[:200]
+    assert took < 20, f"redacting it took {took:.1f} s"
+
+
 @pytest.mark.parametrize("text", WITHIN)
 def test_a_short_value_within_a_longer_word_is_kept_while_a_whole_one_goes(text):
     assert redaction.redact_text(f"{text} {SHORT}", {"k": SHORT}) == f"{text} «redacted:k»"

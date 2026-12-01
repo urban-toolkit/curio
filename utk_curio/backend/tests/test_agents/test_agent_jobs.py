@@ -276,3 +276,16 @@ class TestRedaction:
         for job in (raised, failed):
             kind, message = list(agent_jobs.subscribe(job))[-1]
             assert kind == "error" and not redaction.holds(message, [key]), message
+
+    def test_a_failure_cut_short_never_ends_on_a_short_key(self):
+        """A failure's text is cut to its bound after its keys are taken
+        out. A cut that ends a longer word right after a short key, which
+        the word held only as a part of it, leaves no key standing whole at
+        the end of what is kept."""
+        from utk_curio.backend.app.common.job_registry import FAILURE_TEXT_CHARS, failure_text
+        from utk_curio.common import redaction
+
+        key = "k3y4"
+        text = "A" * (FAILURE_TEXT_CHARS - len(key) - 1) + f" {key}zzzz"
+        kept = failure_text(text, {"llm-api-key": key})
+        assert len(kept) <= FAILURE_TEXT_CHARS and not redaction.holds(kept, [key]), kept[-40:]
