@@ -409,6 +409,27 @@ def _pick_key(pick: dict) -> dict:
     return {"sourceId": source.get("sourceId"), "resourceId": source.get("resourceId")}
 
 
+def _the_pick_of(picks, key: object) -> dict | None:
+    """The pick of *picks* the key *key* (:func:`_pick_key`) finds, while it
+    lives: a Data Catalog pick by the dataset it names, a download, running
+    or landed, by the resource it fetches; None once its download failed,
+    which leaves it no pick of the Data Catalog."""
+    if not isinstance(key, dict):
+        return None
+    fetched = (key.get("sourceId"), key.get("resourceId"))
+    for pick in picks or ():
+        if not isinstance(pick, dict) or pick.get("lane") != "catalog":
+            continue
+        if key.get("datasetId"):
+            if str(pick.get("datasetId") or "") == str(key["datasetId"]):
+                return pick
+            continue
+        source = pick.get("discoverySource") if isinstance(pick.get("discoverySource"), dict) else {}
+        if all(fetched) and (source.get("sourceId"), source.get("resourceId")) == fetched:
+            return pick
+    return None
+
+
 def _named_now(picks, key: object) -> str | None:
     """The Data Catalog dataset the pick *key* (:func:`_pick_key`) finds
     among *picks* names now: a catalog pick's own, or the one a download
@@ -445,8 +466,9 @@ def pick_plan(node: dict | None, picks, replaced) -> dict | None:
     picks enough (``paired``), else the first. So a pick lands on its own
     widget beside a download, and the download, which names its dataset only
     when it lands, lands on its own (:func:`name_the_pick`). A download that
-    fails is no pick any more: the widgets that waited for it take the picks
-    left (:func:`_plan_for_the_picks_left`)."""
+    fails is no pick any more: each widget that waited for it takes a pick
+    left that no widget holds or waits for, and every other widget keeps its
+    own (:func:`_plan_for_the_picks_left`)."""
     if not isinstance(node, dict):
         return None
     sources = _dataset_picks(picks)
@@ -467,18 +489,22 @@ def pick_plan(node: dict | None, picks, replaced) -> dict | None:
 
 def _plan_for_the_picks_left(node: dict | None, picks, replaced, plan: object) -> dict | None:
     """The plan (:func:`pick_plan`) once a download that *plan* gave a widget
-    failed, *picks* the picks left: the widgets that still wait, those that
-    hold what they held when the pick was made, take the picks left, in the
-    order picked, that no widget of the loader holds (all of them when every
-    one is held). With several widgets, one each while there are picks
-    enough, else the first, and the goal's word for what a widget held gives
-    way to what it takes; the loader's one widget takes the first, and its
+    failed, *picks* the picks left. Of the widgets that still wait, those
+    that hold what they held when the pick was made, each whose own pick
+    lives (:func:`_the_pick_of`) keeps it. Each whose download failed takes,
+    in the order picked, a pick that no widget holds and no other widget
+    waits for; once there is none, the first pick no widget holds, else the
+    first pick. With several widgets each goal word for what a widget held
+    gives way to what that widget takes; with the loader's one widget its
     goal's words give way to every pick, as when the pick was made. A record
     kept before plans reads one off the loader (:func:`pick_plan`)."""
     if not isinstance(node, dict):
         return None
     if not isinstance(plan, dict):
         return pick_plan(node, picks, replaced)
+    sources = _dataset_picks(picks)
+    if not sources:
+        return None
     plain = _plain_dataset_widgets(node)
     holds = [_widget_holds(widget) for widget in plain]
     waiting = [
@@ -486,15 +512,16 @@ def _plan_for_the_picks_left(node: dict | None, picks, replaced, plan: object) -
         if isinstance(target, dict) and isinstance(target.get("at"), int)
         and 0 <= target["at"] < len(plain) and holds[target["at"]] == target.get("held")
     ]
-    sources = _dataset_picks(picks)
-    if not sources:
-        return None
-    left = [pick for pick in sources if not (pick.get("datasetId") and str(pick["datasetId"]) in holds)] or sources
-    paired = len(plain) > 1 and len(left) >= len(waiting) > 0
-    return {"paired": paired, "targets": [
-        {"at": target["at"], "held": target.get("held"), "pick": _pick_key(left[order] if paired else left[0])}
-        for order, target in enumerate(waiting)
-    ]}
+    kept = [_the_pick_of(picks, target.get("pick")) for target in waiting]
+    unheld = [pick for pick in sources if not (pick.get("datasetId") and str(pick["datasetId"]) in holds)]
+    free = [pick for pick in unheld if not any(pick is own for own in kept)]
+    targets: list[dict] = []
+    for target, own in zip(waiting, kept):
+        if own is None:
+            pick = free.pop(0) if free else (unheld or sources)[0]
+            target = {"at": target["at"], "held": target.get("held"), "pick": _pick_key(pick)}
+        targets.append(target)
+    return {"paired": len(plain) > 1, "targets": targets}
 
 
 def name_the_pick(node: dict | None, picks, replaced, plan: dict | None = None) -> bool:

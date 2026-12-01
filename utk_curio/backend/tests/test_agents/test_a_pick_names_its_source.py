@@ -339,9 +339,10 @@ class TestADownloadThatFailsAfterThePick:
     """From the review of step 5.30: a pick whose download fails after the
     pick's wait is no pick of the loader any more, so what waited for it is
     named by the picks left: the loader's one Data widget takes the first of
-    them, a widget among several one that no widget holds, and the goal's
-    word for what the pick replaced gives way to them once nothing
-    downloads."""
+    them; among several widgets, the one that waited for it takes one that
+    no other widget holds or waits for, and every other widget keeps its
+    own; and the goal's word for what the pick replaced gives way to them
+    once nothing downloads."""
 
     @pytest.mark.parametrize("order", ["download first", "catalog first"])
     def test_the_loaders_one_widget_and_its_goal_name_the_pick_left(self, order):
