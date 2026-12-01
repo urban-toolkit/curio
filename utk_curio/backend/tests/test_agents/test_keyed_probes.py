@@ -41,12 +41,18 @@ def _resolver(host):
     raise OSError(f"unknown host {host}")
 
 
+def _twice(value: str) -> str:
+    """*value* escaped twice, as a sign-in redirect's ``next=`` writes the
+    URL of a request that holds it escaped once."""
+    return quote(quote_plus(value), safe="")
+
+
 def _forms(value: str) -> set[str]:
-    """*value* as written, as a URL writes it (``quote``, ``quote_plus``,
-    either with its escapes in small letters), and as JSON may write it
-    (``\\/`` for ``/``)."""
+    """*value* as written, as a URL writes it once or twice (``quote``,
+    ``quote_plus``, either with its escapes in small letters), and as JSON
+    may write it (``\\/`` for ``/``)."""
     forms = {value.replace("/", "\\/")}
-    for encoded in (value, quote(value, safe=""), quote_plus(value)):
+    for encoded in (value, quote(value, safe=""), quote_plus(value), _twice(value)):
         head, *escapes = encoded.split("%")
         forms |= {encoded, head + "".join("%" + escape[:2].lower() + escape[2:] for escape in escapes)}
     return forms
@@ -82,16 +88,46 @@ def _unreachable(url: str) -> tuple:
     raise ConnectionError(head + "p" * (190 - len(head)) + quote_plus(KEY))
 
 
+def _unreachable_twice(url: str) -> tuple:
+    """The same error, naming a sign-in URL whose ``next=`` holds the key
+    escaped twice, cut short inside the key."""
+    head = f"HTTPSConnectionPool(host='{HOME}', port=443): Max retries exceeded with url: /login?next="
+    raise ConnectionError(head + "p" * (190 - len(head)) + _twice(KEY))
+
+
+def _sign_in(url: str) -> tuple:
+    """A sign-in redirect on the key's own origin, whose ``next=`` holds the
+    request's URL, so the key escaped twice, at a length that cuts the final
+    URL short inside the key."""
+    if "/login?" in url:
+        return 200, {"Content-Type": "text/html"}, b"<title>Sign in</title>", None
+    head = f"https://{HOME}/login?next=" + quote("/data/", safe="")
+    tail = quote("?k=", safe="")
+    return 302, {}, b"", head + "a" * (190 - len(head) - len(tail)) + tail + _twice(KEY)
+
+
 #: What the key's host answers, each echoing the key in another place of the
-#: answer, and the texts the probe keeps of it cut short inside the key.
+#: answer, as written or escaped once or twice, and the texts the probe keeps
+#: of it cut short inside the key.
 ANSWERS = {
     "a redirect": _moved,
+    "a sign-in redirect": _sign_in,
     "an error": _unreachable,
+    "an error, escaped twice": _unreachable_twice,
     "a json key": lambda url: _json(json.dumps({KEY: None})),
     "a json key, escaped": lambda url: _json(json.dumps({KEY: None}).replace("/", "\\/")),
     "a text": lambda url: (400, {"Content-Type": "text/plain"}, f"{'x' * 110}{KEY} is no key".encode(), None),
+    "a text, escaped twice": lambda url: (
+        400, {"Content-Type": "text/plain"}, f"{'x' * 110}{_twice(KEY)} is no key".encode(), None,
+    ),
     "a page title": lambda url: (200, {"Content-Type": "text/html"}, f"<title>{'t' * 70}{KEY}</title>".encode(), None),
+    "a page title, escaped twice": lambda url: (
+        200, {"Content-Type": "text/html"}, f"<title>{'t' * 70}{_twice(KEY)}</title>".encode(), None,
+    ),
     "a content type": lambda url: (200, {"Content-Type": f"application/json; p={'p' * 70}{KEY}"}, b"{}", None),
+    "a content type, escaped twice": lambda url: (
+        200, {"Content-Type": f"application/json; p={'p' * 70}{_twice(KEY)}"}, b"{}", None,
+    ),
 }
 
 
@@ -144,6 +180,20 @@ class TestTheEvidenceHoldsNoPartOfTheKey:
     def test_the_entry_holds_no_part_of_the_key(self, kind, answer):
         portal = _Portal(ANSWERS[answer])
         entry = _probe(kind, portal)
+        assert portal.keyed() and set(portal.keyed()) == {HOME_ORIGIN}, portal.seen
+        assert _parts_of_the_key(entry) == [], entry
+
+    @pytest.mark.parametrize("kind", PROBES)
+    def test_a_refinements_evidence_holds_no_part_of_the_key(self, kind):
+        """A Socrata view document whose name holds the key escaped twice,
+        at a length its evidence cuts short inside the key."""
+        def _answer(url):
+            if "/api/views/" in url:
+                return _json(json.dumps({"name": "n" * 110 + _twice(KEY), "columns": []}))
+            return _json("[]")
+
+        portal = _Portal(_answer)
+        entry = _probe(kind, portal, f"https://{HOME}/resource/abcd-1234.json")
         assert portal.keyed() and set(portal.keyed()) == {HOME_ORIGIN}, portal.seen
         assert _parts_of_the_key(entry) == [], entry
 

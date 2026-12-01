@@ -29,6 +29,14 @@ def test_the_texts_a_tree_holds_are_redacted_however_deep():
     }
 
 
+def test_a_text_is_redacted_whole_before_it_is_cut_when_it_holds_a_value_escaped_twice():
+    """Cut first, the text would keep a part of the value no redaction
+    recognises."""
+    twice = quote(quote_plus(ESCAPED), safe="")
+    assert redaction.redact_text("x" * 190 + twice, {"v": ESCAPED})[:200] == "«redacted:v»"
+    assert redaction.redact_text(f"a {ESCAPED} b", {"v": ESCAPED}) == "a «redacted:v» b"
+
+
 def test_a_text_that_holds_a_value_escaped_twice_is_replaced_whole():
     twice = quote(quote(ESCAPED, safe=""), safe="")
     tree = {"finalUrl": f"https://x.example/login?next=%2Fdata%3Fk%3D{twice}"}
