@@ -1,0 +1,291 @@
+"""Step 5.28 of the agent chat plan, item 2: a loader's Dataset Finder is told
+which ids the loader names that the asker's listing holds none of, however it
+is asked.
+
+#1682 told it so (``namedNotListed``) on the asks of a Solve and a build
+(``dataset_resolution.initiate``). Two other asks read the loader themselves
+and were told nothing: the Finder's own chat, and a ``dataset.discover``
+delegation another agent's chat writes. Both are now handed the same input,
+read by the same code (``grounding.unlisted_for``, ``delegates.named_not_listed``):
+for an editor, a dataset of the owner's that the dataflow does not list and
+an id that exists nowhere take the same words (#1673), and a loader that names
+nothing is told nothing of the kind.
+
+The dataflow is alice's; it lists one dataset of hers, and bob edits it. The
+loader's Data widget and goal name *named*, as the dev check of 11-30's plan
+set them. Every model is a script (``_Harness``).
+
+Names main lacks are read inside each test, so the module imports on main and
+each test fails at its own check.
+"""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from utk_curio.backend.app.agents.application.solve import budgets
+from utk_curio.backend.app.agents.application.turns import titles as services_mod
+from utk_curio.backend.tests._support.agent_routes import _auth
+from utk_curio.backend.tests.test_agents.test_dataset_discovery_routes import (
+    _a_dataset,
+    _Harness,
+    _in_the_dataflow,
+)
+from utk_curio.backend.tests.test_agents.test_editors_drive_agents import BOB_TOKEN, _account
+from utk_curio.backend.tests.test_agents.test_no_dataset_swap import (
+    _RUN_IDS,
+    _TIMED_FIELDS,
+    CHIP,
+    HERS,
+    INTENT,
+    NOTHING_FOUND,
+    NOWHERE,
+    _the_loader_names,
+)
+from utk_curio.backend.tests.test_agents.test_what_the_finder_is_told import NOT_HELD, NOT_SAID, _inputs
+
+FINDER = "agent.curio.dataset-finder@1"
+#: What the loader's Dataset Finder answers in its own chat.
+LOOKING = "I will search the Data Catalog for this loader."
+#: What the Dataflow Builder answers once its delegation came back.
+ASKED = "I asked the Dataset Finder for candidates."
+
+
+@pytest.fixture()
+def people(db, user_and_token):
+    """alice, bob, whom she invites to edit her dataflows, and a dataset of
+    hers, "Bilby counts", that each dataflow of hers lists."""
+    alice, alice_token = user_and_token
+    return alice, alice_token, _account(db, "bob", "Bob", BOB_TOKEN), _a_dataset(alice, "Bilby counts")
+
+
+def _his_dataflow(client, people, monkeypatch, *, named: str | None):
+    """A dataflow of alice's with one loader, which lists her "Bilby counts"
+    and which bob edits: the loader's Data widget holds *named* and its goal
+    names it, as bob's tab left them; with no *named*, it names nothing. The
+    harness asks as bob."""
+    from utk_curio.backend.app.projects import access
+
+    alice, alice_token, bob, listed = people
+    h = _Harness(client, alice, alice_token, monkeypatch, discover_replies=[NOTHING_FOUND], dl_replies=[CHIP])
+    _in_the_dataflow(h, listed)
+    access.add_editor(alice, h.pid, "bob")
+    if named is not None:
+        _the_loader_names(h, str(bob.id), widget=named, goal=INTENT.format(id=named))
+    h.token = BOB_TOKEN
+    return h
+
+
+def _named(alice, which: str) -> str:
+    """The id the loader names in the case *which*: her dataset the dataflow
+    does not list, or an id that exists nowhere."""
+    return _a_dataset(alice, HERS) if which == "hers" else NOWHERE
+
+
+def _texts(messages) -> list[str]:
+    """Every text a model call's *messages* hold, a system turn's parts
+    among them."""
+    texts = []
+    for message in messages or []:
+        content = message.get("content") if isinstance(message, dict) else None
+        if isinstance(content, str):
+            texts.append(content)
+        elif isinstance(content, list):
+            texts += [part["text"] for part in content if isinstance(part, dict) and isinstance(part.get("text"), str)]
+    return texts
+
+
+def _named_not_listed_in(calls) -> dict | None:
+    """The ``namedNotListed`` input any of *calls*, each a model call's
+    messages, holds: the JSON object around the first that names it."""
+    decoder = json.JSONDecoder()
+    for messages in calls:
+        for text in _texts(messages):
+            at = text.find('"namedNotListed"')
+            while at >= 0:
+                start = text.rfind("{", 0, at)
+                while start >= 0:
+                    try:
+                        found, _end = decoder.raw_decode(text, start)
+                    except ValueError:
+                        found = None
+                    if isinstance(found, dict) and "namedNotListed" in found:
+                        return found["namedNotListed"]
+                    start = text.rfind("{", 0, start)
+                at = text.find('"namedNotListed"', at + 1)
+    return None
+
+
+def _masked(h, text: str, named: str | None) -> str:
+    """*text* with *named* written ``<id>``, and the ids and times that differ
+    from one dataflow to the next masked: the dataflow's, its nodes' and its
+    chats'."""
+    from utk_curio.backend.app.agents.application import attachments
+
+    text = text.replace(named, "<id>") if named else text
+    spec = h.spec()
+    roles = {h.pid: "<dataflow>"}
+    roles.update({str(node.get("id")): f"<node {at}>" for at, node in enumerate(spec["dataflow"]["nodes"])})
+    roles.update({str(record.get("attachmentId")): f"<chat {at}>"
+                  for at, record in enumerate(attachments.list_attachments(spec)) if record.get("attachmentId")})
+    for value, role in roles.items():
+        text = text.replace(value, role)
+    return _TIMED_FIELDS.sub(r'"\1": "<time>"', _RUN_IDS.sub("<run id>", text))
+
+
+def _the_loaders_finder(h) -> str:
+    """The loader's own Dataset Finder: the one its plan attached, else one
+    bob attaches to it now."""
+    found = h.finder_attachment_id()
+    if found:
+        return found
+    r = h.client.post(f"/api/agents/projects/{h.pid}/attachments",
+                      json={"coord": FINDER, "target": {"kind": "node", "targetId": h.load}}, headers=_auth(h.token))
+    assert r.status_code in (200, 201), r.get_data(as_text=True)
+    return r.get_json()["attachmentId"]
+
+
+def _his_finders_chat(h, monkeypatch) -> list:
+    """bob asks the loader's Dataset Finder, in its own chat, for a source:
+    the messages of each call its model is sent, the title's left out."""
+    finder = _the_loaders_finder(h)
+    sent: list = []
+
+    def _run(config, messages, **kwargs):
+        if messages and messages[0].get("content") == services_mod.title_prompt():
+            return "Title"
+        sent.append(messages)
+        return LOOKING
+
+    monkeypatch.setattr("utk_curio.backend.app.agents.infrastructure.providers.run_chat_turn", _run)
+    r = h.client.post(f"/api/agents/projects/{h.pid}/attachments/{finder}/run",
+                      json={"message": "find a source for the loader"}, headers=_auth(h.token))
+    assert r.status_code == 200, r.get_data(as_text=True)
+    assert sent, "the Finder's model was never asked"
+    return sent
+
+
+def _his_builders_delegation(h, monkeypatch, *, node: bool = True) -> str:
+    """bob asks the Dataflow Builder, in its chat, for a source of the
+    loader, and its model delegates ``dataset.discover`` for the loader
+    (*node*), or for no node: the frame the Dataset Finder is sent."""
+    from utk_curio.backend.app.agents.infrastructure import providers
+
+    scripted = providers.run_chat_turn
+    inputs = {"mission": "find a source for the community area boundaries"}
+    if node:
+        inputs["nodeId"] = h.load
+    request = "```curio.v1\n" + json.dumps({"delegateRequest": {
+        "capability": "dataset.discover", "inputs": inputs}}) + "\n```"
+    asked: list = []
+
+    def _run(config, messages, **kwargs):
+        frame = (messages[-1].get("content") or "") if messages else ""
+        if "[delegated task" in frame or (messages and messages[0].get("content") == services_mod.title_prompt()):
+            return scripted(config, messages, **kwargs)
+        asked.append(frame)
+        return request if len(asked) == 1 else ASKED
+
+    monkeypatch.setattr("utk_curio.backend.app.agents.infrastructure.providers.run_chat_turn", _run)
+    before = len(h.discover_calls)
+    r = h.client.post(f"/api/agents/projects/{h.pid}/attachments/{h.att}/run",
+                      json={"message": "find a source for the loader"}, headers=_auth(h.token))
+    assert r.status_code == 200, r.get_data(as_text=True)
+    assert len(h.discover_calls) == before + 1, (before, len(h.discover_calls))
+    return h.discover_calls[-1]
+
+
+def _told_alike(seen: dict) -> None:
+    """Each of *seen*'s cases was told the listing holds no dataset by the
+    id its loader names, ``<id>`` once masked, in words that say nothing of
+    whether the id exists anywhere, and both in the same words."""
+    for which, told in seen.items():
+        assert isinstance(told, dict), (which, told)
+        assert told.get("ids") == ["<id>"], (which, told)
+        note = str(told.get("note") or "")
+        assert "<id>" in note and NOT_HELD in note and NOT_SAID in note, (which, note)
+        assert "exist" not in note.lower(), (which, note)
+    assert seen["hers"] == seen["nowhere"], seen
+
+
+class TestTheFindersOwnChat:
+    @pytest.mark.parametrize("which", ["hers", "nowhere"])
+    def test_his_finders_own_chat_is_told_the_listing_holds_no_dataset_by_the_id(
+        self, client, people, tmp_curio, monkeypatch, which
+    ):
+        """bob chats with the loader's Dataset Finder, whose loader names
+        *which*: its run is handed the ``namedNotListed`` input a Solve's ask
+        of it is handed, naming the id and saying the listing holds no
+        dataset by it."""
+        named = _named(people[0], which)
+        h = _his_dataflow(client, people, monkeypatch, named=named)
+        told = _named_not_listed_in(_his_finders_chat(h, monkeypatch))
+        assert isinstance(told, dict), "the Finder's chat was told nothing of the id"
+        assert told.get("ids") == [named], told
+        note = str(told.get("note") or "")
+        assert named in note and NOT_HELD in note and NOT_SAID in note, note
+
+    def test_his_finders_own_chat_is_told_so_in_the_same_words_for_her_dataset_and_an_id_that_exists_nowhere(
+        self, client, people, tmp_curio, monkeypatch
+    ):
+        """The two cases of #1673, each in a dataflow of its own: what the
+        Finder's chat is told is word for word the same once the id is
+        masked, and names nothing of her dataset."""
+        seen = {}
+        for which in ("hers", "nowhere"):
+            named = _named(people[0], which)
+            h = _his_dataflow(client, people, monkeypatch, named=named)
+            sent = _his_finders_chat(h, monkeypatch)
+            told = _named_not_listed_in(sent)
+            seen[which] = json.loads(_masked(h, json.dumps(told), named)) if told is not None else None
+            assert all(HERS not in text for messages in sent for text in _texts(messages)), which
+        _told_alike(seen)
+
+    def test_a_finders_own_chat_for_a_loader_that_names_no_id_is_told_nothing_of_the_kind(
+        self, client, people, tmp_curio, monkeypatch
+    ):
+        """Guard, green on main: a loader that names no dataset gets no such
+        input in its Finder's chat."""
+        h = _his_dataflow(client, people, monkeypatch, named=None)
+        assert _named_not_listed_in(_his_finders_chat(h, monkeypatch)) is None
+
+
+class TestAChatsDelegation:
+    @pytest.fixture(autouse=True)
+    def _six_actions(self, monkeypatch):
+        monkeypatch.setattr(budgets, "SIMULATE_MAX_ACTIONS", 6)
+
+    def test_a_delegation_from_his_builders_chat_is_told_so_in_the_same_words_for_both(
+        self, client, people, tmp_curio, monkeypatch
+    ):
+        """bob's Dataflow Builder, in its chat, delegates ``dataset.discover``
+        for the loader. The Dataset Finder's task names the id the loader
+        names and says the listing holds no dataset by it, through the same
+        input a Solve's ask hands it, and the whole task is word for word the
+        same for her unlisted dataset and for an id that exists nowhere, once
+        the id is masked."""
+        frames = {}
+        told = {}
+        for which in ("hers", "nowhere"):
+            named = _named(people[0], which)
+            h = _his_dataflow(client, people, monkeypatch, named=named)
+            frame = _his_builders_delegation(h, monkeypatch)
+            assert HERS not in frame, which
+            frames[which] = _masked(h, frame, named)
+            got = _inputs(frame).get("namedNotListed")
+            told[which] = json.loads(_masked(h, json.dumps(got), named)) if got is not None else None
+        _told_alike(told)
+        assert frames["hers"] == frames["nowhere"]
+
+    def test_a_delegation_for_a_loader_that_names_no_id_or_for_no_node_is_told_nothing_of_the_kind(
+        self, client, people, tmp_curio, monkeypatch
+    ):
+        """Guard, green on main: a delegation for a loader that names no
+        dataset, and one for no node, whose loader names an id, hand the
+        Finder no such input."""
+        h = _his_dataflow(client, people, monkeypatch, named=None)
+        assert "namedNotListed" not in _inputs(_his_builders_delegation(h, monkeypatch))
+        h = _his_dataflow(client, people, monkeypatch, named=NOWHERE)
+        assert "namedNotListed" not in _inputs(_his_builders_delegation(h, monkeypatch, node=False))
