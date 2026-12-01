@@ -20,6 +20,8 @@ import pytest
 from utk_curio.backend.app.agents.application import source_grounding as sg
 from utk_curio.backend.app.agents.application import verify
 from utk_curio.backend.app.agents.application.solve import rounds
+from utk_curio.backend.tests._support.short_keys import SHORT
+from utk_curio.backend.tests._support.short_keys import forms as short_forms
 from utk_curio.backend.tests._support.url_readings import dialed
 
 HOME = "api.census.gov"
@@ -343,3 +345,70 @@ class TestAKeyGoesOnlyToItsOrigin:
         portal = _Portal()
         _probe(kind, portal, f"https://{HOME}:443/data")
         assert portal.keyed() and set(portal.keyed()) == {HOME_ORIGIN}, portal.seen
+
+
+#: A longer word that holds :data:`SHORT`, which no redaction blanks.
+LONGER = f"x{SHORT}y"
+
+
+def _short_unreachable(url: str) -> tuple:
+    """The transport's error, which names the request with the short key."""
+    raise ConnectionError(
+        f"HTTPSConnectionPool(host='{HOME}', port=443): Max retries exceeded with url: "
+        f"/data?k={quote_plus(SHORT)} ({LONGER})"
+    )
+
+
+#: What the key's host answers, each echoing a short key whole, and the
+#: longer word that holds it, in another place of the answer.
+SHORT_ANSWERS = {
+    "a text": lambda url: (400, {"Content-Type": "text/plain"}, f"key {SHORT} is no key, {LONGER} is".encode(), None),
+    "a page title": lambda url: (200, {"Content-Type": "text/html"}, f"<title>{SHORT} or {LONGER}</title>".encode(), None),
+    "a json key": lambda url: _json(json.dumps({SHORT: None, LONGER: None})),
+    "a content type": lambda url: (200, {"Content-Type": f"application/json; p={SHORT}; q={LONGER}"}, b"{}", None),
+    "a redirect": lambda url: (
+        _json("{}") if "/moved" in url else (301, {}, b"", f"/moved?k={quote_plus(SHORT)}&l={LONGER}")
+    ),
+    "an error": _short_unreachable,
+}
+
+
+def _short_probe(kind: str, portal: _Portal) -> dict | None:
+    """The evidence entry of one probe of *kind* that sends a saved key of
+    :data:`SHORT` with a request to the key's host."""
+    ctx = sg.GroundingContext(
+        secrets={"census": sg.SecretRef("census", HOME, "query:k" if kind != "keyed header" else "header:X-Api-Key")},
+        secret_values=lambda names: {name: SHORT for name in names if name == "census"},
+        probe=lambda url, **kwargs: verify.verify_external_source(url, request_fn=portal, resolver=_resolver, **kwargs),
+    )
+    if kind == "placeholder":
+        return rounds._placeholder_probe(f"https://{HOME}/data?k={PLACEHOLDER}", ctx)
+    return rounds._keyed_probe(CANDIDATE, f"https://{HOME}/data", "composed", ctx)
+
+
+def _short_key_where_it_stands_whole(entry) -> list[str]:
+    """The texts of *entry* that hold a form of :data:`SHORT`, once the
+    longer word :data:`LONGER`, in each of its forms, is taken out."""
+    held = []
+    for text in _strings(entry):
+        rest = text
+        for form in sorted(short_forms(LONGER), key=len, reverse=True):
+            rest = rest.replace(form, " ")
+        if any(form in rest for form in short_forms(SHORT)):
+            held.append(text)
+    return held
+
+
+class TestTheEvidenceHoldsNoShortKeyWhole:
+    """A saved key under 8 characters: wherever the key's host echoes it,
+    the evidence entry holds it nowhere it stands whole, and a longer word
+    that holds it is kept as it is."""
+
+    @pytest.mark.parametrize("answer", list(SHORT_ANSWERS))
+    @pytest.mark.parametrize("kind", PROBES)
+    def test_the_entry_holds_no_short_key_whole(self, kind, answer):
+        portal = _Portal(SHORT_ANSWERS[answer])
+        entry = _short_probe(kind, portal)
+        assert portal.seen, entry
+        assert _short_key_where_it_stands_whole(entry) == [], entry
+        assert any(form in text for text in _strings(entry) for form in short_forms(LONGER)), entry

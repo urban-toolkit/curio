@@ -19,6 +19,7 @@ from urllib.parse import quote, quote_plus
 import pytest
 
 from utk_curio.backend.app.agents.infrastructure import egress
+from utk_curio.backend.tests._support.short_keys import SHORT, WHOLE, WITHIN
 from utk_curio.backend.tests._support.url_readings import ELSEWHERE, dialed, misread_as
 
 
@@ -1238,11 +1239,6 @@ class TestASecretStaysOnItsOrigin:
         assert seen[1][1] == {"X-Api-Key": ESCAPED}
 
 
-#: A fake header key shorter than the redactor's floor of 8 characters, with
-#: a character a URL escapes.
-SHORT = "k3y+4"
-
-
 class TestAShortKeyIsMatchedOnlyWhole:
     """A key shorter than 8 characters is a part of many words. A redirect to
     another origin is refused when its URL carries such a key as a whole
@@ -1263,29 +1259,12 @@ class TestAShortKeyIsMatchedOnlyWhole:
                      secret_headers={"X-Api-Key": SHORT})
         return seen
 
-    @pytest.mark.parametrize("location", [
-        f"https://cdn.example.net/{SHORT}",
-        f"https://cdn.example.net/a/{quote(SHORT, safe='')}/b",
-        f"https://cdn.example.net/a?k={SHORT}",
-        f"https://cdn.example.net/a?x=1&k={quote(quote(SHORT, safe=''), safe='')}",
-        f"https://u:{SHORT}@cdn.example.net/file",
-        f"https://{SHORT}:p@cdn.example.net/file",
-        f"https://{SHORT}.cdn.example.net/file",
-        f"https://cdn.example.net/file?{SHORT}",
-        f"https://cdn.example.net/file?{SHORT}=1",
-        f"https://cdn.example.net/{SHORT};v=1/file",
-        f"https://cdn.example.net/file;{SHORT}",
-    ])
+    @pytest.mark.parametrize("location", WHOLE)
     def test_a_redirect_that_carries_it_whole_is_not_followed(self, location):
         with pytest.raises(egress.EgressRefused, match="with the request's key in its URL"):
             self._fetch(location)
 
-    @pytest.mark.parametrize("location", [
-        f"https://cdn.example.net/x{SHORT}y",
-        f"https://cdn.example.net/files/{SHORT}.csv",
-        f"https://cdn.example.net/a?k={SHORT}5",
-        f"https://cdn.example.net/a?k=x{quote(SHORT, safe='')}",
-    ])
+    @pytest.mark.parametrize("location", WITHIN)
     def test_a_redirect_whose_longer_word_holds_it_is_followed(self, location):
         assert self._fetch(location) == ["https://api.example.org/file", location]
 
@@ -1647,3 +1626,147 @@ class TestTheBodyBoundReachesTheTransport:
             max_bytes=4096,
         )
         assert seen == {"trusted_host": None, "max_bytes": 4096}
+
+
+# ---------------------------------------------------------------------------
+# A deadline's words and its watch, the policy's reasons, the coding read, and
+# the redirect check's work
+# ---------------------------------------------------------------------------
+
+
+class TestADeadlineSaysHowLongItWas:
+    def test_a_deadline_under_a_tenth_of_a_second_says_its_length(self):
+        """A deadline nested in a request with little time left is short."""
+        deadline = egress.Deadline(0.04)
+        time.sleep(0.06)
+        with pytest.raises(egress.EgressDeadlinePassed) as passed:
+            deadline.check()
+        assert "0.04 seconds" in str(passed.value), str(passed.value)
+
+
+class TestEveryConnectionIsWatchedOrRefused:
+    """A request's deadline watches each connection it opens through a
+    duplicate of its socket. A connection whose socket cannot be duplicated,
+    which TLS would then take over unwatched, is refused."""
+
+    def test_a_connection_its_deadline_cannot_watch_is_refused(self):
+        class _Undupable:
+            def dup(self):
+                raise OSError(24, "Too many open files")
+
+            def shutdown(self, how):
+                pass
+
+            def close(self):
+                pass
+
+        deadline = egress.Deadline(60)
+        try:
+            with pytest.raises(egress.EgressRefused, match="deadline"):
+                deadline.watch(_Undupable())
+        finally:
+            deadline.stop()
+
+
+class TestThePolicysRefusalKeepsItsReason:
+    """A hop the address policy refuses says the policy's reason, though the
+    deadline passed while the policy read the URL: only a name lookup the
+    deadline cut short is the deadline's refusal."""
+
+    def test_a_refusal_the_policy_made_past_the_deadline_is_the_policys(self, monkeypatch):
+        reason = "host 'api.example.org' resolves to a non-public address (10.0.0.1) - refused"
+
+        def _slow_refusal(url, **kwargs):
+            time.sleep(0.3)
+            return False, reason
+
+        monkeypatch.setattr(egress, "check_url", _slow_refusal)
+        with pytest.raises(egress.EgressRefused) as refused:
+            egress.fetch("https://api.example.org/data", deadline_s=0.1, request_fn=lambda method, url: _response())
+        assert not isinstance(refused.value, egress.EgressDeadlinePassed), str(refused.value)
+        assert str(refused.value) == reason
+
+
+class _SmallGzip(BaseHTTPRequestHandler):
+    """A JSON 200 in one small gzip layer, whatever coding was asked for,
+    which it keeps."""
+
+    protocol_version = "HTTP/1.1"
+
+    def do_GET(self):  # noqa: N802 - the handler's name for a GET
+        import gzip
+
+        self.server.codings.append(self.headers.get("Accept-Encoding"))
+        body = gzip.compress(b'{"ok": true}')
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Encoding", "gzip")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+class TestAGzipAnswerIsReadOnlyByAUrllib3ThatDecodesNoFurtherThanARead:
+    """One gzip layer is read only through urllib3 2.6 or later, which
+    decodes no further than each read asks. Through an older one, which a
+    start that installs no libraries may hold, a fetch asks for no coding,
+    and a gzip answer is refused before any of its body is read."""
+
+    @pytest.fixture
+    def server(self, no_proxy):
+        servers = _serve(_SmallGzip)
+        servers[0].codings = []
+        yield servers[0]
+        _stop(servers)
+
+    @pytest.mark.parametrize("transport", ["fetch", "download", "metadata"])
+    def test_a_gzip_answer_is_read_only_by_a_urllib3_that_decodes_no_further_than_a_read(
+        self, server, monkeypatch, transport,
+    ):
+        import urllib3
+
+        url = f"http://127.0.0.1:{server.server_address[1]}/data"
+        monkeypatch.setattr(urllib3, "__version__", "2.6.0")
+        assert _answered(transport, url)[2] == b'{"ok": true}'
+        monkeypatch.setattr(urllib3, "__version__", "2.5.0")
+        with pytest.raises(egress.EgressRefused, match="is coded as"):
+            _answered(transport, url)
+
+    def test_a_fetch_asks_for_no_coding_through_an_older_urllib3(self, server, monkeypatch):
+        import urllib3
+
+        monkeypatch.setattr(urllib3, "__version__", "2.5.0")
+        with contextlib.suppress(egress.EgressRefused):
+            _answered("fetch", f"http://127.0.0.1:{server.server_address[1]}/data")
+        assert server.codings == ["identity"]
+
+
+class TestARedirectsCheckReadsItsLocationAFewTimes:
+    """Whether a redirect's Location carries the request's key is read from
+    the Location decoded a few times, however many pieces it has: not once
+    more for each piece of it."""
+
+    def test_a_location_of_many_pieces_is_decoded_a_few_times(self, monkeypatch):
+        from utk_curio.common import redaction
+
+        decoded = []
+        for name in ("unquote", "unquote_plus", "_json_unescaped"):
+            monkeypatch.setattr(
+                redaction, name, lambda text, _decode=getattr(redaction, name): decoded.append(1) or _decode(text),
+            )
+        location = "https://cdn.example.net/" + "/".join(["piece"] * 10000)
+        seen = []
+
+        def _fn(method, url, headers=None):
+            seen.append(url)
+            if url.startswith("https://api.example.org/"):
+                return _response(status=302, location=location, body=b"")
+            return _response()
+
+        egress.fetch("https://api.example.org/file", resolver=TWO_HOSTS, request_fn=_fn,
+                     secret_headers={"X-Api-Key": SHORT})
+        assert seen == ["https://api.example.org/file", location]
+        assert len(decoded) < 100, f"the Location was decoded {len(decoded)} times"

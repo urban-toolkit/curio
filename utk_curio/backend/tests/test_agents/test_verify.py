@@ -309,3 +309,36 @@ class TestAProbePastItsDeadline:
         assert "deadline" in outcome["detail"], outcome
         pick = {"lane": "external", "verification": outcome}
         assert dataset_resolution.selection_status([pick]) == "candidates-pending"
+
+    def test_its_words_say_no_answer_came_in_time_and_never_that_it_was_refused(self, monkeypatch):
+        """The probe's detail, and the row's access that reads it, say the
+        deadline passed, as an unreachable probe's words do: no policy
+        refused it."""
+        import time
+
+        from utk_curio.backend.app.agents.infrastructure import egress
+        from utk_curio.backend.tests._support.peers import connected_to
+
+        class _Answer:
+            status_code = 200
+            headers = {"Content-Type": "application/json"}
+
+            def __init__(self):
+                self.raw = connected_to(body=b"{}")
+
+            def close(self):
+                pass
+
+        def _slow(method, url, **kwargs):
+            time.sleep(1.0)
+            return _Answer()
+
+        monkeypatch.setattr(egress, "DEADLINE_S", 0.5)
+        monkeypatch.setattr(egress, "_session_request", _slow)
+        outcome = verify.verify_external_source(
+            "https://data.example.org/data.json", resolver=_resolver({"data.example.org": ["93.184.216.34"]}),
+        )
+        why = verify.classify_access(outcome, "https://data.example.org/data.json")["why"]
+        assert outcome["status"] == verify.UNREACHABLE, outcome
+        assert "deadline" in outcome["detail"] and "refused" not in outcome["detail"], outcome
+        assert "deadline" in why and "refused" not in why, why

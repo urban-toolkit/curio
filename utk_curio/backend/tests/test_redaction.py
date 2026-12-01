@@ -4,6 +4,7 @@ from urllib.parse import quote, quote_plus
 
 import pytest
 
+from utk_curio.backend.tests._support.short_keys import SHORT, WHOLE, WITHIN, forms
 from utk_curio.common import redaction
 from utk_curio.common.redaction import MIN_REDACT_CHARS, redact, redact_all
 
@@ -95,3 +96,88 @@ def test_short_values_none_and_empty_pass_through():
 def test_redact_all_maps_named_texts():
     out = redact_all({"stdout": "tok ZZZZZZZZZ", "stderr": None}, {"t": "ZZZZZZZZZ"})
     assert out == {"stdout": "tok «redacted:t»", "stderr": None}
+
+
+# -- a value shorter than 8 characters ----------------------------------------
+
+
+@pytest.mark.parametrize("text", WHOLE)
+def test_a_short_value_is_taken_out_where_a_url_holds_it_whole(text):
+    """A value under 8 characters is a part of many words: it is taken out
+    where it stands as a whole piece of a URL, as the redirect check reads
+    one (a path segment or one of its parameters, a query piece, name or
+    value, a host label, a user name or a password), as written or once its
+    escapes are read."""
+    out = redaction.redact_text(text, {"k": SHORT})
+    assert not any(form in out for form in forms(SHORT)), out
+
+
+@pytest.mark.parametrize("text", WITHIN)
+def test_a_short_value_within_a_longer_word_is_kept_while_a_whole_one_goes(text):
+    assert redaction.redact_text(f"{text} {SHORT}", {"k": SHORT}) == f"{text} «redacted:k»"
+
+
+@pytest.mark.parametrize("text, kept", [
+    (SHORT, "«redacted:k»"),
+    (f"Bearer {SHORT}", "Bearer «redacted:k»"),
+    (f"the key '{SHORT}' is not valid.", "the key '«redacted:k»' is not valid."),
+    (f"invalid key: {SHORT}.", "invalid key: «redacted:k»."),
+    ('{"key": "' + SHORT + '", "n": 1}', '{"key": "«redacted:k»", "n": 1}'),
+    (f"<title>{SHORT}</title>", "<title>«redacted:k»</title>"),
+    (f"key={SHORT}&x=1 and x{SHORT}y", "key=«redacted:k»&x=1 and x" + SHORT + "y"),
+], ids=["whole text", "header word", "quoted", "sentence", "json", "markup", "query and longer word"])
+def test_a_short_value_is_taken_out_where_prose_json_or_markup_holds_it_whole(text, kept):
+    """A header's value, a word of a sentence, a JSON string and a markup's
+    text: each holds the value whole, which is taken out where it stands."""
+    assert redaction.redact_text(text, {"k": SHORT}) == kept
+
+
+# -- escapes read to the end --------------------------------------------------
+
+
+def _escaped(value: str, times: int, escape) -> str:
+    for _ in range(times):
+        value = escape(value)
+    return value
+
+
+@pytest.mark.parametrize("escape", [lambda value: quote(value, safe=""), quote_plus], ids=["quote", "quote_plus"])
+def test_a_value_escaped_six_times_is_found(escape):
+    text = f"https://x.example/login?next={_escaped(ESCAPED, 6, escape)}"
+    assert redaction.holds(text, [ESCAPED])
+    assert redaction.redact_text(text, {"v": ESCAPED}) == "«redacted:v»"
+
+
+def test_a_value_in_six_layers_of_mixed_escapes_is_found():
+    """Two layers of JSON's escapes, under two of HTML's character
+    references, under two URL escapes: each read in turn."""
+    layered = _json_escaped(_json_escaped(ESCAPED))
+    layered = _html_referenced(_html_referenced(layered))
+    text = quote(quote(layered, safe=""), safe="")
+    assert redaction.holds(text, [ESCAPED])
+    assert redaction.redact_text(f"next={text}", {"v": ESCAPED}) == "«redacted:v»"
+
+
+def _quoted_times(value: str, times: int) -> str:
+    """*value* escaped *times* times by ``quote``, written at once: each
+    escape of a character is ``%``, then ``25`` once for each time after
+    the first, then the character's code."""
+    return "".join(
+        character if quote(character, safe="") == character
+        else "%" + "25" * (times - 1) + quote(character, safe="")[1:]
+        for character in value
+    )
+
+
+def test_a_text_whose_escapes_still_read_otherwise_after_the_bound_is_replaced_whole():
+    """However deep a value's escapes go, a text is read until its escapes
+    no longer change it, within a bound of work: one that still reads
+    otherwise then is replaced whole. An ordinary answer of 256 KiB, its
+    escapes read, is kept as it is."""
+    assert _quoted_times(ESCAPED, 3) == quote(quote(quote(ESCAPED, safe=""), safe=""), safe="")
+    deep = f"next={_quoted_times(ESCAPED, 20000)}"
+    assert redaction.holds(deep, [ESCAPED])
+    assert redaction.redact_text(deep, {"v": ESCAPED}) == "«redacted:v»"
+    row = '{"name": "caf\\u00e9 %C3%A9 &amp; tea", "link": "https://x.example/a%2Fb?q=1%262"}, '
+    ordinary = "[" + row * (256 * 1024 // len(row)) + "{}]"
+    assert redaction.redact_text(ordinary, {"v": ESCAPED}) == ordinary
