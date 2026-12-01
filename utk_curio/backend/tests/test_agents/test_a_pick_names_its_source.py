@@ -508,3 +508,41 @@ class TestTwoWidgetsHoldingOneId:
         dr.record_selection(spec, "f1", [_catalog_pick(PICK)], listing=set())
         node = _loader(spec, "n1")
         assert (_held(node), node["goal"]) == ([PICK, TYPO], f"Load {PICK} and {TYPO}"), node
+
+    def test_a_word_a_widget_keeps_the_id_of_is_renamed_once(self):
+        """From this step's review: the word for an id one widget took a pick
+        for and another keeps still writes the id once renamed, so it waits
+        until no download of the pick runs, and a later landing does not
+        rename it again."""
+        spec = _spec(f"Load {TYPO} and {OTHER}", widgets=[("data", TYPO), ("more", OTHER), ("third", TYPO)])
+        dr.record_selection(spec, "f1", [_catalog_pick(PICK), _downloading("a")], listing=set())
+        node = _loader(spec, "n1")
+        assert (_held(node), node["goal"]) == ([PICK, OTHER, TYPO], f"Load {TYPO} and {OTHER}"), node
+        dr.settle_acquisitions(spec, {(CHICAGO, "a"): LANDED})
+        node = _loader(spec, "n1")
+        assert (_held(node), node["goal"]) == ([PICK, LANDED, TYPO], f"Load {PICK} and {TYPO} and {LANDED}"), node
+
+
+class TestAVersionedId:
+    """From this step's review: a Data widget may hold a replaced id with a
+    version written after it (``@1``), which the goal writes so or bare. A
+    pick read the widget's id as written and the goal's word as bare, so the
+    goal's word gave way to every pick before the widget's own was read: on
+    main with picks enough, each word named every pick, and with fewer picks
+    a word whose widget kept its id named a pick. Each word now follows its
+    widgets whichever way either writes the id."""
+
+    @pytest.mark.parametrize("case", ["picks enough", "fewer picks", "a shared id, more picks"])
+    @pytest.mark.parametrize("goal", ["versioned", "bare"])
+    def test_each_word_follows_its_widgets(self, case, goal):
+        shared = case == "a shared id, more picks"
+        ids = [f"{TYPO}@1", f"{TYPO}@1"] if shared else [f"{TYPO}@1", f"{OTHER}@1"]
+        written = list(dict.fromkeys(ids if goal == "versioned" else [value.removesuffix("@1") for value in ids]))
+        picks = {"picks enough": [PICK, PICK2], "fewer picks": [PICK], "a shared id, more picks": [PICK, PICK2, PICK3]}[case]
+        spec = _spec("Load " + " and ".join(written), widgets=list(zip(("data", "more"), ids)))
+        dr.record_selection(spec, "f1", [_catalog_pick(pick) for pick in picks], listing=set())
+        node = _loader(spec, "n1")
+        held = (picks + ids[len(picks):])[:2]
+        words = {"picks enough": [PICK, PICK2], "a shared id, more picks": [f"{PICK} and {PICK2}"],
+                 "fewer picks": [PICK, written[1]]}[case]
+        assert (_held(node), node["goal"]) == (held, "Load " + " and ".join(words)), node
