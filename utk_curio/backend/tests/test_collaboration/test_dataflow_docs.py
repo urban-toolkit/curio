@@ -1215,6 +1215,55 @@ def test_what_an_owners_change_its_log_cannot_take_took_off_her_record_goes_back
     assert raised is not None, "the writer was told its change was written"
 
 
+def test_what_an_owners_change_took_off_her_record_goes_back_on_when_her_doc_could_not_be_put_back(
+        room, monkeypatch):
+    """alice's dataflow names a dataset of hers, which her record of what she
+    put in holds. A write cut short and left behind ends the doc's segment,
+    and a writer's change is logged after it, so the log replays short. A
+    write for her then takes the dataset out, and its log write fails: the
+    doc cannot be put back in place from a log that replays short, so it
+    leaves memory. When it opens again, its dataflow names the dataset, and
+    so does her record, which the write took it off. Before, the record kept
+    it off once the doc left memory."""
+    from utk_curio.backend.app.collaboration import owner_uses
+    from utk_curio.backend.app.collaboration.dataflow_docs import by_curio, live, write
+
+    from ._support import log_fails
+
+    spec = room.on_disk()
+    spec["dataflow"]["datasets"] = [{"dirName": "ds-hers", "name": "Hers"}]
+    room.write_elsewhere(spec)
+    alice = room.tab("alice")
+    assert alice.sync()["ok"] is True
+    assert owner_uses.recorded(room.owner_key, room.project_id).dataset("ds-hers")
+    entry = room.server_doc()
+    _, path = room.docs._segment_files(entry.log_dir(), entry.segment)
+    with open(path, "ab") as log:  # a write cut short, left behind
+        log.write(b"\x40\x00\x01")
+    renamed = live(room.owner_key, room.project_id)
+    renamed["dataflow"]["name"] = "First"
+    write(room.owner_key, room.project_id, renamed, by_curio(room.owner_key, "test"))
+    spec = live(room.owner_key, room.project_id)
+    spec["dataflow"]["datasets"] = []
+    failed = log_fails(monkeypatch, room.docs)
+
+    try:
+        write(room.owner_key, room.project_id, spec, by_curio(room.owner_key, "test"))
+        raised = None
+    except OSError as exc:
+        raised = exc
+    carol = room.tab("carol")
+    assert carol.sync()["ok"] is True  # the doc opens again from its files
+    room.docs.flush(room.project_id)
+
+    assert failed, "the write never reached the log's write"
+    assert _datasets(room.live()["dataflow"]) == ["ds-hers"]
+    assert owner_uses.recorded(room.owner_key, room.project_id).dataset("ds-hers"), (
+        "her dataset is off her record, though her dataflow names it"
+    )
+    assert raised is not None, "the writer was told its change was written"
+
+
 def test_a_record_a_crash_cut_short_is_cut_off_as_the_doc_opens_so_later_changes_read_back(room):
     """A backend stopped in the middle of an append left its last record cut
     short. When the doc opens again, its segment is cut back to its last
