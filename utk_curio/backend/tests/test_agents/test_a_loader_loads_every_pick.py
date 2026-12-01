@@ -12,7 +12,8 @@ follows one rule now: code that leaves out a picked dataset is refused,
 naming the picks it leaves out, and the next round loads them, as after any
 other refusal of the gate. The places are a Solve's verified rounds and its
 write without a run, Solve this node, whose first round runs the code the
-loader holds, Build & validate and a plan row's Solve. The refusal is the
+loader holds, the build a pick starts by itself, which is Solve this node,
+Build & validate and a plan row's Solve. The refusal is the
 code's own: no source is missing, so the loader's Dataset Finder is not asked
 again. A loader's one Data widget and its one pick are built as before.
 
@@ -125,6 +126,36 @@ class TestALoaderLoadsEveryPick:
         _picks(h, picked, monkeypatch)
         ENTRIES[entry](h)
         assert h.node_content(h.load) == _reads_each(picked), h.node_content(h.load)
+        assert len(h.dl_calls) == 2, len(h.dl_calls)
+        assert _left_out(h.dl_calls[1], picked) == picked[1:], _inputs(h.dl_calls[1]).get("validationError")
+
+    def test_the_build_the_pick_starts_by_itself_loads_every_pick(
+        self, client, user_and_token, tmp_curio, monkeypatch
+    ):
+        """The way most picks go: a Solve leaves the loader waiting for its
+        pick, and the pick starts the loader's builder by itself, as Solve
+        this node (``dataset_selection._delegate_confirmed_fetch``). Its first
+        round loads the first pick alone: the gate refuses it, naming the two
+        it leaves out, and the next round, which loads all three, builds the
+        loader. Main built it from the first round's code."""
+        from utk_curio.backend.app.agents.infrastructure import agent_jobs
+
+        user, token = user_and_token
+        picked, offer = _offered(user)
+        h = _Harness(client, user, token, monkeypatch, discover_replies=[offer],
+                     dl_replies=[_reads_each(picked[:1]), _reads_each(picked)])
+        h.solve()
+        r = h.client.post(
+            f"/api/agents/projects/{h.pid}/attachments/{h.finder_attachment_id()}/dataset-selection",
+            json={"picks": [{"lane": "catalog", "key": dataset_id} for dataset_id in picked]},
+            headers=_auth(h.token),
+        )
+        assert r.status_code == 200, r.get_data(as_text=True)
+        delegated = r.get_json().get("delegated") or {}
+        assert delegated.get("status") == "delegating", delegated
+        # The build runs on a job of its own: its events, to its end.
+        events = list(agent_jobs.subscribe(agent_jobs.latest_job(h.ukey, delegated["attachmentId"])))
+        assert h.node_content(h.load) == _reads_each(picked), (events[-1:], h.node_content(h.load))
         assert len(h.dl_calls) == 2, len(h.dl_calls)
         assert _left_out(h.dl_calls[1], picked) == picked[1:], _inputs(h.dl_calls[1]).get("validationError")
 
