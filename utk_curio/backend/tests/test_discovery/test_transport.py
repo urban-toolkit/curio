@@ -903,6 +903,37 @@ class TestAFileIsNeverNamedAfterTheKey:
         said = str(refused.value)
         assert not _holds_a_part(said.casefold(), MIXED_HEX_KEY.casefold()), said
 
+    def test_a_feeds_tables_are_read_from_files_curio_names(self, tmp_path):
+        """Each table of a feed is read from a file Curio names itself, never
+        after the archive's member, in any case."""
+        from utk_curio.backend.app.discovery.application import archives
+
+        path = tmp_path / "feed.zip"
+        path.write_bytes(_zipped_files({**GTFS_TABLES, f"{MIXED_HEX_KEY}.txt": "x,y\n1,2\n"}))
+        work = tmp_path / "work"
+        work.mkdir()
+        feed = archives.unpack("zip", path, name="feed.zip", work=work)
+        files = [table.name.casefold() for table in feed.tables.values()]
+        assert len(files) == 3 and not any(_holds_a_part(name, MIXED_HEX_KEY.casefold()) for name in files), files
+        assert not any(name.removesuffix(".txt") in ("stops", "routes") for name in files), files
+
+    def test_what_converting_a_table_named_after_the_key_says_holds_no_part_of_it(self, wire, monkeypatch, tmp_path):
+        """A table named after the key whose rows Curio cannot convert: what
+        the download's failure says, which names the file read, holds no
+        part of the key, in any case."""
+        from utk_curio.backend.app.discovery.domain.errors import UnsupportedFormatError
+
+        # Rows a sniff reads well, then a line longer than a CSV reader takes.
+        rows = "x,y\n" + "1,2\n" * 30000 + "3," + "9" * (2200 * 1024) + "\n"
+        body = _zipped_files({**GTFS_TABLES, f"{MIXED_HEX_KEY}.txt": rows})
+        download = _download(wire, monkeypatch, tmp_path, f"?key={MIXED_HEX_KEY}",
+                             ({"Content-Type": "application/zip"}, body, None), formats=("parquet", "csv"))
+        download[1].capabilities.max_download_bytes = 10 * 1024 * 1024
+        with pytest.raises(UnsupportedFormatError, match="could not be converted") as refused:
+            download[0].acquire(download[1], "r1")
+        said = str(refused.value)
+        assert not _holds_a_part(said.casefold(), MIXED_HEX_KEY.casefold()), said[:400]
+
 
 class TestAnAnswersHeadersAreReadInBoundedTime:
     """An answer whose many long headers a short key fills, word after word
