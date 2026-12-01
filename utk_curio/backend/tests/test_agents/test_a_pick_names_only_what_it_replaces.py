@@ -20,6 +20,11 @@ loader, from #1682's review.
 The order picks pair with Data widgets in is the order they were picked, a
 Jest test's (``picksInTheOrderPicked.test.tsx``).
 
+From the review of step 5.28 (step 5.30): a loader whose one Data widget its
+input picks for, while the listing holds none of its choices, is sent to its
+Dataset Finder again, and the guard of such a loader's tie reads the refusal
+itself.
+
 Names main lacks are read inside each test, so the module imports on main and
 each test fails at its own check.
 """
@@ -132,6 +137,25 @@ class TestAWidgetAnInputPicksFor:
         assert grounding.unlisted_named(ctx) == [TYPO]
         assert ctx.tied is not None and ctx.tied(listed)
 
+    def test_a_loader_whose_only_widget_it_is_is_sent_to_its_finder_while_the_listing_holds_none_of_its_choices(self):
+        """Step 5.30 of the agent chat plan, from #1687's review: a loader
+        whose one Data widget its input picks for names no id itself, and it
+        loads one of its choices. While the listing holds none of them, it is
+        sent to its Dataset Finder before any round, as #1673's rule sent it
+        before #1687, and its Finder is told of them; once the listing holds
+        one, it is not."""
+        from utk_curio.backend.app.agents.application import source_grounding
+        from utk_curio.backend.app.agents.application.turns import grounding
+
+        node = _loader(_picked_by_an_input(_spec("Load the rows"), OTHER, TYPO), "n1")
+        listed = {LISTED: source_grounding.CatalogRef(LISTED, "Listed rows", "csv", "")}
+        ctx = grounding._tie_to_what_it_names(source_grounding.GroundingContext(catalog_ids=listed), node)
+        assert grounding._names_none_held(ctx), (ctx.named, ctx.named_itself)
+        assert grounding.unlisted_named(ctx) == sorted([OTHER, TYPO])
+        listed[OTHER] = source_grounding.CatalogRef(OTHER, "Other rows", "csv", "")
+        ctx = grounding._tie_to_what_it_names(source_grounding.GroundingContext(catalog_ids=listed), node)
+        assert not grounding._names_none_held(ctx) and grounding.unlisted_named(ctx) == []
+
     def test_its_choices_still_tie_a_loader_whose_only_widget_it_is(self):
         """Guard, green on main (the review of step 5.28): a loader whose one
         Data widget its input picks for names no id, and its choices tie it.
@@ -151,6 +175,12 @@ class TestAWidgetAnInputPicksFor:
         assert handed == [LISTED], handed
         verdict = source_grounding.check_grounding(f'data = curio_load_data("{SHIPPED}")\nreturn data', "python", ctx)
         assert not verdict.ok, verdict
+        # The refusal is the one of a dataset the loader is not tied to,
+        # naming the choices that tie it.
+        said = " ".join(verdict.violations)
+        refused = f"loads {SHIPPED!r} (Street lights), a dataset of the Data Catalog that this loader does not name"
+        assert refused in said, said
+        assert all(repr(choice) in said for choice in (LISTED, OTHER)), said
         finder = spec["dataflow"]["agentAttachments"][0]
         finder[dr.RECORD_KEY] = {"status": dr.STATE_FOUND_NOTHING, "dataflowDatasets": []}
         assert not dr.search_ended(finder, [SHIPPED], spec=spec)

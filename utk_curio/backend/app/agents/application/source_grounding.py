@@ -322,9 +322,15 @@ class GroundingContext:
     named: frozenset[str] = frozenset()
     #: Of ``named``, those the node names itself: a widget an input picks for
     #: names none of its choices, which only tie it. #1673's rule reads these
-    #: (``grounding._names_none_held``): a loader that names datasets none of
-    #: which the listing holds is sent to its Dataset Finder, and told so.
+    #: (``grounding._names_none_held``), or ``named`` for a node that names
+    #: none itself: a loader that loads datasets none of which the listing
+    #: holds is sent to its Dataset Finder, and told so.
     named_itself: frozenset[str] = frozenset()
+    #: Whether the Data Catalog listing ``catalog_ids`` holds was read. When
+    #: it could not be, nothing tells what it holds, so a loader's Dataset
+    #: Finder is told nothing of what the loader names
+    #: (``grounding.unlisted_named``).
+    catalog_read: bool = True
 
 
 @dataclass(frozen=True)
@@ -1299,12 +1305,13 @@ def dataset_ids_named_by(node: dict | None, *, choices: bool = False) -> set[str
 
     A widget an input picks for (``options.pickedBy``) names none of its
     choices: the node loads whichever of them its input picks, so none of
-    them sends it to its Dataset Finder (#1673's rule) or gives way to a pick
-    on its card. They tie it all the same, since it loads one of them: with
-    *choices*, they are read too, as what ties the node's rounds
-    (``grounding._tie_to_what_it_names``), ends its wait for another search
-    (``dataset_resolution.search_ended``) and marks a Solve's progress on it
-    (``session._blocker_signature``)."""
+    them gives way to a pick on its card, and beside an id the node names
+    itself none of them counts for #1673's rule, which reads them only for a
+    node that names none itself (``grounding._what_it_loads``). They tie it
+    all the same, since it loads one of them: with *choices*, they are read
+    too, as what ties the node's rounds (``grounding._tie_to_what_it_names``),
+    ends its wait for another search (``dataset_resolution.search_ended``)
+    and marks a Solve's progress on it (``session._blocker_signature``)."""
     node = node if isinstance(node, dict) else {}
     if choices:
         return set(dataset_widget_ids(node)) | written_dataset_ids([str(node.get("goal") or "")])

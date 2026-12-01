@@ -930,7 +930,6 @@ def _catalog_listing_rows(user_key: str, project_id: str, params: dict, *, user=
     from utk_curio.backend.app.datasets.application.catalog_service import (
         DatasetCatalogService,
     )
-    from utk_curio.backend.app.datasets.domain.catalog_item import loader_line_by_id
 
     if user is None:
         user = getattr(g, "user", None)
@@ -950,8 +949,16 @@ def _catalog_listing_rows(user_key: str, project_id: str, params: dict, *, user=
         origin=_param("origin"),
         consumer_counts=False,
     )
+    return _catalog_rows_of(listing.get("items") or [])
+
+
+def _catalog_rows_of(items) -> list[dict]:
+    """Each item of a Data Catalog listing *items* as the catalog.search tool
+    shows a row (:func:`_catalog_listing_rows`)."""
+    from utk_curio.backend.app.datasets.domain.catalog_item import loader_line_by_id
+
     rows = []
-    for item in listing.get("items") or []:
+    for item in items:
         row = {
             "id": item.get("id"),
             "name": item.get("title"),

@@ -362,57 +362,218 @@ def replaced_by_the_pick(node: dict | None, listing) -> set[str]:
     return named if len(named) == 1 else set()
 
 
-def name_the_pick(node: dict | None, picks, replaced) -> bool:
-    """Name on the loader *node* the Data Catalog datasets *picks*, the user's
-    pick on its card, names, in place of *replaced* (:func:`replaced_by_the_pick`).
-    The loader's one dataset widget, a widget an input picks for excepted,
-    takes the first picked dataset whatever it holds; with several, each that
-    holds a replaced id takes one, one picked dataset to each when there are
-    as many, else the first. Each word its goal writes as a replaced id gives
-    way to the one dataset its widget took when the picks went one to each
-    widget, else to all the picked ones
-    (``source_grounding.renamed_dataset_ids``). The batched dev check of
-    11-30 found the widget and the goal still naming the old id after a
-    pick, while the loader's code loaded the pick (side finding 4). Changes
-    *node* in place, for its caller to write with what the pick changes
-    beside it, as one change; False, changing nothing, when the pick names
-    no Data Catalog dataset yet, as a download still running does, or the
-    node names it already."""
-    if not isinstance(node, dict):
-        return False
-    picked = list(dict.fromkeys(
-        str(pick["datasetId"]) for pick in picks or ()
-        if isinstance(pick, dict) and pick.get("lane") == "catalog" and pick.get("datasetId")
-    ))
-    if not picked:
-        return False
-    gone = {str(dataset_id) for dataset_id in replaced or ()} - set(picked)
+def _plain_dataset_widgets(node: dict) -> list[dict]:
+    """The Data widgets of the loader *node* a pick may name its dataset on,
+    in their order: all of them but a widget an input picks for."""
     metadata = node.get("metadata") if isinstance(node.get("metadata"), dict) else {}
     widgets = metadata.get("widgets") if isinstance(metadata.get("widgets"), list) else []
-    plain = [
+    return [
         widget for widget in widgets
         if isinstance(widget, dict) and widget.get("type") == "dataset"
         and "pickedBy" not in (widget.get("options") if isinstance(widget.get("options"), dict) else {})
     ]
-    held = [widget["value"] if "value" in widget else widget.get("default") for widget in plain]
-    targets = list(range(len(plain))) if len(plain) == 1 else [
+
+
+def _widget_holds(widget: dict) -> object:
+    """What the Data widget *widget* holds: its value, else its default."""
+    return widget["value"] if "value" in widget else widget.get("default")
+
+
+def _dataset_picks(picks) -> list[dict]:
+    """The picks of *picks* that name a Data Catalog dataset, now or once
+    their download lands (:func:`_names_no_dataset_yet`), in the order they
+    were picked, each dataset once: a row whose download landed before the
+    pick as a dataset picked beside it counts as that one pick."""
+    out: list[dict] = []
+    seen: set[str] = set()
+    for pick in picks or ():
+        if not isinstance(pick, dict) or pick.get("lane") != "catalog":
+            continue
+        if pick.get("datasetId"):
+            if str(pick["datasetId"]) in seen:
+                continue
+            seen.add(str(pick["datasetId"]))
+        elif not _names_no_dataset_yet(pick):
+            continue
+        out.append(pick)
+    return out
+
+
+def _pick_key(pick: dict) -> dict:
+    """How a pick plan (:func:`pick_plan`) finds *pick* among the picks
+    again: by the dataset it names, else by the resource its download
+    fetches, which the pick it lands as keeps (:func:`acquired_pick`)."""
+    if pick.get("datasetId"):
+        return {"datasetId": str(pick["datasetId"])}
+    source = pick.get("discoverySource") if isinstance(pick.get("discoverySource"), dict) else {}
+    return {"sourceId": source.get("sourceId"), "resourceId": source.get("resourceId")}
+
+
+def _the_pick_of(picks, key: object) -> dict | None:
+    """The pick of *picks* the key *key* (:func:`_pick_key`) finds, while it
+    lives: a Data Catalog pick by the dataset it names, a download, running
+    or landed, by the resource it fetches; None once its download failed,
+    which leaves it no pick of the Data Catalog."""
+    if not isinstance(key, dict):
+        return None
+    fetched = (key.get("sourceId"), key.get("resourceId"))
+    for pick in picks or ():
+        if not isinstance(pick, dict) or pick.get("lane") != "catalog":
+            continue
+        if key.get("datasetId"):
+            if str(pick.get("datasetId") or "") == str(key["datasetId"]):
+                return pick
+            continue
+        source = pick.get("discoverySource") if isinstance(pick.get("discoverySource"), dict) else {}
+        if all(fetched) and (source.get("sourceId"), source.get("resourceId")) == fetched:
+            return pick
+    return None
+
+
+def _named_now(picks, key: object) -> str | None:
+    """The Data Catalog dataset the pick *key* (:func:`_pick_key`) finds
+    among *picks* names now: a catalog pick's own, or the one a download
+    landed as; None while its download runs, and once it failed."""
+    if not isinstance(key, dict):
+        return None
+    if key.get("datasetId"):
+        return str(key["datasetId"])
+    fetched = (key.get("sourceId"), key.get("resourceId"))
+    if not all(fetched):
+        return None
+    for pick in picks or ():
+        if not isinstance(pick, dict) or pick.get("lane") != "catalog" or not pick.get("datasetId"):
+            continue
+        source = pick.get("discoverySource") if isinstance(pick.get("discoverySource"), dict) else {}
+        if (source.get("sourceId"), source.get("resourceId")) == fetched:
+            return str(pick["datasetId"])
+    return None
+
+
+def pick_plan(node: dict | None, picks, replaced) -> dict | None:
+    """Which Data widgets of the loader *node* the picks *picks* name their
+    datasets on, read when the pick is made, in place of *replaced*
+    (:func:`replaced_by_the_pick`): ``{"paired", "targets"}``, each target a
+    widget, by its place among the widgets a pick may name
+    (:func:`_plain_dataset_widgets`, ``at``), what it held then (``held``)
+    and the pick it takes (``pick``, :func:`_pick_key`). None when no pick
+    names a Data Catalog dataset, now or once its download lands.
+
+    The picks that name a dataset count in the order they were picked, a
+    download still running among them. The loader's one widget takes the
+    first of them whatever it holds; with several, each that holds a
+    replaced id takes one, one pick to each in their order while there are
+    picks enough (``paired``), else the first. So a pick lands on its own
+    widget beside a download, and the download, which names its dataset only
+    when it lands, lands on its own (:func:`name_the_pick`). A download that
+    fails is no pick any more: each widget that waited for it takes a pick
+    left that no widget holds or waits for, and every other widget keeps its
+    own (:func:`_plan_for_the_picks_left`)."""
+    if not isinstance(node, dict):
+        return None
+    sources = _dataset_picks(picks)
+    if not sources:
+        return None
+    named = {str(pick["datasetId"]) for pick in sources if pick.get("datasetId")}
+    gone = {str(dataset_id) for dataset_id in replaced or ()} - named
+    held = [_widget_holds(widget) for widget in _plain_dataset_widgets(node)]
+    targets = list(range(len(held))) if len(held) == 1 else [
         at for at, value in enumerate(held) if isinstance(value, str) and value in gone
     ]
-    paired = len(targets) == len(picked) > 1
-    took: dict[str, str] = {}
+    paired = len(sources) >= len(targets) > 1
+    return {"paired": paired, "targets": [
+        {"at": at, "held": held[at], "pick": _pick_key(sources[order] if paired else sources[0])}
+        for order, at in enumerate(targets)
+    ]}
+
+
+def _plan_for_the_picks_left(node: dict | None, picks, replaced, plan: object) -> dict | None:
+    """The plan (:func:`pick_plan`) once a download that *plan* gave a widget
+    failed, *picks* the picks left. Of the widgets that still wait, those
+    that hold what they held when the pick was made, each whose own pick
+    lives (:func:`_the_pick_of`) keeps it. Each whose download failed takes,
+    in the order picked, a pick that no widget holds and no other widget
+    waits for; once there is none, the first pick no widget holds, else the
+    first pick. With several widgets each goal word for what a widget held
+    gives way to what that widget takes; with the loader's one widget its
+    goal's words give way to every pick, as when the pick was made. A record
+    kept before plans reads one off the loader (:func:`pick_plan`)."""
+    if not isinstance(node, dict):
+        return None
+    if not isinstance(plan, dict):
+        return pick_plan(node, picks, replaced)
+    sources = _dataset_picks(picks)
+    if not sources:
+        return None
+    plain = _plain_dataset_widgets(node)
+    holds = [_widget_holds(widget) for widget in plain]
+    waiting = [
+        target for target in plan.get("targets") or []
+        if isinstance(target, dict) and isinstance(target.get("at"), int)
+        and 0 <= target["at"] < len(plain) and holds[target["at"]] == target.get("held")
+    ]
+    kept = [_the_pick_of(picks, target.get("pick")) for target in waiting]
+    unheld = [pick for pick in sources if not (pick.get("datasetId") and str(pick["datasetId"]) in holds)]
+    free = [pick for pick in unheld if not any(pick is own for own in kept)]
+    targets: list[dict] = []
+    for target, own in zip(waiting, kept):
+        if own is None:
+            pick = free.pop(0) if free else (unheld or sources)[0]
+            target = {"at": target["at"], "held": target.get("held"), "pick": _pick_key(pick)}
+        targets.append(target)
+    return {"paired": len(plain) > 1, "targets": targets}
+
+
+def name_the_pick(node: dict | None, picks, replaced, plan: dict | None = None) -> bool:
+    """Name on the loader *node* the Data Catalog datasets *picks*, the user's
+    pick on its card, names, in place of *replaced* (:func:`replaced_by_the_pick`),
+    on the widgets *plan* gives each pick (:func:`pick_plan`), read now when
+    no plan is given. A widget takes its pick's dataset once the pick names
+    one, while it still holds what it held when the pick was made: a pick
+    whose download still runs names its dataset when it lands
+    (:func:`settle_acquisitions`), and a widget that took its pick already
+    takes nothing again. Each word its goal writes as a replaced id gives way
+    to the dataset its widget took when the picks went one to each widget,
+    once that pick names it, else to all the picked ones, once none of them
+    still downloads (``source_grounding.renamed_dataset_ids``). The batched
+    dev check of 11-30 found the widget and the goal still naming the old id
+    after a pick, while the loader's code loaded the pick (side finding 4).
+    Changes *node* in place, for its caller to write with what the pick
+    changes beside it, as one change; False, changing nothing, when the pick
+    names no Data Catalog dataset yet, as a download still running does, or
+    the node names it already."""
+    if not isinstance(node, dict):
+        return False
+    plan = plan if isinstance(plan, dict) else pick_plan(node, picks, replaced)
+    if plan is None:
+        return False
+    sources = _dataset_picks(picks)
+    named = list(dict.fromkeys(str(pick["datasetId"]) for pick in sources if pick.get("datasetId")))
+    downloading = any(_names_no_dataset_yet(pick) for pick in sources)
+    gone = {str(dataset_id) for dataset_id in replaced or ()} - set(named)
+    plain = _plain_dataset_widgets(node)
+    took: dict[str, str | None] = {}
     changed = False
-    for order, at in enumerate(targets):
-        dataset_id = picked[order] if paired else picked[0]
-        if paired:
-            took[held[at]] = dataset_id
-        if held[at] != dataset_id:
+    for target in plan.get("targets") or []:
+        if not isinstance(target, dict):
+            continue
+        dataset_id = _named_now(picks, target.get("pick"))
+        if plan.get("paired"):
+            took[str(target.get("held"))] = dataset_id
+        at = target.get("at")
+        if dataset_id is None or not isinstance(at, int) or not 0 <= at < len(plain):
+            continue
+        holds = _widget_holds(plain[at])
+        if holds == target.get("held") and holds != dataset_id:
             plain[at]["value"] = dataset_id
             changed = True
     goal = node.get("goal")
     if isinstance(goal, str):
         renamed = goal
         for dataset_id in sorted(gone):
-            renamed = source_grounding.renamed_dataset_ids(renamed, {dataset_id}, took.get(dataset_id, " and ".join(picked)))
+            new = took[dataset_id] if dataset_id in took else (None if downloading else " and ".join(named))
+            if new:
+                renamed = source_grounding.renamed_dataset_ids(renamed, {dataset_id}, new)
         if renamed != goal:
             node["goal"] = renamed
             changed = True
@@ -1049,8 +1210,12 @@ def settle_failed_downloads(spec: dict, failed: dict[str, str]) -> list[str]:
     what comes of the pick says why (:func:`download_failed_next`); beside
     another source it says why alone. A pick recorded before picks kept
     their row is its resource's row, by its coordinate, which the card finds
-    it by (:func:`downloads_failed`). Returns the attachment ids that
-    changed."""
+    it by (:func:`downloads_failed`). What waited on the loader for the
+    download, a Data widget and its goal's word for what the pick replaced,
+    is named by the picks left (:func:`_plan_for_the_picks_left`,
+    :func:`name_the_pick`), unless the user changed the loader's code or
+    widgets since the pick, as a landing does (:func:`settle_acquisitions`).
+    Returns the attachment ids that changed."""
     changed: list[str] = []
     for record in attachments.list_attachments(spec):
         state = record.get(RECORD_KEY)
@@ -1070,6 +1235,18 @@ def settle_failed_downloads(spec: dict, failed: dict[str, str]) -> list[str]:
             ended.append(picks[index])
         if not ended:
             continue
+        node = _node_of(spec, record)
+        since = held_since(state.get("held"), node)
+        downloading = any(_names_no_dataset_yet(p) for p in picks)
+        if not (since.code or since.datasets):
+            plan = _plan_for_the_picks_left(node, picks, state.get("replaces"), state.get("plan"))
+            if name_the_pick(node, picks, state.get("replaces"), plan):
+                state["held"] = held_by(node)
+            if plan is not None and downloading:
+                state["plan"] = plan
+        if not downloading:
+            state.pop("replaces", None)
+            state.pop("plan", None)
         state["status"] = selection_status(picks)
         # What came next was the download: it failed.
         state["next"] = download_failed_next(ended[0]) if state["status"] == STATE_CANDIDATES_PENDING else sentence(
@@ -1121,16 +1298,20 @@ def settle_acquisitions(spec: dict, held: dict) -> list[str]:
             continue
         # The dataset the download landed as is named on the loader in place
         # of what the pick replaced (``replaces``, :func:`record_selection`),
-        # as a pick names its dataset (:func:`name_the_pick`), unless the user
-        # changed the loader's code or widgets since the pick; what the record
-        # keeps of the loader then holds it, so the landing reads as no change
-        # of the user's.
+        # on the widget the pick took when it was made (``plan``), as a pick
+        # names its dataset (:func:`name_the_pick`), unless the user changed
+        # the loader's code or widgets since the pick; what the record keeps
+        # of the loader then holds it, so the landing reads as no change of
+        # the user's. A record that kept no plan reads one off the loader now.
         node = _node_of(spec, record)
         since = held_since(state.get("held"), node)
-        if not (since.code or since.datasets) and name_the_pick(node, picks, state.get("replaces")):
+        if not (since.code or since.datasets) and name_the_pick(
+            node, picks, state.get("replaces"), state.get("plan"),
+        ):
             state["held"] = held_by(node)
         if not any(_names_no_dataset_yet(p) for p in picks):
             state.pop("replaces", None)
+            state.pop("plan", None)
         if not any(_needs_install(p) for p in picks if isinstance(p, dict)):
             state["status"] = STATE_RESOLVED
         # What the pick said came next was the download: it landed.
@@ -1167,7 +1348,8 @@ def record_selection(spec: dict, attachment_id: str, rows: list[dict], *,
     The pick is named on the node (:func:`name_the_pick`) in place of what
     sent it to its card, read against *listing*, the ids of the picker's
     Data Catalog listing (:func:`replaced_by_the_pick`); while a pick names
-    no dataset yet, the record keeps what it replaces (``replaces``).
+    no dataset yet, the record keeps what it replaces (``replaces``) and the
+    widget each pick takes (``plan``, :func:`pick_plan`).
 
     A catalog pick that is not installed yet leaves the node
     ``awaiting-install`` — the reviewed ``dataset.install`` lane owns that
@@ -1185,10 +1367,13 @@ def record_selection(spec: dict, attachment_id: str, rows: list[dict], *,
     # place of what sent the loader to its card (:func:`name_the_pick`), in
     # the same spec, which its caller writes as one change, before what the
     # record keeps of the loader is read, so the record holds the loader as
-    # the pick left it.
+    # the pick left it. Which widget each pick takes is read now, a download
+    # still running among the picks (:func:`pick_plan`).
     node = _node_of(spec, record)
     replaced = replaced_by_the_pick(node, listing)
-    name_the_pick(node, rows, replaced)
+    plan = pick_plan(node, rows, replaced)
+    name_the_pick(node, rows, replaced, plan)
+    downloading = any(_names_no_dataset_yet(row) for row in rows)
     # dev/132: a dataset the user brought in themselves after the card was
     # minted (the Import button under a portal row's download steps) is
     # ``imported``: its file is in their own account store and
@@ -1211,8 +1396,10 @@ def record_selection(spec: dict, attachment_id: str, rows: list[dict], *,
         # what the node holds now: the pick came after it.
         "held": held_by(node),
         # What a pick that names no dataset yet, a download still running,
-        # takes the place of once it lands (``settle_acquisitions``).
-        **({"replaces": sorted(replaced)} if replaced and any(_names_no_dataset_yet(row) for row in rows) else {}),
+        # takes the place of once it lands, and on which widget
+        # (``settle_acquisitions``).
+        **({"replaces": sorted(replaced)} if replaced and downloading else {}),
+        **({"plan": plan} if plan is not None and downloading else {}),
     }
     _set_askers(state, askers_of(previous))
     record[RECORD_KEY] = state

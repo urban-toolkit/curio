@@ -934,17 +934,18 @@ class AttachmentTurn:
             if req["capability"] == "node.content.generate"
             else None
         )
-        # Discovery: the runtime lists the Data Catalog once. The child is
-        # shown it and its candidates are checked against it, whatever
-        # catalog the request carried.
-        catalog_rows = (
-            agents_grounding._catalog_rows_for_discovery(self.user_key, self.project_id)
+        # Discovery: the runtime lists the Data Catalog once, as the person
+        # who asks. The child is shown it and its candidates are checked
+        # against it, whatever catalog the request carried, and what its node
+        # names is read against it.
+        catalog_rows, listing = (
+            agents_grounding._discovery_listing(self.project_id, user=loop_ctx.get("asker"))
             if req["capability"] == "dataset.discover"
-            else None
+            else (None, None)
         )
         enriched = agents_delegates._enriched_delegate_inputs(
             self.user_key, self.project_id, loop_ctx, req["capability"], inputs,
-            catalog_rows=catalog_rows, delegate=getattr(resolution, "manifest", None),
+            catalog_rows=catalog_rows, listing=listing, delegate=getattr(resolution, "manifest", None),
         )
         status, text, child, home_att = agents_delegates._run_delegate_traced(
             self.user_key,

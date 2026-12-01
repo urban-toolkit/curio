@@ -375,19 +375,29 @@ export const AgentDatasetCandidatesCard: React.FC<{
 
   const rowKey = (lane: string, index: number) => `${lane}:${index}`;
 
-  /** The server addresses rows by identifier: a catalog row's datasetId, an
-   * external row's url, or its Discovery Catalog coordinate when it has no url. A row
-   * with none of these cannot be confirmed. The rows go in the order they
-   * were picked (a set keeps the order its keys were added in), which is the
-   * order the server names them on the loader's Data widgets
-   * (`dataset_resolution.name_the_pick`). */
-  const picksFor = (keys: Set<string>): AgentDatasetPick[] => {
-    const out: AgentDatasetPick[] = [];
+  /** The rows *keys* ticks, in the order they were ticked (a set keeps the
+   * order its keys were added in): the order the server names them on the
+   * loader's Data widgets (`dataset_resolution.pick_plan`), and the order
+   * the message a tick writes names them in. */
+  const tickedRows = (keys: Set<string>): { lane: "external" | "catalog"; row: AgentDatasetCandidateRow }[] => {
+    const out: { lane: "external" | "catalog"; row: AgentDatasetCandidateRow }[] = [];
     keys.forEach((ticked) => {
       const [lane, index] = ticked.split(":");
       if (lane !== "catalog" && lane !== "external") return;
       const row = (part.lanes[lane] ?? [])[Number(index)];
-      const key = row ? pickKey(lane, row) : null;
+      if (row) out.push({ lane, row });
+    });
+    return out;
+  };
+
+  /** The server addresses rows by identifier: a catalog row's datasetId, an
+   * external row's url, or its Discovery Catalog coordinate when it has no url. A row
+   * with none of these cannot be confirmed. The rows go in the order they
+   * were ticked (`tickedRows`). */
+  const picksFor = (keys: Set<string>): AgentDatasetPick[] => {
+    const out: AgentDatasetPick[] = [];
+    tickedRows(keys).forEach(({ lane, row }) => {
+      const key = pickKey(lane, row);
       if (key) out.push({ lane, key });
     });
     return out;
@@ -524,8 +534,10 @@ export const AgentDatasetCandidatesCard: React.FC<{
     if (next.has(key)) next.delete(key);
     else next.add(key);
     setSelected(next);
-    const pick = (l: "external" | "catalog") =>
-      (part.lanes[l] ?? []).filter((_, i) => next.has(rowKey(l, i)));
+    // The rows of each lane in the order they were ticked, as the pick
+    // sends them (`picksFor`).
+    const ticked = tickedRows(next);
+    const pick = (l: "external" | "catalog") => ticked.filter(({ lane }) => lane === l).map(({ row }) => row);
     onComposePrompt?.(composeConfirmationPrompt(pick("catalog"), pick("external"), variant, handoffName));
   };
 

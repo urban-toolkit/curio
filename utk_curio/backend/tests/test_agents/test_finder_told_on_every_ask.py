@@ -289,3 +289,68 @@ class TestAChatsDelegation:
         assert "namedNotListed" not in _inputs(_his_builders_delegation(h, monkeypatch))
         h = _his_dataflow(client, people, monkeypatch, named=NOWHERE)
         assert "namedNotListed" not in _inputs(_his_builders_delegation(h, monkeypatch, node=False))
+
+    def test_a_delegation_from_his_builders_chat_reads_the_listing_once(
+        self, client, people, tmp_curio, monkeypatch
+    ):
+        """Step 5.30 of the agent chat plan, from #1687's review: bob's
+        Dataflow Builder delegates ``dataset.discover`` for the loader, and the
+        Data Catalog listing is read once for the delegation, for the rows its
+        Dataset Finder is shown and for what its loader names alike, which it
+        is told of as before."""
+        from utk_curio.backend.app.agents.application.turns import delegates, turn_loop
+        from utk_curio.backend.app.datasets.application.catalog_service import DatasetCatalogService
+
+        h = _his_dataflow(client, people, monkeypatch, named=NOWHERE)
+        seen: list[str] = []
+        list_catalog = DatasetCatalogService.list_catalog
+        run_delegate = turn_loop.AttachmentTurn._run_delegate
+        traced = delegates._run_delegate_traced
+
+        def _read(self, *args, **kwargs):
+            seen.append("listing read")
+            return list_catalog(self, *args, **kwargs)
+
+        def _delegates(self, *args, **kwargs):
+            seen.append("delegation")
+            return run_delegate(self, *args, **kwargs)
+
+        def _child(*args, **kwargs):
+            seen.append("its child runs")
+            return traced(*args, **kwargs)
+
+        monkeypatch.setattr(DatasetCatalogService, "list_catalog", _read)
+        monkeypatch.setattr(turn_loop.AttachmentTurn, "_run_delegate", _delegates)
+        monkeypatch.setattr(delegates, "_run_delegate_traced", _child)
+        frame = _his_builders_delegation(h, monkeypatch)
+        assert _inputs(frame).get("namedNotListed", {}).get("ids") == [NOWHERE], _inputs(frame).get("namedNotListed")
+        start = seen.index("delegation")
+        delegation = seen[start:seen.index("its child runs", start)]
+        assert delegation.count("listing read") == 1, seen
+
+
+class TestAListingThatCouldNotBeRead:
+    """Step 5.30 of the agent chat plan, from #1687's review: when the Data
+    Catalog listing could not be read, nothing tells what it holds, so a
+    loader's Dataset Finder is told nothing of the ids its loader names, on
+    a Solve's ask as on a chat's."""
+
+    @pytest.fixture(autouse=True)
+    def _six_actions(self, monkeypatch):
+        monkeypatch.setattr(budgets, "SIMULATE_MAX_ACTIONS", 6)
+
+    def test_his_build_tells_the_finder_nothing_of_the_id_while_the_listing_cannot_be_read(
+        self, client, people, tmp_curio, monkeypatch
+    ):
+        """bob's Build & validate of the loader, whose Data widget and goal
+        name an id, asks its Dataset Finder before any round, as with a
+        listing that holds none of it, and tells it nothing of the id."""
+        from utk_curio.backend.app.agents.application.turns import grounding
+
+        h = _his_dataflow(client, people, monkeypatch, named=NOWHERE)
+        monkeypatch.setattr(grounding, "_catalog_listing_items", lambda project_id, user=None: None)
+        before = len(h.discover_calls)
+        h.simulate("auto")
+        assert len(h.discover_calls) == before + 1, (before, len(h.discover_calls))
+        told = _inputs(h.discover_calls[-1]).get("namedNotListed")
+        assert told is None, told
