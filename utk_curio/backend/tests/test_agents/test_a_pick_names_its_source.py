@@ -550,3 +550,14 @@ class TestAVersionedId:
         else:
             words = [f"{PICK} and {PICK2}"]
         assert (_held(node), node["goal"]) == (held, "Load " + " and ".join(words)), node
+
+    def test_an_id_kept_in_two_spellings_is_named_once(self):
+        """From the delta review: three widgets hold one id, two of them kept
+        in its two spellings, with its version and without, beside one pick.
+        The first widget takes the pick, the others keep what they hold, and
+        the goal's word names the pick and the id once, as the first widget
+        that keeps it writes it."""
+        spec = _spec(f"Load {TYPO}", widgets=[("data", f"{TYPO}@1"), ("more", TYPO), ("third", f"{TYPO}@1")])
+        dr.record_selection(spec, "f1", [_catalog_pick(PICK)], listing=set())
+        node = _loader(spec, "n1")
+        assert (_held(node), node["goal"]) == ([PICK, TYPO, f"{TYPO}@1"], f"Load {PICK} and {TYPO}"), node
