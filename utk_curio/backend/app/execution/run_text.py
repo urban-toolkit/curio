@@ -28,26 +28,12 @@ what it read is not known.
 Who reads is the account the caller names, else the request's. With neither,
 on a job's thread that names no one, it is no one: every run's text is
 withheld, since whoever the job is for may be any member.
-
-What a run printed names no path into Curio's state folders
-(:func:`without_server_paths`): such a path names the account whose store
-holds the file, and a reader knows the file by the dataset the run was
-handed, or as a file of the dataflow. Every text a run leaves goes through it: a Play's
-answer, a run's step, a validation's report and the runtime journal as they
-are written (``node_exec``, ``runner``), and every record as a reader reads it
-(:meth:`RunText.shown`), a run's live events among them; and the error a run
-on the server stops on, as it is written and as it is read
-(``runs/service.py``).
 """
 
 from __future__ import annotations
 
 import contextlib
-import os
-import re
 from contextvars import ContextVar
-from functools import lru_cache
-from pathlib import Path
 
 #: The fields of a record that hold what its run printed.
 TEXT_FIELDS = ("stdoutTail", "stderrTail")
@@ -65,147 +51,6 @@ _LOOKUPS: ContextVar = ContextVar("run_text_lookups", default=None)
 #: reader reads, on each dataflow (``SolveBatch.text_lookups``): a batch
 #: looks each up once for a reader, as it looks up the paths its rounds read.
 _KNOWN: ContextVar = ContextVar("run_text_known", default=None)
-
-
-#: What a path into Curio's state folders is told as when it is no file of a
-#: dataset its run was handed: what a reader of the run's text knows of it.
-A_FILE = "a file of this dataflow"
-#: A dataset's folder in an account's store: ``<id>@<major>``.
-_DATASET_FOLDER = re.compile(r"^(?P<id>.+)@(?:0|[1-9][0-9]{0,3})$")
-#: What a path in a run's text runs over: no space, quote or colon
-#: (``<path>: No such file``), and none of the marks code writes around one.
-_PATH_CHARS = r"""[^\s'"<>|:*?=(),;\[\]{}]"""
-#: One folder or file of a path: what a path runs over, but its separators.
-_PART_CHARS = r"""[^\s'"<>|:*?=(),;\[\]{}\\/]"""
-#: A word of a run's text that may be a path: a Windows drive, then what a
-#: path runs over.
-_PATH_WORD = re.compile(rf"(?:(?<![\w])[A-Za-z]:)?{_PATH_CHARS}+")
-#: What cuts a path into its folders: slashes and backslashes, a repr's
-#: doubled backslashes among them.
-_SEPARATORS = re.compile(r"[\\/]+")
-#: The folder of Curio's state folder a path with no root of its own is read
-#: from (:func:`without_server_paths`).
-_STATE_FOLDER = ".curio"
-
-
-def _state_roots() -> tuple[str, ...]:
-    """Curio's state folders as a path in a run's text begins with them, the
-    longest first: ``CURIO_STATE_DIR``, else ``.curio`` in the folder Curio
-    was started from (``user_storage.curio_root``), the sandbox's data folder
-    (``CURIO_SHARED_DATA``), and the folders of each account's isolated runs
-    and node libraries beside it (``supervisor.user_work_dir``,
-    ``user_overlay_dir``), each as configured and as resolved. Read from the
-    environment at each call, as ``curio_root`` reads it."""
-    return _roots_of(os.environ.get("CURIO_STATE_DIR") or "", os.environ.get("CURIO_LAUNCH_CWD") or os.getcwd(),
-                     os.environ.get("CURIO_SHARED_DATA") or "")
-
-
-@lru_cache(maxsize=8)
-def _roots_of(override: str, launch: str, shared: str) -> tuple[str, ...]:
-    """:func:`_state_roots` for these settings: resolved once for each."""
-    from utk_curio.sandbox.isolation.supervisor import OVERLAY_SUBDIR, SCRATCH_SUBDIR
-
-    beside = Path(shared).absolute().parent if shared else None
-    forms: set[str] = set()
-    for root in (Path(override) if override else Path(launch) / _STATE_FOLDER, Path(shared) if shared else None,
-                 beside / SCRATCH_SUBDIR if beside else None, beside / OVERLAY_SUBDIR if beside else None):
-        if root is None:
-            continue
-        forms.add(str(root))
-        with contextlib.suppress(OSError, RuntimeError):
-            forms.add(str(root.resolve()))
-    kept = {form.rstrip("\\/") for form in forms if os.path.isabs(form)}
-    return tuple(sorted((form for form in kept if form), key=len, reverse=True))
-
-
-def _handed(datasets) -> tuple[dict[str, str], set[str]]:
-    """``(paths, ids)`` of *datasets*, the datasets a run was handed: a
-    mapping of each id to the path it was handed (``dataset_paths``), or the
-    ids alone (a record's ``reads``)."""
-    if isinstance(datasets, dict):
-        paths = {str(i): str(p) for i, p in datasets.items() if i and isinstance(p, str) and p}
-        return paths, {str(i) for i in datasets if i}
-    return {}, {str(i) for i in datasets or () if i}
-
-
-def _told(path: str, inside: list[str], paths: dict[str, str], ids: set[str]) -> str:
-    """What *path*, a path into a state folder whose folders under it are
-    *inside*, is told as: a dataset its run was handed, the file it was
-    handed by its id alone, another file of its folder by its place there and
-    its id; else :data:`A_FILE`. A file a pip install of Curio downloads on
-    first use (``left_out_files.FETCHED``) stays as it is: no account holds
-    it, and the message of a download that failed says where to save it by
-    hand."""
-    from utk_curio.backend.app.datasets.infrastructure.left_out_files import FETCHED
-
-    for dataset_id, handed in paths.items():
-        if path == handed:
-            return f"the dataset {dataset_id}"
-    rest = inside[1:] if inside[:1] == ["test"] else inside
-    if rest[:1] == [FETCHED]:
-        return path
-    if len(rest) >= 4 and rest[0] == "users" and rest[2] == "datasets":
-        folder = _DATASET_FOLDER.match(rest[3])
-        if folder is not None and folder.group("id") in ids:
-            within = "/".join(rest[4:])
-            return f"{within} of the dataset {folder.group('id')}" if within else f"the dataset {folder.group('id')}"
-    return A_FILE
-
-
-def without_server_paths(text, datasets=()):
-    """*text*, which a run printed or a run's failure says, with each path
-    into Curio's state folders told as what its reader knows of it (step 5.28
-    of the agent chat plan): such a path names the account whose store holds
-    its file (``/app/.curio/users/2/datasets/...``), and a run's text reaches
-    agents and the dataflow's other members.
-
-    A path into the folder of a dataset of *datasets*, the datasets its run
-    was handed (``dataset_paths``, or a record's ``reads``), is that dataset,
-    by its id; any other is :data:`A_FILE`, a dataset the run was not handed
-    among them, which its reader may not read (#1673). A path is one that
-    starts with a state folder, as configured or as resolved, or one with a
-    ``.curio`` folder in it, as another process may name the folder. A path
-    outside them, such as a library's, stays as it is, and so does what is no
-    text. A list, as the sandbox answers the lines a run printed, is told a
-    line at a time. What comes out of it comes out of it again unchanged."""
-    if isinstance(text, list):
-        return [without_server_paths(line, datasets) for line in text]
-    if not isinstance(text, str) or not text:
-        return text
-    paths, ids = _handed(datasets)
-    out = text
-    for root in _state_roots():
-        if root not in out:
-            continue
-
-        def _rooted(found: re.Match, root: str = root) -> str:
-            return _ended(found.group(0), lambda path: _told(
-                path, [part for part in _SEPARATORS.split(path[len(root):]) if part], paths, ids,
-            ))
-
-        # A root inside a longer path is no root: that path is read below.
-        out = re.sub(rf"(?<!{_PATH_CHARS})" + re.escape(root) + rf"(?:[\\/]+{_PART_CHARS}+)+[\\/]*", _rooted, out)
-    if _STATE_FOLDER not in out:
-        return out
-
-    def _word(found: re.Match) -> str:
-        def told(path: str) -> str:
-            parts = [part for part in _SEPARATORS.split(path) if part]
-            if _STATE_FOLDER not in parts[:-1]:
-                return path
-            at = len(parts) - 1 - parts[::-1].index(_STATE_FOLDER)
-            return _told(path, parts[at + 1:], paths, ids)
-
-        return _ended(found.group(0), told)
-
-    return _PATH_WORD.sub(_word, out)
-
-
-def _ended(path: str, told) -> str:
-    """*path* as *told* tells it, a full stop that ends it kept after what it
-    is told as: the stop ends the sentence the path is in."""
-    stem = path.rstrip(".")
-    return told(stem) + path[len(stem):] if stem else path
 
 
 def reads(dataset_ids=(), collection_ids=(), *, upstream=()) -> dict | None:
@@ -358,19 +203,12 @@ class RunText:
 
     def shown(self, record, *, ran_by=None):
         """*record* as the reader reads it: whole, or with what its run
-        printed withheld (:func:`withheld`); never who ran it or what it read.
-        What it printed names no path into Curio's state folders, the
-        runner's own reading included: a record written before its text was
-        told so (:func:`without_server_paths`), by the datasets it read."""
+        printed withheld (:func:`withheld`); never who ran it or what it read."""
         if not isinstance(record, dict):
             return record
-        if not self.may_read(record, ran_by=ran_by):
-            return withheld(record)
-        read = (record.get("reads") or {}).get("datasets") if isinstance(record.get("reads"), dict) else ()
-        return {
-            key: without_server_paths(value, read) if key in TEXT_FIELDS else value
-            for key, value in record.items() if key not in FACTS
-        }
+        if self.may_read(record, ran_by=ran_by):
+            return {key: value for key, value in record.items() if key not in FACTS}
+        return withheld(record)
 
     # -- the lookups, as the reader's own runs make them ---------------------
 

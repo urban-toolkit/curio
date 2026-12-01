@@ -23,7 +23,6 @@ from utk_curio.backend.app.datasets.domain.code_refs import (
 from utk_curio.backend.app.discovery.application.exec_collections import (
     resolve_exec_collections,
 )
-from utk_curio.backend.app.execution import run_text
 from utk_curio.backend.app.execution.sandbox_client import sandbox_request
 from utk_curio.backend.app.monitor import counters as _monitor_counters
 from utk_curio.backend.app.monitor import errors as _monitor_errors
@@ -575,7 +574,7 @@ def _what_it_read(user, run: NodeRun, names, *, owners, journal_on, dataset_ids=
     them: its owner's store's (*owners*' for an editor she invited), on the
     dataflow or a hosted guest's copy of it (*journal_on*). None, not known,
     when an output it reads was made by a run that says nothing of it."""
-    from utk_curio.backend.app.execution import runtime_journal
+    from utk_curio.backend.app.execution import run_text, runtime_journal
 
     store = owners.store_key if owners is not None else exec_user_key(user)
     upstream = runtime_journal.reads_of_outputs(
@@ -1240,7 +1239,7 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
         _forget_run_folder(run, user_key, media_dir)
         return {
             'stdout': '',
-            'stderr': run_text.without_server_paths(f'Sandbox error: {e}', dataset_paths),
+            'stderr': f'Sandbox error: {e}',
             'input': input_ref,
             'output': {}
         }, 500
@@ -1252,20 +1251,13 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
         _forget_run_folder(run, user_key, media_dir)
         return {
             'stdout': '',
-            'stderr': run_text.without_server_paths(
-                f"Sandbox error: {response_json['error']}: {response_json.get('message')}", dataset_paths,
-            ),
+            'stderr': f"Sandbox error: {response_json['error']}: {response_json.get('message')}",
             'input': input_ref,
             'output': {}
         }, 500
 
-    # What the run printed, as every reader of it reads it from here on, its
-    # runner too: no path into Curio's state folders, a dataset the run was
-    # handed by its id (``run_text.without_server_paths``). The monitor's
-    # error log alone keeps the sandbox's own words (``monitor/errors.py``).
-    sandbox_stderr = response_json['stderr']
-    stdout = run_text.without_server_paths(response_json['stdout'], dataset_paths)
-    stderr = run_text.without_server_paths(sandbox_stderr, dataset_paths)
+    stdout = response_json['stdout']
+    stderr = response_json['stderr']
     output = response_json['output']
     if not (isinstance(output, dict) and output.get("path")):
         # No output: no row names what the run derived.
@@ -1324,8 +1316,8 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
         # and logging those as errors would bury the real ones.
         _monitor_errors.record(
             "node",
-            summary=_monitor_errors.summarise_traceback(sandbox_stderr) or "Node execution failed",
-            detail=str(sandbox_stderr or ""),
+            summary=_monitor_errors.summarise_traceback(stderr) or "Node execution failed",
+            detail=str(stderr or ""),
             context={"nodeType": run.node_type, "language": language},
         )
 
@@ -1357,11 +1349,8 @@ def _unavailable_reply(
     package's ``fetch`` names. A failed run whose error is the download's
     own, recorded as a failed run is, in the runtime journal of *journal_on*
     (:func:`_journal_on`), with what it read (*reads*). The sandbox is not
-    asked to run code that would fail at that read. Its error names no path
-    into Curio's state folders (``run_text.without_server_paths``), but in
-    the monitor's error log."""
-    said = "\n\n".join(unavailable.values())
-    stderr = run_text.without_server_paths(said, (reads or {}).get("datasets") if isinstance(reads, dict) else ())
+    asked to run code that would fail at that read."""
+    stderr = "\n\n".join(unavailable.values())
     output = {'path': '', 'dataType': 'str'}
     duration_ms = (time.perf_counter() - started) * 1000.0
     record_runtime_outcome(
@@ -1376,7 +1365,7 @@ def _unavailable_reply(
     _monitor_errors.record(
         "node",
         summary="A file Curio downloads on first use could not be downloaded",
-        detail=said,
+        detail=stderr,
         context={"nodeType": run.node_type, "language": "python"},
     )
     return {
