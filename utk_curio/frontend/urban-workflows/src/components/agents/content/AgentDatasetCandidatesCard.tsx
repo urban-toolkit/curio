@@ -141,7 +141,7 @@ export type CandidatesVariant = "finder" | "builder";
 export type TickedRow = { lane: "external" | "catalog"; row: AgentDatasetCandidateRow };
 
 /** Compose the docs/06 confirmation prompt from the rows *ticked*, in the
- * order they were ticked — catalog picks route to the reviewed install,
+ * order they were ticked. Catalog picks route to the reviewed install,
  * external picks to the DEC-047 Node Builder handoff, each run of rows that
  * go one way one part, so the message names the rows in the order the pick
  * sends them. In a Node Builder chat (dev/114) the same selection reads as
