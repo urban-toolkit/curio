@@ -193,6 +193,10 @@ class VerifiedRounds:
         self.attempts: list[dict] = []
         self.previous_attempt: str | None = None
         self.previous_error: str | None = None
+        # The keys the run whose failure the previous error tells of was
+        # handed, as it was handed them: what the loop says of that failure
+        # holds none of them (step 5.37).
+        self.previous_keys: dict | None = None
         # The kind of the refusal the next round answers, when a check refused.
         self.refused: str | None = None
         self.url_evidence: list[dict] = []
@@ -325,9 +329,8 @@ class VerifiedRounds:
             )
             # Its end, holding none of the keys the code that failed, the
             # node's, was handed (step 5.37).
-            self.previous_error = redaction.redact_tail(
-                str(recorded_failure["stderr"]), self._keys_of(self.node.get("content")), 2000,
-            )
+            self.previous_keys = self._keys_of(self.node.get("content"), touch=False)
+            self.previous_error = redaction.redact_tail(str(recorded_failure["stderr"]), self.previous_keys, 2000)
 
     def _seed_from_carry_forward(self) -> None:
         carry_forward = self.carry_forward
@@ -341,10 +344,10 @@ class VerifiedRounds:
             self.previous_attempt = (
                 str(carry_forward.get("code") or "")[:6000] or self.previous_attempt
             )
-            # Its end, holding none of the keys its code was handed (step 5.37).
-            self.previous_error = redaction.redact_tail(
-                str(carry_forward["error"]), self._keys_of(carry_forward.get("code")), 2000,
-            )
+            # Its end, holding none of the keys its code, the whole of it, was
+            # handed (step 5.37).
+            self.previous_keys = self._keys_of(carry_forward.get("code"), touch=False)
+            self.previous_error = redaction.redact_tail(str(carry_forward["error"]), self.previous_keys, 2000)
             self.refused = str(carry_forward.get("kind") or "") or None
             self.rounds_trace.append(
                 "carrying forward the previous attempt's error: "
@@ -734,20 +737,24 @@ class VerifiedRounds:
         # so a correction that adopts curio_secret("<name>") runs with it.
         return self._keys_of(self.candidate)
 
-    def _keys_of(self, code):
+    def _keys_of(self, code, *, touch: bool = True):
         """The connection keys *code* names, as a round resolves them: those
-        a run of it is handed, and a failure of it is kept without."""
+        a run of it is handed, and a failure of it is kept without. A look-up
+        only to keep a failure (*touch* false) marks no key used, when the
+        reader can tell."""
         if self.secrets_fn is None:
             return None
         try:
-            return self.secrets_fn([str(code or "")]) or None
+            quiet = {} if touch or not _takes(self.secrets_fn, "touch") else {"touch": False}
+            return self.secrets_fn([str(code or "")], **quiet) or None
         except Exception:
             return None
 
     def _failed_keys(self):
-        """The keys the attempt that failed last was handed, which what the
-        loop says of its failure holds none of: those its code names."""
-        return self._keys_of(self.previous_attempt)
+        """The keys the attempt that failed last was handed, as it was
+        handed them, which what the loop says of its failure holds none of
+        (:attr:`previous_keys`)."""
+        return self.previous_keys
 
     def _round_prior_outputs(self):
         # dev/118 commit 4: the outputs recorded for ancestors that passed
@@ -1183,6 +1190,7 @@ class VerifiedRounds:
             return BREAK
         self.previous_attempt = self.candidate
         self.previous_error = round_evidence.get("stderrTail") or round_evidence.get("detail") or ""
+        self.previous_keys = self.secrets
         self.refused = round_evidence.get("kind")
         self.url_evidence = agents_rounds._correction_url_evidence(
             self.candidate, self.previous_error, self.grounding_ctx)

@@ -329,11 +329,14 @@ class ConnectionKeyStore:
             self._write(user_key, doc)
             return True
 
-    def resolve(self, user_key: str, names: Iterable[str]) -> dict[str, str]:
+    def resolve(self, user_key: str, names: Iterable[str], *, touch: bool = True) -> dict[str, str]:
         """The values for the KNOWN names among *names* — the only method that
         returns values. Unknown names are omitted so the sandbox can name them.
         Fail-open: a missing or unreadable store resolves to nothing (the run
-        then fails inside the sandbox with the key named, like dataset paths)."""
+        then fails inside the sandbox with the key named, like dataset paths).
+        Each value resolved is marked used (``lastUsedAt``), but for a look-up
+        that only keeps a text without them (*touch* false): a key's last use
+        is a run it was handed."""
         wanted = []
         for name in names or ():
             try:
@@ -351,7 +354,7 @@ class ConnectionKeyStore:
             entry = doc["keys"].get(name)
             if isinstance(entry, dict) and isinstance(entry.get("value"), str):
                 out[name] = entry["value"]
-        if out:
+        if out and touch:
             self._touch(user_key, list(out))
         return out
 

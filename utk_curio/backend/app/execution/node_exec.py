@@ -503,14 +503,16 @@ def library_keys_of(owners) -> dict:
     return {"library_keys": [owners.store_key]} if owners is not None else {}
 
 
-def resolve_secrets(code: str, user) -> dict:
+def resolve_secrets(code: str, user, *, touch: bool = True) -> dict:
     """Resolve the connection keys *code* reaches as ``curio_secret("<name>")``
     (memo dev/116) to their values: the ``dataset_paths`` twin, minus the disk.
 
     Best-effort and fail-open like ``resolve_dataset_paths``: an empty
     mapping never blocks execution; the sandbox's injected ``curio_secret``
     names the missing key. Values leave this function only inside the sandbox
-    request body; they are never logged and never echoed to the browser.
+    request body, or to keep a text without them; they are never logged and
+    never echoed to the browser. A look-up that only keeps a text without
+    them (*touch* false) marks no key used (``ConnectionKeyStore.resolve``).
     """
     from utk_curio.backend.app.users.connection_keys import secret_names
 
@@ -521,7 +523,7 @@ def resolve_secrets(code: str, user) -> dict:
         from utk_curio.backend.app.users.connection_keys import default_store, storage_key_for
 
         user_key = storage_key_for(user)
-        return default_store().resolve(user_key, names)
+        return default_store().resolve(user_key, names, touch=touch)
     except Exception as e:  # noqa: BLE001 - resolution must never fail the execution
         print(f"[processPythonCode] connection-key resolution skipped: {e.__class__.__name__}", flush=True)
         return {}

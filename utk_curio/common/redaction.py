@@ -23,9 +23,10 @@ value, a word, or a run of them. A text that still holds a value once its
 URL escapes, its JSON escapes and its HTML character references are read,
 to their end, and its JSON escapes in part too (:func:`_each_reading`), is
 replaced whole by :func:`redact_text`, the rule for a text that is kept, and
-:func:`redact_cut` keeps it so when it is cut, :func:`redact_tail` when its
-end is kept, and :func:`redact_lines` a line at a time, as what a node
-printed is kept; so is one whose escapes still change it after
+:func:`redact_cut` keeps it so when it is cut, :func:`redact_head` when its
+start is kept with no more of it read, :func:`redact_tail` when its end is
+kept, and :func:`redact_lines` a line at a time, as what a node printed is
+kept; so is one whose escapes still change it after
 :data:`DECODE_BUDGET`, or whose whole pieces take more than
 :data:`PIECES_BUDGET` to look for. A key a keyless server takes in a real
 one's place (:data:`PLACEHOLDERS`) is no secret: nothing is taken out for
@@ -632,6 +633,28 @@ def redact_tail(
         return tail
     name = _held_name(tail, values)
     return tail if name is None else template.format(name=name)[:limit]
+
+
+def redact_head(
+    text: str | None, values: Mapping[str, str] | None, limit: int, *, template: str = REDACTED_TEMPLATE,
+) -> str:
+    """The first *limit* characters of *text*, as a text kept from its start
+    keeps them (:func:`redact_cut`), read no further than that start reaches:
+    each value taken out of the whole wherever :func:`redact` finds it, so a
+    cut splits none, then the start and as many characters past it as the
+    longest written form of a short value (:func:`written_forms`), so one
+    that stands whole across the end is read whole, kept by
+    :func:`redact_cut`. A text of any length is read so within that bound,
+    where :func:`redact_text` reads the whole and replaces a long text whole
+    past its budget."""
+    out = redact("" if text is None else str(text), values, template=template) or ""
+    secrets = _secrets(values)
+    if limit <= 0 or not secrets:
+        return out[:max(limit, 0)]
+    reach = max((
+        len(form) for value in secrets.values() for word in _short_words(value) for form in written_forms(word)
+    ), default=0)
+    return redact_cut(out[:limit + reach], secrets, limit, template=template)
 
 
 #: What makes a reading of a text other than the text (:func:`_each_reading`):
