@@ -733,6 +733,30 @@ class TestTheBatchsReaderOfTheListing:
         batch._the_listing_before_the_rounds()
         assert len(reads) == before, reads
 
+    def test_a_read_kept_while_a_nodes_dataflow_block_is_composed_fails_no_node(self, monkeypatch, tmp_curio):
+        """From this PR's review: the batch keeps each node's dataflow block in
+        its blocks, which a read of the listing that works sets anew
+        (``_read_the_data_catalog_again``), and a round's own read now makes
+        such a read on its node's thread while other nodes' threads work. A
+        block was written into the batch's blocks and read back from them, so
+        a read kept between the two raised KeyError, and the node failed as a
+        solve worker error. The node gets the block it composed."""
+        from utk_curio.backend.app.agents.application.solve import batch as batch_mod
+
+        batch = self._batch(monkeypatch, {"catalog_read": True, "keys": "u"})
+        monkeypatch.setattr(batch_mod.agents_dataflow_block, "compose", lambda *args, **kwargs: "the block")
+
+        class _SetAnewOnceWritten(dict):
+            """The batch's blocks, set anew by another node's read right after
+            a block is written into them."""
+
+            def __setitem__(self, key, value):
+                super().__setitem__(key, value)
+                batch.dataflow_blocks = {}
+
+        batch.dataflow_blocks = _SetAnewOnceWritten()
+        assert batch._dataflow_block("n1") == "the block"
+
     @pytest.mark.parametrize("who", ["a Solve", "Solve this node"])
     def test_a_listing_that_holds_no_dataset_is_not_read_again(self, monkeypatch, tmp_curio, who):
         """Step 5.39 of the agent chat plan, item 5, from #1700's second delta

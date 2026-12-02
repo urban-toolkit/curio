@@ -89,6 +89,13 @@ def _left_out(frame: str, picked: list[str]) -> list[str]:
     return [dataset_id for dataset_id in picked if dataset_id in error]
 
 
+def _the_loaders_calls(h) -> list[str]:
+    """The calls of the loader's own builder, in order. The harness counts as
+    the loader's (``dl_calls``) every call whose inputs name the loader, the
+    call of the node below it among them, which names it upstream."""
+    return [frame for frame in h.dl_calls if (_inputs(frame).get("nodeContext") or {}).get("nodeId") == h.load]
+
+
 #: Each place that builds a loader from the source picked for it, as a person
 #: starts it: its first ask asks the loader's Dataset Finder, and the loader
 #: waits for the pick; its second builds the loader.
@@ -122,12 +129,13 @@ class TestALoaderLoadsEveryPick:
         h = _Harness(client, user, token, monkeypatch, discover_replies=[offer],
                      dl_replies=[_reads_each(picked[:1]), _reads_each(picked)])
         ENTRIES[entry](h)
-        assert h.dl_calls == [], "the loader's builder was asked before the pick"
+        assert _the_loaders_calls(h) == [], "the loader's builder was asked before the pick"
         _picks(h, picked, monkeypatch)
         ENTRIES[entry](h)
+        calls = _the_loaders_calls(h)
         assert h.node_content(h.load) == _reads_each(picked), h.node_content(h.load)
-        assert len(h.dl_calls) == 2, len(h.dl_calls)
-        assert _left_out(h.dl_calls[1], picked) == picked[1:], _inputs(h.dl_calls[1]).get("validationError")
+        assert len(calls) == 2, len(calls)
+        assert _left_out(calls[1], picked) == picked[1:], _inputs(calls[1]).get("validationError")
 
     def test_the_build_the_pick_starts_by_itself_loads_every_pick(
         self, client, user_and_token, tmp_curio, monkeypatch
@@ -155,9 +163,10 @@ class TestALoaderLoadsEveryPick:
         assert delegated.get("status") == "delegating", delegated
         # The build runs on a job of its own: its events, to its end.
         events = list(agent_jobs.subscribe(agent_jobs.latest_job(h.ukey, delegated["attachmentId"])))
+        calls = _the_loaders_calls(h)
         assert h.node_content(h.load) == _reads_each(picked), (events[-1:], h.node_content(h.load))
-        assert len(h.dl_calls) == 2, len(h.dl_calls)
-        assert _left_out(h.dl_calls[1], picked) == picked[1:], _inputs(h.dl_calls[1]).get("validationError")
+        assert len(calls) == 2, len(calls)
+        assert _left_out(calls[1], picked) == picked[1:], _inputs(calls[1]).get("validationError")
 
     def test_solve_this_node_keeps_no_code_that_reads_its_data_widget_alone(
         self, client, user_and_token, tmp_curio, monkeypatch
@@ -179,9 +188,10 @@ class TestALoaderLoadsEveryPick:
         node = next(n for n in h.spec()["dataflow"]["nodes"] if n.get("id") == h.load)
         assert dataset_widget_ids(node) == picked[:1], node.get("metadata")
         done = solve(h)
+        calls = _the_loaders_calls(h)
         assert h.node_content(h.load) == _reads_each(picked), (done, h.node_content(h.load))
-        assert len(h.dl_calls) == 1, len(h.dl_calls)
-        assert _left_out(h.dl_calls[0], picked) == picked[1:], _inputs(h.dl_calls[0]).get("validationError")
+        assert len(calls) == 1, len(calls)
+        assert _left_out(calls[0], picked) == picked[1:], _inputs(calls[0]).get("validationError")
 
     def test_one_data_widget_and_one_pick_are_built_as_before(
         self, client, user_and_token, tmp_curio, monkeypatch
@@ -197,7 +207,7 @@ class TestALoaderLoadsEveryPick:
         solve(h)
         _picks(h, picked, monkeypatch)
         done = solve(h)
-        assert (done.get("verdict"), h.node_content(h.load), h.dl_calls) == ("pass", CHIP, []), done
+        assert (done.get("verdict"), h.node_content(h.load), _the_loaders_calls(h)) == ("pass", CHIP, []), done
 
     def test_picks_the_listing_could_not_name_on_the_loader_are_loaded_all_the_same(
         self, client, user_and_token, tmp_curio, monkeypatch
@@ -221,9 +231,40 @@ class TestALoaderLoadsEveryPick:
         node = next(n for n in h.spec()["dataflow"]["nodes"] if n.get("id") == h.load)
         assert dataset_widget_ids(node) == [TYPO, OTHER], node.get("metadata")
         h.solve()
+        calls = _the_loaders_calls(h)
         assert h.node_content(h.load) == _reads_each(picked), h.node_content(h.load)
-        assert len(h.dl_calls) == 2, len(h.dl_calls)
-        assert _left_out(h.dl_calls[1], picked) == picked[1:], _inputs(h.dl_calls[1]).get("validationError")
+        assert len(calls) == 2, len(calls)
+        assert _left_out(calls[1], picked) == picked[1:], _inputs(calls[1]).get("validationError")
+
+    def test_a_pick_the_data_catalog_no_longer_lists_is_not_asked_of_the_code(
+        self, client, user_and_token, tmp_curio, monkeypatch
+    ):
+        """From this PR's review: the user picks two datasets, then deletes
+        the second from the Data Catalog, which lists it no more. No code can
+        load it: code that reads it reads a dataset the Data Catalog does not
+        hold. The code is held to the picks the Data Catalog lists, so code
+        that loads the first alone builds the loader, as on main. The review's
+        head refused that code for leaving the deleted pick out, so no round
+        could pass."""
+        from utk_curio.backend.app.agents.application.turns import grounding
+
+        user, token = user_and_token
+        picked, offer = _offered(user, 2)
+        h = _Harness(client, user, token, monkeypatch, discover_replies=[offer],
+                     dl_replies=[_reads_each(picked), _reads_each(picked[:1])])
+        solve = ENTRIES["Solve this node"]
+        solve(h)
+        _picks(h, picked, monkeypatch)
+        listed = grounding._catalog_listing_items
+
+        def _the_second_deleted(project_id, user=None):
+            items = listed(project_id, user=user)
+            return None if items is None else [item for item in items if item.get("id") != picked[1]]
+
+        monkeypatch.setattr(grounding, "_catalog_listing_items", _the_second_deleted)
+        done = solve(h)
+        assert (done.get("verdict"), h.node_content(h.load)) == ("pass", _reads_each(picked[:1])), done
+        assert len(_the_loaders_calls(h)) == 2, len(_the_loaders_calls(h))
 
     def test_a_solve_that_writes_without_running_refuses_code_that_leaves_a_pick_out(
         self, client, user_and_token, tmp_curio, monkeypatch
@@ -252,18 +293,53 @@ class TestTheGateHoldsTheCodeToEveryPick:
 
     PARKS, SCHOOLS, LIBRARIES = "data.x.parks", "data.x.schools", "data.x.libraries"
 
-    def _ctx(self):
+    def _ctx(self, listed=None, read_again=None):
+        """The gate's context for a loader whose picks are all three, the Data
+        Catalog listing *listed* of them (all three by default), and its read
+        again (``read_catalog``) listing *read_again* of them, when given."""
         from utk_curio.backend.app.agents.application import source_grounding as sg
         from utk_curio.backend.app.agents.application.turns import grounding
 
         ids = (self.PARKS, self.SCHOOLS, self.LIBRARIES)
         refs = {i: sg.CatalogRef(i, i, "csv", f"/curio/users/4242/datasets/{i}@1/data/{i}.csv") for i in ids}
-        base = {"catalog_paths": {ref.path: ref for ref in refs.values()}, "catalog_ids": refs, "verified": {},
+
+        def _listing(of):
+            return {refs[i].path: refs[i] for i in of}, {i: refs[i] for i in of}
+
+        paths, by_id = _listing(ids if listed is None else listed)
+        base = {"catalog_paths": paths, "catalog_ids": by_id, "verified": {},
                 "secrets": {}, "texts": [], "models": {}}
+        if read_again is not None:
+            base["read_catalog"] = lambda: _listing(read_again)
         return grounding._grounding_context(
             "4242", "p-1", {}, node_type="curio.builtin/data-loading", base=base, is_data_loading=True,
             requested_ids=set(ids),
         )
+
+    def test_picks_the_data_catalog_no_longer_lists_are_not_asked_of_the_code(self, tmp_curio):
+        """From this PR's review: the user deleted two of the three picks from
+        the Data Catalog since, and the listing read again lists them no more.
+        Code that loads the one left passes. The review's head refused it,
+        naming the two no code can load."""
+        from utk_curio.backend.app.agents.application import source_grounding as sg
+
+        ctx = self._ctx(listed=(self.PARKS,), read_again=(self.PARKS,))
+        verdict = sg.check_grounding(f'parks = curio_load_data("{self.PARKS}")\nreturn parks', "python", ctx)
+        assert verdict.ok, verdict.violations
+
+    def test_a_pick_the_listing_read_again_lists_is_asked_of_the_code(self, tmp_curio):
+        """Guard, green on the review's head: a pick the listing the rounds
+        hold does not list yet, as a download that landed since, is listed
+        once the listing is read again, and code that leaves it out is
+        refused, naming it."""
+        from utk_curio.backend.app.agents.application import source_grounding as sg
+
+        ctx = self._ctx(listed=(self.PARKS, self.LIBRARIES), read_again=(self.PARKS, self.SCHOOLS, self.LIBRARIES))
+        code = (f'parks = curio_load_data("{self.PARKS}")\nlibraries = curio_load_data("{self.LIBRARIES}")\n'
+                "return [parks, libraries]")
+        verdict = sg.check_grounding(code, "python", ctx)
+        assert not verdict.ok and any(self.SCHOOLS in violation for violation in verdict.violations), verdict
+        assert sg.failure_kind(verdict) == sg.CODE_KIND, verdict.violations
 
     def test_code_that_reads_one_of_three_picks_is_refused_as_the_codes_own_naming_the_two_it_leaves_out(
         self, tmp_curio
