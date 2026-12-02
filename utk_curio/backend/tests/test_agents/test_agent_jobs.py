@@ -478,6 +478,31 @@ class TestWhatWaitsForAJobsEnd:
         assert came[0].status != 429, f"refused as if for want of a place, which a build waits out: {came[0]!r}"
         assert agent_jobs.live_jobs() == [], agent_jobs.live_jobs()
 
+    def test_a_reset_runs_nothing_that_waited_for_an_end_that_came_as_it_began(self):
+        """The review of #1707: a Solve ends as a reset (``reset-db``) begins,
+        once the reset listed the jobs to stop and before it forgets what
+        waits for their ends. What waited for that end, as the build of a
+        pick waits, does not run, so it reads and writes nothing of the test
+        before the reset. Main ran it."""
+        from utk_curio.backend.app.agents import service as agents_service
+
+        gate = threading.Event()
+        job = agent_jobs.start_job(
+            user_key="u", project_id="p", attachment_id="a", kind="solve-batch", job_id="w14",
+            events=_gen([("a", {}), ("done", {})], gate=gate),
+        )
+        ran = threading.Event()
+        assert agent_jobs.after_its_end(job, "the loader", ran.set) is True
+        try:
+            listed = [stopped.job_id for stopped in agents_service.stop_agent_jobs()]
+        finally:
+            gate.set()
+        job.thread.join(timeout=10)
+        if job.after_the_end is not None:
+            job.after_the_end.join(timeout=10)
+        assert listed == ["w14"], listed
+        assert not ran.is_set(), "what waited for the Solve's end ran once the reset began"
+
 
 class TestEachHostedGuestsJobsCountOnTheirOwn:
     """Step 5.44, item 7: hosted guests share one account. Each one's
