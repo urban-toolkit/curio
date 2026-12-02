@@ -151,9 +151,9 @@ class TestWhatWaitsForAJobsEnd:
     """Step 5.41 of the agent chat plan, item 1: what waits for a job's end
     (``agent_jobs.after_its_end``), as the build of a pick made while a Solve
     runs waits for that Solve. It runs once the job is live no more and its
-    attachment is free, before whoever follows the job hears that it ended;
-    of what waits under one key, the latest alone; and a job that ended
-    keeps nothing and says so."""
+    attachment is free, before whoever follows the job hears that it ended,
+    and never on the thread that ends it; of what waits under one key, the
+    latest alone; and a job that ended keeps nothing and says so."""
 
     def test_it_runs_once_the_job_is_over_before_its_followers_hear_its_end(self):
         gate = threading.Event()
@@ -209,6 +209,30 @@ class TestWhatWaitsForAJobsEnd:
         assert ran == ["second"], ran
         assert any("the build could not start" in record.getMessage() for record in caplog.records), caplog.text
         job.thread.join(timeout=5)
+
+    def test_what_waits_for_a_refused_start_runs_once_the_lock_its_refusal_holds_is_let_go(self):
+        """From this step's review: a Solve whose start is refused is taken
+        back under the dataflow's spec lock (``node_work.claimed``), and the
+        build that waits for its end takes that lock too. It runs on a thread
+        of its own, once the refusal let the lock go. Run on the thread that
+        took the Solve back, it waited for a lock its own thread held."""
+        lock = threading.Lock()
+        job = agent_jobs.register_job(user_key="u", project_id="p", attachment_id="a", kind="solve-batch",
+                                      job_id="w4")
+        took: list = []
+        ran = threading.Event()
+
+        def _takes_the_lock():
+            took.append(lock.acquire(timeout=5))
+            if took[-1]:
+                lock.release()
+            ran.set()
+
+        assert agent_jobs.after_its_end(job, "the loader", _takes_the_lock) is True
+        with lock:
+            agent_jobs.release_job(job)
+        assert ran.wait(timeout=10), "what waited for the refused start never ran"
+        assert took == [True], took
 
 
 class TestReconcileBuilderSession:
