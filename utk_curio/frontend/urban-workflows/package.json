@@ -69,6 +69,13 @@
       "minimatch": "^11.0.8"
     },
     "glob": "^14.0.7",
+    "engine.io-client": {
+      "ws": "^8.23.0"
+    },
+    "sockjs": {
+      "websocket-driver": "^0.8.1"
+    },
+    "terser": "^5.51.3",
     "@urban-toolkit/autk-db": "$@urban-toolkit/autk-db",
     "@urban-toolkit/autk-map": "$@urban-toolkit/autk-map"
   },
