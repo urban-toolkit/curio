@@ -2263,6 +2263,44 @@ def test_an_open_that_cannot_read_where_its_file_was_written_from_keeps_what_onl
         assert _code(read).startswith("# held\n"), f"{who} lost the line only the log held"
 
 
+def test_an_open_that_cannot_read_where_its_file_was_written_from_opens_on_a_disk_that_takes_no_write(
+        room, monkeypatch):
+    """As in the test above, the doc wrote its file from alice's rename to
+    Second, the write of the pointer after it failed, and her tab typed a
+    line, logged and not yet in the file, when the backend stopped; as the
+    doc opens again, its reads of the log where its write was from and where
+    the file was last written from fail once. And the disk takes no write,
+    as when it is full. The doc opens all the same, as its log holds it,
+    her line in it, and the dataflow reads so: the doc is built anew from
+    the file only on a disk that takes its new log. Before, the open raised,
+    so the dataflow could be neither opened nor read until the disk took
+    writes again."""
+    import errno
+
+    alice = _written_from_second_and_its_pointer_failed(room, monkeypatch)
+    assert alice.edit(_type("# held\n"))[0]["ok"] is True  # logged, not in the file yet
+    room.docs.reset_for_tests()  # the backend stopped before it wrote the file again
+    rebuild = room.docs._rebuild
+
+    def whole_reads_fail(*args, **kwargs):
+        if kwargs.get("whole"):
+            raise OSError(errno.EMFILE, "Too many open files")
+        return rebuild(*args, **kwargs)
+
+    def no_write(path, data):
+        raise OSError(errno.ENOSPC, "No space left on device", str(path))
+
+    monkeypatch.setattr(room.docs, "_rebuild", whole_reads_fail)
+    monkeypatch.setattr(room.docs, "_write_atomically", no_write)
+    tab = room.tab("alice")
+
+    ack = tab.sync()
+
+    assert ack.get("ok") is True, f"the doc did not open on a disk that takes no write: {ack}"
+    read = room.live()["dataflow"]
+    assert read["name"] == "Second" and _code(read).startswith("# held\n"), "the doc did not open as its log holds it"
+
+
 @pytest.mark.parametrize("failing", ["the pointer before the file", "the file"], ids=["pointer", "file"])
 def test_a_writers_change_the_log_holds_is_written_though_the_write_of_its_file_fails(room, monkeypatch, failing):
     """A writer renames the dataflow, and the doc's log holds the change,
