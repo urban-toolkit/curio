@@ -1573,13 +1573,9 @@ def _grounding_context(
     """dev/114 (DEC-072): everything the gate needs for ONE mint — catalog
     paths, the conversation's evidence, the run-budgeted prober, and the
     grant-aware corrective routes. ``base`` (a Solve batch's precomputed
-    catalog paths / texts / verified map) replaces the per-mint reads. With
-    a base or without, the gate reads its Data Catalog again
-    (``read_catalog``: the base's reader, else :func:`_catalog_reader`) when
-    the code names an id, or the user picked a dataset, that read did not
-    find, as a dataset added while the Solve or the build runs, and before
-    it refuses the code for leaving a pick out, as for a dataset deleted
-    since.
+    catalog paths / texts / verified map) replaces the per-mint reads; with
+    or without it, the gate reads its Data Catalog again as
+    ``GroundingContext.read_catalog`` says (:func:`_grounding_catalog`).
 
     The user's own messages, which hold the values a data-loading node's
     inline data may add, are the conversation's alone: not *extra_texts*
