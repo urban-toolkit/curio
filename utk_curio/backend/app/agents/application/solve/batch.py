@@ -1886,6 +1886,12 @@ class SolveBatch:
                     extra_texts=(str(node.get("goal") or ""),), is_data_loading=True,
                 )
             )
+            confirmed = agents_dataset_resolution.confirmed_source(wave_spec, node_id, user_key=self.user_key)
+            if confirmed is not None:
+                # The source the user picked, which the gate holds this
+                # content to (:meth:`_gate_unverified`), as the verified
+                # rounds hand it to theirs.
+                inputs["sourceGrounding"]["confirmedSource"] = confirmed
         return inputs
 
     def _traced_runner(self, node_id: str):
