@@ -284,7 +284,7 @@ class TestTheAbsentOutputRefusal:
 
 class TestARefusalKeptToItsBound:
     @pytest.mark.parametrize("form", CUT_FORMS)
-    def test_an_empty_render_refusal_holds_no_key_where_its_bound_falls(self, form):
+    def test_an_empty_render_refusal_holds_no_key(self, form):
         from utk_curio.backend.tests._support.short_keys import LONG, PLAIN_SHORT, at_the_cut, holds_a_part
         from utk_curio.common import redaction
 

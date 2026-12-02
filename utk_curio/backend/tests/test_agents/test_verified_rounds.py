@@ -1121,7 +1121,7 @@ class TestKeptTails:
         ]
         self._holds_no_key(first, "the trail's line of the failure the pass starts from")
 
-    def test_a_recorded_failure_reaches_the_correction_holding_no_key_old_or_new(self, app, tmp_curio):
+    def test_a_recorded_failure_reaches_the_correction_holding_no_key(self, app, tmp_curio):
         from utk_curio.backend.app.execution import runtime_journal
         from utk_curio.backend.app.users.connection_keys import default_store
         from utk_curio.backend.tests._support.short_keys import PLAIN_SHORT
@@ -1136,7 +1136,6 @@ class TestKeptTails:
             output={"path": "", "dataType": "dataframe"}, started_at="2026-12-01T00:00:00Z", duration_ms=5,
             secrets={"pin": PLAIN_SHORT},
         )
-        # The account saves other values for the keys once that run failed.
         default_store().put(KEY, "pin", "api.example.org", "n3w5")
         default_store().put(KEY, "tok", "api.example.org", later)
         failure = runtime_journal.last_failure(KEY, PID, "n1")

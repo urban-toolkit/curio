@@ -1400,7 +1400,7 @@ class TestARequestPastItsDeadline:
 
 
 @pytest.mark.parametrize("form", ["whole", "escaped", "url", "long"])
-def test_a_result_cut_at_its_bound_holds_no_key(form):
+def test_a_long_result_holds_no_key(form):
     from utk_curio.backend.tests._support.short_keys import LONG, PLAIN_SHORT, at_the_cut, holds_a_part
     from utk_curio.common import redaction
 

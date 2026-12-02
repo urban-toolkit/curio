@@ -190,7 +190,7 @@ def test_a_run_through_a_node_whose_dataset_fails_to_download_says_why(
 
 
 @pytest.mark.parametrize("form", ["whole", "escaped", "url", "long"])
-def test_what_the_chat_says_of_a_run_that_failed_holds_no_key_where_its_end_is_cut(
+def test_what_the_chat_says_of_a_run_that_failed_holds_no_key(
     client, user_and_token, tmp_curio, alice_project, monkeypatch, form,
 ):
     from utk_curio.backend.app.agents.repositories import sessions

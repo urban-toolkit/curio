@@ -232,7 +232,7 @@ ERROR_CHARS = 2000
 
 
 #: The most a loader that waits for its source keeps of its last round's
-#: failure (``after``), and of what its Dataset Finder said (``discovery``).
+#: failure (``after``).
 AFTER_CHARS = 600
 
 

@@ -237,7 +237,7 @@ class TestFailuresStayOnTheirBranch:
         assert outcome(events)["failed"] == 1
 
     @pytest.mark.parametrize("form", ["whole", "escaped", "url", "long"])
-    def test_what_a_step_keeps_of_a_sandbox_it_could_not_ask_holds_no_key_within_its_bound(self, form):
+    def test_what_a_step_keeps_of_a_sandbox_it_could_not_ask_holds_no_key(self, form):
         from utk_curio.backend.app.execution.run_engine import TAIL_CHARS, plan_run, run_events
         from utk_curio.backend.tests._support.short_keys import LONG, PLAIN_SHORT, at_the_cut, holds_a_part
         from utk_curio.common import redaction
