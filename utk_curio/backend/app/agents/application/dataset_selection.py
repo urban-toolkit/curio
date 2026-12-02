@@ -866,9 +866,9 @@ def _built_once_it_ends(user_key: str, project_id: str, finder: str | None, node
     the person's background jobs, it waits again, for the first of theirs
     this process runs to end (:func:`_waits_for_a_place`). The Finder's
     record says what came of it (``next``, :func:`_what_comes_next`), as
-    after a pick outside a Solve: the builder writing the loader, the Solve
-    or the job it waits for, or why the build could not start, a place held
-    only by jobs another backend process runs among them."""
+    after a pick outside a Solve: the builder writing the loader, the job it
+    waits for, or why the build could not start, a place held only by jobs
+    another backend process runs among them."""
     taken = agents_askers.asking()
 
     def _say(after: str) -> None:
@@ -882,7 +882,9 @@ def _built_once_it_ends(user_key: str, project_id: str, finder: str | None, node
             outcome = _delegate_confirmed_fetch(
                 user_key, project_id, node_id, rows, state, guest=guest, finder=finder,
             ) or {}
-            if outcome.get("status") not in ("delegating", SOLVE_RUNNING):
+            if outcome.get("status") == SOLVE_RUNNING:
+                return
+            if outcome.get("status") != "delegating":
                 log.warning("The build of node %s from its pick did not start once the Solve ended: %s",
                             node_id, outcome.get("reason") or outcome.get("status"))
             if outcome.get("httpStatus") == 429 and _waits_for_a_place(user_key, project_id, node_id, built, _say):
