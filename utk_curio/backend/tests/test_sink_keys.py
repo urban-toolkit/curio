@@ -1,6 +1,6 @@
 """A text that comes a piece at a time, as a model's reply streams, sent on
-with no saved key cut across two of its pieces (``sink_keys.Held``), and the
-work of holding a long line whole.
+with no saved key, nor a word a short one stands whole in, cut across two of
+its pieces (``sink_keys.Held``), and each of its characters read once.
 
 Every key is made here at run time from a fixed seed. A failed check names
 its case, never a text or a key: CI logs are public."""
@@ -69,18 +69,54 @@ def test_a_key_split_across_pieces_is_never_sent_whole_and_the_rest_comes_as_it_
         assert same, f"the reply cut at {at} was not sent with the key's mark in its place"
 
 
-def test_a_long_line_held_whole_is_read_once_as_it_is_sent():
-    """A reply of one long line that a reading could change, in many small
-    pieces, scrubbed of the keys of several accounts, whose names repeat:
-    the hold's work grows with the line, not with the line times its
-    pieces, and the line comes as it was."""
+def test_a_short_key_in_a_url_is_never_cut_from_the_words_it_stands_whole_in():
+    """A reply holding a key too short to be found anywhere, as a URL's
+    password or a label of its host, beside another account's long key, cut
+    into two pieces at each place, and sent in pieces of four: what is sent
+    holds the short key's mark in its place, and every other word as it
+    came, an escape later in the URL among them."""
+    short = _key(6161, size=6)
+    scrubber = redaction.Scrubber([("short", short), ("long", _key(6262))])
+    replies = (
+        "see https://" + "u" * 50 + f":{short}@host.example/p now",
+        "see https://" + "a" * 45 + f".{short}.example.com/p now",
+        "see https://" + "a" * 45 + f".{short}.example.com/p?x=%41 now",
+    )
+    for case, reply in enumerate(replies):
+        expected = reply.replace(short, "«redacted:short»")
+        for at in range(1, len(reply)):
+            same = _streamed(scrubber, [reply[:at], reply[at:]]) == expected
+            assert same, f"reply {case} cut at {at} was not sent with the short key's mark in its place"
+        same = _streamed(scrubber, [reply[at:at + 4] for at in range(0, len(reply), 4)]) == expected
+        assert same, f"reply {case} in pieces of four was not sent with the short key's mark in its place"
+
+
+def test_each_character_of_a_long_reply_is_read_once_as_it_is_sent(monkeypatch):
+    """A reply of a long line that a reading could change and a longer one
+    of a single word, in pieces of four, scrubbed of the keys of several
+    accounts whose names repeat: each character is read once, never again
+    with a piece after it, the work grows with the reply, not with the
+    reply times its pieces, and the reply comes as it was."""
     keys = [(f"key-{at % 3}", _key(9000 + at)) for at in range(24)]
     scrubber = redaction.Scrubber(keys)
-    line = ("a+b &amp; c%20d \\u0041 words " * 1024)[:16 * 1024]
-    pieces = [line[at:at + 16] for at in range(0, len(line), 16)] + ["\nthe end"]
+    read: list[int] = []
+    scrub = scrubber.text
+
+    def _counted(text: str) -> str:
+        read.append(len(text))
+        return scrub(text)
+
+    monkeypatch.setattr(scrubber, "text", _counted)
+    reply = "\n".join((
+        ("a+b &amp; c%20d \\u0041 words " * 1024)[:16 * 1024],
+        "ab+cd/ef" * (128 * 1024),
+        "the end",
+    ))
     started = time.monotonic()
-    sent = _streamed(scrubber, pieces)
+    sent = _streamed(scrubber, [reply[at:at + 4] for at in range(0, len(reply), 4)])
     took = time.monotonic() - started
-    same = sent == line + "\nthe end"
-    assert same, "the long line was not sent as it came"
-    assert took < 20, f"sending the long line on took {took:.1f} s"
+    same = sent == reply
+    assert same, "the long reply was not sent as it came"
+    once = sum(read) <= len(reply)
+    assert once, f"the long reply's characters were read {sum(read) / len(reply):.1f} times over"
+    assert took < 15, f"sending the long reply on took {took:.1f} s"

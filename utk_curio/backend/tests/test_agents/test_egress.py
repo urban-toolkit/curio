@@ -6,7 +6,9 @@ from __future__ import annotations
 import base64
 import contextlib
 import functools
+import random
 import re
+import string
 import threading
 import time
 import tracemalloc
@@ -19,6 +21,7 @@ from urllib.parse import quote, quote_plus
 import pytest
 
 from utk_curio.backend.app.agents.infrastructure import egress
+from utk_curio.backend.app.common import sink_keys
 from utk_curio.backend.tests._support.short_keys import SHORT, WHOLE, WITHIN
 from utk_curio.backend.tests._support.url_readings import ELSEWHERE, dialed, misread_as
 
@@ -1023,6 +1026,29 @@ class TestKeyedRequests:
             assert not held, f"the content type {said} hands back holds the key it sent"
             marked = result.content_type == "text/csv; charset=utf-8; note=«redacted:key»"
             assert marked, f"the content type {said} hands back is not the answer's with the key's mark"
+
+    def test_a_page_holds_no_part_of_a_key_of_the_scope_it_is_fetched_in(self):
+        """A page that holds a saved key of the scope the fetch is made in
+        (``sink_keys.scope``), a key the request did not send, whole or
+        where the fetch's bound cuts the page: what fetch hands back holds
+        no part of it, the key taken out before the page is cut, so no cut
+        after it, as a tool's of what a model reads, can keep a part of it."""
+        chooser = random.Random(7171)
+        key = "".join(chooser.choice(string.ascii_letters + string.digits) for _ in range(40))
+        at = 3961
+        page = ("w" * at + key + " and the rest.").encode()
+
+        def _fn(method, url, trusted_host=None):
+            return 200, {"Content-Type": "text/plain"}, page, None
+
+        with sink_keys.scope(also={"bobs-key": key}):
+            whole = egress.fetch("https://api.example.org/page", request_fn=_fn, resolver=PUBLIC)
+            cut = egress.fetch("https://api.example.org/page", request_fn=_fn, resolver=PUBLIC, max_bytes=at + 20)
+        for said, result in (("whole", whole), ("cut", cut)):
+            held = any(key[start:start + 8] in result.body for start in range(len(key) - 7))
+            assert not held, f"the {said} page fetch hands back holds a part of the scope's key"
+        marked = whole.body == "w" * at + "«redacted:bobs-key» and the rest."
+        assert marked, "the whole page fetch hands back is not the page with the key's mark in its place"
 
     def test_headers_reach_a_request_fn_that_accepts_them(self):
         seen = {}

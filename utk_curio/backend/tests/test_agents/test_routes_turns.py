@@ -158,9 +158,9 @@ class TestStreamRun:
         assert events[0][0] == "execution"
         execution_id = events[0][1]["executionId"]
         assert execution_id
-        # The reply's pieces are held back until no key can be cut across two
-        # of them (``sink_keys.Held``): a reply shorter than the longest key
-        # its text may not hold, the sign-in token's, comes whole before done.
+        # The reply's pieces are held back until white space ends a word, so
+        # that no key is cut across two of them (``sink_keys.Held``): a reply
+        # of one word comes whole before done.
         assert events[1:2] == [("delta", {"text": "hello"})]
         # No provider-reported usage → no interim usage event (dev/80): the
         # done frame follows the deltas directly, now carrying durationMs.

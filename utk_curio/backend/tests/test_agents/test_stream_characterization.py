@@ -58,8 +58,9 @@ def _names(events) -> list[str]:
 # each node's code rides the stream as a "change". Its "edgeStates", the
 # connections it drew, became "nodeChanges", the change it recorded per node.
 # turn_stream_deltas' "names" edited by hand from two deltas to one when a
-# reply's pieces came to be held back until no key can be cut across two of
-# them (sink_keys.Held): a reply shorter than the sign-in token comes whole.
+# reply's pieces came to be held back until white space ends a word, so that
+# no key is cut across two of them (sink_keys.Held): a reply of one word
+# comes whole.
 
 GOLDEN: dict[str, dict | None] = {'run_node_chain': {'doneKeys': ['blocker',
                                  'error',

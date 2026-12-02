@@ -289,11 +289,10 @@ def test_a_second_ask_waits_its_turn_and_reads_the_turn_before_it(flow, monkeypa
         (one, "running", "What does the sum do?"), (two, "waiting", "Does it use every row?"),
     ]
     assert asks[0]["by"] == _person(flow.alice) and asks[1]["by"] == _person(flow.bob)
-    # The reply so far but its last characters, held back while the turn
-    # waits so that no key is cut across two of its pieces
-    # (``sink_keys.Held``): as many as the longest key its text may not hold,
-    # alice's sign-in token here, less one.
-    assert asks[0]["text"] == "Looking at the sum."[:-(len(ALICE) - 1)]
+    # The reply so far but its last word, held back while the turn waits
+    # until white space ends it, so that no key, nor a word a short one
+    # stands whole in, is cut across two of its pieces (``sink_keys.Held``).
+    assert asks[0]["text"] == "Looking at the "
     assert [event["event"] for event in asks[0]["events"]] == ["execution"]
     assert len(model.calls) == 1, "the second turn started while the first ran"
 
