@@ -502,7 +502,7 @@ def test_what_solve_this_node_reads_of_its_result_holds_no_key(app, tmp_curio, m
     with app.test_request_context():
         list(node_solve._run_node_loop(
             KEY, PID, "att-1", None, spec, node, None, "coord", "s1", "e1", None,
-            manifest=None, grounding_base={"keys": KEY}, dataset_paths={}, catalog_rows=None, acting_user=None,
+            manifest={}, grounding_base={"keys": KEY}, dataset_paths={}, catalog_rows=None, acting_user=None,
         ))
         said = json.dumps(handed["result_summary_fn"]("art-n1"), ensure_ascii=False)
     assert "Loop" in said, said
