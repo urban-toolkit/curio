@@ -5,8 +5,11 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import pytest
+
 from utk_curio.backend.app.agents.domain import node_context
 from utk_curio.backend.app.execution import runtime_journal
+from utk_curio.backend.tests._support.short_keys import CUT_FORMS
 
 KEY = "4242"
 PID = "proj-ctx"
@@ -164,6 +167,19 @@ class TestTheRuntimeBlock:
         )
         runtime = node_context.compose_node_context(KEY, PID, _spec(), "n1", reader=OWNER)["runtime"]
         assert len(runtime["message"]) <= 240
+
+    @pytest.mark.parametrize("form", CUT_FORMS)
+    def test_the_end_of_the_message_kept_holds_no_key(self, tmp_curio, form):
+        from utk_curio.backend.tests._support.short_keys import LONG, PLAIN_SHORT, at_the_cut, holds_a_part
+        from utk_curio.common import redaction
+
+        runtime_journal.record_browser_execution(
+            KEY, PID, "n1", status="error", message=at_the_cut(form, 1000, 240, end=True),
+        )
+        message = node_context.compose_node_context(KEY, PID, _spec(), "n1", reader=OWNER)["runtime"]["message"]
+        assert message and len(message) <= 240
+        assert not redaction.holds(message, [PLAIN_SHORT]), message[:40]
+        assert not holds_a_part(message, LONG), message[:40]
 
 
 class TestTheRunAndTheRenderTogether:

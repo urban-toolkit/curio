@@ -748,7 +748,5 @@ def read(run: RunSkills, params) -> tuple[str, str]:
     if (name, path) in run.files_read:
         return "ok", agent_text.message("skills.file-already-read", name=name, path=path)
     run.files_read.append((name, path))
-    text = (skill.folder / path).read_text(encoding="utf-8", errors="replace").rstrip("\n")
-    if len(text) > tools.TOOL_RESULT_MAX_CHARS:
-        text = text[:tools.TOOL_RESULT_MAX_CHARS] + "\n" + agent_text.message("tools.result-truncated")
+    text = tools._truncate((skill.folder / path).read_text(encoding="utf-8", errors="replace").rstrip("\n"))
     return "ok", f"<skill_file name={quoteattr(name)} path={quoteattr(path)}>\n{text}\n</skill_file>"

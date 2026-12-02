@@ -28,12 +28,12 @@ start is kept with no more of it read, :func:`redact_tail` when its end is
 kept, and :func:`redact_lines` a line at a time, as what a node printed is
 kept; so is one whose escapes still change it after
 :data:`DECODE_BUDGET`, or whose whole pieces take more than
-:data:`PIECES_BUDGET` to look for. A text kept so is cut again where white
-space stands (:func:`cut_at_space`) when the keys known then may not be
-those it was kept with: a text that holds no key holds none once cut
-there, whatever the keys. A key a keyless server takes in a real
-one's place (:data:`PLACEHOLDERS`) is no secret: nothing is taken out for
-it.
+:data:`PIECES_BUDGET` to look for. :func:`kept_cut` is the rule for a cut
+of a kept or shown text: the keys known taken out first, then a cut where
+white space stands (:func:`cut_at_space`), which makes no key of a text
+that holds none, whatever the keys, then the cut read again for the keys
+known. A key a keyless server takes in a real one's place
+(:data:`PLACEHOLDERS`) is no secret: nothing is taken out for it.
 """
 
 from __future__ import annotations
@@ -148,9 +148,11 @@ def written_forms(value: str) -> set[str]:
     """*value* as written, as a URL writes it (``quote`` with nothing safe,
     and ``quote_plus``, as ``urlencode`` writes a query, each with its
     escapes in capitals and in small letters), and as JSON writes it in a
-    string (with ``/`` as written and as ``\\/``)."""
+    string (with ``/`` as written and as ``\\/``). A value of any
+    characters has its forms: a surrogate with no pair is escaped in a URL
+    as UTF-8 writes its code."""
     forms = {value}
-    for encoded in (quote(value, safe=""), quote_plus(value)):
+    for encoded in (quote(value, safe="", errors="surrogatepass"), quote_plus(value, errors="surrogatepass")):
         head, *escapes = encoded.split("%")
         forms |= {encoded, head + "".join("%" + escape[:2].lower() + escape[2:] for escape in escapes)}
     in_json = json.dumps(value)[1:-1]
@@ -613,9 +615,7 @@ def cut_at_space(text: str, limit: int, *, end: bool = False) -> str:
     white space ends every whole piece of it (:func:`_at_edge`), so each
     word of what is kept is the word it was in the whole, read the same
     way: a text that holds no value in a form the redactor reads holds none
-    once cut so, whatever the values. A text kept before, with the keys its
-    run was handed, is cut so when the keys a later look-up finds may not
-    be those."""
+    once cut so, whatever the values. :func:`kept_cut` cuts so."""
     if limit <= 0:
         return ""
     if len(text) <= limit:
@@ -629,18 +629,52 @@ def cut_at_space(text: str, limit: int, *, end: bool = False) -> str:
     return text[:last.start()] if last is not None else ""
 
 
+def kept_cut(
+    text: str | None, values: Mapping[str, str] | None, limit: int, *, end: bool = False,
+    anew: bool = False, template: str = REDACTED_TEMPLATE,
+) -> str:
+    """The one rule for a cut of a text that is kept or shown: at most
+    *limit* characters of *text*, its start, or its end with *end*, holding
+    none of *values* in a form the redactor reads. Each value is taken out
+    of the whole first, wherever :func:`redact` finds it, so the cut splits
+    none of those; then the text is cut where white space stands
+    (:func:`cut_at_space`), which makes no value of a text that holds none;
+    then each value shorter than :data:`MIN_REDACT_CHARS` is taken out of
+    the cut where it stands whole (:func:`redact_text`), and the cut is cut
+    so again when that made it longer. A cut that still holds a value in a
+    form the redactor reads (:func:`_held_name`), cut or not, is replaced
+    whole by *template* for the value's name.
+
+    With *anew*, for a text kept before and *values* looked up since,
+    nothing is taken out in place: the text is cut where white space
+    stands, and a cut that holds one of *values* is replaced whole. With no
+    values, the cut alone. As :func:`cut_at_space`, it may keep nothing: it
+    always does when the text, once *values* are taken out of it (none with
+    *anew*), is longer than *limit* and no white space stands where a cut
+    may be."""
+    out = "" if text is None else str(text)
+    secrets = _secrets(values)
+    if secrets and not anew:
+        out = redact(out, secrets, template=template) or ""
+    cut = cut_at_space(out, limit, end=end)
+    if not secrets:
+        return cut
+    if not anew:
+        cut = cut_at_space(redact_text(cut, secrets, template=template) or "", limit, end=end)
+    name = _held_name(cut, secrets)
+    return cut if name is None else template.format(name=name)[:limit]
+
+
 def redact_cut(
     text: str | None, values: Mapping[str, str] | None, limit: int, *, template: str = REDACTED_TEMPLATE,
-    at_space: bool = False,
 ) -> str:
     """*text* as a text kept to *limit* characters keeps it: redacted
     (:func:`redact_text`), then cut. A cut can end a longer word right after
     a short value that the word held only as a part of it, which then stands
     whole at the end: a cut that holds a value so (:func:`_held_name`) is
-    replaced whole by *template* for the value's name. With *at_space*, it
-    is cut where white space stands (:func:`cut_at_space`)."""
+    replaced whole by *template* for the value's name."""
     kept = redact_text("" if text is None else str(text), values, template=template) or ""
-    cut = cut_at_space(kept, limit) if at_space else kept[:limit]
+    cut = kept[:limit]
     if cut == kept or not _secrets(values):
         return cut
     name = _held_name(cut, values)
@@ -649,7 +683,6 @@ def redact_cut(
 
 def redact_tail(
     text: str | None, values: Mapping[str, str] | None, limit: int, *, template: str = REDACTED_TEMPLATE,
-    at_space: bool = False,
 ) -> str:
     """The last *limit* characters of *text*, as a text kept to its end keeps
     them: each value :func:`redact` finds taken out of the whole first, so
@@ -662,13 +695,9 @@ def redact_tail(
     written form of a long value, only the tail is read, which *limit*
     bounds, never the whole by :func:`redact_text`, which would replace a
     long text whole past its budget: what a node printed is read so where it
-    is made (:func:`redact_lines`, and the sandbox's stderr). With
-    *at_space*, it is cut where white space stands (:func:`cut_at_space`)."""
+    is made (:func:`redact_lines`, and the sandbox's stderr)."""
     out = redact("" if text is None else str(text), values, template=template) or ""
-    if at_space:
-        tail = cut_at_space(out, limit, end=True)
-    else:
-        tail = out[-limit:] if limit > 0 else ""
+    tail = out[-limit:] if limit > 0 else ""
     if not _secrets(values):
         return tail
     name = _held_name(tail, values)

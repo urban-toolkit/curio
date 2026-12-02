@@ -182,3 +182,14 @@ class TestSummary:
     def test_respects_its_limit(self):
         out = ft.summary(SELF_RAISED, limit=80)
         assert len(out) <= 80
+
+
+class TestALineKeptToItsBudget:
+    def test_a_line_longer_than_its_budget_keeps_only_whole_words(self):
+        from utk_curio.backend.tests._support.short_keys import LONG, error_line_across, holds_a_part
+
+        line = error_line_across(200)
+        for out in (ft.excerpt(line, limit=200), ft.summary(line, limit=200)):
+            assert out and len(out) <= 200
+            assert not holds_a_part(out, LONG), out
+            assert set(out.removesuffix("…").split()) <= set(line.split()), out

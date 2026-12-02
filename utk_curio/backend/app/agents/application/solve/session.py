@@ -19,6 +19,7 @@ from utk_curio.backend.app.agents.application import delegation
 from utk_curio.backend.app.agents.application import source_grounding
 from utk_curio.backend.app.agents.application.errors import AgentServiceError
 from utk_curio.backend.app.agents.domain import content
+from utk_curio.backend.app.agents.domain import kept_text
 from utk_curio.backend.app.agents.domain import upstream_schema
 from utk_curio.backend.app.agents.domain.counts import count_label
 from utk_curio.backend.app.agents.domain.manifest import AgentManifest
@@ -647,7 +648,9 @@ def _session_waiting_summary(results: dict, targets: list) -> list[dict]:
     that used to end a run; naming it is how the user learns the session is
     waiting for them rather than stuck. What its source waits for rides along
     (``sourceWait``, the remedy's): a pick, or the user's ask for another
-    search when its Dataset Finder found no usable source.
+    search when its Dataset Finder found no usable source. The reason is
+    the start of the node's, kept by the one rule for a kept text
+    (``kept_text.kept``).
     """
     out: list[dict] = []
     for node_id in targets:
@@ -661,7 +664,7 @@ def _session_waiting_summary(results: dict, targets: list) -> list[dict]:
         out.append({
             "nodeId": node_id,
             "kind": kind,
-            "reason": str(result.get("reason") or result.get("error") or "")[:200],
+            "reason": kept_text.kept(result.get("reason") or result.get("error"), None, 200),
             **({"attachmentId": (remedy or {}).get("attachmentId")} if remedy else {}),
             **({"sourceWait": remedy["sourceWait"]} if kind == "dataset-selection" and remedy.get("sourceWait") else {}),
         })
