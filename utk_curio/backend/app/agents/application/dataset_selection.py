@@ -9,6 +9,7 @@ and import order between siblings cannot matter.
 from __future__ import annotations
 
 import logging
+import threading
 
 from utk_curio.backend.app.agents.application import askers as agents_askers
 from utk_curio.backend.app.agents.application import attachments
@@ -848,7 +849,7 @@ def _waits_for_the_running_solve(user_key: str, project_id: str, finder: str | N
     it. The latest pick on a loader is the one built."""
     running = _the_running_solve(user_key, project_id)
     return running is not None and agents_agent_jobs.after_its_end(
-        running, f"the build of {node_id} from its pick",
+        running, _the_build_of(project_id, node_id),
         _built_once_it_ends(user_key, project_id, finder, node_id, rows, state, guest=guest),
     )
 
@@ -862,12 +863,17 @@ def _built_once_it_ends(user_key: str, project_id: str, finder: str | None, node
     taken on again (``askers.as_asked``), for the visitor who picked, in a
     context of the app, and only while the Finder's record still holds that
     pick: a pick recorded since builds from its own. Refused a place among
-    the person's background jobs, it waits again, for the end of one of
-    theirs (:func:`_waits_for_a_place`). The Finder's record then says what
-    came of it (``next``, :func:`_what_comes_next`), as after a pick outside
-    a Solve: the builder writing the loader, what it waits for, or why the
-    build could not start."""
+    the person's background jobs, it waits again, for the first of theirs
+    this process runs to end (:func:`_waits_for_a_place`). The Finder's
+    record says what came of it (``next``, :func:`_what_comes_next`), as
+    after a pick outside a Solve: the builder writing the loader, the job it
+    waits for, said before it waits, or why the build could not start, a
+    place held only by jobs another backend process runs among them."""
     taken = agents_askers.asking()
+
+    def _say(after: str) -> None:
+        if finder:
+            _keep_what_comes_next(user_key, project_id, finder, state, after)
 
     def _build() -> None:
         with agents_askers.as_asked(taken):
@@ -878,30 +884,45 @@ def _built_once_it_ends(user_key: str, project_id: str, finder: str | None, node
             ) or {}
             if outcome.get("status") == SOLVE_RUNNING:
                 return
-            if outcome.get("httpStatus") == 429 and _waits_for_a_place(user_key, node_id, built):
-                after = _sentence(BUILT_ONCE_A_JOB_ENDS)
-            else:
-                after = _what_comes_next(user_key, rows, state, outcome, None)
             if outcome.get("status") != "delegating":
                 log.warning("The build of node %s from its pick did not start once the Solve ended: %s",
                             node_id, outcome.get("reason") or outcome.get("status"))
-            if finder:
-                _keep_what_comes_next(user_key, project_id, finder, state, after)
+            theirs = [job for job in agents_agent_jobs.live_jobs() if job.user_key == user_key]
+            if outcome.get("httpStatus") == 429 and theirs:
+                _say(_sentence(BUILT_ONCE_A_JOB_ENDS))
+                if _waits_for_a_place(theirs, project_id, node_id, built):
+                    return
+            _say(_what_comes_next(user_key, rows, state, outcome, None))
 
     built = job_registry.in_app_context(visitor_copies.carrying(_build))
     return built
 
 
-def _waits_for_a_place(user_key: str, node_id: str, then) -> bool:
-    """Whether a background job of the person *user_key* runs in this
-    process, *then*, the build of the loader *node_id* refused a place among
-    their jobs (``agent_jobs.MAX_ACTIVE_JOBS_PER_USER``), then waiting for its
-    end (``agent_jobs.after_its_end``) to start again. False when none does,
-    as when the jobs that hold their places run in another backend process."""
-    return any(
-        agents_agent_jobs.after_its_end(job, f"the build of {node_id} from its pick", then)
-        for job in agents_agent_jobs.live_jobs() if job.user_key == user_key
-    )
+def _the_build_of(project_id: str, node_id: str) -> str:
+    """What the build of the loader *node_id* of the dataflow *project_id*
+    from its pick waits for a job's end as (``agent_jobs.after_its_end``'s
+    key): one waiting build of a loader, the latest."""
+    return f"the build of {node_id} in {project_id} from its pick"
+
+
+def _waits_for_a_place(jobs: list, project_id: str, node_id: str, then) -> bool:
+    """Whether *then*, the build of the loader *node_id* of the dataflow
+    *project_id* refused a place among its person's background jobs
+    (``agent_jobs.MAX_ACTIVE_JOBS_PER_USER``), waits for the end of *jobs*,
+    theirs, that this process runs (``agent_jobs.after_its_end``): it starts
+    again once, when the first of them ends. False when every one of them
+    ended already."""
+    guard, started = threading.Lock(), []
+
+    def _first() -> None:
+        with guard:
+            if started:
+                return
+            started.append(True)
+        then()
+
+    key = _the_build_of(project_id, node_id)
+    return any([agents_agent_jobs.after_its_end(job, key, _first) for job in jobs])
 
 
 def _still_picked(user_key: str, project_id: str, finder: str | None, state: dict) -> bool:

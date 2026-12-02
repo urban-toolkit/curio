@@ -1886,10 +1886,10 @@ class SolveBatch:
                 node_type=node.get("type"), base=self.solve_ground,
                 extra_texts=(str(node.get("goal") or ""),), is_data_loading=True,
             )
+            inputs["sourceGrounding"] = agents_grounding._source_grounding_inputs(ctx)
             confirmed = source_grounding.picks_listed(
                 agents_dataset_resolution.confirmed_source(wave_spec, node_id, user_key=self.user_key), ctx,
             )
-            inputs["sourceGrounding"] = agents_grounding._source_grounding_inputs(ctx)
             if confirmed is not None:
                 # The source the user picked, which the gate holds this
                 # content to (:meth:`_gate_unverified`), as the verified

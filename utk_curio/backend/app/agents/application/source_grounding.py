@@ -1414,11 +1414,10 @@ def picks_listed(confirmed: object, ctx: GroundingContext | None) -> object:
     as *ctx* read it. With no such read yet, a pick *ctx*'s listing does not
     hold, such as a download that landed since, has the listing read again
     first, once, and kept in *ctx* as the gate keeps it
-    (:func:`_read_catalog_for`), so what the builder is handed of the
-    listing (``grounding._source_grounding_inputs``), read after, holds it
-    too. A pick the listing no longer holds, such as a dataset deleted since,
-    is one no code can load. None when no pick is left; *confirmed* itself
-    when it holds no catalog pick, or the listing could not be read."""
+    (:func:`_read_catalog_for`). A pick the listing no longer holds, such as
+    a dataset deleted since, is one no code can load. None when no pick is
+    left; *confirmed* itself when it holds no catalog pick, or the listing
+    could not be read."""
     picks = confirmed.get("picks") if isinstance(confirmed, dict) else None
     picked = confirmed_dataset_ids(confirmed)
     if ctx is None or not picked:
