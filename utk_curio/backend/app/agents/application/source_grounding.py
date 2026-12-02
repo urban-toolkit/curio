@@ -338,6 +338,10 @@ class GroundingContext:
     #: Finder is told nothing of what the loader names
     #: (``grounding.unlisted_named``).
     catalog_read: bool = True
+    #: The Data Catalog ids the last read of the listing again gave
+    #: (:func:`_read_again`), which the gate refuses code by
+    #: (:func:`_picks_left_out`); None until a read again works.
+    listed_now: frozenset[str] | None = None
 
 
 @dataclass(frozen=True)
@@ -1404,19 +1408,20 @@ def confirmed_dataset_ids(confirmed: object) -> set[str]:
 def picks_listed(confirmed: object, ctx: GroundingContext | None) -> object:
     """*confirmed*, the source the user confirmed for a loader, in the shape
     :func:`confirmed_dataset_ids` reads, as its builder is handed it: with
-    only the catalog picks the Data Catalog lists, read again as the gate
-    reads it before it refuses code that leaves a pick out
-    (:func:`_picks_left_out`), else as *ctx* read it. A pick the listing no
-    longer holds, such as a dataset deleted since, is one no code can load.
-    None when no pick is left; *confirmed* itself when it holds no catalog
-    pick, or the listing could not be read."""
+    only the catalog picks the Data Catalog lists, as the gate's last read of
+    the listing again gave it, the read it refuses code that leaves a pick
+    out by (``GroundingContext.listed_now``, :func:`_picks_left_out`), else
+    as *ctx* read it; it reads nothing itself. A pick the listing no longer
+    holds, such as a dataset deleted since, is one no code can load. None
+    when no pick is left; *confirmed* itself when it holds no catalog pick,
+    or the listing could not be read."""
     picks = confirmed.get("picks") if isinstance(confirmed, dict) else None
     if ctx is None or not confirmed_dataset_ids(confirmed):
         return confirmed
-    now = _read_again(ctx)
-    if now is None and not ctx.catalog_read:
+    if ctx.listed_now is None and not ctx.catalog_read:
         return confirmed
-    listed = {bare_dataset_id(dataset_id) for dataset_id in (ctx.catalog_ids if now is None else now[1])}
+    listed = {bare_dataset_id(dataset_id)
+              for dataset_id in (ctx.catalog_ids if ctx.listed_now is None else ctx.listed_now)}
     kept = [pick for pick in picks if not (isinstance(pick, dict) and pick.get("datasetId"))
             or bare_dataset_id(str(pick["datasetId"])) in listed]
     if len(kept) == len(picks):
@@ -2217,15 +2222,19 @@ def _read_catalog_for(refs: list[SourceRef], ctx: GroundingContext) -> object:
 
 def _read_again(ctx: GroundingContext) -> tuple[dict, dict] | None:
     """What the Data Catalog lists now, ``(by path, by id)``, as *ctx*'s
-    reader of it reads it again (``read_catalog``); None with no reader, or
-    a read that fails, which leaves the catalog read before to judge."""
+    reader of it reads it again (``read_catalog``), its ids kept as *ctx*'s
+    ``listed_now``; None with no reader, or a read that fails, which leaves
+    the catalog read before to judge."""
     if ctx.read_catalog is None:
         return None
     try:
         read = ctx.read_catalog()
     except Exception:  # noqa: BLE001 - the catalog read before still judges
         return None
-    return read or None
+    if not read:
+        return None
+    ctx.listed_now = frozenset(read[1])
+    return read
 
 
 def check_grounding(code: object, engine: str | None, ctx: GroundingContext) -> GroundingVerdict:

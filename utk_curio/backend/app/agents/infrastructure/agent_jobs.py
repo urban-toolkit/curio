@@ -214,7 +214,7 @@ def release_job(job: Job) -> None:
 
 def after_its_end(job: Job, key: str, then: Callable[[], None]) -> bool:
     """Run *then* once the live *job* ends, as the build of a pick made while
-    a Solve runs waits for that Solve: on the thread that ends it, once it is
+    a Solve runs waits for that Solve: on a thread of its own, once the job is
     live no more and its attachment and its place in its user's cap are free,
     and before whoever follows the job hears that it ended; the latest *then*
     of one *key* in place of an earlier one. False, keeping nothing, when the

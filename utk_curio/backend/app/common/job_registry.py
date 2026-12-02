@@ -408,9 +408,9 @@ class JobRegistry:
 
     @staticmethod
     def after_its_end(job: Job, key: str, then: Callable[[], None]) -> bool:
-        """Run *then* once the live *job* ends (:meth:`_end`), on the thread
-        that ends it, the latest *then* of one *key* in place of an earlier
-        one. False, keeping nothing, when *job* is live no more."""
+        """Run *then* once the live *job* ends (:meth:`_end`), the latest
+        *then* of one *key* in place of an earlier one. False, keeping
+        nothing, when *job* is live no more."""
         with job.lock:
             if not job.live:
                 return False
@@ -421,7 +421,9 @@ class JobRegistry:
     def _end(job: Job, status: str) -> None:
         """End *job*: it is live no more and its place in its user's cap is
         given back, then what waits for its end runs (:meth:`after_its_end`),
-        each on its own, and then whoever follows it hears that it ended."""
+        and then whoever follows it hears that it ended. What waits runs on a
+        thread of its own: whoever ends a job, a refused start among them,
+        may hold a lock it takes (:meth:`_after_the_end`)."""
         with job.lock:
             job.status = status
             job.finished_at = time.time()
@@ -430,12 +432,31 @@ class JobRegistry:
             job.waiting.clear()
         if job.place is not None:
             job.place.release()
-        for then in waiting:
-            try:
-                then()
-            except Exception:  # what waits for a job never keeps its end from its followers
-                log.error("job %s (%s): what waited for its end failed:\n%s", job.job_id, job.kind,
-                          logged_text(traceback.format_exc(), job.redact_values))
+        if not waiting:
+            JobRegistry._tell_its_end(job)
+            return
+        threading.Thread(
+            target=JobRegistry._after_the_end, args=(job, waiting), daemon=True,
+            name=f"job-{job.kind}-{job.job_id[:8]}-after-its-end",
+        ).start()
+
+    @staticmethod
+    def _after_the_end(job: Job, waiting: list[Callable[[], None]]) -> None:
+        """Run what waited for *job*'s end, each on its own, then tell whoever
+        follows *job* that it ended."""
+        try:
+            for then in waiting:
+                try:
+                    then()
+                except Exception:  # what waits for a job never keeps its end from its followers
+                    log.error("job %s (%s): what waited for its end failed:\n%s", job.job_id, job.kind,
+                              logged_text(traceback.format_exc(), job.redact_values))
+        finally:
+            JobRegistry._tell_its_end(job)
+
+    @staticmethod
+    def _tell_its_end(job: Job) -> None:
+        """Tell whoever follows *job* that it ended."""
         with job.lock:
             for q in job.subscribers:
                 q.put(_SENTINEL)
