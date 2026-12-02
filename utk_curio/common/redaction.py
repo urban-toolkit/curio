@@ -28,7 +28,10 @@ start is kept with no more of it read, :func:`redact_tail` when its end is
 kept, and :func:`redact_lines` a line at a time, as what a node printed is
 kept; so is one whose escapes still change it after
 :data:`DECODE_BUDGET`, or whose whole pieces take more than
-:data:`PIECES_BUDGET` to look for. A key a keyless server takes in a real
+:data:`PIECES_BUDGET` to look for. A text kept so is cut again where white
+space stands (:func:`cut_at_space`) when the keys it was kept without may
+not be the keys known then: a cut there makes no key of what it holds,
+whatever the keys. A key a keyless server takes in a real
 one's place (:data:`PLACEHOLDERS`) is no secret: nothing is taken out for
 it.
 """
@@ -597,16 +600,47 @@ def redact_text(
     return whole if whole is not None else template.format(name=name)
 
 
+#: White space: where a cut of a text splits no word and no escape
+#: (:func:`cut_at_space`).
+_SPACE = re.compile(r"\s")
+
+
+def cut_at_space(text: str, limit: int, *, end: bool = False) -> str:
+    """At most *limit* characters of *text*, its start, or its end with
+    *end*, cut where white space stands, or nothing when none stands where
+    a cut may be. No escape a reading of a text reads holds white space
+    (:func:`_each_reading`), and white space ends every whole piece of it
+    (:func:`_at_edge`), so each word of what is kept is the word it was in
+    the whole, read the same way: a text that holds no value in a form the
+    redactor reads holds none once cut so, whatever the values. A text kept
+    before, with the keys its run was handed, is cut so when the keys a
+    later look-up finds may not be those."""
+    if limit <= 0:
+        return ""
+    if len(text) <= limit:
+        return text
+    if end:
+        found = _SPACE.search(text, len(text) - limit - 1)
+        return text[found.end():] if found else ""
+    last = None
+    for last in _SPACE.finditer(text, 0, limit + 1):
+        pass
+    return text[:last.start()] if last is not None else ""
+
+
 def redact_cut(
     text: str | None, values: Mapping[str, str] | None, limit: int, *, template: str = REDACTED_TEMPLATE,
+    at_space: bool = False,
 ) -> str:
     """*text* as a text kept to *limit* characters keeps it: redacted
     (:func:`redact_text`), then cut. A cut can end a longer word right after
     a short value that the word held only as a part of it, which then stands
     whole at the end: a cut that holds a value so (:func:`_held_name`) is
-    replaced whole by *template* for the value's name."""
+    replaced whole by *template* for the value's name. With *at_space*, it
+    is cut where white space stands (:func:`cut_at_space`), which makes no
+    value of what it holds, whatever the values."""
     kept = redact_text("" if text is None else str(text), values, template=template) or ""
-    cut = kept[:limit]
+    cut = cut_at_space(kept, limit) if at_space else kept[:limit]
     if cut == kept or not _secrets(values):
         return cut
     name = _held_name(cut, values)
@@ -615,6 +649,7 @@ def redact_cut(
 
 def redact_tail(
     text: str | None, values: Mapping[str, str] | None, limit: int, *, template: str = REDACTED_TEMPLATE,
+    at_space: bool = False,
 ) -> str:
     """The last *limit* characters of *text*, as a text kept to its end keeps
     them: each value :func:`redact` finds taken out of the whole first, so
@@ -627,9 +662,14 @@ def redact_tail(
     written form of a long value, only the tail is read, which *limit*
     bounds, never the whole by :func:`redact_text`, which would replace a
     long text whole past its budget: what a node printed is read so where it
-    is made (:func:`redact_lines`, and the sandbox's stderr)."""
+    is made (:func:`redact_lines`, and the sandbox's stderr). With
+    *at_space*, it is cut where white space stands (:func:`cut_at_space`),
+    which makes no value of what it holds, whatever the values."""
     out = redact("" if text is None else str(text), values, template=template) or ""
-    tail = out[-limit:] if limit > 0 else ""
+    if at_space:
+        tail = cut_at_space(out, limit, end=True)
+    else:
+        tail = out[-limit:] if limit > 0 else ""
     if not _secrets(values):
         return tail
     name = _held_name(tail, values)

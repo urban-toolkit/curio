@@ -194,8 +194,9 @@ class VerifiedRounds:
         self.previous_attempt: str | None = None
         self.previous_error: str | None = None
         # The keys the run whose failure the previous error tells of was
-        # handed, as it was handed them: what the loop says of that failure
-        # holds none of them (step 5.37).
+        # handed, as it was handed them, or, for the error a pass starts from,
+        # those its code names when it starts: what the loop says of that
+        # failure holds none of them (step 5.37).
         self.previous_keys: dict | None = None
         # The kind of the refusal the next round answers, when a check refused.
         self.refused: str | None = None
@@ -328,9 +329,13 @@ class VerifiedRounds:
                 f": {failure_text.summary(recorded_failure['stderr'], limit=200)}"
             )
             # Its end, holding none of the keys the code that failed, the
-            # node's, was handed (step 5.37).
+            # node's, names now, cut where white space stands: the record was
+            # kept holding none of the keys its run was handed, which may have
+            # been saved anew or removed since (step 5.37).
             self.previous_keys = self._keys_of(self.node.get("content"), touch=False)
-            self.previous_error = redaction.redact_tail(str(recorded_failure["stderr"]), self.previous_keys, 2000)
+            self.previous_error = redaction.redact_tail(
+                str(recorded_failure["stderr"]), self.previous_keys, 2000, at_space=True,
+            )
 
     def _seed_from_carry_forward(self) -> None:
         carry_forward = self.carry_forward
@@ -344,10 +349,14 @@ class VerifiedRounds:
             self.previous_attempt = (
                 str(carry_forward.get("code") or "")[:6000] or self.previous_attempt
             )
-            # Its end, holding none of the keys the code it carries names
-            # (step 5.37).
+            # Its end, holding none of the keys the code it carries names, cut
+            # where white space stands: the attempt was kept holding none of
+            # the keys its run was handed, which may have been saved anew since,
+            # or be named past the end of the code it carries (step 5.37).
             self.previous_keys = self._keys_of(carry_forward.get("code"), touch=False)
-            self.previous_error = redaction.redact_tail(str(carry_forward["error"]), self.previous_keys, 2000)
+            self.previous_error = redaction.redact_tail(
+                str(carry_forward["error"]), self.previous_keys, 2000, at_space=True,
+            )
             self.refused = str(carry_forward.get("kind") or "") or None
             self.rounds_trace.append(
                 "carrying forward the previous attempt's error: "
@@ -487,23 +496,26 @@ class VerifiedRounds:
 
     def _record_failed_round(self, kind: str, refusal: str, *, trace: str | None = None,
                              trace_limit: int = 200, source: str | None = None,
-                             prose: bool = False, keys=None):
+                             prose: bool = False, keys=None, at_space: bool = False):
         """Set the round's verdict, relay it, write the trace line and the
         attempt; the caller decides what the next round carries. Each keeps
         the refusal's start, holding none of *keys*, those a run whose
-        failure it tells of was handed (``redaction.redact_cut``)."""
+        failure it tells of was handed (``redaction.redact_cut``), cut where
+        white space stands with *at_space*, for a refusal that quotes a
+        failure kept before."""
         self.verdict_result = {
-            "verdict": "fail", "evidence": {"kind": kind, "detail": redaction.redact_cut(refusal, keys, 2000)},
+            "verdict": "fail",
+            "evidence": {"kind": kind, "detail": redaction.redact_cut(refusal, keys, 2000, at_space=at_space)},
         }
         yield "round_verdict", {"round": self.rounds_used, "verdict": "fail"}
         self.rounds_trace.append(
             f"round {self.rounds_used}: fail "
-            f"({trace if trace is not None else redaction.redact_cut(refusal, keys, trace_limit)})"
+            f"({trace if trace is not None else redaction.redact_cut(refusal, keys, trace_limit, at_space=at_space)})"
         )
         attempt = {
             "round": self.rounds_used, "contentSha256": agents_rounds._content_sha(self.candidate),
             "verdict": "fail", "kind": kind,
-            "detail": redaction.redact_cut(refusal, keys, agents_budgets.ATTEMPT_DETAIL_CHARS),
+            "detail": redaction.redact_cut(refusal, keys, agents_budgets.ATTEMPT_DETAIL_CHARS, at_space=at_space),
             "source": source or (self.start_source if self.use_current else "generated"),
             **agents_rounds._attempt_code_field(self.candidate, prose=prose),
         }
@@ -652,13 +664,17 @@ class VerifiedRounds:
         if not agents_rounds._same_code(self.candidate, self.previous_attempt):
             return None
         # What it says of the failure it repeats holds none of the keys the
-        # attempt that failed was handed (step 5.37).
+        # attempt that failed was handed (step 5.37). That failure was kept
+        # before, and a pass that starts from it looks its keys up anew, so it
+        # is cut where white space stands, which makes no key of what it holds.
         keys = self._failed_keys()
         detail = agent_text.message(
-            "solve.repeated-attempt", previous_error=redaction.redact_cut(self.previous_error or "", keys, 400),
+            "solve.repeated-attempt",
+            previous_error=redaction.redact_cut(self.previous_error or "", keys, 400, at_space=True),
         )
         yield from self._record_failed_round(
             "repeated-attempt", detail, trace="repeated the previous attempt", source="generated", keys=keys,
+            at_space=True,
         )
         self.repeats += 1
         if self.repeats >= agents_budgets.MAX_REPEATED_ATTEMPTS:
@@ -670,7 +686,9 @@ class VerifiedRounds:
             # stuck model cannot spend fifteen minutes of provider calls.
             detail = agent_text.message("solve.repeated-attempt-escalated", repeats=self.repeats, detail=detail)
             self.previous_error = detail
-            self.attempts[-1]["detail"] = redaction.redact_cut(detail, keys, agents_budgets.ATTEMPT_DETAIL_CHARS)
+            self.attempts[-1]["detail"] = redaction.redact_cut(
+                detail, keys, agents_budgets.ATTEMPT_DETAIL_CHARS, at_space=True,
+            )
             if self.repeats >= agents_budgets.MAX_REPEATED_ATTEMPTS_HARD:
                 self.stopped_by = "repeat"
                 return BREAK
@@ -758,7 +776,10 @@ class VerifiedRounds:
     def _failed_keys(self):
         """The keys the attempt that failed last was handed, as it was
         handed them, which what the loop says of its failure holds none of
-        (:attr:`previous_keys`)."""
+        (:attr:`previous_keys`); for the failure a pass starts from, those
+        its code names when the pass starts, which may not be those it was
+        kept without: it is cut where white space stands, as what a repeat
+        quotes of a failure is."""
         return self.previous_keys
 
     def _round_prior_outputs(self):
@@ -1408,7 +1429,11 @@ class VerifiedRounds:
         if state.get("state") != "awaiting":
             return None
         self.rounds_trace.append(f"awaiting another search: {str(state.get('detail') or '')[:160]}")
-        return self._awaiting_source(state, rounds=self.rounds_used, after=str(evidence.get("detail") or "")[:600],
+        # The start of its last round's failure, kept holding none of the
+        # keys that round was handed, cut where white space stands, which
+        # makes no key of what it holds (step 5.37).
+        after = redaction.cut_at_space(str(evidence.get("detail") or ""), 600)
+        return self._awaiting_source(state, rounds=self.rounds_used, after=after,
                                      stopped_by=self.stopped_by or "rounds")
 
     def _stopped(self) -> dict:
