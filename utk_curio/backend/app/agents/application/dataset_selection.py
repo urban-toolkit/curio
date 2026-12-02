@@ -866,9 +866,9 @@ def _built_once_it_ends(user_key: str, project_id: str, finder: str | None, node
     the person's background jobs, it waits again, for the first of theirs
     this process runs to end (:func:`_waits_for_a_place`). The Finder's
     record says what came of it (``next``, :func:`_what_comes_next`), as
-    after a pick outside a Solve: the builder writing the loader, the job it
-    waits for, said before it waits, or why the build could not start, a
-    place held only by jobs another backend process runs among them."""
+    after a pick outside a Solve: the builder writing the loader, the Solve
+    or the job it waits for, or why the build could not start, a place held
+    only by jobs another backend process runs among them."""
     taken = agents_askers.asking()
 
     def _say(after: str) -> None:
@@ -882,16 +882,11 @@ def _built_once_it_ends(user_key: str, project_id: str, finder: str | None, node
             outcome = _delegate_confirmed_fetch(
                 user_key, project_id, node_id, rows, state, guest=guest, finder=finder,
             ) or {}
-            if outcome.get("status") == SOLVE_RUNNING:
-                return
-            if outcome.get("status") != "delegating":
+            if outcome.get("status") not in ("delegating", SOLVE_RUNNING):
                 log.warning("The build of node %s from its pick did not start once the Solve ended: %s",
                             node_id, outcome.get("reason") or outcome.get("status"))
-            theirs = [job for job in agents_agent_jobs.live_jobs() if job.user_key == user_key]
-            if outcome.get("httpStatus") == 429 and theirs:
-                _say(_sentence(BUILT_ONCE_A_JOB_ENDS))
-                if _waits_for_a_place(theirs, project_id, node_id, built):
-                    return
+            if outcome.get("httpStatus") == 429 and _waits_for_a_place(user_key, project_id, node_id, built, _say):
+                return
             _say(_what_comes_next(user_key, rows, state, outcome, None))
 
     built = job_registry.in_app_context(visitor_copies.carrying(_build))
@@ -905,13 +900,17 @@ def _the_build_of(project_id: str, node_id: str) -> str:
     return f"the build of {node_id} in {project_id} from its pick"
 
 
-def _waits_for_a_place(jobs: list, project_id: str, node_id: str, then) -> bool:
+def _waits_for_a_place(user_key: str, project_id: str, node_id: str, then, say) -> bool:
     """Whether *then*, the build of the loader *node_id* of the dataflow
-    *project_id* refused a place among its person's background jobs
-    (``agent_jobs.MAX_ACTIVE_JOBS_PER_USER``), waits for the end of *jobs*,
-    theirs, that this process runs (``agent_jobs.after_its_end``): it starts
-    again once, when the first of them ends. False when every one of them
-    ended already."""
+    *project_id* refused a place among the background jobs of the person
+    *user_key* (``agent_jobs.MAX_ACTIVE_JOBS_PER_USER``), waits for one: for
+    the end of their jobs this process runs (``agent_jobs.after_its_end``),
+    starting again once, when the first of them ends, *say* told first that
+    it waits. A job that ended while it was told gave its place back, so
+    *then* starts at once. False when this process runs no job of theirs."""
+    theirs = [job for job in agents_agent_jobs.live_jobs() if job.user_key == user_key]
+    if not theirs:
+        return False
     guard, started = threading.Lock(), []
 
     def _first() -> None:
@@ -921,8 +920,11 @@ def _waits_for_a_place(jobs: list, project_id: str, node_id: str, then) -> bool:
             started.append(True)
         then()
 
+    say(_sentence(BUILT_ONCE_A_JOB_ENDS))
     key = _the_build_of(project_id, node_id)
-    return any([agents_agent_jobs.after_its_end(job, key, _first) for job in jobs])
+    if not all([agents_agent_jobs.after_its_end(job, key, _first) for job in theirs]):
+        _first()
+    return True
 
 
 def _still_picked(user_key: str, project_id: str, finder: str | None, state: dict) -> bool:
