@@ -20,8 +20,9 @@ many words, so it is found only where it stands as a whole piece of a text
 (:func:`_whole_spans`): from the start of a piece to the end of one, such
 as a URL's part, a URL's that a query value holds among them, a header's
 value, a word, or a run of them. A text that still holds a value once its
-URL escapes, its JSON escapes and its HTML character references are read,
-to their end, and its JSON escapes in part too (:func:`_each_reading`), is
+URL escapes, its JSON escapes, the escapes Python's ``repr`` writes and its
+HTML character references are read, to their end, and its JSON and
+``repr`` escapes in part too (:func:`_each_reading`), is
 replaced whole by :func:`redact_text`, the rule for a text that is kept, and
 :func:`redact_cut` keeps it so when it is cut, :func:`redact_head` when its
 start is kept with no more of it read, :func:`redact_tail` when its end is
@@ -104,6 +105,14 @@ _JSON_LETTERS = {'"': '"', "\\": "\\", "/": "/", "b": "\b", "f": "\f", "n": "\n"
 _JSON_ESCAPE_IN_PART = re.compile(r"\\(u[0-9a-fA-F]{4}|[\"\\/])")
 #: A backslash before a letter JSON escapes with it.
 _JSON_LETTER_ESCAPE = re.compile(r"\\[bfnrt]")
+#: An escape Python's ``repr`` writes in a text or bytes literal: a
+#: backslash, a quote, a letter (``\n``, ``\r``, ``\t``), or a character by
+#: its code in two, four or eight hex digits (``\xa0``).
+_REPR_ESCAPE = re.compile(r"\\(x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|[\\'\"nrt])")
+#: ``repr``'s escapes but those of a letter, read as written in part, as
+#: :data:`_JSON_ESCAPE_IN_PART` reads JSON's.
+_REPR_ESCAPE_IN_PART = re.compile(r"\\(x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|[\\'\"])")
+_REPR_LETTERS = {"\\": "\\", "'": "'", '"': '"', "n": "\n", "r": "\r", "t": "\t"}
 
 #: A word of a text: a run of characters that are neither white space nor
 #: the marks that set a word off in prose, JSON or markup (quotes, brackets
@@ -147,8 +156,9 @@ def _short_words(value: str) -> list[str]:
 def written_forms(value: str) -> set[str]:
     """*value* as written, as a URL writes it (``quote`` with nothing safe,
     and ``quote_plus``, as ``urlencode`` writes a query, each with its
-    escapes in capitals and in small letters), and as JSON writes it in a
-    string (with ``/`` as written and as ``\\/``). A value of any
+    escapes in capitals and in small letters), as JSON writes it in a
+    string (with ``/`` as written and as ``\\/``), and as Python's ``repr``
+    writes it in a text that holds it (:func:`_repr_forms`). A value of any
     characters has its forms: a surrogate with no pair is escaped in a URL
     as UTF-8 writes its code."""
     forms = {value}
@@ -157,6 +167,17 @@ def written_forms(value: str) -> set[str]:
         forms |= {encoded, head + "".join("%" + escape[:2].lower() + escape[2:] for escape in escapes)}
     in_json = json.dumps(value)[1:-1]
     forms |= {in_json, in_json.replace("/", "\\/")}
+    return forms | _repr_forms(value)
+
+
+def _repr_forms(value: str) -> set[str]:
+    """*value* as ``repr`` writes it inside the quotes of a longer text that
+    holds it: in single quotes, its ``'`` escaped, as in a text that holds
+    both quotes, and, for a value with no ``"``, in double quotes, its
+    ``'`` as written, as in a text that holds ``'`` alone."""
+    forms = {repr("'\"" + value)[4:-1]}
+    if '"' not in value:
+        forms.add(repr("'" + value)[2:-1])
     return forms
 
 
@@ -180,6 +201,31 @@ def _json_unescaped_in_part(text: str) -> str:
     """*text* with its JSON escapes read but those of a letter
     (:func:`_json_unescaped` with *in_part*)."""
     return _json_unescaped(text, in_part=True)
+
+
+def _repr_unescaped(text: str, *, in_part: bool = False) -> str:
+    """*text* with the escapes Python's ``repr`` writes read, wherever they
+    stand (:data:`_REPR_ESCAPE`): a backslash, a quote, a letter, and a
+    character written by its code. With *in_part*, those of a letter are
+    kept as written (:data:`_REPR_ESCAPE_IN_PART`). A code past the last
+    character is kept as written."""
+    if "\\" not in text:
+        return text
+
+    def _one(match: re.Match) -> str:
+        escape = match.group(1)
+        if escape[0] in "xuU":
+            code = int(escape[1:], 16)
+            return chr(code) if code <= 0x10FFFF else match.group(0)
+        return _REPR_LETTERS[escape]
+
+    return (_REPR_ESCAPE_IN_PART if in_part else _REPR_ESCAPE).sub(_one, text)
+
+
+def _repr_unescaped_in_part(text: str) -> str:
+    """*text* with ``repr``'s escapes read but those of a letter
+    (:func:`_repr_unescaped` with *in_part*)."""
+    return _repr_unescaped(text, in_part=True)
 
 
 class _Unsettled(Exception):
@@ -230,7 +276,8 @@ class Budget:
 
 def _each_reading(text: str, budget: Budget):
     """*text*, then each new reading of it, as each is made: its JSON escapes
-    read (:func:`_json_unescaped`), its HTML and XML character references
+    read (:func:`_json_unescaped`), the escapes Python's ``repr`` writes
+    (:func:`_repr_unescaped`), its HTML and XML character references
     (``html.unescape``), then its URL escapes by ``unquote``, each in turn,
     round after round until a round no longer changes it. Read again without
     the HTML references when a reading holds an ``&``, since reading them
@@ -238,10 +285,11 @@ def _each_reading(text: str, budget: Budget):
     and again by ``unquote_plus`` when a reading holds a ``+``. When a
     reading holds an escape of a letter (``\\n``), which a writer that
     escaped some backslashes and not others leaves before a letter it meant
-    as written, it is read once more the first way with JSON's escapes read
-    in part (:func:`_json_unescaped_in_part`). Raises :class:`_Unsettled`
-    once the decodings that changed it have read more than *budget* allows
-    and it still changes."""
+    as written, it is read once more the first way with JSON's and
+    ``repr``'s escapes read in part (:func:`_json_unescaped_in_part`,
+    :func:`_repr_unescaped_in_part`). Raises :class:`_Unsettled` once the
+    decodings that changed it have read more than *budget* allows and it
+    still changes."""
     seen = {text}
     yield text
     held = {"+": "+" in text, "&": "&" in text, "letter": bool(_JSON_LETTER_ESCAPE.search(text))}
@@ -253,7 +301,11 @@ def _each_reading(text: str, budget: Budget):
             continue
         url_decode = unquote_plus if plus else unquote
         json_decode = _json_unescaped_in_part if in_part else _json_unescaped
-        decoders = (json_decode, html.unescape, url_decode) if with_html else (json_decode, url_decode)
+        repr_decode = _repr_unescaped_in_part if in_part else _repr_unescaped
+        decoders = (
+            (json_decode, repr_decode, html.unescape, url_decode) if with_html
+            else (json_decode, repr_decode, url_decode)
+        )
         current = text
         while True:
             before = current
@@ -501,6 +553,29 @@ def _held_name(text: str, values: Mapping[str, str], budget: Budget | None = Non
     return None
 
 
+#: What stands for a value, in turn, when the mark for its name would hold
+#: one of the values sought: a mark that names none, a mark of no word, and
+#: nothing, which holds none.
+_FALLBACK_MARKS = ("«redacted»", "«…»", "")
+
+
+def _mark(
+    name: str, values: Mapping[str, str] | None, template: str = REDACTED_TEMPLATE, *,
+    limit: int | None = None, whole: str | None = None,
+) -> str:
+    """What stands for the value named *name* where a kept text held it, or
+    for the whole text: *whole* when given, else *template* for the name,
+    cut to *limit* when given. When that holds one of *values* in a form the
+    redactor reads (:func:`_held_name`), the first of
+    :data:`_FALLBACK_MARKS` that holds none. Every rule here takes a value
+    out through it."""
+    for mark in ([whole] if whole is not None else []) + [template.format(name=name), *_FALLBACK_MARKS]:
+        mark = mark if limit is None else mark[:max(limit, 0)]
+        if not mark or _held_name(mark, values or {}) is None:
+            return mark
+    return ""
+
+
 def holds(text: str, values: Iterable[str], *, budget: Budget | None = None) -> bool:
     """Whether *text* holds one of *values* in a form the redactor reads, as
     written or once its escapes are read to their end (:func:`_held_name`):
@@ -536,9 +611,12 @@ def redact(
         reverse=True,
     )
     out = text
+    marks: dict[str, str] = {}
     for form, name in ordered:
         if form in out:
-            out = out.replace(form, template.format(name=name))
+            if name not in marks:
+                marks[name] = _mark(name, values, template)
+            out = out.replace(form, marks[name])
     return out
 
 
@@ -564,9 +642,13 @@ def _redact_whole_pieces(text: str, values: Mapping[str, str], template: str, bu
         return text
     parts: list[str] = []
     reached = 0
+    marks: dict[str, str] = {}
     for start, end in sorted(_whole_spans(text, named, budget), key=lambda span: (span[0], -span[1])):
         if start >= reached:
-            parts += [text[reached:start], template.format(name=named[text[start:end]])]
+            name = named[text[start:end]]
+            if name not in marks:
+                marks[name] = _mark(name, values, template)
+            parts += [text[reached:start], marks[name]]
             reached = end
     return "".join([*parts, text[reached:]])
 
@@ -599,7 +681,7 @@ def redact_text(
         name = _held_name(out, values, budget)
     if name is None:
         return out
-    return whole if whole is not None else template.format(name=name)
+    return _mark(name, values, template, whole=whole)
 
 
 #: White space: where a cut of a text splits no word and no escape
@@ -662,7 +744,31 @@ def kept_cut(
     if not anew:
         cut = cut_at_space(redact_text(cut, secrets, template=template) or "", limit, end=end)
     name = _held_name(cut, secrets)
-    return cut if name is None else template.format(name=name)[:limit]
+    return cut if name is None else _mark(name, secrets, template, limit=limit)
+
+
+#: The line :func:`kept_line` keeps of a text when the one rule's cut keeps
+#: only white space of a text that holds more.
+UNBROKEN_LINE = "({chars} characters with no white space, not shown)"
+
+
+def kept_line(
+    text: object, values: Mapping[str, str] | None, limit: int, *, end: bool = False, anew: bool = False,
+    unbroken: Callable[[int], str] | None = None,
+) -> str:
+    """What is kept of *text* by the one rule for a kept or shown text
+    (:func:`kept_cut`), never only white space of a text that holds more:
+    when the cut keeps only white space of it, the line *unbroken* gives
+    for the text's length (:data:`UNBROKEN_LINE` by default) is kept in its
+    place, cut by the same rule with *anew*, so replaced whole when it
+    holds one of *values*. A text of nothing but white space is kept as
+    the cut keeps it."""
+    whole = "" if text is None else str(text)
+    cut = kept_cut(whole, values, limit, end=end, anew=anew)
+    if cut.strip() or not whole.strip():
+        return cut
+    line = unbroken(len(whole)) if unbroken is not None else UNBROKEN_LINE.format(chars=len(whole))
+    return kept_cut(line, values, limit, anew=True)
 
 
 def redact_cut(
@@ -678,7 +784,7 @@ def redact_cut(
     if cut == kept or not _secrets(values):
         return cut
     name = _held_name(cut, values)
-    return cut if name is None else template.format(name=name)[:limit]
+    return cut if name is None else _mark(name, values, template, limit=limit)
 
 
 def redact_tail(
@@ -701,7 +807,7 @@ def redact_tail(
     if not _secrets(values):
         return tail
     name = _held_name(tail, values)
-    return tail if name is None else template.format(name=name)[:limit]
+    return tail if name is None else _mark(name, values, template, limit=limit)
 
 
 def redact_head(

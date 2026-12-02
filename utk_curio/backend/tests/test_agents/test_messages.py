@@ -241,6 +241,8 @@ SHARED_WITH_USERS = {
     ("utk_curio/backend/app/execution/runtime_journal.py",
      "a node must return the data it produces, and nothing downstream can read an absent output"):
         "the run journal's reason for a node that returned nothing, which the node shows",
+    ("utk_curio/common/redaction.py", "characters with no white space, not shown)"):
+        "the line a run's report and a job's failure keep of a text no white space cuts, outside the agents",
 }
 
 

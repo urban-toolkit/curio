@@ -36,6 +36,7 @@ from utk_curio.backend.app.agents.application.turns import delegates as agents_d
 from utk_curio.backend.app.agents.application.turns import grounding as agents_grounding
 from utk_curio.backend.app.agents.application.turns import policy as agents_policy
 from utk_curio.backend.app.agents.application.turns import roster as agents_roster
+from utk_curio.backend.app.agents.domain import kept_text
 from utk_curio.backend.app.agents.domain import labels
 from utk_curio.backend.app.execution import node_names
 from utk_curio.backend.app.execution import workflow_spec
@@ -443,7 +444,7 @@ def _run_node_loop(
         ),
         # dev/133: an empty result is a failed round here too — the
         # per-node Solve is where the owner presses "solve this node".
-        result_summary_fn=agents_session._artifact_summary_fn(),
+        result_summary_fn=agents_session._artifact_summary_fn(keys),
         exec_user_key=user_key,
         acting_user=acting_user,
         # The datasets the loader it builds reads join its dataflow.
@@ -478,7 +479,7 @@ def _trail_lines(attempts: list, *, validated: bool = False) -> list[str]:
         elif why:
             line += f": {why}"
         if attempt.get("verdict") != "pass" and attempt.get("endpointEvidence"):
-            line += f" · endpoint: {str(attempt['endpointEvidence'])[:200]}"
+            line += f" · endpoint: {kept_text.kept(attempt['endpointEvidence'], None, 200)}"
         trail_lines.append(line)
     return trail_lines
 
@@ -653,7 +654,7 @@ def _conclude(user_key, project_id, attachment_id, session_id, spec, node, label
         doc_evidence = outcome.get("evidence") or {}
         if doc_evidence.get("documentUnchecked") and not doc_evidence.get("documentPassive"):
             text = (
-                f"Wrote nothing for {label!r}: {str(doc_evidence['documentUnchecked'])[:200]}. "
+                f"Wrote nothing for {label!r}: {kept_text.kept(doc_evidence['documentUnchecked'], None, 200)}. "
                 "Nothing unchecked is put into a node."
             )
         else:

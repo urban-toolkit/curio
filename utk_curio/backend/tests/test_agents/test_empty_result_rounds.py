@@ -454,3 +454,32 @@ class TestADatasetsOwnEmptyColumnsAreNotItsLoadersDoing:
         )
         assert [a["kind"] for a in outcome["attempts"]] == ["executed"], outcome["attempts"]
         assert outcome["verdict"] == "pass"
+
+    def test_a_column_its_dataset_holds_empty_is_its_own_whatever_its_name(
+        self, app, tmp_curio, tmp_path, monkeypatch,
+    ):
+        """The dataset's first rows are read as a Solve reads the loader's
+        result: a column the data holds empty is the data's, though its name
+        holds a saved key of whoever asked."""
+        from utk_curio.backend.app.agents.application.solve.batch import SolveBatch
+        from utk_curio.backend.app.execution import runner
+        from utk_curio.backend.app.users.connection_keys import default_store
+        from utk_curio.backend.tests._support.short_keys import PLAIN_SHORT
+
+        default_store().put(KEY, "pin", "api.example.org", PLAIN_SHORT)
+        data = tmp_path / "keyed.csv"
+        data.write_text(f"name,{PLAIN_SHORT},count\nLoop,,1\nPilsen,,2\nHyde Park,,3\n", encoding="utf-8")
+        loader = 'import pandas as pd\nreturn pd.read_csv(curio_data_path("imported.xkeyed"))'
+        monkeypatch.setattr(runner, "load_artifact_preview", lambda artifact_id, *args, **kwargs: {
+            "dataType": "dataframe",
+            "data": {"name": ["Loop", "Pilsen", "Hyde Park"], PLAIN_SHORT: [None, None, None], "count": [1, 2, 3]},
+        })
+        batch = object.__new__(SolveBatch)
+        batch.schema_cache, batch.solve_ground, batch.user_key, batch.acting_user = {}, {"keys": KEY}, KEY, None
+        with app.test_request_context():
+            output = batch.schema_of_artifact("art-loader")
+        events, outcome, inputs = _a_loader_round(
+            app, loader, dataset_id="imported.xkeyed", path=data, fmt="csv", output=output,
+        )
+        assert [a["kind"] for a in outcome["attempts"]] == ["executed"], outcome["attempts"]
+        assert outcome["verdict"] == "pass"

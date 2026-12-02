@@ -75,6 +75,9 @@ def exception_line(raw: object) -> str | None:
 #: Long library paths carry no information past their last few segments.
 _FRAME_PATH_SEGMENTS = 3
 
+#: A segment of a path: what stands between its separators.
+_PATH_SEGMENT = re.compile(r"[^\\/]+")
+
 
 def raising_frame(raw: object) -> str | None:
     """The innermost frame as ``path:line in func``, or None.
@@ -82,7 +85,9 @@ def raising_frame(raw: object) -> str | None:
     Rendered compactly rather than in Python's own multi-line shape: a
     truncated site's ``generic.py", line 6206`` (the owner's report) is what a
     character slice through a traceback looks like, and a reader needs the
-    location, not the quoting.
+    location, not the quoting. A long path keeps its last segments as the
+    traceback wrote them, each separator as it was, so each reads as it read
+    there.
     """
     frames = [m for line in _lines(raw) if (m := _FRAME_RE.match(line))]
     if not frames:
@@ -90,9 +95,9 @@ def raising_frame(raw: object) -> str | None:
     m = frames[-1]
     path = m.group("path")
     if not path.startswith("<"):
-        parts = [p for p in path.replace("\\", "/").split("/") if p]
-        if len(parts) > _FRAME_PATH_SEGMENTS:
-            path = ".../" + "/".join(parts[-_FRAME_PATH_SEGMENTS:])
+        starts = [segment.start() for segment in _PATH_SEGMENT.finditer(path)]
+        if len(starts) > _FRAME_PATH_SEGMENTS:
+            path = "..." + path[starts[-_FRAME_PATH_SEGMENTS] - 1:]
     where = f"{path}:{m.group('line')}"
     func = m.group("func")
     return f"{where} in {func}" if func else where
@@ -170,12 +175,13 @@ def _joined_len(lines: list[str]) -> int:
 def _clip(text: str, limit: int) -> str:
     """The last resort: one line longer than the whole budget, its start
     cut where white space stands (``redaction.kept_cut``) and marked with
-    ``…``; a line no white space cuts within the budget is kept as
-    ``kept_text.kept`` keeps it."""
+    ``…``; a line no white space cuts within the budget the mark leaves is
+    kept as ``kept_text.kept`` keeps it within that budget, as the line that
+    says how long it was, so no cut is shown unmarked."""
     cut = redaction.kept_cut(text, None, limit - 1)
     if cut.strip():
         return cut + "…"
-    return kept_text.kept(text, None, limit)
+    return kept_text.kept(text, None, limit - 1)
 
 
 def summary(raw: object, *, code: object = None, limit: int = 300) -> str:

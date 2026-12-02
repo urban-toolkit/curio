@@ -874,6 +874,28 @@ class TestRedaction:
         kept = failure_text(text, {"llm-api-key": key})
         assert len(kept) <= FAILURE_TEXT_CHARS and not redaction.holds(kept, [key]), kept[-40:]
 
+    @pytest.mark.parametrize("form", ["whole", "escaped", "url", "long"])
+    def test_a_failure_cut_short_with_no_key_to_take_out_makes_none(self, form):
+        """A failure's text cut to its bound, with no key of the job to take
+        out, holds no short key standing whole where it ends, in any form the
+        redactor reads, and no part of a long one."""
+        from utk_curio.backend.app.common.job_registry import FAILURE_TEXT_CHARS, failure_text
+        from utk_curio.backend.tests._support.short_keys import LONG, PLAIN_SHORT, at_the_cut, holds_a_part
+        from utk_curio.common import redaction
+
+        kept = failure_text(at_the_cut(form, 900, FAILURE_TEXT_CHARS), None)
+        assert kept and len(kept) <= FAILURE_TEXT_CHARS, kept
+        assert not redaction.holds(kept, [PLAIN_SHORT]), kept[-40:]
+        assert not holds_a_part(kept, LONG), kept[-40:]
+
+    def test_a_failure_with_no_white_space_is_still_said(self):
+        """A guard, which passes on main: a failure that no white space cuts
+        within its bound is still said, never kept empty."""
+        from utk_curio.backend.app.common.job_registry import FAILURE_TEXT_CHARS, failure_text
+
+        kept = failure_text("x" * 900, None)
+        assert kept.strip() and len(kept) <= FAILURE_TEXT_CHARS, kept
+
     def test_a_failures_logged_traceback_holds_the_key_in_no_form_the_redactor_reads(self, caplog):
         """The traceback the registry logs of a job that raised is kept by
         the rule a kept text is: a key a URL escaped twice, or one under 8

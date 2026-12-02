@@ -15,6 +15,7 @@ import uuid
 from utk_curio.backend.app.agents.application import delegation
 from utk_curio.backend.app.agents.application.errors import AgentServiceError
 from utk_curio.backend.app.agents.domain import content
+from utk_curio.backend.app.agents.domain import kept_text
 from utk_curio.backend.app.agents.domain import labels
 from utk_curio.backend.app.agents.domain.counts import count_label
 from utk_curio.backend.app.agents.infrastructure.providers import ProviderConfig
@@ -511,7 +512,7 @@ def _land_validated(user_key, project_id, attachment_id, session_id, home_attach
         yield "change", landed
     if part is None:
         done["verdict"] = "fail"
-        done["evidence"] = {**done["evidence"], "mintError": (text or "")[:300]}
+        done["evidence"] = {**done["evidence"], "mintError": kept_text.kept(text, None, 300)}
         return None
     part["validation"] = {
         "verdict": done["verdict"],

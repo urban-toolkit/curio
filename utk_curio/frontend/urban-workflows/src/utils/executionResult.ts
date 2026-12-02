@@ -4,25 +4,47 @@
  * shown by `CodeEditor`) and a step of a run on the server (`useServerRun`).
  */
 import type { NodeOutput } from "../hook/useNodeState";
+import spaceRule from "../contracts/scenarioNames.json";
 import { formatDate, mapTypes } from "./formatters";
 
 /** Show at most the last 4000 characters of stdout: a runaway log loop must not lock the panel. */
 const STDOUT_CAP = 4000;
 
-/** White space as the server reads it, Python's `\s`, where it cuts a kept text. */
-const SERVER_SPACE = /[\t\n\v\f\r \x1c-\x1f\x85\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/;
+/**
+ * White space as the server reads it, where it cuts a kept text: Python's
+ * `\s`, the characters `str.split()` splits at, as the contract writes them.
+ */
+const SERVER_SPACES: ReadonlySet<string> = new Set(Array.from(spaceRule.spaces));
 
 /**
- * At most the last `cap` characters of `text`, from just past white space as
- * the server reads it, as the server cuts a kept text
- * (`redaction.cut_at_space`): each word shown is a word the node printed
- * whole. Empty when no such white space stands within them.
+ * Where the last `count` characters of `text` start, counted as Python counts
+ * them, a character outside the Basic Multilingual Plane as one: 0 when the
+ * text holds no more than `count`.
+ */
+function startOfLast(text: string, count: number): number {
+    let at = text.length;
+    for (let seen = 0; seen < count && at > 0; seen++) {
+        const unit = text.charCodeAt(at - 1);
+        const paired = unit >= 0xdc00 && unit <= 0xdfff && at > 1
+            && text.charCodeAt(at - 2) >= 0xd800 && text.charCodeAt(at - 2) <= 0xdbff;
+        at -= paired ? 2 : 1;
+    }
+    return at;
+}
+
+/**
+ * At most the last `cap` characters of `text`, counted as the server counts
+ * them, from just past white space as the server reads it, as the server cuts
+ * a kept text (`redaction.cut_at_space`): each word shown is a word the node
+ * printed whole. Empty when no such white space stands within them.
  */
 function tailFromSpace(text: string, cap: number): string {
-    if (text.length <= cap) return text;
-    const rest = text.slice(text.length - cap - 1);
-    const at = rest.search(SERVER_SPACE);
-    return at < 0 ? "" : rest.slice(at + 1);
+    if (startOfLast(text, cap) === 0) return text;
+    const rest = text.slice(startOfLast(text, cap + 1));
+    for (let at = 0; at < rest.length; at++) {
+        if (SERVER_SPACES.has(rest[at])) return rest.slice(at + 1);
+    }
+    return "";
 }
 
 /**
@@ -65,7 +87,7 @@ export function executionResultOutput(result: any): { shown: NodeOutput; artifac
         : (result.stdout ? [String(result.stdout)] : []);
     let stdoutText = stdoutLines.join("\n");
     let stdoutTruncated = false;
-    if (stdoutText.length > STDOUT_CAP) {
+    if (startOfLast(stdoutText, STDOUT_CAP) > 0) {
         stdoutText = tailFromSpace(stdoutText, STDOUT_CAP);
         stdoutTruncated = true;
     }
