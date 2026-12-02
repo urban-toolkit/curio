@@ -13,8 +13,10 @@ agents' routes, a page and the results of a search a run reads, the files
 under the state folder and the log), the text holds
 none of those keys whole in any reading the detector below makes of it: as
 written, and once its URL, HTML, JSON or Python escapes are read, up to four
-times over. A stream's deltas hold none once joined either. What an editor
-types of a key, a part of it, comes back as typed. A node whose code holds
+times over. A stream's deltas hold none once joined either, and what a
+reload or another tab reads of a reply while its turn waits holds none of
+this Curio's own keys. What an editor types of a key, a part of it, comes
+back as typed. A node whose code holds
 its owner's key, edited by an agent, still runs with it: the model is shown
 the key's mark, writes ``curio_secret`` with the key's name, and the run is
 handed the key.
@@ -32,6 +34,7 @@ import logging
 import random
 import re
 import string
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -1239,3 +1242,144 @@ def test_the_results_of_a_search_a_run_makes_hold_no_saved_key_and_are_read_as_t
     snippet = json.loads(answer)["results"][1]["snippet"]
     _check(snippet == "the notes\n" + MARK_OPEN + "short" + chr(0xBB) + " follow",
            "the second result's snippet is not the answer's with the short key's mark in its place")
+
+
+# ---------------------------------------------------------------------------
+# 10. A reply while its turn waits
+# ---------------------------------------------------------------------------
+
+#: Where this Curio's own key is set: a Discovery Catalog key's default, as
+#: an operator sets one.
+OWN_VARIABLE = "CURIO_DEFAULT_KEY_SINKS_CANARY"
+#: This Curio's own key, of two words, the same on every run.
+OWN_WORDS = _canary(7070, 7) + "\n" + _canary(7171, 3)
+
+
+def _paused(monkeypatch, cuts: tuple[int, ...]) -> tuple[threading.Event, threading.Event]:
+    """The first text the model streams reaches the turn in pieces cut at
+    *cuts*, and the model waits after the last of them until the test lets
+    it go on: the event set once it waits, and the one that lets it go on."""
+    from utk_curio.backend.app.agents.infrastructure import providers
+
+    streamed = providers.stream_chat_turn
+    waiting, go = threading.Event(), threading.Event()
+
+    def paused(*args, **kwargs):
+        events = streamed(*args, **kwargs)
+        try:
+            for event in events:
+                if not isinstance(event, str) or waiting.is_set():
+                    yield event
+                    continue
+                start = 0
+                for end in cuts:
+                    yield event[start:end]
+                    start = end
+                waiting.set()
+                go.wait(WAIT_S)
+                yield event[start:]
+        finally:
+            close = getattr(events, "close", None)
+            if close is not None:
+                close()
+
+    monkeypatch.setattr(providers, "stream_chat_turn", paused)
+    return waiting, go
+
+
+def _told_of(told: list, ask_id: str) -> list[dict]:
+    """The envelopes of the ask *ask_id* among the events a tab was told."""
+    return [args[0] for args in (event.get("args") or [] for event in told if event.get("name") == "agent_turn")
+            if args and isinstance(args[0], dict) and args[0].get("askId") == ask_id]
+
+
+def test_a_waiting_turns_reply_so_far_holds_no_key_for_a_reload_or_another_tab(
+    app, client, people, scripted, monkeypatch,
+):
+    """This Curio holds a key of its own. bob asks the Node Builder of
+    alice's dataflow while alice's tab is in its room, and the model writes
+    that key into its reply, then waits. While it waits, the reply so far
+    that a reload reads (a chat read and a follow's view) and that alice's
+    tab was told is the start of the reply as it is sent once it ends, the
+    key's mark in its place; once it ends, each reads that whole reply."""
+    from utk_curio.backend.app.agents.infrastructure import testing_provider
+
+    monkeypatch.setenv(OWN_VARIABLE, OWN_WORDS)
+    reply = f"The key reads **{OWN_WORDS}** for now.\nThat is all."
+    expected = reply.replace(OWN_WORDS, MARK_OPEN + "data-source-key" + chr(0xBB))
+    first = reply.index("\n") + 1
+    waiting, go = _paused(monkeypatch, (first, reply.index("\n", first) + 1))
+    project_id, att = _node_builder_on_the_sum(client, people)
+    testing_provider.push_replies(reply, attachment=att)
+    session = f"/api/agents/projects/{project_id}/attachments/{att}/session"
+    tab = _tab(app, project_id, ALICE_TOKEN)
+    try:
+        ask_id = _ask(client, BOB_TOKEN, project_id, att, "What does this Curio's key say?")[0]
+        _check(waiting.wait(WAIT_S), "the model never waited in the middle of its reply")
+        followed = _follow(client, BOB_TOKEN, project_id, att, ask_id)
+        read = client.get(session, headers=_auth(ALICE_TOKEN))
+        heard = _told_of(tab.get_received(namespace=NAMESPACE), ask_id)
+        go.set()
+        said = _envelopes(followed.get_data(as_text=True))
+        later = _told_of(tab.get_received(namespace=NAMESPACE), ask_id)
+    finally:
+        go.set()
+        tab.disconnect(namespace=NAMESPACE)
+
+    _check(read.status_code == 200, f"a chat read while the turn waited answered {read.status_code}")
+    running = [each for each in read.get_json().get("asks") or [] if each.get("askId") == ask_id]
+    _check(len(running) == 1, "a chat read while the turn waited did not list its ask")
+    _check(bool(said) and said[0].get("event") == "snapshot", "the follow did not begin with the ask as it stood")
+    for view, so_far in (("a chat read", running[0].get("text")),
+                         ("a follow's view", (said[0].get("data") or {}).get("text")),
+                         ("alice's tab", _joined_deltas(heard))):
+        _check(expected.startswith(str(so_far or "")),
+               f"while the turn waited, {view} held what the reply is not sent as")
+    turns = client.get(session, headers=_auth(ALICE_TOKEN)).get_json().get("turns") or []
+    _check([turn.get("text") for turn in turns if turn.get("role") == "agent"] == [expected],
+           "the chat does not keep the reply with the key's mark in its place")
+    _check(_joined_deltas(said) == expected,
+           "the follow's view and deltas, joined, are not the reply with the key's mark in its place")
+    _check(_joined_deltas(heard + later) == expected,
+           "alice's tab's deltas, joined, are not the reply with the key's mark in its place")
+
+
+# ---------------------------------------------------------------------------
+# 11. A reply around a tool call
+# ---------------------------------------------------------------------------
+
+
+def test_a_reply_told_around_a_tool_call_holds_no_saved_key_in_its_deltas_joined(app, client, people, scripted):
+    """bob asks the Node Builder of alice's dataflow while alice's tab is in
+    its room. The model calls its tools natively and writes its reply in two
+    parts, a call of node.read between them, the reply holding alice's Node
+    code key. What the follow and alice's tab are told of the reply, joined,
+    is the reply with the key's mark in its place."""
+    from utk_curio.backend.app.agents.infrastructure import testing_provider
+
+    testing_provider.script_chat_capabilities(tools=True)
+    half = len(CANARY_40) // 2
+    project_id, att = _node_builder_on_the_sum(client, people)
+    read_the_sum = {"name": "node.read", "arguments": {"nodeId": "sum"}}
+    testing_provider.push_replies(
+        {"text": "The key is " + CANARY_40[:half], "toolCalls": [read_the_sum]},
+        CANARY_40[half:] + " and the rest.",
+        attachment=att,
+    )
+    tab = _tab(app, project_id, ALICE_TOKEN)
+    try:
+        ask_id = _ask(client, BOB_TOKEN, project_id, att, "What does the key say?")[0]
+        said = _envelopes(_follow(client, BOB_TOKEN, project_id, att, ask_id).get_data(as_text=True))
+        heard = _told_of(tab.get_received(namespace=NAMESPACE), ask_id)
+    finally:
+        tab.disconnect(namespace=NAMESPACE)
+
+    _check(any(envelope.get("event") == "tool_result" for envelope in heard), "alice's tab was told no tool's result")
+    _check(_joined_deltas(heard).endswith(" and the rest."), "alice's tab was not told the model's second reply")
+    _assert_holds_none("the follow's deltas, joined", _joined_deltas(said))
+    _assert_holds_none("alice's tab's deltas, joined", _joined_deltas(heard))
+    expected = "The key is " + MARK + " and the rest."
+    _check(_joined_deltas(said) == expected,
+           "the follow's view and deltas, joined, are not the reply with the key's mark in its place")
+    _check(_joined_deltas(heard) == expected,
+           "alice's tab's deltas, joined, are not the reply with the key's mark in its place")
