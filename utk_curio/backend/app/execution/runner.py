@@ -33,6 +33,7 @@ from utk_curio.backend.app.execution.workflow_spec import (
     seed_node_code,
 )
 from utk_curio.backend.app.execution.code_references import CodeReferenceError
+from utk_curio.common import redaction
 
 SANDBOX_CONNECT_TIMEOUT_S = 30
 SANDBOX_GET_TIMEOUT_S = int(os.environ.get("CURIO_E2E_SANDBOX_GET_TIMEOUT", "300"))
@@ -698,8 +699,10 @@ def run_through_node(
         record = {
             "status": "ok" if ok else "error",
             "executed": True,
-            "stderrTail": stderr_text[-_STDERR_TAIL_CHARS:],
-            "stdoutTail": stdout_text[-2000:],
+            # The ends of what the node printed, holding none of the keys
+            # its run was handed in a form the redactor reads (step 5.37).
+            "stderrTail": redaction.redact_tail(stderr_text, secrets, _STDERR_TAIL_CHARS),
+            "stdoutTail": redaction.redact_tail(stdout_text, secrets, 2000),
             "output": {
                 "path": str(out.get("path") or ""),
                 "dataType": str(out.get("dataType") or ""),
@@ -718,7 +721,7 @@ def run_through_node(
             code=content_text, stdout=stdout_raw, stderr=stderr_text, output=out,
             started_at=started_at,
             duration_ms=duration_ms, validation=as_validation,
-            ran_by=ran_by, reads=slice_reads,
+            ran_by=ran_by, reads=slice_reads, secrets=secrets,
         )
         if not ok:
             report["blocker"] = node.id

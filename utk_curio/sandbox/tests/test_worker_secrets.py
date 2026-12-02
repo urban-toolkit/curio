@@ -98,6 +98,45 @@ class TestWorkerInjection(unittest.TestCase):
         self.assertIn("Traceback (most recent call last)", result["stderr"])
         self.assertIn("ValueError: bad input", result["stderr"])
 
+    def test_stdout_holds_no_key_in_any_form_the_redactor_reads(self):
+        """What a node printed is kept a line at a time by the rule a kept
+        text is (step 5.37): a key a URL escaped twice, and one under 8
+        characters where it stands whole, are in no form the redactor reads,
+        and only the line that held the escaped key is replaced whole."""
+        from utk_curio.common import redaction
+
+        code = (
+            '    from urllib.parse import quote\n'
+            '    print("first line")\n'
+            '    print("next=" + quote(quote(curio_secret("census"), safe=""), safe=""))\n'
+            '    print("the pin is", curio_secret("short"), "here")\n'
+            '    print("last line")\n'
+            '    return 1\n'
+        )
+        result = self._run(code, {"census": ESCAPED_VALUE, "short": SHORT_VALUE})
+        self.assertEqual(result["stderr"], "")
+        printed = "\n".join(result["stdout"])
+        self.assertFalse(redaction.holds(printed, [ESCAPED_VALUE, SHORT_VALUE]), result["stdout"])
+        self.assertEqual(
+            result["stdout"],
+            ["first line", "«redacted:census»", "the pin is «redacted:short» here", "last line"],
+        )
+
+    def test_a_long_output_is_kept_line_by_line(self):
+        """Each line's escapes are read within a budget of its own: a long
+        output whose escapes, read whole, would take more than the budget
+        keeps every line."""
+        code = (
+            '    line = "a " + chr(92) + chr(34) + "b %41 &amp; c+d " + chr(92) + "n end"\n'
+            '    for _ in range(60000):\n'
+            '        print(line)\n'
+            '    return 1\n'
+        )
+        result = self._run(code, {"census": ESCAPED_VALUE})
+        self.assertEqual(result["stderr"], "")
+        self.assertEqual(len(result["stdout"]), 60000)
+        self.assertEqual(set(result["stdout"]), {"a " + chr(92) + '"b %41 &amp; c+d ' + chr(92) + "n end"})
+
     def test_exec_route_threads_secrets_and_ignores_bad_shapes(self):
         from utk_curio.sandbox.app import app
 

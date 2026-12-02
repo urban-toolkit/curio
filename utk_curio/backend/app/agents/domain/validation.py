@@ -22,6 +22,7 @@ from utk_curio.backend.app.execution import node_names
 from utk_curio.backend.app.execution import runner
 from utk_curio.backend.app.agents.domain import agent_text
 from utk_curio.backend.app.agents.domain import labels
+from utk_curio.common import redaction
 
 # Sandbox runtime dataType → template port type vocabulary. Unmapped types
 # skip the compatibility check (fail-open — honesty over false alarms).
@@ -242,8 +243,9 @@ def validate_candidate(
     if target_record.get("durationMs") is not None:
         evidence["durationMs"] = target_record["durationMs"]
     # Successful runs may still carry benign warnings — evidence, not verdict.
+    # Their end, holding none of the keys the run was handed (step 5.37).
     if target_record.get("stderrTail"):
-        evidence["warnings"] = target_record["stderrTail"][-1000:]
+        evidence["warnings"] = redaction.redact_tail(target_record["stderrTail"], secrets, 1000)
     mismatch = _consumer_type_mismatch(
         spec_dict, node_id, output_data_type, available_templates
     )

@@ -615,6 +615,14 @@ def _run_thread(
         reply, _status = run_node(user, token, node_run)
         return reply
 
+    def keys(step, code):
+        # The keys a step's run is handed, as Play's run of a Python node
+        # resolves them (``node_exec.resolve_secrets``): the end of what it
+        # printed is kept without them. The run marks them used, not this.
+        if step.autk_data or step.engine == "javascript":
+            return None
+        return node_exec.resolve_secrets(code, db.session.get(User, user_id), touch=False)
+
     def read(step, input_ref, slot):
         # The value on one of the step's circles, for a dataset widget it
         # picks, read as the step's own run reads that input.
@@ -636,7 +644,7 @@ def _run_thread(
     counted = False
     try:
         runs_repo.update_run(run_id, status="running", started_at=datetime.now(timezone.utc))
-        for kind, payload in run_events(plan, execute, cancelled=cancelled, wrap=wrap, read=read):
+        for kind, payload in run_events(plan, execute, cancelled=cancelled, wrap=wrap, read=read, keys=keys):
             if kind == "step_started":
                 runs_repo.update_step(
                     run_id, payload["nodeId"], status="running", started_at=_at(payload["startedAt"]),
@@ -788,6 +796,44 @@ def rerun(user, token: Optional[str], run_id: str) -> DataflowRun:
     )
 
 
+def _reported(user, run: DataflowRun, step: DataflowRunStep, message: str) -> str | None:
+    """What a tab said of *step*'s node, which it ran, as the step keeps it:
+    its first ``TAIL_CHARS`` characters, holding none of the keys a Play of
+    the node is handed in a form the redactor reads, its escapes and whole
+    pieces read no further than that start and the longest form of a short
+    key past it (``redaction.redact_head``, step 5.37). A node only
+    the browser runs is handed none; one that waited for it runs through
+    Play, which hands it the keys its code names, the code the dataflow
+    holds when the tab reports (``node_exec.resolve_secrets``, which marks
+    none used). When that code cannot be read, the dataflow or the node in
+    it, nothing the tab said is kept."""
+    from utk_curio.common import redaction
+
+    keys = None
+    if step.role != "browser":
+        from utk_curio.backend.app.collaboration import dataflow_docs
+        from utk_curio.backend.app.execution import node_exec
+        from utk_curio.backend.app.projects.models import Project
+        from utk_curio.backend.app.projects.services import _owner_user_dir_key
+
+        try:
+            project = db.session.get(Project, run.project_id)
+            spec = dataflow_docs.read(_owner_user_dir_key(project), run.project_id) if project is not None else None
+        except Exception:  # noqa: BLE001 - the step still settles, keeping no text
+            log.warning("run %s: the dataflow could not be read for node %s's report", run.id, step.node_id,
+                        exc_info=True)
+            spec = None
+        nodes = ((spec or {}).get("dataflow") or {}).get("nodes") or []
+        code = next((
+            str(node.get("content") or "") for node in nodes
+            if isinstance(node, dict) and node.get("id") == step.node_id
+        ), None)
+        if code is None:
+            return None
+        keys = node_exec.resolve_secrets(code, user, touch=False)
+    return redaction.redact_head(str(message or ""), keys, runs_repo.TAIL_CHARS)
+
+
 def report_browser_step(user, run_id: str, node_id: str, *, status: str, message: str = "") -> DataflowRun:
     """A tab of the run's starter ran a node only the browser can, or one
     that waited for it, and says how it went. Once nothing waits any more, the
@@ -805,7 +851,7 @@ def report_browser_step(user, run_id: str, node_id: str, *, status: str, message
         raise RunError("Only a node the browser runs can be reported.", 409)
     runs_repo.update_step(
         run_id, node_id, status=status, finished_at=datetime.now(timezone.utc),
-        stderr_tail=message if status == "error" else None, skip_reason=None,
+        stderr_tail=_reported(user, run, step, message) if status == "error" else None, skip_reason=None,
     )
     run = runs_repo.get_run(run_id)
     if run.status == "needs_canvas":

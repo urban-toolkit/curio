@@ -96,3 +96,19 @@ def test_stops_alone_is_not_a_gtfs_feed(tmp_path):
     path = _zip(tmp_path / "a.zip", {"stops.txt": b"stop_id\n1\n"})
     with pytest.raises(UnsupportedFormatError, match="holds no file Curio can add"):
         _unpack("zip", path, tmp_path)
+
+
+def test_a_gtfs_table_whose_name_ends_in_a_line_break_is_not_read(tmp_path):
+    """A table's name is read whole (step 5.37): one that ends in a line
+    break is no name a table may have, and is passed over like any other."""
+    from utk_curio.backend.app.discovery.application import archives
+
+    path = _zip(tmp_path / "feed.zip", {
+        "stops.txt": b"stop_id\n1\n",
+        "routes.txt": b"route_id\nr1\n",
+        "trips" + chr(10) + ".txt": b"trip_id\nt1\n",
+    })
+    found = _unpack("zip", path, tmp_path)
+    assert isinstance(found, archives.GtfsFeed)
+    assert sorted(found.tables) == ["routes", "stops"], sorted(found.tables)
+    assert sorted(found.spelled) == ["routes", "stops"], sorted(found.spelled)

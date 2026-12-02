@@ -45,6 +45,27 @@ class TestValidateCandidate:
         assert result["evidence"]["outputDataType"] == "dataframe"
         assert result["evidence"]["goal"] == "compute stats"
 
+    def test_the_warnings_a_pass_keeps_hold_no_key_its_run_was_handed(self, tmp_curio):
+        """Step 5.37: the end of what a run that passed wrote to stderr,
+        kept as its warnings, holds no key the run was handed, though the cut
+        starts a longer word right at a short key."""
+        from utk_curio.backend.tests._support.short_keys import PLAIN_SHORT, cut_on_it
+        from utk_curio.common import redaction
+
+        written = cut_on_it(3000, 1000)
+
+        def exec_fn(endpoint, payload):
+            return {"stdout": [], "stderr": written, "output": {"path": "art", "dataType": "dataframe"}}
+
+        result = validation.validate_candidate(
+            KEY, PID, _spec([_node("t")], []), "t", "print(1)", exec_fn=exec_fn,
+            secrets={"pin": PLAIN_SHORT},
+        )
+        assert result["verdict"] == "pass"
+        warnings = result["evidence"]["warnings"]
+        assert warnings
+        assert not redaction.holds(warnings, [PLAIN_SHORT]), warnings[:40]
+
     def test_target_failure_is_execution_error(self, tmp_curio):
         spec = _spec([_node("t")], [])
         result = validation.validate_candidate(

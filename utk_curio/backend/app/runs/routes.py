@@ -153,12 +153,13 @@ def rerun(run_id: str):
 @runs_bp.route("/api/runs/<run_id>/steps/<node_id>", methods=["POST"])
 @require_auth
 def report_step(run_id: str, node_id: str):
-    """A tab reports a node only the browser runs: ``{status, message?}``."""
+    """A tab reports a node only the browser runs: ``{status, message?}``.
+    The step keeps the message's start (``service.report_browser_step``)."""
     body = request.get_json(silent=True) or {}
     try:
         run = service.report_browser_step(
             g.user, run_id, node_id,
-            status=body.get("status"), message=str(body.get("message") or "")[:4000],
+            status=body.get("status"), message=str(body.get("message") or ""),
         )
     except RunError as exc:
         return _error(exc)

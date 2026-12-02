@@ -59,8 +59,9 @@ DATA_SUFFIXES = {
 #: GTFS's core tables: a folder with ``stops.txt`` and one of these is a feed.
 GTFS_CORE_TABLES = ("agency.txt", "routes.txt", "trips.txt", "stop_times.txt")
 
-#: What a GTFS table's name may be; its file is ``<name>.txt``.
-_TABLE_NAME = re.compile(r"^[a-z0-9_]{1,64}$")
+#: What a GTFS table's name may be, read whole (``fullmatch``: a ``$``
+#: alone lets a name end in a line break); its file is ``<name>.txt``.
+_TABLE_NAME = re.compile(r"[a-z0-9_]{1,64}")
 
 #: Files every archiver leaves behind, skipped wherever they are.
 _LITTER_NAMES = frozenset({"__macosx", "thumbs.db", "desktop.ini"})
@@ -250,7 +251,7 @@ def _extract_feed(zf, tables: list[_Member], work: Path, budget, check) -> GtfsF
     spelled: dict[str, str] = {}
     for member in tables:
         table = member.lowered[: -len(".txt")]
-        if not _TABLE_NAME.match(table) or table in staged:
+        if not _TABLE_NAME.fullmatch(table) or table in staged:
             continue
         # A name of Curio's own: what reads the file, and what a failure of
         # that says, never names the archive's member.

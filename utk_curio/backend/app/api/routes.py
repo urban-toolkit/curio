@@ -525,7 +525,10 @@ def report_node_runtime():
     - a hosted guest's report goes to their own copy of the dataflow
       (``projects/visitor_copies.py``), and nowhere while they have none: the
       dataflow is every guest's, and a render makes no copy;
-    - ``status`` is an allowlist and ``message`` is bounded on arrival;
+    - ``status`` is an allowlist and ``message`` is bounded on arrival,
+      holding none of the keys a Play of the reported code is handed, its
+      escapes and whole pieces read no further than its kept start and the
+      longest form of a short key past it;
     - **no artifact path is accepted** — a client cannot mint one, so nothing
       downstream can mistake a reported record for a stored artifact;
     - the response is 204 whether or not the write landed: a render must never
@@ -535,6 +538,7 @@ def report_node_runtime():
     from utk_curio.backend.app.projects import storage as projects_storage
     from utk_curio.backend.app.projects import visitor_copies
     from utk_curio.backend.app.projects.services import _user_dir_key
+    from utk_curio.common import redaction
 
     body = request.get_json(silent=True) or {}
     node_id = body.get('nodeId')
@@ -574,17 +578,27 @@ def report_node_runtime():
         duration = float(body.get('durationMs') or 0)
     except (TypeError, ValueError):
         duration = 0.0
+    code = str(body.get('code') or '')
+    message = str(body.get('message') or '')
+    # What the node showed, which a Play of its code printed: its start,
+    # holding none of the keys that Play is handed, the keys the code it
+    # reports names, in a form the redactor reads, its escapes and whole
+    # pieces read no further than that start and the longest form of a short
+    # key past it (``redaction.redact_head``, step 5.37). The look-up marks
+    # no key used.
+    keys = node_exec.resolve_secrets(code, user, touch=False) if message else None
     runtime_journal.record_browser_execution(
         user_key, dataflow_id, node_id.strip(),
         status=status,
-        message=str(body.get('message') or '')[:runtime_journal.BROWSER_MESSAGE_CHARS],
+        message=redaction.redact_head(message, keys, runtime_journal.BROWSER_MESSAGE_CHARS),
         output_type=str(body.get('outputType') or '')[:60],
         duration_ms=max(duration, 0.0),
-        code=str(body.get('code') or ''),
+        code=code,
         # dev/136: an empty render is not the same problem as a render that
         # threw, and the harness must not have to match prose to tell them
         # apart. Bounded and free-form: an unknown kind is just a label.
         kind=str(body.get('kind') or '')[:40],
+        secrets=keys,
     )
     return '', 204
 

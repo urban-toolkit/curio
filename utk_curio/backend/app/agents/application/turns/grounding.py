@@ -2070,10 +2070,12 @@ def _exec_secrets_resolver(user_key: str):
     calls in *codes* — the ONE reader of values on the agent path. The user
     key, that of whoever asked for the run (:func:`_keys_of`), is captured
     here (request thread); the store needs no request context, so a job
-    thread may call the closure per round (dev/115 lesson 1)."""
+    thread may call the closure per round (dev/115 lesson 1). A look-up
+    that only keeps a text without the values (*touch* false) marks no key
+    used."""
     from utk_curio.backend.app.users.connection_keys import default_store, secret_names
 
-    def _resolve(codes) -> dict:
+    def _resolve(codes, *, touch: bool = True) -> dict:
         names: list[str] = []
         for code in codes or ():
             for name in secret_names(code):
@@ -2082,7 +2084,7 @@ def _exec_secrets_resolver(user_key: str):
         if not names:
             return {}
         try:
-            return default_store().resolve(user_key, names)
+            return default_store().resolve(user_key, names, touch=touch)
         except Exception:
             return {}
 

@@ -220,6 +220,22 @@ class TestFailuresStayOnTheirBranch:
         assert finished["b"]["status"] == "ok"
         assert outcome(events)["failed"] == 1
 
+    def test_keys_that_cannot_be_read_fail_that_node_only(self):
+        from utk_curio.backend.app.execution.run_engine import plan_run, run_events
+
+        def keys(step, code):
+            if step.node_id == "a":
+                raise RuntimeError("the account could not be read")
+            return None
+
+        recorder = Recorder()
+        events = list(run_events(plan_run(spec([node("a"), node("b")], [])), recorder, keys=keys))
+        finished = {p["nodeId"]: p for kind, p in events if kind == "step_finished"}
+        assert finished["a"]["status"] == "error"
+        assert "could not be read" in finished["a"]["stderrTail"]
+        assert finished["b"]["status"] == "ok"
+        assert outcome(events)["failed"] == 1
+
     def test_a_node_in_a_cycle_is_skipped_with_a_reason(self):
         from utk_curio.backend.app.execution.run_engine import CYCLE_REASON
 
