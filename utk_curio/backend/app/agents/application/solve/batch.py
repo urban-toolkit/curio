@@ -247,9 +247,11 @@ class SolveBatch:
         self.dataset_lookups = threading.RLock()
         # A round reads the Data Catalog again when the base is still unread
         # (``grounding._grounding_catalog``; the batch reads it before a
-        # node's rounds first, :meth:`_the_listing_before_the_rounds`) or its
-        # code names an id the base does not hold
-        # (``source_grounding._read_catalog_for``): the database one pool
+        # node's rounds first, :meth:`_the_listing_before_the_rounds`), when
+        # its code names an id, or the user picked a dataset, the base does
+        # not hold (``source_grounding._read_catalog_for``), and before its
+        # code is refused for leaving a pick out
+        # (``source_grounding._picks_left_out``): the database one pool
         # thread at a time, as the batch's other lookups read it.
         self.solve_ground = self._read_again_one_at_a_time(self.solve_ground)
         # What those lookups found, kept for the batch's other reads of a
@@ -1799,13 +1801,13 @@ class SolveBatch:
             upstream_outputs = agents_session._upstream_outputs_for(
                 wave_spec, node_id, self.wave_outputs, schema_fn=self.schema_of_artifact,
             )
+            inputs = self._worker_inputs(node_id, node, wave_spec, upstream_outputs)
             if self.verify and self.content_kind(node) in (
                 workflow_spec.CONTENT_KIND_CODE,
                 workflow_spec.CONTENT_KIND_GRAMMAR,
             ):
                 self._run_verified_worker(node_id, node, wave_spec, upstream_outputs)
                 return
-            inputs = self._worker_inputs(node_id, node, wave_spec, upstream_outputs)
             status, text, child, _home = agents_delegates._run_delegate_traced(
                 self.user_key, self.project_id, self.resolution.coord,
                 "node.content.generate", inputs, self.config,

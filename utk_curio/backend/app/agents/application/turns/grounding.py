@@ -1447,7 +1447,8 @@ def _catalog_reader(project_id: str):
     the project's Data Catalog as the request's account reads it, read when it
     is called; None when the catalog cannot be read. A Solve's job and its
     pool's threads hold no request, so the account is taken now, in the
-    request that starts the Solve."""
+    request that starts the Solve, or the build or the chat's write whose
+    grounding context it reads for (:func:`_grounding_catalog`)."""
     user = agents_askers.person()
 
     def _read():
@@ -1572,11 +1573,13 @@ def _grounding_context(
     """dev/114 (DEC-072): everything the gate needs for ONE mint — catalog
     paths, the conversation's evidence, the run-budgeted prober, and the
     grant-aware corrective routes. ``base`` (a Solve batch's precomputed
-    catalog paths / texts / verified map) replaces the per-mint reads; the
-    gate reads its Data Catalog again (``read_catalog``) when the code names
-    an id, or the user picked a dataset, that read did not find, as a
-    dataset added while the Solve runs, and before it refuses the code for
-    leaving a pick out, as for a dataset deleted since.
+    catalog paths / texts / verified map) replaces the per-mint reads. With
+    a base or without, the gate reads its Data Catalog again
+    (``read_catalog``: the base's reader, else :func:`_catalog_reader`) when
+    the code names an id, or the user picked a dataset, that read did not
+    find, as a dataset added while the Solve or the build runs, and before
+    it refuses the code for leaving a pick out, as for a dataset deleted
+    since.
 
     The user's own messages, which hold the values a data-loading node's
     inline data may add, are the conversation's alone: not *extra_texts*
