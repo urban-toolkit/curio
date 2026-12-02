@@ -96,6 +96,12 @@ class VerifiedRounds:
     #: (``budgets.FOUND_NOTHING_MAX_ATTEMPTS``); None while it has its budget.
     rounds_at_most: int | None = None
 
+    #: The keys the run whose failure the previous error tells of was handed,
+    #: as it was handed them, or, for the error a pass starts from, those its
+    #: code names when it starts: what the loop says of that failure holds
+    #: none of them (step 5.37).
+    previous_keys: dict | None = None
+
     def __init__(
         self,
         user_key: str,
@@ -193,11 +199,6 @@ class VerifiedRounds:
         self.attempts: list[dict] = []
         self.previous_attempt: str | None = None
         self.previous_error: str | None = None
-        # The keys the run whose failure the previous error tells of was
-        # handed, as it was handed them, or, for the error a pass starts from,
-        # those its code names when it starts: what the loop says of that
-        # failure holds none of them (step 5.37).
-        self.previous_keys: dict | None = None
         # The kind of the refusal the next round answers, when a check refused.
         self.refused: str | None = None
         self.url_evidence: list[dict] = []
