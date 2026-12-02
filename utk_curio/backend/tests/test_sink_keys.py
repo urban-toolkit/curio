@@ -100,10 +100,18 @@ def test_a_key_of_words_is_never_cut_at_its_white_space():
     do: what is sent holds the key's mark in its place, and every other word
     as it came."""
     words = _key(7272, size=7) + " " + _key(7373, size=6)
+    first, second = words.split()
     scrubber = redaction.Scrubber([("spaced", words), ("long", _key(6262))])
-    replies = (f"see **{words}** now", f"see *{words}* now", f"see {words}_x now")
-    for case, reply in enumerate(replies):
-        expected = reply.replace(words, "«redacted:spaced»")
+    mark = "«redacted:spaced»"
+    replies = [(f"see **{words}** now", f"see **{mark}** now"), (f"see *{words}* now", f"see *{mark}* now"),
+               (f"see {words}_x now", f"see {mark}_x now")]
+    # Written with one escape in a word, which a reading reads, and its white
+    # space as written: no written form, so the line it stands in goes whole.
+    for escaped in (f"{second[:2]}%{ord(second[2]):02X}{second[3:]}", f"{second[:2]}&#{ord(second[2])};{second[3:]}",
+                    f"{second[:2]}\\u{ord(second[2]):04x}{second[3:]}"):
+        replies += [(f"see **{first} {escaped}** now and the rest goes on.", mark),
+                    (f"see {first} {escaped}_x now", mark)]
+    for case, (reply, expected) in enumerate(replies):
         for at in range(1, len(reply)):
             same = _streamed(scrubber, [reply[:at], reply[at:]]) == expected
             assert same, f"reply {case} cut at {at} was not sent with the key's mark in its place"
@@ -111,32 +119,44 @@ def test_a_key_of_words_is_never_cut_at_its_white_space():
         assert same, f"reply {case} in tokens was not sent with the key's mark in its place"
 
 
+def test_a_key_of_words_with_a_long_word_holds_nothing_back_past_white_space():
+    """A key of words one of which is long enough to be found anywhere on its
+    own, as a token after its scheme is: a cut at white space never splits
+    that word, so each word is sent as soon as white space ends it."""
+    credential = _key(8080, size=5) + " " + _key(8181, size=40)
+    held = sink_keys.Held(redaction.Scrubber([("credential", credential), ("long", _key(6262))]))
+    sent = held.push("see the page") + held.push(" now")
+    assert sent == "see the page ", "words that white space ended were held back"
+
+
 def test_each_character_of_a_long_reply_is_read_once_as_it_is_sent(monkeypatch):
     """A reply of a long line that a reading could change and a longer one
     of a single word, in pieces of four, scrubbed of the keys of several
-    accounts whose names repeat: each character is read once, never again
-    with a piece after it, the work grows with the reply, not with the
-    reply times its pieces, and the reply comes as it was."""
-    keys = [(f"key-{at % 3}", _key(9000 + at)) for at in range(24)]
-    scrubber = redaction.Scrubber(keys)
-    read: list[int] = []
-    scrub = scrubber.text
-
-    def _counted(text: str) -> str:
-        read.append(len(text))
-        return scrub(text)
-
-    monkeypatch.setattr(scrubber, "text", _counted)
+    accounts whose names repeat, with a key of short words among them and
+    without: each character is read once, never again with a piece after
+    it, the work grows with the reply, not with the reply times its pieces,
+    and the reply comes as it was."""
     reply = "\n".join((
         ("a+b &amp; c%20d \\u0041 words " * 1024)[:16 * 1024],
         "ab+cd/ef" * (128 * 1024),
         "the end",
     ))
-    started = time.monotonic()
-    sent = _streamed(scrubber, [reply[at:at + 4] for at in range(0, len(reply), 4)])
-    took = time.monotonic() - started
-    same = sent == reply
-    assert same, "the long reply was not sent as it came"
-    once = sum(read) <= len(reply)
-    assert once, f"the long reply's characters were read {sum(read) / len(reply):.4f} times over"
-    assert took < 15, f"sending the long reply on took {took:.1f} s"
+    keys = [(f"key-{at % 3}", _key(9000 + at)) for at in range(24)]
+    for case, extra in enumerate(([], [("spaced", _key(7272, size=7) + " " + _key(7373, size=6))])):
+        scrubber = redaction.Scrubber(keys + extra)
+        read: list[int] = []
+        scrub = scrubber.text
+
+        def _counted(text: str, scrub=scrub, read=read) -> str:
+            read.append(len(text))
+            return scrub(text)
+
+        monkeypatch.setattr(scrubber, "text", _counted)
+        started = time.monotonic()
+        sent = _streamed(scrubber, [reply[at:at + 4] for at in range(0, len(reply), 4)])
+        took = time.monotonic() - started
+        same = sent == reply
+        assert same, f"the long reply was not sent as it came, case {case}"
+        once = sum(read) <= len(reply)
+        assert once, f"the long reply's characters were read {sum(read) / len(reply):.4f} times over, case {case}"
+        assert took < 15, f"sending the long reply on took {took:.1f} s, case {case}"
