@@ -73,8 +73,6 @@ ALSO_SCANNED = {
 LEFT_CUTS = {
     ("application/dataset_resolution.py", "(mission or str(node.get('goal') or '') or '').strip()"):
         "the mission a Dataset Finder's run is handed: its whole goal, bounded as what a run reads",
-    ("application/solve/batch.py", "str((self.nodes_by_id.get(node_id) or {}).get('goal') or '')"):
-        "the goal a dependent's run reads of its upstream, bounded as data; its name is cut on a word",
     ("application/solve/batch.py", "self.goals"): "a list of goals, its first 20: no text is cut",
     ("application/tools.py", "str(row.get('title') or '')"): "a web search result's title, bounded as what a run reads",
     ("application/turns/grounding.py",

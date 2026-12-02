@@ -485,13 +485,16 @@ class VerifiedRounds:
         return inputs
 
     def _generation_failed(self, text) -> None:
+        # The builder's failure, kept by the one rule for a kept text, which
+        # may quote the error it was told: held to the keys that error is
+        # kept without, replaced whole when it holds one.
         self.verdict_result = {
             "verdict": "fail",
-            "evidence": {"kind": "generation-error", "detail": (text or "")[:300]},
+            "evidence": {"kind": "generation-error", "detail": kept_text.kept(text, self._failed_keys(), 300, anew=True)},
         }
         self.attempts.append({
             "round": self.rounds_used, "verdict": "fail", "kind": "generation-error",
-            "detail": (text or "")[:agents_budgets.ATTEMPT_DETAIL_CHARS],
+            "detail": kept_text.kept(text, self._failed_keys(), agents_budgets.ATTEMPT_DETAIL_CHARS, anew=True),
         })
         self.stopped_by = "generation"
 
@@ -867,7 +870,7 @@ class VerifiedRounds:
             except Exception as exc:  # the validator must never kill the stream
                 result = {
                     "verdict": "infrastructure",
-                    "evidence": {"kind": "infrastructure", "detail": str(exc)[:300]},
+                    "evidence": {"kind": "infrastructure", "detail": kept_text.kept(exc, secret_values, 300)},
                 }
             except BaseException as exc:
                 # What no Exception handler takes, such as the refusal of a
@@ -995,7 +998,9 @@ class VerifiedRounds:
                 return token
             evidence["documentValidated"] = document_validation.canonical_suffix(self.node_type)
         else:
-            evidence["documentUnchecked"] = str(document.get("why") or "")[:300]
+            evidence["documentUnchecked"] = kept_text.kept(
+                document.get("why"), self.secrets, 300, anew=self._quotes_inputs(),
+            )
             evidence["documentPassive"] = bool(document.get("passive"))
         return None
 
@@ -1294,16 +1299,18 @@ class VerifiedRounds:
         opens the node's Finder's chat."""
         detail = str(state.get("detail") or "a source must be selected")
         wait = str(state.get("wait") or "pick")
+        # Each cut of it by the one rule for a kept text (``kept_text.kept``).
+        head = kept_text.kept(detail, None, 160)
         traced = {
-            "download": f"awaiting its download: {detail[:160]}",
-            "install": f"awaiting its install: {detail[:160]}",
-            "search": f"awaiting another search: {detail[:160]}",
-        }.get(wait, f"awaiting dataset selection: {detail[:160]}")
+            "download": f"awaiting its download: {head}",
+            "install": f"awaiting its install: {head}",
+            "search": f"awaiting another search: {head}",
+        }.get(wait, f"awaiting dataset selection: {head}")
         return {
             "verdict": "awaiting-source",
             "evidence": {
                 "kind": "awaiting-selection",
-                "detail": detail[:2000],
+                "detail": kept_text.kept(detail, None, 2000),
                 "sourceWait": wait,
                 **({"after": after} if after is not None else {}),
                 **({"remedy": {
@@ -1355,7 +1362,7 @@ class VerifiedRounds:
             elif source_state.get("roundsAtMost") == 0:
                 self._no_round_in_its_place(source_state)
             self.rounds_trace.append(
-                f"discovery found no source: {str(source_state.get('detail'))[:160]}"
+                f"discovery found no source: {kept_text.kept(str(source_state.get('detail')), None, 160)}"
             )
         if source_state.get("state") == "awaiting":
             return self._awaiting_source(source_state, rounds=0, after=None, stopped_by=None)
@@ -1376,7 +1383,7 @@ class VerifiedRounds:
             if self.grounding_ctx is not None:
                 self.grounding_ctx.picked = True
         if source_state.get("detail"):
-            self.rounds_trace.append(f"source: {str(source_state['detail'])[:160]}")
+            self.rounds_trace.append(f"source: {kept_text.kept(source_state['detail'], None, 160)}")
         return None
 
     def _no_round_in_its_place(self, state: dict) -> None:
@@ -1447,7 +1454,7 @@ class VerifiedRounds:
             return None
         if state.get("state") != "awaiting":
             return None
-        self.rounds_trace.append(f"awaiting another search: {str(state.get('detail') or '')[:160]}")
+        self.rounds_trace.append(f"awaiting another search: {kept_text.kept(state.get('detail'), None, 160)}")
         return self._awaiting_source(state, rounds=self.rounds_used, after=self._after(evidence),
                                      stopped_by=self.stopped_by or "rounds")
 
@@ -1495,7 +1502,7 @@ class VerifiedRounds:
             # nothing, and has offered no card since: the rounds' refusal
             # tells it nothing new, so it is not asked again, and the node
             # keeps its own failure, with why.
-            final_evidence = {**final_evidence, "discovery": self.found_no_source[:600]}
+            final_evidence = {**final_evidence, "discovery": kept_text.kept(self.found_no_source, None, 600)}
         elif refused_for_its_source:
             # dev/126: the round itself proved the source is missing — the gate
             # refused the literal the builder wrote, or the builder declined and
@@ -1512,13 +1519,13 @@ class VerifiedRounds:
                 post = {}
             if post.get("state") == "unresolved" and post.get("detail"):
                 final_evidence = {**final_evidence,
-                                  "discovery": str(post["detail"])[:600]}
+                                  "discovery": kept_text.kept(post["detail"], None, 600)}
                 self.rounds_trace.append(
-                    f"discovery found no source: {str(post['detail'])[:160]}"
+                    f"discovery found no source: {kept_text.kept(post['detail'], None, 160)}"
                 )
             if post.get("state") == "awaiting":
                 detail = str(post.get("detail") or "a source must be selected")
-                self.rounds_trace.append(f"awaiting dataset selection: {detail[:160]}")
+                self.rounds_trace.append(f"awaiting dataset selection: {kept_text.kept(detail, None, 160)}")
                 return self._awaiting_source(
                     post, rounds=self.rounds_used, after=self._after(final_evidence), stopped_by="source",
                 )

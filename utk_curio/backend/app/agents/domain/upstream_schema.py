@@ -20,9 +20,13 @@ Pure over the preview payload; the fetching is the runner's (bounded there).
 
 from __future__ import annotations
 
+import json
 import logging
+from collections.abc import Mapping
 
+from utk_curio.backend.app.agents.domain import kept_text
 from utk_curio.backend.app.agents.domain.input_contract import MAX_SLOTS
+from utk_curio.common import redaction
 
 log = logging.getLogger(__name__)
 
@@ -35,13 +39,19 @@ MAX_PARTS = MAX_SLOTS
 
 
 def _clip(value: object) -> object:
-    """A sample cell: JSON-native and short, or its clipped text."""
+    """A sample cell: JSON-native and short, or its text, cut by the one
+    rule for a kept text (``redaction.kept_cut``) and marked with ``…``; a
+    text no white space cuts within the bound is kept as ``kept_text.kept``
+    keeps it, as the line that says how long it was."""
     if value is None or isinstance(value, (bool, int)):
         return value
     if isinstance(value, float):
         return value
     text = str(value)
-    return text[:MAX_VALUE_CHARS] + "…" if len(text) > MAX_VALUE_CHARS else text
+    if len(text) <= MAX_VALUE_CHARS:
+        return text
+    cut = redaction.kept_cut(text, None, MAX_VALUE_CHARS)
+    return cut + "…" if cut.strip() else kept_text.kept(text, None, MAX_VALUE_CHARS)
 
 
 def _dtype_of(values: list) -> str:
@@ -118,7 +128,7 @@ def _from_geojson(data: dict) -> dict:
         name = ((crs.get("properties") or {}).get("name")) if isinstance(
             crs.get("properties"), dict) else None
         if name:
-            out["crs"] = str(name)[:MAX_VALUE_CHARS]
+            out["crs"] = _clip(str(name))
     if len(props) > MAX_COLUMNS:
         out["columnsElided"] = len(props) - MAX_COLUMNS
     return out
@@ -156,6 +166,42 @@ def summarize(preview: object) -> dict | None:
         log.warning("Could not summarize an artifact preview (%s)", data_type, exc_info=True)
         return None
     return None
+
+
+def without_keys(summary: object, values: Mapping[str, str] | None) -> object:
+    """*summary* (:func:`summarize`) holding none of *values*: each column's
+    name, sample cell, its CRS and each part's own that holds one in a form
+    the redactor reads, a number as JSON writes it, is replaced whole by the
+    one rule for a kept text (``redaction.kept_cut`` with *anew*), with room
+    for its mark, so nothing is cut. A new summary: *summary* is left as it
+    was, as are a summary and a text that hold none."""
+    if not values or not isinstance(summary, dict):
+        return summary
+    room = max(len(redaction.REDACTED_TEMPLATE.format(name=name)) for name in values)
+
+    def _kept(value: object) -> object:
+        if value is None or isinstance(value, bool):
+            return value
+        said = value if isinstance(value, str) else json.dumps(value, default=str)
+        kept = redaction.kept_cut(said, values, max(len(said), room), anew=True)
+        return value if kept == said else kept
+
+    out = dict(summary)
+    if isinstance(summary.get("columns"), list):
+        out["columns"] = [
+            {**column, "name": _kept(column.get("name"))} if isinstance(column, dict) else column
+            for column in summary["columns"]
+        ]
+    if isinstance(summary.get("sampleRows"), list):
+        out["sampleRows"] = [
+            {_kept(str(name)): _kept(cell) for name, cell in row.items()} if isinstance(row, dict) else row
+            for row in summary["sampleRows"]
+        ]
+    if "crs" in summary:
+        out["crs"] = _kept(summary["crs"])
+    if isinstance(summary.get("parts"), list):
+        out["parts"] = [without_keys(part, values) for part in summary["parts"]]
+    return out
 
 
 def table_of_rows(rows: object) -> dict | None:

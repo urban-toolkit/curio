@@ -468,6 +468,7 @@ def _upstream_outputs_for(
     wave_outputs: dict,
     *,
     schema_fn=None,
+    keys=None,
 ) -> list[dict]:
     """What the nodes feeding this one actually produced (dev/118, dev/127).
 
@@ -484,7 +485,8 @@ def _upstream_outputs_for(
     node with no code gathered on that circle (``input_<circle>[argIndex]``).
     ``schema_fn`` (optional) turns a recorded artifact into the columns and
     dtypes it holds; an artifact it cannot describe leaves the row without a
-    schema rather than with a guess.
+    schema rather than with a guess. Each schema holds none of ``keys``, the
+    saved keys an output could hold (``upstream_schema.without_keys``).
     """
     if not wave_outputs:
         return []
@@ -509,7 +511,7 @@ def _upstream_outputs_for(
                 except Exception:  # noqa: BLE001
                     schema = None
                 if schema:
-                    row["schema"] = schema
+                    row["schema"] = upstream_schema.without_keys(schema, keys)
         return row
 
     def _walk(target: str, circle: int | None, arg_index: int | None, depth: int) -> list[dict]:

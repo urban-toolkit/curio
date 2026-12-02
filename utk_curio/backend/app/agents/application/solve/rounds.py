@@ -23,6 +23,7 @@ from utk_curio.backend.app.agents.domain import content
 from utk_curio.backend.app.agents.domain import contracts
 from utk_curio.backend.app.agents.domain import dashboards
 from utk_curio.backend.app.agents.domain import failure_text
+from utk_curio.backend.app.agents.domain import kept_text
 from utk_curio.backend.app.agents.domain import map_edits
 from utk_curio.backend.app.agents.infrastructure.providers import ProviderConfig
 from utk_curio.backend.app.agents.application import loader_datasets as agents_loader_datasets
@@ -370,7 +371,7 @@ def _correction_url_evidence(candidate: str, error_text: str, ctx) -> list[dict]
         try:
             verdict = ctx.probe(url)
         except Exception as exc:  # a broken prober is absence, never a claim
-            verdict = {"status": "unverified", "detail": str(exc)[:200]}
+            verdict = {"status": "unverified", "detail": kept_text.kept(exc, None, 200)}
         if how == "composed" and isinstance(known, dict) and not already_known:
             # Evidence for the correction, NOT a new grounded source: a
             # composed query is a derivative of its (already gated) base URL,
@@ -594,12 +595,13 @@ def _endpoint_note(verdict: dict) -> str:
 
 
 def _url_evidence_summary(url_evidence: list[dict]) -> str:
-    """One line for the attempt trail: what the endpoint actually answered."""
+    """One line for the attempt trail: what the endpoint actually answered,
+    each URL and the line kept by the one rule for a kept text
+    (``kept_text.kept``)."""
     parts: list[str] = []
     for entry in url_evidence[:2]:
         verdict = entry.get("verification") or {}
-        head = str(entry.get("url") or "")
-        head = head if len(head) <= 90 else head[:87] + "…"
+        head = kept_text.kept(entry.get("url"), None, 90)
         status = verdict.get("status", "unverified")
         http = verdict.get("httpStatus")
         bit = f"{head} → {status}" + (f" {http}" if http else "")
@@ -608,7 +610,7 @@ def _url_evidence_summary(url_evidence: list[dict]) -> str:
         elif verdict.get("detail"):
             bit += f": {verdict['detail']}"
         parts.append(bit)
-    return "; ".join(parts)[:agents_budgets.ATTEMPT_DETAIL_CHARS * 2]
+    return kept_text.kept("; ".join(parts), None, agents_budgets.ATTEMPT_DETAIL_CHARS * 2)
 
 
 def _verified_content_rounds(

@@ -115,7 +115,7 @@ def load_artifact_as_dict(artifact_id: str) -> dict:
     if not resp.ok:
         raise AssertionError(
             f"sandbox /get fileName={artifact_id} -> {resp.status_code}\n"
-            f"{resp.text[:2000]}"
+            f"{redaction.kept_line(resp.text, None, 2000)}"
         )
     result = resp.json()
     # No `json.loads(json.dumps(result, default=str))` round-trip: it is a no-op
@@ -683,8 +683,10 @@ def run_through_node(
             }
         except Exception as exc:
             # Sandbox down / transport error: infrastructure, never the node.
-            report["infrastructure"] = str(exc)[:300]
-            report["error"] = f"sandbox unreachable: {str(exc)[:300]}"
+            # Its words, kept by the one rule for a kept text, holding none of
+            # the run's keys, and never empty.
+            report["infrastructure"] = redaction.kept_line(exc, secrets, 300)
+            report["error"] = f"sandbox unreachable: {report['infrastructure']}"
             return report
         duration_ms = int((time.monotonic() - t0) * 1000)
         out = result.get("output") or {}

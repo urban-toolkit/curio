@@ -566,9 +566,9 @@ def _mark(
     """What stands for the value named *name* where a kept text held it, or
     for the whole text: *whole* when given, else *template* for the name,
     cut to *limit* when given. When that holds one of *values* in a form the
-    redactor reads (:func:`_held_name`), as a mark holds a value that is a
-    part of it, the first of :data:`_FALLBACK_MARKS` that holds none. Every
-    rule here takes a value out through it."""
+    redactor reads (:func:`_held_name`), the first of
+    :data:`_FALLBACK_MARKS` that holds none. Every rule here takes a value
+    out through it."""
     for mark in ([whole] if whole is not None else []) + [template.format(name=name), *_FALLBACK_MARKS]:
         mark = mark if limit is None else mark[:max(limit, 0)]
         if not mark or _held_name(mark, values or {}) is None:
@@ -745,6 +745,30 @@ def kept_cut(
         cut = cut_at_space(redact_text(cut, secrets, template=template) or "", limit, end=end)
     name = _held_name(cut, secrets)
     return cut if name is None else _mark(name, secrets, template, limit=limit)
+
+
+#: The line :func:`kept_line` keeps of a text when the one rule's cut keeps
+#: only white space of a text that holds more.
+UNBROKEN_LINE = "({chars} characters with no white space, not shown)"
+
+
+def kept_line(
+    text: object, values: Mapping[str, str] | None, limit: int, *, end: bool = False, anew: bool = False,
+    unbroken: Callable[[int], str] | None = None,
+) -> str:
+    """What is kept of *text* by the one rule for a kept or shown text
+    (:func:`kept_cut`), never only white space of a text that holds more:
+    when the cut keeps only white space of it, the line *unbroken* gives
+    for the text's length (:data:`UNBROKEN_LINE` by default) is kept in its
+    place, cut by the same rule with *anew*, so replaced whole when it
+    holds one of *values*. A text of nothing but white space is kept as
+    the cut keeps it."""
+    whole = "" if text is None else str(text)
+    cut = kept_cut(whole, values, limit, end=end, anew=anew)
+    if cut.strip() or not whole.strip():
+        return cut
+    line = unbroken(len(whole)) if unbroken is not None else UNBROKEN_LINE.format(chars=len(whole))
+    return kept_cut(line, values, limit, anew=True)
 
 
 def redact_cut(
