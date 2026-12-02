@@ -642,3 +642,31 @@ class TestTheBehaviorIsReadAsARunFindsTheNodesPackage:
         [refusal] = _refusals(calls, "node.create")
         assert "Map Editor" in refusal and PROBLEM in refusal, refusal
 
+
+class TestWhatARoundSaysOfSkippedEditsHoldsNoKey:
+    def test_what_a_round_says_of_an_id_no_feature_has_holds_no_key_its_run_was_handed(self, app, tmp_curio):
+        from utk_curio.backend.tests._support.short_keys import PLAIN_SHORT
+        from utk_curio.backend.tests.test_agents.test_verified_rounds import KEY, _rounds
+        from utk_curio.common import redaction
+
+        made_up = [{"op": "remove", "ids": [PLAIN_SHORT]}]
+        said = _sandbox_says(made_up)
+        assert any(PLAIN_SHORT in line for line in said), said
+        sandbox = _Sandbox({
+            json.dumps(made_up[0]): said,
+            REMOVE_TWO_MARK: _sandbox_says([{"op": "remove", "ids": [2]}]),
+        })
+        _seed_builtin(KEY)
+        spec = _solve_spec()
+        _events, outcome, inputs = _rounds(
+            app, spec["dataflow"]["nodes"][1], replies=[_code(made_up), REMOVE_TWO], exec_fn=sandbox, spec=spec,
+            secrets_fn=lambda codes, **_quiet: {"pin": PLAIN_SHORT},
+        )
+        assert [attempt["kind"] for attempt in outcome["attempts"]] == ["map-edits", "executed"], outcome["attempts"]
+        for name, text in (
+            ("the refused round's attempt", outcome["attempts"][0]["detail"]),
+            *(("a line of the trail", line) for line in outcome["roundsTrace"]),
+            ("the error the correction is told", inputs[1]["validationError"]),
+        ):
+            assert text and not redaction.holds(text, [PLAIN_SHORT]), f"{name}: {text!r}"
+

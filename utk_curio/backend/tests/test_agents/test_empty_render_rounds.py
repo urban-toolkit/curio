@@ -12,8 +12,11 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from utk_curio.backend.app.agents.domain import result_shape as rs
 from utk_curio.backend.app.execution import runtime_journal
+from utk_curio.backend.tests._support.short_keys import CUT_FORMS
 from utk_curio.backend.tests.test_agents.test_verified_rounds import _Exec, _rounds
 
 VEGA = "curio.builtin/vis-vega"
@@ -216,3 +219,65 @@ class TestTheLoopCorrectsAnEmptyRender:
         assert inputs[0]["previousAttempt"] == PARKS_DOC
         assert outcome["candidate"] == FIXED_PARKS_DOC
         assert outcome["evidence"].get("documentValidated") == "autk-grammar"
+
+
+class TestWhatTheLoopSaysOfAnEmptyRenderHoldsNoKey:
+    """What the loop keeps and tells of a render that drew nothing holds no
+    key of the round's, from a stand-in that hands every code a short key
+    and a long one."""
+
+    @staticmethod
+    def _keys(codes, **_quiet):
+        from utk_curio.backend.tests._support.short_keys import LONG, PLAIN_SHORT
+
+        return {"pin": PLAIN_SHORT, "v": LONG}
+
+    @staticmethod
+    def _holds_no_key(text, name):
+        from utk_curio.backend.tests._support.short_keys import LONG, PLAIN_SHORT, holds_a_part
+        from utk_curio.common import redaction
+
+        assert text, name
+        shown = f"{name}: {text[:80]!r} ... {text[-80:]!r}"
+        assert not redaction.holds(text, [PLAIN_SHORT, LONG]), shown
+        assert not holds_a_part(text, LONG), shown
+
+    def _node(self):
+        return {"id": "n1", "type": VEGA, "goal": "Density chart", "content": VALID_DOC}
+
+    @pytest.mark.parametrize("form", CUT_FORMS)
+    def test_what_a_wait_on_an_empty_input_says_holds_no_key(self, app, tmp_curio, form):
+        from utk_curio.backend.app.agents.application.solve import budgets
+        from utk_curio.backend.app.agents.domain import agent_text
+        from utk_curio.backend.tests._support.short_keys import at_the_cut
+
+        at = agent_text.message("result-shape.empty-render", message="MARK").index("MARK")
+        message = at_the_cut(form, 600, budgets.ATTEMPT_DETAIL_CHARS - at)
+        empty_upstream = [dict(UPSTREAM[0], schema={
+            "kind": "table", "rowCount": 0, "columns": [], "sampleRows": [],
+        })]
+        _events, outcome, inputs = _rounds(
+            app, self._node(), replies=[FIXED_DOC], exec_fn=_Exec(), start_from_current=True,
+            recorded_failure=_recorded(message, "no-input-rows"),
+            extra_inputs={"upstreamOutputs": empty_upstream}, secrets_fn=self._keys,
+        )
+        assert inputs == [] and outcome["evidence"]["upstreamEmpty"] is True, outcome
+        self._holds_no_key(outcome["evidence"]["detail"], "what the wait says")
+        self._holds_no_key(outcome["attempts"][-1].get("detail"), "what the trail keeps of it")
+
+    @pytest.mark.parametrize("form", ["whole", "long"])
+    def test_what_a_correction_is_told_of_an_empty_render_holds_no_key(self, app, tmp_curio, form):
+        from utk_curio.backend.tests._support.short_keys import at_the_cut
+
+        at = rs.empty_render_refusal(message="MARK", cause="nothing-drawn", upstream_outputs=UPSTREAM).index("MARK")
+        message = at_the_cut(form, 1200, rs._DETAIL_CHARS - at)
+        _events, outcome, inputs = _rounds(
+            app, self._node(), replies=[FIXED_DOC], exec_fn=_Exec(), start_from_current=True,
+            recorded_failure=_recorded(message, "nothing-drawn"),
+            extra_inputs={"upstreamOutputs": UPSTREAM}, secrets_fn=self._keys,
+        )
+        assert outcome["attempts"][0]["kind"] == "empty-render", outcome["attempts"]
+        self._holds_no_key(outcome["attempts"][0].get("detail"), "the refused round's attempt")
+        for line in outcome["roundsTrace"]:
+            self._holds_no_key(line, "a line of the trail")
+        self._holds_no_key(inputs[0]["validationError"], "the error the correction is told")

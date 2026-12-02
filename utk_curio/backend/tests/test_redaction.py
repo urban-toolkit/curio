@@ -493,3 +493,27 @@ def test_the_lines_of_a_run_handed_no_key_are_not_read_one_at_a_time(monkeypatch
     text = "a\nb%41\n" + PLAIN_SHORT + "\n"
     assert redaction.redact_lines(text, None) == ["a", "b%41", PLAIN_SHORT]
     assert redaction.redact_lines(text, {"llm": "none"}, limit=2) == ["a", "b%", PLAIN_SHORT[:2]]
+
+
+# -- A key of any characters ---------------------------------------------------
+
+
+@pytest.mark.parametrize("size", [MIN_REDACT_CHARS + 4, MIN_REDACT_CHARS - 3], ids=["long", "short"])
+def test_a_key_of_any_characters_is_taken_out_of_each_text_kept(size):
+    """A key may hold any characters: each rule for a kept text finds it,
+    takes it out, and raises nothing."""
+    key = ("k3y" + chr(0xD800) + "abcdefghijklmnop")[:size]
+    text = f"the key {key} was refused\nnext line"
+    keys = {"pin": key}
+    assert redaction.holds(text, [key])
+    kept = [
+        redaction.redact_text(text, keys),
+        redaction.redact_cut(text, keys, 30),
+        redaction.redact_tail(text, keys, 40),
+        redaction.redact_head(text, keys, 30),
+        *redaction.redact_lines(text, keys),
+    ]
+    if size >= MIN_REDACT_CHARS:
+        kept.append(redact(text, keys))
+    for out in kept:
+        assert key not in out and not redaction.holds(out, [key]), out

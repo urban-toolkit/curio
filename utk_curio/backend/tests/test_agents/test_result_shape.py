@@ -9,7 +9,10 @@ rows.
 
 from __future__ import annotations
 
+import pytest
+
 from utk_curio.backend.app.agents.domain import result_shape as rs
+from utk_curio.backend.tests._support.short_keys import CUT_FORMS
 
 BOUNDARIES = {
     "kind": "geotable",
@@ -277,3 +280,17 @@ class TestTheAbsentOutputRefusal:
     def test_without_a_conclusion_it_still_names_the_decline(self):
         text = rs.absent_output_refusal(code="return None")
         assert "say so in one line with no code" in text
+
+
+class TestARefusalKeptToItsBound:
+    @pytest.mark.parametrize("form", CUT_FORMS)
+    def test_an_empty_render_refusal_holds_no_key(self, form):
+        from utk_curio.backend.tests._support.short_keys import LONG, PLAIN_SHORT, at_the_cut, holds_a_part
+        from utk_curio.common import redaction
+
+        at = rs.empty_render_refusal(message="MARK", cause="no-input-rows").index("MARK")
+        message = at_the_cut(form, 1500, rs._DETAIL_CHARS - at)
+        text = rs.empty_render_refusal(message=message, cause="no-input-rows")
+        assert text and len(text) <= rs._DETAIL_CHARS
+        assert not redaction.holds(text, [PLAIN_SHORT]), text[-40:]
+        assert not holds_a_part(text, LONG), text[-40:]

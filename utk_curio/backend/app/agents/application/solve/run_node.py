@@ -15,6 +15,7 @@ import time as _time
 import uuid
 
 from utk_curio.backend.app.agents.application.errors import AgentServiceError
+from utk_curio.backend.app.agents.domain import kept_text
 from utk_curio.backend.app.agents.domain import labels
 from utk_curio.backend.app.agents.domain.counts import count_label
 from utk_curio.backend.app.agents.infrastructure.providers import ProviderConfig
@@ -222,10 +223,10 @@ def _run_node_events(
                     **datasets,
                 )
             except Exception as exc:  # the runner must never kill the stream
+                said = kept_text.kept(exc, None, 300)
                 report = {
                     "ok": False, "target": node_id, "order": [], "nodes": {},
-                    "blocker": None, "infrastructure": str(exc)[:300],
-                    "error": f"run failed: {str(exc)[:300]}",
+                    "blocker": None, "infrastructure": said, "error": f"run failed: {said}",
                 }
             except BaseException as exc:
                 # What no Exception handler takes, such as the refusal of a
@@ -270,13 +271,14 @@ def _run_node_events(
             else:
                 blocker = report.get("blocker")
                 failed_record = (report.get("nodes") or {}).get(blocker) or {}
+                # Each line kept by the one rule for a kept text (``kept_text.kept``).
                 lines = [
                     f"{label} · failed",
-                    (report.get("error") or "")[:300],
+                    kept_text.kept(report.get("error"), None, 300),
                 ]
                 tail = failed_record.get("stderrTail") or ""
                 if tail:
-                    lines.append(tail[-300:])
+                    lines.append(kept_text.kept(tail, None, 300, end=True))
                 text = f"Ran through {label!r}: FAILED ({report.get('error')})."
             sessions.append_turns(
                 user_key, project_id, session_id, attachment_id,

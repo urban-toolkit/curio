@@ -1775,6 +1775,10 @@ the content builder answered: {answer}
 
 the correction repeated the previous attempt (only comments or spacing changed), not run again; change the request that failed: {previous_error}
 
+## kept-text.unbroken
+
+({chars} characters with no white space, not shown)
+
 ## solve.repeated-attempt-escalated
 
 you have now returned the same code {repeats} times. Stop repeating it: change the APPROACH (a different library call, a different key or column, a different shape of the result), or say plainly what you cannot do. {detail}

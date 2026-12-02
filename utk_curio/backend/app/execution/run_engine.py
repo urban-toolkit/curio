@@ -340,17 +340,18 @@ def _attempt_step(step: Step, sent: str, input_ref, execute, started: float, key
     """One attempt of *step*'s run. *keys(step, code)* gives the keys it is
     handed, which the end of what it printed is kept without (:func:`_tail`):
     keys that cannot be read fail this node only, as a sandbox that cannot be
-    asked does."""
+    asked does. What the step keeps of why it could not be asked is the end
+    of that message, kept by the one rule for a kept text
+    (``redaction.kept_cut``), holding none of the keys it was handed."""
+    handed = None
     try:
         handed = keys(step, sent) if keys is not None else None
         reply = execute(step, sent, input_ref) or {}
     except Exception as exc:  # a sandbox that cannot be asked fails this node only
         payload = getattr(exc, "payload", None)
         message = (payload or {}).get("message") if isinstance(payload, dict) else None
-        return _Outcome(
-            "error", {}, stderr=message or f"{type(exc).__name__}: {exc}",
-            started_at=started, finished_at=_now(),
-        )
+        said = redaction.kept_cut(message or f"{type(exc).__name__}: {exc}", handed, TAIL_CHARS, end=True)
+        return _Outcome("error", {}, stderr=said, started_at=started, finished_at=_now())
     output = reply.get("output") if isinstance(reply.get("output"), dict) else {}
     ok = bool(output.get("path"))
     return _Outcome(

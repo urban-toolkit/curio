@@ -1397,3 +1397,14 @@ class TestARequestPastItsDeadline:
             status, text = tools._execute_web_search({"q": "bike lanes"})
         assert status == "error"
         assert "ran past its deadline" in text and "refused" not in text, text
+
+
+@pytest.mark.parametrize("form", ["whole", "escaped", "url", "long"])
+def test_a_long_result_holds_no_key(form):
+    from utk_curio.backend.tests._support.short_keys import LONG, PLAIN_SHORT, at_the_cut, holds_a_part
+    from utk_curio.common import redaction
+
+    text = tools._truncate(at_the_cut(form, tools.TOOL_RESULT_MAX_CHARS + 8000, tools.TOOL_RESULT_MAX_CHARS))
+    assert "truncated" in text and len(text) <= tools.TOOL_RESULT_MAX_CHARS + 100
+    assert not redaction.holds(text, [PLAIN_SHORT]), text[-120:]
+    assert not holds_a_part(text, LONG), text[-120:]

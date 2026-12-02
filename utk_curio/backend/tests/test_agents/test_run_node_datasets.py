@@ -187,3 +187,43 @@ def test_a_run_through_a_node_whose_dataset_fails_to_download_says_why(
     for words in (mrt, url_of(mrt), "Network is unreachable", "https://github.com/urban-toolkit/curio"):
         assert words in stderr, f"the run did not say why the dataset could not be had: {stderr!r}"
     assert sent == [], "the sandbox was asked to run a loader whose dataset could not be downloaded"
+
+
+@pytest.mark.parametrize("form", ["whole", "escaped", "url", "long"])
+def test_what_the_chat_says_of_a_run_that_failed_holds_no_key(
+    client, user_and_token, tmp_curio, alice_project, monkeypatch, form,
+):
+    from utk_curio.backend.app.agents.repositories import sessions
+    from utk_curio.backend.app.projects import storage as projects_storage
+    from utk_curio.backend.app.projects.services import _user_dir_key
+    from utk_curio.backend.tests._support.short_keys import LONG, PLAIN_SHORT, at_the_cut, holds_a_part
+    from utk_curio.common import redaction
+
+    user, token = user_and_token
+    _save_under_an_agent(user, alice_project, _loader("return 1\n"))
+    key = _user_dir_key(user)
+    spec = projects_storage.read_spec(key, alice_project)
+    session_id = "5e55" * 4
+    spec["dataflow"]["agentAttachments"][0]["sessionId"] = session_id
+    projects_storage.write_spec(key, alice_project, spec)
+    stderr = at_the_cut(form, 3000, 300, end=True)
+
+    def _exec(_endpoint, payload):
+        return {"stdout": [], "stderr": stderr, "output": {"path": "", "dataType": "str"}}
+
+    monkeypatch.setattr("utk_curio.backend.app.execution.runner._http_exec", _exec)
+    response = client.post(
+        f"/api/agents/projects/{alice_project}/attachments/{ATTACHMENT}/run-node",
+        json={"nodeId": "after"}, headers=_auth(token),
+    )
+    assert response.status_code == 200, response.get_data(as_text=True)
+    response.get_data(as_text=True)
+    cards = [
+        part for turn in sessions.read_turns(key, alice_project, session_id)
+        for part in turn.get("content") or [] if isinstance(part, dict) and part.get("type") == "card"
+    ]
+    assert cards and cards[-1]["lines"][0].endswith("failed"), cards
+    tail = cards[-1]["lines"][-1]
+    assert tail, cards
+    assert not redaction.holds(tail, [PLAIN_SHORT]), tail[:40]
+    assert not holds_a_part(tail, LONG), tail[:40]

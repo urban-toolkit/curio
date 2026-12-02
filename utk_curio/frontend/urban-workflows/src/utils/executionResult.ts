@@ -9,6 +9,22 @@ import { formatDate, mapTypes } from "./formatters";
 /** Show at most the last 4000 characters of stdout: a runaway log loop must not lock the panel. */
 const STDOUT_CAP = 4000;
 
+/** White space as the server reads it, Python's `\s`, where it cuts a kept text. */
+const SERVER_SPACE = /[\t\n\v\f\r \x1c-\x1f\x85\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/;
+
+/**
+ * At most the last `cap` characters of `text`, from just past white space as
+ * the server reads it, as the server cuts a kept text
+ * (`redaction.cut_at_space`): each word shown is a word the node printed
+ * whole. Empty when no such white space stands within them.
+ */
+function tailFromSpace(text: string, cap: number): string {
+    if (text.length <= cap) return text;
+    const rest = text.slice(text.length - cap - 1);
+    const at = rest.search(SERVER_SPACE);
+    return at < 0 ? "" : rest.slice(at + 1);
+}
+
 /**
  * Whether a run's reply carries an output. A run without one failed. Text on
  * stderr does not say so: a run that succeeds can write warnings there.
@@ -50,10 +66,10 @@ export function executionResultOutput(result: any): { shown: NodeOutput; artifac
     let stdoutText = stdoutLines.join("\n");
     let stdoutTruncated = false;
     if (stdoutText.length > STDOUT_CAP) {
-        stdoutText = stdoutText.slice(-STDOUT_CAP);
+        stdoutText = tailFromSpace(stdoutText, STDOUT_CAP);
         stdoutTruncated = true;
     }
-    const stdoutBlock = stdoutText
+    const stdoutBlock = stdoutText || stdoutTruncated
         ? "stdout:\n" + (stdoutTruncated
             ? `... [truncated to last ${STDOUT_CAP} chars]\n` + stdoutText
             : stdoutText)
