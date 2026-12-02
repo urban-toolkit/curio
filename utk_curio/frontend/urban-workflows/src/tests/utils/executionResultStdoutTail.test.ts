@@ -47,6 +47,34 @@ describe("a node's long stdout", () => {
     }
   });
 
+  test('counts its characters as the server counts them', () => {
+    const wide = String.fromCodePoint(0x1f600);
+    // 3552 characters as Python counts them, but 6552 UTF-16 units.
+    const printed = 'x'.repeat(50) + ' ' + wide.repeat(3000) + ' ' + 'z'.repeat(500);
+    const { shown } = executionResultOutput({ stdout: [printed], stderr: '', output: OUTPUT });
+
+    expect(shown.content).toBe(`stdout:\n${printed}\nSaved to file: ${OUTPUT.path}`);
+  });
+
+  test('keeps the last 4000 characters as the server counts them', () => {
+    const wide = String.fromCodePoint(0x1f600);
+    // The last 4001 characters start with a space, then 4000 wide ones.
+    const printed = 'filler '.repeat(20) + wide.repeat(4000);
+    const { shown } = executionResultOutput({ stdout: [printed], stderr: '', output: OUTPUT });
+    const [, note, tail] = String(shown.content).split('\n');
+
+    expect(note).toContain('truncated');
+    expect(tail).toBe(wide.repeat(4000));
+  });
+
+  test.each(['\x1c', '\x1d', '\x1e', '\x1f', '\x85'])('guard: cuts just past %j, white space as the server reads it', (space) => {
+    const printed = 'a'.repeat(4500) + space + 'b'.repeat(3999);
+    const { shown } = executionResultOutput({ stdout: [printed], stderr: '', output: OUTPUT });
+    const [, , tail] = String(shown.content).split('\n');
+
+    expect(tail).toBe('b'.repeat(3999));
+  });
+
   test('guard: a stdout within the bound is shown whole', () => {
     const printed = 'one line\nand another';
     const { shown } = executionResultOutput({ stdout: printed.split('\n'), stderr: '', output: OUTPUT });
