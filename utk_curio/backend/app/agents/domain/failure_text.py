@@ -170,12 +170,13 @@ def _joined_len(lines: list[str]) -> int:
 def _clip(text: str, limit: int) -> str:
     """The last resort: one line longer than the whole budget, its start
     cut where white space stands (``redaction.kept_cut``) and marked with
-    ``…``; a line no white space cuts within the budget is kept as
-    ``kept_text.kept`` keeps it."""
+    ``…``; a line no white space cuts within the budget the mark leaves is
+    kept as ``kept_text.kept`` keeps it within that budget, as the line that
+    says how long it was, so no cut is shown unmarked."""
     cut = redaction.kept_cut(text, None, limit - 1)
     if cut.strip():
         return cut + "…"
-    return kept_text.kept(text, None, limit)
+    return kept_text.kept(text, None, limit - 1)
 
 
 def summary(raw: object, *, code: object = None, limit: int = 300) -> str:
