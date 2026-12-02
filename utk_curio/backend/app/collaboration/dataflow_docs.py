@@ -1428,10 +1428,12 @@ def _built_anew_from_the_file(entry: _OpenDoc, opened: _Base, doc) -> bool:
     pointer then names a pair that holds before anything else is written.
     Whether it was built so: on a disk that does not take the new log, the
     doc opens as its log holds it instead, due to write its file, as before,
-    rather than not at all, and its history as the open found it, which the
-    failed build may have found it could not start. A doc that left memory
-    as the build failed, its new log not put back (:func:`_put_back`), opens
-    nothing: the open fails, and the next one reads its files again."""
+    rather than not at all. A doc that left memory as the build failed, its
+    new log not put back (:func:`_put_back`), opens nothing: the open fails,
+    and the next one reads its files again. Built or not, the doc's history
+    is as the open found it: the carried change is no point of it, so a
+    history its record could not start, its first points refused, is the
+    open's to start (:func:`_load`), as in a doc not built anew."""
     entry.revision, entry.base = opened.revision, opened.base
     found = entry.history
     try:
@@ -1441,8 +1443,9 @@ def _built_anew_from_the_file(entry: _OpenDoc, opened: _Base, doc) -> bool:
             raise
         logger.error("dataflow %s: its log does not read where its file was written from, and its doc could not "
                      "be built anew from the file; it opens as its log holds it", entry.project_id, exc_info=True)
-        entry.history = found
         return False
+    finally:
+        entry.history = found
     return True
 
 
