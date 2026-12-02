@@ -503,6 +503,48 @@ class TestWhatWaitsForAJobsEnd:
         assert listed == ["w14"], listed
         assert not ran.is_set(), "what waited for the Solve's end ran once the reset began"
 
+    def test_a_reset_runs_no_job_a_wait_registered_before_it_listed_the_jobs(self, app, monkeypatch):
+        """This PR's review: what waited for a job's end, as the build of a
+        pick waits, registers its job before a reset (``reset-db``) lists the
+        jobs to stop, and asks to run it once the reset listed them, as a
+        build does once its holds are checked. The job ends with none of its
+        events run, its start refused for good, so nothing of it runs on once
+        the reset returns. The review's head ran it."""
+        gate = threading.Event()
+        job = agent_jobs.start_job(
+            user_key="u", project_id="p", attachment_id="a", kind="solve-batch", job_id="w15",
+            events=_gen([("a", {}), ("done", {})], gate=gate),
+        )
+        registered, go, ran, answered, came = (threading.Event(), threading.Event(), threading.Event(),
+                                               threading.Event(), [])
+
+        def _its_events():
+            ran.set()
+            yield ("done", {})
+
+        def _a_build():
+            try:
+                built = agent_jobs.register_job(user_key="u", project_id="p", attachment_id="b",
+                                                kind="solve-node", job_id="a-build")
+                registered.set()
+                go.wait(10)
+                came.append(agent_jobs.run_job(built, _its_events()))
+            except agent_jobs.JobRefused as exc:
+                came.append(exc)
+            finally:
+                answered.set()
+
+        assert agent_jobs.after_its_end(job, "the loader", _a_build) is True
+        gate.set()
+        assert registered.wait(10), "what waited for the Solve's end never registered its job"
+        self._reset_that_lets_it_ask_once_it_listed_the_jobs(app, monkeypatch, go, answered)
+        built = agent_jobs.get_job("a-build")
+        if built is not None and built.thread is not None:
+            built.thread.join(10)
+        assert not ran.is_set(), f"a job registered before the reset ran once the reset listed the jobs: {came!r}"
+        assert came and isinstance(came[0], agent_jobs.JobRefused) and came[0].status != 429, came
+        assert agent_jobs.live_jobs() == [], agent_jobs.live_jobs()
+
 
 class TestEachHostedGuestsJobsCountOnTheirOwn:
     """Step 5.44, item 7: hosted guests share one account. Each one's
