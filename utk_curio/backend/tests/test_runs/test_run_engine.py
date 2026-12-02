@@ -236,6 +236,29 @@ class TestFailuresStayOnTheirBranch:
         assert finished["b"]["status"] == "ok"
         assert outcome(events)["failed"] == 1
 
+    @pytest.mark.parametrize("form", ["whole", "escaped", "url", "long"])
+    def test_what_a_step_keeps_of_a_sandbox_it_could_not_ask_holds_no_key_within_its_bound(self, form):
+        from utk_curio.backend.app.execution.run_engine import TAIL_CHARS, plan_run, run_events
+        from utk_curio.backend.tests._support.short_keys import LONG, PLAIN_SHORT, at_the_cut, holds_a_part
+        from utk_curio.common import redaction
+
+        named = f" refused with {PLAIN_SHORT} and {LONG}"
+        said = at_the_cut(form, 3 * TAIL_CHARS, TAIL_CHARS - len(named), end=True) + named
+
+        def unanswered(step):
+            raise RuntimeError(said)
+
+        events = list(run_events(
+            plan_run(spec([node("a")])), Recorder(on_call=unanswered),
+            keys=lambda step, code: {"pin": PLAIN_SHORT, "v": LONG},
+        ))
+        finished = {p["nodeId"]: p for kind, p in events if kind == "step_finished"}
+        kept = finished["a"]["stderrTail"]
+        assert finished["a"]["status"] == "error"
+        assert kept and len(kept) <= TAIL_CHARS, len(kept or "")
+        assert not redaction.holds(kept, [PLAIN_SHORT, LONG]), kept[:40]
+        assert not holds_a_part(kept, LONG), kept[:40]
+
     def test_a_node_in_a_cycle_is_skipped_with_a_reason(self):
         from utk_curio.backend.app.execution.run_engine import CYCLE_REASON
 

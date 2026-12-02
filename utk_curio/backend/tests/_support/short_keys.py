@@ -79,6 +79,54 @@ def cut_after_it(size: int, *heads: int, key: str = PLAIN_SHORT) -> str:
     return "".join(chars)
 
 
+#: A fake key of the redactor's floor of 8 characters or more, made here so
+#: no file holds one whole.
+LONG = "-".join(("fake", "long", "k3y", "0123456789"))
+
+#: The forms of a key :func:`at_the_cut` places where a cut falls.
+CUT_FORMS = ("whole", "escaped", "url", "long")
+
+
+def at_the_cut(form: str, size: int, limit: int, *, end: bool = False) -> str:
+    """A text of *size* characters, words of ``filler`` but one, which holds
+    a key in *form* where a cut to its first *limit* characters, or with
+    *end* its last, falls: :data:`PLAIN_SHORT` within a longer word
+    (``"whole"``), with a letter of it a JSON escape (``"escaped"``) or in a
+    URL (``"url"``), or :data:`LONG` (``"long"``)."""
+    if form == "whole":
+        return cut_on_it(size, limit) if end else cut_after_it(size, limit)
+    cut = size - limit if end else limit
+    escape = chr(92) + "u006b" + PLAIN_SHORT[1:]
+    if form == "long":
+        piece, at = LONG, cut - len(LONG) // 2
+    elif form == "escaped":
+        piece = "a" + chr(92) + escape if end else escape + "z"
+        at = cut - 2 if end else cut - len(escape)
+    elif form == "url":
+        piece = "x//" + PLAIN_SHORT + ".example/p" if end else "//" + PLAIN_SHORT + "x.example/p"
+        at = cut - 1 if end else cut - 2 - len(PLAIN_SHORT)
+    else:
+        raise ValueError(form)
+    chars = list(("filler " * size)[:size])
+    chars[at - 1] = " "
+    chars[at:at + len(piece)] = piece
+    chars[at + len(piece)] = " "
+    return "".join(chars)
+
+
+def holds_a_part(text: str, key: str, *, at_least: int = 6) -> bool:
+    """Whether *text* holds *at_least* characters of *key* in a row."""
+    return any(key[at:at + at_least] in text for at in range(len(key) - at_least + 1))
+
+
+def error_line_across(limit: int) -> str:
+    """An exception's line of more than *limit* characters that holds
+    :data:`LONG` across its first *limit*, its last white space before them
+    well before it."""
+    head = "ValueError: " + "a" * int(limit * 0.7) + " "
+    return head + "q" * (limit - 1 - len(head) - len(LONG) // 2) + LONG + "q" * 60
+
+
 def pieces_word(size: int = 64 * 1024) -> str:
     """A text of *size* characters that starts with :data:`SHORT` before a
     ``.`` and goes on as a URL of many pieces, each a nested one, then holds
