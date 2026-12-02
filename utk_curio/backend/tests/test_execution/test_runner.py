@@ -986,6 +986,10 @@ class TestWhatTheRunnerKeepsOfAFailure:
 
     @pytest.mark.parametrize("words", ["x" * 900, ""], ids=["long words", "no words"])
     def test_a_sandbox_it_could_not_reach_is_named_whatever_its_words(self, tmp_curio, words):
+        """What a run keeps of a sandbox it could not reach names the
+        failure, whatever its words: words no white space cuts, a guard,
+        which passes on main, or none."""
+
         def unreachable(endpoint, payload):
             raise ConnectionError(words)
 

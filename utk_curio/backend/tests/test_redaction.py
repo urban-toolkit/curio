@@ -571,7 +571,8 @@ def test_each_rule_keeps_no_key_whatever_the_key_and_its_name(case):
 def test_each_rule_keeps_no_key_in_a_form_a_program_writes(key):
     """A key a program wrote into a text is found where it was written,
     taken out in place by plain ``redact``, and in no text a rule keeps,
-    read as its reader reads it."""
+    read as its reader reads it. The first key is a guard, which passes on
+    main."""
     text = f"ValueError: invalid header value {key!r} in {str({'h': key})}"
     keys = {"pin": key}
     assert redaction.holds(text, [key])

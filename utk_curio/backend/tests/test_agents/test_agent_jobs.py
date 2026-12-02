@@ -305,6 +305,8 @@ class TestRedaction:
         assert not holds_a_part(kept, LONG), kept[-40:]
 
     def test_a_failure_with_no_white_space_is_still_said(self):
+        """A guard, which passes on main: a failure that no white space cuts
+        within its bound is still said, never kept empty."""
         from utk_curio.backend.app.common.job_registry import FAILURE_TEXT_CHARS, failure_text
 
         kept = failure_text("x" * 900, None)
