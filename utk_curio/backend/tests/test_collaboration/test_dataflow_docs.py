@@ -2135,6 +2135,134 @@ def test_an_open_that_cannot_read_where_its_file_was_written_from_takes_nothing_
     _a_roll_and_a_write_beside_the_doc_take_nothing_back(room, monkeypatch, alice)
 
 
+#: What follows the doc's open in the tests below, each a way a later change
+#: reaches the disk: the next day's roll, then a write of the sections beside
+#: the doc, which writes the file alone; the two the other way round; or a
+#: write of the file that fails once its revision moved, in place of both.
+THEN = ["a roll, then a write beside the doc", "a write beside the doc, then a roll", "a failed write"]
+
+
+def _opened_again_unread(room, monkeypatch, *, held: bool):
+    """The doc wrote its file from alice's rename to Second, and the write
+    of the pointer after it failed; with *held*, her tab then typed a line,
+    logged and not yet in the file; and the backend stopped. The doc opens
+    again for a new tab of hers, and its reads of the log where its write
+    was from and where the file was last written from fail once, as on a
+    transient read error, while its own replay of the log reads: it cannot
+    tell the file for its own write, and takes the file, Second, as it is.
+    Her new tab, synced."""
+    import errno
+
+    alice = _written_from_second_and_its_pointer_failed(room, monkeypatch)
+    if held:
+        assert alice.edit(_type("# held\n"))[0]["ok"] is True  # logged, not in the file yet
+    room.docs.reset_for_tests()  # the backend stopped before it wrote the file again
+    rebuild = room.docs._rebuild
+    tried: list = []
+
+    def whole_reads_fail(*args, **kwargs):
+        if kwargs.get("whole"):
+            tried.append(kwargs.get("upto"))
+            raise OSError(errno.EMFILE, "Too many open files")
+        return rebuild(*args, **kwargs)
+
+    monkeypatch.setattr(room.docs, "_rebuild", whole_reads_fail)
+    tab = room.tab("alice")
+    assert tab.sync()["ok"] is True  # the doc opens again
+    monkeypatch.setattr(room.docs, "_rebuild", rebuild)
+    assert len(tried) >= 2, f"the open did not read both places the pointer names: {tried}"
+    return tab
+
+
+def _third_then_stopped(room, monkeypatch, tab, then: str) -> None:
+    """*tab* renames the dataflow Third, with *then* (:data:`THEN`) around
+    it, and the backend stops before the doc writes its file again."""
+    from utk_curio.backend.app.collaboration.dataflow_docs import by_curio, live, write
+
+    def beside() -> None:
+        spec = live(room.owner_key, room.project_id)
+        spec["dataflow"]["agents"] = [*spec["dataflow"]["agents"], {"agentId": "agent.curio.other@1"}]
+        revision = room.revision()
+        assert write(room.owner_key, room.project_id, spec, by_curio(room.owner_key, "test")).wrote is True
+        assert room.revision() > revision, "the write beside the doc did not write the file"
+
+    if then == "a write beside the doc, then a roll":
+        beside()
+    if then != "a failed write":
+        room.day = "2026-10-29"  # the rename is the day's first change
+    assert tab.edit(_renamed("Third"))[0]["ok"] is True  # logged, not in the file yet
+    if then == "a roll, then a write beside the doc":
+        beside()
+    if then == "a failed write":
+        revision = room.revision()
+        failed = _spec_write_fails_once_its_revision_moved(room, monkeypatch)
+        with pytest.raises(OSError):
+            room.docs.flush(room.project_id)
+        assert failed and room.revision() > revision, "the file's revision did not move before its write failed"
+    room.docs.reset_for_tests()  # the backend stopped before the doc wrote its file
+
+
+def _read_after_a_stop(room, monkeypatch) -> list:
+    """The dataflow as another process's read of it takes it, replaying its
+    log, and as the doc's next open, for carol's tab, does; each named."""
+    from ._processes import as_process, owner_of
+
+    owner = owner_of(room.project_id)
+    as_process(monkeypatch, 1 - owner)
+    other = room.live()["dataflow"]
+    as_process(monkeypatch, owner)
+    carol = room.tab("carol")
+    assert carol.sync()["ok"] is True
+    return [("another process's read", other), ("the open", room.live()["dataflow"])]
+
+
+@pytest.mark.parametrize("then", THEN[1:], ids=["beside-then-roll", "failed-write"])
+def test_an_open_that_cannot_read_where_its_file_was_written_from_takes_nothing_back_in_the_other_orders(
+        room, monkeypatch, then):
+    """As in the test above, the doc opens again unable to read where its
+    file was written from, and holds what the file holds. Her new tab
+    renames the dataflow Third, after a write beside the doc and as the
+    next day's first change, or followed by a write of the file that fails
+    once its revision moved, and the backend stops again. Another process's
+    read, and the doc's next open, read Third. A guard of the orders the
+    test above leaves out: an open that paired the file's revision with the
+    place the pointer named, where the name was First, would have both
+    reads take the file for a change made since, taking Third back to
+    Second."""
+    tab = _opened_again_unread(room, monkeypatch, held=False)
+
+    _third_then_stopped(room, monkeypatch, tab, then)
+
+    for who, read in _read_after_a_stop(room, monkeypatch):
+        assert read["name"] == "Third", f"{who} took back a change the log holds"
+
+
+@pytest.mark.parametrize("then", THEN, ids=["roll-then-beside", "beside-then-roll", "failed-write"])
+def test_an_open_that_cannot_read_where_its_file_was_written_from_keeps_what_only_its_log_holds(
+        room, monkeypatch, then):
+    """The doc wrote its file from alice's rename to Second, the write of
+    the pointer after it failed, and her tab typed a line, logged and not
+    yet in the file, when the backend stopped. The doc opens again unable
+    to read where its file was written from, as in the tests above, and
+    takes the file as it is, which lacks her line. Her new tab renames the
+    dataflow Third, and the next day's roll and a write beside the doc, in
+    either order, or a write of the file that fails once its revision
+    moved, follow before the backend stops again. Another process's read,
+    and the doc's next open, read Third and her line: the open builds the
+    doc anew from the file, its log's first change what only the old log
+    holds, so the pointer names a pair that holds from then on. Before, the
+    open paired the file's revision with the place the pointer named, where
+    the name was First, and both reads took the file for a change made
+    since, taking Third back to Second."""
+    tab = _opened_again_unread(room, monkeypatch, held=True)
+
+    _third_then_stopped(room, monkeypatch, tab, then)
+
+    for who, read in _read_after_a_stop(room, monkeypatch):
+        assert read["name"] == "Third", f"{who} took back a change the log holds"
+        assert _code(read).startswith("# held\n"), f"{who} lost the line only the log held"
+
+
 @pytest.mark.parametrize("failing", ["the pointer before the file", "the file"], ids=["pointer", "file"])
 def test_a_writers_change_the_log_holds_is_written_though_the_write_of_its_file_fails(room, monkeypatch, failing):
     """A writer renames the dataflow, and the doc's log holds the change,
@@ -2262,6 +2390,150 @@ def test_a_writers_change_beside_the_doc_that_its_file_did_not_take_is_told_fail
     on_disk = room.on_disk()["dataflow"]
     assert on_disk["name"] == "Renamed"
     assert {"agentId": "agent.curio.other@1"} not in on_disk["agents"]
+
+
+#: Each write around the file that a create over an open doc makes, in its
+#: order, which fails in the test below.
+CREATE_WRITES = ["the pointer before the file", "the file", "the pointer after the file"]
+
+
+@pytest.mark.parametrize("failing", CREATE_WRITES, ids=["pointer", "file", "pointer-after"])
+def test_a_create_over_an_open_doc_its_log_holds_is_made_though_a_write_around_its_file_fails(
+        room, monkeypatch, failing):
+    """A dataflow is made anew over alice's while its doc is open, as an
+    example's shipped copy is written over the copy it replaces, renaming
+    it. The doc's log holds the change, but a write around its file then
+    fails, as on a full disk: the pointer's that names the place the file
+    is written from, the file's own once its revision moved, or the
+    pointer's once the file holds it. The change is kept, so the create
+    returns as made, her tab holds it, and the doc's next write, the disk
+    taking writes again, leaves the file holding it. Before, the create
+    raised once its change was logged and relayed: it was told it failed."""
+    from utk_curio.backend.app.collaboration.dataflow_docs import by_curio, create, live
+
+    alice = room.tab("alice")
+    assert alice.sync()["ok"] is True
+    spec = json.loads(json.dumps(live(room.owner_key, room.project_id)))
+    spec["dataflow"]["name"] = "Made anew"
+    if failing == "the file":
+        failed = _spec_write_fails_once_its_revision_moved(room, monkeypatch)
+    elif failing == "the pointer after the file":
+        failed = _pointer_fails_after_the_file(room, monkeypatch)
+    else:
+        failed = _pointer_writes_fail(room, monkeypatch)
+
+    try:
+        made = create(room.owner_key, room.project_id, spec, by_curio(room.owner_key, "test"))
+    except OSError as exc:
+        made = exc
+
+    assert failed, f"the create never reached {failing}"
+    assert not isinstance(made, OSError), f"the create was told it failed: {made!r}"
+    assert alice.dataflow()["name"] == "Made anew"
+    flushed = room.docs.flush(room.project_id)
+    assert flushed or failing == "the pointer after the file", "the doc was not due to write its file"
+    assert room.on_disk()["dataflow"]["name"] == "Made anew"
+
+
+def test_a_create_over_an_open_doc_whose_file_did_not_take_its_agents_is_told_failed(room, monkeypatch):
+    """A dataflow is made anew over alice's while its doc is open, renaming
+    it and attaching another agent, a section kept beside the doc, which
+    only the file keeps, and the write of its file fails once its revision
+    moved, as on a full disk. The agent is not attached, so the create
+    raises; the rename, which the doc's log holds, is kept, and the doc's
+    next write writes it. A guard of the create that returns a change its
+    log holds as made: it never returns as made what only the file keeps
+    and the file did not take."""
+    from utk_curio.backend.app.collaboration.dataflow_docs import by_curio, create, live
+
+    alice = room.tab("alice")
+    assert alice.sync()["ok"] is True
+    spec = json.loads(json.dumps(live(room.owner_key, room.project_id)))
+    spec["dataflow"]["name"] = "Made anew"
+    spec["dataflow"]["agents"] = [*spec["dataflow"]["agents"], {"agentId": "agent.curio.other@1"}]
+    failed = _spec_write_fails_once_its_revision_moved(room, monkeypatch)
+
+    with pytest.raises(OSError):
+        create(room.owner_key, room.project_id, spec, by_curio(room.owner_key, "test"))
+
+    assert failed, "the create never reached the file"
+    assert alice.dataflow()["name"] == "Made anew"
+    assert room.docs.flush(room.project_id) is True
+    on_disk = room.on_disk()["dataflow"]
+    assert on_disk["name"] == "Made anew"
+    assert {"agentId": "agent.curio.other@1"} not in on_disk["agents"]
+
+
+def _relays_fail(room, monkeypatch) -> list:
+    """Every relay of a change to the doc's tabs raises, as when a tab's
+    socket went away mid-send. The changes each one carried."""
+    tried: list = []
+
+    def failing(entry, changes):
+        tried.append(changes)
+        raise ConnectionError("a tab's socket went away mid-send")
+
+    monkeypatch.setattr(room.docs, "_relay", failing)
+    return tried
+
+
+def test_a_tabs_change_whose_relay_raises_is_written_and_in_the_history(room, monkeypatch):
+    """alice's tab adds a node, and the doc's log holds the change, but its
+    relay to the doc's tabs raises, as when a socket went away mid-send.
+    The doc is due, its next write writes the node to the file, and the
+    history has a point of the change. Before, the failed relay skipped the
+    rest of the change's bookkeeping: the doc was not due, so the file
+    lacked the node until another change, and the history had no point of
+    it."""
+    from utk_curio.backend.app.collaboration import history
+
+    alice = room.tab("alice")
+    assert alice.sync()["ok"] is True
+    room.docs.flush(room.project_id)  # the file holds the doc: nothing is due
+    points = len(history.points(room.owner_key, room.project_id))
+    relays = _relays_fail(room, monkeypatch)
+
+    assert alice.edit(_add_a_node)[0]["ok"] is True
+
+    assert relays, "the change was never relayed"
+    assert room.docs.flush(room.project_id) is True, "the doc was not due to write its file"
+    assert "added" in [node["id"] for node in room.on_disk()["dataflow"]["nodes"]]
+    assert len(history.points(room.owner_key, room.project_id)) > points, "the history has no point of the change"
+
+
+def test_a_writers_change_whose_relay_raises_and_whose_file_write_fails_is_written_and_in_the_history(
+        room, monkeypatch):
+    """A writer adds a node, and the doc's log holds the change, but its
+    relay to the doc's tabs raises, as when a socket went away mid-send,
+    and the write of its file then fails once its revision moved, as on a
+    full disk. The writer is told it was written, the doc stays due, its
+    next write, the disk taking writes again, writes the node to the file,
+    and the history has a point of the change. Before, the failed relay
+    skipped the rest of the change's bookkeeping: the doc was not due, so
+    its next write wrote nothing and the file lacked the node, and the
+    history had no point of it."""
+    from utk_curio.backend.app.collaboration import history
+    from utk_curio.backend.app.collaboration.dataflow_docs import by_curio, live, write
+
+    alice = room.tab("alice")
+    assert alice.sync()["ok"] is True
+    room.docs.flush(room.project_id)  # the file holds the doc: nothing is due
+    points = len(history.points(room.owner_key, room.project_id))
+    spec = live(room.owner_key, room.project_id)
+    spec["dataflow"]["nodes"] = [*spec["dataflow"]["nodes"], dict(ADDED)]
+    relays = _relays_fail(room, monkeypatch)
+    failed = _spec_write_fails_once_its_revision_moved(room, monkeypatch)
+
+    try:
+        written = write(room.owner_key, room.project_id, spec, by_curio(room.owner_key, "test"))
+    except OSError as exc:
+        written = exc
+
+    assert relays and failed, "the write never reached its relay and its file"
+    assert getattr(written, "wrote", None) is True, f"the writer was told its change failed: {written!r}"
+    assert room.docs.flush(room.project_id) is True, "the doc was not due to write its file"
+    assert "added" in [node["id"] for node in room.on_disk()["dataflow"]["nodes"]]
+    assert len(history.points(room.owner_key, room.project_id)) > points, "the history has no point of the change"
 
 
 def test_a_grown_doc_built_anew_keeps_what_the_file_lacks_through_a_write_outside_it(room, monkeypatch):

@@ -1184,6 +1184,86 @@ def test_a_clearing_asked_again_after_one_whose_log_restart_failed_and_a_change_
     assert {"first", "second"} <= set(_node_ids(kept.live()["dataflow"]))
 
 
+def _earlier_history_holding(text: str) -> dict:
+    """:func:`_earlier_history`, with *text* at the start of the loader's
+    code in each version that holds the loader."""
+    earlier = _earlier_history()
+    for version in earlier["dataflowProvenance"]["versions"].values():
+        for node in version["dataflow"]["nodes"]:
+            if node["id"] == "loader":
+                node["content"] = text + node["content"]
+    return earlier
+
+
+#: What a clearing removes in the test below, and the disk refuses to: the
+#: log of the first points, which the dataflow's first open made of it as its
+#: file held it then, or the earlier history the first points imported, set
+#: aside.
+REMOVALS = ["the first points' log", "the earlier history set aside"]
+
+
+@pytest.mark.parametrize("left", REMOVALS, ids=["first-points-log", "history-aside"])
+def test_a_clearing_that_cannot_remove_what_it_clears_says_so_and_asked_again_clears(kept, monkeypatch, left):
+    """alice's dataflow holds a key when its doc first opens, in a node's
+    code or in the earlier history it carries, so its first points hold it.
+    Her tab takes the key out of the code, where it is there, and adds a
+    node, and the owner clears the history before that version, but the
+    disk refuses to remove
+    the first points' log, or the earlier history set aside, as a file it
+    cannot delete. The clearing says it did not clear. Asked again, it
+    clears: the key is in no file of the dataflow. Before, the clearing
+    answered that it had cleared while the key was still on the disk."""
+    import errno
+    import shutil
+    from pathlib import Path
+
+    from utk_curio.backend.app.projects import storage
+
+    flow = copy.deepcopy(FLOW)
+    if left == "the first points' log":
+        flow["dataflow"]["nodes"][0]["content"] = "SECRET-KEY-123\n" + flow["dataflow"]["nodes"][0]["content"]
+    else:
+        flow.update(_earlier_history_holding("SECRET-KEY-123\n"))
+    storage.write_spec(kept.owner_key, kept.project_id, flow)
+    alice = _synced(kept, "alice")
+    if left == "the first points' log":
+        assert alice.edit(_erase("SECRET-KEY-123\n"))[0]["ok"] is True
+    assert alice.edit(_add_node("first"))[0]["ok"] is True
+    keep_from = _points(kept)[-1]["id"]
+    assert kept.docs.flush(kept.project_id) is True  # the file holds the doc: nothing is due
+    if left == "the first points' log":
+        target = kept.folder() / kept.docs.LOG_DIR / _points(kept)[0]["doc"]
+    else:
+        target = kept.folder() / storage.HISTORY_DIR / storage.IMPORTED_DIR
+    assert target.is_dir() and _files_holding(kept, b"SECRET-KEY-123"), "no file held the key before the clearing"
+    remove = shutil.rmtree
+    refused: list = []
+
+    def refusing(path, *args, **kwargs):
+        if Path(path) == target and not refused:
+            refused.append(path)
+            if kwargs.get("ignore_errors") or (args and args[0]):
+                return  # what it could not remove stays, and nothing says so
+            raise OSError(errno.EACCES, "Permission denied", str(path))
+        return remove(path, *args, **kwargs)
+
+    monkeypatch.setattr(shutil, "rmtree", refusing)
+    try:
+        cleared = _cleared_before(kept, keep_from)
+    except OSError as exc:
+        cleared = exc
+    assert refused, f"the clearing never removed {left}: {cleared!r}"
+    assert _files_holding(kept, b"SECRET-KEY-123"), "the refused removal took the key out"
+
+    assert getattr(cleared, "status_code", None) != 200, (
+        "the clearing said it cleared while the key was still on the disk"
+    )
+    cleared = _cleared_before(kept, keep_from)
+    assert cleared.status_code == 200, cleared.get_json()
+    assert not _files_holding(kept, b"SECRET-KEY-123"), "the clearing asked again left what it was to take out"
+    assert "first" in _node_ids(kept.live()["dataflow"])
+
+
 def test_dropping_the_history_starts_it_again_from_the_dataflow(kept):
     """The seeder drops it before it puts an example back: no point stays,
     and the next change starts the history from the dataflow."""
