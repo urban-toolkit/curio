@@ -1281,7 +1281,9 @@ def _base_at_open(folder: Path, file: "storage.SpecFile", pointer: dict, *,
     the file's revision with the place its log ends; when it does not, it
     builds the doc anew from the file, carrying in what the doc holds past
     it (:func:`_load`): either way the pointer names a pair that holds from
-    the open on.
+    the open on. A disk that does not take the new log leaves the doc open
+    as its log holds it, due to write its file
+    (:func:`_built_anew_from_the_file`).
 
     A file that reads as the log at the place the pointer names as one a
     write of the spec was under way from (``writing``, :func:`_written`) is
@@ -1342,7 +1344,7 @@ def _load(entry: _OpenDoc) -> None:
     told to reload (:func:`_reload_replaced`). So too a doc whose log does
     not read where the file was written from (:func:`_base_at_open`) and
     that holds what the file lacks: its new log begins with the file as it
-    is now."""
+    is now, on a disk that takes it (:func:`_built_anew_from_the_file`)."""
     if entry.unmade is not None:
         if not _has_spec(entry.user_key, entry.project_id):
             _load_unmade(entry)
@@ -1372,22 +1374,17 @@ def _load(entry: _OpenDoc) -> None:
                            entry.project_id, exc_info=True)
             doc = None
     if doc is not None:
-        _attach(entry, doc)
-        entry.segment = pointer["segment"]
-        entry.logged_end = log_end(entry)[2]
         opened = _base_at_open(folder, file, pointer)
-        entry.revision, entry.base, entry.folded = opened.revision, opened.base, opened.folded
-        if not opened.read and doc_mapping.same(_normalized(entry.base), doc_mapping.doc_to_dataflow(doc)):
-            # The doc holds what the file holds: the file reads as written
-            # from where the log ends, a pair the doc's next pointer may name.
-            entry.folded = _log_place(entry)
-        elif not opened.read:
-            # The doc holds what the file lacks, and no place of its log
-            # holds what the file holds: a new log begins with the file and
-            # takes what the doc holds past it as its first change, so the
-            # pointer names a pair that holds before anything else is written.
-            _built_anew(entry, _owned(_in_sets({"dataflow": entry.base})),
-                        carrying=doc_mapping.doc_to_dataflow(doc))
+        as_replayed = opened.read or doc_mapping.same(_normalized(opened.base), doc_mapping.doc_to_dataflow(doc))
+        if as_replayed or not _built_anew_from_the_file(entry, opened, doc):
+            _attach(entry, doc)
+            entry.segment = pointer["segment"]
+            entry.logged_end = log_end(entry)[2]
+            entry.revision, entry.base, entry.folded = opened.revision, opened.base, opened.folded
+            if not opened.read and as_replayed:
+                # The doc holds what the file holds: the file reads as written
+                # from where the log ends, a pair the doc's next pointer may name.
+                entry.folded = _log_place(entry)
     elif uncut is not None and not (pointer["folded"]["segment"] == pointer["segment"]
                                     and pointer["folded"]["offset"] > uncut.replayed):
         # The file holds nothing the replay does not. The new log begins with
@@ -1420,6 +1417,26 @@ def _load(entry: _OpenDoc) -> None:
         _changed(entry)  # the spec is behind the doc
     else:
         _ensure_flusher()
+
+
+def _built_anew_from_the_file(entry: _OpenDoc, opened: _Base, doc) -> bool:
+    """Open the doc built anew from the file as it is (:func:`_built_anew`),
+    its new log's first change what *doc*, the doc its log replays, holds
+    past the file: an open that cannot read its log where the file was
+    written from (*opened*, :func:`_base_at_open`), whose doc holds what the
+    file lacks, so no place of the log holds what the file holds. The
+    pointer then names a pair that holds before anything else is written.
+    Whether it was built so: on a disk that does not take the new log, the
+    doc opens as its log holds it instead, due to write its file, as before,
+    rather than not at all."""
+    entry.revision, entry.base = opened.revision, opened.base
+    try:
+        _built_anew(entry, _owned(_in_sets({"dataflow": entry.base})), carrying=doc_mapping.doc_to_dataflow(doc))
+    except OSError:
+        logger.error("dataflow %s: its log does not read where its file was written from, and its doc could not "
+                     "be built anew from the file; it opens as its log holds it", entry.project_id, exc_info=True)
+        return False
+    return True
 
 
 def _built_anew_with_saved_joins(entry: _OpenDoc) -> None:
