@@ -27,7 +27,6 @@ import contextvars
 import json
 import logging
 import os
-import re
 import threading
 import time
 from contextlib import contextmanager
@@ -323,67 +322,37 @@ def carrying(target: Callable) -> Callable:
     return run
 
 
-#: What a reading changes, or a ``%`` whose escape has not come whole yet:
-#: where a held text is cut only at a line's start (:class:`Held`).
-_MAY_READ = re.compile(redaction._READ_OTHERWISE + r"|%[0-9A-Fa-f]?\Z")
-
-
 class Held:
     """A text that comes a piece at a time, as a model's reply streams, sent
-    on scrubbed. Its last characters are held back, as many as the longest
-    form of a key less one, so a key whose last piece has not come yet is
-    never cut; a line that a reading could change, or that ends in a part of
-    an escape, is held whole until it ends. What is held depends on the text
-    and that length alone, never on whether the text holds a key. A line
-    held whole is read once, as it is sent."""
+    on scrubbed a part at a time: what came up to and with its last white
+    space (``redaction.settled_end``), each part read once, as it is sent.
+    A cut at white space splits no word, so no key is ever cut, nor a word
+    a short one stands whole in, as a URL's part, and each part reads as it
+    does in the whole. What is held is the last word that came, which
+    depends on the text alone, never on whether it holds a key."""
 
     def __init__(self, scrubber: redaction.Scrubber):
         self._keys = scrubber
-        self._hold = max(scrubber.longest - 1, 0)
-        #: What is not sent yet, every long form that came whole taken out.
-        self._pending = ""
+        #: What came since the last white space, not sent yet.
+        self._pending: list[str] = []
 
     def push(self, piece: str) -> str:
         """What of the text so far may be sent now, scrubbed; ``""`` for none."""
         if not self._keys:
             return piece
-        # A long form that came whole with *piece* ends in it, so it starts
-        # at most a hold before it.
-        start = max(len(self._pending) - self._hold, 0)
-        pending = self._pending[:start] + self._keys.anywhere(self._pending[start:] + piece)
-        if len(pending) <= self._hold:
-            self._pending = pending
+        # What is held holds no white space: only *piece* can end its word.
+        cut = redaction.settled_end(piece)
+        if not cut:
+            self._pending.append(piece)
             return ""
-        cut = self._whole_line_at(pending)
-        if cut is None:
-            # Where it is cut no reading changes the line: its short keys
-            # are taken out as they stand now, and then it is cut.
-            pending = self._keys.text(pending)
-            cut = self._whole_line_at(pending)
-            cut = max(len(pending) - self._hold, 0) if cut is None else cut
-            sent = pending[:cut]
-        else:
-            sent = self._keys.text(pending[:cut])
-        self._pending = pending[cut:]
+        sent = self._keys.text("".join([*self._pending, piece[:cut]]))
+        self._pending = [piece[cut:]] if cut < len(piece) else []
         return sent
-
-    def _whole_line_at(self, pending: str) -> int | None:
-        """Where the line a cut of *pending* falls in starts, when that line
-        is held whole (:data:`_MAY_READ`); None when it is not, or when
-        nothing is cut."""
-        cut = len(pending) - self._hold
-        if cut <= 0:
-            return None
-        line = pending.rfind("\n", 0, cut) + 1
-        end = pending.find("\n", cut)
-        if line < cut and _MAY_READ.search(pending, line, len(pending) if end < 0 else end):
-            return line
-        return None
 
     def flush(self) -> str:
         """What is held, scrubbed: at the text's end, or before anything else is sent."""
-        sent, self._pending = self._pending, ""
-        return self._keys.text(sent) if sent and self._keys else sent
+        held, self._pending = "".join(self._pending), []
+        return self._keys.text(held) if held and self._keys else held
 
 
 def _named_dataflow() -> str | None:

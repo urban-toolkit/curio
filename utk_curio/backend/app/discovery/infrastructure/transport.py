@@ -419,10 +419,14 @@ class CredentialedTransport:
 
     def _keys_kept_out(self, call, credential: str | None):
         """What *call*, a request sending *credential*, returns or raises,
-        holding none of its keys, whole, before anything cuts it, each as
-        :data:`KEY_MARK`: a text or what holds texts as it is, a result's
-        URLs, content type, headers and audit."""
-        sent = redaction.Scrubber(((f"key{at}", key) for at, key in enumerate(_keys(credential))), template=KEY_MARK)
+        holding none of its keys, each as :data:`KEY_MARK`, nor any of the
+        scope's (``sink_keys``), whole, before anything cuts it: a text or
+        what holds texts as it is, a result's URLs, content type, headers
+        and audit."""
+        sent = redaction.Scrubbers(
+            redaction.Scrubber(((f"key{at}", key) for at, key in enumerate(_keys(credential))), template=KEY_MARK),
+            sink_keys.keys(),
+        )
         try:
             answer = call(credential)
         except Exception as exc:

@@ -732,6 +732,17 @@ def cut_at_space(text: str, limit: int, *, end: bool = False) -> str:
     return text[:last.start()] if last is not None else ""
 
 
+def settled_end(text: str) -> int:
+    """How much of *text*, the start of a text that goes on, reads as the
+    whole will, whatever comes after it: everything up to and with the last
+    white space it holds, none when it holds none. A cut at white space
+    splits no word and no escape (:func:`cut_at_space`)."""
+    last = None
+    for last in _SPACE.finditer(text):
+        pass
+    return last.end() if last is not None else 0
+
+
 def kept_cut(
     text: str | None, values: Mapping[str, str] | None, limit: int, *, end: bool = False,
     anew: bool = False, template: str = REDACTED_TEMPLATE,
@@ -979,10 +990,6 @@ class Scrubber:
         # Longest first, so a value that holds another is taken out whole.
         self._forms = sorted(marks.items(), key=lambda item: (len(item[0]), item[0]), reverse=True)
         self._read = re.compile("|".join([_READ_OTHERWISE, *(re.escape(form) for form in sorted(short))]))
-        #: The longest form of a value, or of a word of one: how much of a
-        #: text that comes a piece at a time is held back so that a value
-        #: whose last piece has not come yet is read whole once it comes.
-        self.longest = max([len(form) for form, _mark_ in self._forms] + [len(form) for form in short], default=0)
 
     def __bool__(self) -> bool:
         return bool(self.layers)
@@ -1022,6 +1029,30 @@ class Scrubber:
     def __call__(self, value):
         """*value* with every text it holds scrubbed (:func:`map_texts`)."""
         if not self.layers:
+            return value
+        return map_texts(value, self.text)
+
+
+class Scrubbers:
+    """Several :class:`Scrubber`, each in turn, as one: a text is scrubbed
+    by the first, then by the next, so a value two of them hold is marked as
+    the first marks it."""
+
+    def __init__(self, *scrubbers: Scrubber):
+        self._each = tuple(scrubber for scrubber in scrubbers if scrubber)
+
+    def __bool__(self) -> bool:
+        return bool(self._each)
+
+    def text(self, text: str) -> str:
+        """One text scrubbed by each in turn."""
+        for scrubber in self._each:
+            text = scrubber.text(text)
+        return text
+
+    def __call__(self, value):
+        """*value* with every text it holds scrubbed (:func:`map_texts`)."""
+        if not self._each:
             return value
         return map_texts(value, self.text)
 
