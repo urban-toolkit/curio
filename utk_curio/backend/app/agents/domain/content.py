@@ -34,6 +34,7 @@ import re
 from collections.abc import Mapping
 
 from utk_curio.backend.app.agents.domain import agent_text
+from utk_curio.backend.app.agents.domain import kept_text
 from utk_curio.backend.app.agents.domain import labels
 from utk_curio.backend.app.agents.domain.contracts import MAX_NOTES
 
@@ -1932,13 +1933,13 @@ def make_solve_attempts_part(
             "round": int(attempt.get("round") or len(rows) + 1),
             "verdict": str(attempt.get("verdict") or "fail")[:24],
             "kind": str(attempt.get("kind") or "")[:_SOLVE_ATTEMPT_KINDS_MAX],
-            "error": raw_error[:SOLVE_ATTEMPT_ERROR_MAX_CHARS],
+            "error": kept_text.kept(raw_error, None, SOLVE_ATTEMPT_ERROR_MAX_CHARS),
         }
         if len(raw_error) > SOLVE_ATTEMPT_ERROR_MAX_CHARS:
             row["errorTruncated"] = True
         code = attempt.get("code")
         if isinstance(code, str) and code.strip():
-            row["code"] = code[:SOLVE_ATTEMPT_CODE_MAX_CHARS]
+            row["code"] = kept_text.kept(code, None, SOLVE_ATTEMPT_CODE_MAX_CHARS)
             if len(code) > SOLVE_ATTEMPT_CODE_MAX_CHARS or attempt.get("codeTruncated"):
                 row["codeTruncated"] = True
             if attempt.get("codeIsProse"):

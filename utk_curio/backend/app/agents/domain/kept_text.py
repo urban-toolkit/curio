@@ -22,9 +22,9 @@ def kept(
     keeps only white space, is kept as the message ``kept-text.unbroken``,
     which says how many characters it holds, cut by the same rule with
     *anew*: replaced whole when it holds one of *keys*. A text of nothing
-    but white space is kept as that cut keeps it."""
-    whole = "" if text is None else str(text)
-    cut = redaction.kept_cut(whole, keys, limit, end=end, anew=anew)
-    if cut.strip() or not whole.strip():
-        return cut
-    return redaction.kept_cut(agent_text.message("kept-text.unbroken", chars=len(whole)), keys, limit, anew=True)
+    but white space is kept as that cut keeps it (``redaction.kept_line``,
+    with the agents' words for that line)."""
+    return redaction.kept_line(
+        text, keys, limit, end=end, anew=anew,
+        unbroken=lambda chars: agent_text.message("kept-text.unbroken", chars=chars),
+    )

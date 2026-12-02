@@ -47,6 +47,7 @@ from utk_curio.backend.app.agents.application.errors import AgentServiceError
 from utk_curio.backend.app.agents.domain import content
 from utk_curio.backend.app.agents.domain import dashboards
 from utk_curio.backend.app.agents.domain import failure_text
+from utk_curio.backend.app.agents.domain import kept_text
 from utk_curio.backend.app.agents.domain.counts import count_label
 from utk_curio.backend.app.agents.domain import labels
 from utk_curio.backend.app.agents.domain import map_edits
@@ -118,12 +119,13 @@ def check_of_result(outcome: dict) -> str | None:
 
 def reason_of_result(outcome: dict) -> str | None:
     """Why a node is pending, skipped or failed after this Solve, as its
-    result says it; None for a node solved, or with no reason."""
+    result says it, kept by the one rule for a kept text
+    (``kept_text.kept``); None for a node solved, or with no reason."""
     status = outcome.get("status")
     reason = outcome.get("reason") if status in ("pending", "skipped") else (
         outcome.get("error") if status == "failed" else None
     )
-    return str(reason)[:300] if reason else None
+    return kept_text.kept(reason, None, 300) if reason else None
 
 
 def _waits_on_its_upstream(result: dict | None) -> bool:
@@ -289,6 +291,11 @@ class SolveBatch:
     # ── small predicates and lookups ────────────────────────────────────────
 
     def schema_of_artifact(self, artifact_id: str) -> dict | None:
+        """What this Solve reads of an artifact its runs made, alike as a
+        node's result and as the rows a dependent is handed of it: its shape
+        and first rows, holding none of the saved keys of whoever asked for
+        the Solve (``upstream_schema.summarize``); None when either cannot
+        be read."""
         if artifact_id in self.schema_cache:
             return self.schema_cache[artifact_id]
         from utk_curio.backend.app.execution import runner as _runner
@@ -296,7 +303,9 @@ class SolveBatch:
         summary = None
         try:
             preview = _runner.load_artifact_preview(artifact_id)
-            summary = agents_upstream_schema.summarize(preview) if preview else None
+            summary = agents_upstream_schema.summarize(preview, agents_grounding._saved_key_values(
+                agents_grounding._keys_of(self.solve_ground, self.user_key, self.acting_user),
+            )) if preview else None
         except Exception:  # noqa: BLE001
             log.warning("Could not describe artifact %s", artifact_id, exc_info=True)
         self.schema_cache[artifact_id] = summary
@@ -344,15 +353,15 @@ class SolveBatch:
         # The code's own violations name what to change in it: no source is
         # missing, so the Dataset Finder's remedy is not theirs.
         if verdict is not None and source_grounding.failure_kind(verdict) == source_grounding.CODE_KIND:
-            return ("ungrounded code: " + " ".join(verdict.violations))[:300]
+            return kept_text.kept("ungrounded code: " + " ".join(verdict.violations), None, 300)
         # A source's refusal loses its head and its allowed routes, each cut
         # by the words of its message before the message's first value.
         head = agent_text.message("grounding.refused", count="\0", s="").split("\0")[0]
         allowed = agent_text.message("grounding.allowed", sources="\0").split("\0")[0].rstrip()
-        return (
+        return kept_text.kept(
             "ungrounded source: " + refusal.split(allowed)[0]
-            .replace(head, "").strip()
-        )[:220] + self._ungrounded_remedy(node_id)
+            .replace(head, "").strip(), None, 220,
+        ) + self._ungrounded_remedy(node_id)
 
     def _ungrounded_remedy(self, node_id: str) -> str:
         """The remedy an ungrounded source ends with (dev/126), naming the
@@ -457,7 +466,7 @@ class SolveBatch:
         if status == "solved":
             return self._record_solved(node_id, text)
         if status == "failed":
-            err = (text or "")[:300]
+            err = kept_text.kept(text, None, 300)
             self.results[node_id] = {"status": "failed", "error": err}
             return {"nodeId": node_id, "status": "failed", "error": err}
         if status == "skipped":
@@ -477,7 +486,7 @@ class SolveBatch:
             "content to author; it renders or forwards its input"
         )
         result = {"status": "solved",
-                  "verification": {"status": "no-content", "reason": reason[:300]}}
+                  "verification": {"status": "no-content", "reason": kept_text.kept(reason, None, 300)}}
         self.results[node_id] = result
         fresh = self._new_map_edits_code(node_id, node)
         if fresh is not None:
@@ -551,9 +560,9 @@ class SolveBatch:
         if outcome.get("verdict") == "infrastructure":
             reason = (
                 "not verified (sandbox unreachable): "
-                + str(evidence.get("detail") or "")[:160]
+                + kept_text.kept(evidence.get("detail"), None, 160)
                 + "; nothing was run or written; Retry when the sandbox is back"
-            )[:300]
+            )
             self.results[node_id] = {"status": "pending", "reason": reason, **trail}
             return {"nodeId": node_id, "status": "pending", "error": reason, **trail}
         if outcome.get("verdict") == "awaiting-source":
@@ -563,7 +572,7 @@ class SolveBatch:
             # as Solve this node says it (``sourceWait``): the user's pick of
             # the candidates the node's Dataset Finder proposed, a download
             # into the Data Catalog, or the install of the dataset picked.
-            reason = self._awaiting_source_reason(node_id, evidence)[:300]
+            reason = kept_text.kept(self._awaiting_source_reason(node_id, evidence), None, 300)
             remedy = evidence.get("remedy") if isinstance(evidence.get("remedy"), dict) else None
             extra = {"remedy": remedy} if remedy else {}
             self.results[node_id] = {"status": "pending", "reason": reason, **trail, **extra}
@@ -587,9 +596,9 @@ class SolveBatch:
         made is never asked for again."""
         wait = evidence.get("sourceWait") or agents_dataset_resolution.WAITS_FOR_PICK
         if wait == agents_dataset_resolution.WAITS_FOR_SEARCH:
-            return "awaiting a source: " + str(evidence.get("detail") or "")[:240]
+            return "awaiting a source: " + kept_text.kept(evidence.get("detail"), None, 240)
         if wait not in (agents_dataset_resolution.WAITS_FOR_DOWNLOAD, agents_dataset_resolution.WAITS_FOR_INSTALL):
-            return "awaiting your dataset selection: " + str(evidence.get("detail") or "")[:240]
+            return "awaiting your dataset selection: " + kept_text.kept(evidence.get("detail"), None, 240)
         try:
             record = agents_dataset_resolution.source_record(
                 dataflow_docs.read(self.user_key, self.project_id), node_id, user_key=self.user_key,
@@ -614,7 +623,7 @@ class SolveBatch:
         self.applied_contents.append({"nodeId": node_id, "content": candidate})
         self.wave_outputs[node_id] = {
             "nodeId": node_id,
-            "goal": str((self.nodes_by_id.get(node_id) or {}).get("goal") or "")[:200],
+            "goal": kept_text.kept((self.nodes_by_id.get(node_id) or {}).get("goal"), None, 200),
             "outputDataType": (outcome.get("evidence") or {}).get("outputDataType") or "",
             "wave": self.current["wave"],
             # dev/118 commit 4: the artifact a dependent's validation reuses.
@@ -630,16 +639,16 @@ class SolveBatch:
         candidate = outcome.get("candidate") or ""
         if evidence.get("documentUnchecked") and not evidence.get("documentPassive"):
             reason = (
-                "written nothing: " + str(evidence["documentUnchecked"])[:200]
+                "written nothing: " + kept_text.kept(evidence["documentUnchecked"], None, 200)
                 + "; Play the dataflow to see whether it renders"
-            )[:300]
+            )
             self.results[node_id] = {"status": "pending", "reason": reason, **trail}
             return {"nodeId": node_id, "status": "pending", "reason": reason, **trail}
         verification = (
             {"status": "document-valid",
              "reason": f"{evidence['documentValidated']} document validated, not executed"}
             if evidence.get("documentValidated") else
-            {"status": "not-executable", "reason": str(evidence.get("detail") or "")[:300]}
+            {"status": "not-executable", "reason": kept_text.kept(evidence.get("detail"), None, 300)}
         )
         self.results[node_id] = {"status": "solved", "verification": verification, **trail}
         self.applied_contents.append({"nodeId": node_id, "content": candidate})
@@ -676,7 +685,7 @@ class SolveBatch:
             # Retry runs it once the upstream is solved or filled.
             # The status says it waits: the notice and the card put it before
             # the reason, which says on what, as every pending reason does.
-            reason = raw_detail[:240] if raw_detail else "an upstream node has no content yet"
+            reason = kept_text.kept(raw_detail, None, 240) if raw_detail else "an upstream node has no content yet"
             # The session summary reads what the node waits on from here, not
             # from the reason's wording.
             self.results[node_id] = {"status": "pending", "reason": reason, "waitingOn": "upstream", **trail}
@@ -685,35 +694,34 @@ class SolveBatch:
             # dev/118 (DEC-075): the runner refused the SLICE (the 25-node
             # bound, a cycle) — a bound on validation, not a failure of the
             # content: skipped, with the bound named.
-            reason = raw_detail[:240] if raw_detail else "validation refused the slice"
+            reason = kept_text.kept(raw_detail, None, 240) if raw_detail else "validation refused the slice"
             self.results[node_id] = {"status": "skipped", "reason": reason, **trail}
             return {"nodeId": node_id, "status": "skipped", "reason": reason, **trail}
+        rounds = outcome.get("rounds") or 0
+        remedy_payload = evidence.get("remedy") if isinstance(evidence.get("remedy"), dict) else None
+        # The remedy goes after the detail, the source's as a sentence of its
+        # own, appended as written: the detail is kept within what is left.
+        clause = self._ungrounded_remedy(node_id) if kind == "ungrounded-source" else ""
+        sentence = agents_grounding._source_missing_remedy(remedy_payload) if kind == "source-missing" else ""
+        room = 200 - len(clause) - (len(sentence) + 2 if sentence else 0)
         # dev/127: a refusal's head names the literal; a traceback is read
         # for its exception line and frame, never sliced by character count
         # (the report's "execution-error: das/core/generic.py" was the tail
         # of pandas/core/generic.py, cut mid-path).
         detail = (
-            failure_text.excerpt(raw_detail, limit=200, head=True)
+            failure_text.excerpt(raw_detail, limit=room, head=True)
             if kind in agents_rounds._HEAD_FIRST_KINDS
             else failure_text.summary(
                 raw_detail,
                 code=agents_rounds._last_attempt_code(trail),
-                limit=200,
+                limit=room,
             )
         )
-        rounds = outcome.get("rounds") or 0
-        remedy_payload = evidence.get("remedy") if isinstance(evidence.get("remedy"), dict) else None
-        if kind == "ungrounded-source":
-            clause = self._ungrounded_remedy(node_id)
-            detail = f"{detail[:200 - len(clause)]}{clause}"
-        elif kind == "source-missing":
-            # The remedy is a sentence of its own, appended as written.
-            sentence = agents_grounding._source_missing_remedy(remedy_payload)
-            detail = agents_grounding._then_sentence(detail[:200 - len(sentence) - 2], sentence)
+        detail = agents_grounding._then_sentence(detail, sentence) if sentence else detail + clause
         bound = agents_rounds._stopped_by_clause(outcome.get("stoppedBy"))
-        err = (
-            f"not fixed after {rounds} attempt{'s' if rounds != 1 else ''}{bound}: {kind}: {detail}"
-        )[:300]
+        err = kept_text.kept(
+            f"not fixed after {rounds} attempt{'s' if rounds != 1 else ''}{bound}: {kind}: {detail}", None, 300,
+        )
         extra = {"remedy": remedy_payload} if remedy_payload else {}
         self.results[node_id] = {"status": "failed", "error": err, **trail, **extra}
         if evidence.get("noRound"):
@@ -780,22 +788,24 @@ class SolveBatch:
             agents_grounding._chip_context(self.current["spec"], node_id),
         )
         if unresolved:
-            error = "\n".join(unresolved)
-            self.results[node_id] = {"status": "failed", "error": error[:300]}
-            return {"nodeId": node_id, "status": "failed", "error": error[:300]}
+            error = kept_text.kept("\n".join(unresolved), None, 300)
+            self.results[node_id] = {"status": "failed", "error": error}
+            return {"nodeId": node_id, "status": "failed", "error": error}
         # dev/114 (DEC-072): the gate — a fabricated path or an
         # unverified URL never reaches the spec; the node fails LOUDLY
         # with the literal and the remedy named.
         err = self._gate_unverified(node_id, text_out)
         if err:
-            self.results[node_id] = {"status": "failed", "error": err[:300]}
-            return {"nodeId": node_id, "status": "failed", "error": err[:300]}
+            err = kept_text.kept(err, None, 300)
+            self.results[node_id] = {"status": "failed", "error": err}
+            return {"nodeId": node_id, "status": "failed", "error": err}
         # A pinned tile's spec is held to what its dashboard publishes, unrun
         # too: the node ends on it and waits for the user, since Solve cannot
         # add the node upstream that its data needs.
         unpublishable = dashboards.refusal(self.user_key, self.project_id, node, text_out)
         if unpublishable:
-            failed = {"status": "failed", "error": unpublishable[:300], "remedy": dashboards.remedy(node_id)}
+            failed = {"status": "failed", "error": kept_text.kept(unpublishable, None, 300),
+                      "remedy": dashboards.remedy(node_id)}
             self.results[node_id] = failed
             return {"nodeId": node_id, **failed}
         # A Map Editor node's code is held to what the node reads, unrun too.
@@ -803,8 +813,9 @@ class SolveBatch:
             self.user_key, self.project_id, node.get("type"), text_out, current=str(node.get("content") or ""),
         )
         if unreadable:
-            self.results[node_id] = {"status": "failed", "error": unreadable[:300]}
-            return {"nodeId": node_id, "status": "failed", "error": unreadable[:300]}
+            unreadable = kept_text.kept(unreadable, None, 300)
+            self.results[node_id] = {"status": "failed", "error": unreadable}
+            return {"nodeId": node_id, "status": "failed", "error": unreadable}
         err = self._unwritten_answer(node, text_out)
         if err:
             self.results[node_id] = {"status": "failed", "error": err}
@@ -833,7 +844,7 @@ class SolveBatch:
         if answered is None:
             return None
         kind, detail = answered
-        return f"{kind}: {detail}"[:300]
+        return kept_text.kept(f"{kind}: {detail}", None, 300)
 
     def _written_by(self) -> dict:
         """``{"agent": name}``: the agent that writes this batch's content, as
@@ -970,7 +981,7 @@ class SolveBatch:
         else:
             session.pop(NODE_REASONS, None)
         if self.batch_reason:
-            session[BATCH_REASON] = str(self.batch_reason)[:300]
+            session[BATCH_REASON] = kept_text.kept(self.batch_reason, None, 300)
         else:
             session.pop(BATCH_REASON, None)
 
@@ -1142,14 +1153,14 @@ class SolveBatch:
                 verdict = labels.DOCUMENT_VALIDATED if validated else outcome["verdict"]
                 line += f" · {verdict} after {count_label(outcome.get('rounds') or 0, 'round')}"
             if outcome.get("reason") and outcome["status"] in ("pending", "skipped"):
-                line += f": {str(outcome['reason'])[:120]}"
+                line += f": {kept_text.kept(outcome['reason'], None, 120)}"
             lines.append(line)
             if outcome.get("verdict") == "fail":
                 for attempt in (outcome.get("attempts") or [])[:3]:
                     why = agents_rounds._attempt_why(attempt, limit=160)
                     lines.append(f"  round {attempt.get('round')}: {attempt.get('kind')} ({why})")
                     if attempt.get("endpointEvidence"):
-                        lines.append(f"    endpoint: {str(attempt['endpointEvidence'])[:200]}")
+                        lines.append(f"    endpoint: {kept_text.kept(attempt['endpointEvidence'], None, 200)}")
         lines = lines[:24]
         # dev/127: every attempt, in the transcript, per node that has a
         # trail — the card's lines cannot carry code, so the trail is its
@@ -1472,11 +1483,11 @@ class SolveBatch:
         held = [names.get(node_id, node_id) for node_id in unresolved]
         blockers = list(dict.fromkeys(str(wait["name"]) for wait in waits))
         one = len(blockers) == 1
-        return (
+        return kept_text.kept(
             f"nothing left can move: {', '.join(held)} {'waits' if len(held) == 1 else 'wait'} on "
             f"{', '.join(blockers)}, which {'holds' if one else 'hold'} no code and which this Solve does not "
-            f"build; fill {'it' if one else 'one of them'}, then Solve again"
-        )[:300]
+            f"build; fill {'it' if one else 'one of them'}, then Solve again", None, 300,
+        )
 
     def _with_what_waits_behind(self, spec: dict, unresolved: list[str], targets: list[str]) -> list[str]:
         """*targets*, with each node of *unresolved* that waits on its

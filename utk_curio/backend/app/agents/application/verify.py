@@ -34,7 +34,7 @@ from urllib.parse import urlparse
 
 from utk_curio.backend.app.agents.domain import labels
 from utk_curio.backend.app.agents.infrastructure import egress
-from utk_curio.common.redaction import redact_cut, redact_text, redact_tree
+from utk_curio.common.redaction import cut_at_space, kept_cut, redact_cut, redact_text, redact_tree
 
 _SAMPLE_KEYS_MAX = 12
 _DETAIL_MAX = 200
@@ -83,12 +83,14 @@ _PAGE_TITLE_MAX = 80
 _BODY_SAMPLE_MAX = 120
 
 
-def _body_evidence(body: str, content_type: str) -> dict:
+def _body_evidence(body: str, content_type: str, keys: dict | None = None) -> dict:
     """What a NON-data answer looked like, bounded and tag-free: the page title
     of an HTML answer (a "Missing Key" page, a login page), the head of a
     plain-text one (an API's error sentence). JSON answers are described by
     :func:`_sample_shape` instead. Never the data itself — a short, stripped
-    fragment the correction and the card can name (dev/115 field fix)."""
+    fragment the correction and the card can name (dev/115 field fix). The
+    head is read and kept by the one rule for a kept text
+    (``redaction.kept_cut``), holding none of *keys*, those the probe sent."""
     lowered = (content_type or "").lower()
     if "json" in lowered or not body:
         return {}
@@ -96,8 +98,9 @@ def _body_evidence(body: str, content_type: str) -> dict:
         match = _TITLE_RE.search(body)
         title = " ".join(_TAG_RE.sub(" ", match.group(1)).split()) if match else ""
         return {"pageTitle": labels.fit(title, _PAGE_TITLE_MAX)} if title else {}
-    sample = " ".join(_TAG_RE.sub(" ", body[: _BODY_SAMPLE_MAX * 4]).split())
-    return {"bodySample": sample[:_BODY_SAMPLE_MAX]} if sample else {}
+    sample = " ".join(_TAG_RE.sub(" ", cut_at_space(body, _BODY_SAMPLE_MAX * 4)).split())
+    sample = kept_cut(sample, keys, _BODY_SAMPLE_MAX)
+    return {"bodySample": sample} if sample else {}
 
 
 def _redirect_evidence(url: str, final, keys: dict) -> dict:
@@ -162,7 +165,7 @@ def verify_endpoint(url: str, *, request_fn=None, resolver=None, budget=None,
             # card reads it as verified data.
             **({"webPage": True} if _content_type_kind(content_type) == "page" else {}),
             **_sample_shape(body, content_type),
-            **_body_evidence(body, content_type),
+            **_body_evidence(body, content_type, keys),
             **_redirect_evidence(result.url, result.final_url, keys),
             "checkedAt": _now(),
             # The body the probe already read. Private (stripped before the
@@ -175,7 +178,7 @@ def verify_endpoint(url: str, *, request_fn=None, resolver=None, budget=None,
         "httpStatus": result.status,
         "contentType": content_type[:100],
         "detail": f"the endpoint answered {result.status}",
-        **_body_evidence(body, content_type),
+        **_body_evidence(body, content_type, keys),
         **_redirect_evidence(result.url, result.final_url, keys),
         "checkedAt": _now(),
     }

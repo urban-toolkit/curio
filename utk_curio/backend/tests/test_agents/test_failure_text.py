@@ -193,3 +193,14 @@ class TestALineKeptToItsBudget:
             assert out and len(out) <= 200
             assert not holds_a_part(out, LONG), out
             assert set(out.removesuffix("…").split()) <= set(line.split()), out
+
+    def test_a_line_whose_first_word_fills_its_budget_is_marked_as_cut(self):
+        """White space right at the budget: the line is still marked as cut,
+        or kept as the line that says how long it was, never a word shown as
+        if it were the whole line."""
+        from utk_curio.backend.app.agents.domain import agent_text
+
+        line = "x" * 50 + " tail of it " + "y" * 30
+        out = ft.excerpt(line, limit=50)
+        assert out and len(out) <= 50, out
+        assert out.endswith("…") or out == agent_text.message("kept-text.unbroken", chars=len(line)), out

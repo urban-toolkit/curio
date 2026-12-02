@@ -20,9 +20,13 @@ Pure over the preview payload; the fetching is the runner's (bounded there).
 
 from __future__ import annotations
 
+import json
 import logging
+from collections.abc import Mapping
 
+from utk_curio.backend.app.agents.domain import kept_text
 from utk_curio.backend.app.agents.domain.input_contract import MAX_SLOTS
+from utk_curio.common import redaction
 
 log = logging.getLogger(__name__)
 
@@ -34,14 +38,24 @@ MAX_VALUE_CHARS = 80
 MAX_PARTS = MAX_SLOTS
 
 
-def _clip(value: object) -> object:
-    """A sample cell: JSON-native and short, or its clipped text."""
-    if value is None or isinstance(value, (bool, int)):
+def _kept(value: object, keys: Mapping[str, str] | None = None, *, cut: bool = True) -> object:
+    """A sample cell, or a name with *cut* false, as a summary keeps it,
+    holding none of *keys* in a form the redactor reads, a number as JSON
+    writes it: by the one rule for a kept text (``redaction.kept_cut`` with
+    *anew*), one that holds a key is replaced whole by its mark, and a text
+    past :data:`MAX_VALUE_CHARS` is cut, then marked with ``…``, or kept as
+    ``kept_text.kept`` keeps it when no white space cuts it there. None and
+    a bool are kept as they are, and so is a number that holds none."""
+    if value is None or isinstance(value, bool):
         return value
-    if isinstance(value, float):
-        return value
-    text = str(value)
-    return text[:MAX_VALUE_CHARS] + "…" if len(text) > MAX_VALUE_CHARS else text
+    number = isinstance(value, (int, float))
+    text = json.dumps(value, default=str) if number else str(value)
+    if number or not cut or len(text) <= MAX_VALUE_CHARS:
+        room = max([len(text), *(len(redaction.REDACTED_TEMPLATE.format(name=name)) for name in keys or {})])
+        kept = redaction.kept_cut(text, keys, room, anew=True)
+        return (value if number else text) if kept == text else kept
+    kept = redaction.kept_cut(text, keys, MAX_VALUE_CHARS, anew=True)
+    return kept + "…" if kept.strip() else kept_text.kept(text, keys, MAX_VALUE_CHARS, anew=True)
 
 
 def _dtype_of(values: list) -> str:
@@ -61,20 +75,22 @@ def _dtype_of(values: list) -> str:
     return "unknown"
 
 
-def _from_column_dict(data: dict, *, row_count: object = None) -> dict:
-    """A ``dataframe`` preview: ``{column: [values…]}`` (pandas orient="list")."""
+def _from_column_dict(data: dict, *, row_count: object = None, keys: Mapping[str, str] | None = None) -> dict:
+    """A ``dataframe`` preview: ``{column: [values…]}`` (pandas orient="list"),
+    holding none of *keys* (:func:`_kept`)."""
     names = [str(k) for k in list(data.keys())[:MAX_COLUMNS]]
+    shown = {name: _kept(name, keys, cut=False) for name in names}
     columns = []
     rows = 0
     for name in names:
         values = data.get(name)
         values = values if isinstance(values, list) else []
         rows = max(rows, len(values))
-        columns.append({"name": name, "dtype": _dtype_of(values)})
+        columns.append({"name": shown[name], "dtype": _dtype_of(values)})
     sample = []
     for index in range(min(rows, MAX_SAMPLE_ROWS)):
         sample.append({
-            name: _clip((data.get(name) or [None] * (index + 1))[index])
+            shown[name]: _kept((data.get(name) or [None] * (index + 1))[index], keys)
             for name in names
             if isinstance(data.get(name), list) and index < len(data[name])
         })
@@ -85,8 +101,9 @@ def _from_column_dict(data: dict, *, row_count: object = None) -> dict:
     return out
 
 
-def _from_geojson(data: dict) -> dict:
-    """A ``geodataframe`` preview: a GeoJSON FeatureCollection."""
+def _from_geojson(data: dict, *, keys: Mapping[str, str] | None = None) -> dict:
+    """A ``geodataframe`` preview: a GeoJSON FeatureCollection, holding none
+    of *keys* (:func:`_kept`)."""
     features = data.get("features")
     features = features if isinstance(features, list) else []
     props = {}
@@ -94,18 +111,19 @@ def _from_geojson(data: dict) -> dict:
         if isinstance(feature, dict) and isinstance(feature.get("properties"), dict):
             props.update(feature["properties"])
     names = [str(k) for k in list(props.keys())[:MAX_COLUMNS]]
-    columns = [{"name": name, "dtype": _dtype_of([props.get(name)])} for name in names]
+    shown = {name: _kept(name, keys, cut=False) for name in names}
+    columns = [{"name": shown[name], "dtype": _dtype_of([props.get(name)])} for name in names]
     columns.append({"name": "geometry", "dtype": "geometry"})
     sample = []
     for feature in features[:MAX_SAMPLE_ROWS]:
         if not isinstance(feature, dict):
             continue
-        row = {k: _clip(v) for k, v in (feature.get("properties") or {}).items()
+        row = {shown[str(k)]: _kept(v, keys) for k, v in (feature.get("properties") or {}).items()
                if str(k) in names}
         geom = (feature.get("geometry") or {}).get("type") if isinstance(
             feature.get("geometry"), dict) else None
         if geom:
-            row["geometry"] = f"<{geom}>"
+            row["geometry"] = _kept(f"<{geom}>", keys)
         sample.append(row)
     out = {
         "kind": "geotable",
@@ -118,13 +136,13 @@ def _from_geojson(data: dict) -> dict:
         name = ((crs.get("properties") or {}).get("name")) if isinstance(
             crs.get("properties"), dict) else None
         if name:
-            out["crs"] = str(name)[:MAX_VALUE_CHARS]
+            out["crs"] = _kept(str(name), keys)
     if len(props) > MAX_COLUMNS:
         out["columnsElided"] = len(props) - MAX_COLUMNS
     return out
 
 
-def summarize(preview: object) -> dict | None:
+def summarize(preview: object, keys: Mapping[str, str] | None = None) -> dict | None:
     """The smallest honest description of a ``/get`` preview payload, or None.
 
     Handles the three shapes the sandbox's ``parseOutput`` produces for node
@@ -132,7 +150,8 @@ def summarize(preview: object) -> dict | None:
     ``outputs``, a tuple/list, which is what a pool with several inputs hands
     on: the list a node's one circle then holds. Anything else yields its
     ``dataType`` alone: honest
-    absence beats a description of a shape this module does not know.
+    absence beats a description of a shape this module does not know. Every
+    name, cell and CRS it keeps holds none of *keys* (:func:`_kept`).
     """
     if not isinstance(preview, dict):
         return None
@@ -141,11 +160,11 @@ def summarize(preview: object) -> dict | None:
     total_rows = preview.get("totalRows")
     try:
         if data_type == "dataframe" and isinstance(data, dict):
-            return _from_column_dict(data, row_count=total_rows)
+            return _from_column_dict(data, row_count=total_rows, keys=keys)
         if data_type == "geodataframe" and isinstance(data, dict):
-            return _from_geojson(data)
+            return _from_geojson(data, keys=keys)
         if data_type in ("outputs", "list", "tuple") and isinstance(data, list):
-            parts = [summarize(part) for part in data[:MAX_PARTS]]
+            parts = [summarize(part, keys) for part in data[:MAX_PARTS]]
             parts = [p for p in parts if p]
             if not parts:
                 return {"kind": data_type or "list", "parts": []}
@@ -158,18 +177,18 @@ def summarize(preview: object) -> dict | None:
     return None
 
 
-def table_of_rows(rows: object) -> dict | None:
+def table_of_rows(rows: object, keys: Mapping[str, str] | None = None) -> dict | None:
     """The summary of a dataset's first *rows*, each a dict of its columns, as
-    :func:`summarize` describes a frame's preview: its columns, in the order
-    the rows first name them, a column a row does not name being null there,
-    and its sample rows. None for no rows."""
+    :func:`summarize` describes a frame's preview, holding none of *keys*:
+    its columns, in the order the rows first name them, a column a row does
+    not name being null there, and its sample rows. None for no rows."""
     rows = [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
     if not rows:
         return None
     names: list[str] = []
     for row in rows:
         names.extend(str(name) for name in row if str(name) not in names)
-    return _from_column_dict({name: [row.get(name) for row in rows] for name in names})
+    return _from_column_dict({name: [row.get(name) for row in rows] for name in names}, keys=keys)
 
 
 def describe(summary: object) -> str:

@@ -2180,6 +2180,18 @@ def _exec_secrets_resolver(user_key: str):
     return _resolve
 
 
+def _saved_key_values(user_key: str) -> dict:
+    """The values of every saved connection key of the account *user_key*,
+    whoever asked for the run (:func:`_keys_of`), by name, looked up marking
+    none used: what a text made of what its runs read is kept without.
+    Raises when the store cannot be listed, so its caller keeps nothing of
+    such a text."""
+    from utk_curio.backend.app.users.connection_keys import default_store
+
+    store = default_store()
+    return store.resolve(user_key, [ref.name for ref in store.list(user_key)], touch=False)
+
+
 def _solve_grounding_base(
     user_key: str, project_id: str, spec: dict | None, nodes_by_id: dict, targets: list
 ) -> dict:
