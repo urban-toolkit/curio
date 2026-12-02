@@ -191,8 +191,8 @@ def stop_agent_jobs() -> list:
     waits for them. A Solve session keeps making passes until its deadline,
     so the test that started one can end with it running. A per-node Solve
     has no stop: it ends after its rounds. From now on no wait begun before
-    starts a job (``agent_jobs.a_reset_begins``), so none starts past this
-    list."""
+    starts a job (``agent_jobs.a_reset_begins``), so no job such a wait asks
+    for starts past this list."""
     jobs = agent_jobs.a_reset_begins()
     for job in jobs:
         stop_solve_execution(job.job_id)
