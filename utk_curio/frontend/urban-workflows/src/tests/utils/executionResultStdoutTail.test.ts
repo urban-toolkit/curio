@@ -6,9 +6,12 @@ import { executionResultOutput } from '../../utils/executionResult';
 
 const OUTPUT = { path: 'art-1', dataType: 'dataframe' };
 
-/** The words of *text*, in order. */
+/** White space as the server reads it: Python's `\s`. */
+const SERVER_SPACE = /[\t\n\v\f\r \x1c-\x1f\x85   -     　]+/;
+
+/** The words of *text*, in order, between white space as the server reads it. */
 function words(text: string): string[] {
-  return text.split(/\s+/).filter(Boolean);
+  return text.split(SERVER_SPACE).filter(Boolean);
 }
 
 describe("a node's long stdout", () => {
@@ -23,6 +26,22 @@ describe("a node's long stdout", () => {
     expect(note).toContain('truncated');
     expect(tail.length).toBeGreaterThan(0);
     expect(tail.length).toBeLessThanOrEqual(4000);
+    const printedWords = new Set(words(printed));
+    for (const shownWord of words(tail)) {
+      expect(printedWords.has(shownWord)).toBe(true);
+    }
+  });
+
+  test('cuts only where the server reads white space', () => {
+    const cap = 4000;
+    const piece = ['k3', 'y4'].join('');
+    const after = (piece + ' end'.repeat(1000)).slice(0, cap - 1);
+    // The last 4000 characters start one character before a U+FEFF.
+    const printed = 'filler '.repeat(10) + 'x﻿' + after;
+    const { shown } = executionResultOutput({ stdout: [printed], stderr: '', output: OUTPUT });
+    const [, , tail] = String(shown.content).split('\n');
+
+    expect(tail.length).toBeGreaterThan(0);
     const printedWords = new Set(words(printed));
     for (const shownWord of words(tail)) {
       expect(printedWords.has(shownWord)).toBe(true);
