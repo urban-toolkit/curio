@@ -732,11 +732,15 @@ def cut_at_space(text: str, limit: int, *, end: bool = False) -> str:
     return text[:last.start()] if last is not None else ""
 
 
-def settled_end(text: str) -> int:
+def settled_end(text: str, *, lines: bool = False) -> int:
     """How much of *text*, the start of a text that goes on, reads as the
     whole will, whatever comes after it: everything up to and with the last
-    white space it holds, none when it holds none. A cut at white space
-    splits no word and no escape (:func:`cut_at_space`)."""
+    white space it holds, or with *lines* the last line's end, none when it
+    holds none. A cut at white space splits no word and no escape
+    (:func:`cut_at_space`); a cut at a line's end splits no line either,
+    the unit a text that leaves the server is scrubbed by (:func:`scrub_units`)."""
+    if lines:
+        return text.rfind("\n") + 1
     last = None
     for last in _SPACE.finditer(text):
         pass
@@ -990,11 +994,15 @@ class Scrubber:
         # Longest first, so a value that holds another is taken out whole.
         self._forms = sorted(marks.items(), key=lambda item: (len(item[0]), item[0]), reverse=True)
         self._read = re.compile("|".join([_READ_OTHERWISE, *(re.escape(form) for form in sorted(short))]))
-        #: The longest form found anywhere that holds white space, as a key
-        #: of words does, 0 when none does: how much of a text that comes a
-        #: piece at a time is held past a cut at white space, so that such a
-        #: form whose last piece has not come yet is never cut.
-        self.spaced = max((len(form) for form, _mark_ in self._forms if _SPACE.search(form)), default=0)
+        #: Whether a value is a key of words none of which is found anywhere
+        #: on its own (each shorter than :data:`MIN_REDACT_CHARS`, or a
+        #: placeholder): a cut at white space splits it where no rule finds
+        #: it, written or read, so a text that comes a piece at a time is
+        #: cut only at a line's end (:func:`settled_end`).
+        self.by_lines = any(
+            len(value) >= MIN_REDACT_CHARS and len(value.split()) > 1 and secret_words(value) == [value]
+            for layer in layers for value in layer.values()
+        )
 
     def __bool__(self) -> bool:
         return bool(self.layers)

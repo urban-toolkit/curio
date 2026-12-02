@@ -328,47 +328,34 @@ class Held:
     space (``redaction.settled_end``), each part read once, as it is sent.
     A cut at white space splits no word, so no key is cut, nor a word a
     short one stands whole in, as a URL's part, and each part reads as it
-    does in the whole. A key of words is the one key such a cut could
-    split: when the scrubber holds one, as many characters as its longest
-    form less one are held past the cut, each such form that came whole
-    taken out first (``Scrubber.spaced``). What is held depends on the text
-    and that length alone, never on whether the text holds a key."""
+    does in the whole. A key of words none of which is found on its own is
+    the one key such a cut could split: when the scrubber holds one, the
+    text is cut only at a line's end (``Scrubber.by_lines``). What is held
+    depends on the text and on whether the keys hold such a key alone,
+    never on whether the text holds a key."""
 
     def __init__(self, scrubber: redaction.Scrubber):
         self._keys = scrubber
-        self._hold = max(scrubber.spaced - 1, 0)
-        #: What came since the last cut but its last ``_hold`` characters:
-        #: no white space, and no form that holds some, whole.
-        self._head: list[str] = []
-        #: The last ``_hold`` characters that came, each form whole in them taken out.
-        self._tail = ""
+        self._lines = scrubber.by_lines
+        #: What came since the last cut, not sent yet.
+        self._pending: list[str] = []
 
     def push(self, piece: str) -> str:
         """What of the text so far may be sent now, scrubbed; ``""`` for none."""
         if not self._keys:
             return piece
-        tail = self._tail + piece
-        if self._hold:
-            # A form that came whole with *piece* ends in it, so it starts at
-            # most a hold before it.
-            tail = self._keys.anywhere(tail)
-        # The head holds no white space: the cut is the tail's last before the hold.
-        limit = len(tail) - self._hold
-        cut = redaction.settled_end(tail[:limit]) if limit > 0 else 0
+        # What is held holds no place to cut: only *piece* can hold one.
+        cut = redaction.settled_end(piece, lines=self._lines)
         if not cut:
-            if limit > 0:
-                self._head.append(tail[:limit])
-            self._tail = tail[max(limit, 0):]
+            self._pending.append(piece)
             return ""
-        sent = self._keys.text("".join([*self._head, tail[:cut]]))
-        self._head = [tail[cut:limit]] if cut < limit else []
-        self._tail = tail[limit:]
+        sent = self._keys.text("".join([*self._pending, piece[:cut]]))
+        self._pending = [piece[cut:]] if cut < len(piece) else []
         return sent
 
     def flush(self) -> str:
         """What is held, scrubbed: at the text's end, or before anything else is sent."""
-        held = "".join([*self._head, self._tail])
-        self._head, self._tail = [], ""
+        held, self._pending = "".join(self._pending), []
         return self._keys.text(held) if held and self._keys else held
 
 
@@ -406,9 +393,6 @@ def scrubbed_response(response):
     return response
 
 
-_installed = False
-
-
 def _log_record_factory(previous: Callable) -> Callable:
     def make(*args, **kwargs):
         record = previous(*args, **kwargs)
@@ -430,16 +414,17 @@ def _log_record_factory(previous: Callable) -> Callable:
             pass
         return record
 
+    # What install_log_scrub looks for, so the factory is made once.
+    make.scrubs_keys = True
     return make
 
 
 def install_log_scrub() -> None:
     """Scrub every log record of the keys of the scope it is made in and of
-    this Curio's own, as it is made, so every handler gets it scrubbed."""
-    global _installed
+    this Curio's own, as it is made, so every handler gets it scrubbed. A
+    factory that scrubs already stays as it is."""
     own_keys()
     with _lock:
-        if _installed:
-            return
-        _installed = True
-    logging.setLogRecordFactory(_log_record_factory(logging.getLogRecordFactory()))
+        previous = logging.getLogRecordFactory()
+        if not getattr(previous, "scrubs_keys", False):
+            logging.setLogRecordFactory(_log_record_factory(previous))
