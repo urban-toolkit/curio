@@ -33,7 +33,7 @@ to different attachments run side by side.
 from __future__ import annotations
 
 import time
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 
 from utk_curio.backend.app.collaboration import owner_guard
 from utk_curio.backend.app.common.job_registry import Job, JobRefused, JobRegistry
@@ -210,6 +210,17 @@ def release_job(job: Job) -> None:
     was: no listing, stream or check finds it, and the attachment's earlier
     job is its latest again."""
     _REGISTRY.release(job)
+
+
+def after_its_end(job: Job, key: str, then: Callable[[], None]) -> bool:
+    """Run *then* once the live *job* ends, as the build of a pick made while
+    a Solve runs waits for that Solve: on the thread that ends it, once it is
+    live no more and its attachment and its place in its user's cap are free,
+    and before whoever follows the job hears that it ended; the latest *then*
+    of one *key* in place of an earlier one. False, keeping nothing, when the
+    job already ended. *then* runs in no app context and no request: it takes
+    its own."""
+    return _REGISTRY.after_its_end(job, key, then)
 
 
 def heartbeat(job: Job) -> None:

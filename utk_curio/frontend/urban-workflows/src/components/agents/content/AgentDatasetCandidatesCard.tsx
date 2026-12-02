@@ -518,7 +518,7 @@ export const AgentDatasetCandidatesCard: React.FC<{
       return `${recordedFor}: its ${delegated.name || "builder"} is writing the loader from it now.`;
     }
     if (delegated?.status === "session-running") {
-      return `${recordedFor}: the running Solve session builds its loader on its next pass.`;
+      return `${recordedFor}: its loader is built from it once the running Solve ends.`;
     }
     if (delegated?.reason) {
       const reason = delegated.reason.trim().replace(/\.$/, "");

@@ -134,6 +134,8 @@ class Job:
     #: Its place in its user's cap across processes, while it is live
     #: (``shared_budgets.Place``), when the registry counts the cap there.
     place: Any = field(default=None, repr=False, compare=False)
+    #: What runs once it ends, by key (:meth:`JobRegistry.after_its_end`).
+    waiting: dict = field(default_factory=dict, repr=False, compare=False)
 
     def __post_init__(self):
         if self.events is None:
@@ -405,16 +407,39 @@ class JobRegistry:
                               job.job_id, job.kind, logged_text(traceback.format_exc(), job.redact_values))
 
     @staticmethod
+    def after_its_end(job: Job, key: str, then: Callable[[], None]) -> bool:
+        """Run *then* once the live *job* ends (:meth:`_end`), on the thread
+        that ends it, the latest *then* of one *key* in place of an earlier
+        one. False, keeping nothing, when *job* is live no more."""
+        with job.lock:
+            if not job.live:
+                return False
+            job.waiting[key] = then
+        return True
+
+    @staticmethod
     def _end(job: Job, status: str) -> None:
+        """End *job*: it is live no more and its place in its user's cap is
+        given back, then what waits for its end runs (:meth:`after_its_end`),
+        each on its own, and then whoever follows it hears that it ended."""
         with job.lock:
             job.status = status
             job.finished_at = time.time()
             job.heartbeat_at = job.finished_at
+            waiting = list(job.waiting.values())
+            job.waiting.clear()
+        if job.place is not None:
+            job.place.release()
+        for then in waiting:
+            try:
+                then()
+            except Exception:  # what waits for a job never keeps its end from its followers
+                log.error("job %s (%s): what waited for its end failed:\n%s", job.job_id, job.kind,
+                          logged_text(traceback.format_exc(), job.redact_values))
+        with job.lock:
             for q in job.subscribers:
                 q.put(_SENTINEL)
             job.subscribers.clear()
-        if job.place is not None:
-            job.place.release()
 
     @staticmethod
     def publish(job: Job, item: tuple[str, Any]) -> None:

@@ -437,10 +437,12 @@ class VerifiedRounds:
         if self.is_data_loading and self.grounding_ctx is not None:
             # dev/114's seventh DEC-063 application, on every caller.
             inputs["sourceGrounding"] = agents_grounding._source_grounding_inputs(self.grounding_ctx)
-            if self.confirmed_source is not None:
+            confirmed = source_grounding.picks_listed(self.confirmed_source, self.grounding_ctx)
+            if confirmed is not None:
                 # dev/126: the source the USER confirmed on this node —
-                # handed over, not inferred from what was verified once.
-                inputs["sourceGrounding"]["confirmedSource"] = self.confirmed_source
+                # handed over, not inferred from what was verified once; of
+                # its picks, those the Data Catalog lists.
+                inputs["sourceGrounding"]["confirmedSource"] = confirmed
         if self.arg_contract.get("kind") != input_contract.KIND_NONE:
             # dev/128 (DEC-063, ninth application): the shape of the inputs, per
             # node, on the first generation and on every correction.

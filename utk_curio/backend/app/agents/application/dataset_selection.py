@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 
+from utk_curio.backend.app.agents.application import askers as agents_askers
 from utk_curio.backend.app.agents.application import attachments
 from utk_curio.backend.app.agents.application import verify
 from utk_curio.backend.app.agents.application.errors import AgentServiceError
@@ -31,8 +32,10 @@ from utk_curio.backend.app.agents.domain import agent_text
 from utk_curio.backend.app.agents.domain import labels
 from utk_curio.backend.app.agents.infrastructure import agent_jobs as agents_agent_jobs
 from utk_curio.backend.app.collaboration import dataflow_docs
+from utk_curio.backend.app.common import job_registry
 from utk_curio.backend.app.projects import editor_requests as projects_editor_requests
 from utk_curio.backend.app.projects import storage as projects_storage
+from utk_curio.backend.app.projects import visitor_copies
 
 log = logging.getLogger(__name__)
 
@@ -43,6 +46,12 @@ SELECT = "dataset.select"
 #: plan's agent goes on with it (:func:`_plan_waiting`), and nothing builds
 #: beside.
 PLAN_WAITING = "plan-waiting"
+
+#: What a selection's delegation says when a Solve of the whole plan runs:
+#: the loader's build waits for its end (:func:`_waits_for_the_running_solve`),
+#: and why, in the words its card and its chats say.
+SOLVE_RUNNING = "session-running"
+BUILT_ONCE_THE_SOLVE_ENDS = "the loader is built from this source once the running Solve ends"
 
 
 def record_dataset_selection(
@@ -168,7 +177,7 @@ def record_dataset_selection(
     if acquisitions:
         payload["acquisitions"] = acquisitions
     delegated = _delegate_confirmed_fetch(
-        user_key, project_id, node_id, rows, state, guest=guest, released=released,
+        user_key, project_id, node_id, rows, state, guest=guest, released=released, finder=attachment_id,
     ) or agents_acquire._acquisition_outcome(
         acquisitions, once_it_lands=_once_it_lands(user_key, waiting_plan),
     ) or _add_outcome(user_key, fresh, added, waiting_plan, node_id)
@@ -575,12 +584,10 @@ def _what_comes_next(user_key: str, rows: list[dict], state: dict, delegated: di
         # Nothing the node can be built from was picked: the card waits for
         # another pick, and says why.
         return agent_text.message("dataset.pick-download-failed", failed=_sentence(reason))
-    if status in (PLAN_WAITING, "no-builder", "acquire-failed", OWNER_REVIEW, ADD_FAILED):
+    if status in (PLAN_WAITING, "no-builder", "acquire-failed", OWNER_REVIEW, ADD_FAILED, SOLVE_RUNNING):
         return _sentence(reason)
     if status == "delegating":
         return f"Its {(delegated or {}).get('name') or 'builder'} is writing the loader from this source."
-    if status == "session-running":
-        return "The running Solve picks this node up on its next pass."
     if status == "manual-download":
         return ("It is a portal download: follow the steps on its card and use Import dataset, and the loader is "
                 "built from the imported dataset.")
@@ -712,6 +719,7 @@ def _delegate_confirmed_fetch(
     *,
     guest: bool = False,
     released: dict | None = None,
+    finder: str | None = None,
 ) -> dict | None:
     """dev/132 (R1): start the node's own builder on the confirmed source.
 
@@ -725,9 +733,10 @@ def _delegate_confirmed_fetch(
     Undo.
 
     Returns what happened — ``delegating`` with the job's execution id,
-    ``session-running`` when dev/131's session will pick the node up on its
-    next pass (its record just moved, which is exactly its trigger),
-    ``plan-waiting`` when a plan's Build & validate or its row's Solve
+    ``session-running`` while a Solve of the whole plan runs, whose end the
+    build then waits for (:func:`_waits_for_the_running_solve`, the pick on
+    the Finder *finder*), since that Solve leaves a loader that holds code
+    as it is, ``plan-waiting`` when a plan's Build & validate or its row's Solve
     stopped at the node to wait for its source, which the pick ended
     (*released*, from ``simulation.follow_the_sources``: the plan's agent goes
     on with it, so nothing builds here), ``manual-download`` when the
@@ -756,11 +765,8 @@ def _delegate_confirmed_fetch(
                     "imported dataset"
                 ),
             }
-    elif _a_session_runs(user_key, project_id):
-        return {
-            "status": "session-running",
-            "reason": "the running Solve session picks this node up on its next pass",
-        }
+    elif _waits_for_the_running_solve(user_key, project_id, finder, node_id, rows, state, guest=guest):
+        return {"status": SOLVE_RUNNING, "reason": BUILT_ONCE_THE_SOLVE_ENDS}
     # A plan that stopped at this node to wait for its source goes on with it
     # itself: started here too, the loader would be built twice.
     if released is not None:
@@ -816,19 +822,73 @@ def _delegate_confirmed_fetch(
     }
 
 
-def _a_session_runs(user_key: str, project_id: str) -> bool:
-    """Whether a running dataflow session owns the dataflow's nodes: dev/131
-    re-reads the spec each pass, and a moved selection record IS the change
-    it watches for. Two builders on one node would race for its content."""
+def _the_running_solve(user_key: str, project_id: str):
+    """The job of a Solve of the whole plan that runs on the dataflow now,
+    which owns its nodes while it runs, or None."""
+    try:
+        spec = agents_spec_reads._read_spec_or_404(user_key, project_id)
+    except AgentServiceError:
+        return None
+    for record in attachments.list_attachments(spec):
+        job = agents_agent_jobs.live_job(user_key, str(record.get("attachmentId") or ""))
+        if job is not None and job.kind == "solve-batch":
+            return job
+    return None
+
+
+def _waits_for_the_running_solve(user_key: str, project_id: str, finder: str | None, node_id: str,
+                                 rows: list[dict], state: dict, *, guest: bool) -> bool:
+    """Whether a Solve of the whole plan runs on the dataflow now, the build
+    of the loader *node_id* from the pick *state* then waiting for its end
+    (``agent_jobs.after_its_end``, :func:`_built_once_it_ends`): two builders
+    on one node would race for its content, so the build never runs beside
+    it. The latest pick on a loader is the one built."""
+    running = _the_running_solve(user_key, project_id)
+    return running is not None and agents_agent_jobs.after_its_end(
+        running, f"the build of {node_id} from its pick",
+        _built_once_it_ends(user_key, project_id, finder, node_id, rows, state, guest=guest),
+    )
+
+
+def _built_once_it_ends(user_key: str, project_id: str, finder: str | None, node_id: str,
+                        rows: list[dict], state: dict, *, guest: bool):
+    """The build of the loader *node_id* from the pick *state* on the
+    Finder *finder*, for when the Solve running at the pick ends: started as
+    a pick outside a Solve starts its build (:func:`_delegate_confirmed_fetch`,
+    which waits again for a Solve that runs then), in the request that picked,
+    taken on again (``askers.as_asked``), for the visitor who picked, in a
+    context of the app, and only while the Finder's record still holds that
+    pick: a pick recorded since builds from its own."""
+    taken = agents_askers.asking()
+
+    def _build() -> None:
+        with agents_askers.as_asked(taken):
+            if not _still_picked(user_key, project_id, finder, state):
+                return
+            outcome = _delegate_confirmed_fetch(
+                user_key, project_id, node_id, rows, state, guest=guest, finder=finder,
+            ) or {}
+            if outcome.get("status") not in ("delegating", SOLVE_RUNNING):
+                log.warning("The build of node %s from its pick did not start once the Solve ended: %s",
+                            node_id, outcome.get("reason") or outcome.get("status"))
+
+    return job_registry.in_app_context(visitor_copies.carrying(_build))
+
+
+def _still_picked(user_key: str, project_id: str, finder: str | None, state: dict) -> bool:
+    """Whether the record of the Finder *finder* still holds the pick
+    *state*, resolved, as the dataflow holds it now: a pick recorded since
+    carries a time of its own (``recordedAt``). True with no Finder named."""
+    if not finder:
+        return True
     try:
         spec = agents_spec_reads._read_spec_or_404(user_key, project_id)
     except AgentServiceError:
         return False
-    for record in attachments.list_attachments(spec):
-        job = agents_agent_jobs.live_job(user_key, str(record.get("attachmentId") or ""))
-        if job is not None and job.kind == "solve-batch":
-            return True
-    return False
+    current = (attachments.get_attachment(spec, finder) or {}).get(agents_dataset_resolution.RECORD_KEY)
+    return isinstance(current, dict) and current.get("recordedAt") == state.get("recordedAt") and (
+        current.get("status") == agents_dataset_resolution.STATE_RESOLVED
+    )
 
 
 #: How the plan goes on after the pick, by what left the node waiting

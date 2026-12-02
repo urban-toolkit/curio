@@ -1401,6 +1401,29 @@ def confirmed_dataset_ids(confirmed: object) -> set[str]:
     }
 
 
+def picks_listed(confirmed: object, ctx: GroundingContext | None) -> object:
+    """*confirmed*, the source the user confirmed for a loader, in the shape
+    :func:`confirmed_dataset_ids` reads, as its builder is handed it: with
+    only the catalog picks the Data Catalog lists, read again as the gate
+    reads it before it refuses code that leaves a pick out
+    (:func:`_picks_left_out`), else as *ctx* read it. A pick the listing no
+    longer holds, such as a dataset deleted since, is one no code can load.
+    None when no pick is left; *confirmed* itself when it holds no catalog
+    pick, or the listing could not be read."""
+    picks = confirmed.get("picks") if isinstance(confirmed, dict) else None
+    if ctx is None or not confirmed_dataset_ids(confirmed):
+        return confirmed
+    now = _read_again(ctx)
+    if now is None and not ctx.catalog_read:
+        return confirmed
+    listed = {bare_dataset_id(dataset_id) for dataset_id in (ctx.catalog_ids if now is None else now[1])}
+    kept = [pick for pick in picks if not (isinstance(pick, dict) and pick.get("datasetId"))
+            or bare_dataset_id(str(pick["datasetId"])) in listed]
+    if len(kept) == len(picks):
+        return confirmed
+    return {**confirmed, "picks": kept} if kept else None
+
+
 def synthetic_requested(texts: list[str] | tuple[str, ...], params: dict | None = None) -> bool:
     """True when the USER asked for made-up data in their own words: a
     marker or an ask of one of *texts* that no word before it says no to
@@ -1871,7 +1894,14 @@ def _unrequested_catalog_reads(catalog_reads: list[tuple[str, str]], ctx: Ground
     ]
 
 
-def _picks_left_out(refs: list[SourceRef], calls: list[FunctionCall], ctx: GroundingContext) -> list[str]:
+#: What :func:`_read_catalog_for` gives when it did not read the Data Catalog
+#: again: :func:`_picks_left_out` then reads it, so one check reads it at most once.
+_NOT_READ = object()
+
+
+def _picks_left_out(
+    refs: list[SourceRef], calls: list[FunctionCall], ctx: GroundingContext, read_again: object = _NOT_READ,
+) -> list[str]:
     """The refusal of a loader's code that leaves out a dataset the user
     picked for it (``GroundingContext.picked_dataset_ids``), naming each pick
     no read of the code names: by its id, a chip's as the run resolves it
@@ -1881,7 +1911,8 @@ def _picks_left_out(refs: list[SourceRef], calls: list[FunctionCall], ctx: Groun
     resolve may load any pick, so code that holds one is not judged, as #411's
     check does not judge it. The code is held to the picks the Data Catalog
     lists: before it is refused, *ctx* reads the listing again
-    (:func:`_read_again`), and a pick that read does not list, such as a
+    (:func:`_read_again`), unless this check read it already (*read_again*,
+    :func:`_read_catalog_for`), and a pick that read does not list, such as a
     dataset deleted since, is one no code can load; with no read again, or
     one that fails, *ctx*'s listing judges. Empty for code that loads every
     pick."""
@@ -1903,7 +1934,7 @@ def _picks_left_out(refs: list[SourceRef], calls: list[FunctionCall], ctx: Groun
     left = [dataset_id for bare, dataset_id in picked.items() if bare not in read]
     if not left:
         return []
-    now = _read_again(ctx)
+    now = _read_again(ctx) if read_again is _NOT_READ else read_again
     if now is not None:
         listed_now = {bare_dataset_id(dataset_id) for dataset_id in now[1]}
         left = [dataset_id for dataset_id in left if bare_dataset_id(dataset_id) in listed_now]
@@ -2159,27 +2190,29 @@ def _import_refusals(code: object, ctx: GroundingContext) -> list[str]:
     return refusals
 
 
-def _read_catalog_for(refs: list[SourceRef], ctx: GroundingContext) -> None:
+def _read_catalog_for(refs: list[SourceRef], ctx: GroundingContext) -> object:
     """When *refs* name a Data Catalog id *ctx* does not hold, or the user
     picked for the loader a dataset it does not hold (``picked_dataset_ids``,
     read bare), and *ctx* can read its catalog again (``read_catalog``),
     *ctx* also holds what the catalog lists now: a dataset added since it was
     read, by the Dataset Finder's Apply, an install or a download that landed
     between two of a Solve's nodes, is judged as one it held. A read that
-    fails leaves *ctx* as it was."""
+    fails leaves *ctx* as it was. Gives what it read again
+    (:func:`_read_again`, None for a read that fails), or :data:`_NOT_READ`."""
     if ctx.read_catalog is None:
-        return
+        return _NOT_READ
     held = {bare_dataset_id(dataset_id) for dataset_id in ctx.catalog_ids}
     if all(ref.literal in ctx.catalog_ids for ref in refs if ref.kind == "catalog-id") and all(
         bare_dataset_id(dataset_id) in held for dataset_id in ctx.picked_dataset_ids
     ):
-        return
+        return _NOT_READ
     read = _read_again(ctx)
     if read is None:
-        return
+        return None
     by_path, by_id = read
     ctx.catalog_paths = {**ctx.catalog_paths, **by_path}
     ctx.catalog_ids = {**ctx.catalog_ids, **by_id}
+    return read
 
 
 def _read_again(ctx: GroundingContext) -> tuple[dict, dict] | None:
@@ -2219,11 +2252,11 @@ def check_grounding(code: object, engine: str | None, ctx: GroundingContext) -> 
         if call.kind in DATA_CATALOG_KINDS and call.item and (call.name, call.item) not in written:
             written.add((call.name, call.item))
             refs.append(SourceRef("catalog-id", call.item, call.line, call=call.name))
-    _read_catalog_for(refs, ctx)
+    read_again = _read_catalog_for(refs, ctx)
     violations, source_refs, catalog_reads = _judge_refs(refs, ctx, functions)
     violations.extend(_unrequested_catalog_reads(catalog_reads, ctx))  # #411
     code_violations, key_violations, key_refs = _judge_calls(calls, ctx, functions)
-    code_violations += _picks_left_out(refs, calls, ctx)
+    code_violations += _picks_left_out(refs, calls, ctx, read_again)
     violations += code_violations + key_violations
     source_refs += key_refs
     # A pasted key never executes, never reaches the journal, never lands in a

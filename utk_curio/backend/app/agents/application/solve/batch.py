@@ -1881,18 +1881,20 @@ class SolveBatch:
         # dev/114: the seventh DEC-063 application — a data-
         # loading child is HANDED its grounded sources.
         if self.is_data_loading(node):
-            inputs["sourceGrounding"] = agents_grounding._source_grounding_inputs(
-                agents_grounding._grounding_context(
-                    self.user_key, self.project_id, self.solve_ctx,
-                    node_type=node.get("type"), base=self.solve_ground,
-                    extra_texts=(str(node.get("goal") or ""),), is_data_loading=True,
-                )
+            ctx = agents_grounding._grounding_context(
+                self.user_key, self.project_id, self.solve_ctx,
+                node_type=node.get("type"), base=self.solve_ground,
+                extra_texts=(str(node.get("goal") or ""),), is_data_loading=True,
             )
-            confirmed = agents_dataset_resolution.confirmed_source(wave_spec, node_id, user_key=self.user_key)
+            inputs["sourceGrounding"] = agents_grounding._source_grounding_inputs(ctx)
+            confirmed = source_grounding.picks_listed(
+                agents_dataset_resolution.confirmed_source(wave_spec, node_id, user_key=self.user_key), ctx,
+            )
             if confirmed is not None:
                 # The source the user picked, which the gate holds this
                 # content to (:meth:`_gate_unverified`), as the verified
-                # rounds hand it to theirs.
+                # rounds hand it to theirs: of its picks, those the Data
+                # Catalog lists.
                 inputs["sourceGrounding"]["confirmedSource"] = confirmed
         return inputs
 
@@ -2052,7 +2054,10 @@ class SolveBatch:
                 execution_id=self.solve_execution_id, config=self.config,
                 manifest=self.manifest,
                 extra_texts=(str((self.spec.get("dataflow") or {}).get("task") or ""),),
-                catalog_rows=self.catalog_rows,
+                # The rows as the batch holds them when the node's Finder is
+                # asked: a read its rounds make keeps rows read again
+                # (:meth:`_read_again_one_at_a_time`).
+                catalog_rows=lambda: self.catalog_rows,
                 asker=self.acting_user,
                 lookups=self.dataset_lookups,
             ),
