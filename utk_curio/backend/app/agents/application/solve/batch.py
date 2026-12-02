@@ -247,9 +247,11 @@ class SolveBatch:
         self.dataset_lookups = threading.RLock()
         # A round reads the Data Catalog again when the base is still unread
         # (``grounding._grounding_catalog``; the batch reads it before a
-        # node's rounds first, :meth:`_the_listing_before_the_rounds`) or its
-        # code names an id the base does not hold
-        # (``source_grounding._read_catalog_for``): the database one pool
+        # node's rounds first, :meth:`_the_listing_before_the_rounds`), when
+        # its code names an id, or the user picked a dataset, the base does
+        # not hold (``source_grounding._read_catalog_for``), and before its
+        # code is refused for leaving a pick out
+        # (``source_grounding._picks_left_out``): the database one pool
         # thread at a time, as the batch's other lookups read it.
         self.solve_ground = self._read_again_one_at_a_time(self.solve_ground)
         # What those lookups found, kept for the batch's other reads of a
@@ -1603,14 +1605,25 @@ class SolveBatch:
     def _read_again_one_at_a_time(self, base: dict) -> dict:
         """*base*, a grounding base (``grounding._solve_grounding_base``),
         whose reader of the Data Catalog (``read_catalog``) holds the batch's
-        lock over its database reads (``dataset_lookups``) while it reads."""
+        lock over its database reads (``dataset_lookups``) while it reads.
+        While the batch's listing is unread, it reads as the batch does
+        before a node's rounds (:meth:`_read_the_data_catalog_again`), so the
+        first read that works, a round's own among them
+        (``grounding._grounding_catalog``), is the batch's for the rest of
+        its pass."""
         reader = base.get("read_catalog") if isinstance(base, dict) else None
         if not callable(reader):
             return base
 
         def _read():
             with self.dataset_lookups:
-                return reader()
+                if self.acting_user is None or self.solve_ground.get("catalog_read", True):
+                    return reader()
+                self._read_the_data_catalog_again()
+                kept = self.solve_ground
+                if not kept.get("catalog_read", True):
+                    return None
+                return kept.get("catalog_paths") or {}, kept.get("catalog_ids") or {}
 
         return {**base, "read_catalog": _read}
 
@@ -1658,11 +1671,11 @@ class SolveBatch:
 
     def _the_listing_unavailable(self) -> bool:
         """Whether the batch's listing is unread, or the rows its Dataset
-        Finders are shown are unavailable: none, as a read that failed gives
-        them (``grounding._catalog_rows_for_discovery``). Rows the batch was
-        not given (None) are read by each ask of a Finder itself."""
-        rows = self.catalog_rows
-        return not self.solve_ground.get("catalog_read", True) or (isinstance(rows, list) and not rows)
+        Finders are shown are unavailable, as a read that failed gives them
+        (``grounding.rows_unavailable``); a listing that holds no dataset was
+        read. Rows the batch was not given (None) are read by each ask of a
+        Finder itself."""
+        return not self.solve_ground.get("catalog_read", True) or agents_grounding.rows_unavailable(self.catalog_rows)
 
     def _held_back_in(self, wave: list[str]):
         """The nodes of *wave* to dispatch (returned): each but those the
@@ -1839,15 +1852,18 @@ class SolveBatch:
         for each read of the listing the batch keeps: its template, and the
         dataflow's datasets as the batch's last read that worked gave them
         (the grounding base, :meth:`_read_the_data_catalog_again`), since a
-        worker holds no request."""
-        if node_id not in self.dataflow_blocks:
+        worker holds no request. Another node's thread may keep a read and set
+        the blocks anew meanwhile, so the block is read from the blocks this
+        call found."""
+        blocks = self.dataflow_blocks
+        if node_id not in blocks:
             node = self.nodes_by_id.get(node_id) or {}
-            self.dataflow_blocks[node_id] = agents_dataflow_block.compose(
+            blocks[node_id] = agents_dataflow_block.compose(
                 self.user_key, self.project_id, node_type=node.get("type"),
                 datasets=self.solve_ground.get("dataflow_datasets"), user=self.acting_user,
                 keys=agents_grounding._keys_of(self.solve_ground, self.user_key, self.acting_user),
             )
-        return self.dataflow_blocks[node_id]
+        return blocks[node_id]
 
     def _worker_inputs(self, node_id: str, node: dict, wave_spec: dict, upstream_outputs) -> dict:
         inputs = {
@@ -1872,6 +1888,12 @@ class SolveBatch:
                     extra_texts=(str(node.get("goal") or ""),), is_data_loading=True,
                 )
             )
+            confirmed = agents_dataset_resolution.confirmed_source(wave_spec, node_id, user_key=self.user_key)
+            if confirmed is not None:
+                # The source the user picked, which the gate holds this
+                # content to (:meth:`_gate_unverified`), as the verified
+                # rounds hand it to theirs.
+                inputs["sourceGrounding"]["confirmedSource"] = confirmed
         return inputs
 
     def _traced_runner(self, node_id: str):

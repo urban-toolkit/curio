@@ -249,11 +249,13 @@ class GroundingContext:
     catalog_paths: dict[str, CatalogRef] = field(default_factory=dict)
     #: dataset id → ref, for the portable ``curio_data_path("<id>")`` form.
     catalog_ids: dict[str, CatalogRef] = field(default_factory=dict)
-    #: For a catalog read before this judgment (a Solve's, when it started):
+    #: For a catalog read before this judgment (a Solve's, when it started,
+    #: or the one a build's rounds or a chat's write read as they started):
     #: reads it again, ``(by path, by id)`` as the two maps above hold it, or
     #: None when it cannot be read. Called when the code names a Data Catalog
-    #: id those maps do not hold (:func:`_read_catalog_for`). None reads
-    #: nothing.
+    #: id, or the user picked a dataset, those maps do not hold
+    #: (:func:`_read_catalog_for`), and before the code is refused for
+    #: leaving out a pick (:func:`_picks_left_out`). None reads nothing.
     read_catalog: Callable[[], tuple[dict, dict] | None] | None = None
     user_paths: set[str] = field(default_factory=set)
     verified_urls: dict[str, dict] = field(default_factory=dict)
@@ -275,6 +277,11 @@ class GroundingContext:
     #: message that names none, in the user's previous message), and the
     #: catalog rows the user confirmed for the node. Empty restricts nothing.
     requested_dataset_ids: set[str] = field(default_factory=set)
+    #: The catalog rows the user picked for a loader on its Dataset Finder's
+    #: card, as its confirmed source names them (``confirmed_dataset_ids``):
+    #: its code loads every one of them the Data Catalog lists
+    #: (:func:`_picks_left_out`). Empty holds the code to no pick.
+    picked_dataset_ids: frozenset[str] = frozenset()
     #: The engine the node's code runs in (:func:`code_engine`): a function
     #: of the functions page another engine has is refused in it. None, for a
     #: document or a note, judges no engine.
@@ -1864,6 +1871,47 @@ def _unrequested_catalog_reads(catalog_reads: list[tuple[str, str]], ctx: Ground
     ]
 
 
+def _picks_left_out(refs: list[SourceRef], calls: list[FunctionCall], ctx: GroundingContext) -> list[str]:
+    """The refusal of a loader's code that leaves out a dataset the user
+    picked for it (``GroundingContext.picked_dataset_ids``), naming each pick
+    no read of the code names: by its id, a chip's as the run resolves it
+    among them, or by its file's path in the listing, each read bare
+    (:func:`bare_dataset_id`). No source is missing, so the refusal is the
+    code's own (:func:`failure_kind`). A read whose chip the gate could not
+    resolve may load any pick, so code that holds one is not judged, as #411's
+    check does not judge it. The code is held to the picks the Data Catalog
+    lists: before it is refused, *ctx* reads the listing again
+    (:func:`_read_again`), and a pick that read does not list, such as a
+    dataset deleted since, is one no code can load; with no read again, or
+    one that fails, *ctx*'s listing judges. Empty for code that loads every
+    pick."""
+    listed = {bare_dataset_id(dataset_id) for dataset_id in ctx.catalog_ids}
+    picked = {
+        bare_dataset_id(dataset_id): dataset_id for dataset_id in sorted(ctx.picked_dataset_ids)
+        if bare_dataset_id(dataset_id) in listed
+    }
+    if not picked or any(call.kind in DATA_CATALOG_KINDS and call.unresolved for call in calls):
+        return []
+    read: set[str] = set()
+    for ref in refs:
+        if ref.kind == "catalog-id":
+            read.add(bare_dataset_id(ref.literal))
+        elif ref.kind == "path" and not ref.partial:
+            catalog = _catalog_match(ref.literal, ctx)
+            if catalog is not None:
+                read.add(bare_dataset_id(catalog.dataset_id))
+    left = [dataset_id for bare, dataset_id in picked.items() if bare not in read]
+    if not left:
+        return []
+    now = _read_again(ctx)
+    if now is not None:
+        listed_now = {bare_dataset_id(dataset_id) for dataset_id in now[1]}
+        left = [dataset_id for dataset_id in left if bare_dataset_id(dataset_id) in listed_now]
+    if not left:
+        return []
+    return [agent_text.message("grounding.picks-left-out", left=", ".join(repr(d) for d in left))]
+
+
 def _judge_refs(
     refs: list[SourceRef], ctx: GroundingContext, functions: dict,
 ) -> tuple[list[str], list[dict], list[tuple[str, str]]]:
@@ -2112,24 +2160,39 @@ def _import_refusals(code: object, ctx: GroundingContext) -> list[str]:
 
 
 def _read_catalog_for(refs: list[SourceRef], ctx: GroundingContext) -> None:
-    """When *refs* name a Data Catalog id *ctx* does not hold and *ctx* can
-    read its catalog again (``read_catalog``), *ctx* also holds what the
-    catalog lists now: a dataset added since it was read, by the Dataset
-    Finder's Apply or an install between two of a Solve's nodes, is judged as
-    one it held. A read that fails leaves *ctx* as it was."""
+    """When *refs* name a Data Catalog id *ctx* does not hold, or the user
+    picked for the loader a dataset it does not hold (``picked_dataset_ids``,
+    read bare), and *ctx* can read its catalog again (``read_catalog``),
+    *ctx* also holds what the catalog lists now: a dataset added since it was
+    read, by the Dataset Finder's Apply, an install or a download that landed
+    between two of a Solve's nodes, is judged as one it held. A read that
+    fails leaves *ctx* as it was."""
     if ctx.read_catalog is None:
         return
-    if all(ref.literal in ctx.catalog_ids for ref in refs if ref.kind == "catalog-id"):
+    held = {bare_dataset_id(dataset_id) for dataset_id in ctx.catalog_ids}
+    if all(ref.literal in ctx.catalog_ids for ref in refs if ref.kind == "catalog-id") and all(
+        bare_dataset_id(dataset_id) in held for dataset_id in ctx.picked_dataset_ids
+    ):
         return
-    try:
-        read = ctx.read_catalog()
-    except Exception:  # noqa: BLE001 - the catalog read before still judges
-        return
-    if not read:
+    read = _read_again(ctx)
+    if read is None:
         return
     by_path, by_id = read
     ctx.catalog_paths = {**ctx.catalog_paths, **by_path}
     ctx.catalog_ids = {**ctx.catalog_ids, **by_id}
+
+
+def _read_again(ctx: GroundingContext) -> tuple[dict, dict] | None:
+    """What the Data Catalog lists now, ``(by path, by id)``, as *ctx*'s
+    reader of it reads it again (``read_catalog``); None with no reader, or
+    a read that fails, which leaves the catalog read before to judge."""
+    if ctx.read_catalog is None:
+        return None
+    try:
+        read = ctx.read_catalog()
+    except Exception:  # noqa: BLE001 - the catalog read before still judges
+        return None
+    return read or None
 
 
 def check_grounding(code: object, engine: str | None, ctx: GroundingContext) -> GroundingVerdict:
@@ -2141,7 +2204,8 @@ def check_grounding(code: object, engine: str | None, ctx: GroundingContext) -> 
     adds values the user typed (:func:`added_values`) and no other; and a
     data-loading node's code adds no call that makes values up
     (:func:`generated_calls`) unless the user asked for synthetic data, which
-    then labels them. A node that nothing grounds keeps its one refusal, no
+    then labels them; and a loader's code loads every dataset the user picked
+    for it (:func:`_picks_left_out`). A node that nothing grounds keeps its one refusal, no
     grounded source. Deterministic, model-free. *engine* is the language the
     content is read in; ``ctx.code_engine`` the one its code runs in, when it
     is code."""
@@ -2159,6 +2223,7 @@ def check_grounding(code: object, engine: str | None, ctx: GroundingContext) -> 
     violations, source_refs, catalog_reads = _judge_refs(refs, ctx, functions)
     violations.extend(_unrequested_catalog_reads(catalog_reads, ctx))  # #411
     code_violations, key_violations, key_refs = _judge_calls(calls, ctx, functions)
+    code_violations += _picks_left_out(refs, calls, ctx)
     violations += code_violations + key_violations
     source_refs += key_refs
     # A pasted key never executes, never reaches the journal, never lands in a

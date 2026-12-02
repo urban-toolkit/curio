@@ -322,6 +322,19 @@ def _then_sentence(text: str, sentence: str) -> str:
     return f"{text}{'' if text.endswith(('.', '!', '?', '…')) else '.'} {sentence}"
 
 
+class UnavailableRows(list):
+    """The Data Catalog rows a read that failed gives
+    (:func:`_catalog_rows_for_discovery`): none, told apart from a listing
+    that holds no dataset (:func:`rows_unavailable`)."""
+
+
+def rows_unavailable(rows) -> bool:
+    """Whether *rows*, Data Catalog rows a Dataset Finder is shown, are the
+    rows of a read that failed (:class:`UnavailableRows`), so a later read
+    may give them; a listing that holds no dataset was read."""
+    return isinstance(rows, UnavailableRows)
+
+
 def _catalog_rows_for_discovery(user_key: str, project_id: str, *, user=None) -> list[dict]:
     """The project's Data Catalog rows, resolved WHILE A REQUEST CONTEXT EXISTS,
     as the request's account lists them, or as *user* when given: the
@@ -330,8 +343,9 @@ def _catalog_rows_for_discovery(user_key: str, project_id: str, *, user=None) ->
     dev/126, learned from dev/123's field finding: ``catalog.search`` rides the
     request context (the datasets domain is user-object keyed), and a detached
     Solve job has none — so the rows are listed at the entry point and handed
-    to the discovery delegate. Empty on failure: the delegate is then TOLD the
-    catalog was unavailable rather than left to imagine it.
+    to the discovery delegate. Empty on failure (:class:`UnavailableRows`):
+    the delegate is then TOLD the catalog was unavailable rather than left to
+    imagine it.
 
     Every row of the listing: the delegate is shown the first of them
     (``delegates._dataset_discover_inputs``), and its candidates, like a
@@ -342,7 +356,7 @@ def _catalog_rows_for_discovery(user_key: str, project_id: str, *, user=None) ->
     except Exception:  # noqa: BLE001
         log.warning("Data Catalog listing unavailable for project %s", project_id,
                     exc_info=True)
-        return []
+        return UnavailableRows()
 
 
 def _node_grounded_literal(node: dict, ctx, *, extra_texts=()) -> str | None:
@@ -1433,7 +1447,8 @@ def _catalog_reader(project_id: str):
     the project's Data Catalog as the request's account reads it, read when it
     is called; None when the catalog cannot be read. A Solve's job and its
     pool's threads hold no request, so the account is taken now, in the
-    request that starts the Solve."""
+    request that starts the Solve, or the build or the chat's write whose
+    grounding context it reads for (:func:`_grounding_catalog`)."""
     user = agents_askers.person()
 
     def _read():
@@ -1450,14 +1465,14 @@ def _listing_read_again(user_key: str, project_id: str, base: dict, rows, *, use
     (:func:`_catalog_listing_items`): the base's datasets by path and by id,
     read (``catalog_read``), and the dataflow's datasets its builders'
     dataflow block lists; and *rows* read again too when they are
-    unavailable (none, as :func:`_catalog_rows_for_discovery` gives a read
-    that failed), else as they were: rows that cannot be read stay so, for
-    the next read. None when the listing cannot be read: then nothing
-    changes."""
+    unavailable (:func:`rows_unavailable`, as a read that failed gives
+    them), else as they were, a listing that holds no dataset among them:
+    rows that cannot be read stay so, for the next read. None when the
+    listing cannot be read: then nothing changes."""
     items = _catalog_listing_items(project_id, user=user)
     if items is None:
         return None
-    if isinstance(rows, list) and not rows:
+    if rows_unavailable(rows):
         rows = _catalog_rows_for_discovery(user_key, project_id, user=user)
     by_path, by_id = _catalog_grounding_refs(project_id, items)
     base = {**base, "catalog_paths": by_path, "catalog_ids": by_id, "catalog_read": True,
@@ -1512,8 +1527,10 @@ def _grounding_catalog(project_id: str, base: dict | None) -> tuple[dict, dict, 
     context judges by (:func:`_grounding_context`), a Solve batch's base's
     when given (:func:`_solve_grounding_base`), else read now as the
     request's account (:func:`_catalog_listing_items`); whether that listing
-    was read (``GroundingContext.catalog_read``); and the base's reader of it
-    again, None for a catalog read now. A base whose listing could not be
+    was read (``GroundingContext.catalog_read``); and its reader again, the
+    base's, else one that reads it as the request's account
+    (:func:`_catalog_reader`), as a build's rounds, which read it as they
+    start, read it again while they run. A base whose listing could not be
     read is read again now with its reader, as a build reads it for each
     node's rounds: what the rounds decide before the first of them runs, a
     loader's Dataset Finder first among it (:func:`_names_none_held`), and
@@ -1533,7 +1550,7 @@ def _grounding_catalog(project_id: str, base: dict | None) -> tuple[dict, dict, 
         return (*listing, read, again)
     items = _catalog_listing_items(project_id)
     by_path, by_id = _catalog_grounding_refs(project_id, items or [])
-    return by_path, by_id, items is not None, None
+    return by_path, by_id, items is not None, _catalog_reader(project_id)
 
 
 def _grounding_context(
@@ -1556,9 +1573,9 @@ def _grounding_context(
     """dev/114 (DEC-072): everything the gate needs for ONE mint — catalog
     paths, the conversation's evidence, the run-budgeted prober, and the
     grant-aware corrective routes. ``base`` (a Solve batch's precomputed
-    catalog paths / texts / verified map) replaces the per-mint reads; the
-    gate reads its Data Catalog again (``read_catalog``) when the code names
-    an id that read did not find, as a dataset added while the Solve runs.
+    catalog paths / texts / verified map) replaces the per-mint reads; with
+    or without it, the gate reads its Data Catalog again as
+    ``GroundingContext.read_catalog`` says (:func:`_grounding_catalog`).
 
     The user's own messages, which hold the values a data-loading node's
     inline data may add, are the conversation's alone: not *extra_texts*
@@ -1567,7 +1584,9 @@ def _grounding_context(
 
     #411: the datasets the content must read are ``_requested_dataset_ids``
     plus ``requested_ids`` (the catalog rows the user confirmed for a Solve
-    node). *names_of*, a loader, is tied to what it names (:func:`_tie_to_what_it_names`).
+    node), and it reads every one of those rows
+    (``GroundingContext.picked_dataset_ids``). *names_of*, a loader, is tied
+    to what it names (:func:`_tie_to_what_it_names`).
 
     *code_engine* is the engine the node's code runs in
     (``source_grounding.code_engine``), None for content that is no code: the
@@ -1673,6 +1692,7 @@ def _grounding_context(
         requested_dataset_ids=(
             _requested_dataset_ids(loop_ctx, request_texts, catalog_ids) | set(requested_ids)
         ),
+        picked_dataset_ids=frozenset(requested_ids),
         code_engine=code_engine,
         models=models,
         reachable_modules=reachable,

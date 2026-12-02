@@ -613,14 +613,16 @@ class TestTheBatchsReaderOfTheListing:
         rows_failing = [True, False]
 
         def _rows(user_key, project_id, *, user=None):
-            return [] if rows_failing.pop(0) else [{"id": item["id"], "name": "Rows"}]
+            # A read that fails gives no rows, told apart from a listing with none.
+            return grounding.UnavailableRows() if rows_failing.pop(0) else [{"id": item["id"], "name": "Rows"}]
 
         monkeypatch.setattr(grounding, "_catalog_listing_items", lambda project_id, user=None: [dict(item)])
         monkeypatch.setattr(grounding, "_catalog_rows_for_discovery", _rows)
         batch = self._batch(monkeypatch, {"read_catalog": lambda: None, "catalog_read": base_read},
-                            catalog_rows=[], acting_user=object())
+                            catalog_rows=grounding.UnavailableRows(), acting_user=object())
         batch._the_listing_before_the_rounds()
         assert (batch.solve_ground.get("catalog_read"), batch.catalog_rows) == (True, []), batch.solve_ground
+        assert grounding.rows_unavailable(batch.catalog_rows), batch.catalog_rows
         batch._the_listing_before_the_rounds()
         assert [row.get("id") for row in batch.catalog_rows] == [item["id"]], batch.catalog_rows
         assert rows_failing == [], "the rows were not read again before the next node's work"
@@ -639,14 +641,16 @@ class TestTheBatchsReaderOfTheListing:
         added = {"id": "imported.x0b0b0b0b0b02", "title": "More rows", "format": "csv", "installed": True}
         monkeypatch.setattr(grounding, "_catalog_listing_items",
                             lambda project_id, user=None: [dict(first), dict(added)])
-        monkeypatch.setattr(grounding, "_catalog_rows_for_discovery", lambda user_key, project_id, *, user=None: [])
+        monkeypatch.setattr(grounding, "_catalog_rows_for_discovery",
+                            lambda user_key, project_id, *, user=None: grounding.UnavailableRows())
         base = {"read_catalog": lambda: None, "catalog_read": start == "read",
                 "catalog_ids": {first["id"]: "ref"} if start == "read" else {}}
-        batch = self._batch(monkeypatch, base, catalog_rows=[], acting_user=object())
+        batch = self._batch(monkeypatch, base, catalog_rows=grounding.UnavailableRows(), acting_user=object())
         batch._read_the_data_catalog_again()
         assert batch.solve_ground.get("catalog_read") is True, batch.solve_ground
         assert sorted(batch.solve_ground.get("catalog_ids") or {}) == [first["id"], added["id"]], batch.solve_ground
         assert batch.catalog_rows == [], batch.catalog_rows
+        assert grounding.rows_unavailable(batch.catalog_rows), batch.catalog_rows
 
     def test_it_reads_holding_the_batchs_lock(self, monkeypatch, tmp_curio):
         """While the reader reads, another thread cannot take the batch's lock
@@ -695,3 +699,84 @@ class TestTheBatchsReaderOfTheListing:
         holder.start()
         holder.join(10)
         assert again == [listing], "a read on a thread that holds the batch's lock did not end"
+
+    def test_a_read_the_rounds_make_that_works_is_the_batchs_too(self, monkeypatch, tmp_curio):
+        """Step 5.39 of the agent chat plan, item 3, from #1700's Limits: the
+        batch's read before a node's rounds fails, and the rounds' own read for
+        their grounding context works a moment later
+        (``grounding._grounding_catalog``). That read decides the node, and
+        the batch keeps it, as it keeps a read that works before a node's
+        rounds: the next node's start reads nothing. Main kept it for the node
+        alone, so the next node's start read the listing again."""
+        from utk_curio.backend.app.agents.application.turns import grounding
+
+        item = {"id": "imported.x0b0b0b0b0b01", "title": "Rows", "format": "csv", "installed": True}
+        reads: list = []
+
+        def _items(project_id, user=None):
+            # The first read fails, and every read after it works.
+            reads.append(project_id)
+            return None if len(reads) == 1 else [dict(item)]
+
+        monkeypatch.setattr(grounding, "_catalog_listing_items", _items)
+        base = {"catalog_read": False,
+                "read_catalog": lambda: grounding._catalog_grounding_refs("p", grounding._catalog_listing_items("p"))}
+        batch = self._batch(monkeypatch, base, catalog_rows=[{"id": item["id"], "name": "Rows"}],
+                            acting_user=object())
+        batch._the_listing_before_the_rounds()
+        assert (len(reads), batch.solve_ground.get("catalog_read")) == (1, False), batch.solve_ground
+        decided = grounding._grounding_catalog("p", batch.solve_ground)
+        assert decided[2] and item["id"] in decided[1], decided
+        assert batch.solve_ground.get("catalog_read") is True, batch.solve_ground
+        assert item["id"] in (batch.solve_ground.get("catalog_ids") or {}), batch.solve_ground
+        before = len(reads)
+        batch._the_listing_before_the_rounds()
+        assert len(reads) == before, reads
+
+    def test_a_read_kept_while_a_nodes_dataflow_block_is_composed_fails_no_node(self, monkeypatch, tmp_curio):
+        """From this PR's review: the batch keeps each node's dataflow block in
+        its blocks, which a read of the listing that works sets anew
+        (``_read_the_data_catalog_again``), and a round's own read now makes
+        such a read on its node's thread while other nodes' threads work. A
+        block was written into the batch's blocks and read back from them, so
+        a read kept between the two raised KeyError, and the node failed as a
+        solve worker error. The node gets the block it composed."""
+        from utk_curio.backend.app.agents.application.solve import batch as batch_mod
+
+        batch = self._batch(monkeypatch, {"catalog_read": True, "keys": "u"})
+        monkeypatch.setattr(batch_mod.agents_dataflow_block, "compose", lambda *args, **kwargs: "the block")
+
+        class _SetAnewOnceWritten(dict):
+            """The batch's blocks, set anew by another node's read right after
+            a block is written into them."""
+
+            def __setitem__(self, key, value):
+                super().__setitem__(key, value)
+                batch.dataflow_blocks = {}
+
+        batch.dataflow_blocks = _SetAnewOnceWritten()
+        assert batch._dataflow_block("n1") == "the block"
+
+    @pytest.mark.parametrize("who", ["a Solve", "Solve this node"])
+    def test_a_listing_that_holds_no_dataset_is_not_read_again(self, monkeypatch, tmp_curio, who):
+        """Step 5.39 of the agent chat plan, item 5, from #1700's second delta
+        review: a Data Catalog listing that holds no dataset at all gives a
+        Dataset Finder no rows. That read worked, and no node's start reads
+        the listing and the rows again for it. Main read rows that are none as
+        rows that could not be read, so each node's start read both again."""
+        from utk_curio.backend.app.agents.application.solve import node_solve
+        from utk_curio.backend.app.agents.application.turns import grounding
+
+        reads: list = []
+        monkeypatch.setattr(grounding, "_catalog_listing_items",
+                            lambda project_id, user=None: reads.append("listing") or [])
+        monkeypatch.setattr(grounding, "_catalog_rows_for_discovery",
+                            lambda user_key, project_id, *, user=None: reads.append("rows") or [])
+        base = {"read_catalog": lambda: ({}, {}), "catalog_read": True, "catalog_paths": {}, "catalog_ids": {}}
+        if who == "a Solve":
+            batch = self._batch(monkeypatch, base, catalog_rows=[], acting_user=object())
+            batch._the_listing_before_the_rounds()
+            batch._the_listing_before_the_rounds()
+        else:
+            node_solve._the_listing_before_the_rounds("u", "p", base, [], object())
+        assert reads == [], reads

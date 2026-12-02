@@ -33,6 +33,9 @@ each of its widgets names each widget's own pick in its place; and an id
 reads one way with its version or without in every reading of a pick (step
 5.36).
 
+A widget takes a pick no other Data widget holds, at the pick as after a
+download fails (step 5.39).
+
 Names main lacks are read inside each test, so the module imports on main and
 each test fails at its own check.
 """
@@ -815,3 +818,45 @@ class TestAPlanKeptBeforeTheWordBeyondTheWidgets:
         dr.settle_failed_downloads(spec, {"job-a": "the portal answered 404"})
         node = _loader(spec, "n1")
         assert (_held(node), node["goal"]) == ([PICK], INTENT.format(id=f"{PICK} and {PICK2}")), node
+
+
+class TestAPickOfADatasetAWidgetBesideHolds:
+    """Step 5.39 of the agent chat plan, item 2, from #1700's Limits: at the
+    pick, a widget that held what sent the loader to its card took the first
+    pick whatever dataset it named, so a pick of the dataset a Data widget
+    beside it holds went to it too, and two widgets held one dataset. After a
+    download fails, the widget that waited for it takes a pick no other
+    widget holds. The pick follows that rule now: each such widget takes, in
+    the order picked, a pick no other Data widget holds, and the dataset the
+    widget beside holds is named in the goal after its word, with the picks
+    no widget takes."""
+
+    @pytest.mark.parametrize("spelling", ["as picked", "with its version"])
+    def test_the_widget_takes_the_first_pick_no_widget_beside_it_holds(self, spelling):
+        beside = LISTED if spelling == "as picked" else f"{LISTED}@1"
+        spec = _spec(BESIDE.format(TYPO, beside), widgets=[("data", TYPO), ("other", beside)])
+        dr.record_selection(spec, "f1", [_catalog_pick(LISTED), _catalog_pick(PICK2)], listing={LISTED})
+        node = _loader(spec, "n1")
+        assert _held(node) == [PICK2, beside], node["metadata"]
+        assert node["goal"] == BESIDE.format(f"{PICK2} and {LISTED}", beside), node["goal"]
+
+    def test_several_widgets_take_the_picks_no_widget_beside_them_holds(self):
+        spec = _spec(f"Load {TYPO} and {OTHER} beside {LISTED}",
+                     widgets=[("data", TYPO), ("more", OTHER), ("other", LISTED)])
+        dr.record_selection(spec, "f1", [_catalog_pick(LISTED), _catalog_pick(PICK), _catalog_pick(PICK2)],
+                            listing={LISTED})
+        node = _loader(spec, "n1")
+        assert _held(node) == [PICK, PICK2, LISTED], node["metadata"]
+        assert node["goal"] == f"Load {PICK} and {PICK2} and {LISTED} beside {LISTED}", node["goal"]
+
+    @pytest.mark.parametrize("moment", ["at the pick", "after a download failed"])
+    def test_when_every_pick_is_one_a_widget_beside_holds_the_one_widget_takes_the_first(self, moment):
+        """Guard, green on main: the one rule's last step, for the loader's
+        one widget that held what sent it to its card. When every pick left
+        is a dataset another widget holds, it takes the first pick, at the
+        pick as after a download fails."""
+        spec = _spec(BESIDE.format(TYPO, LISTED), widgets=[("data", TYPO), ("other", LISTED)])
+        picks = [_catalog_pick(LISTED)] if moment == "at the pick" else [_downloading("a"), _catalog_pick(LISTED)]
+        dr.record_selection(spec, "f1", picks, listing={LISTED})
+        dr.settle_failed_downloads(spec, {"job-a": "the portal answered 404"})
+        assert _held(_loader(spec, "n1")) == [LISTED, LISTED], _loader(spec, "n1")["metadata"]

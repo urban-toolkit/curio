@@ -1139,6 +1139,10 @@ edges[{i}].{field} {view}: no map or plot of {endpoint} has an id; name the view
 
 {read_at}: loads the Data Catalog dataset {dataset}, but the user asked for {asked}; load the dataset the user asked for, or ask the user before using another one
 
+## grounding.picks-left-out
+
+this code does not load {left}, which the user picked for this loader; load every dataset the user picked for it (sourceGrounding.confirmedSource), each by its id
+
 ## grounding.not-in-catalog
 
 {call}({literal}) (line {line}): not a {kind} in this project's Data Catalog: use the id of a catalog.search row
@@ -1585,7 +1589,7 @@ no delegate of this agent declares capability {capability}
 
 ## dataset.confirmed-source
 
-The user confirmed these sources for this node. Load ONLY these: a catalog row through curio_data_path("<datasetId>"), an external row from its exact url.
+The user confirmed these sources for this node. Load every one of them and ONLY these: a catalog row through curio_data_path("<datasetId>"), an external row from its exact url.
 
 ## delegate.result-truncated
 
