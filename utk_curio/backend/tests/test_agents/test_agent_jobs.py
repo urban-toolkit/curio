@@ -295,6 +295,190 @@ class TestWhatWaitsForAJobsEnd:
         assert seen == (True, True, True), seen
         assert not job.live
 
+    def test_a_place_that_cannot_be_given_back_still_ends_its_job_for_what_waits_and_its_followers(self):
+        """Step 5.44, item 11: giving a job's place back fails, as a full disk
+        or a process out of open files fails it, and the job ends all the
+        same: what waited for its end runs, whoever follows it hears that it
+        ended, and the failure goes on to whoever ended it. Main ended the job
+        but dropped what waited for it and never told its followers, who
+        waited for ever."""
+        from utk_curio.backend.app.common.job_registry import JobRegistry
+
+        job = agent_jobs.register_job(user_key="u", project_id="p", attachment_id="a", kind="solve-batch",
+                                      job_id="w7")
+
+        class _APlaceThatCannotBeGivenBack:
+            def release(self):
+                raise OSError(28, "No space left on device")
+
+        job.place = _APlaceThatCannotBeGivenBack()
+        ran, heard = threading.Event(), threading.Event()
+        kept = agent_jobs.after_its_end(job, "the loader", ran.set)
+        JobRegistry.publish(job, ("a", {}))
+        followed = agent_jobs.subscribe(job)
+        first = next(followed)  # followed from before its end
+
+        def _follow():
+            for _item in followed:
+                pass
+            heard.set()
+
+        threading.Thread(target=_follow, daemon=True).start()
+        raised = None
+        try:
+            agent_jobs.release_job(job)
+        except OSError as exc:
+            raised = exc
+        waited, told = ran.wait(10), heard.wait(10)
+        assert (kept, first, job.live) == (True, ("a", {}), False), (kept, first, job.live)
+        assert waited, "what waited for the job's end never ran"
+        assert told, "whoever followed the job never heard that it ended"
+        assert isinstance(raised, OSError), f"the failure to give the place back went nowhere: {raised!r}"
+
+    def test_a_place_that_cannot_be_given_back_still_lets_what_follows_its_job_start(self):
+        """Step 5.44, item 11: a chat turn ends, and giving its place back
+        fails. What follows its end (``on_finish``), such as the next turn of
+        its attachment, starts all the same. Main skipped it."""
+        gate, followed = threading.Event(), threading.Event()
+        job = agent_jobs.start_turn(
+            user_key="u", project_id="p", attachment_id="a", job_id="t11",
+            events=_gen([("a", {}), ("done", {})], gate=gate), on_finish=lambda _job: followed.set(),
+        )
+
+        class _APlaceThatCannotBeGivenBack:
+            def release(self):
+                raise OSError(24, "Too many open files")
+
+        job.place = _APlaceThatCannotBeGivenBack()
+        gate.set()
+        job.thread.join(timeout=10)
+        assert not job.live
+        assert followed.is_set(), "what follows the turn's end never started"
+
+    def test_a_reset_leaves_nothing_that_waited_for_a_job_it_stopped_running(self, app):
+        """Step 5.44, the review's nit: a reset (``reset-db``) stops the agent
+        jobs and waits for them; once it returns, nothing that waited for one
+        of their ends runs, nor starts later, as the build of a pick waits
+        for a Solve's end. Main joined the Solve's own thread alone, so the
+        build that waited for its end ran on while the reset deleted."""
+        from utk_curio.backend.app.testing import routes as testing_routes
+
+        gate = threading.Event()
+        job = agent_jobs.start_job(
+            user_key="u", project_id="p", attachment_id="a", kind="solve-batch", job_id="w12",
+            events=_gen([("a", {}), ("done", {})], gate=gate),
+        )
+        building, built = threading.Event(), threading.Event()
+
+        def _a_build():
+            building.set()
+            time.sleep(1.0)  # a build's start, which takes a moment
+            built.set()
+
+        kept = agent_jobs.after_its_end(job, "the loader", _a_build)
+        ends = threading.Timer(0.2, gate.set)  # the Solve ends while the reset waits for it
+        ends.start()
+        with app.app_context():
+            try:
+                testing_routes._closed_for_a_reset({})
+            finally:
+                testing_routes._opened_after_a_reset({})
+        at_its_return = (building.is_set(), built.is_set())
+        time.sleep(1.5)
+        later = (building.is_set(), built.is_set())
+        ends.join(timeout=5)
+        assert kept is True
+        assert at_its_return in ((False, False), (True, True)), (
+            f"the reset returned while a build that waited for its Solve ran: {at_its_return}"
+        )
+        assert later == at_its_return, f"a build started after the reset returned: {later}"
+
+
+class TestEachHostedGuestsJobsCountOnTheirOwn:
+    """Step 5.44, item 7: hosted guests share one account. Each one's
+    background jobs count on their own, as a signed-in user's do, and every
+    guest's together count in one bound of theirs
+    (``agent_jobs.MAX_ACTIVE_GUEST_JOBS``), which a refusal names in words
+    that do not call them the guest's. Main counted them all as the
+    account's: one visitor's two Solves refused every other visitor's."""
+
+    @pytest.fixture(autouse=True)
+    def _hosted(self, monkeypatch):
+        from utk_curio.backend import config
+
+        monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
+
+    @staticmethod
+    def _start(visitor: str, name: str):
+        from utk_curio.backend.app.common.user_storage import GUEST_KEY
+        from utk_curio.backend.app.projects import visitor_copies
+
+        with visitor_copies.serving(visitor):
+            return agent_jobs.register_job(user_key=GUEST_KEY, project_id=f"copy-of-{visitor}",
+                                           attachment_id=name, kind="solve-node", job_id=name)
+
+    @staticmethod
+    def _refusal(visitor: str, name: str):
+        """What a start of a job *name* refuses the guest *visitor*, or None."""
+        from utk_curio.backend.app.common.user_storage import GUEST_KEY
+        from utk_curio.backend.app.projects import visitor_copies
+
+        with visitor_copies.serving(visitor):
+            try:
+                agent_jobs.check_can_start(GUEST_KEY, name)
+            except agent_jobs.JobRefused as exc:
+                return exc
+        return None
+
+    def test_one_guests_jobs_take_no_place_of_anothers(self):
+        cap = agent_jobs.MAX_ACTIVE_JOBS_PER_USER
+        for n in range(cap):
+            self._start("sign-in-of-a", f"a{n}")
+        refused = self._refusal("sign-in-of-b", "b0")
+        assert refused is None, f"one hosted guest's {cap} jobs refused another's first: {refused}"
+        self._start("sign-in-of-b", "b0")
+        past = self._refusal("sign-in-of-a", f"a{cap}")
+        assert isinstance(past, agent_jobs.JobRefused) and past.status == 429, past
+
+    def test_every_guests_jobs_together_count_in_the_guests_bound(self, monkeypatch):
+        monkeypatch.setattr(agent_jobs, "MAX_ACTIVE_GUEST_JOBS", 2, raising=False)
+        self._start("sign-in-of-a", "a0")
+        self._start("sign-in-of-b", "b0")
+        past = self._refusal("sign-in-of-c", "c0")
+        assert isinstance(past, agent_jobs.JobRefused) and past.status == 429, past
+        assert "guests" in str(past) and "your" not in str(past), str(past)
+        try:
+            agent_jobs.check_can_start("4242", "a-signed-in-users-job")
+            users = None
+        except agent_jobs.JobRefused as exc:
+            users = exc
+        assert users is None, f"a signed-in user's job counted in the guests' bound: {users}"
+
+
+class TestALookForAPlace:
+    """Step 5.44, item 6: a build that waits for a place in a start of several
+    backend processes looks for one every ``PLACE_LOOK_S``
+    (``agent_jobs.after_a_place``)."""
+
+    def test_a_look_that_fails_looks_again(self, monkeypatch):
+        """The review of step 5.44: a look fails once, as reading the places'
+        file can on a full disk or with no file left to open; the next look
+        finds a place, and what waits for it runs. The look ended at the
+        failure, and what waited for a place never ran."""
+        monkeypatch.setattr(agent_jobs, "PLACE_LOOK_S", 0.01)
+        looks: list = []
+
+        def _check(user_key, attachment_id):
+            looks.append(attachment_id)
+            if len(looks) == 1:
+                raise OSError(24, "Too many open files")
+
+        monkeypatch.setattr(agent_jobs, "check_can_start", _check)
+        ran = threading.Event()
+        agent_jobs.after_a_place("4242", "a-builder", ran.set, until=time.monotonic() + 60, stop=threading.Event())
+        assert ran.wait(10), f"what waited for a place never ran after {len(looks)} look(s)"
+        assert len(looks) >= 2, looks
+
 
 class TestReconcileBuilderSession:
     def test_solving_without_a_live_execution_becomes_interrupted(self):
