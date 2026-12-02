@@ -2400,6 +2400,50 @@ def test_an_open_that_cannot_read_where_its_file_was_written_from_starts_its_his
     assert read["name"] == "Third" and _code(read).startswith("# held\n"), "the dataflow lost a change"
 
 
+def test_a_doc_built_anew_from_its_file_as_it_opens_starts_its_history_once_the_disk_takes_it(room, monkeypatch):
+    """As in the test above, the doc opens again unable to read where its
+    file was written from, holding a line the file lacks, and the dataflow's
+    history has no points yet. The disk takes the doc's new log and its
+    pointer, so the doc is built anew from the file, but not the history's
+    first points. Once the disk takes writes again, her tab renames the
+    dataflow Third, and the history has its first points. A guard of the
+    build anew: a build whose carried line's record tried the history's
+    first points, and failed, would turn the history off for as long as the
+    doc stays open."""
+    import errno
+
+    from utk_curio.backend.app.collaboration import history
+
+    alice = _written_from_second_and_its_pointer_failed(room, monkeypatch)
+    assert alice.edit(_type("# held\n"))[0]["ok"] is True  # logged, not in the file yet
+    room.docs.reset_for_tests()  # the backend stopped before it wrote the file again
+    history._points_path(room.folder()).unlink()  # the dataflow has no points yet
+    old = room.pointer()["doc"]
+    rebuild, write_points = room.docs._rebuild, history._write_points
+
+    def whole_reads_fail(*args, **kwargs):
+        if kwargs.get("whole"):
+            raise OSError(errno.EMFILE, "Too many open files")
+        return rebuild(*args, **kwargs)
+
+    def no_points(*args, **kwargs):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(room.docs, "_rebuild", whole_reads_fail)
+    monkeypatch.setattr(history, "_write_points", no_points)
+    tab = room.tab("alice")
+    assert tab.sync()["ok"] is True
+    monkeypatch.setattr(room.docs, "_rebuild", rebuild)
+    monkeypatch.setattr(history, "_write_points", write_points)
+    assert room.pointer()["doc"] != old, "the open did not build the doc anew"
+
+    assert tab.edit(_renamed("Third"))[0]["ok"] is True
+
+    assert history.points(room.owner_key, room.project_id), "the history recorded no change while the doc stayed open"
+    read = room.live()["dataflow"]
+    assert read["name"] == "Third" and _code(read).startswith("# held\n"), "the dataflow lost a change"
+
+
 @pytest.mark.parametrize("failing", ["the pointer before the file", "the file"], ids=["pointer", "file"])
 def test_a_writers_change_the_log_holds_is_written_though_the_write_of_its_file_fails(room, monkeypatch, failing):
     """A writer renames the dataflow, and the doc's log holds the change,
