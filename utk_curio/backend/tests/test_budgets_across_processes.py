@@ -283,7 +283,7 @@ class TestAnAccountsCapsAcrossProcesses:
         assert raced.child_exit == 9, f"the other process did not end where it was made to: {raced.child_error}"
         built = started.wait(PATIENCE_S)
         assert built, "the build never started once the other process let its places go"
-        assert said == ["The loader is built from this source once one of your background jobs ends."], said
+        assert said == ["The loader is built from this source once one of your Solves in the background ends."], said
 
     def test_hosted_guests_jobs_in_another_process_count_in_the_guests_bound(self, start_of_two, monkeypatch):
         """Step 5.44 of the agent chat plan, item 7: every hosted guest's
@@ -314,12 +314,42 @@ class TestAnAccountsCapsAcrossProcesses:
 
         def a_third_guest_starts():
             with visitor_copies.serving("sign-in-of-a"):
-                return _refusal(functools.partial(agent_jobs.check_can_start, GUEST_KEY, f"{HERE}-a"))
+                return _refusal(functools.partial(agent_jobs.check_can_start, GUEST_KEY, f"{HERE}-a", f"{HERE}-a"))
 
         raced = race(window, two_guests_hold_a_job_each_then_die, a_third_guest_starts, monkeypatch)
         assert isinstance(raced.here, agent_jobs.JobRefused) and raced.here.status == 429, raced.here
         assert "guests" in str(raced.here) and "your" not in str(raced.here), str(raced.here)
         assert raced.child_exit == 9, f"the other process did not end where it was made to: {raced.child_error}"
+
+    def test_a_shared_registrys_own_bounds_count_every_processs_jobs_until_it_dies(self, start_of_two, monkeypatch):
+        """The review of #1707: a shared registry that names its own bounds
+        and caps no account (``max_active_per_user`` None) counts them in
+        every backend process of a start, as its docstring says. Another
+        process holds the one place of an account's bound, and this one is
+        refused its job until that process dies. Main kept no places for such
+        a registry, so each process counted its own jobs alone."""
+        from utk_curio.backend.app.common.job_registry import Bound, JobRefused, JobRegistry
+
+        registry = JobRegistry(
+            name="bounded-alone", kinds=("work",), max_active_per_user=None, finished_ttl_seconds=60,
+            max_events=10, busy_message="already running", cap_message="", shared=True,
+            bounds=lambda user_key: (Bound(user_key, 1, "at most one at once"),),
+        )
+
+        def work(dataflow):
+            registry.register(user_key=ACCOUNT, project_id=dataflow, key=dataflow, kind="work",
+                              job_id=f"work-{dataflow}")
+
+        raced = _the_child_holds_every(1, functools.partial(work, f"{THERE}-flow"),
+                                       functools.partial(_refusal, functools.partial(work, f"{HERE}-flow")),
+                                       monkeypatch)
+        assert isinstance(raced.here, JobRefused) and raced.here.status == 429, (
+            f"this process started a job past its bound while another process held its place: {raced.here!r}"
+        )
+        assert raced.child_exit == 9, f"the other process did not end where it was made to: {raced.child_error}"
+        again = _refusal(functools.partial(work, f"{HERE}-again"))
+        registry.reset()
+        assert again is None, f"the other process died, and its job still counted: {again!r}"
 
     def test_package_builds_in_another_process_count_against_the_accounts_cap_until_it_dies(
         self, start_of_two, monkeypatch

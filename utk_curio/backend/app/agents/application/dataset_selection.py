@@ -58,11 +58,13 @@ PLAN_WAITING = "plan-waiting"
 SOLVE_RUNNING = "session-running"
 BUILT_ONCE_THE_SOLVE_ENDS = "the loader is built from this source once the running Solve ends"
 #: What a build that waited for a Solve says while every place among the
-#: person's background jobs is held (:func:`_waits_for_a_place`), and while
-#: every place the jobs of this Curio's hosted guests take together is
-#: (``agent_jobs.GUESTS``).
-BUILT_ONCE_A_JOB_ENDS = "the loader is built from this source once one of your background jobs ends"
-BUILT_ONCE_A_GUESTS_JOB_ENDS = "the loader is built from this source once one of the guests' background jobs ends"
+#: person's Solves in the background is held (:func:`_waits_for_a_place`),
+#: and while every place the Solves of this Curio's hosted guests take
+#: together is (``agent_jobs.GUESTS``), in the guide's words.
+BUILT_ONCE_A_JOB_ENDS = "the loader is built from this source once one of your Solves in the background ends"
+BUILT_ONCE_A_GUESTS_JOB_ENDS = (
+    "the loader is built from this source once one of the guests' Solves in the background ends"
+)
 #: How many times more a build refused a place while one looked free starts,
 #: as a start in another backend process can take it first, before it says
 #: it could not start (:func:`_built_once_it_ends`).
@@ -167,7 +169,7 @@ def record_dataset_selection(
         # A plan that waits for the node waits as the record now says: for
         # the download or the install of the pick, or no more, and then its
         # agent goes on with it (or its running Build & validate builds it).
-        moved = agents_simulation.follow_the_sources(user_key, fresh)
+        moved = agents_simulation.follow_the_sources(user_key, project_id, fresh)
         waiting_plan = agents_simulation.plan_waiting_on(fresh, node_id)
         dataflow_docs.write(user_key, project_id, fresh, agents_spec_reads._person(user_key, "dataset"))
     # A download that outlasted the confirmation's wait is settled as it
@@ -325,7 +327,7 @@ def decline_source_waits(user_key: str, project_id: str, request: dict) -> None:
         if fresh is None or not agents_dataset_resolution.mark_declined(fresh, request, owner=name, left=left,
                                                                          moved=moved):
             return
-        agents_simulation.follow_the_sources(user_key, fresh)
+        agents_simulation.follow_the_sources(user_key, project_id, fresh)
         dataflow_docs.write(user_key, project_id, fresh, dataflow_docs.person(user_key, "dataset"))
 
 
@@ -346,7 +348,7 @@ def release_source_waits(user_key: str, project_id: str, request: dict) -> None:
         fresh = dataflow_docs.live(user_key, project_id)
         if fresh is None or not agents_dataset_resolution.release_awaited(fresh, request, nodes=nodes):
             return
-        agents_simulation.follow_the_sources(user_key, fresh, keeps_the_pause=True)
+        agents_simulation.follow_the_sources(user_key, project_id, fresh, keeps_the_pause=True)
         dataflow_docs.write(user_key, project_id, fresh, dataflow_docs.person(user_key, "dataset"))
 
 
@@ -828,7 +830,7 @@ def _delegate_confirmed_fetch(
     except Exception:  # noqa: BLE001 — a selection is recorded regardless
         log.warning("Could not delegate the fetch for node %s", node_id, exc_info=True)
         return {"status": "skipped", "reason": "the build could not be started"}
-    job = agents_agent_jobs.live_job(user_key, builder_id)
+    job = agents_agent_jobs.live_job(user_key, project_id, builder_id)
     del subscription  # the job is detached; the client re-attaches to it
     return {
         "status": "delegating",
@@ -854,8 +856,8 @@ def _the_work_on(user_key: str, project_id: str, node_id: str):
         spec = agents_spec_reads._read_spec_or_404(user_key, project_id)
     except AgentServiceError:
         return None
-    return (agents_node_work.batch_job_over(user_key, spec, node_id)
-            or agents_node_work.solve_this_node_job(user_key, spec, node_id))
+    return (agents_node_work.batch_job_over(user_key, project_id, spec, node_id)
+            or agents_node_work.solve_this_node_job(user_key, project_id, spec, node_id))
 
 
 def _builds_once_the_work_ends(user_key: str, project_id: str, finder: str | None, node_id: str,
@@ -888,10 +890,12 @@ def _built_once_it_ends(user_key: str, project_id: str, finder: str | None, node
     waits for one (:func:`_waits_for_a_place`), :data:`PLACE_WAIT_S` at most
     from its first wait; refused while a place looks free, as a start in
     another backend process can take it first, it starts again,
-    :data:`PLACE_TRIES` times at most. The Finder's record says what came of
-    it (``next``, :func:`_what_comes_next`), as after a pick outside that
-    work: the builder writing the loader, what it waits for, or why the
-    build could not start."""
+    :data:`PLACE_TRIES` times at most. A look for a place that fails, as
+    reading the places' file can in a start of several backend processes,
+    ends the wait before it begins. The Finder's record says what came of it
+    (``next``, :func:`_what_comes_next`), as after a pick outside that work:
+    the builder writing the loader, what it waits for, or why the build could
+    not start, the refusal of its place among them."""
     taken = agents_askers.asking()
     waited: dict = {}
 
@@ -913,8 +917,13 @@ def _built_once_it_ends(user_key: str, project_id: str, finder: str | None, node
                 if outcome.get("httpStatus") != 429:
                     break
                 until = waited.setdefault("until", time.monotonic() + PLACE_WAIT_S)
-                if _waits_for_a_place(user_key, project_id, node_id, built, _say, until=until):
-                    return
+                try:
+                    if _waits_for_a_place(user_key, project_id, node_id, built, _say, until=until):
+                        return
+                except Exception:  # its look for a place failed: it waits for nothing, and says so below
+                    log.warning("The build of node %s from its pick could not look for a place", node_id,
+                                exc_info=True)
+                    break
             if outcome.get("status") != "delegating":
                 log.warning("The build of node %s from its pick did not start once the work on it ended: %s",
                             node_id, outcome.get("reason") or outcome.get("status"))
@@ -946,12 +955,14 @@ def _waits_for_a_place(user_key: str, project_id: str, node_id: str, then, say, 
     finds a place another one freed (``agent_jobs.after_a_place``); *until*
     (``time.monotonic``, :data:`PLACE_WAIT_S` from now by default); or a look
     once those waits are kept that finds a place free, as a job that ended
-    meanwhile leaves one. False when a place is free now, when *until* has
-    passed, and when nothing here could end the wait: the caller starts the
-    build again, or says why it could not start."""
+    meanwhile leaves one, and which, should it fail, leaves them to end the
+    wait. False when a place is free now, when *until* has passed, and when
+    nothing here could end the wait: the caller starts the build again, or
+    says why it could not start. The first look's failure is raised, before
+    *say* is told anything."""
     until = time.monotonic() + PLACE_WAIT_S if until is None else until
     room = _the_builder_of(user_key, project_id, node_id) or _the_build_of(project_id, node_id)
-    refused = _no_place(user_key, room)
+    refused = _no_place(user_key, project_id, room)
     if refused is None or time.monotonic() >= until:
         return False
     holding = agents_agent_jobs.live_jobs_holding(user_key, refused)
@@ -973,8 +984,13 @@ def _waits_for_a_place(user_key: str, project_id: str, node_id: str, then, say, 
     for job in holding:
         agents_agent_jobs.after_its_end(job, key, _first)
     if across:
-        agents_agent_jobs.after_a_place(user_key, room, _first, until=until, stop=started)
-    if _no_place(user_key, room) is None:
+        agents_agent_jobs.after_a_place(user_key, project_id, room, _first, until=until, stop=started)
+    try:
+        free = _no_place(user_key, project_id, room) is None
+    except Exception:  # the waits kept end the wait all the same
+        log.warning("A look for a place for the build of node %s failed; its waits stand", node_id, exc_info=True)
+        free = False
+    if free:
         _first()
     return True
 
@@ -991,14 +1007,14 @@ def _the_builder_of(user_key: str, project_id: str, node_id: str) -> str | None:
     return str((builder or {}).get("attachmentId") or "") or None
 
 
-def _no_place(user_key: str, room: str):
-    """The refusal a start of a job of the attachment *room* meets now for
-    want of a place in a bound it counts in (429,
+def _no_place(user_key: str, project_id: str, room: str):
+    """The refusal a start of a job of the attachment *room* of the dataflow
+    *project_id* meets now for want of a place in a bound it counts in (429,
     ``agent_jobs.check_can_start``), or None when it finds one: a start
     refused for another reason, *room* running a job of its own, waits for
     no place."""
     try:
-        agents_agent_jobs.check_can_start(user_key, room)
+        agents_agent_jobs.check_can_start(user_key, project_id, room)
     except agents_agent_jobs.JobRefused as exc:
         return exc if exc.status == 429 else None
     return None

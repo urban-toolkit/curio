@@ -359,10 +359,11 @@ def _pause_follows(user_key: str, spec: dict, record: dict, session: dict, added
     )
 
 
-def follow_the_sources(user_key: str, spec: dict, *, keeps_the_pause: bool = False, listed=frozenset()) -> list[dict]:
+def follow_the_sources(user_key: str, project_id: str, spec: dict, *, keeps_the_pause: bool = False,
+                       listed=frozenset()) -> list[dict]:
     """Each landed plan's waits follow its loaders' sources, in *spec*, the
-    dataflow a writer holds under its spec lock after it changed a Dataset
-    Finder's record. A plan node that waits for its source
+    dataflow *project_id* as a writer holds it under its spec lock after it
+    changed a Dataset Finder's record. A plan node that waits for its source
     (``validate.SOURCE_WAITS``) waits for what its Finder's record says now:
     the user's pick, a download or an install (``validate.plan_wait_state``).
     One whose source waits for nothing more is placed again (``created``),
@@ -423,7 +424,8 @@ def follow_the_sources(user_key: str, spec: dict, *, keeps_the_pause: bool = Fal
         # once that Solve ended. A Solve of the whole plan picks the node up.
         running = _in_flight(session)
         plan_agent = str(record.get("attachmentId") or "")
-        held = None if running else agents_node_work.held_back(agents_node_work.BUILD, user_key, spec, plan_agent)
+        held = None if running else agents_node_work.held_back(agents_node_work.BUILD, user_key, project_id, spec,
+                                                               plan_agent)
         held = held if held == agents_node_work.ROW_SOLVING else None
         _pause_follows(user_key, spec, record, session,
                        added=[ref for ref in refs if states[ref] == "created"]
@@ -440,7 +442,8 @@ def follow_the_sources(user_key: str, spec: dict, *, keeps_the_pause: bool = Fal
             "running": running,
             "held": held,
             # What a row's Solve of the node meets now, as its start checks it.
-            "rowHeld": agents_node_work.held_back(agents_node_work.ROW, user_key, spec, plan_agent, node_ids.get(ref)),
+            "rowHeld": agents_node_work.held_back(agents_node_work.ROW, user_key, project_id, spec, plan_agent,
+                                                  node_ids.get(ref)),
             "resumes": _line_resumes(session),
         } for ref in refs]
     return moved
@@ -468,7 +471,7 @@ def follow_ended_searches(user_key: str, project_id: str, *, keeps_the_pause: bo
         listed = agents_dataset_resolution.listed_of(user_key, project_id, spec) if spec is not None else set()
         if spec is None or not agents_dataset_resolution.searches_ended(spec, listed):
             return
-        if follow_the_sources(user_key, spec, keeps_the_pause=keeps_the_pause, listed=listed):
+        if follow_the_sources(user_key, project_id, spec, keeps_the_pause=keeps_the_pause, listed=listed):
             dataflow_docs.write(user_key, project_id, spec, dataflow_docs.by_curio(user_key, "dataset"))
 
 
@@ -645,7 +648,7 @@ def simulate_stream(
         raise AgentServiceError(
             "the plan is complete: nothing to build", 409
         )
-    _refuse_over_work(user_key, spec, attachment_id, session)
+    _refuse_over_work(user_key, project_id, spec, attachment_id, session)
     now = _time.time()
     agents_session._check_delegate_llms(
         user_key, project_id, agents_catalog._resolve_definition(user_key, record.get("coord", "")), config,
@@ -668,16 +671,16 @@ def simulate_stream(
     )
 
 
-def _refuse_over_work(user_key: str, spec: dict, attachment_id: str, session: dict) -> None:
+def _refuse_over_work(user_key: str, project_id: str, spec: dict, attachment_id: str, session: dict) -> None:
     """Refuse a Build & validate over work on the plan of *session*, the
-    record of the agent *attachment_id* in *spec* (409): a build already
-    running on it, or what holds a build back (``node_work.held_back``), a
-    row's Solve or Solve this node of one of its nodes, or a Solve of the
-    whole plan. A build an earlier start left, or one older than its bound,
-    holds nothing."""
+    record of the agent *attachment_id* in *spec*, the dataflow *project_id*
+    (409): a build already running on it, or what holds a build back
+    (``node_work.held_back``), a row's Solve or Solve this node of one of its
+    nodes, or a Solve of the whole plan. A build an earlier start left, or
+    one older than its bound, holds nothing."""
     if agents_node_work.build_running(session):
         raise AgentServiceError("a simulation is already running for this attachment", 409)
-    held = agents_node_work.held_back(agents_node_work.BUILD, user_key, spec, attachment_id)
+    held = agents_node_work.held_back(agents_node_work.BUILD, user_key, project_id, spec, attachment_id)
     if held is not None:
         raise AgentServiceError(held, 409)
 

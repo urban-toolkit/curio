@@ -2336,7 +2336,8 @@ def offer_from_chat(user_key: str, project_id: str, attachment_id: str, part: di
     Dataset Finder, the record names the card as the one on offer now
     (:func:`note_offer`); while the node waits for the user's pick, or for
     the user's ask for another search, which this card answers, the chats
-    that asked get the same card first. *follow* ``(user_key, spec)``, the
+    that asked get the same card first. *follow* ``(user_key, project_id,
+    spec)``, the
     plans' waits (``simulation.follow_the_sources``, which the chat's turn
     hands it), runs in the same write: a plan that waited for the search
     waits for the card's pick now, and its pause says so. Any other chat's
@@ -2374,7 +2375,7 @@ def offer_from_chat(user_key: str, project_id: str, attachment_id: str, part: di
             fresh = dataflow_docs.live(user_key, project_id)
             if fresh is not None and note_offer(fresh, attachment_id, discovery_id, count=_rows_in(part)) is not None:
                 if follow is not None:
-                    follow(user_key, fresh)
+                    follow(user_key, project_id, fresh)
                 dataflow_docs.write(user_key, project_id, fresh, dataflow_docs.by_curio(user_key, "dataset"))
     except Exception:  # noqa: BLE001
         log.warning("Could not record the candidates card of attachment %s", attachment_id, exc_info=True)

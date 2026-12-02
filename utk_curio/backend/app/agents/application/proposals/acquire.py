@@ -203,7 +203,7 @@ def _settle_downloads_that_failed(user_key: str, project_id: str, failed: dict[s
         fresh = dataflow_docs.live(user_key, project_id)
         if fresh is None or not agents_dataset_resolution.settle_failed_downloads(fresh, failed):
             return
-        agents_simulation.follow_the_sources(user_key, fresh, keeps_the_pause=True)
+        agents_simulation.follow_the_sources(user_key, project_id, fresh, keeps_the_pause=True)
         dataflow_docs.write(user_key, project_id, fresh, dataflow_docs.by_curio(user_key, "dataset"))
 
 
@@ -391,7 +391,8 @@ def _settle_discovery_acquisitions(user_key: str, project_id: str, *, keeps_the_
         listed = agents_dataset_resolution.listed_of(user_key, project_id, fresh)
         failed_here = agents_dataset_resolution.settle_failed_downloads(fresh, failed) if failed else []
         changed = landed_here + failed_here + agents_dataset_resolution.settle_installs(fresh, listed)
-        moved = (agents_simulation.follow_the_sources(user_key, fresh, keeps_the_pause=keeps_the_pause, listed=listed)
+        moved = (agents_simulation.follow_the_sources(user_key, project_id, fresh, keeps_the_pause=keeps_the_pause,
+                                                      listed=listed)
                  if changed or agents_dataset_resolution.searches_ended(fresh, listed) else [])
         if changed or told or moved:
             dataflow_docs.write(user_key, project_id, fresh, dataflow_docs.by_curio(user_key, "dataset"))

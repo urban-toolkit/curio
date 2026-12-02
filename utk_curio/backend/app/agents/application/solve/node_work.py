@@ -27,6 +27,7 @@ build and a row's Solve mark themselves on the plan under that lock.
 
 from __future__ import annotations
 
+import logging
 import time as _time
 from typing import Any, Callable
 
@@ -37,6 +38,8 @@ from utk_curio.backend.app.agents.application.solve import budgets as agents_bud
 from utk_curio.backend.app.agents.infrastructure import agent_jobs
 from utk_curio.backend.app.common import shared_budgets
 from utk_curio.backend.app.projects import storage as projects_storage
+
+log = logging.getLogger(__name__)
 
 #: Why a Solve of the whole plan, a row's Solve or Solve this node does not
 #: start while a build runs on the plan.
@@ -117,35 +120,37 @@ def build_over(spec: dict | None, node_id: str) -> bool:
     )
 
 
-def _batch_job(user_key: str, attachment_id: object):
+def _batch_job(user_key: str, project_id: str, attachment_id: object):
     """The job of the Solve of the whole plan that runs on the plan of the
-    agent *attachment_id*: its live ``solve-batch`` job in this process,
-    which runs the dataflow's Solves; None while none runs."""
-    job = agent_jobs.live_job(user_key, str(attachment_id or ""))
+    agent *attachment_id* of the dataflow *project_id*: its live
+    ``solve-batch`` job in this process, which runs the dataflow's Solves;
+    None while none runs."""
+    job = agent_jobs.live_job(user_key, project_id, str(attachment_id or ""))
     return job if job is not None and getattr(job, "kind", None) == "solve-batch" else None
 
 
-def batch_running(user_key: str, attachment_id: object) -> bool:
+def batch_running(user_key: str, project_id: str, attachment_id: object) -> bool:
     """Whether a Solve of the whole plan runs on the plan of the agent
-    *attachment_id* (:func:`_batch_job`)."""
-    return _batch_job(user_key, attachment_id) is not None
+    *attachment_id* of the dataflow *project_id* (:func:`_batch_job`)."""
+    return _batch_job(user_key, project_id, attachment_id) is not None
 
 
-def batch_job_over(user_key: str, spec: dict | None, node_id: str):
-    """The job of a Solve of the whole plan that runs on a plan that holds
-    the node *node_id* (:func:`_batch_job`), or None."""
+def batch_job_over(user_key: str, project_id: str, spec: dict | None, node_id: str):
+    """The job of a Solve of the whole plan that runs on a plan of the
+    dataflow *project_id*, whose spec is *spec*, that holds the node
+    *node_id* (:func:`_batch_job`), or None."""
     for record, session in _plan_sessions(spec):
         if node_id in (session.get("nodeIds") or {}).values():
-            job = _batch_job(user_key, record.get("attachmentId"))
+            job = _batch_job(user_key, project_id, record.get("attachmentId"))
             if job is not None:
                 return job
     return None
 
 
-def batch_over(user_key: str, spec: dict | None, node_id: str) -> bool:
-    """Whether a Solve of the whole plan runs on a plan that holds the node
-    *node_id* (:func:`batch_job_over`)."""
-    return batch_job_over(user_key, spec, node_id) is not None
+def batch_over(user_key: str, project_id: str, spec: dict | None, node_id: str) -> bool:
+    """Whether a Solve of the whole plan runs on a plan of the dataflow
+    *project_id* that holds the node *node_id* (:func:`batch_job_over`)."""
+    return batch_job_over(user_key, project_id, spec, node_id) is not None
 
 
 def row_solve_over(spec: dict | None, node_id: str) -> bool:
@@ -156,32 +161,33 @@ def row_solve_over(spec: dict | None, node_id: str) -> bool:
     )
 
 
-def solve_this_node_over_plan(user_key: str, spec: dict | None, session: object) -> bool:
+def solve_this_node_over_plan(user_key: str, project_id: str, spec: dict | None, session: object) -> bool:
     """Whether Solve this node runs on a node of the plan of *session* (a plan
-    agent's ``builderSession``): :func:`solve_this_node_over` of any of its
-    nodes."""
+    agent's ``builderSession``) in the dataflow *project_id*:
+    :func:`solve_this_node_over` of any of its nodes."""
     node_ids = ((session if isinstance(session, dict) else {}).get("nodeIds") or {}).values()
-    return any(solve_this_node_over(user_key, spec, node_id) for node_id in node_ids if node_id)
+    return any(solve_this_node_over(user_key, project_id, spec, node_id) for node_id in node_ids if node_id)
 
 
-def solve_this_node_job(user_key: str, spec: dict | None, node_id: str):
-    """The job of Solve this node on the node *node_id*: a live ``solve-node``
-    job of an agent attached to it, in this process, which runs the dataflow's
-    Solves; None while none runs."""
+def solve_this_node_job(user_key: str, project_id: str, spec: dict | None, node_id: str):
+    """The job of Solve this node on the node *node_id* of the dataflow
+    *project_id*, whose spec is *spec*: a live ``solve-node`` job of an agent
+    attached to it, in this process, which runs the dataflow's Solves; None
+    while none runs."""
     for record in attachments.list_attachments(spec or {}):
         target = record.get("target") or {}
         if target.get("kind") != "node" or target.get("targetId") != node_id:
             continue
-        job = agent_jobs.live_job(user_key, str(record.get("attachmentId") or ""))
+        job = agent_jobs.live_job(user_key, project_id, str(record.get("attachmentId") or ""))
         if job is not None and getattr(job, "kind", None) == "solve-node":
             return job
     return None
 
 
-def solve_this_node_over(user_key: str, spec: dict | None, node_id: str) -> bool:
-    """Whether Solve this node runs on the node *node_id*
-    (:func:`solve_this_node_job`)."""
-    return solve_this_node_job(user_key, spec, node_id) is not None
+def solve_this_node_over(user_key: str, project_id: str, spec: dict | None, node_id: str) -> bool:
+    """Whether Solve this node runs on the node *node_id* of the dataflow
+    *project_id* (:func:`solve_this_node_job`)."""
+    return solve_this_node_job(user_key, project_id, spec, node_id) is not None
 
 
 #: The four starts on a plan's nodes (:func:`held_back`): a Solve of the whole
@@ -189,40 +195,53 @@ def solve_this_node_over(user_key: str, spec: dict | None, node_id: str) -> bool
 BATCH, BUILD, ROW, NODE = "batch", "build", "row", "node"
 
 
-def held_back(work: str, user_key: str, spec: dict | None, attachment_id: str,
+def held_back(work: str, user_key: str, project_id: str, spec: dict | None, attachment_id: str,
               node_id: str | None = None) -> str | None:
-    """What holds the start *work* back on a plan now, as the words of its
-    409, or None: the one rule every start reads, before it claims and again
-    once it claimed (:func:`claimed`). *work* is :data:`BATCH`, a Solve of
-    the whole plan of the agent *attachment_id*; :data:`BUILD`, its Build &
-    validate; :data:`ROW`, its row's Solve of the node *node_id*; or
-    :data:`NODE`, Solve this node of *node_id* from the agent *attachment_id*
-    on it. Each is held back by the other three running on the plan's nodes,
-    and a row's Solve by any validation running on its plan too, one at a
-    time (another row's Solve); a second start of its own kind is refused by
-    its own record or job."""
+    """What holds the start *work* back on a plan of the dataflow
+    *project_id*, whose spec is *spec*, now, as the words of its 409, or
+    None: the one rule every start reads, before it claims and again once it
+    claimed (:func:`claimed`). *work* is :data:`BATCH`, a Solve of the whole
+    plan of the agent *attachment_id*; :data:`BUILD`, its Build & validate;
+    :data:`ROW`, its row's Solve of the node *node_id*; or :data:`NODE`,
+    Solve this node of *node_id* from the agent *attachment_id* on it. Each
+    is held back by the other three running on the plan's nodes, and a row's
+    Solve by any validation running on its plan too, one at a time (another
+    row's Solve); a second start of its own kind is refused by its own record
+    or job."""
     if work == NODE:
         if build_over(spec, node_id):
             return BUILD_RUNNING
-        if batch_over(user_key, spec, node_id):
+        if batch_over(user_key, project_id, spec, node_id):
             return BATCH_RUNNING
         return NODE_SOLVING if row_solve_over(spec, node_id) else None
     session = (attachments.get_attachment(spec or {}, attachment_id) or {}).get("builderSession") or {}
     if work == ROW:
         if build_running(session):
             return BUILD_RUNNING
-        if batch_over(user_key, spec, node_id):
+        if batch_over(user_key, project_id, spec, node_id):
             return BATCH_RUNNING_ROW
-        if solve_this_node_over(user_key, spec, node_id):
+        if solve_this_node_over(user_key, project_id, spec, node_id):
             return NODE_SOLVING
         return VALIDATING if validation_running(session) else None
     if work == BATCH and build_running(session):
         return BUILD_RUNNING
-    if row_solve_running(session) or solve_this_node_over_plan(user_key, spec, session):
+    if row_solve_running(session) or solve_this_node_over_plan(user_key, project_id, spec, session):
         return ROW_SOLVING
-    if work == BUILD and batch_running(user_key, attachment_id):
+    if work == BUILD and batch_running(user_key, project_id, attachment_id):
         return BATCH_RUNNING_BUILD
     return None
+
+
+def _taken_back(job) -> None:
+    """Take back *job*, claimed for a start that does not run. It is taken
+    back even when its place cannot be given back, as a full disk fails it
+    (``agent_jobs.release_job``), which is logged, so the start's own
+    refusal or failure is what its caller hears."""
+    try:
+        agent_jobs.release_job(job)
+    except Exception:  # taken back all the same; the start says why it did not run
+        log.error("A refused start's job %s was taken back, and its place could not be given back",
+                  getattr(job, "job_id", ""), exc_info=True)
 
 
 def claimed(work: str, user_key: str, project_id: str, attachment_id: str, *, node_id: str | None = None,
@@ -233,24 +252,25 @@ def claimed(work: str, user_key: str, project_id: str, attachment_id: str, *, no
     Every start goes through here, so of two starts at once one runs and the
     other is refused, whichever claimed first. *claim* registers a start's
     job before the lock (a Solve of the whole plan, Solve this node), and
-    the job is taken back there on a refusal, as if it never was; *mark*
-    writes a start's record of itself on the plan under the lock, once
-    nothing holds it (a build, a row's Solve, and the whole-plan Solve's
-    phase), with the dataflow as it is now. Returns what *claim* returned."""
+    the job is taken back there on a refusal, once, as if it never was
+    (:func:`_taken_back`); *mark* writes a start's record of itself on the
+    plan under the lock, once nothing holds it (a build, a row's Solve, and
+    the whole-plan Solve's phase), with the dataflow as it is now. Returns
+    what *claim* returned."""
     job = claim() if claim is not None else None
     try:
         with projects_storage.spec_write_lock(user_key, project_id):
             spec = agents_spec_reads._live_spec_or_404(user_key, project_id)
-            held = held_back(work, user_key, spec, attachment_id, node_id)
+            held = held_back(work, user_key, project_id, spec, attachment_id, node_id)
             if held is not None:
-                if job is not None:
-                    agent_jobs.release_job(job)
-                    job = None
+                taken, job = job, None
+                if taken is not None:
+                    _taken_back(taken)
                 raise AgentServiceError(held, 409)
             if mark is not None:
                 mark(spec)
     except BaseException:
         if job is not None:
-            agent_jobs.release_job(job)
+            _taken_back(job)
         raise
     return job

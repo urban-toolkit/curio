@@ -2357,21 +2357,21 @@ class TestNoTwoStartsRunTogether:
         user, token = user_and_token
         h = _Harness(client, user, token, monkeypatch)
         assert h.solve().get("results")
-        earlier = agent_jobs.latest_job(h.ukey, h.att)
+        earlier = agent_jobs.latest_job(h.ukey, h.pid, h.att)
         first = self._claims_after(monkeypatch, lambda: _starts_first("build", lambda: h.client.post(
             f"/api/agents/projects/{h.pid}/attachments/{h.att}/simulate", json={"mode": "auto"}, headers=_auth(token),
         )))
         try:
             solve = _plan_line_solve(h)
             building = _builder_session(h).get("simulatingSince")
-            claimed = agent_jobs.live_job(h.ukey, h.att)
+            claimed = agent_jobs.live_job(h.ukey, h.pid, h.att)
         finally:
             _leave(first)
         assert solve[0] == 409 and "the plan is being built: Stop the build to Solve" in solve[1], (solve, first)
         assert first.get("build") == (200, ""), first
         assert building, "the build runs"
         assert claimed is None, claimed
-        assert agent_jobs.latest_job(h.ukey, h.att) is earlier
+        assert agent_jobs.latest_job(h.ukey, h.pid, h.att) is earlier
 
     def test_a_rows_solve_that_starts_before_the_solves_claim_refuses_the_solve(
         self, client, user_and_token, tmp_curio, monkeypatch
@@ -2389,7 +2389,7 @@ class TestNoTwoStartsRunTogether:
         try:
             solve = _plan_line_solve(h)
             session = _builder_session(h)
-            claimed = agent_jobs.live_job(h.ukey, h.att)
+            claimed = agent_jobs.live_job(h.ukey, h.pid, h.att)
         finally:
             _leave(first)
         assert solve[0] == 409 and "a node of this plan is being solved: wait for its Solve to end" in solve[1], (
@@ -2427,7 +2427,7 @@ class TestNoTwoStartsRunTogether:
                 json={"ref": "load"}, headers=_auth(token),
             ))
             marked = _builder_session(h).get("validatingSince")
-            running = agent_jobs.live_job(h.ukey, h.att)
+            running = agent_jobs.live_job(h.ukey, h.pid, h.att)
         finally:
             for job, gate in held:
                 gate.set()
@@ -2463,7 +2463,7 @@ class TestNoTwoStartsRunTogether:
                 json={"mode": "auto"}, headers=_auth(token),
             ))
             marked = _builder_session(h).get("simulatingSince")
-            running = agent_jobs.live_job(h.ukey, h.att)
+            running = agent_jobs.live_job(h.ukey, h.pid, h.att)
         finally:
             for job, gate in held:
                 gate.set()
@@ -2485,8 +2485,8 @@ class TestNoTwoStartsRunTogether:
         first = self._claims_after(monkeypatch, lambda: held.append(_a_node_solve_held_open(h)) or {"node": True})
         try:
             solve = _plan_line_solve(h)
-            claimed = agent_jobs.live_job(h.ukey, h.att)
-            running = agent_jobs.live_job(h.ukey, h.node_builder_attachment_id())
+            claimed = agent_jobs.live_job(h.ukey, h.pid, h.att)
+            running = agent_jobs.live_job(h.ukey, h.pid, h.node_builder_attachment_id())
         finally:
             for job, gate in held:
                 gate.set()
@@ -2511,8 +2511,8 @@ class TestNoTwoStartsRunTogether:
         _between_the_node_solves_checks_and_its_claim(monkeypatch, lambda: held.append(_a_batch_held_open(h)))
         try:
             node = _solve_this_node_answered(h, token)
-            claimed = agent_jobs.live_job(h.ukey, h.node_builder_attachment_id())
-            running = agent_jobs.live_job(h.ukey, h.att)
+            claimed = agent_jobs.live_job(h.ukey, h.pid, h.node_builder_attachment_id())
+            running = agent_jobs.live_job(h.ukey, h.pid, h.att)
         finally:
             for job, gate in held:
                 gate.set()
@@ -2576,7 +2576,7 @@ class TestNoTwoStartsRunTogether:
                 json={"ref": "load"}, headers=_auth(token),
             ))
             marked = _builder_session(h).get("validatingSince")
-            running = agent_jobs.live_job(h.ukey, h.node_builder_attachment_id())
+            running = agent_jobs.live_job(h.ukey, h.pid, h.node_builder_attachment_id())
         finally:
             for job, gate in held:
                 gate.set()
@@ -2640,7 +2640,7 @@ class TestNoTwoStartsRunTogether:
                 json={"mode": "auto"}, headers=_auth(token),
             ))
             marked = _builder_session(h).get("simulatingSince")
-            running = agent_jobs.live_job(h.ukey, h.node_builder_attachment_id())
+            running = agent_jobs.live_job(h.ukey, h.pid, h.node_builder_attachment_id())
         finally:
             for job, gate in held:
                 gate.set()
@@ -2672,15 +2672,16 @@ class TestNoTwoStartsRunTogether:
             return h.client.post(f"/api/agents/projects/{h.pid}/attachments/{attachment}/{path}", json=body,
                                  headers=_auth(token))
 
-        other = _inside_the_registrys_window(monkeypatch, kind, attachment, _start)
+        key = agent_jobs._key(h.pid, attachment)
+        other = _inside_the_registrys_window(monkeypatch, kind, key, _start)
         try:
             first = _answered(_start())
-            live = [job for job in agent_jobs.live_jobs() if job.key == attachment and job.kind == kind]
+            live = [job for job in agent_jobs.live_jobs() if job.key == key and job.kind == kind]
         finally:
             _leave(other)
         assert first == (409, "a job is already running for this attachment"), (first, other)
         assert other.get("other") == (200, ""), other
-        assert len(live) == 1 and agent_jobs.live_job(h.ukey, attachment) is live[0], live
+        assert len(live) == 1 and agent_jobs.live_job(h.ukey, h.pid, attachment) is live[0], live
 
 
 def _inside_the_registrys_window(monkeypatch, kind: str, key: str, post):

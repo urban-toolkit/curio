@@ -91,20 +91,20 @@ class TestRegistry:
                 events=_gen([("a", {}), ("done", {})], gate=gates[i]),
             ))
         with pytest.raises(agent_jobs.JobRefused) as same:
-            agent_jobs.check_can_start("u", "a0")
+            agent_jobs.check_can_start("u", "p", "a0")
         assert same.value.status == 409
         with pytest.raises(agent_jobs.JobRefused) as cap:
-            agent_jobs.check_can_start("u", "a9")
+            agent_jobs.check_can_start("u", "p", "a9")
         assert cap.value.status == 429
         # Another user is unaffected.
-        agent_jobs.check_can_start("v", "a0")
+        agent_jobs.check_can_start("v", "p", "a0")
         for g in gates:
             g.set()
         for job in jobs:
             job.thread.join(timeout=5)
-        agent_jobs.check_can_start("u", "a0")  # finished jobs free the slot
-        assert agent_jobs.live_job("u", "a0") is None
-        assert agent_jobs.latest_job("u", "a0") is jobs[0]  # replayable within the TTL
+        agent_jobs.check_can_start("u", "p", "a0")  # finished jobs free the slot
+        assert agent_jobs.live_job("u", "p", "a0") is None
+        assert agent_jobs.latest_job("u", "p", "a0") is jobs[0]  # replayable within the TTL
 
     def test_live_jobs_are_the_running_ones_of_every_user(self):
         """What a test rig's reset stops: every job still running, whoever
@@ -144,7 +144,7 @@ class TestRegistry:
         job.thread.join(timeout=5)
         assert agent_jobs.sweep_finished(now=time.time()) == 0
         assert agent_jobs.sweep_finished(now=time.time() + agent_jobs.FINISHED_TTL_SECONDS + 1) == 1
-        assert agent_jobs.latest_job("u", "a") is None
+        assert agent_jobs.latest_job("u", "p", "a") is None
 
 
 class TestWhatWaitsForAJobsEnd:
@@ -165,7 +165,7 @@ class TestWhatWaitsForAJobsEnd:
 
         def _then(name):
             def _run():
-                agent_jobs.check_can_start("u", "a")  # the job holds its attachment no more
+                agent_jobs.check_can_start("u", "p", "a")  # the job holds its attachment no more
                 ran.append((name, job.live))
             return _run
 
@@ -289,7 +289,7 @@ class TestWhatWaitsForAJobsEnd:
         gate.set()
         assert entered.wait(5), "the job's place was never given back"
         seen = (job.live, any(listed is job for listed in agent_jobs.live_jobs()),
-                agent_jobs.live_job("u", "a") is job)
+                agent_jobs.live_job("u", "p", "a") is job)
         go.set()
         job.thread.join(timeout=5)
         assert seen == (True, True, True), seen
@@ -393,6 +393,158 @@ class TestWhatWaitsForAJobsEnd:
         )
         assert later == at_its_return, f"a build started after the reset returned: {later}"
 
+    @staticmethod
+    def _a_build(asked: threading.Event, go: threading.Event, came: list, answered: threading.Event):
+        """What waits, as the build of a pick waits: once *go* is set, it
+        asks to start a job, *came* keeps what came of it, the job or its
+        refusal, and *answered* is set."""
+
+        def _build():
+            asked.set()
+            go.wait(10)
+            try:
+                came.append(agent_jobs.register_job(user_key="u", project_id="p", attachment_id="b",
+                                                    kind="solve-node", job_id="a-build"))
+            except agent_jobs.JobRefused as exc:
+                came.append(exc)
+            finally:
+                answered.set()
+
+        return _build
+
+    @staticmethod
+    def _reset_that_lets_it_ask_once_it_listed_the_jobs(app, monkeypatch, go: threading.Event,
+                                                        answered: threading.Event) -> None:
+        """A reset (``reset-db``), during which what waits asks to start its
+        job right after the reset listed the jobs to stop, and is *answered*
+        before the reset waits for them."""
+        from utk_curio.backend.app.testing import routes as testing_routes
+
+        forget = agent_jobs.forget_waits
+
+        def _it_asks_once_the_jobs_are_listed(jobs):
+            forget(jobs)
+            go.set()
+            answered.wait(10)
+
+        monkeypatch.setattr(agent_jobs, "forget_waits", _it_asks_once_the_jobs_are_listed)
+        with app.app_context():
+            try:
+                testing_routes._closed_for_a_reset({})
+            finally:
+                testing_routes._opened_after_a_reset({})
+
+    def test_a_reset_starts_no_job_from_what_waited_for_an_end_that_came_before_it(self, app, monkeypatch):
+        """The review of #1707: a Solve ends just before a reset
+        (``reset-db``), and what waited for its end, as the build of a pick
+        waits, asks to start a job as the reset begins, once the reset listed
+        the jobs to stop. That start is refused, for good, so no job runs on
+        once the reset returns. Main let it start, and the reset never stopped
+        it."""
+        gate = threading.Event()
+        job = agent_jobs.start_job(
+            user_key="u", project_id="p", attachment_id="a", kind="solve-batch", job_id="w13",
+            events=_gen([("a", {}), ("done", {})], gate=gate),
+        )
+        asked, go, came, answered = threading.Event(), threading.Event(), [], threading.Event()
+        assert agent_jobs.after_its_end(job, "the loader", self._a_build(asked, go, came, answered)) is True
+        gate.set()
+        assert asked.wait(10), "what waited for the Solve's end never ran"
+        self._reset_that_lets_it_ask_once_it_listed_the_jobs(app, monkeypatch, go, answered)
+        assert came, "what waited for the Solve's end never asked to start"
+        assert isinstance(came[0], agent_jobs.JobRefused), (
+            f"a job started once the reset listed the jobs to stop: {came[0]!r}"
+        )
+        assert came[0].status != 429, f"refused as if for want of a place, which a build waits out: {came[0]!r}"
+        assert agent_jobs.live_jobs() == [], agent_jobs.live_jobs()
+
+    def test_a_reset_starts_no_job_from_a_look_for_a_place_past_its_last_check(self, app, monkeypatch):
+        """The review of #1707: a look for a place (``agent_jobs.after_a_place``)
+        finds one just before a reset (``reset-db``), past its last check,
+        and what waited for the place, as the build of a pick waits, asks to
+        start a job as the reset begins, once the reset listed the jobs to
+        stop. That start is refused, for good, so no job runs on once the
+        reset returns. Main let it start, and the reset never stopped it."""
+        monkeypatch.setattr(agent_jobs, "PLACE_LOOK_S", 0.01)
+        asked, go, came, answered = threading.Event(), threading.Event(), [], threading.Event()
+        agent_jobs.after_a_place("u", "p", "b", self._a_build(asked, go, came, answered),
+                                 until=time.monotonic() + 60, stop=threading.Event())
+        assert asked.wait(10), "the look never found a place"
+        self._reset_that_lets_it_ask_once_it_listed_the_jobs(app, monkeypatch, go, answered)
+        assert came, "what waited for a place never asked to start"
+        assert isinstance(came[0], agent_jobs.JobRefused), (
+            f"a job started once the reset listed the jobs to stop: {came[0]!r}"
+        )
+        assert came[0].status != 429, f"refused as if for want of a place, which a build waits out: {came[0]!r}"
+        assert agent_jobs.live_jobs() == [], agent_jobs.live_jobs()
+
+    def test_a_reset_runs_nothing_that_waited_for_an_end_that_came_as_it_began(self):
+        """The review of #1707: a Solve ends as a reset (``reset-db``) begins,
+        once the reset listed the jobs to stop and before it forgets what
+        waits for their ends. What waited for that end, as the build of a
+        pick waits, does not run, so it reads and writes nothing of the test
+        before the reset. Main ran it."""
+        from utk_curio.backend.app.agents import service as agents_service
+
+        gate = threading.Event()
+        job = agent_jobs.start_job(
+            user_key="u", project_id="p", attachment_id="a", kind="solve-batch", job_id="w14",
+            events=_gen([("a", {}), ("done", {})], gate=gate),
+        )
+        ran = threading.Event()
+        assert agent_jobs.after_its_end(job, "the loader", ran.set) is True
+        try:
+            listed = [stopped.job_id for stopped in agents_service.stop_agent_jobs()]
+        finally:
+            gate.set()
+        job.thread.join(timeout=10)
+        if job.after_the_end is not None:
+            job.after_the_end.join(timeout=10)
+        assert listed == ["w14"], listed
+        assert not ran.is_set(), "what waited for the Solve's end ran once the reset began"
+
+    def test_a_reset_runs_no_job_a_wait_registered_before_it_listed_the_jobs(self, app, monkeypatch):
+        """This PR's review: what waited for a job's end, as the build of a
+        pick waits, registers its job before a reset (``reset-db``) lists the
+        jobs to stop, and asks to run it once the reset listed them, as a
+        build does once its holds are checked. The job ends with none of its
+        events run, its start refused for good, so nothing of it runs on once
+        the reset returns. The review's head ran it."""
+        gate = threading.Event()
+        job = agent_jobs.start_job(
+            user_key="u", project_id="p", attachment_id="a", kind="solve-batch", job_id="w15",
+            events=_gen([("a", {}), ("done", {})], gate=gate),
+        )
+        registered, go, ran, answered, came = (threading.Event(), threading.Event(), threading.Event(),
+                                               threading.Event(), [])
+
+        def _its_events():
+            ran.set()
+            yield ("done", {})
+
+        def _a_build():
+            try:
+                built = agent_jobs.register_job(user_key="u", project_id="p", attachment_id="b",
+                                                kind="solve-node", job_id="a-build")
+                registered.set()
+                go.wait(10)
+                came.append(agent_jobs.run_job(built, _its_events()))
+            except agent_jobs.JobRefused as exc:
+                came.append(exc)
+            finally:
+                answered.set()
+
+        assert agent_jobs.after_its_end(job, "the loader", _a_build) is True
+        gate.set()
+        assert registered.wait(10), "what waited for the Solve's end never registered its job"
+        self._reset_that_lets_it_ask_once_it_listed_the_jobs(app, monkeypatch, go, answered)
+        built = agent_jobs.get_job("a-build")
+        if built is not None and built.thread is not None:
+            built.thread.join(10)
+        assert not ran.is_set(), f"a job registered before the reset ran once the reset listed the jobs: {came!r}"
+        assert came and isinstance(came[0], agent_jobs.JobRefused) and came[0].status != 429, came
+        assert agent_jobs.live_jobs() == [], agent_jobs.live_jobs()
+
 
 class TestEachHostedGuestsJobsCountOnTheirOwn:
     """Step 5.44, item 7: hosted guests share one account. Each one's
@@ -425,7 +577,7 @@ class TestEachHostedGuestsJobsCountOnTheirOwn:
 
         with visitor_copies.serving(visitor):
             try:
-                agent_jobs.check_can_start(GUEST_KEY, name)
+                agent_jobs.check_can_start(GUEST_KEY, f"copy-of-{visitor}", name)
             except agent_jobs.JobRefused as exc:
                 return exc
         return None
@@ -448,7 +600,7 @@ class TestEachHostedGuestsJobsCountOnTheirOwn:
         assert isinstance(past, agent_jobs.JobRefused) and past.status == 429, past
         assert "guests" in str(past) and "your" not in str(past), str(past)
         try:
-            agent_jobs.check_can_start("4242", "a-signed-in-users-job")
+            agent_jobs.check_can_start("4242", "a-signed-in-users-dataflow", "a-signed-in-users-job")
             users = None
         except agent_jobs.JobRefused as exc:
             users = exc
@@ -468,14 +620,15 @@ class TestALookForAPlace:
         monkeypatch.setattr(agent_jobs, "PLACE_LOOK_S", 0.01)
         looks: list = []
 
-        def _check(user_key, attachment_id):
+        def _check(user_key, project_id, attachment_id):
             looks.append(attachment_id)
             if len(looks) == 1:
                 raise OSError(24, "Too many open files")
 
         monkeypatch.setattr(agent_jobs, "check_can_start", _check)
         ran = threading.Event()
-        agent_jobs.after_a_place("4242", "a-builder", ran.set, until=time.monotonic() + 60, stop=threading.Event())
+        agent_jobs.after_a_place("4242", "p", "a-builder", ran.set, until=time.monotonic() + 60,
+                                 stop=threading.Event())
         assert ran.wait(10), f"what waited for a place never ran after {len(looks)} look(s)"
         assert len(looks) >= 2, looks
 
@@ -529,16 +682,16 @@ class TestAJobRegisteredBeforeItRuns:
             user_key="u", project_id="p", attachment_id="a", kind="solve-batch", job_id="r1",
         )
         assert job.thread is None and agent_jobs.is_live("r1")
-        assert agent_jobs.live_job("u", "a") is job
+        assert agent_jobs.live_job("u", "p", "a") is job
         with pytest.raises(agent_jobs.JobRefused) as busy:
-            agent_jobs.check_can_start("u", "a")
+            agent_jobs.check_can_start("u", "p", "a")
         assert busy.value.status == 409
         assert agent_jobs.run_job(job, _gen([("a", {}), ("done", {})], gate=gate)) is job
         gate.set()
         job.thread.join(timeout=5)
         assert job.status == "done"
         assert list(agent_jobs.subscribe(job)) == [("a", {}), ("done", {})]
-        agent_jobs.check_can_start("u", "a")  # its end frees the slot
+        agent_jobs.check_can_start("u", "p", "a")  # its end frees the slot
 
     def test_one_whose_caller_fails_before_it_runs_ends_with_the_error_and_frees_its_attachment(self):
         key = "sk-job-secret-0123456789"
@@ -548,13 +701,111 @@ class TestAJobRegisteredBeforeItRuns:
         )
         agent_jobs.fail_job(job, f"the Solve did not start: 401 for key {key}")
         assert job.status == "error" and job.finished_at is not None
-        assert not agent_jobs.is_live("r2") and agent_jobs.live_job("u", "a") is None
+        assert not agent_jobs.is_live("r2") and agent_jobs.live_job("u", "p", "a") is None
         events = list(agent_jobs.subscribe(job))
         assert len(events) == 1
         kind, message = events[0]
         assert kind == "error" and message.startswith("the Solve did not start: 401 for key")
         assert key not in message
-        agent_jobs.check_can_start("u", "a")  # nothing holds the attachment
+        agent_jobs.check_can_start("u", "p", "a")  # nothing holds the attachment
+
+
+class TestAStartAHoldRefuses:
+    """The review of #1707: a Solve's start claims its job, then finds work on
+    the plan that holds it back (``node_work.claimed``), and takes its job
+    back."""
+
+    def test_it_is_refused_in_the_holds_words_when_its_jobs_place_cannot_be_given_back(self, monkeypatch):
+        """Giving the job's place back fails, as a full disk fails it. The
+        start is refused all the same, in the hold's words (409), and its job
+        is taken back once. Main took it back a second time, and the start
+        answered 500."""
+        import contextlib
+
+        from utk_curio.backend.app.agents.application.errors import AgentServiceError
+        from utk_curio.backend.app.agents.application.solve import node_work
+
+        monkeypatch.setattr(node_work, "held_back", lambda *args, **kwargs: node_work.BATCH_RUNNING)
+        monkeypatch.setattr(node_work.agents_spec_reads, "_live_spec_or_404", lambda *args, **kwargs: {})
+        monkeypatch.setattr(node_work.projects_storage, "spec_write_lock",
+                            lambda *args, **kwargs: contextlib.nullcontext())
+        release, taken_back = agent_jobs.release_job, []
+
+        def _taken_back(job):
+            taken_back.append(job.job_id)
+            release(job)
+
+        monkeypatch.setattr(agent_jobs, "release_job", _taken_back)
+
+        class _APlaceThatCannotBeGivenBack:
+            def release(self):
+                raise OSError(28, "No space left on device")
+
+        def _claim():
+            job = agent_jobs.register_job(user_key="u", project_id="p", attachment_id="a", kind="solve-node",
+                                          job_id="c1")
+            job.place = _APlaceThatCannotBeGivenBack()
+            return job
+
+        try:
+            node_work.claimed(node_work.NODE, "u", "p", "a", node_id="n1", claim=_claim)
+            raised = None
+        except Exception as exc:  # the test asserts on what it was
+            raised = exc
+        assert isinstance(raised, AgentServiceError) and raised.status == 409, (
+            f"the start was not refused in the hold's words: {raised!r}"
+        )
+        assert str(raised) == node_work.BATCH_RUNNING, str(raised)
+        assert taken_back == ["c1"], f"the job was taken back {len(taken_back)} times"
+        assert not agent_jobs.is_live("c1")
+
+
+class TestTheWordsOfARefusalPastABound:
+    """The review of #1707: a start past a bound is refused in the words the
+    guide gives what runs there, Solves in the background (AGENT-CATALOG's
+    Solve), for a person's own and for every hosted guest's together. Main
+    said background jobs."""
+
+    def test_a_persons_own(self):
+        cap = agent_jobs.MAX_ACTIVE_JOBS_PER_USER
+        for n in range(cap):
+            agent_jobs.register_job(user_key="u", project_id="p", attachment_id=f"a{n}", kind="solve-node",
+                                    job_id=f"own-{n}")
+        try:
+            agent_jobs.register_job(user_key="u", project_id="p", attachment_id="past", kind="solve-node",
+                                    job_id="own-past")
+            refused = None
+        except agent_jobs.JobRefused as exc:
+            refused = exc
+        assert refused is not None and refused.status == 429, refused
+        assert str(refused) == (
+            f"at most {cap} of your Solves in the background may run at once; wait for one to end"
+        ), str(refused)
+
+    def test_every_hosted_guests_together(self, monkeypatch):
+        from utk_curio.backend import config
+        from utk_curio.backend.app.common.user_storage import GUEST_KEY
+        from utk_curio.backend.app.projects import visitor_copies
+
+        monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
+        monkeypatch.setattr(agent_jobs, "MAX_ACTIVE_GUEST_JOBS", 2, raising=False)
+        for visitor in ("sign-in-of-a", "sign-in-of-b"):
+            with visitor_copies.serving(visitor):
+                agent_jobs.register_job(user_key=GUEST_KEY, project_id=f"copy-of-{visitor}",
+                                        attachment_id=f"agent-of-{visitor}", kind="solve-node",
+                                        job_id=f"guests-{visitor}")
+        try:
+            with visitor_copies.serving("sign-in-of-c"):
+                agent_jobs.register_job(user_key=GUEST_KEY, project_id="copy-of-sign-in-of-c",
+                                        attachment_id="agent-of-sign-in-of-c", kind="solve-node",
+                                        job_id="guests-past")
+            refused = None
+        except agent_jobs.JobRefused as exc:
+            refused = exc
+        assert refused is not None and refused.status == 429, refused
+        assert str(refused) == (
+            "this Curio's guests may run at most 2 Solves in the background at once; wait for one to end"
+        ), str(refused)
 
 
 class TestRedaction:

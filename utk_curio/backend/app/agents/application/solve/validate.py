@@ -144,7 +144,9 @@ def validate_node_stream(
         # the whole plan, which writes and runs the node itself, nor over
         # Solve this node running on the same node, nor beside another
         # validation of the plan.
-        held = agents_node_work.held_back(agents_node_work.ROW, user_key, spec, attachment_id, node_id)
+        held = agents_node_work.held_back(
+            agents_node_work.ROW, user_key, project_id, spec, attachment_id, node_id
+        )
         if held is not None:
             raise AgentServiceError(held, 409)
     if agents_node_work.validation_running(session):

@@ -191,24 +191,27 @@ def stop_agent_jobs() -> list:
     return them; for a test rig's reset (``testing/routes.py``), which then
     waits for them. A Solve session keeps making passes until its deadline,
     so the test that started one can end with it running. A per-node Solve
-    has no stop: it ends after its rounds."""
-    jobs = agent_jobs.live_jobs()
+    has no stop: it ends after its rounds. From now on a job that a wait
+    begun before asks for runs only if it ran by the time the jobs are listed
+    (``agent_jobs.a_reset_begins``), so none runs past this list."""
+    jobs = agent_jobs.a_reset_begins()
     for job in jobs:
         stop_solve_execution(job.job_id)
     return jobs
 
 
-def _refuse_while_held(user_key: str, spec: dict, attachment_id: str) -> None:
-    """Refuse a Solve of the whole plan of *attachment_id* before it persists
-    any in-flight state: while the attachment runs another job, and while
-    work on the plan holds it back (``node_work.held_back``): a Build &
-    validate of it, or a row's Solve or Solve this node running on one of
-    its nodes, which the batch would solve beside it."""
+def _refuse_while_held(user_key: str, project_id: str, spec: dict, attachment_id: str) -> None:
+    """Refuse a Solve of the whole plan of *attachment_id* in the dataflow
+    *project_id* before it persists any in-flight state: while the
+    attachment runs another job, and while work on the plan holds it back
+    (``node_work.held_back``): a Build & validate of it, or a row's Solve or
+    Solve this node running on one of its nodes, which the batch would solve
+    beside it."""
     try:
-        agent_jobs.check_can_start(user_key, attachment_id)
+        agent_jobs.check_can_start(user_key, project_id, attachment_id)
     except agent_jobs.JobRefused as exc:
         raise AgentServiceError(str(exc), exc.status)
-    held = agents_node_work.held_back(agents_node_work.BATCH, user_key, spec, attachment_id)
+    held = agents_node_work.held_back(agents_node_work.BATCH, user_key, project_id, spec, attachment_id)
     if held is not None:
         raise AgentServiceError(held, 409)
 
@@ -310,7 +313,7 @@ def solve_attachment_stream(
     if session.get("phase") == "solving" and now - agents_budgets.solve_last_seen(session) < agents_budgets.SOLVE_STALE_SECONDS:
         raise AgentServiceError("a solve is already running for this plan", 409)
     # dev/115: refuse BEFORE persisting any in-flight state.
-    _refuse_while_held(user_key, spec, attachment_id)
+    _refuse_while_held(user_key, project_id, spec, attachment_id)
     node_runs: dict = session.get("nodeRuns") or {}
     targets = [
         node_id

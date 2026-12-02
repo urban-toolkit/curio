@@ -63,7 +63,7 @@ def _select(h, finder_id, picks):
 
 def _drain(h, attachment_id, *, timeout=10.0):
     """Wait for the delegated job to finish and return its events."""
-    job = agent_jobs.latest_job(h.ukey, attachment_id)
+    job = agent_jobs.latest_job(h.ukey, h.pid, attachment_id)
     assert job is not None, "no job was started"
     return list(agent_jobs.subscribe(job))
 
@@ -120,7 +120,7 @@ class TestAFetchableRowIsDelegated:
         assert body["picks"][0]["downloadSteps"]
         assert body["delegated"]["status"] == "manual-download"
         assert "Import dataset" in body["delegated"]["reason"]
-        assert agent_jobs.latest_job(h.ukey, h.load) is None
+        assert agent_jobs.latest_job(h.ukey, h.pid, h.load) is None
         assert h.node_content(h.load) == ""  # nothing was authored for a file that is not here
 
     def test_an_unreachable_row_delegates_nothing(
@@ -151,7 +151,7 @@ class TestAFetchableRowIsDelegated:
             lambda url, **k: dict(API_OBSERVATION),
         )
         monkeypatch.setattr(
-            agent_jobs, "live_job", lambda user_key, attachment_id: _a_running_solve(),
+            agent_jobs, "live_job", lambda user_key, project_id, attachment_id: _a_running_solve(),
         )
         body = _select(h, finder_id, [
             {"lane": "external", "key": "https://data.example.org/areas.geojson"},
@@ -514,7 +514,7 @@ class TestAnAcquirableRowIsDownloaded:
         assert body["picks"][0]["acquiring"] == {"jobId": "job-1", "start": discovery_jobs.START}
         assert body["delegated"]["status"] == "acquiring"
         assert "downloading into your Data Catalog" in body["delegated"]["reason"]
-        assert agent_jobs.latest_job(h.ukey, h.load) is None
+        assert agent_jobs.latest_job(h.ukey, h.pid, h.load) is None
         assert "downloading" in dr.node_source_state(h.spec(), h.load)["detail"]
 
         # The file lands; the next Solve's entry reads what the account holds.
@@ -549,7 +549,7 @@ class TestAnAcquirableRowIsDownloaded:
         assert body["acquisitions"][0]["status"] == "failed"
         assert body["delegated"]["status"] == "acquire-failed"
         assert "the portal refused the request" in body["delegated"]["reason"]
-        assert agent_jobs.latest_job(h.ukey, h.load) is None
+        assert agent_jobs.latest_job(h.ukey, h.pid, h.load) is None
 
 
 class TestSettlingAcquisitions:
@@ -921,7 +921,7 @@ class TestAPlanWaitsAsItsSourceDoes:
             'utk_curio.backend.app.agents.application.verify.verify_external_source',
             lambda url, **k: dict(API_OBSERVATION),
         )
-        monkeypatch.setattr(agent_jobs, "live_job", lambda user_key, attachment_id: _a_running_solve())
+        monkeypatch.setattr(agent_jobs, "live_job", lambda user_key, project_id, attachment_id: _a_running_solve())
         body = _select(h, finder, [{"lane": "external", "key": URL}]).get_json()
         assert body["delegated"]["status"] == "session-running", body
         session = _plan_session(h)
