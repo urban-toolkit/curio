@@ -624,10 +624,10 @@ def redact_tail(
     then read otherwise: a tail that holds a value in a form the redactor
     reads (:func:`_held_name`), cut or not, is replaced whole by *template*
     for the value's name. Past :func:`redact`'s scan of the whole for each
-    value as written, only the tail is read, which *limit* bounds, never the
-    whole by :func:`redact_text`, which would replace a long text whole past
-    its budget: what a node printed is read so where it is made
-    (:func:`redact_lines`, and the sandbox's stderr)."""
+    written form of a long value, only the tail is read, which *limit*
+    bounds, never the whole by :func:`redact_text`, which would replace a
+    long text whole past its budget: what a node printed is read so where it
+    is made (:func:`redact_lines`, and the sandbox's stderr)."""
     out = redact("" if text is None else str(text), values, template=template) or ""
     tail = out[-limit:] if limit > 0 else ""
     if not _secrets(values):
@@ -645,9 +645,9 @@ def redact_head(
     and as many characters past it as the longest written form of a short
     value (:func:`written_forms`), so one that stands whole across the end
     is read whole, kept by :func:`redact_cut`. Past :func:`redact`'s scan of
-    the whole for each value as written, a text of any length is read only
-    so far, where :func:`redact_text` reads the whole in every form and
-    replaces a long text whole past its budget."""
+    the whole for each written form of a long value, a text of any length is
+    read only so far, where :func:`redact_text` reads the whole in every
+    form and replaces a long text whole past its budget."""
     out = redact("" if text is None else str(text), values, template=template) or ""
     secrets = _secrets(values)
     if limit <= 0 or not secrets:

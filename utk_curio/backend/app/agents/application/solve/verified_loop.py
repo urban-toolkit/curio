@@ -344,8 +344,8 @@ class VerifiedRounds:
             self.previous_attempt = (
                 str(carry_forward.get("code") or "")[:6000] or self.previous_attempt
             )
-            # Its end, holding none of the keys its code, the whole of it, was
-            # handed (step 5.37).
+            # Its end, holding none of the keys the code it carries names
+            # (step 5.37).
             self.previous_keys = self._keys_of(carry_forward.get("code"), touch=False)
             self.previous_error = redaction.redact_tail(str(carry_forward["error"]), self.previous_keys, 2000)
             self.refused = str(carry_forward.get("kind") or "") or None
@@ -513,8 +513,9 @@ class VerifiedRounds:
     def _carry(self, error: str) -> None:
         self.previous_attempt = self.candidate
         self.previous_error = error
-        # A check after the run refuses what the run made, so its refusal is
-        # kept without the round's keys (step 5.37); a check before the run
+        # A check after the run refuses what the run made: what the loop says
+        # of that refusal, as the round's record and to the next correction,
+        # holds none of the round's keys (step 5.37). A check before the run
         # reads no run, and the round's keys are then the last run's.
         self.previous_keys = self.secrets
         self.refused = ((self.verdict_result or {}).get("evidence") or {}).get("kind")
@@ -910,7 +911,7 @@ class VerifiedRounds:
         if not refusals:
             return None
         refusal = "\n\n".join(refusals)
-        yield from self._record_failed_round(map_edits.KIND, refusal)
+        yield from self._record_failed_round(map_edits.KIND, refusal, keys=self.secrets)
         self._carry(refusal)
         return CONTINUE
 
@@ -934,7 +935,7 @@ class VerifiedRounds:
         # by the grammar the document is checked in.
         resolved, unresolved = self._resolved_document(document_validation.grammar_of(self.node_type, grammar_id))
         if unresolved:
-            yield from self._record_failed_round("document-invalid", unresolved)
+            yield from self._record_failed_round("document-invalid", unresolved, keys=self.secrets)
             self._carry(unresolved)
             return CONTINUE
         roster_row = (self.loop_templates or {}).get(str(self.node_type).split("@", 1)[0]) or {}
@@ -951,7 +952,7 @@ class VerifiedRounds:
                 self.node_type, document,
                 grammar_id=grammar_id,
             )
-            yield from self._record_failed_round("document-invalid", refusal)
+            yield from self._record_failed_round("document-invalid", refusal, keys=self.secrets)
             self._carry(refusal)
             return CONTINUE
         evidence = self.verdict_result.setdefault("evidence", {})
@@ -1035,7 +1036,9 @@ class VerifiedRounds:
                 }],
                 "stoppedBy": "blocker",
             }
-        yield from self._record_failed_round(contracts.EMPTY_RENDER_KIND, refusal, source="current content")
+        yield from self._record_failed_round(
+            contracts.EMPTY_RENDER_KIND, refusal, source="current content", keys=self.secrets,
+        )
         self._carry(refusal)
         return CONTINUE
 
@@ -1059,7 +1062,7 @@ class VerifiedRounds:
             ),
             upstream_outputs=(self.extra_inputs or {}).get("upstreamOutputs"),
         )
-        yield from self._record_failed_round("empty-result", refusal)
+        yield from self._record_failed_round("empty-result", refusal, keys=self.secrets)
         self._carry(refusal)
         return CONTINUE
 
@@ -1103,7 +1106,7 @@ class VerifiedRounds:
                 summary=summary,
                 upstream_outputs=upstream_rows,
             )
-            yield from self._record_failed_round("empty-result", refusal)
+            yield from self._record_failed_round("empty-result", refusal, keys=self.secrets)
             self._carry(refusal)
             return CONTINUE
         if result_shape.is_empty(summary) and (
@@ -1116,7 +1119,7 @@ class VerifiedRounds:
                     (self.verdict_result.get("evidence") or {}).get("outputDataType") or ""
                 ),
             )
-            yield from self._record_failed_round("empty-result", refusal)
+            yield from self._record_failed_round("empty-result", refusal, keys=self.secrets)
             self._carry(refusal)
             return CONTINUE
         return None

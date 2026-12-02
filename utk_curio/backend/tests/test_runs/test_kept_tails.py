@@ -11,8 +11,8 @@ then stands alone.
 A tab says how a node it ran went: to a run whose node waited for the
 canvas, and to the runtime journal, whose record of the node's render its
 last failure reads. What it says is what the node showed, which Play's run
-printed, and each keeps its start, its escapes and whole pieces read only as
-far as that start reaches.
+printed, and each keeps its start, its escapes and whole pieces read no
+further than that start and the longest form of a short key past it.
 
 The keys a text is kept without are looked up with no mark of their use:
 a key's last use is a run it was handed.
