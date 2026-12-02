@@ -286,6 +286,29 @@ class TestALoaderLoadsEveryPick:
         assert [dataset_id for dataset_id in picked if dataset_id in str(result.get("error"))] == picked[1:], result
         assert h.node_content(h.load) == "", h.node_content(h.load)
 
+    def test_a_solve_that_writes_without_running_hands_its_builder_every_pick(
+        self, client, user_and_token, tmp_curio, monkeypatch
+    ):
+        """From this PR's review: a Solve that writes a node's code without
+        running it holds the code to the picks, and gets no other round, so
+        its builder is handed them (``sourceGrounding``'s ``confirmedSource``),
+        as the verified rounds hand theirs: the loader's goal and widgets name
+        none of the three. Main handed that builder no pick."""
+        user, token = user_and_token
+        picked, offer = _offered(user)
+        h = _Harness(client, user, token, monkeypatch, discover_replies=[offer], dl_replies=[_reads_each(picked)])
+        h.solve()
+        _picks(h, picked, monkeypatch)
+        r = client.post(f"/api/agents/projects/{h.pid}/attachments/{h.att}/solve", json={"verify": False},
+                        headers=_auth(token))
+        assert r.status_code == 200, r.get_data(as_text=True)
+        calls = _the_loaders_calls(h)
+        assert len(calls) == 1, len(calls)
+        confirmed = (_inputs(calls[0]).get("sourceGrounding") or {}).get("confirmedSource") or {}
+        assert [pick.get("datasetId") for pick in confirmed.get("picks") or []] == picked, confirmed
+        result = r.get_json()["results"][h.load]
+        assert (result.get("status"), h.node_content(h.load)) == ("solved", _reads_each(picked)), result
+
 
 class TestTheGateHoldsTheCodeToEveryPick:
     """The gate's rule, given the picks as a Solve's write without a run
