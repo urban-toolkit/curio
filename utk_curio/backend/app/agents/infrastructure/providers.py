@@ -304,7 +304,8 @@ def _as_read(messages: list, keys) -> list:
                 _read_texts[held_at] = held
                 _read_chars += len(text)
             while _read_chars > _READ_CHARS and _read_texts:
-                (_keys, gone), _held = _read_texts.popitem(last=False)
+                # The oldest kept: its (keys, text) and what the text was read as.
+                gone = _read_texts.popitem(last=False)[0][1]
                 _read_chars -= len(gone)
         return held
 
