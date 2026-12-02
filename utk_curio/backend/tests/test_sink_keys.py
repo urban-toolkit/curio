@@ -126,7 +126,8 @@ def test_a_key_of_words_with_a_long_word_holds_nothing_back_past_white_space():
     credential = _key(8080, size=5) + " " + _key(8181, size=40)
     held = sink_keys.Held(redaction.Scrubber([("credential", credential), ("long", _key(6262))]))
     sent = held.push("see the page") + held.push(" now")
-    assert sent == "see the page ", "words that white space ended were held back"
+    same = sent == "see the page "
+    assert same, "words that white space ended were held back"
 
 
 def test_every_key_of_words_comes_with_its_mark_in_its_place_however_the_reply_is_cut():
