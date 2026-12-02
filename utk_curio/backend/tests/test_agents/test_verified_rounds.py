@@ -770,6 +770,30 @@ class TestKeptTails:
         )
         self._holds_none(inputs[0]["validationError"], "the error the correction is told")
 
+    def test_a_recorded_failure_reaches_the_correction_holding_no_key_its_run_was_handed_once_saved_anew(
+        self, app, tmp_curio,
+    ):
+        from utk_curio.backend.app.execution import runtime_journal
+        from utk_curio.backend.app.users.connection_keys import default_store
+        from utk_curio.backend.tests._support.short_keys import PLAIN_SHORT, cut_on_it
+
+        content = self.NAMES + "df = input_0.head()\nreturn df"
+        node = {"id": "n1", "type": CA, "goal": "head of the frame", "content": content}
+        runtime_journal.record_execution(
+            KEY, PID, "n1", code=content, stdout=[], stderr=cut_on_it(4000, 2000),
+            output={"path": "", "dataType": "dataframe"}, started_at="2026-12-01T00:00:00Z", duration_ms=5,
+            secrets={"pin": PLAIN_SHORT},
+        )
+        # The account saves another value for the key once that run failed.
+        default_store().put(KEY, "pin", "api.example.org", "n3w5")
+        failure = runtime_journal.last_failure(KEY, PID, "n1")
+        assert runtime_journal.failure_matches(failure, content)
+        _events, _outcome, inputs = _rounds(
+            app, node, replies=["df = input_0[0]\nreturn df.head()"], exec_fn=_Exec(),
+            recorded_failure=failure, secrets_fn=packages_grounding._exec_secrets_resolver(KEY),
+        )
+        self._holds_none(inputs[0]["validationError"], "the error the correction is told")
+
     def test_what_each_correction_and_a_repeat_say_of_a_failure_holds_no_key_its_code_was_handed(
         self, app, tmp_curio,
     ):
@@ -800,26 +824,72 @@ class TestKeptTails:
         self._holds_none(outcome["attempts"][1]["detail"], "what the trail keeps of the repeat")
         self._holds_none(inputs[1]["validationError"], "the error the correction after the repeat is told")
 
-    def test_what_a_repeat_of_a_carried_attempt_says_holds_no_key_the_whole_attempt_was_handed(self, app, tmp_curio):
+    @staticmethod
+    def _quoted_at_its_cuts():
+        """A run's stderr that holds the key only within longer words, one of
+        them ending where a repeat cuts what it quotes of it, and one where
+        the attempt that keeps the repeat's start cuts it."""
         from utk_curio.backend.app.agents.domain import agent_text
         from utk_curio.backend.tests._support.short_keys import cut_after_it
 
-        # The carried code names its key past the start of it a correction is
-        # shown, which the model gives back as it is.
-        head = "df = input_0[0]\nreturn df.bad_column\n# "
-        shown = head + "x" * (6000 - len(head))
-        carried = shown + "\n" + self.NAMES
         said = agent_text.message("solve.repeated-attempt", previous_error="ERROR").index("ERROR")
-        error = cut_after_it(2000, 400, budgets.ATTEMPT_DETAIL_CHARS - said)
+        return cut_after_it(budgets.ATTEMPT_STDERR_CHARS, 400, budgets.ATTEMPT_DETAIL_CHARS - said)
+
+    def _carried(self, app, node, failing, stderr, keys):
+        """What a later pass starts from (``rounds._carry_forward_error``):
+        the record of a pass whose first round ran *failing*, handed the key,
+        and failed printing *stderr*."""
+        from utk_curio.backend.tests._support.short_keys import PLAIN_SHORT
+
+        exec_fn = _Exec(fail_markers=("bad_column",), stderr=stderr)
+        _events, first, _inputs = _rounds(
+            app, node, replies=[failing, "df = input_0[0]\nreturn df"], exec_fn=exec_fn, secrets_fn=keys,
+        )
+        assert exec_fn.calls[0].get("secrets") == {"pin": PLAIN_SHORT}
+        carry = rounds._carry_forward_error(first)
+        assert carry and carry["kind"] == "execution-error" and carry["error"] == stderr
+        return carry
+
+    def test_what_a_repeat_of_a_carried_attempt_says_holds_no_key_the_whole_attempt_was_handed(self, app, tmp_curio):
+        # The attempt names its key past the start of its code a later pass
+        # carries, which the model gives back as it is.
+        failing = "df = input_0[0]\nreturn df.bad_column\n# " + "x" * budgets.ATTEMPT_CODE_CHARS + "\n" + self.NAMES
         node = {"id": "n1", "type": CA, "goal": "stats", "content": ""}
-        carry = {"code": carried, "error": error, "kind": "execution-error"}
+        carry = self._carried(app, node, failing, self._quoted_at_its_cuts(), self._keys)
+        assert 'curio_secret("pin")' not in carry["code"]
         _events, outcome, inputs = _rounds(
-            app, node, replies=[shown, "df = input_0[0]\nreturn df"], exec_fn=_Exec(),
+            app, node, replies=[carry["code"], "df = input_0[0]\nreturn df"], exec_fn=_Exec(),
             carry_forward=carry, secrets_fn=self._keys,
         )
-        assert inputs[0]["previousAttempt"] == shown
+        assert inputs[0]["previousAttempt"] == carry["code"]
         assert outcome["attempts"][0]["kind"] == "repeated-attempt"
         self._holds_none(inputs[0]["validationError"], "the error the first correction is told")
+        self._holds_none(outcome["attempts"][0]["detail"], "what the trail keeps of the repeat")
+        self._holds_none(inputs[1]["validationError"], "the error the correction after the repeat is told")
+
+    def test_what_a_repeat_of_a_carried_attempt_says_holds_no_key_its_run_was_handed_once_saved_anew(
+        self, app, tmp_curio,
+    ):
+        from utk_curio.backend.tests._support.short_keys import PLAIN_SHORT
+
+        # The account saves another value for the key between the two passes.
+        looked_up = []
+
+        def keys(codes):
+            named = self._keys(codes)
+            if named:
+                looked_up.append(codes)
+            return {name: PLAIN_SHORT if len(looked_up) == 1 else "n3w5" for name in named}
+
+        failing = self.NAMES + "df = input_0[0]\nreturn df.bad_column"
+        node = {"id": "n1", "type": CA, "goal": "stats", "content": ""}
+        carry = self._carried(app, node, failing, self._quoted_at_its_cuts(), keys)
+        _events, outcome, inputs = _rounds(
+            app, node, replies=["# once more\n" + carry["code"], "df = input_0[0]\nreturn df"], exec_fn=_Exec(),
+            carry_forward=carry, secrets_fn=keys,
+        )
+        assert len(looked_up) == 2
+        assert outcome["attempts"][0]["kind"] == "repeated-attempt"
         self._holds_none(outcome["attempts"][0]["detail"], "what the trail keeps of the repeat")
         self._holds_none(inputs[1]["validationError"], "the error the correction after the repeat is told")
 
@@ -929,6 +999,30 @@ class TestKeptTails:
         )
         self._holds_none(inputs[0]["validationError"], "the error the correction is told")
         assert default_store().get(KEY, "pin").last_used_at is None
+
+    def test_what_a_loader_waiting_after_its_rounds_says_of_them_holds_no_key(self, app, tmp_curio):
+        from utk_curio.backend.app.agents.application.solve import verified_loop
+        from utk_curio.backend.tests._support.short_keys import cut_after_it
+
+        # Its last round's refusal, as the round kept it, holding no key: a
+        # cut of its start would end right after one.
+        detail = cut_after_it(2000, 600)
+        node = {"id": "n1", "type": DL, "goal": "load the community area boundaries", "content": ""}
+
+        def resolve(node, ctx, *, stage=None, ask=True, rounds_failed=None):
+            return {"state": "awaiting", "detail": "found nothing usable", "wait": "search"} if rounds_failed else {}
+
+        projects_storage.write_spec(KEY, PID, _spec(node))
+        with app.test_request_context():
+            loop = verified_loop.VerifiedRounds(
+                KEY, PID, spec=_spec(node), node=node, resolution=_Resolution(), config=None,
+                parent_execution_id="exec-1", parent_coord="agent.curio.dataflow-builder@1", attachment_id="att-1",
+                exec_fn=_Exec(), grounding_loop_ctx={"granted": [], "manifest": None}, resolve_source=resolve,
+            )
+            loop.rounds_at_most = loop.rounds_used = 3
+            waiting = loop._search_after_its_rounds("fail", {"kind": "empty-result", "detail": detail})
+        assert waiting and waiting["verdict"] == "awaiting-source", waiting
+        self._holds_none(waiting["evidence"]["after"], "what the wait says of its rounds")
 
 
 class TestNotExecutableKinds:
