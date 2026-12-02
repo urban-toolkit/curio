@@ -591,8 +591,8 @@ class TestAPickMadeWhileASolveRuns:
         def _every_place_held(user_key, attachment_id):
             if attachment_id == builder and not free.is_set():
                 raise agent_jobs.JobRefused(
-                    f"at most {agent_jobs.MAX_ACTIVE_JOBS_PER_USER} background jobs may run at once; "
-                    "wait for one to finish", 429,
+                    f"at most {agent_jobs.MAX_ACTIVE_JOBS_PER_USER} of your Solves in the background may run "
+                    "at once; wait for one to end", 429,
                 )
             check(user_key, attachment_id)
 
@@ -611,7 +611,9 @@ class TestAPickMadeWhileASolveRuns:
         assert job is not None, "nothing built the loader once a place was free"
         events = list(agent_jobs.subscribe(job))
         assert h.node_content(h.load) == _reads_each(picked), (events[-1:], h.node_content(h.load))
-        assert waiting == "The loader is built from this source once one of your background jobs ends.", waiting
+        assert waiting == "The loader is built from this source once one of your Solves in the background ends.", (
+            waiting
+        )
         said = (dr.source_record(h.spec(), h.load) or {}).get("next")
         assert said == "Its Node Builder is writing the loader from this source.", said
 
@@ -647,7 +649,9 @@ class TestAPickMadeWhileASolveRuns:
 
         def _every_place_held(user_key, attachment_id):
             if attachment_id == builder and all(job.live for job in jobs.values()):
-                raise agent_jobs.JobRefused("at most 3 background jobs may run at once; wait for one to finish", 429)
+                raise agent_jobs.JobRefused(
+                    "at most 3 of your Solves in the background may run at once; wait for one to end", 429,
+                )
             check(user_key, attachment_id)
 
         monkeypatch.setattr(agent_jobs, "check_can_start", _every_place_held)
@@ -699,14 +703,16 @@ class TestAPickMadeWhileASolveRuns:
 
         def _every_place_held(user_key, attachment_id):
             if attachment_id == builder and other.live:
-                raise agent_jobs.JobRefused("at most 2 background jobs may run at once; wait for one to finish", 429)
+                raise agent_jobs.JobRefused(
+                    "at most 2 of your Solves in the background may run at once; wait for one to end", 429,
+                )
             check(user_key, attachment_id)
 
         keep = dataset_selection._keep_what_comes_next
 
         def _it_ends_as_the_wait_is_told(user_key, project_id, attachment_id, state, after):
             keep(user_key, project_id, attachment_id, state, after)
-            if after.endswith("once one of your background jobs ends.") and other.live:
+            if after.endswith("once one of your Solves in the background ends.") and other.live:
                 followed = agent_jobs.subscribe(other)
                 next(followed)
                 free.set()

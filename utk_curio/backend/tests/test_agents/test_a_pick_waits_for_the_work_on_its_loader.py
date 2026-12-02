@@ -27,6 +27,11 @@ and the review's nit: the builds of two dataflows' loaders of one id each
 wait for a place (a guard, green on main: its mutant leaves the dataflow out of
 the key a build waits by).
 
+The review of #1707 added: a job that ends as the build sets its wait for its
+end leaves the build a place (a guard, green on main: its mutant looks for a
+place before the waits are set), and a build whose look for a place fails
+says it could not start.
+
 Names main lacks are read inside each test, so the module imports on main and
 each test fails at its own check.
 """
@@ -53,13 +58,14 @@ from utk_curio.backend.tests.test_agents.test_dataset_discovery_routes import DF
 
 #: What the card of the loader's Finder says comes of a pick (``next``): the
 #: builder writes the loader, its build waits for the running Solve, or for
-#: one of the user's background jobs.
+#: one of the user's Solves in the background.
 WRITING = "Its Node Builder is writing the loader from this source."
 ONCE_THE_SOLVE_ENDS = "The loader is built from this source once the running Solve ends."
-ONCE_A_JOB_ENDS = "The loader is built from this source once one of your background jobs ends."
-#: A refusal of a place among the user's background jobs, in the registry's words.
-AT_THE_CAP = (f"at most {agent_jobs.MAX_ACTIVE_JOBS_PER_USER} background jobs may run at once; "
-              "wait for one to finish")
+ONCE_A_JOB_ENDS = "The loader is built from this source once one of your Solves in the background ends."
+#: A refusal of a place among the user's Solves in the background, in the
+#: registry's words.
+AT_THE_CAP = (f"at most {agent_jobs.MAX_ACTIVE_JOBS_PER_USER} of your Solves in the background may run at once; "
+              "wait for one to end")
 
 
 def _ready(client, user_and_token, monkeypatch):
@@ -185,7 +191,9 @@ class TestAPickWhileWorkRunsOnItsLoader:
             if attachment_id == builder and not refused:
                 refused.append(attachment_id)
                 _ends(first, first_free)
-                raise agent_jobs.JobRefused("at most 3 background jobs may run at once; wait for one to finish", 429)
+                raise agent_jobs.JobRefused(
+                    "at most 3 of your Solves in the background may run at once; wait for one to end", 429,
+                )
             check(user_key, attachment_id)
 
         monkeypatch.setattr(agent_jobs, "check_can_start", _refused_as_the_first_ends)
@@ -239,6 +247,46 @@ class TestAPickWhileWorkRunsOnItsLoader:
         assert h.node_content(h.load) == _reads_each(picked), h.node_content(h.load)
         assert _said(h) == WRITING, _said(h)
 
+    def test_a_job_that_ends_as_the_build_waits_for_its_end_leaves_it_a_place(
+        self, client, user_and_token, tmp_curio, monkeypatch, request
+    ):
+        """The review of #1707, a guard, green on main: once the Solve ends,
+        every place is held while another job of the user's runs, so the
+        loader's build is refused one. That job ends as the build sets its
+        wait for its end, which then keeps nothing. The build's look for a
+        place comes once its waits are set, finds one, and starts. Its mutant
+        looks before the waits are set, finds no place, and nothing builds
+        the loader."""
+        h, picked = _ready(client, user_and_token, monkeypatch)
+        builder = h.node_builder_attachment_id()
+        solve, solve_free = _a_job_of(h, request, h.att, "solve-batch")
+        other, other_free = _a_job_of(h, request, "another-job-of-theirs", "solve-node")
+        check = agent_jobs.check_can_start
+        wait = agent_jobs.after_its_end
+        waited: list = []
+
+        def _no_place_while_the_other_runs(user_key, attachment_id):
+            if attachment_id == builder and other.live:
+                raise agent_jobs.JobRefused(AT_THE_CAP, 429)
+            check(user_key, attachment_id)
+
+        def _it_ends_as_its_wait_is_set(job, key, then):
+            if job is other and not waited:
+                waited.append(key)
+                _ends(other, other_free)
+            return wait(job, key, then)
+
+        monkeypatch.setattr(agent_jobs, "check_can_start", _no_place_while_the_other_runs)
+        monkeypatch.setattr(agent_jobs, "after_its_end", _it_ends_as_its_wait_is_set)
+        answer = _a_pick_of(h, picked)()
+        assert _delegated(answer) == "session-running", answer
+        _ends(solve, solve_free)
+        assert waited, "the build never waited for the job that held the place"
+        job = _built(h)
+        assert job is not None, f"nothing built the loader though a place was free: {_said(h)!r}"
+        assert h.node_content(h.load) == _reads_each(picked), h.node_content(h.load)
+        assert _said(h) == WRITING, _said(h)
+
     def test_a_build_refused_again_and_again_while_a_place_is_free_says_it_could_not_start(
         self, client, user_and_token, tmp_curio, monkeypatch, request
     ):
@@ -263,6 +311,38 @@ class TestAPickWhileWorkRunsOnItsLoader:
         assert _delegated(answer) == "session-running", answer
         _ends(solve, solve_free)
         assert 1 < len(starts) <= 10, f"the build started {len(starts)} time(s) while a place was free"
+        assert _said(h) == f"The loader's build could not start: {AT_THE_CAP}.", _said(h)
+
+    def test_a_build_whose_look_for_a_place_fails_says_it_could_not_start(
+        self, client, user_and_token, tmp_curio, monkeypatch, request
+    ):
+        """The review of #1707: once the Solve ends, the loader's build is
+        refused a place, and its look for one fails, as reading the places'
+        file can in a start of several backend processes, on a full disk or
+        with no file left to open. The card says the build could not start,
+        and why. Main ended the build there, and the card still said the
+        loader is built once the running Solve ends."""
+        from utk_curio.backend.app.agents.application.errors import AgentServiceError
+        from utk_curio.backend.app.agents.application.solve import node_solve
+
+        h, picked = _ready(client, user_and_token, monkeypatch)
+        solve, solve_free = _a_job_of(h, request, h.att, "solve-batch")
+        answer = _a_pick_of(h, picked)()
+        assert _delegated(answer) == "session-running", answer
+        assert _said(h) == ONCE_THE_SOLVE_ENDS, _said(h)
+        starts: list = []
+
+        def _refused_a_place(*args, **kwargs):
+            starts.append(kwargs.get("node_id"))
+            raise AgentServiceError(AT_THE_CAP, 429)
+
+        def _the_look_fails(*args, **kwargs):
+            raise OSError(24, "Too many open files")
+
+        monkeypatch.setattr(node_solve, "solve_node_stream", _refused_a_place)
+        monkeypatch.setattr(agent_jobs, "check_can_start", _the_look_fails)
+        _ends(solve, solve_free)
+        assert starts, "the build never started once the Solve ended"
         assert _said(h) == f"The loader's build could not start: {AT_THE_CAP}.", _said(h)
 
     def test_a_solve_that_ends_as_the_pick_is_decided_leaves_the_card_saying_the_loader_is_written(
@@ -533,6 +613,7 @@ def test_a_hosted_guests_build_that_waits_for_the_guests_bound_says_so(tmp_curio
         waits = dataset_selection._waits_for_a_place(GUEST_KEY, "copy-of-a", "the-loader", ran.set, said.append)
     assert waits is True, said
     assert len(said) == 1 and "your" not in said[0] and "guests" in said[0], said
+    assert said == ["The loader is built from this source once one of the guests' Solves in the background ends."], said
     agent_jobs.release_job(others[0])
     started = ran.wait(10)
     assert started, "the build never started once a guest's job ended"
