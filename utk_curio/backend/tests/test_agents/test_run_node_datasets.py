@@ -203,7 +203,8 @@ def test_what_the_chat_says_of_a_run_that_failed_holds_no_key_where_its_end_is_c
     _save_under_an_agent(user, alice_project, _loader("return 1\n"))
     key = _user_dir_key(user)
     spec = projects_storage.read_spec(key, alice_project)
-    spec["dataflow"]["agentAttachments"][0]["sessionId"] = "sess-run-node"
+    session_id = "5e55" * 4
+    spec["dataflow"]["agentAttachments"][0]["sessionId"] = session_id
     projects_storage.write_spec(key, alice_project, spec)
     stderr = at_the_cut(form, 3000, 300, end=True)
 
@@ -218,7 +219,7 @@ def test_what_the_chat_says_of_a_run_that_failed_holds_no_key_where_its_end_is_c
     assert response.status_code == 200, response.get_data(as_text=True)
     response.get_data(as_text=True)
     cards = [
-        part for turn in sessions.read_turns(key, alice_project, "sess-run-node")
+        part for turn in sessions.read_turns(key, alice_project, session_id)
         for part in turn.get("content") or [] if isinstance(part, dict) and part.get("type") == "card"
     ]
     assert cards and cards[-1]["lines"][0].endswith("failed"), cards
