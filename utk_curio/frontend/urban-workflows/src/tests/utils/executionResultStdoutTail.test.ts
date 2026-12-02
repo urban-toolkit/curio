@@ -7,7 +7,7 @@ import { executionResultOutput } from '../../utils/executionResult';
 const OUTPUT = { path: 'art-1', dataType: 'dataframe' };
 
 /** White space as the server reads it: Python's `\s`. */
-const SERVER_SPACE = /[\t\n\v\f\r \x1c-\x1f\x85   -     　]+/;
+const SERVER_SPACE = /[\t\n\v\f\r \x1c-\x1f\x85\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+/;
 
 /** The words of *text*, in order, between white space as the server reads it. */
 function words(text: string): string[] {
@@ -37,7 +37,7 @@ describe("a node's long stdout", () => {
     const piece = ['k3', 'y4'].join('');
     const after = (piece + ' end'.repeat(1000)).slice(0, cap - 1);
     // The last 4000 characters start one character before a U+FEFF.
-    const printed = 'filler '.repeat(10) + 'x﻿' + after;
+    const printed = 'filler '.repeat(10) + 'x\ufeff' + after;
     const { shown } = executionResultOutput({ stdout: [printed], stderr: '', output: OUTPUT });
     const [, , tail] = String(shown.content).split('\n');
 
