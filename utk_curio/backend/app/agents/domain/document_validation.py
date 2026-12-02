@@ -65,6 +65,7 @@ import json
 import logging
 
 from utk_curio.backend.app.agents.domain import agent_text
+from utk_curio.backend.app.agents.domain import kept_text
 
 log = logging.getLogger(__name__)
 
@@ -84,7 +85,9 @@ _DATA_STUB = {"values": [{}]}
 
 
 def _detail(text: object) -> str:
-    return str(text or "").strip()[:_DETAIL_CHARS]
+    """The start of what a validator said, kept by the one rule for a kept
+    text (``kept_text.kept``)."""
+    return kept_text.kept(str(text or "").strip(), None, _DETAIL_CHARS)
 
 
 def _parse_json(content: str) -> tuple[object | None, str | None]:

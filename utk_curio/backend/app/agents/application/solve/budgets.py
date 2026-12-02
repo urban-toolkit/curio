@@ -226,6 +226,16 @@ ATTEMPT_DETAIL_CHARS = 300
 ATTEMPT_STDERR_CHARS = 1200
 
 
+#: The most of a failure a round's record keeps and a correction is told:
+#: the refusal's start, and the end of the failure a pass starts from.
+ERROR_CHARS = 2000
+
+
+#: The most a loader that waits for its source keeps of its last round's
+#: failure (``after``), and of what its Dataset Finder said (``discovery``).
+AFTER_CHARS = 600
+
+
 #: dev/127: the candidate a failed round actually ran, kept ON the attempt so
 #: the transcript can show what was tried. Bounded — a trail is a record, not
 #: a copy of the project (a five-round trail costs tens of KB, not MB).

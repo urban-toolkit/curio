@@ -46,6 +46,7 @@ from utk_curio.backend.app.agents.domain import (
     builtin,
     contracts,
     data_pool_settings,
+    kept_text,
     node_settings,
     plan_topology,
     widget_grammar,
@@ -875,9 +876,11 @@ def _read_json_text(value, schema):
 
 
 def _truncate(text: str) -> str:
+    """A tool's result within :data:`TOOL_RESULT_MAX_CHARS`: a longer one
+    is cut by the one rule for a kept text (``kept_text.kept``) and marked."""
     if len(text) <= TOOL_RESULT_MAX_CHARS:
         return text
-    return text[:TOOL_RESULT_MAX_CHARS] + ("\n" + agent_text.message("tools.result-truncated"))
+    return kept_text.kept(text, None, TOOL_RESULT_MAX_CHARS) + ("\n" + agent_text.message("tools.result-truncated"))
 
 
 # catalog.search bounds (dev/50): plenty for ranking, small enough to never

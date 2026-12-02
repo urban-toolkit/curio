@@ -14,12 +14,17 @@ extractable; neither survives a character slice. This module is the one place
 that reads a traceback, so the strip, the cards and the persisted attempt trail
 can never disagree about what failed.
 
-Pure text in, pure text out: no I/O, no knowledge of nodes, agents or specs.
+Pure text in, pure text out: no knowledge of nodes, agents or specs. A line
+longer than the whole budget is cut by the one rule for a kept text
+(``kept_text.kept``).
 """
 
 from __future__ import annotations
 
 import re
+
+from utk_curio.backend.app.agents.domain import kept_text
+from utk_curio.common import redaction
 
 #: ``File "…/pandas/core/generic.py", line 6206, in __getattr__`` — and the
 #: sandbox's own shorter shapes.
@@ -163,14 +168,14 @@ def _joined_len(lines: list[str]) -> int:
 
 
 def _clip(text: str, limit: int) -> str:
-    """The last resort: one line longer than the whole budget."""
-    if limit <= 1:
-        return text[:limit]
-    cut = text[: limit - 1]
-    space = cut.rfind(" ")
-    if space >= int(limit * 0.8):
-        cut = cut[:space]
-    return cut + "…"
+    """The last resort: one line longer than the whole budget, its start
+    cut where white space stands (``redaction.kept_cut``) and marked with
+    ``…``; a line no white space cuts within the budget is kept as
+    ``kept_text.kept`` keeps it."""
+    cut = redaction.kept_cut(text, None, limit - 1)
+    if cut.strip():
+        return cut + "…"
+    return kept_text.kept(text, None, limit)
 
 
 def summary(raw: object, *, code: object = None, limit: int = 300) -> str:

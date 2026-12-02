@@ -37,6 +37,7 @@ from utk_curio.backend.app.agents.domain.contracts import (
     is_document_at_fault,
 )
 from utk_curio.backend.app.agents.domain import agent_text
+from utk_curio.backend.app.agents.domain import kept_text
 from utk_curio.backend.app.agents.domain import labels
 
 #: The summary kinds emptiness is defined for. A ``VALUE``, a ``dict``, a raster
@@ -46,6 +47,12 @@ COUNTABLE_KINDS = ("table", "geotable")
 _DETAIL_CHARS = 900
 _MAX_SLOTS = 5
 _MAX_COLUMNS_NAMED = 8
+
+
+def _kept(text: str, limit: int = _DETAIL_CHARS) -> str:
+    """The start of a refusal, or of what it quotes, kept to *limit* by the
+    one rule for a kept text (``kept_text.kept``)."""
+    return kept_text.kept(text, None, limit)
 
 
 def row_count(summary: dict | None) -> int | None:
@@ -203,7 +210,7 @@ def null_refusal_text(
     head += (
         ". " + agent_text.message("result-shape.null-advice")
     )
-    return head[:_DETAIL_CHARS]
+    return _kept(head)
 
 
 def _columns_line(summary: dict | None) -> str:
@@ -280,7 +287,7 @@ def refusal_text(
     head += (
         ". " + agent_text.message("result-shape.empty-advice")
     )
-    return head[:_DETAIL_CHARS]
+    return _kept(head)
 
 
 # --- dev/136: the RENDER half of "this produced nothing" ----------------------
@@ -332,7 +339,7 @@ def empty_render_refusal(
         head += (
             ". " + agent_text.message("result-shape.empty-render-advice")
         )
-    return head[:_DETAIL_CHARS]
+    return _kept(head)
 
 
 # --- dev/138: an output that is not there at all ------------------------------
@@ -360,7 +367,7 @@ def declared_conclusion(code: object) -> str:
         for line in lines
         if line.startswith("#") and len(line.lstrip("#").strip()) > 20
     ]
-    return comments[-1][:_QUOTED_COMMENT_CHARS] if comments else ""
+    return _kept(comments[-1], _QUOTED_COMMENT_CHARS) if comments else ""
 
 
 def absent_output_refusal(
@@ -390,4 +397,4 @@ def absent_output_refusal(
             _slot_line(index, row) for index, row in enumerate(rows[:_MAX_SLOTS])
         )
         head += ". " + agent_text.message("result-shape.absent-given", described=described)
-    return head[:_DETAIL_CHARS]
+    return _kept(head)

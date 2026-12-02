@@ -31,6 +31,7 @@ read gives its status, origin, kind and times, no ``message``, and
 
 from __future__ import annotations
 
+from utk_curio.backend.app.agents.domain import kept_text
 from utk_curio.backend.app.agents.domain import labels
 from utk_curio.backend.app.agents.domain import map_edits
 from utk_curio.backend.app.execution import run_text, runtime_journal
@@ -145,7 +146,8 @@ def compose_node_context(
         output = record.get("output") if isinstance(record.get("output"), dict) else {}
         values = {
             "status": status or None,
-            "message": message[-_RUNTIME_MESSAGE_CHARS:] or None,
+            # Its end, kept by the one rule for a kept text (``kept_text.kept``).
+            "message": kept_text.kept(message, None, _RUNTIME_MESSAGE_CHARS, end=True) or None,
             "textWithheld": True if record.get(run_text.WITHHELD) else None,
             "outputType": str(output["dataType"])[:60] if output.get("dataType") else None,
             "origin": str(record["origin"])[:20] if record.get("origin") else None,

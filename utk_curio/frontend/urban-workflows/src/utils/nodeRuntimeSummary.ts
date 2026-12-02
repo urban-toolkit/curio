@@ -173,7 +173,9 @@ export function summarizeNodeOutput(
     const state = runState(data, storeOutput);
     if (state === "error") {
         // The one `content` that IS forwarded: short, runtime-authored, and
-        // exactly what an agent asked "why is this node red?" needs.
+        // exactly what an agent asked "why is this node red?" needs. Its start,
+        // the `…` joined to its last word: the server kept the content holding
+        // none of the run's keys, and a run only the browser makes is handed none.
         return `error: ${truncate(String(output.content ?? "unknown error"), ERROR_CHARS)}${suffix}`;
     }
     if (state === "running") return `running${suffix}`;
