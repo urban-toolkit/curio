@@ -234,6 +234,35 @@ class TestWhatWaitsForAJobsEnd:
         assert ran.wait(timeout=10), "what waited for the refused start never ran"
         assert took == [True], took
 
+    def test_a_job_is_seen_ended_only_once_its_place_is_given_back(self):
+        """From this step's third review: a build refused a place that finds
+        the job it would wait for ended starts again at once, that job's
+        place being free. In a start of several backend processes a job's
+        place is one of the start's (``shared_budgets.Place``), and a job is
+        seen ended (``after_its_end`` keeps nothing) only once its place is
+        given back. The review's head gave it back after the job was seen
+        ended, so a start that saw it ended could still be refused."""
+        job = agent_jobs.register_job(user_key="u", project_id="p", attachment_id="a", kind="solve-batch",
+                                      job_id="w5")
+        entered, go, given_back = threading.Event(), threading.Event(), []
+
+        class _APlaceOfTheStart:
+            def release(self):
+                entered.set()
+                go.wait(5)
+                given_back.append(True)
+
+        job.place = _APlaceOfTheStart()
+        ending = threading.Thread(target=agent_jobs.release_job, args=(job,), daemon=True)
+        ending.start()
+        assert entered.wait(5), "the job's place was never given back"
+        later = threading.Timer(0.2, go.set)
+        later.start()
+        seen = agent_jobs.after_its_end(job, "the loader", lambda: None)
+        assert (seen, given_back) == (False, [True]), (seen, given_back)
+        ending.join(timeout=5)
+        later.join(timeout=5)
+
 
 class TestReconcileBuilderSession:
     def test_solving_without_a_live_execution_becomes_interrupted(self):

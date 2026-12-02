@@ -678,6 +678,7 @@ class TestAPickMadeWhileASolveRuns:
         for it. Its place is free then, and the build starts. The third
         review's head waited for no job, the one it had listed having ended,
         and said the build could not start."""
+        from utk_curio.backend.app.agents.application import dataset_resolution as dr
         from utk_curio.backend.app.agents.application import dataset_selection
         from utk_curio.backend.app.agents.infrastructure import agent_jobs
 
@@ -720,6 +721,8 @@ class TestAPickMadeWhileASolveRuns:
         assert job is not None, "nothing built the loader once the job it waited for ended"
         events = list(agent_jobs.subscribe(job))
         assert h.node_content(h.load) == _reads_each(picked), (events[-1:], h.node_content(h.load))
+        said = (dr.source_record(h.spec(), h.load) or {}).get("next")
+        assert said == "Its Node Builder is writing the loader from this source.", said
 
 
 class TestTheGateHoldsTheCodeToEveryPick:
