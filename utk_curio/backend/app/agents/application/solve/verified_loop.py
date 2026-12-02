@@ -504,8 +504,8 @@ class VerifiedRounds:
         attempt; the caller decides what the next round carries. Each keeps
         the refusal's start by the one rule for a kept text
         (``kept_text.kept``), holding none of *keys*, those of the run whose
-        failure it tells of, or with *anew*, for a refusal that quotes a
-        failure kept before, those looked up since."""
+        failure it tells of, or with *anew*, for a refusal that quotes a text
+        kept before, those looked up since."""
         self.verdict_result = {
             "verdict": "fail",
             "evidence": {"kind": kind, "detail": kept_text.kept(refusal, keys, agents_budgets.ERROR_CHARS, anew=anew)},
@@ -536,6 +536,15 @@ class VerifiedRounds:
         self.previous_keys = self.secrets
         self.refused = evidence.get("kind")
         self.url_evidence = []
+
+    def _inputs_hold_a_key(self) -> bool:
+        """Whether the rows of the node's inputs (``upstreamOutputs``), kept
+        before the round and quoted by a refusal of what it made, hold one of
+        the round's keys in a form the redactor reads: the loop then keeps
+        that refusal by the one rule's *anew* (:meth:`_record_failed_round`),
+        so nothing of those rows is taken out in place."""
+        rows = (self.extra_inputs or {}).get("upstreamOutputs")
+        return bool(rows and self.secrets) and redaction.holds(str(rows), list(self.secrets.values()))
 
     # ── stages: gates before the sandbox ────────────────────────────────────
 
@@ -975,7 +984,9 @@ class VerifiedRounds:
                 self.node_type, document,
                 grammar_id=grammar_id,
             )
-            yield from self._record_failed_round("document-invalid", refusal, keys=self.secrets)
+            yield from self._record_failed_round(
+                "document-invalid", refusal, keys=self.secrets, anew=self._inputs_hold_a_key(),
+            )
             self._carry()
             return CONTINUE
         evidence = self.verdict_result.setdefault("evidence", {})
@@ -1087,7 +1098,7 @@ class VerifiedRounds:
             ),
             upstream_outputs=(self.extra_inputs or {}).get("upstreamOutputs"),
         )
-        yield from self._record_failed_round("empty-result", refusal, keys=self.secrets)
+        yield from self._record_failed_round("empty-result", refusal, keys=self.secrets, anew=self._inputs_hold_a_key())
         self._carry()
         return CONTINUE
 
@@ -1131,7 +1142,7 @@ class VerifiedRounds:
                 summary=summary,
                 upstream_outputs=upstream_rows,
             )
-            yield from self._record_failed_round("empty-result", refusal, keys=self.secrets)
+            yield from self._record_failed_round("empty-result", refusal, keys=self.secrets, anew=self._inputs_hold_a_key())
             self._carry()
             return CONTINUE
         if result_shape.is_empty(summary) and (
@@ -1144,7 +1155,7 @@ class VerifiedRounds:
                     (self.verdict_result.get("evidence") or {}).get("outputDataType") or ""
                 ),
             )
-            yield from self._record_failed_round("empty-result", refusal, keys=self.secrets)
+            yield from self._record_failed_round("empty-result", refusal, keys=self.secrets, anew=self._inputs_hold_a_key())
             self._carry()
             return CONTINUE
         return None

@@ -18,10 +18,11 @@ def kept(
     (``redaction.kept_cut``): holding none of *keys*, those of the run the
     text tells of, or with *anew*, for a text kept before, those looked up
     since. A text no white space cuts within *limit* is kept as the message
-    ``kept-text.unbroken``, which says how many characters it holds. An
-    empty text is kept as nothing."""
+    ``kept-text.unbroken``, which says how many characters it holds, cut by
+    the same rule with *anew*: replaced whole when it holds one of *keys*.
+    An empty text is kept as nothing."""
     whole = "" if text is None else str(text)
     cut = redaction.kept_cut(whole, keys, limit, end=end, anew=anew)
     if cut.strip() or not whole.strip():
         return cut
-    return redaction.kept_cut(agent_text.message("kept-text.unbroken", chars=len(whole)), None, limit)
+    return redaction.kept_cut(agent_text.message("kept-text.unbroken", chars=len(whole)), keys, limit, anew=True)

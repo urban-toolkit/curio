@@ -648,8 +648,9 @@ def kept_cut(
     With *anew*, for a text kept before and *values* looked up since,
     nothing is taken out in place: the text is cut where white space
     stands, and a cut that holds one of *values* is replaced whole. With no
-    values, the cut alone. Nothing when no white space stands where a cut
-    may be."""
+    values, the cut alone. Nothing when the text, once *values* are taken
+    out of it (none with *anew*), is longer than *limit* and no white space
+    stands where a cut may be."""
     out = "" if text is None else str(text)
     secrets = _secrets(values)
     if secrets and not anew:
