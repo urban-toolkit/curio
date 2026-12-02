@@ -147,6 +147,70 @@ class TestRegistry:
         assert agent_jobs.latest_job("u", "a") is None
 
 
+class TestWhatWaitsForAJobsEnd:
+    """Step 5.41 of the agent chat plan, item 1: what waits for a job's end
+    (``agent_jobs.after_its_end``), as the build of a pick made while a Solve
+    runs waits for that Solve. It runs once the job is live no more and its
+    attachment is free, before whoever follows the job hears that it ended;
+    of what waits under one key, the latest alone; and a job that ended
+    keeps nothing and says so."""
+
+    def test_it_runs_once_the_job_is_over_before_its_followers_hear_its_end(self):
+        gate = threading.Event()
+        job = agent_jobs.start_job(
+            user_key="u", project_id="p", attachment_id="a", kind="solve-batch", job_id="w1",
+            events=_gen([("a", {}), ("done", {})], gate=gate),
+        )
+        ran: list = []
+
+        def _then(name):
+            def _run():
+                agent_jobs.check_can_start("u", "a")  # the job holds its attachment no more
+                ran.append((name, job.live))
+            return _run
+
+        assert agent_jobs.after_its_end(job, "the loader", _then("first")) is True
+        assert agent_jobs.after_its_end(job, "the loader", _then("latest")) is True
+        assert agent_jobs.after_its_end(job, "another loader", _then("other")) is True
+        followed = agent_jobs.subscribe(job)
+        assert next(followed) == ("a", {})  # followed from before its end
+        gate.set()
+        assert list(followed) == [("done", {})]
+        assert ran == [("latest", False), ("other", False)], ran
+        job.thread.join(timeout=5)
+
+    def test_a_job_that_ended_keeps_nothing(self):
+        job = agent_jobs.start_job(
+            user_key="u", project_id="p", attachment_id="a", kind="solve-batch", job_id="w2",
+            events=_gen([("done", {})]),
+        )
+        job.thread.join(timeout=5)
+        ran: list = []
+        assert agent_jobs.after_its_end(job, "the loader", lambda: ran.append("late")) is False
+        assert ran == []
+
+    def test_what_fails_after_a_job_neither_stops_the_rest_nor_keeps_its_followers_waiting(self, caplog):
+        gate = threading.Event()
+        job = agent_jobs.start_job(
+            user_key="u", project_id="p", attachment_id="a", kind="solve-batch", job_id="w3",
+            events=_gen([("a", {}), ("done", {})], gate=gate),
+        )
+        ran: list = []
+
+        def _fails():
+            raise RuntimeError("the build could not start")
+
+        agent_jobs.after_its_end(job, "first", _fails)
+        agent_jobs.after_its_end(job, "second", lambda: ran.append("second"))
+        followed = agent_jobs.subscribe(job)
+        assert next(followed) == ("a", {})  # followed from before its end
+        gate.set()
+        assert list(followed) == [("done", {})]
+        assert ran == ["second"], ran
+        assert any("the build could not start" in record.getMessage() for record in caplog.records), caplog.text
+        job.thread.join(timeout=5)
+
+
 class TestReconcileBuilderSession:
     def test_solving_without_a_live_execution_becomes_interrupted(self):
         session = {"phase": "solving", "solveExecutionId": "dead", "solvingSince": 1.0,

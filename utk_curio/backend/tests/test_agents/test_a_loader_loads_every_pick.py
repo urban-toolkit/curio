@@ -22,11 +22,23 @@ what sent it to its card. Picks named nowhere on it, as with a goal that writes
 no such id, or a pick made while the listing could not be read, are loaded all
 the same.
 
+Step 5.41, the cases #1703's review left: a pick made while a Solve runs is
+built once that Solve ends, as Solve this node, as a pick outside a Solve is
+built at once; a pick the Data Catalog no longer lists is not handed to the
+builder; the refusal of code that leaves a pick out names no field of the
+builder's inputs, since a Solve that writes without running shows it to the
+user; and one check of the gate reads the listing again at most once, and a
+read again that fails says what still judges.
+
 Names main lacks are read inside each test, so the module imports on main and
 each test fails at its own check.
 """
 
 from __future__ import annotations
+
+import json
+import logging
+import threading
 
 import pytest
 
@@ -34,9 +46,11 @@ from utk_curio.backend.app.agents.application.solve import budgets
 from utk_curio.backend.app.datasets.domain.code_refs import dataset_widget_ids
 from utk_curio.backend.tests._support.agent_routes import _auth
 from utk_curio.backend.tests.test_agents.test_dataset_discovery_routes import (
+    WAIT_S,
     _a_dataset,
     _Harness,
     _solve_this_node,
+    _start_on_a_thread,
     _the_loader_holds,
 )
 from utk_curio.backend.tests.test_agents.test_finder_candidates_usable import _catalog_candidates
@@ -94,6 +108,57 @@ def _the_loaders_calls(h) -> list[str]:
     the loader's (``dl_calls``) every call whose inputs name the loader, the
     call of the node below it among them, which names it upstream."""
     return [frame for frame in h.dl_calls if (_inputs(frame).get("nodeContext") or {}).get("nodeId") == h.load]
+
+
+def _handed(frame: str) -> list:
+    """The ids of the picks the builder's call *frame* is handed
+    (``sourceGrounding``'s ``confirmedSource``), in their order."""
+    confirmed = (_inputs(frame).get("sourceGrounding") or {}).get("confirmedSource") or {}
+    return [pick.get("datasetId") for pick in confirmed.get("picks") or []]
+
+
+def _a_pick_of(h, dataset_ids):
+    """The user's pick of the Data Catalog rows *dataset_ids* on the card of
+    the loader's Dataset Finder, as another tab posts it, which starts what a
+    pick starts: run it later, and it answers ``{"status", "body"}``."""
+    finder = h.finder_attachment_id()
+
+    def _pick():
+        r = h.client.post(
+            f"/api/agents/projects/{h.pid}/attachments/{finder}/dataset-selection",
+            json={"picks": [{"lane": "catalog", "key": dataset_id} for dataset_id in dataset_ids]},
+            headers=_auth(h.token),
+        )
+        return {"status": r.status_code, "body": r.get_json()}
+
+    return _pick
+
+
+def _during_the_build_of(h, monkeypatch, node_id, request) -> dict:
+    """Run *request* when the builder of *node_id* is first asked for that
+    node's own code (its framed task carries the node's goal under
+    ``intent``), in the middle of a Solve's pass: on a thread of its own, as
+    another tab's request runs, while the pass waits for it. Every call is
+    then answered as before. Returns its answer, filled once it ran."""
+    from utk_curio.backend.app.agents.infrastructure import providers
+
+    goal = next(n.get("goal") for n in h.spec()["dataflow"]["nodes"] if n.get("id") == node_id)
+    mark = '"intent": ' + json.dumps(goal, ensure_ascii=False)
+    ask = providers.run_chat_turn
+    answer: dict = {}
+    started: list = []
+
+    def _asked(config, messages, **kwargs):
+        frame = (messages[-1].get("content") if messages else "") or ""
+        if not started and "[delegated task" in frame and mark in frame:
+            started.append(node_id)
+            ended = threading.Event()
+            _start_on_a_thread(request, answer, ended)
+            assert ended.wait(WAIT_S), "the request on the other thread never ended"
+        return ask(config, messages, **kwargs)
+
+    monkeypatch.setattr(providers, "run_chat_turn", _asked)
+    return answer
 
 
 #: Each place that builds a loader from the source picked for it, as a person
@@ -309,6 +374,107 @@ class TestALoaderLoadsEveryPick:
         result = r.get_json()["results"][h.load]
         assert (result.get("status"), h.node_content(h.load)) == ("solved", _reads_each(picked)), result
 
+    @pytest.mark.parametrize("entry", ["Solve this node", "a Solve that writes without running"])
+    def test_its_builder_is_handed_only_the_picks_the_data_catalog_still_lists(
+        self, client, user_and_token, tmp_curio, monkeypatch, entry
+    ):
+        """Step 5.41, from #1703's review: the user picks two datasets, then
+        deletes the second from the Data Catalog, which lists it no more. The
+        gate holds the code to the first alone, since no code can load the
+        deleted one, and the loader's builder is handed the first alone
+        (``sourceGrounding``'s ``confirmedSource``), by the verified rounds as
+        by a Solve that writes without running. Main handed it both, so it
+        was told to load a dataset the Data Catalog does not hold."""
+        from utk_curio.backend.app.agents.application.turns import grounding
+
+        user, token = user_and_token
+        picked, offer = _offered(user, 2)
+        h = _Harness(client, user, token, monkeypatch, discover_replies=[offer], dl_replies=[_reads_each(picked[:1])])
+        h.solve()
+        _picks(h, picked, monkeypatch)
+        listed = grounding._catalog_listing_items
+
+        def _the_second_deleted(project_id, user=None):
+            items = listed(project_id, user=user)
+            return None if items is None else [item for item in items if item.get("id") != picked[1]]
+
+        monkeypatch.setattr(grounding, "_catalog_listing_items", _the_second_deleted)
+        if entry == "Solve this node":
+            ENTRIES[entry](h)
+        else:
+            r = client.post(f"/api/agents/projects/{h.pid}/attachments/{h.att}/solve", json={"verify": False},
+                            headers=_auth(token))
+            assert r.status_code == 200, r.get_data(as_text=True)
+        calls = _the_loaders_calls(h)
+        assert calls, "the loader's builder was never asked"
+        assert _handed(calls[0]) == picked[:1], _handed(calls[0])
+
+    def test_the_refusal_a_solve_that_writes_without_running_shows_names_no_field_of_its_inputs(
+        self, client, user_and_token, tmp_curio, monkeypatch
+    ):
+        """Step 5.41, from #1703's review: a Solve that writes without running
+        shows the user the refusal of code that leaves a pick out as the
+        loader's error, so it names the picks left out in words a user reads,
+        and no field of the builder's inputs. Main's named
+        ``sourceGrounding.confirmedSource``."""
+        user, token = user_and_token
+        picked, offer = _offered(user)
+        h = _Harness(client, user, token, monkeypatch, discover_replies=[offer], dl_replies=[_reads_each(picked[:1])])
+        h.solve()
+        _picks(h, picked, monkeypatch)
+        r = client.post(f"/api/agents/projects/{h.pid}/attachments/{h.att}/solve", json={"verify": False},
+                        headers=_auth(token))
+        assert r.status_code == 200, r.get_data(as_text=True)
+        error = str(r.get_json()["results"][h.load].get("error"))
+        assert [dataset_id for dataset_id in picked if dataset_id in error] == picked[1:], error
+        assert "sourceGrounding" not in error and "confirmedSource" not in error, error
+
+
+class TestAPickMadeWhileASolveRuns:
+    """Step 5.41 of the agent chat plan, item 1, from #1703's review: a pick
+    made while a Solve of the whole plan runs is built once that Solve ends,
+    as a pick outside a Solve is built at once (Solve this node, started by
+    ``dataset_selection._delegate_confirmed_fetch``), never beside it."""
+
+    @pytest.fixture(autouse=True)
+    def _six_actions(self, monkeypatch):
+        monkeypatch.setattr(budgets, "SIMULATE_MAX_ACTIONS", 6)
+
+    def test_the_loader_loads_a_pick_made_while_a_solve_builds_the_node_below_it(
+        self, client, user_and_token, tmp_curio, monkeypatch
+    ):
+        """The loader holds code that loads the first of two datasets, picked
+        before. A Solve of the whole plan leaves the loader as it is and
+        builds the node below it; while it does, the user picks both
+        datasets. Once the Solve ends, the loader is built from the pick with
+        no other ask: its first code is refused for leaving the second out,
+        its builder is handed both, and its code loads both. Main started no
+        build (the running Solve, it said, picks the loader up on its next
+        pass), and the Solve left the loader as it was, so its code loaded the
+        first alone until the user solved it."""
+        from utk_curio.backend.app.agents.infrastructure import agent_jobs
+
+        user, token = user_and_token
+        picked, offer = _offered(user, 2)
+        h = _Harness(client, user, token, monkeypatch, discover_replies=[offer], dl_replies=[_reads_each(picked)])
+        h.solve()
+        _picks(h, picked[:1], monkeypatch)
+        _the_loader_holds(h, content=_reads_each(picked[:1]))
+        answer = _during_the_build_of(h, monkeypatch, h.stats, _a_pick_of(h, picked))
+        h.solve()
+        assert answer.get("status") == 200, answer
+        assert (answer["body"].get("delegated") or {}).get("status") == "session-running", answer["body"]
+        builder = h.node_builder_attachment_id()
+        assert builder, "the loader has no Node Builder"
+        job = agent_jobs.latest_job(h.ukey, builder)
+        assert job is not None, "nothing built the loader once the Solve ended"
+        events = list(agent_jobs.subscribe(job))
+        assert h.node_content(h.load) == _reads_each(picked), (events[-1:], h.node_content(h.load))
+        calls = _the_loaders_calls(h)
+        assert len(calls) == 1 and _handed(calls[0]) == picked, [_handed(frame) for frame in calls]
+        reason = str(answer["body"]["delegated"].get("reason"))
+        assert "once the running Solve ends" in reason, reason
+
 
 class TestTheGateHoldsTheCodeToEveryPick:
     """The gate's rule, given the picks as a Solve's write without a run
@@ -479,3 +645,107 @@ class TestTheGateHoldsTheCodeToEveryPick:
                 f'libraries = pd.read_csv("{path}")\nreturn [parks, schools, libraries]')
         verdict = sg.check_grounding(code, "python", ctx)
         assert verdict.ok, verdict.violations
+
+    @pytest.mark.parametrize("read_again", ["lists the two", "fails"])
+    def test_one_check_reads_the_listing_again_at_most_once(self, tmp_curio, read_again):
+        """Step 5.41, from #1703's review: the listing the rounds hold lacks
+        one pick, so the gate reads the listing again for it, and the code
+        leaves out another pick, which the gate reads the listing again for
+        before it refuses the code. One check reads it once, and that read,
+        or the listing the rounds hold when it fails, judges both: the code
+        is refused, naming the pick it leaves out. Main read it twice."""
+        from utk_curio.backend.app.agents.application import source_grounding as sg
+
+        reads: list = []
+        again = (self.PARKS, self.LIBRARIES) if read_again == "lists the two" else "fails"
+        ctx = self._ctx(listed=(self.PARKS, self.LIBRARIES), read_again=again, reads=reads)
+        verdict = sg.check_grounding(f'parks = curio_load_data("{self.PARKS}")\nreturn parks', "python", ctx)
+        named = [i for i in (self.PARKS, self.SCHOOLS, self.LIBRARIES) if any(i in v for v in verdict.violations)]
+        assert named == [self.LIBRARIES], verdict.violations
+        assert len(reads) == 1, reads
+
+    def test_the_refusal_names_what_the_user_picked_in_words_a_user_reads(self, tmp_curio):
+        """Step 5.41, from #1703's review: a Solve that writes without running
+        shows the user this refusal, so it says what the user picked, and
+        names no field of the builder's inputs. Main's named
+        ``sourceGrounding.confirmedSource``."""
+        from utk_curio.backend.app.agents.application import source_grounding as sg
+
+        verdict = sg.check_grounding(f'parks = curio_load_data("{self.PARKS}")\nreturn parks', "python", self._ctx())
+        refusal = next((v for v in verdict.violations if self.SCHOOLS in v), "")
+        assert "which the user picked for this loader" in refusal, verdict.violations
+        assert "sourceGrounding" not in refusal and "confirmedSource" not in refusal, refusal
+
+
+@pytest.mark.parametrize("message, values", [
+    ("grounding.picks-left-out", {"left": "'parks'"}),
+    ("grounding.not-tied-to-the-picked-loader", {"read_at": "line 1", "dataset": "'parks'", "title": "Parks"}),
+])
+def test_a_refusal_about_the_users_pick_names_no_field_of_the_builders_inputs(tmp_curio, message, values):
+    """Step 5.41, from #1703's review: each refusal that holds a loader's code
+    to what the user picked says so in words a user reads, as a Solve that
+    writes without running shows them, and names no field: no dotted path and
+    no name written in camel case. Main's named the field the builder's
+    inputs hand the picks in (``sourceGrounding.confirmedSource``)."""
+    import re
+
+    from utk_curio.backend.app.agents.domain import agent_text
+
+    text = agent_text.message(message, **values)
+    assert "the user picked for this loader" in text, text
+    fields = re.findall(r"\b[A-Za-z]+(?:\.[A-Za-z]+)+\b|\b[a-z]+[A-Z][A-Za-z]*\b", text)
+    assert fields == [], (fields, text)
+
+
+class TestAReadAgainThatFails:
+    """Step 5.41, from #1703's review: a read of the Data Catalog listing
+    again that fails, a build's before its gate refuses code or a Solve's
+    before a node's rounds, leaves the listing read before to judge, and its
+    warning says so, never that catalog paths are treated as unknown this
+    run, which a first read that fails says. Main said that of both."""
+
+    @pytest.fixture()
+    def _the_catalog_cannot_be_read(self, monkeypatch):
+        from utk_curio.backend.app.datasets.application.catalog_service import DatasetCatalogService
+
+        def _list_catalog(self, *args, **kwargs):
+            raise RuntimeError("the Data Catalog cannot be read")
+
+        monkeypatch.setattr(DatasetCatalogService, "list_catalog", _list_catalog)
+
+    @staticmethod
+    def _said(caplog, read) -> list[str]:
+        """What the grounding logs while *read*, a read that fails, reads."""
+        from utk_curio.backend.app.agents.application.turns import grounding
+
+        caplog.clear()
+        with caplog.at_level(logging.WARNING, logger=grounding.__name__):
+            assert read() is None
+        return [record.getMessage() for record in caplog.records if record.name == grounding.__name__]
+
+    @pytest.mark.parametrize("reader", ["a build's", "a Solve's"])
+    def test_its_warning_says_the_listing_read_before_stands(
+        self, tmp_curio, caplog, _the_catalog_cannot_be_read, reader
+    ):
+        from utk_curio.backend.app.agents.application.turns import grounding
+
+        if reader == "a build's":
+            read = grounding._catalog_reader("p-1")
+        else:
+
+            def read():
+                return grounding._listing_read_again("4242", "p-1", {}, grounding.UnavailableRows(), user=None)
+
+        said = self._said(caplog, read)
+        assert said, "the read again that failed said nothing"
+        assert not any("treated as unknown" in line for line in said), said
+        assert all("again" in line for line in said), said
+
+    def test_a_first_read_that_fails_says_catalog_paths_are_unknown_this_run(
+        self, tmp_curio, caplog, _the_catalog_cannot_be_read
+    ):
+        """Guard, green on main."""
+        from utk_curio.backend.app.agents.application.turns import grounding
+
+        said = self._said(caplog, lambda: grounding._catalog_listing_items("p-1"))
+        assert any("treated as unknown" in line for line in said), said

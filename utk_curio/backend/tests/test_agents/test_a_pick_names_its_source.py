@@ -34,7 +34,9 @@ reads one way with its version or without in every reading of a pick (step
 5.36).
 
 A widget takes a pick no other Data widget holds, at the pick as after a
-download fails (step 5.39).
+download fails (step 5.39). Once there is none, a widget of several takes a
+pick that a widget beside them holds before it keeps an id no listing holds
+(step 5.41).
 
 Names main lacks are read inside each test, so the module imports on main and
 each test fails at its own check.
@@ -762,12 +764,20 @@ class TestAWidgetBesideThemHoldsAPicksDatasetInItsOtherSpelling:
     widget holds with its version counted as held by none: the widget took
     it, and two widgets held one dataset. Ids read one way there too."""
 
-    def test_the_widget_whose_download_failed_keeps_its_id(self):
+    def test_the_widget_whose_download_failed_takes_the_pick_no_widget_holds(self):
+        """The picks left after the download failed are the dataset the third
+        widget holds with its version, then one no widget holds: the widget
+        takes the second, read bare, and the goal names what each widget
+        holds and, after them, the pick no widget took. Step 5.41 gives the
+        widget the first only when no pick is left that no widget holds
+        (``TestAWidgetNoFreePickIsLeftFor``)."""
         spec = _spec(f"Load {TYPO} and {OTHER}", widgets=[("data", TYPO), ("more", OTHER), ("third", f"{PICK3}@1")])
-        dr.record_selection(spec, "f1", [_catalog_pick(PICK), _downloading("a"), _catalog_pick(PICK3)], listing={PICK3})
+        picks = [_catalog_pick(PICK), _downloading("a"), _catalog_pick(PICK3), _catalog_pick(PICK2)]
+        dr.record_selection(spec, "f1", picks, listing={PICK3})
         dr.settle_failed_downloads(spec, {"job-a": "the portal answered 404"})
         node = _loader(spec, "n1")
-        assert (_held(node), node["goal"]) == ([PICK, OTHER, f"{PICK3}@1"], f"Load {PICK} and {OTHER}"), node
+        assert _held(node) == [PICK, PICK2, f"{PICK3}@1"], node["metadata"]
+        assert node["goal"] == f"Load {PICK} and {PICK2} and {PICK3}", node["goal"]
 
     @pytest.mark.parametrize("spelling", ["as picked", "with its version"])
     def test_a_widget_whose_download_failed_takes_the_dataset_it_held_when_no_other_widget_holds_it(self, spelling):
@@ -860,3 +870,32 @@ class TestAPickOfADatasetAWidgetBesideHolds:
         dr.record_selection(spec, "f1", picks, listing={LISTED})
         dr.settle_failed_downloads(spec, {"job-a": "the portal answered 404"})
         assert _held(_loader(spec, "n1")) == [LISTED, LISTED], _loader(spec, "n1")["metadata"]
+
+
+class TestAWidgetNoFreePickIsLeftFor:
+    """Step 5.41 of the agent chat plan, item 2, from #1703's review: of the
+    Data widgets that held what sent the loader to its card, an id no listing
+    holds, one that no pick no widget holds is left for kept that id, when
+    the only other pick was a dataset a widget beside them holds: the loader
+    showed a widget that names no dataset. It takes that pick now, as the
+    loader's one such widget does, at the pick as after a download fails:
+    a widget that names a dataset another widget holds still loads, and one
+    that names none never does. A widget for which no pick is left at all, as
+    every pick is another such widget's, keeps what it holds (step 5.33)."""
+
+    def test_at_the_pick_it_takes_the_pick_a_widget_beside_holds(self):
+        spec = _spec(f"Load {TYPO} and {OTHER} beside {LISTED}",
+                     widgets=[("data", TYPO), ("more", OTHER), ("other", LISTED)])
+        dr.record_selection(spec, "f1", [_catalog_pick(PICK), _catalog_pick(LISTED)], listing={LISTED})
+        node = _loader(spec, "n1")
+        assert _held(node) == [PICK, LISTED, LISTED], node["metadata"]
+        assert node["goal"] == f"Load {PICK} and {LISTED} beside {LISTED}", node["goal"]
+
+    def test_after_its_download_failed_it_takes_the_pick_a_widget_beside_holds(self):
+        """The case #1698's review left it keeping its id, as the dataset the
+        third widget holds with its version is read bare."""
+        spec = _spec(f"Load {TYPO} and {OTHER}", widgets=[("data", TYPO), ("more", OTHER), ("third", f"{PICK3}@1")])
+        dr.record_selection(spec, "f1", [_catalog_pick(PICK), _downloading("a"), _catalog_pick(PICK3)], listing={PICK3})
+        dr.settle_failed_downloads(spec, {"job-a": "the portal answered 404"})
+        node = _loader(spec, "n1")
+        assert (_held(node), node["goal"]) == ([PICK, PICK3, f"{PICK3}@1"], f"Load {PICK} and {PICK3}"), node
