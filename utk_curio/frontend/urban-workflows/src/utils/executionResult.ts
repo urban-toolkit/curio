@@ -9,15 +9,19 @@ import { formatDate, mapTypes } from "./formatters";
 /** Show at most the last 4000 characters of stdout: a runaway log loop must not lock the panel. */
 const STDOUT_CAP = 4000;
 
+/** White space as the server reads it, Python's `\s`, where it cuts a kept text. */
+const SERVER_SPACE = /[\t\n\v\f\r \x1c-\x1f\x85   -     　]/;
+
 /**
- * At most the last `cap` characters of `text`, from just past white space, as
- * the server cuts a kept text (`redaction.cut_at_space`): each word shown is a
- * word the node printed whole. Empty when no white space stands within them.
+ * At most the last `cap` characters of `text`, from just past white space as
+ * the server reads it, as the server cuts a kept text
+ * (`redaction.cut_at_space`): each word shown is a word the node printed
+ * whole. Empty when no such white space stands within them.
  */
 function tailFromSpace(text: string, cap: number): string {
     if (text.length <= cap) return text;
     const rest = text.slice(text.length - cap - 1);
-    const at = rest.search(/\s/);
+    const at = rest.search(SERVER_SPACE);
     return at < 0 ? "" : rest.slice(at + 1);
 }
 
