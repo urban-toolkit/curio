@@ -419,21 +419,25 @@ class JobRegistry:
 
     @staticmethod
     def _end(job: Job, status: str) -> None:
-        """End *job*: it is live no more and its place in its user's cap is
-        given back, in one step that whoever finds it ended waits for
-        (:meth:`after_its_end`), so a start that finds it ended finds its
-        place free; then what waits for its end runs, and then whoever follows
-        it hears that it ended. What waits runs on a thread of its own:
-        whoever ends a job, a refused start among them, may hold a lock it
-        takes (:meth:`_after_the_end`)."""
+        """End *job*: its place in its user's cap is given back, and then it
+        is live no more, so whoever finds it ended finds its place free, a
+        reader that takes no lock of it (``live_jobs``) too. Both are one step
+        under the job's lock, which :meth:`after_its_end`, :meth:`publish` and
+        :meth:`subscribe` wait for, the places' own lock among it in a start of
+        several processes. Then what waits for its end runs, and then whoever
+        follows it hears that it ended. What waits runs on a thread of its
+        own: whoever ends a job, a refused start among them, may hold a lock
+        it takes (:meth:`_after_the_end`)."""
         with job.lock:
-            job.status = status
-            job.finished_at = time.time()
-            job.heartbeat_at = job.finished_at
-            waiting = list(job.waiting.values())
-            job.waiting.clear()
-            if job.place is not None:
-                job.place.release()
+            try:
+                if job.place is not None:
+                    job.place.release()
+            finally:
+                job.status = status
+                job.finished_at = time.time()
+                job.heartbeat_at = job.finished_at
+                waiting = list(job.waiting.values())
+                job.waiting.clear()
         if not waiting:
             JobRegistry._tell_its_end(job)
             return
