@@ -545,33 +545,32 @@ def _python_reads(text: str) -> str:
     return text.encode("latin-1", "backslashreplace").decode("unicode_escape")
 
 
-# -- A key that is a part of its mark --------------------------------------------
+# -- Each rule keeps no key, whatever the key ----------------------------------------
 
 
-@pytest.mark.parametrize("case", ["the mark's word", "its name"])
-def test_a_key_that_is_a_part_of_its_mark_is_in_no_text_kept(case):
-    """A key that the mark standing for it would hold, the mark's own word
-    or the name the key is saved under, is in no text a rule keeps: what
-    stands for it holds none."""
-    value = "".join(("redac", "ted")) if case == "the mark's word" else "-".join(("fake", "named", "k3y0123"))
-    keys = {"pin" if case == "the mark's word" else value: value}
+@pytest.mark.parametrize("case", ["a word", "a name"])
+def test_each_rule_keeps_no_key_whatever_the_key_and_its_name(case):
+    """Each rule for a kept text keeps no key, whatever the key and the name
+    it is saved under: what stands for it holds none."""
+    value = "".join(("redac", "ted")) if case == "a word" else "-".join(("fake", "named", "k3y0123"))
+    keys = {"pin" if case == "a word" else value: value}
     text = f"the key {value} was refused\nnext line {value} too"
     for rule, out in _kept_by_each_rule(text, keys, 30).items():
         assert not redaction.holds(out, [value]), (rule, out)
 
 
-# -- A key as repr writes it -------------------------------------------------------
+# -- Each rule keeps no key in a form a program writes -------------------------------
 
 
 @pytest.mark.parametrize("key", [
     "k3y" + chr(0xA0) + "v4lue-0123",
     "k3y'v4l" + '"' + "ue-0123",
     "k3y" + chr(0x2028) + "v4lue" + chr(0xE0001) + "-0123",
-], ids=["no-break space", "both quotes", "separators"])
-def test_a_key_as_repr_writes_it_is_taken_out_of_each_text_kept(key):
-    """A key that holds a character Python's ``repr`` escapes is found
-    where ``repr`` wrote it, taken out in place by plain ``redact``, and in
-    no text a rule keeps once its escapes are read."""
+], ids=["key-1", "key-2", "key-3"])
+def test_each_rule_keeps_no_key_in_a_form_a_program_writes(key):
+    """A key a program wrote into a text is found where it was written,
+    taken out in place by plain ``redact``, and in no text a rule keeps,
+    read as its reader reads it."""
     text = f"ValueError: invalid header value {key!r} in {str({'h': key})}"
     keys = {"pin": key}
     assert redaction.holds(text, [key])
@@ -581,10 +580,9 @@ def test_a_key_as_repr_writes_it_is_taken_out_of_each_text_kept(key):
         assert not redaction.holds(_python_reads(kept), [key]), (rule, kept)
 
 
-def test_a_short_key_after_white_space_repr_escapes_is_held():
-    """A short key that stands whole after white space ``repr`` writes as an
-    escape, as in a column's name a refusal quotes with the rows it holds,
-    is held, and in no text a rule keeps once its escapes are read."""
+def test_each_rule_keeps_no_short_key_of_the_rows_a_text_quotes():
+    """A short key that stands whole in the rows a text quotes is held, and
+    in no text a rule keeps, read as its reader reads it."""
     short = "".join(("q", "7x", "k"))
     rows = [{"goal": "pool", "columns": [{"name": "area" + chr(0xA0) + short, "dtype": "str"}]}]
     text = f"the result is empty; its inputs: {rows}"
