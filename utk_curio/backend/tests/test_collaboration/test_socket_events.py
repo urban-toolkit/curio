@@ -90,18 +90,20 @@ def test_a_doc_message_reaches_the_clients_after_one_whose_send_raises(doc_app, 
     """A relay puts a doc message to each client of a room in turn, and the
     send to one raises, as when its connection went away mid-send. Each
     client after it in the room gets the message all the same, and the
-    relay returns. Before, the first send that raised ended the relay: every
-    client after it lacked the change, and the send's error reached the
-    doc's relay, which then skipped what follows it."""
+    relay returns the one it failed. Before, the first send that raised
+    ended the relay: every client after it lacked the change, and the
+    send's error reached the doc's relay, which then skipped what follows
+    it."""
     from utk_curio.backend import extensions
     from utk_curio.backend.config import COLLAB_NAMESPACE
 
     _application, socketio = doc_app
     assert socketio is not None, "every backend serves Socket.IO"
     server = socketio.server
+    sids = {}
     for eio_sid in ("first-socket", "gone-socket", "last-socket"):
-        sid = server.manager.connect(eio_sid, COLLAB_NAMESPACE)
-        server.enter_room(sid, "a-room", namespace=COLLAB_NAMESPACE)
+        sids[eio_sid] = server.manager.connect(eio_sid, COLLAB_NAMESPACE)
+        server.enter_room(sids[eio_sid], "a-room", namespace=COLLAB_NAMESPACE)
     put: list = []
 
     def send_packet(eio_sid, pkt):
@@ -112,12 +114,11 @@ def test_a_doc_message_reaches_the_clients_after_one_whose_send_raises(doc_app, 
     monkeypatch.setattr(server.eio, "send_packet", send_packet)
 
     try:
-        extensions.emit_whole(socketio, "a-doc-event", {"message": b"\x00\x02\x01x"}, namespace=COLLAB_NAMESPACE,
-                              to="a-room")
-        raised = None
+        failed = extensions.emit_whole(socketio, "a-doc-event", {"message": b"\x00\x02\x01x"},
+                                       namespace=COLLAB_NAMESPACE, to="a-room")
     except ConnectionError as exc:
-        raised = exc
+        failed = exc
 
-    assert "last-socket" in put, f"a send that raised kept the clients after it from the message: {raised!r}"
+    assert "last-socket" in put, f"a send that raised kept the clients after it from the message: {failed!r}"
     assert "first-socket" in put
-    assert raised is None, f"the relay raised: {raised!r}"
+    assert failed == [sids["gone-socket"]], f"the relay did not name the one client it failed: {failed!r}"

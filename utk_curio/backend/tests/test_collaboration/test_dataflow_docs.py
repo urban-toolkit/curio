@@ -2536,6 +2536,30 @@ def test_a_writers_change_whose_relay_raises_and_whose_file_write_fails_is_writt
     assert len(history.points(room.owner_key, room.project_id)) > points, "the history has no point of the change"
 
 
+def test_a_tab_whose_sync_answer_cannot_be_sent_is_not_told_it_synced(room, monkeypatch):
+    """bob's tab holds the doc open, and alice's tab starts its sync, but
+    each send of the server's answer to it raises, as when its connection
+    went away mid-send. Her start is not answered as synced, so her tab
+    starts again rather than edit a doc it never got. A guard of the relay
+    that goes on to every other tab past a send that raises: the answer to
+    a sync, sent to its one tab, still fails the start."""
+    bob = room.tab("bob")
+    assert bob.sync()["ok"] is True  # the doc is open
+    alice = room.tab("alice")
+    refused: list = []
+
+    def failing(eio_sid, pkt):
+        refused.append(eio_sid)
+        raise ConnectionError("the socket went away mid-send")
+
+    monkeypatch.setattr(room.socketio.server, "_send_eio_packet", failing)
+
+    ack = alice.sync()
+
+    assert refused, "no answer was sent to her tab"
+    assert ack.get("ok") is not True, f"her tab was told it synced: {ack}"
+
+
 def test_a_grown_doc_built_anew_keeps_what_the_file_lacks_through_a_write_outside_it(room, monkeypatch):
     """alice's tabs typed and took out forty lines, so her doc grew, and her
     last change was logged, not yet in the file, when the backend stopped.
