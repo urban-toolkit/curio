@@ -909,7 +909,6 @@ def _built_once_it_ends(user_key: str, project_id: str, finder: str | None, node
                 if outcome.get("status") == SOLVE_RUNNING:
                     _say(_what_comes_next(user_key, rows, state, outcome, None))
                     _builds_once_the_work_ends(user_key, project_id, finder, node_id, rows, state, guest=guest)
-                    return
                 if outcome.get("httpStatus") != 429:
                     break
                 until = waited.setdefault("until", time.monotonic() + PLACE_WAIT_S)
