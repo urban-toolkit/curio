@@ -28,27 +28,77 @@ its own (:func:`start_turn`): one turn of an attachment at a time, as one
 Solve is, and none refused for the account's other turns, since the turns of
 an attachment wait for each other instead (``turns/turn_jobs.py``), and asks
 to different attachments run side by side.
+
+Hosted guests share one account. Each one's jobs count on their own, as a
+signed-in user's do, and every guest's together count in one bound of theirs
+(:data:`MAX_ACTIVE_GUEST_JOBS`, :func:`_bounds`).
 """
 
 from __future__ import annotations
 
+import threading
 import time
 from typing import Any, Callable, Iterator
 
 from utk_curio.backend.app.collaboration import owner_guard
-from utk_curio.backend.app.common.job_registry import Job, JobRefused, JobRegistry
+from utk_curio.backend.app.common.job_registry import Bound, Job, JobRefused, JobRegistry
 
 JOB_KINDS = ("solve-batch", "solve-node")
 
 #: Backpressure: concurrent live jobs per user (each drives ≤3 sandbox runs),
-#: in every backend process of a start that runs several.
+#: in every backend process of a start that runs several. A hosted guest's
+#: count on their own, though every guest shares one account.
 MAX_ACTIVE_JOBS_PER_USER = 2
+#: Every hosted guest's live jobs together, in every backend process of a
+#: start that runs several: the bound that keeps the guests' jobs on a server
+#: few, as the account's cap did while every guest's jobs counted in it.
+MAX_ACTIVE_GUEST_JOBS = 8
+#: The group of that bound (``JobRefused.group`` of its refusal).
+GUESTS = "guests"
+#: How often a wait for a place looks for one another backend process freed
+#: (:func:`after_a_place`).
+PLACE_LOOK_S = 1.0
 #: A finished job stays subscribable this long so a reload can replay it.
 FINISHED_TTL_SECONDS = 15 * 60
 #: The bounded event log per job (a 25-node batch with rounds fits easily).
 MAX_EVENTS_PER_JOB = 2000
 
 __all__ = ["JobRefused"]
+
+
+def _hosted_guest_visitor(user_key: str) -> tuple[bool, str | None]:
+    """Whether a job of *user_key* is a hosted guest's, on the shared guest
+    account of a Curio with sign-in, and the visitor the request or the run
+    serves, as ``visitor_copies.served_visitor`` names them (a digest of
+    their sign-in, never the sign-in), or None for a run that serves none."""
+    from utk_curio.backend import config
+    from utk_curio.backend.app.common.user_storage import GUEST_KEY
+    from utk_curio.backend.app.projects import visitor_copies
+
+    if user_key != GUEST_KEY or config.CURIO_NO_AUTH:
+        return False, None
+    return True, visitor_copies.served_visitor()
+
+
+def _bounds(user_key: str) -> tuple[Bound, ...]:
+    """The bounds a job of *user_key* counts in, read as it starts: its
+    person's own, at most ``max_active_per_user`` of their jobs at once. A
+    hosted guest's own are the visitor's (:func:`_hosted_guest_visitor`),
+    since every guest shares one account, and every guest's jobs together
+    count in :data:`MAX_ACTIVE_GUEST_JOBS`, whose refusal names the guests."""
+    own = Bound(user_key, _REGISTRY.max_active_per_user, _REGISTRY.cap_message)
+    hosted, visitor = _hosted_guest_visitor(user_key)
+    if not hosted:
+        return (own,)
+    if visitor:
+        own = Bound(f"{user_key}-{visitor}", own.limit, own.message)
+    guests = Bound(
+        GUESTS, MAX_ACTIVE_GUEST_JOBS,
+        f"at most {MAX_ACTIVE_GUEST_JOBS} background jobs of this Curio's guests may run at once; "
+        "wait for one to finish",
+    )
+    return own, guests
+
 
 _REGISTRY = JobRegistry(
     name="agent",
@@ -62,6 +112,7 @@ _REGISTRY = JobRegistry(
         "wait for one to finish"
     ),
     shared=True,
+    bounds=_bounds,
 )
 
 
@@ -79,7 +130,9 @@ _TURNS = JobRegistry(
 
 
 def reset_registry() -> None:
-    """Test seam: drop every job (threads already running finish unobserved)."""
+    """Test seam: drop every job (threads already running finish unobserved),
+    and stop every wait for a place (:func:`after_a_place`)."""
+    forget_waits([])
     _REGISTRY.reset()
     _TURNS.reset()
 
@@ -136,6 +189,77 @@ def get_job(job_id: str) -> Job | None:
 def live_jobs() -> list[Job]:
     """Every agent job this process still runs, whoever started it."""
     return _REGISTRY.live_jobs()
+
+
+def live_jobs_holding(user_key: str, refusal: JobRefused | None = None) -> list[Job]:
+    """The agent jobs this process runs that hold a place in the bound
+    *refusal* names (``JobRefused.group``), else in the person *user_key*'s
+    own (a hosted guest's visitor's): the jobs whose ends free a place there."""
+    group = getattr(refusal, "group", None) or _bounds(user_key)[0].group
+    return _REGISTRY.live_jobs_in(group)
+
+
+def counted_across_processes() -> bool:
+    """Whether the bounds of agent jobs count every backend process's jobs,
+    in a start of several: then a place another process frees ends no job
+    this one runs (:func:`after_a_place`)."""
+    return _REGISTRY._capped_across_processes()
+
+
+#: The waits for a place under way (:func:`after_a_place`), each by its stop.
+_LOOKS: set = set()
+_LOOKS_LOCK = threading.Lock()
+
+
+def _a_place_for(user_key: str, attachment_id: str) -> bool:
+    """Whether a job of *attachment_id* would find a place now: no bound it
+    counts in refuses it (429, :func:`check_can_start`)."""
+    try:
+        check_can_start(user_key, attachment_id)
+    except JobRefused as exc:
+        return exc.status != 429
+    return True
+
+
+def after_a_place(user_key: str, attachment_id: str, then: Callable[[], None], *, until: float,
+                  stop: threading.Event) -> None:
+    """Run *then* once a job of *attachment_id* would find a place
+    (:func:`check_can_start`), looked for every :data:`PLACE_LOOK_S` on a
+    thread of its own, for the visitor the request or the run serves: so a
+    place another backend process frees is seen, which ends no job this one
+    runs (:func:`after_its_end`). At *until* (``time.monotonic``) *then* runs
+    all the same. Setting *stop* ends the look, as the start of what it waits
+    for does, and so does a reset of the test rig (:func:`forget_waits`)."""
+    from utk_curio.backend.app.projects import visitor_copies
+
+    with _LOOKS_LOCK:
+        _LOOKS.add(stop)
+
+    def _look() -> None:
+        try:
+            while not stop.wait(PLACE_LOOK_S):
+                if time.monotonic() >= until or _a_place_for(user_key, attachment_id):
+                    then()
+                    return
+        finally:
+            with _LOOKS_LOCK:
+                _LOOKS.discard(stop)
+
+    threading.Thread(target=visitor_copies.carrying(_look), daemon=True,
+                     name=f"agent-place-{attachment_id[:8]}").start()
+
+
+def forget_waits(jobs: list[Job]) -> None:
+    """For a test rig's reset (``testing/routes.py``), which stops *jobs* and
+    deletes what they worked on: nothing that waits for the end of one of
+    them runs (:func:`after_its_end`), and no wait for a place starts
+    anything (:func:`after_a_place`)."""
+    for job in jobs:
+        JobRegistry.forget_what_waits(job)
+    with _LOOKS_LOCK:
+        looks = list(_LOOKS)
+    for stop in looks:
+        stop.set()
 
 
 def check_can_start(user_key: str, attachment_id: str) -> None:

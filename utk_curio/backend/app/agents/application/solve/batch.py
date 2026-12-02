@@ -1610,22 +1610,11 @@ class SolveBatch:
         before a node's rounds (:meth:`_read_the_data_catalog_again`), so the
         first read that works, a round's own among them
         (``grounding._grounding_catalog``), is the batch's for the rest of
-        its pass."""
-        reader = base.get("read_catalog") if isinstance(base, dict) else None
-        if not callable(reader):
-            return base
-
-        def _read():
-            with self.dataset_lookups:
-                if self.acting_user is None or self.solve_ground.get("catalog_read", True):
-                    return reader()
-                self._read_the_data_catalog_again()
-                kept = self.solve_ground
-                if not kept.get("catalog_read", True):
-                    return None
-                return kept.get("catalog_paths") or {}, kept.get("catalog_ids") or {}
-
-        return {**base, "read_catalog": _read}
+        its pass (``grounding.reads_kept``, as Solve this node keeps it)."""
+        return agents_grounding.reads_kept(
+            base, lambda: self.solve_ground,
+            self._read_the_data_catalog_again if self.acting_user is not None else None, self.dataset_lookups,
+        )
 
     def _read_the_data_catalog_again(self) -> None:
         """The batch's grounding base, read again for a pass after its first
@@ -1801,13 +1790,14 @@ class SolveBatch:
             upstream_outputs = agents_session._upstream_outputs_for(
                 wave_spec, node_id, self.wave_outputs, schema_fn=self.schema_of_artifact,
             )
-            inputs = self._worker_inputs(node_id, node, wave_spec, upstream_outputs)
             if self.verify and self.content_kind(node) in (
                 workflow_spec.CONTENT_KIND_CODE,
                 workflow_spec.CONTENT_KIND_GRAMMAR,
             ):
+                # Its verified rounds compose its builder's inputs themselves.
                 self._run_verified_worker(node_id, node, wave_spec, upstream_outputs)
                 return
+            inputs = self._worker_inputs(node_id, node, wave_spec, upstream_outputs)
             status, text, child, _home = agents_delegates._run_delegate_traced(
                 self.user_key, self.project_id, self.resolution.coord,
                 "node.content.generate", inputs, self.config,

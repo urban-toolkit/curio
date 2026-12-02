@@ -1518,6 +1518,34 @@ def _listing_read_again(user_key: str, project_id: str, base: dict, rows, *, use
     return base, rows
 
 
+def reads_kept(base: dict, kept: Callable[[], dict], read_again: Callable[[], None] | None, lock) -> dict:
+    """*base*, a Solve's grounding base (:func:`_solve_grounding_base`), whose
+    reader of the Data Catalog (``read_catalog``) holds *lock* while it reads.
+    While the base the Solve keeps (*kept*) is unread, it reads through
+    *read_again*, which reads the listing again as the person the Solve runs
+    for and keeps that read, the rows its Dataset Finders are shown among it
+    (:func:`_listing_read_again`), so the first read that works, a round's own
+    among them (:func:`_grounding_catalog`), is the Solve's for the rest of
+    its pass. With no *read_again*, a Solve that runs for no person, it reads
+    as *base*'s reader does. A Solve batch's reader
+    (``SolveBatch._read_again_one_at_a_time``) and Solve this node's."""
+    reader = base.get("read_catalog") if isinstance(base, dict) else None
+    if not callable(reader):
+        return base
+
+    def _read():
+        with lock:
+            if read_again is None or kept().get("catalog_read", True):
+                return reader()
+            read_again()
+            now = kept()
+            if not now.get("catalog_read", True):
+                return None
+            return now.get("catalog_paths") or {}, now.get("catalog_ids") or {}
+
+    return {**base, "read_catalog": _read}
+
+
 def _session_grounding_evidence(
     user_key: str, project_id: str, loop_ctx: dict
 ) -> tuple[list[str], dict]:
@@ -1973,7 +2001,7 @@ def _source_grounding_inputs(ctx: "source_grounding.GroundingContext") -> dict:
     verified, and the rule. Bounded; plain data. A loader whose Dataset
     Finder found nothing to pick, or whose source the user picked, is handed
     only the datasets tied to it (``ctx.tied``), the ones the gate lets it
-    load."""
+    load (:func:`_handed_datasets`)."""
     datasets = [
         {
             "datasetId": ref.dataset_id,
@@ -1981,7 +2009,7 @@ def _source_grounding_inputs(ctx: "source_grounding.GroundingContext") -> dict:
             "format": ref.format,
             "use": f'dataset_path = curio_data_path("{ref.dataset_id}")',
         }
-        for ref in [ref for ref in ctx.catalog_ids.values() if not source_grounding._not_tied(ref, ctx)][:24]
+        for ref in _handed_datasets(ctx)
     ]
     secrets = [
         {
@@ -2010,6 +2038,29 @@ def _source_grounding_inputs(ctx: "source_grounding.GroundingContext") -> dict:
                 if ctx.user_messages else "",
         ),
     }
+
+
+#: How many Data Catalog datasets a content delegate is handed at most
+#: (:func:`_handed_datasets`).
+HANDED_DATASETS = 24
+
+
+def _handed_datasets(ctx: "source_grounding.GroundingContext") -> list:
+    """The Data Catalog datasets a content delegate is handed, at most
+    :data:`HANDED_DATASETS`: those the listing lists, as its last read again
+    lists them when one was made (``listed_now``: a dataset deleted since the
+    rounds read the listing is gone), each one the node may load
+    (``source_grounding._not_tied``), the datasets the user asked for by id
+    first (``requested_dataset_ids``, the loader's picks among them), so no
+    cut leaves one of them out. Ids are read bare (``bare_dataset_id``)."""
+    bare = source_grounding.bare_dataset_id
+    now = None if ctx.listed_now is None else {bare(dataset_id) for dataset_id in ctx.listed_now}
+    asked = {bare(dataset_id) for dataset_id in ctx.requested_dataset_ids or ()}
+    refs = [
+        ref for dataset_id, ref in ctx.catalog_ids.items()
+        if (now is None or bare(dataset_id) in now) and not source_grounding._not_tied(ref, ctx)
+    ]
+    return sorted(refs, key=lambda ref: bare(ref.dataset_id) not in asked)[:HANDED_DATASETS]
 
 
 def _model_refs(user_key: str) -> dict[str, tuple[int, ...]]:
