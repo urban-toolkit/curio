@@ -186,7 +186,8 @@ class TestWhatWaitsForAJobsEnd:
         )
         job.thread.join(timeout=5)
         ran: list = []
-        assert agent_jobs.after_its_end(job, "the loader", lambda: ran.append("late")) is False
+        kept = agent_jobs.after_its_end(job, "the loader", lambda: ran.append("late"))
+        assert kept is False
         assert ran == []
 
     def test_what_fails_after_a_job_neither_stops_the_rest_nor_keeps_its_followers_waiting(self, caplog):
