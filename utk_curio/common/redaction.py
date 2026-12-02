@@ -990,6 +990,11 @@ class Scrubber:
         # Longest first, so a value that holds another is taken out whole.
         self._forms = sorted(marks.items(), key=lambda item: (len(item[0]), item[0]), reverse=True)
         self._read = re.compile("|".join([_READ_OTHERWISE, *(re.escape(form) for form in sorted(short))]))
+        #: The longest form found anywhere that holds white space, as a key
+        #: of words does, 0 when none does: how much of a text that comes a
+        #: piece at a time is held past a cut at white space, so that such a
+        #: form whose last piece has not come yet is never cut.
+        self.spaced = max((len(form) for form, _mark_ in self._forms if _SPACE.search(form)), default=0)
 
     def __bool__(self) -> bool:
         return bool(self.layers)

@@ -816,36 +816,38 @@ def keys_sent(params: dict | None, secret_headers: dict | None) -> dict:
     return keys
 
 
-def _sent(params: dict | None, secret_headers: dict | None, mark: str | None = None) -> redaction.Scrubbers:
+def _sent(params: dict | None, secret_headers: dict | None, mark: str | None = None, *,
+          scope: bool = False) -> redaction.Scrubber | redaction.Scrubbers:
     """The scrubber of the keys a request sends (:func:`keys_sent`), each
     marked by *mark*, or by the name of what carries it when None
-    (``«redacted:<name>»``), then of every key of the scope it is made in
-    and this Curio's own (``sink_keys.keys``), each by its own name: what it
-    returns or raises holds none of them, whole, before anything cuts it."""
-    return redaction.Scrubbers(
-        redaction.Scrubber(keys_sent(params, secret_headers).items(), template=mark or redaction.REDACTED_TEMPLATE),
-        sink_keys.keys(),
-    )
+    (``«redacted:<name>»``): what it returns or raises holds none of them,
+    whole, before anything cuts it. With *scope*, then of every key of the
+    scope it is made in and this Curio's own too (``sink_keys.keys``), each
+    by its own name."""
+    sent = redaction.Scrubber(keys_sent(params, secret_headers).items(), template=mark or redaction.REDACTED_TEMPLATE)
+    return redaction.Scrubbers(sent, sink_keys.keys()) if scope else sent
 
 
 def without_sent_keys(text, *, params: dict | None = None, secret_headers: dict | None = None,
                       key_mark: str | None = None):
     """*text* as :func:`fetch` and :func:`download` hand a text back: without
     the keys a request with *params* and *secret_headers* sends, each marked
-    by *key_mark*, nor the scope's (:func:`_sent`)."""
+    by *key_mark* (:func:`_sent`)."""
     return _sent(params, secret_headers, key_mark)(text)
 
 
 def _keys_kept_out(call):
     """*call*, a request of this module's: what it raises holds none of the
-    keys it sends, nor the scope's (``sink_keys.failure_without``), whole,
-    as what it returns holds none (:func:`fetch`, :func:`download`)."""
+    keys it sends (``sink_keys.failure_without``), nor the scope's when it
+    asks for that (``scope_keys``), whole, as what it returns holds none
+    (:func:`fetch`, :func:`download`)."""
     @functools.wraps(call)
     def request(*args, **kwargs):
         try:
             return call(*args, **kwargs)
         except Exception as exc:
-            sent = _sent(kwargs.get("params"), kwargs.get("secret_headers"), kwargs.get("key_mark"))
+            sent = _sent(kwargs.get("params"), kwargs.get("secret_headers"), kwargs.get("key_mark"),
+                         scope=bool(kwargs.get("scope_keys")))
             if not sent:
                 raise
             raise sink_keys.failure_without(exc, sent) from None
@@ -911,6 +913,7 @@ def fetch(
     secret_headers: dict | None = None,
     deadline_s: float | None = None,
     key_mark: str | None = None,
+    scope_keys: bool = False,
 ) -> EgressResult:
     """Fetch one URL under the full policy. Raises :class:`EgressRefused` on
     a policy violation (any hop); transport errors propagate (the caller maps
@@ -937,11 +940,14 @@ def fetch(
     another origin whose URL carries one of them is refused, never followed
     (:func:`_next_hop`).
 
-    What it returns and raises holds none of those keys, nor any of the
-    scope's (``sink_keys``), whole: its URLs, content type, headers and
-    body, the body scrubbed whole before it is cut to ``max_bytes``. A key
-    it sent stands as ``key_mark``, or as the mark of the parameter's or
-    header's name when None (:func:`_sent`).
+    What it returns and raises holds none of those keys, whole: its URLs,
+    content type, headers and body, the body scrubbed whole before it is cut
+    to ``max_bytes``. Each stands as ``key_mark``, or as the mark of the
+    parameter's or header's name when None (:func:`_sent`). With
+    ``scope_keys``, for a page a model reads, it holds none of the scope's
+    keys either (``sink_keys``); without it, an answer is as it came but for
+    the keys sent, as its caller reads it, and a text that leaves the server
+    is scrubbed of every other key where it leaves.
     """
     request_fn = request_fn or _default_request
     started = time.monotonic()
@@ -976,7 +982,7 @@ def fetch(
                 current = following
                 continue
             truncated = len(body) > max_bytes
-            sent = _sent(params, secret_headers, key_mark)
+            sent = _sent(params, secret_headers, key_mark, scope=scope_keys)
             text = _cut_bytes(sent(body.decode("utf-8", errors="replace")), max_bytes) if sent else (
                 body[:max_bytes].decode("utf-8", errors="replace"))
             if truncated:
@@ -1052,8 +1058,8 @@ def download(
     ``status`` too when it takes that keyword; whatever it raises ends the
     download there.
 
-    What it returns and raises holds none of the keys it sent, nor any of
-    the scope's, whole, each marked as :func:`fetch` marks it.
+    What it returns and raises holds none of the keys it sent, whole, each
+    marked as :func:`fetch` marks it (``key_mark``).
     """
     request_fn = request_fn or _default_stream_request
     started = time.monotonic()
@@ -1120,7 +1126,7 @@ def download(
             finally:
                 _close(chunks)
 
-            # What it returns holds none of the keys it sent, nor the scope's.
+            # What it returns holds none of the keys it sent.
             sent = _sent(params, secret_headers, key_mark)
             result = DownloadResult(
                 url=sent(url),

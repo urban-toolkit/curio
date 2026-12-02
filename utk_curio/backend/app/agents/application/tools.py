@@ -1778,7 +1778,9 @@ def _execute_web_fetch(params: dict) -> tuple[str, str]:
     if not isinstance(url, str) or not url.strip():
         return "refused", agent_text.message("tools.url-required")
     try:
-        result = egress.fetch(url.strip())
+        # Every key of the run's scope is out of the page before any cut of
+        # it, fetch's or the preview's, so no cut keeps a part of one.
+        result = egress.fetch(url.strip(), scope_keys=True)
     except egress.EgressDeadlinePassed:
         return "error", agent_text.message("tools.request-past-deadline")
     except egress.EgressRefused as exc:
@@ -1816,6 +1818,7 @@ def _execute_web_search(params: dict) -> tuple[str, str]:
     from urllib.parse import quote
 
     from utk_curio.backend.app.agents.infrastructure import egress
+    from utk_curio.backend.app.common import sink_keys
 
     query = params.get("q")
     if not isinstance(query, str) or not query.strip():
@@ -1849,15 +1852,18 @@ def _execute_web_search(params: dict) -> tuple[str, str]:
     if result.status != 200:
         return "error", agent_text.message("tools.search-provider-error", status=result.status)
     rows_raw = _search_rows_of(payload)
+    # The answer is read as it came; each field is out of every key of the
+    # run's scope before it is cut, so no cut keeps a part of one.
+    keys = sink_keys.keys()
     rows = []
     for row in (rows_raw or [])[:_WEB_SEARCH_MAX_ROWS]:
         if not isinstance(row, dict):
             continue
         rows.append({
-            "title": str(row.get("title") or "")[:160],
-            "url": str(row.get("url") or row.get("link") or row.get("href") or "")[:300],
-            "snippet": str(row.get("snippet") or row.get("content")
-                           or row.get("description") or "")[:300],
+            "title": keys(str(row.get("title") or ""))[:160],
+            "url": keys(str(row.get("url") or row.get("link") or row.get("href") or ""))[:300],
+            "snippet": keys(str(row.get("snippet") or row.get("content")
+                                or row.get("description") or ""))[:300],
         })
     return "ok", _truncate(json.dumps({"results": rows}, ensure_ascii=False))
 

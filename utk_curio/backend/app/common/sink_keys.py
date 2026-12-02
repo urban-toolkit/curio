@@ -326,32 +326,49 @@ class Held:
     """A text that comes a piece at a time, as a model's reply streams, sent
     on scrubbed a part at a time: what came up to and with its last white
     space (``redaction.settled_end``), each part read once, as it is sent.
-    A cut at white space splits no word, so no key is ever cut, nor a word
-    a short one stands whole in, as a URL's part, and each part reads as it
-    does in the whole. What is held is the last word that came, which
-    depends on the text alone, never on whether it holds a key."""
+    A cut at white space splits no word, so no key is cut, nor a word a
+    short one stands whole in, as a URL's part, and each part reads as it
+    does in the whole. A key of words is the one key such a cut could
+    split: when the scrubber holds one, as many characters as its longest
+    form less one are held past the cut, each such form that came whole
+    taken out first (``Scrubber.spaced``). What is held depends on the text
+    and that length alone, never on whether the text holds a key."""
 
     def __init__(self, scrubber: redaction.Scrubber):
         self._keys = scrubber
-        #: What came since the last white space, not sent yet.
-        self._pending: list[str] = []
+        self._hold = max(scrubber.spaced - 1, 0)
+        #: What came since the last cut but its last ``_hold`` characters:
+        #: no white space, and no form that holds some, whole.
+        self._head: list[str] = []
+        #: The last ``_hold`` characters that came, each form whole in them taken out.
+        self._tail = ""
 
     def push(self, piece: str) -> str:
         """What of the text so far may be sent now, scrubbed; ``""`` for none."""
         if not self._keys:
             return piece
-        # What is held holds no white space: only *piece* can end its word.
-        cut = redaction.settled_end(piece)
+        tail = self._tail + piece
+        if self._hold:
+            # A form that came whole with *piece* ends in it, so it starts at
+            # most a hold before it.
+            tail = self._keys.anywhere(tail)
+        # The head holds no white space: the cut is the tail's last before the hold.
+        limit = len(tail) - self._hold
+        cut = redaction.settled_end(tail[:limit]) if limit > 0 else 0
         if not cut:
-            self._pending.append(piece)
+            if limit > 0:
+                self._head.append(tail[:limit])
+            self._tail = tail[max(limit, 0):]
             return ""
-        sent = self._keys.text("".join([*self._pending, piece[:cut]]))
-        self._pending = [piece[cut:]] if cut < len(piece) else []
+        sent = self._keys.text("".join([*self._head, tail[:cut]]))
+        self._head = [tail[cut:limit]] if cut < limit else []
+        self._tail = tail[limit:]
         return sent
 
     def flush(self) -> str:
         """What is held, scrubbed: at the text's end, or before anything else is sent."""
-        held, self._pending = "".join(self._pending), []
+        held = "".join([*self._head, self._tail])
+        self._head, self._tail = [], ""
         return self._keys.text(held) if held and self._keys else held
 
 
