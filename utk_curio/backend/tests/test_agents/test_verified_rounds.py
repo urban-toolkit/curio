@@ -1329,6 +1329,58 @@ class TestKeptTails:
         assert outcome["attempts"][0]["kind"] == "document-invalid", outcome["attempts"]
         self._kept_hold_no_key(outcome, inputs[1]["validationError"])
 
+    @pytest.mark.parametrize("end", [False, True])
+    @pytest.mark.parametrize("anew", [False, True])
+    def test_what_is_kept_of_a_text_no_white_space_cuts_holds_no_key(self, end, anew):
+        from utk_curio.backend.app.agents.domain import kept_text
+        from utk_curio.common import redaction
+
+        text = "y" * 3000
+        key = str(len(text))
+        kept = kept_text.kept(text, {"pin": key}, budgets.AFTER_CHARS, end=end, anew=anew)
+        assert kept and len(kept) <= budgets.AFTER_CHARS, kept
+        assert not redaction.holds(kept, [key]), kept
+
+    @pytest.mark.parametrize("kind", ["empty", "absent", "document"])
+    def test_a_refusal_quoting_its_inputs_reaches_the_correction_holding_no_key(self, app, tmp_curio, kind):
+        from utk_curio.backend.tests._support.short_keys import PLAIN_SHORT
+        from utk_curio.common import redaction
+
+        later = "/".join(("zz", "fake-long-new"))
+        quoted = f"see //a{later}@{PLAIN_SHORT}/ end"
+        [row] = self.COMMUNITY
+        if kind == "document":
+            schema = {**row["schema"], "columns": [*row["schema"]["columns"], {"name": quoted, "dtype": "str"}]}
+        else:
+            schema = {**row["schema"], "sampleRows": [{"community": quoted}]}
+        empty = {"kind": "table", "rowCount": 0, "columns": [{"name": "community", "dtype": "str"}], "sampleRows": []}
+        looked = []
+
+        def summary(artifact_id):
+            looked.append(artifact_id)
+            return empty if len(looked) == 1 else {**empty, "rowCount": 2, "sampleRows": [{"community": "Loop"}]}
+
+        node = {"id": "n1", "type": VEGA if kind == "document" else CA, "goal": "stats", "content": ""}
+        replies, more = {
+            "empty": (["df = input_0[0]\nreturn df", "df = input_0[0]\nreturn df.head()"],
+                      {"exec_fn": _Exec(), "result_summary_fn": summary}),
+            "absent": (["df = input_0[0]\nreturn None", "df = input_0[0]\nreturn df"], {"exec_fn": _ReturnsNothing()}),
+            "document": ([self._chart("MARK"), self._chart("community")], {"exec_fn": _Exec()}),
+        }[kind]
+        _events, outcome, inputs = _rounds(
+            app, node, replies=replies, secrets_fn=lambda codes, **_quiet: {"pin": "n3w5", "tok": later},
+            extra_inputs={"upstreamOutputs": [{**row, "schema": schema}]}, **more,
+        )
+        assert outcome["attempts"][0]["kind"] == ("document-invalid" if kind == "document" else "empty-result")
+        for name, text in (
+            ("the refused round's attempt", outcome["attempts"][0].get("detail")),
+            ("the error the correction is told", inputs[1]["validationError"]),
+            *(("a line of the trail", line) for line in outcome["roundsTrace"]),
+        ):
+            assert text, name
+            for key in (PLAIN_SHORT, later, "n3w5"):
+                assert not redaction.holds(text, [key]), f"{name}: {text[:80]!r}"
+
 
 class TestNotExecutableKinds:
     """dev/118 (DEC-075): the loop returns the runner's honest outcome for a
