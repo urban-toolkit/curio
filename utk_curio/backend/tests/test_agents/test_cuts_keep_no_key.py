@@ -363,19 +363,37 @@ def test_a_sample_cell_an_input_shows_holds_no_part_of_a_key():
     _holds_no_key([summary["sampleRows"][0]["c"]])
 
 
-@pytest.mark.parametrize("held", ["a value", "a column"])
-def test_the_rows_a_dependent_is_handed_hold_no_key_its_upstream_was_handed(app, tmp_curio, monkeypatch, held):
-    """A node of a Solve is handed what the node upstream of it made, its
-    columns and a few rows. A key the upstream's code was handed, which its
-    output holds, is in no text of them."""
-    import json
+@pytest.mark.parametrize("form", CUT_FORMS)
+def test_the_code_an_attempt_keeps_holds_no_key(form):
+    from utk_curio.backend.app.agents.application.solve import budgets, rounds
 
+    limit = budgets.ATTEMPT_CODE_CHARS
+    _holds_no_key([rounds._attempt_code_field(_at(form)(limit * 2, limit))["code"]])
+
+
+@pytest.mark.parametrize("form", CUT_FORMS)
+def test_the_code_the_transcript_shows_of_an_attempt_holds_no_key(form):
+    from utk_curio.backend.app.agents.domain import content
+
+    limit = content.SOLVE_ATTEMPT_CODE_MAX_CHARS
+    part = content.make_solve_attempts_part(
+        node_id="n1", label="Load", attachment_id=None, rounds=1, stopped_by="attempts",
+        attempts=[{"round": 1, "kind": "execution-error", "detail": "NameError: boom",
+                   "code": _at(form)(limit * 2, limit)}],
+    )
+    _holds_no_key([part["attempts"][0]["code"]])
+
+
+def _handed(app, monkeypatch, previews):
+    """A Solve's node ``down``, fed by ``up``, whose code names two saved
+    keys and whose output's preview is *previews*' ``art-up``: the batch,
+    once it asked for down's code, and the rows of its input it handed the
+    rounds."""
     from utk_curio.backend.app.agents.application.solve import batch as batch_module
     from utk_curio.backend.app.execution import runner, workflow_spec
     from utk_curio.backend.app.projects import storage as projects_storage
     from utk_curio.backend.app.users.connection_keys import default_store
-    from utk_curio.backend.tests._support.short_keys import LONG, PLAIN_SHORT, holds_a_part
-    from utk_curio.common import redaction
+    from utk_curio.backend.tests._support.short_keys import LONG, PLAIN_SHORT
 
     store = default_store()
     store.put(KEY, "pin", "api.example.org", PLAIN_SHORT)
@@ -385,12 +403,8 @@ def test_the_rows_a_dependent_is_handed_hold_no_key_its_upstream_was_handed(app,
     down = {"id": "down", "type": PY, "title": "Count", "goal": "count", "content": ""}
     spec = {"dataflow": {"nodes": [up, down], "edges": [{"id": "e1", "source": "up", "target": "down"}]}}
     projects_storage.write_spec(KEY, PID, spec)
-    data = (
-        {"area": ["Loop", f"see {PLAIN_SHORT}"], "token": [f"bearer {LONG}", "none"]} if held == "a value"
-        else {"area": ["Loop", "Austin"], PLAIN_SHORT: [1, 2], f"x {LONG}": [3, 4]}
-    )
     monkeypatch.setattr(runner, "load_artifact_preview",
-                        lambda artifact_id, *args, **kwargs: {"dataType": "dataframe", "data": data})
+                        lambda artifact_id, *args, **kwargs: {"dataType": "dataframe", "data": previews[artifact_id]})
     batch = _batch()
     batch.nodes_by_id = {"up": up, "down": down}
     batch.spec = spec
@@ -413,7 +427,47 @@ def test_the_rows_a_dependent_is_handed_hold_no_key_its_upstream_was_handed(app,
     with app.test_request_context():
         batch.solve_one("down")
     assert handed and handed[0], list(batch.outcome_queue.queue)
-    said = json.dumps(handed[0], ensure_ascii=False)
+    return batch, handed[0]
+
+
+@pytest.mark.parametrize("held", ["a value", "a column"])
+def test_the_rows_a_dependent_is_handed_hold_no_key_its_upstream_was_handed(app, tmp_curio, monkeypatch, held):
+    """A node of a Solve is handed what the node upstream of it made, its
+    columns and a few rows. A key the upstream's code was handed, which its
+    output holds, is in no text of them."""
+    import json
+
+    from utk_curio.backend.tests._support.short_keys import LONG, PLAIN_SHORT, holds_a_part
+    from utk_curio.common import redaction
+
+    data = (
+        {"area": ["Loop", f"see {PLAIN_SHORT}"], "token": [f"bearer {LONG}", "none"]} if held == "a value"
+        else {"area": ["Loop", "Austin"], PLAIN_SHORT: [1, 2], f"x {LONG}": [3, 4]}
+    )
+    rows = _handed(app, monkeypatch, {"art-up": data})[1]
+    said = json.dumps(rows, ensure_ascii=False)
     assert "Loop" in said, said
     assert not redaction.holds(said, [PLAIN_SHORT, LONG]), said
     assert not holds_a_part(said, LONG), said
+
+
+def test_what_a_node_is_told_it_emptied_is_its_own_and_holds_no_key(app, tmp_curio, monkeypatch):
+    """A Solve reads a node's result as it reads the rows it handed the node
+    of its inputs: a column an input handed on empty is not one the node
+    emptied, whatever its name, and what the check tells the builder of the
+    columns the node emptied holds no key."""
+    from utk_curio.backend.app.agents.domain import result_shape
+    from utk_curio.backend.tests._support.short_keys import LONG, PLAIN_SHORT, holds_a_part
+    from utk_curio.common import redaction
+
+    empty = [None, None]
+    batch, rows = _handed(app, monkeypatch, {
+        "art-up": {"area": ["Loop", "Austin"], PLAIN_SHORT: empty},
+        "art-down": {"area": ["Loop", "Austin"], PLAIN_SHORT: empty, f"x {LONG}": empty},
+    })
+    with app.test_request_context():
+        result = batch.schema_of_artifact("art-down")
+    emptied = result_shape.created_null_columns(result, rows)
+    assert len(emptied) == 1, emptied
+    told = result_shape.null_refusal_text(columns=emptied, summary=result, upstream_outputs=rows)
+    assert not redaction.holds(told, [PLAIN_SHORT, LONG]) and not holds_a_part(told, LONG), told
