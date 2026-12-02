@@ -154,7 +154,10 @@ def solve_node_stream(
     job = agents_node_work.claimed(
         agents_node_work.NODE, user_key, project_id, attachment_id, node_id=node_id, claim=_the_job,
     )
-    agent_jobs.run_job(job, events)
+    try:
+        agent_jobs.run_job(job, events)
+    except agent_jobs.JobRefused as exc:
+        raise AgentServiceError(str(exc), exc.status)
     return agent_jobs.subscribe(job)
 
 
