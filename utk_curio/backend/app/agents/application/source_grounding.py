@@ -249,11 +249,13 @@ class GroundingContext:
     catalog_paths: dict[str, CatalogRef] = field(default_factory=dict)
     #: dataset id → ref, for the portable ``curio_data_path("<id>")`` form.
     catalog_ids: dict[str, CatalogRef] = field(default_factory=dict)
-    #: For a catalog read before this judgment (a Solve's, when it started):
+    #: For a catalog read before this judgment (a Solve's, when it started,
+    #: or the one a build's rounds or a chat's write read as they started):
     #: reads it again, ``(by path, by id)`` as the two maps above hold it, or
     #: None when it cannot be read. Called when the code names a Data Catalog
-    #: id those maps do not hold (:func:`_read_catalog_for`). None reads
-    #: nothing.
+    #: id, or the user picked a dataset, those maps do not hold
+    #: (:func:`_read_catalog_for`), and before the code is refused for
+    #: leaving out a pick (:func:`_picks_left_out`). None reads nothing.
     read_catalog: Callable[[], tuple[dict, dict] | None] | None = None
     user_paths: set[str] = field(default_factory=set)
     verified_urls: dict[str, dict] = field(default_factory=dict)
@@ -1877,10 +1879,12 @@ def _picks_left_out(refs: list[SourceRef], calls: list[FunctionCall], ctx: Groun
     (:func:`bare_dataset_id`). No source is missing, so the refusal is the
     code's own (:func:`failure_kind`). A read whose chip the gate could not
     resolve may load any pick, so code that holds one is not judged, as #411's
-    check does not judge it. A pick the Data Catalog no longer lists, as
-    *ctx* holds it once read again for it (:func:`_read_catalog_for`), such as
-    a dataset deleted since, is one no code can load, and the code is not
-    held to it. Empty for code that loads every pick."""
+    check does not judge it. The code is held to the picks the Data Catalog
+    lists: before it is refused, *ctx* reads the listing again
+    (:func:`_read_again`), and a pick that read does not list, such as a
+    dataset deleted since, is one no code can load; with no read again, or
+    one that fails, *ctx*'s listing judges. Empty for code that loads every
+    pick."""
     listed = {bare_dataset_id(dataset_id) for dataset_id in ctx.catalog_ids}
     picked = {
         bare_dataset_id(dataset_id): dataset_id for dataset_id in sorted(ctx.picked_dataset_ids)
@@ -1897,6 +1901,12 @@ def _picks_left_out(refs: list[SourceRef], calls: list[FunctionCall], ctx: Groun
             if catalog is not None:
                 read.add(bare_dataset_id(catalog.dataset_id))
     left = [dataset_id for bare, dataset_id in picked.items() if bare not in read]
+    if not left:
+        return []
+    now = _read_again(ctx)
+    if now is not None:
+        listed_now = {bare_dataset_id(dataset_id) for dataset_id in now[1]}
+        left = [dataset_id for dataset_id in left if bare_dataset_id(dataset_id) in listed_now]
     if not left:
         return []
     return [agent_text.message("grounding.picks-left-out", left=", ".join(repr(d) for d in left))]
@@ -2164,15 +2174,25 @@ def _read_catalog_for(refs: list[SourceRef], ctx: GroundingContext) -> None:
         bare_dataset_id(dataset_id) in held for dataset_id in ctx.picked_dataset_ids
     ):
         return
-    try:
-        read = ctx.read_catalog()
-    except Exception:  # noqa: BLE001 - the catalog read before still judges
-        return
-    if not read:
+    read = _read_again(ctx)
+    if read is None:
         return
     by_path, by_id = read
     ctx.catalog_paths = {**ctx.catalog_paths, **by_path}
     ctx.catalog_ids = {**ctx.catalog_ids, **by_id}
+
+
+def _read_again(ctx: GroundingContext) -> tuple[dict, dict] | None:
+    """What the Data Catalog lists now, ``(by path, by id)``, as *ctx*'s
+    reader of it reads it again (``read_catalog``); None with no reader, or
+    a read that fails, which leaves the catalog read before to judge."""
+    if ctx.read_catalog is None:
+        return None
+    try:
+        read = ctx.read_catalog()
+    except Exception:  # noqa: BLE001 - the catalog read before still judges
+        return None
+    return read or None
 
 
 def check_grounding(code: object, engine: str | None, ctx: GroundingContext) -> GroundingVerdict:

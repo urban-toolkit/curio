@@ -1526,8 +1526,10 @@ def _grounding_catalog(project_id: str, base: dict | None) -> tuple[dict, dict, 
     context judges by (:func:`_grounding_context`), a Solve batch's base's
     when given (:func:`_solve_grounding_base`), else read now as the
     request's account (:func:`_catalog_listing_items`); whether that listing
-    was read (``GroundingContext.catalog_read``); and the base's reader of it
-    again, None for a catalog read now. A base whose listing could not be
+    was read (``GroundingContext.catalog_read``); and its reader again, the
+    base's, else one that reads it as the request's account
+    (:func:`_catalog_reader`), as a build's rounds, which read it as they
+    start, read it again while they run. A base whose listing could not be
     read is read again now with its reader, as a build reads it for each
     node's rounds: what the rounds decide before the first of them runs, a
     loader's Dataset Finder first among it (:func:`_names_none_held`), and
@@ -1547,7 +1549,7 @@ def _grounding_catalog(project_id: str, base: dict | None) -> tuple[dict, dict, 
         return (*listing, read, again)
     items = _catalog_listing_items(project_id)
     by_path, by_id = _catalog_grounding_refs(project_id, items or [])
-    return by_path, by_id, items is not None, None
+    return by_path, by_id, items is not None, _catalog_reader(project_id)
 
 
 def _grounding_context(
@@ -1572,7 +1574,9 @@ def _grounding_context(
     grant-aware corrective routes. ``base`` (a Solve batch's precomputed
     catalog paths / texts / verified map) replaces the per-mint reads; the
     gate reads its Data Catalog again (``read_catalog``) when the code names
-    an id that read did not find, as a dataset added while the Solve runs.
+    an id, or the user picked a dataset, that read did not find, as a
+    dataset added while the Solve runs, and before it refuses the code for
+    leaving a pick out, as for a dataset deleted since.
 
     The user's own messages, which hold the values a data-loading node's
     inline data may add, are the conversation's alone: not *extra_texts*

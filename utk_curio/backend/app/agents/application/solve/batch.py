@@ -1799,13 +1799,13 @@ class SolveBatch:
             upstream_outputs = agents_session._upstream_outputs_for(
                 wave_spec, node_id, self.wave_outputs, schema_fn=self.schema_of_artifact,
             )
-            inputs = self._worker_inputs(node_id, node, wave_spec, upstream_outputs)
             if self.verify and self.content_kind(node) in (
                 workflow_spec.CONTENT_KIND_CODE,
                 workflow_spec.CONTENT_KIND_GRAMMAR,
             ):
                 self._run_verified_worker(node_id, node, wave_spec, upstream_outputs)
                 return
+            inputs = self._worker_inputs(node_id, node, wave_spec, upstream_outputs)
             status, text, child, _home = agents_delegates._run_delegate_traced(
                 self.user_key, self.project_id, self.resolution.coord,
                 "node.content.generate", inputs, self.config,
