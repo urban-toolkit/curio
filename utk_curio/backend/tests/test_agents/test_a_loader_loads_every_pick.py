@@ -877,6 +877,43 @@ class TestTheGateHoldsTheCodeToEveryPick:
         assert sg.picks_listed(confirmed, ctx) == {"picks": [{"datasetId": self.PARKS}]}
         assert len(reads) == 1, reads
 
+    def test_its_builder_is_handed_no_dataset_the_listing_read_again_no_longer_lists(self, tmp_curio):
+        """Step 5.44, item 12: the gate read the listing again before it
+        judged code that loads the first of three picks, and that read lists
+        the first alone, the user having deleted the two others since the
+        rounds read the listing. The Data Catalog datasets the builder is
+        handed (``catalogDatasets``) are the first alone. Main handed the two
+        deleted beside it: a read again only added to the datasets the
+        context holds, and datasets the user asked for by id are never left
+        out as tied to nothing."""
+        from utk_curio.backend.app.agents.application import source_grounding as sg
+        from utk_curio.backend.app.agents.application.turns import grounding
+
+        ctx = self._ctx(read_again=(self.PARKS,))
+        verdict = sg.check_grounding(f'parks = curio_load_data("{self.PARKS}")\nreturn parks', "python", ctx)
+        assert verdict.ok, verdict.violations
+        handed = [row["datasetId"] for row in grounding._source_grounding_inputs(ctx)["catalogDatasets"]]
+        assert handed == [self.PARKS], handed
+
+    def test_its_builder_is_handed_every_pick_among_many_datasets(self, tmp_curio):
+        """Step 5.44, item 13: the Data Catalog lists 30 datasets, the three
+        picks last. The datasets the builder is handed (``catalogDatasets``),
+        24 at most, hold the three picks. Main handed the first 24 listed,
+        none of them a pick."""
+        from utk_curio.backend.app.agents.application.turns import grounding
+
+        picks = (self.PARKS, self.SCHOOLS, self.LIBRARIES)
+        paths, by_id = self._listing(tuple(f"data.x.other{n:02d}" for n in range(27)) + picks)
+        base = {"catalog_paths": paths, "catalog_ids": by_id, "verified": {},
+                "secrets": {}, "texts": [], "models": {}}
+        ctx = grounding._grounding_context(
+            "4242", "p-1", {}, node_type="curio.builtin/data-loading", base=base, is_data_loading=True,
+            requested_ids=set(picks),
+        )
+        handed = [row["datasetId"] for row in grounding._source_grounding_inputs(ctx)["catalogDatasets"]]
+        assert set(picks) <= set(handed), handed
+        assert len(handed) == 24, len(handed)
+
     def test_a_build_reads_the_listing_again_before_it_refuses_the_code(self, tmp_curio, monkeypatch):
         """Build & validate and a plan row's Solve read the Data Catalog as a
         node's rounds start, with no Solve's base (``grounding._grounding_catalog``
