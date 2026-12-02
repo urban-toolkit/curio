@@ -9,7 +9,10 @@ and import order between siblings cannot matter.
 from __future__ import annotations
 
 import logging
+import threading
+import time
 
+from utk_curio.backend.app.agents.application import askers as agents_askers
 from utk_curio.backend.app.agents.application import attachments
 from utk_curio.backend.app.agents.application import verify
 from utk_curio.backend.app.agents.application.errors import AgentServiceError
@@ -24,6 +27,7 @@ from utk_curio.backend.app.agents.application.proposals import acquire as agents
 from utk_curio.backend.app.agents.application.proposals import mint as agents_mint
 from utk_curio.backend.app.agents.application.solve import budgets as agents_budgets
 from utk_curio.backend.app.agents.application.solve import node_solve as agents_node_solve
+from utk_curio.backend.app.agents.application.solve import node_work as agents_node_work
 from utk_curio.backend.app.agents.application.solve import simulation as agents_simulation
 from utk_curio.backend.app.agents.application.turns import grounding as agents_grounding
 from utk_curio.backend.app.agents.application.turns import roster as agents_roster
@@ -31,8 +35,10 @@ from utk_curio.backend.app.agents.domain import agent_text
 from utk_curio.backend.app.agents.domain import labels
 from utk_curio.backend.app.agents.infrastructure import agent_jobs as agents_agent_jobs
 from utk_curio.backend.app.collaboration import dataflow_docs
+from utk_curio.backend.app.common import job_registry
 from utk_curio.backend.app.projects import editor_requests as projects_editor_requests
 from utk_curio.backend.app.projects import storage as projects_storage
+from utk_curio.backend.app.projects import visitor_copies
 
 log = logging.getLogger(__name__)
 
@@ -43,6 +49,28 @@ SELECT = "dataset.select"
 #: plan's agent goes on with it (:func:`_plan_waiting`), and nothing builds
 #: beside.
 PLAN_WAITING = "plan-waiting"
+
+#: What a selection's delegation says when work that builds the loader runs
+#: on it, a Solve of the whole plan of a plan that holds it or Solve this
+#: node on it (:func:`_the_work_on`): the loader's build waits for its end
+#: (:func:`_builds_once_the_work_ends`), and why, in the words its card and
+#: its chats say.
+SOLVE_RUNNING = "session-running"
+BUILT_ONCE_THE_SOLVE_ENDS = "the loader is built from this source once the running Solve ends"
+#: What a build that waited for a Solve says while every place among the
+#: person's background jobs is held (:func:`_waits_for_a_place`), and while
+#: every place the jobs of this Curio's hosted guests take together is
+#: (``agent_jobs.GUESTS``).
+BUILT_ONCE_A_JOB_ENDS = "the loader is built from this source once one of your background jobs ends"
+BUILT_ONCE_A_GUESTS_JOB_ENDS = "the loader is built from this source once one of the guests' background jobs ends"
+#: How many times more a build refused a place while one looked free starts,
+#: as a start in another backend process can take it first, before it says
+#: it could not start (:func:`_built_once_it_ends`).
+PLACE_TRIES = 3
+#: How long a build waits for a place at most, from its first wait: past the
+#: longest a Solve runs (``budgets.DEFAULT_SOLVE_BATCH_DEADLINE_S``). Then
+#: it says it could not start.
+PLACE_WAIT_S = 60 * 60
 
 
 def record_dataset_selection(
@@ -186,6 +214,10 @@ def record_dataset_selection(
         after = f"{_sentence(added['reason'])} {after}"
     _keep_what_comes_next(user_key, project_id, attachment_id, state, after)
     _say_the_source_is_recorded(user_key, project_id, fresh, attachment_id, rows, state, after, node_id=node_id)
+    if (delegated or {}).get("status") == SOLVE_RUNNING:
+        # Once the card says the build waits: work that ends meanwhile starts
+        # it, whose own sentence then comes after.
+        _builds_once_the_work_ends(user_key, project_id, attachment_id, node_id, rows, state, guest=guest)
     return payload
 
 
@@ -575,12 +607,10 @@ def _what_comes_next(user_key: str, rows: list[dict], state: dict, delegated: di
         # Nothing the node can be built from was picked: the card waits for
         # another pick, and says why.
         return agent_text.message("dataset.pick-download-failed", failed=_sentence(reason))
-    if status in (PLAN_WAITING, "no-builder", "acquire-failed", OWNER_REVIEW, ADD_FAILED):
+    if status in (PLAN_WAITING, "no-builder", "acquire-failed", OWNER_REVIEW, ADD_FAILED, SOLVE_RUNNING):
         return _sentence(reason)
     if status == "delegating":
         return f"Its {(delegated or {}).get('name') or 'builder'} is writing the loader from this source."
-    if status == "session-running":
-        return "The running Solve picks this node up on its next pass."
     if status == "manual-download":
         return ("It is a portal download: follow the steps on its card and use Import dataset, and the loader is "
                 "built from the imported dataset.")
@@ -725,9 +755,10 @@ def _delegate_confirmed_fetch(
     Undo.
 
     Returns what happened — ``delegating`` with the job's execution id,
-    ``session-running`` when dev/131's session will pick the node up on its
-    next pass (its record just moved, which is exactly its trigger),
-    ``plan-waiting`` when a plan's Build & validate or its row's Solve
+    ``session-running`` while work that builds the loader runs on it
+    (:func:`_the_work_on`), whose end the build waits for once the caller
+    told the card so (:func:`_builds_once_the_work_ends`), since that work
+    leaves a loader that holds code as it is, ``plan-waiting`` when a plan's Build & validate or its row's Solve
     stopped at the node to wait for its source, which the pick ended
     (*released*, from ``simulation.follow_the_sources``: the plan's agent goes
     on with it, so nothing builds here), ``manual-download`` when the
@@ -756,11 +787,8 @@ def _delegate_confirmed_fetch(
                     "imported dataset"
                 ),
             }
-    elif _a_session_runs(user_key, project_id):
-        return {
-            "status": "session-running",
-            "reason": "the running Solve session picks this node up on its next pass",
-        }
+    elif _the_work_on(user_key, project_id, node_id) is not None:
+        return {"status": SOLVE_RUNNING, "reason": BUILT_ONCE_THE_SOLVE_ENDS}
     # A plan that stopped at this node to wait for its source goes on with it
     # itself: started here too, the loader would be built twice.
     if released is not None:
@@ -796,7 +824,7 @@ def _delegate_confirmed_fetch(
     except provider_config.ProviderConfigError as exc:
         return {"status": "skipped", "reason": f"the node's {builder_name} cannot start: {exc}"}
     except AgentServiceError as exc:
-        return {"status": "skipped", "reason": str(exc)}
+        return {"status": "skipped", "reason": str(exc), "httpStatus": exc.status}
     except Exception:  # noqa: BLE001 — a selection is recorded regardless
         log.warning("Could not delegate the fetch for node %s", node_id, exc_info=True)
         return {"status": "skipped", "reason": "the build could not be started"}
@@ -816,19 +844,181 @@ def _delegate_confirmed_fetch(
     }
 
 
-def _a_session_runs(user_key: str, project_id: str) -> bool:
-    """Whether a running dataflow session owns the dataflow's nodes: dev/131
-    re-reads the spec each pass, and a moved selection record IS the change
-    it watches for. Two builders on one node would race for its content."""
+def _the_work_on(user_key: str, project_id: str, node_id: str):
+    """The job of the work that runs on the loader *node_id* now and builds
+    it: a Solve of the whole plan of a plan that holds it, or Solve this node
+    on it, as the rule that holds a start of Solve this node back reads them
+    (``node_work.held_back``); None while neither runs. A Solve of a plan
+    that does not hold the loader leaves its build to start at once."""
+    try:
+        spec = agents_spec_reads._read_spec_or_404(user_key, project_id)
+    except AgentServiceError:
+        return None
+    return (agents_node_work.batch_job_over(user_key, spec, node_id)
+            or agents_node_work.solve_this_node_job(user_key, spec, node_id))
+
+
+def _builds_once_the_work_ends(user_key: str, project_id: str, finder: str | None, node_id: str,
+                               rows: list[dict], state: dict, *, guest: bool) -> None:
+    """The build of the loader *node_id* from the pick *state* waits for the
+    end of the work that runs on the loader (:func:`_the_work_on`,
+    ``agent_jobs.after_its_end``, :func:`_built_once_it_ends`): two builders
+    on one node would race for its content, so the build never runs beside
+    it. Called once the Finder's card says the build waits: work that ended
+    since, or runs no more, leaves the build to start now, and its sentence
+    comes after. The latest pick on a loader is the one built."""
+    built = _built_once_it_ends(user_key, project_id, finder, node_id, rows, state, guest=guest)
+    running = _the_work_on(user_key, project_id, node_id)
+    if running is None or not agents_agent_jobs.after_its_end(running, _the_build_of(project_id, node_id), built):
+        built()
+
+
+def _built_once_it_ends(user_key: str, project_id: str, finder: str | None, node_id: str,
+                        rows: list[dict], state: dict, *, guest: bool):
+    """The build of the loader *node_id* from the pick *state* on the
+    Finder *finder*, for when the work running on the loader at the pick
+    ends: started as a pick outside that work starts its build
+    (:func:`_delegate_confirmed_fetch`), in the request that picked, taken on
+    again (``askers.as_asked``), for the visitor who picked, in a context of
+    the app, and only while the Finder's record still holds that pick: a
+    pick recorded since builds from its own. Work that runs on the loader
+    then, a newer Solve, is waited for in turn, the card told so first
+    (:func:`_builds_once_the_work_ends`), and nothing is written after.
+    Refused a place among the background jobs its person's bounds count, it
+    waits for one (:func:`_waits_for_a_place`), :data:`PLACE_WAIT_S` at most
+    from its first wait; refused while a place looks free, as a start in
+    another backend process can take it first, it starts again,
+    :data:`PLACE_TRIES` times at most. The Finder's record says what came of
+    it (``next``, :func:`_what_comes_next`), as after a pick outside that
+    work: the builder writing the loader, what it waits for, or why the
+    build could not start."""
+    taken = agents_askers.asking()
+    waited: dict = {}
+
+    def _say(after: str) -> None:
+        if finder:
+            _keep_what_comes_next(user_key, project_id, finder, state, after)
+
+    def _build() -> None:
+        with agents_askers.as_asked(taken):
+            outcome: dict = {}
+            for _start in range(1 + PLACE_TRIES):
+                if not _still_picked(user_key, project_id, finder, state):
+                    return
+                outcome = _delegate_confirmed_fetch(user_key, project_id, node_id, rows, state, guest=guest) or {}
+                if outcome.get("status") == SOLVE_RUNNING:
+                    _say(_what_comes_next(user_key, rows, state, outcome, None))
+                    _builds_once_the_work_ends(user_key, project_id, finder, node_id, rows, state, guest=guest)
+                    return
+                if outcome.get("httpStatus") != 429:
+                    break
+                until = waited.setdefault("until", time.monotonic() + PLACE_WAIT_S)
+                if _waits_for_a_place(user_key, project_id, node_id, built, _say, until=until):
+                    return
+            if outcome.get("status") != "delegating":
+                log.warning("The build of node %s from its pick did not start once the work on it ended: %s",
+                            node_id, outcome.get("reason") or outcome.get("status"))
+            _say(_what_comes_next(user_key, rows, state, outcome, None))
+
+    built = job_registry.in_app_context(visitor_copies.carrying(_build))
+    return built
+
+
+def _the_build_of(project_id: str, node_id: str) -> str:
+    """What the build of the loader *node_id* of the dataflow *project_id*
+    from its pick waits for a job's end as (``agent_jobs.after_its_end``'s
+    key): one waiting build of a loader, the latest."""
+    return f"the build of {node_id} in {project_id} from its pick"
+
+
+def _waits_for_a_place(user_key: str, project_id: str, node_id: str, then, say, *,
+                       until: float | None = None) -> bool:
+    """Whether *then*, the build of the loader *node_id* of the dataflow
+    *project_id* refused a place among the background jobs of the person
+    *user_key*, waits for one: True, *say* told first what it waits for,
+    when a bound its start counts in is full now (:func:`_no_place`): the
+    person's own (``agent_jobs.MAX_ACTIVE_JOBS_PER_USER``, a hosted guest's
+    own visitor's), or every hosted guest's together
+    (``agent_jobs.MAX_ACTIVE_GUEST_JOBS``), each said in its own words.
+    *then* starts once, at the first of: the end of a job this process runs
+    that holds a place there (``agent_jobs.live_jobs_holding``,
+    ``after_its_end``); in a start of several backend processes, a look that
+    finds a place another one freed (``agent_jobs.after_a_place``); *until*
+    (``time.monotonic``, :data:`PLACE_WAIT_S` from now by default); or a look
+    once those waits are kept that finds a place free, as a job that ended
+    meanwhile leaves one. False when a place is free now, when *until* has
+    passed, and when nothing here could end the wait: the caller starts the
+    build again, or says why it could not start."""
+    until = time.monotonic() + PLACE_WAIT_S if until is None else until
+    room = _the_builder_of(user_key, project_id, node_id) or _the_build_of(project_id, node_id)
+    refused = _no_place(user_key, room)
+    if refused is None or time.monotonic() >= until:
+        return False
+    holding = agents_agent_jobs.live_jobs_holding(user_key, refused)
+    across = agents_agent_jobs.counted_across_processes()
+    if not holding and not across:
+        return False
+    started, guard = threading.Event(), threading.Lock()
+
+    def _first() -> None:
+        with guard:
+            if started.is_set():
+                return
+            started.set()
+        then()
+
+    guests = refused.group == agents_agent_jobs.GUESTS
+    say(_sentence(BUILT_ONCE_A_GUESTS_JOB_ENDS if guests else BUILT_ONCE_A_JOB_ENDS))
+    key = _the_build_of(project_id, node_id)
+    for job in holding:
+        agents_agent_jobs.after_its_end(job, key, _first)
+    if across:
+        agents_agent_jobs.after_a_place(user_key, room, _first, until=until, stop=started)
+    if _no_place(user_key, room) is None:
+        _first()
+    return True
+
+
+def _the_builder_of(user_key: str, project_id: str, node_id: str) -> str | None:
+    """The attachment id of the builder of the loader *node_id*, whose job
+    its build starts, or None when the dataflow names none, or cannot be
+    read."""
+    try:
+        spec = agents_spec_reads._read_spec_or_404(user_key, project_id)
+    except Exception:  # noqa: BLE001 - a dataflow that cannot be read names no builder
+        return None
+    builder = agents_spec_reads._node_attachment_declaring(spec, "node.content.generate", node_id, user_key=user_key)
+    return str((builder or {}).get("attachmentId") or "") or None
+
+
+def _no_place(user_key: str, room: str):
+    """The refusal a start of a job of the attachment *room* meets now for
+    want of a place in a bound it counts in (429,
+    ``agent_jobs.check_can_start``), or None when it finds one: a start
+    refused for another reason, *room* running a job of its own, waits for
+    no place."""
+    try:
+        agents_agent_jobs.check_can_start(user_key, room)
+    except agents_agent_jobs.JobRefused as exc:
+        return exc if exc.status == 429 else None
+    return None
+
+
+def _still_picked(user_key: str, project_id: str, finder: str | None, state: dict) -> bool:
+    """Whether the record of the Finder *finder* still holds the pick
+    *state*, resolved, as the dataflow holds it now: a pick recorded since
+    carries a time of its own (``recordedAt``), or, recorded in the same
+    second, picks of its own. True with no Finder named."""
+    if not finder:
+        return True
     try:
         spec = agents_spec_reads._read_spec_or_404(user_key, project_id)
     except AgentServiceError:
         return False
-    for record in attachments.list_attachments(spec):
-        job = agents_agent_jobs.live_job(user_key, str(record.get("attachmentId") or ""))
-        if job is not None and job.kind == "solve-batch":
-            return True
-    return False
+    current = (attachments.get_attachment(spec, finder) or {}).get(agents_dataset_resolution.RECORD_KEY)
+    return isinstance(current, dict) and current.get("recordedAt") == state.get("recordedAt") and (
+        current.get("picks") == state.get("picks")
+    ) and current.get("status") == agents_dataset_resolution.STATE_RESOLVED
 
 
 #: How the plan goes on after the pick, by what left the node waiting

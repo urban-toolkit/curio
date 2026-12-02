@@ -8,9 +8,12 @@ and import order between siblings cannot matter.
 
 from __future__ import annotations
 
+import contextvars
 import logging
 import re
+from contextlib import contextmanager
 from decimal import Decimal
+from typing import Callable
 
 from utk_curio.backend.app.agents.application import askers as agents_askers
 from utk_curio.backend.app.agents.application import dataflow_block as agents_dataflow_block
@@ -978,7 +981,7 @@ def _source_resolver(
     config: ProviderConfig,
     manifest=None,
     extra_texts=(),
-    catalog_rows: list | None = None,
+    catalog_rows: list | Callable[[], list | None] | None = None,
     asker=None,
     lookups=None,
 ):
@@ -988,6 +991,11 @@ def _source_resolver(
     *lookups* is the lock a Solve batch holds around what its nodes' threads
     read of the account's store (``SolveBatch.dataset_lookups``): the
     Dataset Finder's search of the portals reads what the account holds.
+
+    *catalog_rows* are the rows the Dataset Finder is shown, or what gives
+    them when it is asked: a Solve batch's, whose rows a read of the listing
+    the node's rounds make may change after the resolver is made
+    (``SolveBatch._read_again_one_at_a_time``).
 
     Same policy on all three resolution paths (the Solve batch, the per-node
     Solve, Simulation Mode's validate): a node whose source is already
@@ -1064,7 +1072,7 @@ def _source_resolver(
                 t for t in [str(node.get("goal") or ""), *[str(x or "") for x in extra_texts]]
                 if t
             )[:2000],
-            catalog_rows=catalog_rows,
+            catalog_rows=catalog_rows() if callable(catalog_rows) else catalog_rows,
             asker=asker,
             lookups=lookups,
             # What it names that the asker's listing holds none of, which its
@@ -1332,6 +1340,23 @@ def _catalog_listing_items(project_id: str, user=None) -> list | None:
     return _catalog_listing(project_id, user=user)[1]
 
 
+#: Whether the read of the Data Catalog listing on this thread reads it again
+#: (:func:`_reading_again`).
+_AGAIN: contextvars.ContextVar[bool] = contextvars.ContextVar("grounding_listing_again", default=False)
+
+
+@contextmanager
+def _reading_again():
+    """While it lasts, a read of the Data Catalog listing reads it again: a
+    read that fails leaves what was read before to judge, and its warning
+    says so (:func:`_catalog_listing`)."""
+    token = _AGAIN.set(True)
+    try:
+        yield
+    finally:
+        _AGAIN.reset(token)
+
+
 def _catalog_listing(project_id: str, user=None) -> tuple[list | None, list | None]:
     """One read of the Data Catalog listing for this project, as *user*,
     else as the request's account: ``(as the datasets domain lists it, as the
@@ -1340,7 +1365,10 @@ def _catalog_listing(project_id: str, user=None) -> tuple[list | None, list | No
     (``tools._catalog_rows_of``): a dataset Finder is shown both from one
     read (:func:`_discovery_listing`). ``(None, None)``, logged, when the
     catalog cannot be read, and the second None when what the dataflow lists
-    cannot be."""
+    cannot be. A first read that fails leaves catalog paths unknown for the
+    run; a read again that fails (:func:`_reading_again`) leaves what was read
+    before, and each warning says which."""
+    again = _AGAIN.get()
     try:
         from flask import g, has_request_context
 
@@ -1355,18 +1383,26 @@ def _catalog_listing(project_id: str, user=None) -> tuple[list | None, list | No
         listing = DatasetCatalogService(user).list_catalog(dataflow_id=project_id, consumer_counts=False)
         items = [item for item in (listing or {}).get("items") or [] if isinstance(item, dict)]
     except Exception:  # a broken catalog is data, never a run error
-        log.warning(
-            "Could not read the Data Catalog for source grounding (project %s): "
-            "catalog paths are treated as unknown this run", project_id, exc_info=True,
-        )
+        if again:
+            log.warning("Could not read the Data Catalog again for source grounding (project %s): "
+                        "the grounding keeps what it read before", project_id, exc_info=True)
+        else:
+            log.warning(
+                "Could not read the Data Catalog for source grounding (project %s): "
+                "catalog paths are treated as unknown this run", project_id, exc_info=True,
+            )
         return None, None
     try:
         listed = agents_dataflow_block.listed_of(project_id, user)
     except Exception:  # a broken record is data, never a run error
-        log.warning(
-            "Could not read what project %s's dataflow lists for source grounding: "
-            "catalog paths are treated as unknown this run", project_id, exc_info=True,
-        )
+        if again:
+            log.warning("Could not read again what project %s's dataflow lists for source grounding: "
+                        "the grounding keeps what it read before", project_id, exc_info=True)
+        else:
+            log.warning(
+                "Could not read what project %s's dataflow lists for source grounding: "
+                "catalog paths are treated as unknown this run", project_id, exc_info=True,
+            )
         return items, None
     return items, [{**item, "installed": False} if item.get("installed") and str(item.get("id")) not in listed
                    else item for item in items]
@@ -1452,7 +1488,8 @@ def _catalog_reader(project_id: str):
     user = agents_askers.person()
 
     def _read():
-        items = _catalog_listing_items(project_id, user=user)
+        with _reading_again():
+            items = _catalog_listing_items(project_id, user=user)
         return None if items is None else _catalog_grounding_refs(project_id, items)
 
     return _read
@@ -1469,7 +1506,8 @@ def _listing_read_again(user_key: str, project_id: str, base: dict, rows, *, use
     them), else as they were, a listing that holds no dataset among them:
     rows that cannot be read stay so, for the next read. None when the
     listing cannot be read: then nothing changes."""
-    items = _catalog_listing_items(project_id, user=user)
+    with _reading_again():
+        items = _catalog_listing_items(project_id, user=user)
     if items is None:
         return None
     if rows_unavailable(rows):
@@ -1478,6 +1516,34 @@ def _listing_read_again(user_key: str, project_id: str, base: dict, rows, *, use
     base = {**base, "catalog_paths": by_path, "catalog_ids": by_id, "catalog_read": True,
             "dataflow_datasets": agents_dataflow_block.datasets_in(items)}
     return base, rows
+
+
+def reads_kept(base: dict, kept: Callable[[], dict], read_again: Callable[[], None] | None, lock) -> dict:
+    """*base*, a Solve's grounding base (:func:`_solve_grounding_base`), whose
+    reader of the Data Catalog (``read_catalog``) holds *lock* while it reads.
+    While the base the Solve keeps (*kept*) is unread, it reads through
+    *read_again*, which reads the listing again as the person the Solve runs
+    for and keeps that read, the rows its Dataset Finders are shown among it
+    (:func:`_listing_read_again`), so the first read that works, a round's own
+    among them (:func:`_grounding_catalog`), is the Solve's for the rest of
+    its pass. With no *read_again*, a Solve that runs for no person, it reads
+    as *base*'s reader does. A Solve batch's reader
+    (``SolveBatch._read_again_one_at_a_time``) and Solve this node's."""
+    reader = base.get("read_catalog") if isinstance(base, dict) else None
+    if not callable(reader):
+        return base
+
+    def _read():
+        with lock:
+            if read_again is None or kept().get("catalog_read", True):
+                return reader()
+            read_again()
+            now = kept()
+            if not now.get("catalog_read", True):
+                return None
+            return now.get("catalog_paths") or {}, now.get("catalog_ids") or {}
+
+    return {**base, "read_catalog": _read}
 
 
 def _session_grounding_evidence(
@@ -1935,7 +2001,7 @@ def _source_grounding_inputs(ctx: "source_grounding.GroundingContext") -> dict:
     verified, and the rule. Bounded; plain data. A loader whose Dataset
     Finder found nothing to pick, or whose source the user picked, is handed
     only the datasets tied to it (``ctx.tied``), the ones the gate lets it
-    load."""
+    load (:func:`_handed_datasets`)."""
     datasets = [
         {
             "datasetId": ref.dataset_id,
@@ -1943,7 +2009,7 @@ def _source_grounding_inputs(ctx: "source_grounding.GroundingContext") -> dict:
             "format": ref.format,
             "use": f'dataset_path = curio_data_path("{ref.dataset_id}")',
         }
-        for ref in [ref for ref in ctx.catalog_ids.values() if not source_grounding._not_tied(ref, ctx)][:24]
+        for ref in _handed_datasets(ctx)
     ]
     secrets = [
         {
@@ -1972,6 +2038,29 @@ def _source_grounding_inputs(ctx: "source_grounding.GroundingContext") -> dict:
                 if ctx.user_messages else "",
         ),
     }
+
+
+#: How many Data Catalog datasets a content delegate is handed at most
+#: (:func:`_handed_datasets`).
+HANDED_DATASETS = 24
+
+
+def _handed_datasets(ctx: "source_grounding.GroundingContext") -> list:
+    """The Data Catalog datasets a content delegate is handed, at most
+    :data:`HANDED_DATASETS`: those the listing lists, as its last read again
+    lists them when one was made (``listed_now``: a dataset deleted since the
+    rounds read the listing is gone), each one the node may load
+    (``source_grounding._not_tied``), the datasets the user asked for by id
+    first (``requested_dataset_ids``, the loader's picks among them), so no
+    cut leaves one of them out. Ids are read bare (``bare_dataset_id``)."""
+    bare = source_grounding.bare_dataset_id
+    now = None if ctx.listed_now is None else {bare(dataset_id) for dataset_id in ctx.listed_now}
+    asked = {bare(dataset_id) for dataset_id in ctx.requested_dataset_ids or ()}
+    refs = [
+        ref for dataset_id, ref in ctx.catalog_ids.items()
+        if (now is None or bare(dataset_id) in now) and not source_grounding._not_tied(ref, ctx)
+    ]
+    return sorted(refs, key=lambda ref: bare(ref.dataset_id) not in asked)[:HANDED_DATASETS]
 
 
 def _model_refs(user_key: str) -> dict[str, tuple[int, ...]]:

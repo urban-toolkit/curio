@@ -147,6 +147,339 @@ class TestRegistry:
         assert agent_jobs.latest_job("u", "a") is None
 
 
+class TestWhatWaitsForAJobsEnd:
+    """Step 5.41 of the agent chat plan, item 1: what waits for a job's end
+    (``agent_jobs.after_its_end``), as the build of a pick made while a Solve
+    runs waits for that Solve. It runs once the job is live no more and its
+    attachment is free, before whoever follows the job hears that it ended,
+    and never on the thread that ends it; of what waits under one key, the
+    latest alone; and a job that ended keeps nothing and says so."""
+
+    def test_it_runs_once_the_job_is_over_before_its_followers_hear_its_end(self):
+        gate = threading.Event()
+        job = agent_jobs.start_job(
+            user_key="u", project_id="p", attachment_id="a", kind="solve-batch", job_id="w1",
+            events=_gen([("a", {}), ("done", {})], gate=gate),
+        )
+        ran: list = []
+
+        def _then(name):
+            def _run():
+                agent_jobs.check_can_start("u", "a")  # the job holds its attachment no more
+                ran.append((name, job.live))
+            return _run
+
+        assert agent_jobs.after_its_end(job, "the loader", _then("first")) is True
+        assert agent_jobs.after_its_end(job, "the loader", _then("latest")) is True
+        assert agent_jobs.after_its_end(job, "another loader", _then("other")) is True
+        followed = agent_jobs.subscribe(job)
+        assert next(followed) == ("a", {})  # followed from before its end
+        gate.set()
+        assert list(followed) == [("done", {})]
+        assert ran == [("latest", False), ("other", False)], ran
+        job.thread.join(timeout=5)
+
+    def test_a_job_that_ended_keeps_nothing(self):
+        job = agent_jobs.start_job(
+            user_key="u", project_id="p", attachment_id="a", kind="solve-batch", job_id="w2",
+            events=_gen([("done", {})]),
+        )
+        job.thread.join(timeout=5)
+        ran: list = []
+        kept = agent_jobs.after_its_end(job, "the loader", lambda: ran.append("late"))
+        assert kept is False
+        assert ran == []
+
+    def test_what_fails_after_a_job_neither_stops_the_rest_nor_keeps_its_followers_waiting(self, caplog):
+        gate = threading.Event()
+        job = agent_jobs.start_job(
+            user_key="u", project_id="p", attachment_id="a", kind="solve-batch", job_id="w3",
+            events=_gen([("a", {}), ("done", {})], gate=gate),
+        )
+        ran: list = []
+
+        def _fails():
+            raise RuntimeError("the build could not start")
+
+        agent_jobs.after_its_end(job, "first", _fails)
+        agent_jobs.after_its_end(job, "second", lambda: ran.append("second"))
+        followed = agent_jobs.subscribe(job)
+        assert next(followed) == ("a", {})  # followed from before its end
+        gate.set()
+        assert list(followed) == [("done", {})]
+        assert ran == ["second"], ran
+        assert any("the build could not start" in record.getMessage() for record in caplog.records), caplog.text
+        job.thread.join(timeout=5)
+
+    def test_what_waits_for_a_refused_start_runs_once_the_lock_its_refusal_holds_is_let_go(self):
+        """From this step's review: a Solve whose start is refused is taken
+        back under the dataflow's spec lock (``node_work.claimed``), and the
+        build that waits for its end takes that lock too. It runs on a thread
+        of its own, once the refusal let the lock go. Run on the thread that
+        took the Solve back, it waited for a lock its own thread held."""
+        lock = threading.Lock()
+        job = agent_jobs.register_job(user_key="u", project_id="p", attachment_id="a", kind="solve-batch",
+                                      job_id="w4")
+        took: list = []
+        ran = threading.Event()
+
+        def _takes_the_lock():
+            took.append(lock.acquire(timeout=5))
+            if took[-1]:
+                lock.release()
+            ran.set()
+
+        assert agent_jobs.after_its_end(job, "the loader", _takes_the_lock) is True
+        with lock:
+            agent_jobs.release_job(job)
+        assert ran.wait(timeout=10), "what waited for the refused start never ran"
+        assert took == [True], took
+
+    def test_a_job_is_seen_ended_only_once_its_place_is_given_back(self):
+        """From this step's third review: a build refused a place that finds
+        the job it would wait for ended starts again at once, that job's
+        place being free. In a start of several backend processes a job's
+        place is one of the start's (``shared_budgets.Place``), and a job is
+        seen ended (``after_its_end`` keeps nothing) only once its place is
+        given back. The review's head gave it back after the job was seen
+        ended, so a start that saw it ended could still be refused."""
+        job = agent_jobs.register_job(user_key="u", project_id="p", attachment_id="a", kind="solve-batch",
+                                      job_id="w5")
+        entered, go, given_back = threading.Event(), threading.Event(), []
+
+        class _APlaceOfTheStart:
+            def release(self):
+                entered.set()
+                go.wait(5)
+                given_back.append(True)
+
+        job.place = _APlaceOfTheStart()
+        ending = threading.Thread(target=agent_jobs.release_job, args=(job,), daemon=True)
+        ending.start()
+        assert entered.wait(5), "the job's place was never given back"
+        later = threading.Timer(1.0, go.set)
+        later.start()
+        seen = agent_jobs.after_its_end(job, "the loader", lambda: None)
+        assert (seen, given_back) == (False, [True]), (seen, given_back)
+        ending.join(timeout=5)
+        later.join(timeout=5)
+
+    def test_a_job_is_live_until_its_place_is_given_back(self):
+        """From this step's fourth review: a job is live until its place is
+        given back, to a reader that takes no lock of it too (``live_jobs``,
+        ``live_job``), as a build refused a place lists the user's jobs to
+        wait for, and a pick asks whether a Solve runs. In a start of several
+        backend processes, a job seen ended with its place still held was
+        missed by both: the build said it could not start, and the pick
+        started a build that place could refuse. The fourth review's head
+        marked the job ended before it gave its place back."""
+        gate = threading.Event()
+        job = agent_jobs.start_job(
+            user_key="u", project_id="p", attachment_id="a", kind="solve-batch", job_id="w6",
+            events=_gen([("a", {}), ("done", {})], gate=gate),
+        )
+        entered, go = threading.Event(), threading.Event()
+
+        class _APlaceOfTheStart:
+            def release(self):
+                entered.set()
+                go.wait(5)
+
+        job.place = _APlaceOfTheStart()
+        gate.set()
+        assert entered.wait(5), "the job's place was never given back"
+        seen = (job.live, any(listed is job for listed in agent_jobs.live_jobs()),
+                agent_jobs.live_job("u", "a") is job)
+        go.set()
+        job.thread.join(timeout=5)
+        assert seen == (True, True, True), seen
+        assert not job.live
+
+    def test_a_place_that_cannot_be_given_back_still_ends_its_job_for_what_waits_and_its_followers(self):
+        """Step 5.44, item 11: giving a job's place back fails, as a full disk
+        or a process out of open files fails it, and the job ends all the
+        same: what waited for its end runs, whoever follows it hears that it
+        ended, and the failure goes on to whoever ended it. Main ended the job
+        but dropped what waited for it and never told its followers, who
+        waited for ever."""
+        from utk_curio.backend.app.common.job_registry import JobRegistry
+
+        job = agent_jobs.register_job(user_key="u", project_id="p", attachment_id="a", kind="solve-batch",
+                                      job_id="w7")
+
+        class _APlaceThatCannotBeGivenBack:
+            def release(self):
+                raise OSError(28, "No space left on device")
+
+        job.place = _APlaceThatCannotBeGivenBack()
+        ran, heard = threading.Event(), threading.Event()
+        kept = agent_jobs.after_its_end(job, "the loader", ran.set)
+        JobRegistry.publish(job, ("a", {}))
+        followed = agent_jobs.subscribe(job)
+        first = next(followed)  # followed from before its end
+
+        def _follow():
+            for _item in followed:
+                pass
+            heard.set()
+
+        threading.Thread(target=_follow, daemon=True).start()
+        raised = None
+        try:
+            agent_jobs.release_job(job)
+        except OSError as exc:
+            raised = exc
+        waited, told = ran.wait(10), heard.wait(10)
+        assert (kept, first, job.live) == (True, ("a", {}), False), (kept, first, job.live)
+        assert waited, "what waited for the job's end never ran"
+        assert told, "whoever followed the job never heard that it ended"
+        assert isinstance(raised, OSError), f"the failure to give the place back went nowhere: {raised!r}"
+
+    def test_a_place_that_cannot_be_given_back_still_lets_what_follows_its_job_start(self):
+        """Step 5.44, item 11: a chat turn ends, and giving its place back
+        fails. What follows its end (``on_finish``), such as the next turn of
+        its attachment, starts all the same. Main skipped it."""
+        gate, followed = threading.Event(), threading.Event()
+        job = agent_jobs.start_turn(
+            user_key="u", project_id="p", attachment_id="a", job_id="t11",
+            events=_gen([("a", {}), ("done", {})], gate=gate), on_finish=lambda _job: followed.set(),
+        )
+
+        class _APlaceThatCannotBeGivenBack:
+            def release(self):
+                raise OSError(24, "Too many open files")
+
+        job.place = _APlaceThatCannotBeGivenBack()
+        gate.set()
+        job.thread.join(timeout=10)
+        assert not job.live
+        assert followed.is_set(), "what follows the turn's end never started"
+
+    def test_a_reset_leaves_nothing_that_waited_for_a_job_it_stopped_running(self, app):
+        """Step 5.44, the review's nit: a reset (``reset-db``) stops the agent
+        jobs and waits for them; once it returns, nothing that waited for one
+        of their ends runs, nor starts later, as the build of a pick waits
+        for a Solve's end. Main joined the Solve's own thread alone, so the
+        build that waited for its end ran on while the reset deleted."""
+        from utk_curio.backend.app.testing import routes as testing_routes
+
+        gate = threading.Event()
+        job = agent_jobs.start_job(
+            user_key="u", project_id="p", attachment_id="a", kind="solve-batch", job_id="w12",
+            events=_gen([("a", {}), ("done", {})], gate=gate),
+        )
+        building, built = threading.Event(), threading.Event()
+
+        def _a_build():
+            building.set()
+            time.sleep(1.0)  # a build's start, which takes a moment
+            built.set()
+
+        kept = agent_jobs.after_its_end(job, "the loader", _a_build)
+        ends = threading.Timer(0.2, gate.set)  # the Solve ends while the reset waits for it
+        ends.start()
+        with app.app_context():
+            try:
+                testing_routes._closed_for_a_reset({})
+            finally:
+                testing_routes._opened_after_a_reset({})
+        at_its_return = (building.is_set(), built.is_set())
+        time.sleep(1.5)
+        later = (building.is_set(), built.is_set())
+        ends.join(timeout=5)
+        assert kept is True
+        assert at_its_return in ((False, False), (True, True)), (
+            f"the reset returned while a build that waited for its Solve ran: {at_its_return}"
+        )
+        assert later == at_its_return, f"a build started after the reset returned: {later}"
+
+
+class TestEachHostedGuestsJobsCountOnTheirOwn:
+    """Step 5.44, item 7: hosted guests share one account. Each one's
+    background jobs count on their own, as a signed-in user's do, and every
+    guest's together count in one bound of theirs
+    (``agent_jobs.MAX_ACTIVE_GUEST_JOBS``), which a refusal names in words
+    that do not call them the guest's. Main counted them all as the
+    account's: one visitor's two Solves refused every other visitor's."""
+
+    @pytest.fixture(autouse=True)
+    def _hosted(self, monkeypatch):
+        from utk_curio.backend import config
+
+        monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
+
+    @staticmethod
+    def _start(visitor: str, name: str):
+        from utk_curio.backend.app.common.user_storage import GUEST_KEY
+        from utk_curio.backend.app.projects import visitor_copies
+
+        with visitor_copies.serving(visitor):
+            return agent_jobs.register_job(user_key=GUEST_KEY, project_id=f"copy-of-{visitor}",
+                                           attachment_id=name, kind="solve-node", job_id=name)
+
+    @staticmethod
+    def _refusal(visitor: str, name: str):
+        """What a start of a job *name* refuses the guest *visitor*, or None."""
+        from utk_curio.backend.app.common.user_storage import GUEST_KEY
+        from utk_curio.backend.app.projects import visitor_copies
+
+        with visitor_copies.serving(visitor):
+            try:
+                agent_jobs.check_can_start(GUEST_KEY, name)
+            except agent_jobs.JobRefused as exc:
+                return exc
+        return None
+
+    def test_one_guests_jobs_take_no_place_of_anothers(self):
+        cap = agent_jobs.MAX_ACTIVE_JOBS_PER_USER
+        for n in range(cap):
+            self._start("sign-in-of-a", f"a{n}")
+        refused = self._refusal("sign-in-of-b", "b0")
+        assert refused is None, f"one hosted guest's {cap} jobs refused another's first: {refused}"
+        self._start("sign-in-of-b", "b0")
+        past = self._refusal("sign-in-of-a", f"a{cap}")
+        assert isinstance(past, agent_jobs.JobRefused) and past.status == 429, past
+
+    def test_every_guests_jobs_together_count_in_the_guests_bound(self, monkeypatch):
+        monkeypatch.setattr(agent_jobs, "MAX_ACTIVE_GUEST_JOBS", 2, raising=False)
+        self._start("sign-in-of-a", "a0")
+        self._start("sign-in-of-b", "b0")
+        past = self._refusal("sign-in-of-c", "c0")
+        assert isinstance(past, agent_jobs.JobRefused) and past.status == 429, past
+        assert "guests" in str(past) and "your" not in str(past), str(past)
+        try:
+            agent_jobs.check_can_start("4242", "a-signed-in-users-job")
+            users = None
+        except agent_jobs.JobRefused as exc:
+            users = exc
+        assert users is None, f"a signed-in user's job counted in the guests' bound: {users}"
+
+
+class TestALookForAPlace:
+    """Step 5.44, item 6: a build that waits for a place in a start of several
+    backend processes looks for one every ``PLACE_LOOK_S``
+    (``agent_jobs.after_a_place``)."""
+
+    def test_a_look_that_fails_looks_again(self, monkeypatch):
+        """The review of step 5.44: a look fails once, as reading the places'
+        file can on a full disk or with no file left to open; the next look
+        finds a place, and what waits for it runs. The look ended at the
+        failure, and what waited for a place never ran."""
+        monkeypatch.setattr(agent_jobs, "PLACE_LOOK_S", 0.01)
+        looks: list = []
+
+        def _check(user_key, attachment_id):
+            looks.append(attachment_id)
+            if len(looks) == 1:
+                raise OSError(24, "Too many open files")
+
+        monkeypatch.setattr(agent_jobs, "check_can_start", _check)
+        ran = threading.Event()
+        agent_jobs.after_a_place("4242", "a-builder", ran.set, until=time.monotonic() + 60, stop=threading.Event())
+        assert ran.wait(10), f"what waited for a place never ran after {len(looks)} look(s)"
+        assert len(looks) >= 2, looks
+
+
 class TestReconcileBuilderSession:
     def test_solving_without_a_live_execution_becomes_interrupted(self):
         session = {"phase": "solving", "solveExecutionId": "dead", "solvingSince": 1.0,

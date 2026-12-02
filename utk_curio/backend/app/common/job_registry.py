@@ -7,7 +7,8 @@ client that disconnects only unsubscribes and the job keeps running.
 
 One :class:`JobRegistry` per kind of work: agent jobs key on an attachment,
 dataflow runs on a dataflow. Each registry allows one live job per key, caps
-live jobs per user (a registry may set no cap), and keeps finished jobs for a
+live jobs per user (a registry may set no cap, or bounds of its own, each a
+:class:`Bound` over the jobs of a group), and keeps finished jobs for a
 while so a reconnecting client can still replay them. What follows a job's end
 (``on_finish``, such as the next chat turn waiting for its attachment) runs once
 the job is no longer live. Jobs do not survive a restart: the registry is the
@@ -18,9 +19,9 @@ caller writes in between already names a live job.
 
 A key's jobs are its dataflow's, which one backend process owns, so one live
 job per key holds in this process alone. A user's jobs can run in several, so
-a registry made *shared* counts its cap in every backend process of a start
-that runs several (``shared_budgets.Places``), each live job holding its place
-there until it ends.
+a registry made *shared* counts its bounds in every backend process of a
+start that runs several (``shared_budgets.Places``), each live job holding a
+place in each bound it counts in there until it ends.
 """
 
 from __future__ import annotations
@@ -42,13 +43,45 @@ _SENTINEL = None
 
 
 class JobRefused(ValueError):
-    """A job could not start: one already runs for its key, or the user is at
-    the cap. Carries the HTTP status routes use."""
+    """A job could not start: one already runs for its key, or a bound it
+    counts in is full, the user's cap among them (*group*, the full bound's,
+    :class:`Bound`). Carries the HTTP status routes use."""
 
-    def __init__(self, message: str, status: int = 409, job_id: str | None = None):
+    def __init__(self, message: str, status: int = 409, job_id: str | None = None, group: str | None = None):
         super().__init__(message)
         self.status = status
         self.job_id = job_id
+        self.group = group
+
+
+@dataclass(frozen=True)
+class Bound:
+    """At most *limit* live jobs of the group *group* at once, a start past it
+    refused in *message*'s words: a user's cap, or a bound over the jobs of
+    several users together."""
+
+    group: str
+    limit: int
+    message: str
+
+
+class _HeldPlaces:
+    """The places one job holds across processes, one in each bound it counts
+    in, given back as one: each of them, even past one that fails, whose
+    failure is raised once all were tried."""
+
+    def __init__(self, places: list) -> None:
+        self._places = places
+
+    def release(self) -> None:
+        failure = None
+        for place in self._places:
+            try:
+                place.release()
+            except Exception as exc:  # the others go back all the same, then it is raised
+                failure = failure or exc
+        if failure is not None:
+            raise failure
 
 
 #: How much of a failure's text a job's ``error`` event keeps, and so does a
@@ -130,9 +163,17 @@ class Job:
     thread: threading.Thread | None = None
     # Secret values taken out of a failure before it is published or logged.
     redact_values: dict = field(default_factory=dict, repr=False)
-    #: Its place in its user's cap across processes, while it is live
-    #: (``shared_budgets.Place``), when the registry counts the cap there.
+    #: Its places in the bounds it counts in across processes, while it is
+    #: live (``shared_budgets.Place``), when the registry counts them there.
     place: Any = field(default=None, repr=False, compare=False)
+    #: The groups of the bounds it counts in (:class:`Bound`), its user's
+    #: among them, read as it started.
+    groups: tuple = field(default=(), repr=False, compare=False)
+    #: What runs once it ends, by key (:meth:`JobRegistry.after_its_end`).
+    waiting: dict = field(default_factory=dict, repr=False, compare=False)
+    #: The thread that runs what waited for its end, once it ended with
+    #: something waiting (:meth:`JobRegistry._end`).
+    after_the_end: threading.Thread | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self):
         if self.events is None:
@@ -160,8 +201,10 @@ class JobRegistry:
 
     *busy_message* is the refusal when a job already runs for a key,
     *cap_message* the one when a user is at *max_active_per_user*, which is
-    None for a registry that caps no user. A *shared* registry counts that
-    cap in every backend process of a start that runs several.
+    None for a registry that caps no user. *bounds*, when given, names the
+    bounds a job of a user counts in instead (:meth:`bounds_of`). A *shared*
+    registry counts them in every backend process of a start that runs
+    several.
     """
 
     def __init__(
@@ -175,6 +218,7 @@ class JobRegistry:
         busy_message: str,
         cap_message: str,
         shared: bool = False,
+        bounds: Callable[[str], Iterable[Bound]] | None = None,
     ):
         self.name = name
         self.kinds = tuple(kinds)
@@ -183,6 +227,7 @@ class JobRegistry:
         self.max_events = max_events
         self.busy_message = busy_message
         self.cap_message = cap_message
+        self._bounds = bounds
         self._places = (
             shared_budgets.Places(f"{name}-jobs") if shared and max_active_per_user is not None else None
         )
@@ -202,9 +247,20 @@ class JobRegistry:
                 job.place.release()
 
     def _capped_across_processes(self) -> bool:
-        """Whether the cap counts every backend process's jobs: a shared
+        """Whether the bounds count every backend process's jobs: a shared
         registry's, in a start of several."""
         return self._places is not None and shared_budgets.across_processes()
+
+    def bounds_of(self, user_key: str) -> tuple[Bound, ...]:
+        """The bounds a job of *user_key* counts in, read as it starts: the
+        registry's own (*bounds*), else its user's cap, at most
+        *max_active_per_user* of their jobs refused in *cap_message*'s words,
+        and none for a registry that caps no user."""
+        if self._bounds is not None:
+            return tuple(self._bounds(user_key))
+        if self.max_active_per_user is None:
+            return ()
+        return (Bound(user_key, self.max_active_per_user, self.cap_message),)
 
     def is_live(self, job_id: object) -> bool:
         """True iff this process holds a running job with that id."""
@@ -237,19 +293,26 @@ class JobRegistry:
         with self._lock:
             return [job for job in self._jobs.values() if job.live]
 
-    def _active_count(self, user_key: str) -> int:
-        return sum(1 for job in self._jobs.values() if job.user_key == user_key and job.live)
+    def live_jobs_in(self, group: str) -> list[Job]:
+        """Every job still running that counts in the bound of *group*
+        (:class:`Bound`), whoever started it."""
+        with self._lock:
+            return [job for job in self._jobs.values() if job.live and group in job.groups]
 
-    def _refusal(self, user_key: str, key: str, *, across: bool) -> JobRefused | None:
+    def _active_count(self, group: str) -> int:
+        return sum(1 for job in self._jobs.values() if job.live and group in job.groups)
+
+    def _refusal(self, user_key: str, key: str, *, across: bool, bounds: tuple[Bound, ...]) -> JobRefused | None:
         """Why a job of *key* may not start now, or None: the key runs a job,
-        or, when this process counts the cap (not *across* processes), the
-        user is at it. The caller holds the registry's lock."""
+        or, when this process counts the bounds (not *across* processes), one
+        of *bounds* is full. The caller holds the registry's lock."""
         current = self._by_key.get((user_key, key))
         if current and (job := self._jobs.get(current)) is not None and job.live:
             return JobRefused(self.busy_message, 409, job_id=job.job_id)
-        if (not across and self.max_active_per_user is not None
-                and self._active_count(user_key) >= self.max_active_per_user):
-            return JobRefused(self.cap_message, 429)
+        if not across:
+            for bound in bounds:
+                if self._active_count(bound.group) >= bound.limit:
+                    return JobRefused(bound.message, 429, group=bound.group)
         return None
 
     def check_can_start(self, user_key: str, key: str) -> None:
@@ -257,12 +320,29 @@ class JobRegistry:
         caller persists anything, so a refusal leaves nothing behind."""
         self.sweep_finished()
         across = self._capped_across_processes()
+        bounds = self.bounds_of(user_key)
         with self._lock:
-            refusal = self._refusal(user_key, key, across=across)
+            refusal = self._refusal(user_key, key, across=across, bounds=bounds)
         if refusal is not None:
             raise refusal
-        if across and self._places.count(user_key) >= self.max_active_per_user:
-            raise JobRefused(self.cap_message, 429)
+        if across:
+            for bound in bounds:
+                if self._places.count(bound.group) >= bound.limit:
+                    raise JobRefused(bound.message, 429, group=bound.group)
+
+    def _take(self, bounds: tuple[Bound, ...]):
+        """A place in each of *bounds*, in every backend process of the start
+        (``shared_budgets.Places``), held as one: the check and the hold in
+        one step. Refused (:class:`JobRefused`) at the first that is full,
+        the places taken before it given back."""
+        taken: list = []
+        for bound in bounds:
+            place = self._places.take(bound.group, bound.limit)
+            if place is None:
+                _HeldPlaces(taken).release()
+                raise JobRefused(bound.message, 429, group=bound.group)
+            taken.append(place)
+        return taken[0] if len(taken) == 1 else _HeldPlaces(taken)
 
     def start(
         self,
@@ -305,24 +385,20 @@ class JobRegistry:
         caller fails before that. The key's check and its hold are one step
         under the registry's lock, so of two registers of one key at once one
         is refused (:class:`JobRefused`), whichever holds the key first, and
-        the place it took in its user's cap is given back."""
+        the places it took in its bounds are given back."""
         if kind not in self.kinds:
             raise ValueError(f"unknown job kind {kind!r}")
         self.check_can_start(user_key, key)
         across = self._capped_across_processes()
-        place = None
-        if across:
-            # The check and the hold in one step, in every process.
-            place = self._places.take(user_key, self.max_active_per_user)
-            if place is None:
-                raise JobRefused(self.cap_message, 429)
+        bounds = self.bounds_of(user_key)
+        place = self._take(bounds) if across else None
         job = Job(
             job_id=job_id, kind=kind, user_key=user_key, project_id=project_id,
             key=key, max_events=self.max_events, redact_values=dict(redact_values or {}),
-            place=place,
+            place=place, groups=tuple(bound.group for bound in bounds),
         )
         with self._lock:
-            refusal = self._refusal(user_key, key, across=across)
+            refusal = self._refusal(user_key, key, across=across, bounds=bounds)
             if refusal is None:
                 self._jobs[job_id] = job
                 self._by_key[(user_key, key)] = job_id
@@ -395,7 +471,11 @@ class JobRegistry:
             self.publish(job, ("error", f"job failed: {failure_text(exc, job.redact_values)}"))
             status = "error"
         finally:
-            self._end(job, status)
+            try:
+                self._end(job, status)
+            except Exception:  # ended all the same: what follows its end still starts
+                log.error("%s job %s (%s): its places could not be given back:\n%s", self.name,
+                          job.job_id, job.kind, logged_text(traceback.format_exc(), job.redact_values))
             if on_finish is not None:
                 try:
                     on_finish(job)
@@ -404,16 +484,94 @@ class JobRegistry:
                               job.job_id, job.kind, logged_text(traceback.format_exc(), job.redact_values))
 
     @staticmethod
-    def _end(job: Job, status: str) -> None:
+    def after_its_end(job: Job, key: str, then: Callable[[], None]) -> bool:
+        """Run *then* once the live *job* ends (:meth:`_end`), the latest
+        *then* of one *key* in place of an earlier one. False, keeping
+        nothing, when *job* is live no more."""
         with job.lock:
+            if not job.live:
+                return False
+            job.waiting[key] = then
+        return True
+
+    @staticmethod
+    def forget_what_waits(job: Job) -> None:
+        """Drop what waits for *job*'s end (:meth:`after_its_end`): none of it
+        runs when it ends."""
+        with job.lock:
+            job.waiting.clear()
+
+    @staticmethod
+    def _end(job: Job, status: str) -> None:
+        """End *job*. Under the job's lock, which :meth:`after_its_end`,
+        :meth:`publish` and :meth:`subscribe` take, its places are given back,
+        and then it is live no more: whoever finds it ended finds its places
+        free, a reader that takes no lock of it (``live_jobs``) too. Then what
+        waits for its end runs, on a thread of its own, since whoever ends a
+        job, a refused start among them, may hold a lock that work takes
+        (:meth:`_after_the_end`), and then whoever follows the job hears that
+        it ended. A place that cannot be given back, its file not written,
+        ends the job all the same: what waits runs, its followers hear its
+        end, and then the failure is raised to whoever ended it."""
+        failure = None
+        # The job's lock is held while the places' file's lock is taken to
+        # give its places back, so no reader finds it ended with a place
+        # still held. No code takes a job's lock while it holds the places'
+        # file's, so the two cannot wait for each other.
+        with job.lock:
+            try:
+                if job.place is not None:
+                    job.place.release()
+            except Exception as exc:  # the job ends all the same; raised once its end is told
+                failure = exc
+            # Tried once: a reset of the registry tries it no more.
+            job.place = None
             job.status = status
             job.finished_at = time.time()
             job.heartbeat_at = job.finished_at
+            waiting = list(job.waiting.values())
+            job.waiting.clear()
+        JobRegistry._run_what_waits(job, waiting)
+        if failure is not None:
+            raise failure
+
+    @staticmethod
+    def _run_what_waits(job: Job, waiting: list[Callable[[], None]]) -> None:
+        """Run *waiting*, what waited for the end of *job*, on a thread of its
+        own (:meth:`_after_the_end`), which the job keeps (``after_the_end``),
+        then tell whoever follows *job* that it ended; at once with nothing
+        waiting."""
+        if not waiting:
+            JobRegistry._tell_its_end(job)
+            return
+        thread = threading.Thread(
+            target=JobRegistry._after_the_end, args=(job, waiting), daemon=True,
+            name=f"job-{job.kind}-{job.job_id[:8]}-after-its-end",
+        )
+        job.after_the_end = thread
+        thread.start()
+
+    @staticmethod
+    def _after_the_end(job: Job, waiting: list[Callable[[], None]]) -> None:
+        """Run what waited for *job*'s end, each on its own, then tell whoever
+        follows *job* that it ended."""
+        try:
+            for then in waiting:
+                try:
+                    then()
+                except Exception:  # what waits for a job never keeps its end from its followers
+                    log.error("job %s (%s): what waited for its end failed:\n%s", job.job_id, job.kind,
+                              logged_text(traceback.format_exc(), job.redact_values))
+        finally:
+            JobRegistry._tell_its_end(job)
+
+    @staticmethod
+    def _tell_its_end(job: Job) -> None:
+        """Tell whoever follows *job* that it ended."""
+        with job.lock:
             for q in job.subscribers:
                 q.put(_SENTINEL)
             job.subscribers.clear()
-        if job.place is not None:
-            job.place.release()
 
     @staticmethod
     def publish(job: Job, item: tuple[str, Any]) -> None:

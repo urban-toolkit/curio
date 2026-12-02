@@ -151,7 +151,7 @@ class TestAFetchableRowIsDelegated:
             lambda url, **k: dict(API_OBSERVATION),
         )
         monkeypatch.setattr(
-            agent_jobs, "live_job", lambda user_key, attachment_id: _FakeJob(),
+            agent_jobs, "live_job", lambda user_key, attachment_id: _a_running_solve(),
         )
         body = _select(h, finder_id, [
             {"lane": "external", "key": "https://data.example.org/areas.geojson"},
@@ -223,9 +223,13 @@ class TestTheBuildRunsOnTheBuildersConfiguration:
         assert body["delegated"]["reason"].startswith("the node's Node Builder cannot start")
 
 
-class _FakeJob:
-    kind = "solve-batch"
-    job_id = "job-1"
+def _a_running_solve():
+    """A Solve of the whole plan that runs, as ``agent_jobs.live_job`` finds
+    it. It never ends here, so the build of a pick made while it runs, which
+    waits for its end (``agent_jobs.after_its_end``), never starts."""
+    from utk_curio.backend.app.common.job_registry import Job
+
+    return Job(job_id="job-1", kind="solve-batch", user_key="u", project_id="p", key="a")
 
 
 class TestAfterTheImportSolvingContinues:
@@ -917,7 +921,7 @@ class TestAPlanWaitsAsItsSourceDoes:
             'utk_curio.backend.app.agents.application.verify.verify_external_source',
             lambda url, **k: dict(API_OBSERVATION),
         )
-        monkeypatch.setattr(agent_jobs, "live_job", lambda user_key, attachment_id: _FakeJob())
+        monkeypatch.setattr(agent_jobs, "live_job", lambda user_key, attachment_id: _a_running_solve())
         body = _select(h, finder, [{"lane": "external", "key": URL}]).get_json()
         assert body["delegated"]["status"] == "session-running", body
         session = _plan_session(h)

@@ -1621,22 +1621,11 @@ class SolveBatch:
         before a node's rounds (:meth:`_read_the_data_catalog_again`), so the
         first read that works, a round's own among them
         (``grounding._grounding_catalog``), is the batch's for the rest of
-        its pass."""
-        reader = base.get("read_catalog") if isinstance(base, dict) else None
-        if not callable(reader):
-            return base
-
-        def _read():
-            with self.dataset_lookups:
-                if self.acting_user is None or self.solve_ground.get("catalog_read", True):
-                    return reader()
-                self._read_the_data_catalog_again()
-                kept = self.solve_ground
-                if not kept.get("catalog_read", True):
-                    return None
-                return kept.get("catalog_paths") or {}, kept.get("catalog_ids") or {}
-
-        return {**base, "read_catalog": _read}
+        its pass (``grounding.reads_kept``, as Solve this node keeps it)."""
+        return agents_grounding.reads_kept(
+            base, lambda: self.solve_ground,
+            self._read_the_data_catalog_again if self.acting_user is not None else None, self.dataset_lookups,
+        )
 
     def _read_the_data_catalog_again(self) -> None:
         """The batch's grounding base, read again for a pass after its first
@@ -1812,13 +1801,14 @@ class SolveBatch:
             upstream_outputs = agents_session._upstream_outputs_for(
                 wave_spec, node_id, self.wave_outputs, schema_fn=self.schema_of_artifact,
             )
-            inputs = self._worker_inputs(node_id, node, wave_spec, upstream_outputs)
             if self.verify and self.content_kind(node) in (
                 workflow_spec.CONTENT_KIND_CODE,
                 workflow_spec.CONTENT_KIND_GRAMMAR,
             ):
+                # Its verified rounds compose its builder's inputs themselves.
                 self._run_verified_worker(node_id, node, wave_spec, upstream_outputs)
                 return
+            inputs = self._worker_inputs(node_id, node, wave_spec, upstream_outputs)
             status, text, child, _home = agents_delegates._run_delegate_traced(
                 self.user_key, self.project_id, self.resolution.coord,
                 "node.content.generate", inputs, self.config,
@@ -1892,18 +1882,20 @@ class SolveBatch:
         # dev/114: the seventh DEC-063 application — a data-
         # loading child is HANDED its grounded sources.
         if self.is_data_loading(node):
-            inputs["sourceGrounding"] = agents_grounding._source_grounding_inputs(
-                agents_grounding._grounding_context(
-                    self.user_key, self.project_id, self.solve_ctx,
-                    node_type=node.get("type"), base=self.solve_ground,
-                    extra_texts=(str(node.get("goal") or ""),), is_data_loading=True,
-                )
+            ctx = agents_grounding._grounding_context(
+                self.user_key, self.project_id, self.solve_ctx,
+                node_type=node.get("type"), base=self.solve_ground,
+                extra_texts=(str(node.get("goal") or ""),), is_data_loading=True,
             )
-            confirmed = agents_dataset_resolution.confirmed_source(wave_spec, node_id, user_key=self.user_key)
+            inputs["sourceGrounding"] = agents_grounding._source_grounding_inputs(ctx)
+            confirmed = source_grounding.picks_listed(
+                agents_dataset_resolution.confirmed_source(wave_spec, node_id, user_key=self.user_key), ctx,
+            )
             if confirmed is not None:
                 # The source the user picked, which the gate holds this
                 # content to (:meth:`_gate_unverified`), as the verified
-                # rounds hand it to theirs.
+                # rounds hand it to theirs: of its picks, those the Data
+                # Catalog lists.
                 inputs["sourceGrounding"]["confirmedSource"] = confirmed
         return inputs
 
@@ -2063,7 +2055,10 @@ class SolveBatch:
                 execution_id=self.solve_execution_id, config=self.config,
                 manifest=self.manifest,
                 extra_texts=(str((self.spec.get("dataflow") or {}).get("task") or ""),),
-                catalog_rows=self.catalog_rows,
+                # The rows as the batch holds them when the node's Finder is
+                # asked: a read its rounds make keeps rows read again
+                # (:meth:`_read_again_one_at_a_time`).
+                catalog_rows=lambda: self.catalog_rows,
                 asker=self.acting_user,
                 lookups=self.dataset_lookups,
             ),

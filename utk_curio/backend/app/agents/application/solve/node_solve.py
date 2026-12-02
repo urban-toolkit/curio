@@ -9,6 +9,7 @@ and import order between siblings cannot matter.
 from __future__ import annotations
 
 import contextlib
+import threading
 import time
 import uuid
 from collections.abc import Mapping
@@ -372,9 +373,23 @@ def _run_node_loop(
     collections=None,
 ):
     """The per-node Solve's rounds: the ONE verified-content loop, started from the node's current
-    content, with the traced delegate runner (the trace lands in this node's own home)."""
+    content, with the traced delegate runner (the trace lands in this node's own home). While
+    the listing is unread, a read the rounds make reads it again, as a Solve's batch does, and
+    the Solve keeps that read, the rows its node's Dataset Finder is shown among it
+    (``grounding.reads_kept``)."""
     node_id = node.get("id")
     collections = {} if collections is None else collections
+    kept = {"base": grounding_base, "rows": catalog_rows}
+
+    def _read_again() -> None:
+        fresh = agents_grounding._listing_read_again(user_key, project_id, kept["base"], kept["rows"],
+                                                     user=acting_user)
+        if fresh is not None:
+            kept["base"], kept["rows"] = fresh
+
+    grounding_base = agents_grounding.reads_kept(
+        grounding_base, lambda: kept["base"], _read_again if acting_user is not None else None, threading.RLock(),
+    )
     # The saved keys of whoever asked, as the request recorded them in the base.
     keys = agents_grounding._keys_of(grounding_base, user_key, acting_user)
     # The dataflow block of every round's content-mode run, with the datasets
@@ -436,7 +451,9 @@ def _run_node_loop(
             user_key, project_id, coord=coord, attachment_id=attachment_id,
             execution_id=execution_id, config=config, manifest=manifest,
             extra_texts=(str((spec.get("dataflow") or {}).get("task") or ""),),
-            catalog_rows=catalog_rows,
+            # As the Solve keeps them now: a read again its rounds made shows
+            # its Finder the rows of that read.
+            catalog_rows=lambda: kept["rows"],
             asker=acting_user,
         ),
     )

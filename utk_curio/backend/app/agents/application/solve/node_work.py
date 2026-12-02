@@ -117,21 +117,35 @@ def build_over(spec: dict | None, node_id: str) -> bool:
     )
 
 
+def _batch_job(user_key: str, attachment_id: object):
+    """The job of the Solve of the whole plan that runs on the plan of the
+    agent *attachment_id*: its live ``solve-batch`` job in this process,
+    which runs the dataflow's Solves; None while none runs."""
+    job = agent_jobs.live_job(user_key, str(attachment_id or ""))
+    return job if job is not None and getattr(job, "kind", None) == "solve-batch" else None
+
+
 def batch_running(user_key: str, attachment_id: object) -> bool:
     """Whether a Solve of the whole plan runs on the plan of the agent
-    *attachment_id*: its live ``solve-batch`` job in this process, which runs
-    the dataflow's Solves."""
-    job = agent_jobs.live_job(user_key, str(attachment_id or ""))
-    return job is not None and getattr(job, "kind", None) == "solve-batch"
+    *attachment_id* (:func:`_batch_job`)."""
+    return _batch_job(user_key, attachment_id) is not None
+
+
+def batch_job_over(user_key: str, spec: dict | None, node_id: str):
+    """The job of a Solve of the whole plan that runs on a plan that holds
+    the node *node_id* (:func:`_batch_job`), or None."""
+    for record, session in _plan_sessions(spec):
+        if node_id in (session.get("nodeIds") or {}).values():
+            job = _batch_job(user_key, record.get("attachmentId"))
+            if job is not None:
+                return job
+    return None
 
 
 def batch_over(user_key: str, spec: dict | None, node_id: str) -> bool:
     """Whether a Solve of the whole plan runs on a plan that holds the node
-    *node_id* (:func:`batch_running`)."""
-    return any(
-        node_id in (session.get("nodeIds") or {}).values() and batch_running(user_key, record.get("attachmentId"))
-        for record, session in _plan_sessions(spec)
-    )
+    *node_id* (:func:`batch_job_over`)."""
+    return batch_job_over(user_key, spec, node_id) is not None
 
 
 def row_solve_over(spec: dict | None, node_id: str) -> bool:
@@ -150,18 +164,24 @@ def solve_this_node_over_plan(user_key: str, spec: dict | None, session: object)
     return any(solve_this_node_over(user_key, spec, node_id) for node_id in node_ids if node_id)
 
 
-def solve_this_node_over(user_key: str, spec: dict | None, node_id: str) -> bool:
-    """Whether Solve this node runs on the node *node_id*: a live ``solve-node``
+def solve_this_node_job(user_key: str, spec: dict | None, node_id: str):
+    """The job of Solve this node on the node *node_id*: a live ``solve-node``
     job of an agent attached to it, in this process, which runs the dataflow's
-    Solves."""
+    Solves; None while none runs."""
     for record in attachments.list_attachments(spec or {}):
         target = record.get("target") or {}
         if target.get("kind") != "node" or target.get("targetId") != node_id:
             continue
         job = agent_jobs.live_job(user_key, str(record.get("attachmentId") or ""))
         if job is not None and getattr(job, "kind", None) == "solve-node":
-            return True
-    return False
+            return job
+    return None
+
+
+def solve_this_node_over(user_key: str, spec: dict | None, node_id: str) -> bool:
+    """Whether Solve this node runs on the node *node_id*
+    (:func:`solve_this_node_job`)."""
+    return solve_this_node_job(user_key, spec, node_id) is not None
 
 
 #: The four starts on a plan's nodes (:func:`held_back`): a Solve of the whole

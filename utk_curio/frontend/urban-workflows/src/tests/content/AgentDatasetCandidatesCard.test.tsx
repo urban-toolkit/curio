@@ -352,7 +352,7 @@ describe("AgentDatasetCandidatesCard — dev/132 the portal download and its Imp
     expect(onRecordSelection).not.toHaveBeenCalled();
   });
 
-  it("a confirmed fetchable row says the session will pick the node up", async () => {
+  it("a confirmed fetchable row says its loader is built once the running Solve ends", async () => {
     const onRecordSelection = jest.fn().mockResolvedValue({
       attachmentId: "att-df",
       nodeId: "n1",
@@ -360,7 +360,7 @@ describe("AgentDatasetCandidatesCard — dev/132 the portal download and its Imp
       picks: [],
       delegated: {
         status: "session-running",
-        reason: "the running Solve session picks this node up on its next pass",
+        reason: "the loader is built from this source once the running Solve ends",
       },
     });
     render(
@@ -373,7 +373,7 @@ describe("AgentDatasetCandidatesCard — dev/132 the portal download and its Imp
       );
     });
     expect(screen.getByRole("status")).toHaveTextContent(
-      /^Source recorded: the running Solve session builds its loader on its next pass\.$/,
+      /^Source recorded: its loader is built from it once the running Solve ends\.$/,
     );
   });
 });

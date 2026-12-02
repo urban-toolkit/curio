@@ -55,6 +55,7 @@ from utk_curio.backend.app.common import record_clock
 from utk_curio.backend import config
 from utk_curio.backend.config import _is_dev, _is_testing
 from utk_curio.backend.app.agents import service as agents_service
+from utk_curio.backend.app.agents.infrastructure import agent_jobs
 from utk_curio.backend.app.agents.infrastructure import testing_provider
 from utk_curio.backend.extensions import db
 from utk_curio.backend.app.testing import every_process
@@ -384,12 +385,17 @@ def _job_name(job) -> str:
 
 
 def _wait_for_jobs(jobs: list, timeout: float) -> list[str]:
-    """Wait up to *timeout* seconds for *jobs* to end, and name those still
-    running."""
+    """Wait up to *timeout* seconds for *jobs* to end, each with what waited
+    for its end, which its end runs (``Job.after_the_end``), and name those
+    still running."""
     deadline = time.monotonic() + timeout
     for job in jobs:
         if job.thread is not None:
             job.thread.join(max(deadline - time.monotonic(), 0.0))
+        # Read once the job's own thread ended, which starts it.
+        after = getattr(job, "after_the_end", None)
+        if after is not None:
+            after.join(max(deadline - time.monotonic(), 0.0))
     return sorted(_job_name(job) for job in jobs if job.live)
 
 
@@ -454,8 +460,9 @@ def _closed_for_a_reset(_arguments: dict) -> dict:
     """This process's part of a reset before anything is deleted: its door
     closed to every new request but the liveness probe, its runs stopped as
     the user's Stop does and the run hold released, its agent jobs and chat
-    turns stopped, then the requests running when the door closed, those jobs
-    and those runs waited for, within ``RESET_WAIT_SECONDS`` in all. What it
+    turns stopped, with nothing left to run once they end, then the requests
+    running when the door closed, those jobs and what their ends already
+    started, and those runs waited for, within ``RESET_WAIT_SECONDS`` in all. What it
     waited for and what is still going, by name (:data:`_WAIT_LISTS`), and how
     long it waited. The door stays closed until ``reset.open``."""
     in_flight = _in_flight()
@@ -471,6 +478,9 @@ def _closed_for_a_reset(_arguments: dict) -> dict:
         # flight until the job ends. Chat turns too: their scripted holds
         # released and their waiting asks withdrawn first, so none starts.
         stopped_jobs = agents_service.stop_agent_jobs() + agents_service.stop_turns()
+        # Nothing that waits for their ends runs, nor any wait for a place:
+        # a pick's build that waits for a Solve would start a job after it.
+        agent_jobs.forget_waits(stopped_jobs)
         if waited_for:
             log.info("reset-db waits for %d request(s) in flight: %s",
                      len(waited_for), ", ".join(waited_for))

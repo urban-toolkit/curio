@@ -250,6 +250,77 @@ class TestAnAccountsCapsAcrossProcesses:
         again = _refusal(functools.partial(solve, f"{HERE}-again"))
         assert again is None, f"the other process died, and its Solve still counted: {again!r}"
 
+    def test_a_build_waits_for_a_place_another_processs_jobs_hold(self, start_of_two, monkeypatch):
+        """Step 5.44 of the agent chat plan, item 6: the build of a loader
+        from its pick is refused a place among the account's background jobs
+        while another backend process runs every one of them
+        (``MAX_ACTIVE_JOBS_PER_USER``). It waits for a place, and starts once
+        that process lets them go, here as it dies. Main waited only for the
+        jobs this process runs, found none, and said the build could not
+        start."""
+        from utk_curio.backend.app.agents.application import dataset_selection
+
+        cap = agent_jobs.MAX_ACTIVE_JOBS_PER_USER
+        window = Window()
+        started, said = threading.Event(), []
+
+        def holds_every_place_then_dies():
+            _as_process_one()
+            for n in range(cap):
+                agent_jobs.register_job(
+                    user_key=ACCOUNT, project_id=f"{THERE}-{n}", attachment_id=f"{THERE}-{n}",
+                    kind="solve-node", job_id=f"solve-{THERE}-{n}",
+                )
+            window.stop_here()
+            os._exit(9)  # as a crash would: nothing after it runs
+
+        def waits():
+            return dataset_selection._waits_for_a_place(ACCOUNT, f"{HERE}-flow", "the-loader", started.set,
+                                                        said.append)
+
+        raced = race(window, holds_every_place_then_dies, waits, monkeypatch)
+        assert raced.here is True, f"the build did not wait while another process held every place: {said}"
+        assert raced.child_exit == 9, f"the other process did not end where it was made to: {raced.child_error}"
+        built = started.wait(PATIENCE_S)
+        assert built, "the build never started once the other process let its places go"
+        assert said == ["The loader is built from this source once one of your background jobs ends."], said
+
+    def test_hosted_guests_jobs_in_another_process_count_in_the_guests_bound(self, start_of_two, monkeypatch):
+        """Step 5.44 of the agent chat plan, item 7: every hosted guest's
+        background jobs count together in one bound of theirs
+        (``agent_jobs.MAX_ACTIVE_GUEST_JOBS``, two here), in every backend
+        process of a start, while each guest's count on their own. Another
+        process runs one job each for two guests; a third guest is refused,
+        in words that name the guests' bound. Main counted every guest's jobs
+        as the account's, and its refusal named no guests."""
+        from utk_curio.backend import config
+        from utk_curio.backend.app.common.user_storage import GUEST_KEY
+        from utk_curio.backend.app.projects import visitor_copies
+
+        monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
+        monkeypatch.setattr(agent_jobs, "MAX_ACTIVE_GUEST_JOBS", 2, raising=False)
+        window = Window()
+
+        def two_guests_hold_a_job_each_then_die():
+            _as_process_one()
+            for n, visitor in enumerate(("sign-in-of-b", "sign-in-of-c")):
+                with visitor_copies.serving(visitor):
+                    agent_jobs.register_job(
+                        user_key=GUEST_KEY, project_id=f"{THERE}-{n}", attachment_id=f"{THERE}-{n}",
+                        kind="solve-node", job_id=f"solve-{THERE}-{n}",
+                    )
+            window.stop_here()
+            os._exit(9)  # as a crash would: nothing after it runs
+
+        def a_third_guest_starts():
+            with visitor_copies.serving("sign-in-of-a"):
+                return _refusal(functools.partial(agent_jobs.check_can_start, GUEST_KEY, f"{HERE}-a"))
+
+        raced = race(window, two_guests_hold_a_job_each_then_die, a_third_guest_starts, monkeypatch)
+        assert isinstance(raced.here, agent_jobs.JobRefused) and raced.here.status == 429, raced.here
+        assert "guests" in str(raced.here) and "your" not in str(raced.here), str(raced.here)
+        assert raced.child_exit == 9, f"the other process did not end where it was made to: {raced.child_error}"
+
     def test_package_builds_in_another_process_count_against_the_accounts_cap_until_it_dies(
         self, start_of_two, monkeypatch
     ):

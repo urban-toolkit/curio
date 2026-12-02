@@ -410,7 +410,8 @@ class TestAListingThatCouldNotBeRead:
     names, and nothing else may stand in for it. Step 5.36: once a Solve
     whose start could not read it reads it again, what its Finders are shown
     and what its builders' dataflow block lists come from that read, which it
-    keeps for the rest of its pass."""
+    keeps for the rest of its pass. Step 5.41: so do they when the read that
+    works is one the rounds make."""
 
     @pytest.fixture(autouse=True)
     def _six_actions(self, monkeypatch):
@@ -575,6 +576,49 @@ class TestAListingThatCouldNotBeRead:
         results = h.solve()["results"]
         assert (results[h.load]["status"], results[h.stats]["status"]) == ("solved", "solved"), results
         assert reads == {"after the start": 1}, reads
+
+    @pytest.mark.parametrize("asked_by", ["solve", "solve this node"])
+    def test_its_finder_is_shown_the_rows_of_the_read_its_rounds_kept(
+        self, client, people, tmp_curio, monkeypatch, asked_by
+    ):
+        """Step 5.41, from #1703's review: the loader names an id no listing
+        holds, so its Dataset Finder is asked before any round. The Solve's
+        start could not read the listing, and neither could its reads again
+        before the loader's rounds, for the rounds' start and for its
+        builder's inputs (``grounding._listing_read_again``); the rounds' own
+        read again works, and the Solve keeps it for the rest of its pass
+        (``SolveBatch._read_again_one_at_a_time``). bob's Solve shows the
+        Finder the listing's rows, as that read gives them. Main showed it the
+        rows of the reads before the rounds, unavailable, though the Solve
+        held the rows of the read that worked. Step 5.44, item 9: so does his
+        Solve this node on the loader, which showed the rows of its start
+        until then."""
+        from utk_curio.backend.app.agents.application.solve import verified_loop
+        from utk_curio.backend.app.agents.application.turns import grounding
+        from utk_curio.backend.app.agents.domain import agent_text
+
+        h = _his_dataflow(client, people, monkeypatch, named=NOWHERE)
+        _the_loaders_finder(h)
+        _the_start_cannot_read_the_listing(monkeypatch)
+        down = {"now": True}
+        read_again, rounds = grounding._listing_read_again, verified_loop.VerifiedRounds.__init__
+
+        def _listing_read_again(*args, **kwargs):
+            return None if down["now"] else read_again(*args, **kwargs)
+
+        def _the_rounds_start(self, *args, **kwargs):
+            down["now"] = False
+            rounds(self, *args, **kwargs)
+
+        monkeypatch.setattr(grounding, "_listing_read_again", _listing_read_again)
+        monkeypatch.setattr(verified_loop.VerifiedRounds, "__init__", _the_rounds_start)
+        before = len(h.discover_calls)
+        _his_solve_of_the_loader(h, asked_by)
+        assert len(h.discover_calls) == before + 1, (before, len(h.discover_calls))
+        catalog = _inputs(h.discover_calls[-1]).get("catalog") or {}
+        rows = [row.get("id") for row in catalog.get("rows") or []]
+        assert catalog.get("note") == agent_text.message("dataset.catalog-listed"), catalog
+        assert people[3] in rows, rows
 
 
 class TestTheBatchsReaderOfTheListing:

@@ -1141,7 +1141,7 @@ edges[{i}].{field} {view}: no map or plot of {endpoint} has an id; name the view
 
 ## grounding.picks-left-out
 
-this code does not load {left}, which the user picked for this loader; load every dataset the user picked for it (sourceGrounding.confirmedSource), each by its id
+this code does not load {left}, which the user picked for this loader; load every dataset the user picked for it, each by its id
 
 ## grounding.not-in-catalog
 
@@ -1153,7 +1153,7 @@ this code does not load {left}, which the user picked for this loader; load ever
 
 ## grounding.not-tied-to-the-picked-loader
 
-{read_at}: loads {dataset} ({title}), a dataset of the Data Catalog that this dataflow does not hold, that neither this loader's goal nor the dataflow's task names, and that is not the source the user picked for this loader; load that source (sourceGrounding.confirmedSource), and beside it only a dataset of the dataflow or one the goal or the task names
+{read_at}: loads {dataset} ({title}), a dataset of the Data Catalog that this dataflow does not hold, that neither this loader's goal nor the dataflow's task names, and that is not the source the user picked for this loader; load that source, and beside it only a dataset of the dataflow or one the goal or the task names
 
 ## grounding.not-tied-to-the-named-loader
 
