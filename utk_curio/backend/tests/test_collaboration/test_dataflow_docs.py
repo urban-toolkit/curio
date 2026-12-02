@@ -2183,7 +2183,8 @@ def _third_then_stopped(room, monkeypatch, tab, then: str) -> None:
         spec = live(room.owner_key, room.project_id)
         spec["dataflow"]["agents"] = [*spec["dataflow"]["agents"], {"agentId": "agent.curio.other@1"}]
         revision = room.revision()
-        assert write(room.owner_key, room.project_id, spec, by_curio(room.owner_key, "test")).wrote is True
+        written = write(room.owner_key, room.project_id, spec, by_curio(room.owner_key, "test"))
+        assert written.wrote is True
         assert room.revision() > revision, "the write beside the doc did not write the file"
 
     if then == "a write beside the doc, then a roll":

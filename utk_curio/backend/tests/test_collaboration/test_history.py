@@ -1208,11 +1208,11 @@ def test_a_clearing_that_cannot_remove_what_it_clears_says_so_and_asked_again_cl
     code or in the earlier history it carries, so its first points hold it.
     Her tab takes the key out of the code, where it is there, and adds a
     node, and the owner clears the history before that version, but the
-    disk refuses to remove
-    the first points' log, or the earlier history set aside, as a file it
-    cannot delete. The clearing says it did not clear. Asked again, it
-    clears: the key is in no file of the dataflow. Before, the clearing
-    answered that it had cleared while the key was still on the disk."""
+    disk refuses to remove the first points' log, or the earlier history
+    set aside, as a file it cannot delete. The clearing says part of what
+    it cleared could not be removed. Asked again, it clears: the key is in
+    no file of the dataflow. Before, the clearing answered that it had
+    cleared while the key was still on the disk."""
     import errno
     import shutil
     from pathlib import Path
@@ -1243,7 +1243,7 @@ def test_a_clearing_that_cannot_remove_what_it_clears_says_so_and_asked_again_cl
         if Path(path) == target and not refused:
             refused.append(path)
             if kwargs.get("ignore_errors") or (args and args[0]):
-                return  # what it could not remove stays, and nothing says so
+                return None  # what it could not remove stays, and nothing says so
             raise OSError(errno.EACCES, "Permission denied", str(path))
         return remove(path, *args, **kwargs)
 
