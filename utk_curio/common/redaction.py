@@ -608,13 +608,14 @@ _SPACE = re.compile(r"\s")
 def cut_at_space(text: str, limit: int, *, end: bool = False) -> str:
     """At most *limit* characters of *text*, its start, or its end with
     *end*, cut where white space stands, or nothing when none stands where
-    a cut may be. No escape a reading of a text reads holds white space
-    (:func:`_each_reading`), and white space ends every whole piece of it
-    (:func:`_at_edge`), so each word of what is kept is the word it was in
-    the whole, read the same way: a text that holds no value in a form the
-    redactor reads holds none once cut so, whatever the values. A text kept
-    before, with the keys its run was handed, is cut so when the keys a
-    later look-up finds may not be those."""
+    a cut may be. Each reading of a text (:func:`_each_reading`) reads the
+    text on either side of white space as it reads that part alone, and
+    white space ends every whole piece of it (:func:`_at_edge`), so each
+    word of what is kept is the word it was in the whole, read the same
+    way: a text that holds no value in a form the redactor reads holds none
+    once cut so, whatever the values. A text kept before, with the keys its
+    run was handed, is cut so when the keys a later look-up finds may not
+    be those."""
     if limit <= 0:
         return ""
     if len(text) <= limit:
