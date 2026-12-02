@@ -970,12 +970,12 @@ def _waits_for_a_place(user_key: str, project_id: str, node_id: str, then, say, 
     guests = refused.group == agents_agent_jobs.GUESTS
     say(_sentence(BUILT_ONCE_A_GUESTS_JOB_ENDS if guests else BUILT_ONCE_A_JOB_ENDS))
     key = _the_build_of(project_id, node_id)
+    if _no_place(user_key, room) is None:
+        _first()
     for job in holding:
         agents_agent_jobs.after_its_end(job, key, _first)
     if across:
         agents_agent_jobs.after_a_place(user_key, room, _first, until=until, stop=started)
-    if _no_place(user_key, room) is None:
-        _first()
     return True
 
 
