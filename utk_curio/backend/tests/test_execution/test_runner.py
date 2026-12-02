@@ -984,9 +984,10 @@ class TestWhatTheRunnerKeepsOfAFailure:
         self._holds_no_key(report["infrastructure"])
         self._holds_no_key(report["error"])
 
-    def test_a_sandbox_it_could_not_reach_is_named_however_long_its_words(self, tmp_curio):
+    @pytest.mark.parametrize("words", ["x" * 900, ""], ids=["long words", "no words"])
+    def test_a_sandbox_it_could_not_reach_is_named_whatever_its_words(self, tmp_curio, words):
         def unreachable(endpoint, payload):
-            raise ConnectionError("x" * 900)
+            raise ConnectionError(words)
 
         report = runner.run_through_node(KEY, PID, _chain_spec(["a"]), "a", exec_fn=unreachable)
         assert report["infrastructure"].strip() and "sandbox unreachable" in report["error"], report

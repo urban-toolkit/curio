@@ -384,6 +384,11 @@ def test_the_code_the_transcript_shows_of_an_attempt_holds_no_key(form):
     _holds_no_key([part["attempts"][0]["code"]])
 
 
+def _frame(data):
+    """The sandbox's preview of a frame that holds *data*."""
+    return {"dataType": "dataframe", "data": data}
+
+
 def _handed(app, monkeypatch, previews):
     """A Solve's node ``down``, fed by ``up``, whose code names two saved
     keys and whose output's preview is *previews*' ``art-up``: the batch,
@@ -403,8 +408,7 @@ def _handed(app, monkeypatch, previews):
     down = {"id": "down", "type": PY, "title": "Count", "goal": "count", "content": ""}
     spec = {"dataflow": {"nodes": [up, down], "edges": [{"id": "e1", "source": "up", "target": "down"}]}}
     projects_storage.write_spec(KEY, PID, spec)
-    monkeypatch.setattr(runner, "load_artifact_preview",
-                        lambda artifact_id, *args, **kwargs: {"dataType": "dataframe", "data": previews[artifact_id]})
+    monkeypatch.setattr(runner, "load_artifact_preview", lambda artifact_id, *args, **kwargs: previews[artifact_id])
     batch = _batch()
     batch.nodes_by_id = {"up": up, "down": down}
     batch.spec = spec
@@ -430,25 +434,80 @@ def _handed(app, monkeypatch, previews):
     return batch, handed[0]
 
 
-@pytest.mark.parametrize("held", ["a value", "a column"])
+def _preview_holding(held):
+    """The preview of an output that holds the keys as *held* says: in a
+    cell, in a column's name, in a cell longer than a summary shows, or in
+    the name of a geotable's coordinate reference system."""
+    from utk_curio.backend.tests._support.short_keys import LONG, PLAIN_SHORT
+
+    past_the_cut = f"see {PLAIN_SHORT} " + "x" * 90
+    if held == "a value":
+        return _frame({"area": ["Loop", f"see {PLAIN_SHORT}"], "token": [f"bearer {LONG}", "none"]})
+    if held == "a column":
+        return _frame({"area": ["Loop", "Austin"], PLAIN_SHORT: [1, 2], f"x {LONG}": [3, 4]})
+    if held == "a long value":
+        return _frame({"area": ["Loop", "Austin"], "note": [past_the_cut, "none"]})
+    feature = {"type": "Feature", "properties": {"area": "Loop"}, "geometry": {"type": "Point", "coordinates": [0, 0]}}
+    return {"dataType": "geodataframe", "data": {
+        "type": "FeatureCollection", "features": [feature],
+        "crs": {"type": "name", "properties": {"name": past_the_cut}},
+    }}
+
+
+@pytest.mark.parametrize("held", ["a value", "a column", "a long value", "a CRS"])
 def test_the_rows_a_dependent_is_handed_hold_no_key_its_upstream_was_handed(app, tmp_curio, monkeypatch, held):
     """A node of a Solve is handed what the node upstream of it made, its
     columns and a few rows. A key the upstream's code was handed, which its
-    output holds, is in no text of them."""
+    output holds, is in no text of them, not even in part."""
     import json
 
     from utk_curio.backend.tests._support.short_keys import LONG, PLAIN_SHORT, holds_a_part
     from utk_curio.common import redaction
 
-    data = (
-        {"area": ["Loop", f"see {PLAIN_SHORT}"], "token": [f"bearer {LONG}", "none"]} if held == "a value"
-        else {"area": ["Loop", "Austin"], PLAIN_SHORT: [1, 2], f"x {LONG}": [3, 4]}
-    )
-    rows = _handed(app, monkeypatch, {"art-up": data})[1]
+    rows = _handed(app, monkeypatch, {"art-up": _preview_holding(held)})[1]
     said = json.dumps(rows, ensure_ascii=False)
     assert "Loop" in said, said
     assert not redaction.holds(said, [PLAIN_SHORT, LONG]), said
-    assert not holds_a_part(said, LONG), said
+    assert PLAIN_SHORT not in said and not holds_a_part(said, LONG), said
+
+
+def test_what_solve_this_node_reads_of_its_result_holds_no_key(app, tmp_curio, monkeypatch):
+    """Solve this node reads its node's result, which its checks quote, as a
+    Solve reads each of its nodes': holding none of the saved keys of
+    whoever asked for it."""
+    import json
+
+    from utk_curio.backend.app.agents.application.solve import node_solve
+    from utk_curio.backend.app.execution import runner
+    from utk_curio.backend.app.users.connection_keys import default_store
+    from utk_curio.backend.tests._support.short_keys import LONG, PLAIN_SHORT, holds_a_part
+    from utk_curio.common import redaction
+
+    store = default_store()
+    store.put(KEY, "pin", "api.example.org", PLAIN_SHORT)
+    store.put(KEY, "tok", "api.example.org", LONG)
+    monkeypatch.setattr(runner, "load_artifact_preview", lambda artifact_id, *args, **kwargs: _frame(
+        {"area": ["Loop", f"see {PLAIN_SHORT}"], f"x {LONG}": [None, None]}))
+    handed = {}
+
+    def rounds(*args, **kwargs):
+        handed.update(kwargs)
+        return {"verdict": "fail", "attempts": [], "rounds": 0}
+        yield  # the rounds are a generator
+
+    monkeypatch.setattr(node_solve.agents_rounds, "_verified_content_rounds", rounds)
+    monkeypatch.setattr(node_solve.agents_dataflow_block, "compose", lambda *args, **kwargs: "")
+    node = {"id": "n1", "type": PY, "title": "Load", "goal": "load the counts", "content": ""}
+    spec = {"dataflow": {"nodes": [node], "edges": []}}
+    with app.test_request_context():
+        list(node_solve._run_node_loop(
+            KEY, PID, "att-1", None, spec, node, None, "coord", "s1", "e1", None,
+            manifest=None, grounding_base={"keys": KEY}, dataset_paths={}, catalog_rows=None, acting_user=None,
+        ))
+        said = json.dumps(handed["result_summary_fn"]("art-n1"), ensure_ascii=False)
+    assert "Loop" in said, said
+    assert not redaction.holds(said, [PLAIN_SHORT, LONG]), said
+    assert PLAIN_SHORT not in said and not holds_a_part(said, LONG), said
 
 
 def test_what_a_node_is_told_it_emptied_is_its_own_and_holds_no_key(app, tmp_curio, monkeypatch):
@@ -462,8 +521,8 @@ def test_what_a_node_is_told_it_emptied_is_its_own_and_holds_no_key(app, tmp_cur
 
     empty = [None, None]
     batch, rows = _handed(app, monkeypatch, {
-        "art-up": {"area": ["Loop", "Austin"], PLAIN_SHORT: empty},
-        "art-down": {"area": ["Loop", "Austin"], PLAIN_SHORT: empty, f"x {LONG}": empty},
+        "art-up": _frame({"area": ["Loop", "Austin"], PLAIN_SHORT: empty}),
+        "art-down": _frame({"area": ["Loop", "Austin"], PLAIN_SHORT: empty, f"x {LONG}": empty}),
     })
     with app.test_request_context():
         result = batch.schema_of_artifact("art-down")
