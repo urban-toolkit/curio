@@ -316,24 +316,34 @@ class TestTheGateHoldsTheCodeToEveryPick:
 
     PARKS, SCHOOLS, LIBRARIES = "data.x.parks", "data.x.schools", "data.x.libraries"
 
-    def _ctx(self, listed=None, read_again=None):
+    def _listing(self, of):
+        """The Data Catalog listing of the datasets *of*, by path and by id,
+        as a context holds it."""
+        from utk_curio.backend.app.agents.application import source_grounding as sg
+
+        refs = {i: sg.CatalogRef(i, i, "csv", f"/curio/users/4242/datasets/{i}@1/data/{i}.csv") for i in of}
+        return {ref.path: ref for ref in refs.values()}, refs
+
+    def _ctx(self, listed=None, read_again=None, reads=None):
         """The gate's context for a loader whose picks are all three, the Data
         Catalog listing *listed* of them (all three by default), and its read
-        again (``read_catalog``) listing *read_again* of them, when given."""
-        from utk_curio.backend.app.agents.application import source_grounding as sg
+        again (``read_catalog``) listing *read_again* of them, when given, or
+        failing, when it is ``"fails"``; *reads*, when given, counts each read
+        again."""
         from utk_curio.backend.app.agents.application.turns import grounding
 
         ids = (self.PARKS, self.SCHOOLS, self.LIBRARIES)
-        refs = {i: sg.CatalogRef(i, i, "csv", f"/curio/users/4242/datasets/{i}@1/data/{i}.csv") for i in ids}
-
-        def _listing(of):
-            return {refs[i].path: refs[i] for i in of}, {i: refs[i] for i in of}
-
-        paths, by_id = _listing(ids if listed is None else listed)
+        paths, by_id = self._listing(ids if listed is None else listed)
         base = {"catalog_paths": paths, "catalog_ids": by_id, "verified": {},
                 "secrets": {}, "texts": [], "models": {}}
         if read_again is not None:
-            base["read_catalog"] = lambda: _listing(read_again)
+
+            def _again():
+                if reads is not None:
+                    reads.append(read_again)
+                return None if read_again == "fails" else self._listing(read_again)
+
+            base["read_catalog"] = _again
         return grounding._grounding_context(
             "4242", "p-1", {}, node_type="curio.builtin/data-loading", base=base, is_data_loading=True,
             requested_ids=set(ids),
@@ -363,6 +373,87 @@ class TestTheGateHoldsTheCodeToEveryPick:
         verdict = sg.check_grounding(code, "python", ctx)
         assert not verdict.ok and any(self.SCHOOLS in violation for violation in verdict.violations), verdict
         assert sg.failure_kind(verdict) == sg.CODE_KIND, verdict.violations
+
+    def test_picks_deleted_after_the_listing_was_read_are_not_asked_of_the_code(self, tmp_curio):
+        """From this PR's second review: the listing the rounds hold lists the
+        three picks, and the user deletes two of them while the rounds run.
+        Before the code is refused for leaving them out, the listing is read
+        again, once, and it lists them no more: code that loads the one left
+        passes, as on main. The second review's head refused it, naming the
+        two deleted, while code that loads them fails at its run, so no
+        round could pass."""
+        from utk_curio.backend.app.agents.application import source_grounding as sg
+
+        reads: list = []
+        ctx = self._ctx(read_again=(self.PARKS,), reads=reads)
+        verdict = sg.check_grounding(f'parks = curio_load_data("{self.PARKS}")\nreturn parks', "python", ctx)
+        assert verdict.ok, verdict.violations
+        assert len(reads) == 1, reads
+
+    def test_a_pick_deleted_while_another_landed_is_not_asked_of_the_code(self, tmp_curio):
+        """From this PR's second review: the listing the rounds hold lists two
+        of the picks; the third lands and the second is deleted while the
+        rounds run. The gate reads the listing again for the third, which the
+        code loads, and the listing read again lists the second no more: code
+        that loads the first and the third passes. The second review's head
+        held the code to the second all the same, kept from the listing the
+        rounds hold."""
+        from utk_curio.backend.app.agents.application import source_grounding as sg
+
+        ctx = self._ctx(listed=(self.PARKS, self.SCHOOLS), read_again=(self.PARKS, self.LIBRARIES))
+        code = (f'parks = curio_load_data("{self.PARKS}")\nlibraries = curio_load_data("{self.LIBRARIES}")\n'
+                "return [parks, libraries]")
+        verdict = sg.check_grounding(code, "python", ctx)
+        assert verdict.ok, verdict.violations
+
+    def test_the_listing_the_rounds_hold_judges_when_it_cannot_be_read_again(self, tmp_curio):
+        """Guard, green on the second review's head: the listing cannot be
+        read again before the refusal, so the listing the rounds hold judges
+        the code, which leaves two of its picks out."""
+        from utk_curio.backend.app.agents.application import source_grounding as sg
+
+        ctx = self._ctx(read_again="fails")
+        verdict = sg.check_grounding(f'parks = curio_load_data("{self.PARKS}")\nreturn parks', "python", ctx)
+        named = [i for i in (self.PARKS, self.SCHOOLS, self.LIBRARIES) if any(i in v for v in verdict.violations)]
+        assert named == [self.SCHOOLS, self.LIBRARIES], verdict.violations
+        assert sg.failure_kind(verdict) == sg.CODE_KIND, verdict.violations
+
+    def test_code_that_loads_every_pick_reads_the_listing_no_more(self, tmp_curio):
+        """Guard, green on the second review's head: the listing is read again
+        before a refusal only, so code that loads every pick reads it no
+        more."""
+        from utk_curio.backend.app.agents.application import source_grounding as sg
+
+        reads: list = []
+        ctx = self._ctx(read_again=(self.PARKS, self.SCHOOLS, self.LIBRARIES), reads=reads)
+        code = (f'parks = curio_load_data("{self.PARKS}")\nschools = curio_load_data("{self.SCHOOLS}")\n'
+                f'libraries = curio_load_data("{self.LIBRARIES}")\nreturn [parks, schools, libraries]')
+        verdict = sg.check_grounding(code, "python", ctx)
+        assert (verdict.ok, reads) == (True, []), (verdict.violations, reads)
+
+    def test_a_build_reads_the_listing_again_before_it_refuses_the_code(self, tmp_curio, monkeypatch):
+        """Build & validate and a plan row's Solve read the Data Catalog as a
+        node's rounds start, with no Solve's base (``grounding._grounding_catalog``
+        with none). The user deletes two of the three picks while the rounds
+        run: before the code is refused for leaving them out, the listing is
+        read again as the build's account, and code that loads the one left
+        passes. The second review's head had no reader there, so it refused
+        the code, naming the two deleted."""
+        from utk_curio.backend.app.agents.application import source_grounding as sg
+        from utk_curio.backend.app.agents.application.turns import grounding
+
+        ids = (self.PARKS, self.SCHOOLS, self.LIBRARIES)
+        listing = {"now": list(ids)}
+        monkeypatch.setattr(grounding, "_catalog_listing_items", lambda project_id, user=None: list(listing["now"]))
+        monkeypatch.setattr(grounding, "_catalog_grounding_refs", lambda project_id, items: self._listing(items))
+        by_path, by_id, read, again = grounding._grounding_catalog("p-1", None)
+        ctx = sg.GroundingContext(
+            catalog_paths=by_path, catalog_ids=by_id, read_catalog=again, is_data_loading=True,
+            requested_dataset_ids=set(ids), picked_dataset_ids=frozenset(ids), code_engine="python",
+        )
+        listing["now"] = [self.PARKS]
+        verdict = sg.check_grounding(f'parks = curio_load_data("{self.PARKS}")\nreturn parks', "python", ctx)
+        assert (read, verdict.ok) == (True, True), verdict.violations
 
     def test_code_that_reads_one_of_three_picks_is_refused_as_the_codes_own_naming_the_two_it_leaves_out(
         self, tmp_curio
