@@ -799,8 +799,9 @@ def rerun(user, token: Optional[str], run_id: str) -> DataflowRun:
 def _reported(user, run: DataflowRun, step: DataflowRunStep, message: str) -> str | None:
     """What a tab said of *step*'s node, which it ran, as the step keeps it:
     its first ``TAIL_CHARS`` characters, holding none of the keys a Play of
-    the node is handed in a form the redactor reads, read no further than
-    that start reaches (``redaction.redact_head``, step 5.37). A node only
+    the node is handed in a form the redactor reads, its escapes and whole
+    pieces read only as far as that start reaches (``redaction.redact_head``,
+    step 5.37). A node only
     the browser runs is handed none; one that waited for it runs through
     Play, which hands it the keys its code names, the code the dataflow
     holds when the tab reports (``node_exec.resolve_secrets``, which marks

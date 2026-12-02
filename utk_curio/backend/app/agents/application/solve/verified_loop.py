@@ -513,6 +513,10 @@ class VerifiedRounds:
     def _carry(self, error: str) -> None:
         self.previous_attempt = self.candidate
         self.previous_error = error
+        # A check after the run refuses what the run made, so its refusal is
+        # kept without the round's keys (step 5.37); a check before the run
+        # reads no run, and the round's keys are then the last run's.
+        self.previous_keys = self.secrets
         self.refused = ((self.verdict_result or {}).get("evidence") or {}).get("kind")
         self.url_evidence = []
 

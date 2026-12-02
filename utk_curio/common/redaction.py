@@ -617,16 +617,17 @@ def redact_tail(
     text: str | None, values: Mapping[str, str] | None, limit: int, *, template: str = REDACTED_TEMPLATE,
 ) -> str:
     """The last *limit* characters of *text*, as a text kept to its end keeps
-    them: each value taken out of the whole wherever :func:`redact` finds it,
-    so the cut splits none, then cut. A cut can start a longer word right at
-    a short value that the word held only as a part of it, which then stands
-    whole at the start, or start a word or an escape that is then read
-    otherwise: a tail that holds a value in a form the redactor reads
-    (:func:`_held_name`), cut or not, is replaced whole by *template* for the
-    value's name. The whole is not read by :func:`redact_text`, which would
-    replace a long text whole past its budget: what a node printed is read so
-    where it is made (:func:`redact_lines`, and the sandbox's stderr), and
-    its tail here, whose reading *limit* bounds."""
+    them: each value :func:`redact` finds taken out of the whole first, so
+    the cut splits none of those, then cut. A cut can start a longer word
+    right at a short value that the word held only as a part of it, which
+    then stands whole at the start, or start a word or an escape that is
+    then read otherwise: a tail that holds a value in a form the redactor
+    reads (:func:`_held_name`), cut or not, is replaced whole by *template*
+    for the value's name. Past :func:`redact`'s scan of the whole for each
+    value as written, only the tail is read, which *limit* bounds, never the
+    whole by :func:`redact_text`, which would replace a long text whole past
+    its budget: what a node printed is read so where it is made
+    (:func:`redact_lines`, and the sandbox's stderr)."""
     out = redact("" if text is None else str(text), values, template=template) or ""
     tail = out[-limit:] if limit > 0 else ""
     if not _secrets(values):
@@ -639,14 +640,14 @@ def redact_head(
     text: str | None, values: Mapping[str, str] | None, limit: int, *, template: str = REDACTED_TEMPLATE,
 ) -> str:
     """The first *limit* characters of *text*, as a text kept from its start
-    keeps them (:func:`redact_cut`), read no further than that start reaches:
-    each value taken out of the whole wherever :func:`redact` finds it, so a
-    cut splits none, then the start and as many characters past it as the
-    longest written form of a short value (:func:`written_forms`), so one
-    that stands whole across the end is read whole, kept by
-    :func:`redact_cut`. A text of any length is read so within that bound,
-    where :func:`redact_text` reads the whole and replaces a long text whole
-    past its budget."""
+    keeps them (:func:`redact_cut`): each value :func:`redact` finds taken
+    out of the whole first, so a cut splits none of those, then the start
+    and as many characters past it as the longest written form of a short
+    value (:func:`written_forms`), so one that stands whole across the end
+    is read whole, kept by :func:`redact_cut`. Past :func:`redact`'s scan of
+    the whole for each value as written, a text of any length is read only
+    so far, where :func:`redact_text` reads the whole in every form and
+    replaces a long text whole past its budget."""
     out = redact("" if text is None else str(text), values, template=template) or ""
     secrets = _secrets(values)
     if limit <= 0 or not secrets:

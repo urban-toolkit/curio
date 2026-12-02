@@ -526,8 +526,8 @@ def report_node_runtime():
       (``projects/visitor_copies.py``), and nowhere while they have none: the
       dataflow is every guest's, and a render makes no copy;
     - ``status`` is an allowlist and ``message`` is bounded on arrival,
-      holding none of the keys a Play of the reported code is handed, and
-      read no further than its kept start reaches;
+      holding none of the keys a Play of the reported code is handed, its
+      escapes and whole pieces read only as far as its kept start reaches;
     - **no artifact path is accepted** — a client cannot mint one, so nothing
       downstream can mistake a reported record for a stored artifact;
     - the response is 204 whether or not the write landed: a render must never
@@ -581,8 +581,9 @@ def report_node_runtime():
     message = str(body.get('message') or '')
     # What the node showed, which a Play of its code printed: its start,
     # holding none of the keys that Play is handed, the keys the code it
-    # reports names, in a form the redactor reads, and read no further than
-    # that start reaches (step 5.37). The look-up marks no key used.
+    # reports names, in a form the redactor reads, its escapes and whole
+    # pieces read only as far as that start reaches
+    # (``redaction.redact_head``, step 5.37). The look-up marks no key used.
     keys = node_exec.resolve_secrets(code, user, touch=False) if message else None
     runtime_journal.record_browser_execution(
         user_key, dataflow_id, node_id.strip(),

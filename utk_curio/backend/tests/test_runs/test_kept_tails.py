@@ -11,7 +11,8 @@ then stands alone.
 A tab says how a node it ran went: to a run whose node waited for the
 canvas, and to the runtime journal, whose record of the node's render its
 last failure reads. What it says is what the node showed, which Play's run
-printed, and each keeps its start, read no further than that start reaches.
+printed, and each keeps its start, its escapes and whole pieces read only as
+far as that start reaches.
 
 The keys a text is kept without are looked up with no mark of their use:
 a key's last use is a run it was handed.
@@ -380,7 +381,8 @@ def test_what_a_tab_says_is_kept_from_its_start_however_long_it_is(
         assert text == message[:runs.TAIL_CHARS], name
     for name, text in _render_failed(client, token, user, NAMES_IT, message).items():
         assert text == message[:runtime_journal.BROWSER_MESSAGE_CHARS], name
-    # Read no further than its start and the longest form of the key.
+    # Its escapes and whole pieces read no further than its start and the
+    # longest form of the key.
     reach = max(len(form) for form in redaction.written_forms(PLAIN_SHORT))
     bound = max(runs.TAIL_CHARS, runtime_journal.BROWSER_MESSAGE_CHARS) + reach
     assert lengths and all(length <= bound for length in lengths), max(lengths or [0])
