@@ -36,12 +36,15 @@ signed-in user's do, and every guest's together count in one bound of theirs
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from typing import Any, Callable, Iterator
 
 from utk_curio.backend.app.collaboration import owner_guard
 from utk_curio.backend.app.common.job_registry import Bound, Job, JobRefused, JobRegistry
+
+log = logging.getLogger(__name__)
 
 JOB_KINDS = ("solve-batch", "solve-node")
 
@@ -228,17 +231,29 @@ def after_a_place(user_key: str, attachment_id: str, then: Callable[[], None], *
     thread of its own, for the visitor the request or the run serves: so a
     place another backend process frees is seen, which ends no job this one
     runs (:func:`after_its_end`). At *until* (``time.monotonic``) *then* runs
-    all the same. Setting *stop* ends the look, as the start of what it waits
-    for does, and so does a reset of the test rig (:func:`forget_waits`)."""
+    all the same. A look that fails, as reading the places' file can on a
+    full disk or with no file left to open, is made again at the next, its
+    first failure logged. Setting *stop* ends the look, as the start of what
+    it waits for does, and so does a reset of the test rig
+    (:func:`forget_waits`)."""
     from utk_curio.backend.app.projects import visitor_copies
 
     with _LOOKS_LOCK:
         _LOOKS.add(stop)
 
     def _look() -> None:
+        failed = False
         try:
             while not stop.wait(PLACE_LOOK_S):
-                if time.monotonic() >= until or _a_place_for(user_key, attachment_id):
+                try:
+                    found = time.monotonic() >= until or _a_place_for(user_key, attachment_id)
+                except Exception as exc:  # made again at the next look, until *until*
+                    if not failed:
+                        log.warning("A look for a place for agent job %s failed, and is made again: %s",
+                                    attachment_id, exc)
+                    failed = True
+                    continue
+                if found:
                     then()
                     return
         finally:
