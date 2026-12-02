@@ -375,7 +375,7 @@ def forget_waits(jobs: list[Job]) -> None:
 
 def check_can_start(user_key: str, project_id: str, attachment_id: str) -> None:
     """Raise :class:`JobRefused` when a job of the agent *attachment_id* of
-    the dataflow *project_id* may not start — called BEFORE the caller
+    the dataflow *project_id* may not start; called BEFORE the caller
     persists any in-flight state, so a refusal leaves nothing behind."""
     _REGISTRY.check_can_start(user_key, _key(project_id, attachment_id))
 
