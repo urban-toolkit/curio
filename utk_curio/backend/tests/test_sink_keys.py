@@ -150,6 +150,26 @@ def test_every_key_of_words_comes_with_its_mark_in_its_place_however_the_reply_i
             assert same, f"key {case} in form {form}, in tokens, was not sent with its mark in its place"
 
 
+def test_a_key_of_one_short_word_and_white_space_comes_with_its_mark_in_its_place_however_the_reply_is_cut():
+    """A reply holding a key of one word too short to be found on its own
+    and white space of its own, in each way a reply may set it off, beside
+    another account's key, cut into two pieces at each place, and sent in
+    pieces that start with white space, as a model's tokens do: what is sent
+    is the reply with the key's mark in its place."""
+    mark = "«redacted:key»"
+    keys = (" " + _key(8484, size=7), "\t" + _key(8585, size=7), _key(8686, size=6) + "  ")
+    for case, key in enumerate(keys):
+        scrubber = redaction.Scrubber([("key", key), ("long", _key(6262))])
+        for form, wrap in enumerate(("{}", "**{}**", "*{}*", "{}_x")):
+            reply = "see " + wrap.format(key) + " now\nthe end"
+            expected = "see " + wrap.format(mark) + " now\nthe end"
+            for at in range(1, len(reply)):
+                same = _streamed(scrubber, [reply[:at], reply[at:]]) == expected
+                assert same, f"key {case} in form {form}, cut at {at}, was not sent with its mark in its place"
+            same = _streamed(scrubber, re.findall(r"\s*\S+", reply)) == expected
+            assert same, f"key {case} in form {form}, in tokens, was not sent with its mark in its place"
+
+
 def test_each_character_of_a_long_reply_is_read_once_as_it_is_sent(monkeypatch):
     """A reply of a long line that a reading could change and a longer one
     of a single word, in pieces of four, scrubbed of the keys of several
