@@ -43,7 +43,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Callable, Iterator, Optional
 
-from utk_curio.backend.app.common import record_clock
+from utk_curio.backend.app.common import record_clock, sink_keys
 from utk_curio.backend.app.execution.autk_spec_kind import is_autk_data_node, reads_input_tables
 from utk_curio.backend.app.execution.code_references import CodeReferenceError
 from utk_curio.backend.app.execution.run_plan import (
@@ -478,7 +478,9 @@ def run_events(
                     plan, s, i, execute, report=lambda progress, s=s: arrivals.put(("progress", s, progress)),
                     read=read, keys=keys,
                 ))
-                pool.submit(_handed_back, work, step, arrivals)
+                # In the run's scope of keys (``sink_keys``): a text a step
+                # sends without naming its dataflow, a log line, holds none.
+                pool.submit(sink_keys.carrying(_handed_back), work, step, arrivals)
                 running += 1
             while running:
                 kind, step, handed = arrivals.get()

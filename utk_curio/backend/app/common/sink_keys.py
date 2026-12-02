@@ -271,25 +271,48 @@ def scope(*, dataflow: str | None = None, accounts: Iterable[str | None] = (),
 
 def failure_without(exc: Exception, scrubber: redaction.Scrubber) -> Exception:
     """*exc*, raised by a call that sent keys, holding none of *scrubber*'s:
-    its arguments read as texts and scrubbed, and none of the failures it
-    was raised in, whose words can hold what the call sent too. The same
-    exception, of its own type and with its own attributes, to raise again."""
+    its arguments and the texts of its attributes scrubbed, and none of the
+    failures it was raised in, whose words can hold what the call sent too.
+    The same exception, of its own type and with its other attributes, to
+    raise again."""
     if scrubber:
-        try:
-            exc.args = tuple(scrubber.text(arg if isinstance(arg, str) else str(arg)) for arg in exc.args)
-        except Exception:  # an argument that cannot be read as a text: the failure's type alone
-            exc.args = (type(exc).__name__,)
+        exc.args = tuple(_without(arg, scrubber) for arg in exc.args)
+        for name, value in list(getattr(exc, "__dict__", {}).items()):
+            if isinstance(value, (str, bytes, dict, list, tuple)):
+                try:
+                    setattr(exc, name, scrubber(value))
+                except Exception:  # an attribute that cannot be set again stays as it is
+                    pass
         exc.__cause__ = exc.__context__ = None
         exc.__suppress_context__ = True
     return exc
 
 
+def _without(arg, scrubber: redaction.Scrubber):
+    """*arg*, a failure's argument, holding none of *scrubber*'s keys: a text,
+    or what holds texts, scrubbed; anything else as it is, or as its words,
+    scrubbed, when those hold a key."""
+    if isinstance(arg, (str, bytes, dict, list, tuple)):
+        return scrubber(arg)
+    try:
+        words = str(arg)
+    except Exception:  # an argument with no words of its own: its type's name
+        return type(arg).__name__
+    scrubbed = scrubber.text(words)
+    return arg if scrubbed == words else scrubbed
+
+
 def carrying(target: Callable) -> Callable:
-    """*target*, a thread's work, run in the scope open where it is made."""
-    context = contextvars.copy_context()
+    """*target*, a thread's work, run in the scope open where it is made
+    (:func:`scope`), and in nothing else of the context it is made in."""
+    opened = _scope.get()
 
     def run(*args, **kwargs):
-        return context.copy().run(target, *args, **kwargs)
+        token = _scope.set(opened)
+        try:
+            return target(*args, **kwargs)
+        finally:
+            _scope.reset(token)
 
     return run
 
