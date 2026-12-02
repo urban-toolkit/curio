@@ -24,8 +24,10 @@ the same.
 
 Step 5.41, the cases #1703's review left: a pick made while a Solve runs is
 built once that Solve ends, as Solve this node, as a pick outside a Solve is
-built at once; a pick the Data Catalog no longer lists is not handed to the
-builder; the refusal of code that leaves a pick out names no field of the
+built at once, once a place among the user's background jobs is free, and
+the card says why a build that cannot start did not; a pick the Data Catalog
+no longer lists is not handed to the builder, and one it lists since the
+rounds read it is; the refusal of code that leaves a pick out names no field of the
 builder's inputs, since a Solve that writes without running shows it to the
 user; and one check of the gate reads the listing again at most once, and a
 read again that fails says what still judges.
@@ -159,6 +161,14 @@ def _during_the_build_of(h, monkeypatch, node_id, request) -> dict:
 
     monkeypatch.setattr(providers, "run_chat_turn", _asked)
     return answer
+
+
+def _a_job_until(free: threading.Event):
+    """The events of another background job of the user's, which runs until
+    *free* is set."""
+    yield ("solve_node_started", {})
+    free.wait(WAIT_S)
+    yield ("done", {"verdict": "pass"})
 
 
 #: Each place that builds a loader from the source picked for it, as a person
@@ -409,6 +419,49 @@ class TestALoaderLoadsEveryPick:
         assert calls, "the loader's builder was never asked"
         assert _handed(calls[0]) == picked[:1], _handed(calls[0])
 
+    @pytest.mark.parametrize("entry", ["Solve this node", "a Solve that writes without running"])
+    def test_its_builder_is_handed_a_pick_that_landed_after_the_listing_was_read(
+        self, client, user_and_token, tmp_curio, monkeypatch, entry
+    ):
+        """From this PR's review: the user picks two datasets, the second one
+        that entered the Data Catalog after the Solve read the listing its
+        rounds hold, as a download that lands while it runs. The listing read
+        again lists it, so the loader's builder is handed both, by the
+        verified rounds as by a Solve that writes without running, and the
+        code that loads both builds the loader. The review's head handed it
+        the first alone, as though the second were deleted, while the gate
+        held the code to both."""
+        from utk_curio.backend.app.agents.application.turns import grounding
+
+        user, token = user_and_token
+        picked, offer = _offered(user, 2)
+        h = _Harness(client, user, token, monkeypatch, discover_replies=[offer], dl_replies=[_reads_each(picked)])
+        h.solve()
+        _picks(h, picked, monkeypatch)
+        base_of = grounding._solve_grounding_base
+
+        def _read_before_the_second_landed(*args, **kwargs):
+            base = base_of(*args, **kwargs)
+            return {
+                **base,
+                "catalog_ids": {i: ref for i, ref in base["catalog_ids"].items() if i != picked[1]},
+                "catalog_paths": {
+                    path: ref for path, ref in base["catalog_paths"].items() if ref.dataset_id != picked[1]
+                },
+            }
+
+        monkeypatch.setattr(grounding, "_solve_grounding_base", _read_before_the_second_landed)
+        if entry == "Solve this node":
+            ENTRIES[entry](h)
+        else:
+            r = client.post(f"/api/agents/projects/{h.pid}/attachments/{h.att}/solve", json={"verify": False},
+                            headers=_auth(token))
+            assert r.status_code == 200, r.get_data(as_text=True)
+        calls = _the_loaders_calls(h)
+        assert calls, "the loader's builder was never asked"
+        assert _handed(calls[0]) == picked, _handed(calls[0])
+        assert h.node_content(h.load) == _reads_each(picked), h.node_content(h.load)
+
     def test_the_refusal_a_solve_that_writes_without_running_shows_names_no_field_of_its_inputs(
         self, client, user_and_token, tmp_curio, monkeypatch
     ):
@@ -474,6 +527,92 @@ class TestAPickMadeWhileASolveRuns:
         assert len(calls) == 1 and _handed(calls[0]) == picked, [_handed(frame) for frame in calls]
         reason = str(answer["body"]["delegated"].get("reason"))
         assert "once the running Solve ends" in reason, reason
+
+    def test_a_build_that_cannot_start_once_the_solve_ends_says_why(
+        self, client, user_and_token, tmp_curio, monkeypatch
+    ):
+        """From this PR's review: once the Solve ends, the loader's build
+        cannot start, here since its Node Builder's model is not set up. The
+        Finder's record then says why, in the words a pick outside a Solve
+        gets (``next``, which the card says in every tab), and no longer that
+        the loader is built once the running Solve ends. The review's head
+        only logged it, so the card kept a promise nothing kept."""
+        from utk_curio.backend.app.agents.application import dataset_resolution as dr
+        from utk_curio.backend.app.agents.application.errors import AgentServiceError
+        from utk_curio.backend.app.agents.application.solve import node_solve
+
+        user, token = user_and_token
+        picked, offer = _offered(user, 2)
+        h = _Harness(client, user, token, monkeypatch, discover_replies=[offer], dl_replies=[_reads_each(picked)])
+        h.solve()
+        _picks(h, picked[:1], monkeypatch)
+        _the_loader_holds(h, content=_reads_each(picked[:1]))
+
+        def _cannot_start(*args, **kwargs):
+            raise AgentServiceError("its Node Builder's model is not set up", 422)
+
+        monkeypatch.setattr(node_solve, "solve_node_stream", _cannot_start)
+        answer = _during_the_build_of(h, monkeypatch, h.stats, _a_pick_of(h, picked))
+        h.solve()
+        assert (answer["body"].get("delegated") or {}).get("status") == "session-running", answer
+        said = (dr.source_record(h.spec(), h.load) or {}).get("next")
+        assert said == "The loader's build could not start: its Node Builder's model is not set up.", said
+
+    def test_a_build_refused_a_place_starts_once_a_job_of_the_users_ends(
+        self, client, user_and_token, tmp_curio, monkeypatch, request
+    ):
+        """From this PR's review: when the Solve ends, every place the user's
+        background jobs may take is held (``agent_jobs.MAX_ACTIVE_JOBS_PER_USER``),
+        here by another job of theirs, so the loader's build is refused one.
+        It waits for that job's end and starts then, with no other ask, and
+        its code loads both picks; meanwhile the card says what it waits
+        for. The review's head only logged the refusal, so nothing built the
+        loader, and the card still said it is built once the running Solve
+        ends."""
+        from utk_curio.backend.app.agents.application import dataset_resolution as dr
+        from utk_curio.backend.app.agents.infrastructure import agent_jobs
+
+        user, token = user_and_token
+        picked, offer = _offered(user, 2)
+        h = _Harness(client, user, token, monkeypatch, discover_replies=[offer], dl_replies=[_reads_each(picked)])
+        h.solve()
+        _picks(h, picked[:1], monkeypatch)
+        _the_loader_holds(h, content=_reads_each(picked[:1]))
+        builder = h.node_builder_attachment_id()
+        free = threading.Event()
+        request.addfinalizer(free.set)
+        other = agent_jobs.start_job(
+            user_key=h.ukey, project_id=h.pid, attachment_id="another-job-of-theirs", kind="solve-node",
+            job_id="another-job-of-theirs", events=_a_job_until(free),
+        )
+        check = agent_jobs.check_can_start
+
+        def _every_place_held(user_key, attachment_id):
+            if attachment_id == builder and not free.is_set():
+                raise agent_jobs.JobRefused(
+                    f"at most {agent_jobs.MAX_ACTIVE_JOBS_PER_USER} background jobs may run at once; "
+                    "wait for one to finish", 429,
+                )
+            check(user_key, attachment_id)
+
+        monkeypatch.setattr(agent_jobs, "check_can_start", _every_place_held)
+        answer = _during_the_build_of(h, monkeypatch, h.stats, _a_pick_of(h, picked))
+        h.solve()
+        assert (answer["body"].get("delegated") or {}).get("status") == "session-running", answer
+        assert agent_jobs.latest_job(h.ukey, builder) is None, "the build started while every place was held"
+        waiting = (dr.source_record(h.spec(), h.load) or {}).get("next")
+        # Followed from before its end, which is heard once what waited for it ran.
+        followed = agent_jobs.subscribe(other)
+        next(followed)
+        free.set()
+        list(followed)
+        job = agent_jobs.latest_job(h.ukey, builder)
+        assert job is not None, "nothing built the loader once a place was free"
+        events = list(agent_jobs.subscribe(job))
+        assert h.node_content(h.load) == _reads_each(picked), (events[-1:], h.node_content(h.load))
+        assert waiting == "The loader is built from this source once one of your background jobs ends.", waiting
+        said = (dr.source_record(h.spec(), h.load) or {}).get("next")
+        assert said == "Its Node Builder is writing the loader from this source.", said
 
 
 class TestTheGateHoldsTheCodeToEveryPick:
@@ -596,6 +735,37 @@ class TestTheGateHoldsTheCodeToEveryPick:
                 f'libraries = curio_load_data("{self.LIBRARIES}")\nreturn [parks, schools, libraries]')
         verdict = sg.check_grounding(code, "python", ctx)
         assert (verdict.ok, reads) == (True, []), (verdict.violations, reads)
+
+    def test_its_builder_is_handed_a_pick_the_listing_read_again_lists(self, tmp_curio):
+        """From this PR's review: the listing the rounds hold lists the first
+        of two picks; the second landed since, and the listing read again
+        lists it. The builder is handed both (``picks_listed``), round after
+        round, the listing read again once. The review's head handed the
+        first alone, as though the second were deleted."""
+        from utk_curio.backend.app.agents.application import source_grounding as sg
+
+        reads: list = []
+        ctx = self._ctx(listed=(self.PARKS,), read_again=(self.PARKS, self.SCHOOLS), reads=reads)
+        confirmed = {"picks": [{"datasetId": self.PARKS}, {"datasetId": self.SCHOOLS}]}
+        handed = [sg.picks_listed(confirmed, ctx) for _round in range(2)]
+        assert handed == [confirmed, confirmed], handed
+        assert len(reads) == 1, reads
+
+    def test_its_builder_is_handed_only_the_picks_the_gates_last_read_lists(self, tmp_curio):
+        """Guard, green on the review's head: the gate read the listing again
+        before it judged code that loads the first of three picks, and that
+        read lists the first alone, the user having deleted the two others
+        since the rounds read the listing. The builder is handed the first
+        alone, with no read of its own."""
+        from utk_curio.backend.app.agents.application import source_grounding as sg
+
+        reads: list = []
+        ctx = self._ctx(read_again=(self.PARKS,), reads=reads)
+        verdict = sg.check_grounding(f'parks = curio_load_data("{self.PARKS}")\nreturn parks', "python", ctx)
+        assert verdict.ok, verdict.violations
+        confirmed = {"picks": [{"datasetId": i} for i in (self.PARKS, self.SCHOOLS, self.LIBRARIES)]}
+        assert sg.picks_listed(confirmed, ctx) == {"picks": [{"datasetId": self.PARKS}]}
+        assert len(reads) == 1, reads
 
     def test_a_build_reads_the_listing_again_before_it_refuses_the_code(self, tmp_curio, monkeypatch):
         """Build & validate and a plan row's Solve read the Data Catalog as a
