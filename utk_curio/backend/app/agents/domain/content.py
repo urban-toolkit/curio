@@ -1939,7 +1939,7 @@ def make_solve_attempts_part(
             row["errorTruncated"] = True
         code = attempt.get("code")
         if isinstance(code, str) and code.strip():
-            row["code"] = code[:SOLVE_ATTEMPT_CODE_MAX_CHARS]
+            row["code"] = kept_text.kept(code, None, SOLVE_ATTEMPT_CODE_MAX_CHARS)
             if len(code) > SOLVE_ATTEMPT_CODE_MAX_CHARS or attempt.get("codeTruncated"):
                 row["codeTruncated"] = True
             if attempt.get("codeIsProse"):

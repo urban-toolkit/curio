@@ -49,13 +49,18 @@ def _stopped_by_clause(stopped_by: object) -> str:
 
 
 def _attempt_code_field(candidate: object, *, prose: bool = False) -> dict:
-    """The attempt's ``code`` (+ ``codeIsProse``/``codeTruncated``) fields."""
+    """The attempt's ``code`` (+ ``codeIsProse``/``codeTruncated``) fields,
+    a code past its bound cut by the one rule for a kept text
+    (``kept_text.kept``)."""
     text = candidate if isinstance(candidate, str) else ""
     if not text.strip():
         return {}
     field: dict = {}
     if len(text) > agents_budgets.ATTEMPT_CODE_CHARS:
-        field["code"] = text[:agents_budgets.ATTEMPT_CODE_CHARS] + ("\n" + agent_text.message("solve.attempt-code-truncated"))
+        field["code"] = (
+            kept_text.kept(text, None, agents_budgets.ATTEMPT_CODE_CHARS)
+            + "\n" + agent_text.message("solve.attempt-code-truncated")
+        )
         field["codeTruncated"] = True
     else:
         field["code"] = text

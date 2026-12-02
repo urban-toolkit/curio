@@ -291,6 +291,11 @@ class SolveBatch:
     # ── small predicates and lookups ────────────────────────────────────────
 
     def schema_of_artifact(self, artifact_id: str) -> dict | None:
+        """What this Solve reads of an artifact its runs made, alike as a
+        node's result and as the rows a dependent is handed of it: its shape
+        and first rows, holding none of the saved keys of whoever asked for
+        the Solve (``upstream_schema.without_keys``); None when either cannot
+        be read."""
         if artifact_id in self.schema_cache:
             return self.schema_cache[artifact_id]
         from utk_curio.backend.app.execution import runner as _runner
@@ -298,7 +303,11 @@ class SolveBatch:
         summary = None
         try:
             preview = _runner.load_artifact_preview(artifact_id)
-            summary = agents_upstream_schema.summarize(preview) if preview else None
+            summary = agents_upstream_schema.without_keys(
+                agents_upstream_schema.summarize(preview),
+                agents_grounding._saved_key_values(
+                    agents_grounding._keys_of(self.solve_ground, self.user_key, self.acting_user)),
+            ) if preview else None
         except Exception:  # noqa: BLE001
             log.warning("Could not describe artifact %s", artifact_id, exc_info=True)
         self.schema_cache[artifact_id] = summary
@@ -1804,7 +1813,6 @@ class SolveBatch:
             wave_spec = self.current["spec"]
             upstream_outputs = agents_session._upstream_outputs_for(
                 wave_spec, node_id, self.wave_outputs, schema_fn=self.schema_of_artifact,
-                keys=self._keys_an_output_holds(wave_spec),
             )
             inputs = self._worker_inputs(node_id, node, wave_spec, upstream_outputs)
             if self.verify and self.content_kind(node) in (
@@ -1829,18 +1837,6 @@ class SolveBatch:
             )
         except BaseException as exc:  # a lost item would deadlock the drain
             queue.put((node_id, "failed", f"solve worker error: {exc}", None))
-
-    def _keys_an_output_holds(self, spec: dict) -> dict:
-        """The saved keys an output this Solve's nodes made could hold: those
-        the code of the dataflow's nodes names, the code this Solve wrote
-        among it, looked up as a round's are, marking none used. None while
-        no output is recorded."""
-        if not self.wave_outputs:
-            return {}
-        nodes = [*(((spec or {}).get("dataflow") or {}).get("nodes") or []), *self.nodes_by_id.values()]
-        codes = [str((entry or {}).get("content") or "") for entry in [*nodes, *self.applied_contents]]
-        return agents_grounding._exec_secrets_resolver(
-            agents_grounding._keys_of(self.solve_ground, self.user_key, self.acting_user))(codes, touch=False)
 
     def _left_as_it_is(self, node: dict | None) -> tuple[str, str | None] | None:
         """The outcome, and its text, of a node this Solve writes nothing

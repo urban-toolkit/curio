@@ -485,9 +485,8 @@ class VerifiedRounds:
         return inputs
 
     def _generation_failed(self, text) -> None:
-        # The builder's failure, kept by the one rule for a kept text, which
-        # may quote the error it was told: held to the keys that error is
-        # kept without, replaced whole when it holds one.
+        # The builder's failure, kept by the one rule for a kept text: it
+        # holds none of the keys the round's failures are kept without.
         self.verdict_result = {
             "verdict": "fail",
             "evidence": {"kind": "generation-error", "detail": kept_text.kept(text, self._failed_keys(), 300, anew=True)},
