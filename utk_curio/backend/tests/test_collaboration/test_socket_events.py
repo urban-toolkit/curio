@@ -9,8 +9,9 @@ tabs typing at once took the stack's container to its task limit (run
 40761228867): new threads failed in the backend, the sandbox and node runs
 beside it, and the updates whose threads never started were lost.
 
-And each message reaches its client whole: the test client replaces the
-server's sends with its own, so this is the one place they are tested.
+And each message reaches its client whole, and every client of its room
+whatever a send to one of them does: the test client replaces the server's
+sends with its own, so this is the one place they are tested.
 """
 
 from __future__ import annotations
@@ -83,3 +84,41 @@ def test_a_doc_message_reaches_its_client_whole_while_another_thread_answers_tha
     assert kinds == [packet.BINARY_EVENT, "attachment", packet.ACK], (
         f"the client got {kinds}: an answer landed between the relay's packets"
     )
+
+
+def test_a_doc_message_reaches_the_clients_after_one_whose_send_raises(doc_app, monkeypatch):
+    """A relay puts a doc message to each client of a room in turn, and the
+    send to one raises, as when its connection went away mid-send. Each
+    client after it in the room gets the message all the same, and the
+    relay returns the one it failed. Before, the first send that raised
+    ended the relay: every client after it lacked the change, and the
+    send's error reached the doc's relay, which then skipped what follows
+    it."""
+    from utk_curio.backend import extensions
+    from utk_curio.backend.config import COLLAB_NAMESPACE
+
+    _application, socketio = doc_app
+    assert socketio is not None, "every backend serves Socket.IO"
+    server = socketio.server
+    sids = {}
+    for eio_sid in ("first-socket", "gone-socket", "last-socket"):
+        sids[eio_sid] = server.manager.connect(eio_sid, COLLAB_NAMESPACE)
+        server.enter_room(sids[eio_sid], "a-room", namespace=COLLAB_NAMESPACE)
+    put: list = []
+
+    def send_packet(eio_sid, pkt):
+        if eio_sid == "gone-socket":
+            raise ConnectionError("the socket went away mid-send")
+        put.append(eio_sid)
+
+    monkeypatch.setattr(server.eio, "send_packet", send_packet)
+
+    try:
+        failed = extensions.emit_whole(socketio, "a-doc-event", {"message": b"\x00\x02\x01x"},
+                                       namespace=COLLAB_NAMESPACE, to="a-room")
+    except ConnectionError as exc:
+        failed = exc
+
+    assert "last-socket" in put, f"a send that raised kept the clients after it from the message: {failed!r}"
+    assert "first-socket" in put
+    assert failed == [sids["gone-socket"]], f"the relay did not name the one client it failed: {failed!r}"

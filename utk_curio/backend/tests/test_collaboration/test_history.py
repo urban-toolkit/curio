@@ -1066,6 +1066,204 @@ def test_a_clearing_on_the_docs_own_day_whose_pointer_write_fails_keeps_a_later_
     )
 
 
+def _a_key_typed_and_taken_out_then_a_node_added(kept) -> tuple:
+    """alice's tab types a key into a node and takes it out again, then adds
+    a node, and the doc writes its file. The version that adds the node, and
+    her tab."""
+    alice = _synced(kept, "alice")
+    assert alice.edit(_type("SECRET-KEY-123\n"))[0]["ok"] is True
+    assert alice.edit(_erase("SECRET-KEY-123\n"))[0]["ok"] is True
+    assert alice.edit(_add_node("first"))[0]["ok"] is True
+    keep_from = _points(kept)[-1]["id"]
+    assert kept.docs.flush(kept.project_id) is True  # the file holds the doc: nothing is due
+    return keep_from, alice
+
+
+def _cleared_before(kept, point_id: str):
+    """The owner's clearing of the history before the version *point_id*."""
+    return _http(kept).post(f"/api/projects/{kept.project_id}/history/clear", headers=_auth(kept),
+                            data=json.dumps({"before": point_id}))
+
+
+def _files_holding(kept, text: bytes) -> list:
+    """The files of the dataflow that hold *text*."""
+    return sorted(str(path.relative_to(kept.folder())) for path in kept.folder().rglob("*")
+                  if path.is_file() and text in path.read_bytes())
+
+
+#: Each write of the open doc's log begun again (``restart_log``), in its order.
+RESTART_STEPS = ["the day's checkpoint", "the pointer", "the emptied updates"]
+
+
+def _restart_fails_at(kept, monkeypatch, step: str) -> list:
+    """The next start of the open doc's log again fails at *step*, as on a
+    full disk: the write of the day's checkpoint into its log, of the
+    pointer that names the segment begun again, or of the segment's
+    updates emptied; every other file is written as before. The paths each
+    failed write named."""
+    import errno
+
+    from .test_dataflow_docs import _pointer_writes_fail
+
+    if step == "the pointer":
+        return _pointer_writes_fail(kept, monkeypatch)
+    log_dir = kept.server_doc().log_dir()
+    suffix = ".bin" if step == "the day's checkpoint" else ".updates"
+    write = kept.docs._write_atomically
+    failed: list = []
+
+    def failing(path, data):
+        if path.parent == log_dir and path.suffix == suffix and not failed:
+            failed.append(path)
+            raise OSError(errno.ENOSPC, "No space left on device", str(path))
+        return write(path, data)
+
+    monkeypatch.setattr(kept.docs, "_write_atomically", failing)
+    return failed
+
+
+@pytest.mark.parametrize("step", RESTART_STEPS, ids=["checkpoint", "pointer", "updates"])
+def test_a_clearing_asked_again_after_one_whose_log_restart_failed_clears(kept, monkeypatch, step):
+    """alice's tab types a key into a node and takes it out again, then
+    adds a node, and the doc writes its file. The next day the owner clears
+    the history before that version, and a write of the doc's log begun
+    again fails, as on a full disk, so the clearing fails. Asked again, the
+    clearing clears: the key is in no file of the dataflow, the doc's log
+    holds the day's segment alone, the version rebuilds to what it held,
+    and her tab goes on. Before, the clearing asked again answered that it
+    had cleared, but the failed one had already given the versions kept a
+    log of their own: the second never began the doc's log again, and its
+    earlier segment, which holds the key, stayed."""
+    keep_from, alice = _a_key_typed_and_taken_out_then_a_node_added(kept)
+    kept.day = "2026-10-29"
+    failed = _restart_fails_at(kept, monkeypatch, step)
+    try:
+        cleared = _cleared_before(kept, keep_from)
+    except OSError as exc:
+        cleared = exc
+    assert failed, f"the clearing never reached {step}: {cleared!r}"
+
+    cleared = _cleared_before(kept, keep_from)
+
+    assert cleared.status_code == 200, cleared.get_json()
+    assert not _files_holding(kept, b"SECRET-KEY-123"), "the clearing asked again left what it was to take out"
+    log = kept.server_doc().log_dir()
+    assert sorted(path.name for path in log.iterdir() if path.suffix in (".bin", ".updates")) == [
+        "2026-10-29.bin", "2026-10-29.updates",
+    ]
+    assert "first" in _node_ids(_dataflow_at(kept, keep_from))
+    assert alice.edit(_add_node("later"))[0]["ok"] is True
+    assert "later" in _node_ids(kept.live()["dataflow"])
+
+
+@pytest.mark.parametrize("step", RESTART_STEPS, ids=["checkpoint", "pointer", "updates"])
+def test_a_clearing_asked_again_after_one_whose_log_restart_failed_and_a_change_clears(kept, monkeypatch, step):
+    """As above, but the clearing fails the day the doc's log is on, and
+    alice's tab adds another node before the owner asks again. The clearing
+    clears: the key is in no file of the dataflow, both versions rebuild to
+    what they held, and the doc's next open holds both nodes. Before, the
+    clearing asked again found the version of her change naming the doc's
+    log, which still held the key, and kept that log whole."""
+    keep_from, alice = _a_key_typed_and_taken_out_then_a_node_added(kept)
+    failed = _restart_fails_at(kept, monkeypatch, step)
+    try:
+        cleared = _cleared_before(kept, keep_from)
+    except OSError as exc:
+        cleared = exc
+    assert failed, f"the clearing never reached {step}: {cleared!r}"
+    assert alice.edit(_add_node("second"))[0]["ok"] is True
+    second = _points(kept)[-1]["id"]
+
+    cleared = _cleared_before(kept, keep_from)
+
+    assert cleared.status_code == 200, cleared.get_json()
+    assert not _files_holding(kept, b"SECRET-KEY-123"), "the clearing asked again left what it was to take out"
+    assert "second" not in _node_ids(_dataflow_at(kept, keep_from))
+    assert {"first", "second"} <= set(_node_ids(_dataflow_at(kept, second)))
+    kept.docs.reset_for_tests()  # the backend stops
+    assert {"first", "second"} <= set(_node_ids(kept.live()["dataflow"]))
+
+
+def _earlier_history_holding(text: str) -> dict:
+    """:func:`_earlier_history`, with *text* at the start of the loader's
+    code in each version that holds the loader."""
+    earlier = _earlier_history()
+    for version in earlier["dataflowProvenance"]["versions"].values():
+        for node in version["dataflow"]["nodes"]:
+            if node["id"] == "loader":
+                node["content"] = text + node["content"]
+    return earlier
+
+
+#: What a clearing removes in the test below, and the disk refuses to: the
+#: log of the first points, which the dataflow's first open made of it as its
+#: file held it then, or the earlier history the first points imported, set
+#: aside.
+REMOVALS = ["the first points' log", "the earlier history set aside"]
+
+
+@pytest.mark.parametrize("left", REMOVALS, ids=["first-points-log", "history-aside"])
+def test_a_clearing_that_cannot_remove_what_it_clears_says_so_and_asked_again_clears(kept, monkeypatch, left):
+    """alice's dataflow holds a key when its doc first opens, in a node's
+    code or in the earlier history it carries, so its first points hold it.
+    Her tab takes the key out of the code, where it is there, and adds a
+    node, and the owner clears the history before that version, but the
+    disk refuses to remove the first points' log, or the earlier history
+    set aside, as a file it cannot delete. The clearing says part of what
+    it cleared could not be removed. Asked again, it clears: the key is in
+    no file of the dataflow. Before, the clearing answered that it had
+    cleared while the key was still on the disk."""
+    import errno
+    import shutil
+    from pathlib import Path
+
+    from utk_curio.backend.app.projects import storage
+
+    flow = copy.deepcopy(FLOW)
+    if left == "the first points' log":
+        flow["dataflow"]["nodes"][0]["content"] = "SECRET-KEY-123\n" + flow["dataflow"]["nodes"][0]["content"]
+    else:
+        flow.update(_earlier_history_holding("SECRET-KEY-123\n"))
+    storage.write_spec(kept.owner_key, kept.project_id, flow)
+    alice = _synced(kept, "alice")
+    if left == "the first points' log":
+        assert alice.edit(_erase("SECRET-KEY-123\n"))[0]["ok"] is True
+    assert alice.edit(_add_node("first"))[0]["ok"] is True
+    keep_from = _points(kept)[-1]["id"]
+    assert kept.docs.flush(kept.project_id) is True  # the file holds the doc: nothing is due
+    if left == "the first points' log":
+        target = kept.folder() / kept.docs.LOG_DIR / _points(kept)[0]["doc"]
+    else:
+        target = kept.folder() / storage.HISTORY_DIR / storage.IMPORTED_DIR
+    assert target.is_dir() and _files_holding(kept, b"SECRET-KEY-123"), "no file held the key before the clearing"
+    remove = shutil.rmtree
+    refused: list = []
+
+    def refusing(path, *args, **kwargs):
+        if Path(path) == target and not refused:
+            refused.append(path)
+            if kwargs.get("ignore_errors") or (args and args[0]):
+                return None  # what it could not remove stays, and nothing says so
+            raise OSError(errno.EACCES, "Permission denied", str(path))
+        return remove(path, *args, **kwargs)
+
+    monkeypatch.setattr(shutil, "rmtree", refusing)
+    try:
+        cleared = _cleared_before(kept, keep_from)
+    except OSError as exc:
+        cleared = exc
+    assert refused, f"the clearing never removed {left}: {cleared!r}"
+    assert _files_holding(kept, b"SECRET-KEY-123"), "the refused removal took the key out"
+
+    assert getattr(cleared, "status_code", None) != 200, (
+        "the clearing said it cleared while the key was still on the disk"
+    )
+    cleared = _cleared_before(kept, keep_from)
+    assert cleared.status_code == 200, cleared.get_json()
+    assert not _files_holding(kept, b"SECRET-KEY-123"), "the clearing asked again left what it was to take out"
+    assert "first" in _node_ids(kept.live()["dataflow"])
+
+
 def test_dropping_the_history_starts_it_again_from_the_dataflow(kept):
     """The seeder drops it before it puts an example back: no point stays,
     and the next change starts the history from the dataflow."""

@@ -53,6 +53,7 @@ from utk_curio.backend.app.execution.run_plan import (
     topological_levels,
 )
 from utk_curio.backend.app.execution.workflow_spec import WorkflowSpec, parse_workflow_dict
+from utk_curio.common import redaction
 
 #: How much of a node's stdout and stderr an event carries: the end.
 TAIL_CHARS = 4000
@@ -259,10 +260,13 @@ def node_input(spec: WorkflowSpec, node_id: str, outputs: dict):
     return {"dataType": "outputs", "data": values}
 
 
-def _tail(text) -> str:
+def _tail(text, keys=None) -> str:
+    """The end of what a node printed that its step keeps: its last
+    :data:`TAIL_CHARS` characters, holding none of *keys*, the keys its run
+    was handed, in a form the redactor reads (``redaction.redact_tail``)."""
     if isinstance(text, list):
         text = "\n".join(str(line) for line in text)
-    return str(text or "")[-TAIL_CHARS:]
+    return redaction.redact_tail(str(text or ""), keys, TAIL_CHARS)
 
 
 @dataclass
@@ -284,11 +288,13 @@ def _now() -> float:
     return record_clock.utc_now().timestamp()
 
 
-def _execute_step(plan: Plan, step: Step, input_ref, execute, report=None, read=None) -> _Outcome:
+def _execute_step(plan: Plan, step: Step, input_ref, execute, report=None, read=None, keys=None) -> _Outcome:
     """Run *step* on this thread, a thread of the level's pool; each download
     on first use its run makes reports its progress to *report*. *read* reads
     a value on one of its circles for a dataset widget it picks
-    (:func:`picked_values`)."""
+    (:func:`picked_values`). *keys(step, code)* gives the keys the step's run
+    is handed, which the end of what it printed is kept without
+    (:func:`_tail`)."""
     from utk_curio.backend.app.datasets.infrastructure import left_out_files
 
     started = _now()
@@ -300,7 +306,7 @@ def _execute_step(plan: Plan, step: Step, input_ref, execute, report=None, read=
     attempts = AUTK_DATA_ATTEMPTS if step.autk_data else 1
     with left_out_files.reporting(report):
         for _attempt in range(attempts):
-            outcome = _attempt_step(step, sent, input_ref, execute, started)
+            outcome = _attempt_step(step, sent, input_ref, execute, started, keys=keys)
             if outcome.status == "ok":
                 break
     return outcome
@@ -330,8 +336,13 @@ def _handed_back(work: Callable, step: Step, arrivals: "queue.Queue") -> None:
     arrivals.put(handed)
 
 
-def _attempt_step(step: Step, sent: str, input_ref, execute, started: float) -> _Outcome:
+def _attempt_step(step: Step, sent: str, input_ref, execute, started: float, keys=None) -> _Outcome:
+    """One attempt of *step*'s run. *keys(step, code)* gives the keys it is
+    handed, which the end of what it printed is kept without (:func:`_tail`):
+    keys that cannot be read fail this node only, as a sandbox that cannot be
+    asked does."""
     try:
+        handed = keys(step, sent) if keys is not None else None
         reply = execute(step, sent, input_ref) or {}
     except Exception as exc:  # a sandbox that cannot be asked fails this node only
         payload = getattr(exc, "payload", None)
@@ -344,7 +355,7 @@ def _attempt_step(step: Step, sent: str, input_ref, execute, started: float) -> 
     ok = bool(output.get("path"))
     return _Outcome(
         "ok" if ok else "error", output,
-        stdout=_tail(reply.get("stdout")), stderr=_tail(reply.get("stderr")),
+        stdout=_tail(reply.get("stdout"), handed), stderr=_tail(reply.get("stderr"), handed),
         reply=reply, started_at=started, finished_at=_now(),
     )
 
@@ -387,6 +398,7 @@ def run_events(
     cancelled: Optional[threading.Event] = None,
     wrap: Callable = lambda fn: fn,
     read: Optional[Callable] = None,
+    keys: Optional[Callable] = None,
 ) -> Iterator[tuple[str, dict]]:
     """Walk *plan* and yield its events.
 
@@ -396,9 +408,11 @@ def run_events(
     input_ref, circle)* gives the value on one of a step's circles, read as
     its run would read that input, for a dataset widget it picks
     (:func:`picked_values`); without it such a widget picks nothing and its
-    node fails, saying its input has no value yet. Once *cancelled* is
-    set, nothing new starts, and a node that finishes afterwards is cancelled
-    and its output dropped.
+    node fails, saying its input has no value yet. *keys(step, code)* gives
+    the keys *execute* hands the step's run, which the end of what it printed
+    is kept without (:func:`_tail`); without it, a step's run is handed none.
+    Once *cancelled* is set, nothing new starts, and a node that finishes
+    afterwards is cancelled and its output dropped.
     """
     cancelled = cancelled or threading.Event()
     outputs: dict = {node_id: dict(ref) for node_id, ref in plan.reuse.items()}
@@ -461,7 +475,7 @@ def run_events(
                 yield "step_started", {"nodeId": step.node_id, "startedAt": _now()}
                 work = wrap(lambda s=step, i=input_ref: _execute_step(
                     plan, s, i, execute, report=lambda progress, s=s: arrivals.put(("progress", s, progress)),
-                    read=read,
+                    read=read, keys=keys,
                 ))
                 pool.submit(_handed_back, work, step, arrivals)
                 running += 1

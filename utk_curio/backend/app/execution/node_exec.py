@@ -503,14 +503,16 @@ def library_keys_of(owners) -> dict:
     return {"library_keys": [owners.store_key]} if owners is not None else {}
 
 
-def resolve_secrets(code: str, user) -> dict:
+def resolve_secrets(code: str, user, *, touch: bool = True) -> dict:
     """Resolve the connection keys *code* reaches as ``curio_secret("<name>")``
     (memo dev/116) to their values: the ``dataset_paths`` twin, minus the disk.
 
     Best-effort and fail-open like ``resolve_dataset_paths``: an empty
     mapping never blocks execution; the sandbox's injected ``curio_secret``
     names the missing key. Values leave this function only inside the sandbox
-    request body; they are never logged and never echoed to the browser.
+    request body, or to keep a text without them; they are never logged and
+    never echoed to the browser. A look-up that only keeps a text without
+    them (*touch* false) marks no key used (``ConnectionKeyStore.resolve``).
     """
     from utk_curio.backend.app.users.connection_keys import secret_names
 
@@ -521,7 +523,7 @@ def resolve_secrets(code: str, user) -> dict:
         from utk_curio.backend.app.users.connection_keys import default_store, storage_key_for
 
         user_key = storage_key_for(user)
-        return default_store().resolve(user_key, names)
+        return default_store().resolve(user_key, names, touch=touch)
     except Exception as e:  # noqa: BLE001 - resolution must never fail the execution
         print(f"[processPythonCode] connection-key resolution skipped: {e.__class__.__name__}", flush=True)
         return {}
@@ -544,14 +546,18 @@ def exec_user_key(user):
         return None
 
 
-def record_runtime_outcome(user, *, node_id, dataflow_id, code, stdout, stderr, output, duration_ms, reads=None):
+def record_runtime_outcome(
+    user, *, node_id, dataflow_id, code, stdout, stderr, output, duration_ms, reads=None, secrets=None,
+):
     """Per-node runtime journal write (memo dev/67-2, DEC-052).
 
     Best-effort and observational: agents read this to answer "what ran, what
     failed, and why"; an execution response is never delayed or failed over
     it. Skipped when the run has no node/project identity (unsaved canvas).
     The record is *user*'s run, and *reads* is what it read
-    (:func:`_what_it_read`), which decide who else reads what it printed."""
+    (:func:`_what_it_read`), which decide who else reads what it printed.
+    *secrets* are the keys the run was handed, which the record keeps the
+    ends of what it printed without."""
     from utk_curio.backend.app.execution import runtime_journal
     from utk_curio.backend.app.projects.services import _user_dir_key
 
@@ -562,7 +568,7 @@ def record_runtime_outcome(user, *, node_id, dataflow_id, code, stdout, stderr, 
             _user_dir_key(user), dataflow_id, node_id,
             code=code, stdout=stdout, stderr=stderr, output=output,
             started_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-            duration_ms=duration_ms, reads=reads,
+            duration_ms=duration_ms, reads=reads, secrets=secrets,
         )
 
 
@@ -1293,7 +1299,7 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
         dataflow_id=journal_on,
         code=run.code, stdout=stdout, stderr=stderr, output=output,
         duration_ms=(time.perf_counter() - t0) * 1000.0,
-        reads=run_reads,
+        reads=run_reads, secrets=exec_secrets,
     )
 
     # Deliberately a SIBLING of the journal call, not a line inside it:

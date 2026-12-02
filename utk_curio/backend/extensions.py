@@ -1,3 +1,4 @@
+import logging
 import random
 import re
 import sqlite3
@@ -12,6 +13,8 @@ from sqlalchemy import event
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
 
+
+logger = logging.getLogger(__name__)
 
 db = SQLAlchemy()
 migrate = Migrate()
@@ -307,11 +310,13 @@ def _disconnects_apart(eio_server) -> None:
     eio_server._trigger_event = trigger_event_apart
 
 
-def emit_whole(socketio, event: str, data, *, namespace: str, to: str, skip_sid=None) -> None:
+def emit_whole(socketio, event: str, data, *, namespace: str, to: str, skip_sid=None) -> list:
     """Emit *event* with *data* to *to*, a room or a client, but *skip_sid*, a
     client or a list of them, encoded once and put whole to each client:
     every packet of it while that client's sends are held
-    (:func:`whole_sends`)."""
+    (:func:`whole_sends`). A send to one client that raises, as when its
+    connection went away mid-send, is logged, and every other client gets
+    the message all the same. The clients whose sends raised."""
     from engineio import packet as eio_packet
     from socketio import packet
 
@@ -320,9 +325,16 @@ def emit_whole(socketio, event: str, data, *, namespace: str, to: str, skip_sid=
     parts = [eio_packet.Packet(eio_packet.MESSAGE, part)
              for part in (encoded if isinstance(encoded, list) else [encoded])]
     skipped = set(skip_sid) if isinstance(skip_sid, list) else {skip_sid}
+    failed = []
     for sid, eio_sid in list(server.manager.get_participants(namespace, to)):
         if sid in skipped:
             continue
-        with whole_sends(eio_sid):
-            for part in parts:
-                server._send_eio_packet(eio_sid, part)
+        try:
+            with whole_sends(eio_sid):
+                for part in parts:
+                    server._send_eio_packet(eio_sid, part)
+        except Exception:  # noqa: BLE001 - one client's send keeps no other from its own
+            logger.warning("a %s message could not be sent to client %s; the others get it", event, sid,
+                           exc_info=True)
+            failed.append(sid)
+    return failed

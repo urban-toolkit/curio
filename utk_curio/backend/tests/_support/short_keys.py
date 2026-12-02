@@ -46,6 +46,39 @@ WITHIN = [
 ]
 
 
+#: A fake key shorter than the redactor's floor, with no character a URL
+#: escapes.
+PLAIN_SHORT = "k3y4"
+
+
+def cut_on_it(size: int, *ends: int, key: str = PLAIN_SHORT) -> str:
+    """A text of *size* characters that holds *key* only within longer
+    words, and whose last *end* characters, for each of *ends*, start with
+    it: a cut that keeps that end of the text leaves the key standing whole
+    at its start."""
+    chars = list(("filler " * size)[:size])
+    for end in ends:
+        at = size - end
+        chars[at - 1] = "x"
+        chars[at:at + len(key)] = key
+        chars[at + len(key)] = " "
+    return "".join(chars)
+
+
+def cut_after_it(size: int, *heads: int, key: str = PLAIN_SHORT) -> str:
+    """A text of *size* characters that holds *key* only within longer
+    words, and whose first *head* characters, for each of *heads*, end with
+    it: a cut that keeps that start of the text leaves the key standing
+    whole at its end."""
+    chars = list(("filler " * size)[:size])
+    for head in heads:
+        at = head - len(key)
+        chars[at - 1] = " "
+        chars[at:head] = key
+        chars[head] = "x"
+    return "".join(chars)
+
+
 def pieces_word(size: int = 64 * 1024) -> str:
     """A text of *size* characters that starts with :data:`SHORT` before a
     ``.`` and goes on as a URL of many pieces, each a nested one, then holds
