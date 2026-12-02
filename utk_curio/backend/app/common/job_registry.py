@@ -35,7 +35,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Callable, Iterable, Iterator
 
-from utk_curio.backend.app.common import shared_budgets
+from utk_curio.backend.app.common import shared_budgets, sink_keys
 
 log = logging.getLogger(__name__)
 
@@ -455,6 +455,13 @@ class JobRegistry:
         return job
 
     def _run(self, job: Job, events: Iterator[tuple[str, Any]], app_context=None, on_finish=None) -> None:
+        """Drive *job*'s *events* in the scope of its dataflow's keys
+        (``sink_keys.scope``): a text it sends without naming its dataflow,
+        a model's request or a log line, holds none of them."""
+        with sink_keys.scope(dataflow=job.project_id, accounts=(job.user_key,), also=job.redact_values):
+            self._drive(job, events, app_context, on_finish)
+
+    def _drive(self, job: Job, events: Iterator[tuple[str, Any]], app_context=None, on_finish=None) -> None:
         status = "done"
         try:
             if app_context is not None:
@@ -574,6 +581,9 @@ class JobRegistry:
 
     @staticmethod
     def publish(job: Job, item: tuple[str, Any]) -> None:
+        """Keep *item* in the job's log and tell its followers, with every
+        key of its dataflow's members, its user's and its own taken out."""
+        item = sink_keys.scrub(item, dataflow=job.project_id, accounts=(job.user_key,), also=job.redact_values)
         with job.lock:
             job.events.append(item)
             job.heartbeat_at = time.time()

@@ -257,10 +257,12 @@ from utk_curio.backend.app.collaboration.events import (
     _project,
     _valid_project_id,
 )
+from utk_curio.backend.app.common import sink_keys
 from utk_curio.backend.app.projects import saved_joins
 from utk_curio.backend.app.projects import scenarios as project_scenarios
 from utk_curio.backend.app.projects import storage
 from utk_curio.backend.config import COLLAB_NAMESPACE
+from utk_curio.common.redaction import map_texts
 
 logger = logging.getLogger(__name__)
 
@@ -2301,6 +2303,8 @@ def write(user_key: str, project_id: str, spec: Live, actor: Actor, *,
     user_key = str(user_key)
     if (spec.user_key, spec.project_id) != (user_key, project_id):
         raise ValueError(f"the spec handed to write is not dataflow {project_id}'s")
+    if actor.kind == AGENT:
+        _without_keys_an_agent_wrote(spec, project_id, actor)
     if doc_mapping.same(_writable(spec), spec.base):
         spec.written = Written(False)
         return spec.written
@@ -2312,6 +2316,34 @@ def write(user_key: str, project_id: str, spec: Live, actor: Actor, *,
     if written.wrote:
         _tell_attachments(project_id, attachments, _attachments_of(spec.base))
     return written
+
+
+def _without_keys_an_agent_wrote(spec: Live, project_id: str, actor: Actor) -> None:
+    """*spec*, an agent's change, with every key of the dataflow's members
+    taken out of each text the agent wrote (``sink_keys``), a line at a
+    time. A text the dataflow held as the writer was handed it stays as it
+    is: a person's own code keeps what she wrote, whoever writes beside it."""
+    keys = sink_keys.keys(dataflow=project_id, accounts=(spec.user_key, actor.by))
+    if not keys:
+        return
+    handed: set = set()
+    map_texts(spec.base, lambda text: handed.add(text) or text)
+
+    def scrubbed(holder, at) -> None:
+        # In place, so a writer that holds a part of *spec* still holds it.
+        item = holder[at]
+        if isinstance(item, str):
+            if item not in handed:
+                holder[at] = keys.text(item)
+        elif isinstance(item, dict):
+            for key in list(item):
+                scrubbed(item, key)
+        elif isinstance(item, list):
+            for index in range(len(item)):
+                scrubbed(item, index)
+
+    for name in [name for name in spec if name not in storage.HISTORY_KEYS]:
+        scrubbed(spec, name)
 
 
 @contextmanager

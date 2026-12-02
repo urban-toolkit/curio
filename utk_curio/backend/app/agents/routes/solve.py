@@ -21,8 +21,36 @@ from utk_curio.backend.app.agents.routes.common import _provider_error
 from utk_curio.backend.app.agents.routes.common import _svc_error
 from utk_curio.backend.app.agents.routes.common import agents_bp
 from utk_curio.backend.app.agents.service import AgentServiceError
+from utk_curio.backend.app.common import sink_keys
 from utk_curio.backend.app.projects import repositories as projects_repo
 from utk_curio.backend.app.users.dependencies import require_auth
+
+
+def _events_stream(flow, events) -> Response:
+    """*events* as Server-Sent Events. Each step of *events* runs in the
+    scope of the dataflow's keys, so a model it asks reads none of them, and
+    each event is sent without them (``sink_keys``)."""
+    from flask import g
+
+    accounts = (flow.key, sink_keys.account_of(getattr(g, "user", None)))
+    each = iter(events)
+
+    def _sse():
+        while True:
+            with sink_keys.scope(dataflow=flow.project_id, accounts=accounts):
+                try:
+                    kind, payload = next(each)
+                except StopIteration:
+                    return
+                data = {"error": payload} if kind == "error" else payload
+                data = sink_keys.scrub(data, dataflow=flow.project_id, accounts=accounts)
+            yield f"event: {kind}\ndata: {json.dumps(data)}\n\n"
+
+    return Response(
+        stream_with_context(_sse()),
+        mimetype="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @agents_bp.route(
@@ -97,16 +125,7 @@ def solve_attachment_stream(project_id: str, attachment_id: str):
     except AgentServiceError as exc:
         return _svc_error(exc)
 
-    def _sse():
-        for kind, payload in events:
-            data = {"error": payload} if kind == "error" else payload
-            yield f"event: {kind}\ndata: {json.dumps(data)}\n\n"
-
-    return Response(
-        stream_with_context(_sse()),
-        mimetype="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-    )
+    return _events_stream(flow, events)
 
 
 @agents_bp.route(
@@ -137,16 +156,7 @@ def simulate(project_id: str, attachment_id: str):
     except AgentServiceError as exc:
         return _svc_error(exc)
 
-    def _sse():
-        for kind, payload in events:
-            data = {"error": payload} if kind == "error" else payload
-            yield f"event: {kind}\ndata: {json.dumps(data)}\n\n"
-
-    return Response(
-        stream_with_context(_sse()),
-        mimetype="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-    )
+    return _events_stream(flow, events)
 
 
 @agents_bp.route(
@@ -197,16 +207,7 @@ def run_node(project_id: str, attachment_id: str):
     except AgentServiceError as exc:
         return _svc_error(exc)
 
-    def _sse():
-        for kind, payload in events:
-            data = {"error": payload} if kind == "error" else payload
-            yield f"event: {kind}\ndata: {json.dumps(data)}\n\n"
-
-    return Response(
-        stream_with_context(_sse()),
-        mimetype="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-    )
+    return _events_stream(flow, events)
 
 
 @agents_bp.route(
@@ -239,16 +240,7 @@ def solve_node(project_id: str, attachment_id: str):
     except AgentServiceError as exc:
         return _svc_error(exc)
 
-    def _sse():
-        for kind, payload in events:
-            data = {"error": payload} if kind == "error" else payload
-            yield f"event: {kind}\ndata: {json.dumps(data)}\n\n"
-
-    return Response(
-        stream_with_context(_sse()),
-        mimetype="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-    )
+    return _events_stream(flow, events)
 
 
 @agents_bp.route(
@@ -283,16 +275,7 @@ def validate_node(project_id: str, attachment_id: str):
     except AgentServiceError as exc:
         return _svc_error(exc)
 
-    def _sse():
-        for kind, payload in events:
-            data = {"error": payload} if kind == "error" else payload
-            yield f"event: {kind}\ndata: {json.dumps(data)}\n\n"
-
-    return Response(
-        stream_with_context(_sse()),
-        mimetype="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-    )
+    return _events_stream(flow, events)
 
 
 @agents_bp.route(

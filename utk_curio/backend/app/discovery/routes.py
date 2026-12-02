@@ -16,6 +16,7 @@ from urllib.parse import unquote
 from flask import Blueprint, g, jsonify, request, send_file, url_for
 
 from utk_curio.backend.app.agents.infrastructure import egress
+from utk_curio.backend.app.common import sink_keys
 from utk_curio.backend.app.common.safe_paths import is_within
 from utk_curio.backend.app.discovery.domain.errors import DiscoveryError, SourceNotFound
 from utk_curio.backend.app.discovery.domain.manifest import DiscoverySourceManifest
@@ -24,6 +25,8 @@ from utk_curio.backend.app.discovery.service import DiscoveryService
 from utk_curio.backend.app.users.dependencies import require_auth
 
 discovery_bp = Blueprint("discovery_api", __name__, url_prefix="/api/discovery")
+# Every JSON answer without a saved key, a leaf at a time (``sink_keys``).
+discovery_bp.after_request(sink_keys.scrubbed_response)
 
 #: An icon is page furniture. A portal mark that needs more than this is not a
 #: mark, and serving arbitrary bytes from our own origin is not free.

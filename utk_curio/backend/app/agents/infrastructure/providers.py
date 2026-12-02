@@ -142,10 +142,13 @@ import socket
 import threading
 import time
 import uuid
+from collections import OrderedDict
 from dataclasses import dataclass, field, replace
 
 from utk_curio.backend.app.agents.domain import agent_text
+from utk_curio.backend.app.common import sink_keys
 from utk_curio.backend.app.monitor import llm_performance as monitor_llm_performance
+from utk_curio.common.redaction import map_texts
 
 
 class NativeToolsRefused(RuntimeError):
@@ -258,6 +261,54 @@ def redacted_text(text: object, config: ProviderConfig | None) -> str:
 def _redacted(exc: BaseException, config: ProviderConfig) -> str:
     """SDK error text as :func:`redacted_text` leaves it."""
     return redacted_text(exc, config)
+
+
+def _call_keys(config: ProviderConfig):
+    """The scrubber of every key a model may not read, nor a call's failure
+    hold: the call's own key, this Curio's own and every key of the scope's
+    (``sink_keys``), each member's of the dataflow a turn works on."""
+    api_key = getattr(config, "api_key", None)
+    return sink_keys.keys(also={"llm-api-key": api_key} if isinstance(api_key, str) and api_key else None)
+
+
+#: The longest texts of models' requests kept scrubbed, by the scrubber and
+#: the text, so a conversation's earlier messages are scrubbed once: the
+#: shortest are scrubbed again, and :data:`_READ_CHARS` bounds the rest.
+_READ_MEMO_FROM = 256
+_READ_CHARS = 32 * 1024 * 1024
+_read_texts: "OrderedDict[tuple, str]" = OrderedDict()
+_read_chars = 0
+_read_lock = threading.Lock()
+
+
+def _as_read(messages: list, keys) -> list:
+    """*messages* as the model reads them: each text they hold without any
+    of *keys*, a line at a time (``redaction.Scrubber``), each long one
+    scrubbed once while it is kept (:data:`_READ_CHARS`)."""
+    if not keys:
+        return messages
+
+    def scrubbed(text: str) -> str:
+        global _read_chars
+        if len(text) < _READ_MEMO_FROM:
+            return keys.text(text)
+        held_at = (keys, text)
+        with _read_lock:
+            held = _read_texts.get(held_at)
+            if held is not None:
+                _read_texts.move_to_end(held_at)
+                return held
+        held = keys.text(text)
+        with _read_lock:
+            if held_at not in _read_texts:
+                _read_texts[held_at] = held
+                _read_chars += len(text)
+            while _read_chars > _READ_CHARS and _read_texts:
+                (_keys, gone), _held = _read_texts.popitem(last=False)
+                _read_chars -= len(gone)
+        return held
+
+    return map_texts(messages, scrubbed)
 
 
 @dataclass(frozen=True)
@@ -944,18 +995,28 @@ def run_chat_turn(
     that stops sending raises :class:`ServerStoppedSending`. A turn the
     output cap cut is returned as it came, its stop reason saying so
     (:attr:`ChatTurn.cut_at_output_cap`).
+
+    The model reads no saved key: every text of *messages* is scrubbed of
+    the call's own key, this Curio's and the scope's (:func:`_call_keys`),
+    as is what it raises, whole, before anything cuts it.
     """
+    keys = _call_keys(config)
+    messages = _as_read(messages, keys)
     try:
         return _run_chat_turn(
             config, messages, max_output_tokens, usage_out, tools, tool_choice, reply_schema, thinking_tokens
         )
     except Exception as exc:
+        # With a key sent, no failure it was raised in goes on with it.
+        cause = None if keys else exc
         if _status_code_of(exc) in (400, 422):
             if tools:
-                raise NativeToolsRefused(_redacted(exc, config)) from exc
+                raise NativeToolsRefused(keys.text(_redacted(exc, config))) from cause
             if reply_schema:
-                raise ReplySchemaRefused(_redacted(exc, config)) from exc
-        raise
+                raise ReplySchemaRefused(keys.text(_redacted(exc, config))) from cause
+        if not keys:
+            raise
+        raise sink_keys.failure_without(exc, keys) from None
 
 
 def _run_chat_turn(
@@ -1363,9 +1424,13 @@ def stream_chat_turn(
     OpenAI-compatible stream that ends with no finish reason raises
     :class:`ReplyCutShort` after its last event, and one whose server stops
     sending raises :class:`ServerStoppedSending`.
+
+    The model reads no saved key, and what it raises holds none, as in
+    :func:`run_chat_turn`.
     """
-    events = _stream_chat_turn(config, messages, max_output_tokens, usage_out, tools, tool_choice, finish,
-                               thinking_tokens)
+    keys = _call_keys(config)
+    events = _stream_chat_turn(config, _as_read(messages, keys), max_output_tokens, usage_out, tools,
+                               tool_choice, finish, thinking_tokens)
     started = False
     try:
         for event in events:
@@ -1373,8 +1438,10 @@ def stream_chat_turn(
             yield event
     except Exception as exc:
         if tools and not started and _status_code_of(exc) in (400, 422):
-            raise NativeToolsRefused(_redacted(exc, config)) from exc
-        raise
+            raise NativeToolsRefused(keys.text(_redacted(exc, config))) from (None if keys else exc)
+        if not keys:
+            raise
+        raise sink_keys.failure_without(exc, keys) from None
     finally:
         events.close()
 

@@ -74,6 +74,7 @@ from utk_curio.backend.app.common.egress_policy import (  # noqa: F401 - re-expo
     url_origin,
 )
 from utk_curio.backend.app.agents.domain import agent_text
+from utk_curio.backend.app.common import sink_keys
 
 MAX_BODY_BYTES = 256 * 1024
 TIMEOUT_S = 10
@@ -801,6 +802,47 @@ def _keys_of(params: dict | None, secret_headers: dict | None) -> list:
     return [str(value) for value in (*(params or {}).values(), *(secret_headers or {}).values())]
 
 
+def _sent(params: dict | None, secret_headers: dict | None):
+    """The scrubber of the keys a request sends, its ``params``' and its
+    ``secret_headers``', besides every key of the scope it is made in
+    (``sink_keys``): what it returns or raises holds none of them."""
+    return sink_keys.keys(also={
+        f"{SENT_KEY}-{at}": value for at, value in enumerate(_keys_of(params, secret_headers), start=1)
+    })
+
+
+#: What a key a request sent is marked as where no saved key's name is known.
+SENT_KEY = "request-key"
+
+
+def without_sent_keys(text, *, params: dict | None = None, secret_headers: dict | None = None):
+    """*text* as :func:`fetch` and :func:`download` hand a text back: without
+    the keys a request with *params* and *secret_headers* sends."""
+    return _sent(params, secret_headers)(text)
+
+
+def _keys_kept_out(call):
+    """*call*, a request of this module's: what it raises holds none of the
+    keys it sends (``sink_keys.failure_without``), whole, as what it returns
+    holds none (:func:`fetch`, :func:`download`)."""
+    @functools.wraps(call)
+    def request(*args, **kwargs):
+        try:
+            return call(*args, **kwargs)
+        except Exception as exc:
+            sent = _sent(kwargs.get("params"), kwargs.get("secret_headers"))
+            if not sent:
+                raise
+            raise sink_keys.failure_without(exc, sent) from None
+
+    return request
+
+
+def _cut_bytes(text: str, max_bytes: int) -> str:
+    """*text*'s first *max_bytes* bytes in UTF-8, read back as text."""
+    return text.encode("utf-8", errors="surrogatepass")[:max_bytes].decode("utf-8", errors="replace")
+
+
 def _content_type(headers: dict) -> str:
     return str(headers.get("Content-Type") or headers.get("content-type") or "")
 
@@ -838,6 +880,7 @@ def _hop_headers(headers: dict | None, secret_headers: dict | None, current: str
     return sent
 
 
+@_keys_kept_out
 def fetch(
     url: str,
     *,
@@ -877,6 +920,10 @@ def fetch(
     values of both are keys, which go only to *url*'s origin: a redirect to
     another origin whose URL carries one of them is refused, never followed
     (:func:`_next_hop`).
+
+    What it returns and raises holds none of those keys, nor any of the
+    scope's (``sink_keys``), whole: its URLs, headers and body, the body
+    scrubbed whole before it is cut to ``max_bytes``.
     """
     request_fn = request_fn or _default_request
     started = time.monotonic()
@@ -911,23 +958,25 @@ def fetch(
                 current = following
                 continue
             truncated = len(body) > max_bytes
-            text = body[:max_bytes].decode("utf-8", errors="replace")
+            sent = _sent(params, secret_headers)
+            text = _cut_bytes(sent(body.decode("utf-8", errors="replace")), max_bytes) if sent else (
+                body[:max_bytes].decode("utf-8", errors="replace"))
             if truncated:
                 text += "\n" + agent_text.message("egress.body-truncated")
             result = EgressResult(
-                url=url,
-                final_url=current,
+                url=sent(url),
+                final_url=sent(current),
                 status=int(status),
                 content_type=_content_type(resp_headers),
                 body=text,
                 truncated=truncated,
                 redirects=redirects,
                 elapsed_ms=int((time.monotonic() - started) * 1000),
-                headers=dict(resp_headers or {}),
+                headers=sent(dict(resp_headers or {})),
             )
             result.audit = {
-                "url": url,
-                "finalUrl": current,
+                "url": result.url,
+                "finalUrl": result.final_url,
                 "status": result.status,
                 "bytes": len(body),
             }
@@ -936,6 +985,7 @@ def fetch(
             return result
 
 
+@_keys_kept_out
 def download(
     url: str,
     *,
@@ -1048,20 +1098,22 @@ def download(
             finally:
                 _close(chunks)
 
+            # What it returns holds none of the keys it sent, nor the scope's.
+            sent = _sent(params, secret_headers)
             result = DownloadResult(
-                url=url,
-                final_url=current,
+                url=sent(url),
+                final_url=sent(current),
                 status=int(status),
                 content_type=_content_type(response_headers),
                 bytes_written=written,
                 sha256=digest.hexdigest(),
-                headers=dict(response_headers),
+                headers=sent(dict(response_headers)),
                 redirects=redirects,
                 elapsed_ms=int((time.monotonic() - started) * 1000),
             )
             result.audit = {
-                "url": url,
-                "finalUrl": current,
+                "url": result.url,
+                "finalUrl": result.final_url,
                 "status": result.status,
                 "bytes": written,
             }

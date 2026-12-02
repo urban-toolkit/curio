@@ -33,6 +33,8 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
+from utk_curio.backend.app.common import sink_keys
+
 log = logging.getLogger(__name__)
 
 #: Terminal states. Anything else is still moving.
@@ -88,7 +90,9 @@ class DownloadJob:
         return self._cancel.is_set()
 
     def to_row(self) -> dict[str, Any]:
-        return {
+        """The job as its account reads it, with every key the account saved,
+        and this Curio's own, taken out of each text (``sink_keys``)."""
+        return sink_keys.scrub({
             "jobId": self.job_id,
             "status": self.status,
             "bytesRead": self.bytes_read,
@@ -106,7 +110,7 @@ class DownloadJob:
             "note": self.note,
             "sourceId": self.source_dir,
             "resourceId": self.resource_id,
-        }
+        }, accounts=(self.user_key,))
 
 
 class JobStore:
@@ -166,7 +170,9 @@ class JobStore:
 
     def finish(self, job: DownloadJob, status: str, **fields: Any) -> None:
         """End *job* with *status* and *fields*, and tell whoever asked
-        (:meth:`when_finished`), once."""
+        (:meth:`when_finished`), once. Every key its account saved is taken
+        out of the fields' texts first (``sink_keys``)."""
+        fields = sink_keys.scrub(fields, accounts=(job.user_key,))
         for key, value in fields.items():
             setattr(job, key, value)
         with self._lock:

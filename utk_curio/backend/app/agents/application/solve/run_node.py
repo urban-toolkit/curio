@@ -26,6 +26,7 @@ from utk_curio.backend.app.agents.application.solve import validate as agents_va
 from utk_curio.backend.app.agents.application.turns import grounding as agents_grounding
 from utk_curio.backend.app.agents.application.turns import roster as agents_roster
 from utk_curio.backend.app.collaboration import dataflow_docs
+from utk_curio.backend.app.common import sink_keys
 from utk_curio.backend.app.execution import node_names
 
 
@@ -237,7 +238,7 @@ def _run_node_events(
                 raise
             progress_queue.put(("done", report))
 
-        thread = threading.Thread(target=_run)
+        thread = threading.Thread(target=sink_keys.carrying(_run))
         thread.start()
         report: dict = {}
         while True:

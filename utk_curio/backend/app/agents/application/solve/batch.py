@@ -53,7 +53,7 @@ from utk_curio.backend.app.agents.domain import labels
 from utk_curio.backend.app.agents.domain import map_edits
 from utk_curio.backend.app.collaboration import agent_peers
 from utk_curio.backend.app.collaboration import dataflow_docs
-from utk_curio.backend.app.common import job_registry
+from utk_curio.backend.app.common import job_registry, sink_keys
 from utk_curio.backend.app.agents.domain import node_context
 from utk_curio.backend.app.agents.domain.manifest import AgentManifest
 from utk_curio.backend.app.agents.infrastructure import provider_config
@@ -1575,7 +1575,7 @@ class SolveBatch:
                 yield "solve_wave", {"wave": wave_no, "of": len(waves), "nodeIds": list(wave)}
                 dispatched = yield from self._held_back_in(wave)
                 for target in dispatched:
-                    pool.submit(solve_one, target)
+                    pool.submit(sink_keys.carrying(solve_one), target)
                 yield from self._drain_wave(dispatched)
                 if wave_no < len(waves):
                     # dev/118: the wave boundary persists and heartbeats;

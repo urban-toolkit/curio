@@ -24,6 +24,7 @@ import os
 import textwrap
 import time
 
+from utk_curio.backend.app.common import sink_keys
 from utk_curio.backend.app.execution import runtime_journal
 from utk_curio.backend.app.execution.sandbox_auth import sandbox_headers
 from utk_curio.backend.app.execution.workflow_spec import (
@@ -663,13 +664,16 @@ def run_through_node(
         endpoint = "/exec" if is_py else "/execJs"
         started_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         t0 = time.monotonic()
+        # What the run returns or raises, without the keys it was handed or
+        # any of the dataflow's members', whole, before anything cuts it.
+        sent_keys = sink_keys.keys(dataflow=project_id, accounts=(user_key, acting_key, exec_user_key), also=secrets)
         try:
             if widget_problem is not None:
                 result = {"stdout": [], "stderr": widget_problem, "output": {"path": "", "dataType": ""}}
             elif download_problem is not None:
                 result = {"stdout": [], "stderr": download_problem, "output": {"path": "", "dataType": ""}}
             else:
-                result = exec_fn(endpoint, payload)
+                result = sent_keys(exec_fn(endpoint, payload))
         except ExecutionTimeout as exc:
             # dev/115: a hang is the candidate's behaviour — reported as the
             # node's own failure so the correction loop sees it.
@@ -685,7 +689,7 @@ def run_through_node(
             # Sandbox down / transport error: infrastructure, never the node.
             # Its words, kept by the one rule for a kept text, holding none of
             # the run's keys, and never empty.
-            report["infrastructure"] = redaction.kept_line(exc, secrets, 300).strip() or type(exc).__name__
+            report["infrastructure"] = redaction.kept_line(sent_keys(str(exc)), secrets, 300).strip() or type(exc).__name__
             report["error"] = f"sandbox unreachable: {report['infrastructure']}"
             return report
         duration_ms = int((time.monotonic() - t0) * 1000)

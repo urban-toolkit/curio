@@ -905,3 +905,88 @@ def redact_tree(value, values: Mapping[str, str] | None):
     if not values:
         return value
     return map_texts(value, lambda text: redact_text(text, values))
+
+
+class Scrubber:
+    """:func:`scrub_units` for one set of values, its forms worked out once.
+
+    *pairs* are ``(name, value)`` pairs, where two values may share a name,
+    as two accounts' keys may: each value is marked with its own name
+    (``«redacted:<name>»``). What is no secret (:func:`_secrets`) is left
+    out. Calling it scrubs a value (:meth:`__call__`)."""
+
+    def __init__(self, pairs: Iterable[tuple[str, str]], *, template: str = REDACTED_TEMPLATE):
+        self.template = template
+        layers: list[dict[str, str]] = []
+        seen: set[str] = set()
+        for name, value in pairs:
+            if not _secrets({name: value}) or value in seen:
+                continue
+            seen.add(value)
+            layer = next((layer for layer in layers if name not in layer), None)
+            if layer is None:
+                layers.append(layer := {})
+            layer[name] = value
+        #: Each name once: a value whose name an earlier layer holds goes to
+        #: the next, so each layer is a mapping the redactor's rules take.
+        self.layers: tuple[dict[str, str], ...] = tuple(layers)
+        every = {str(at): value for at, value in enumerate(seen)}
+        marks: dict[str, str] = {}
+        short: set[str] = set()
+        for layer in layers:
+            for name, value in layer.items():
+                short |= {form for word in _short_words(value) for form in written_forms(word) if form}
+                if len(value) < MIN_REDACT_CHARS:
+                    continue
+                mark = _mark(name, every, template)
+                for word in secret_words(value):
+                    for form in written_forms(word):
+                        marks.setdefault(form, mark)
+        # Longest first, so a value that holds another is taken out whole.
+        self._forms = sorted(marks.items(), key=lambda item: (len(item[0]), item[0]), reverse=True)
+        self._read = re.compile("|".join([_READ_OTHERWISE, *(re.escape(form) for form in sorted(short))]))
+        #: The longest form of a value, or of a word of one: how much of a
+        #: text that comes a piece at a time is held back so that a value
+        #: whose last piece has not come yet is read whole once it comes.
+        self.longest = max([len(form) for form, _mark_ in self._forms] + [len(form) for form in short], default=0)
+
+    def __bool__(self) -> bool:
+        return bool(self.layers)
+
+    def text(self, text: str) -> str:
+        """One text scrubbed: see :func:`scrub_units`."""
+        out = text
+        for form, mark in self._forms:
+            if form in out:
+                out = out.replace(form, mark)
+        if self._read.search(out) is None:
+            return out
+        return "\n".join(self._line(line) if self._read.search(line) else line for line in out.split("\n"))
+
+    def _line(self, line: str) -> str:
+        for layer in self.layers:
+            line = redact_text(line, layer, template=self.template)
+        return line
+
+    def __call__(self, value):
+        """*value* with every text it holds scrubbed (:func:`map_texts`)."""
+        if not self.layers:
+            return value
+        return map_texts(value, self.text)
+
+
+def scrub_units(value, values: Mapping[str, str] | None, *, template: str = REDACTED_TEMPLATE):
+    """*value* with *values* taken out of every text it holds, however deep
+    (:func:`map_texts`), a unit at a time, for a text that leaves the server
+    whole or in part. A unit is one line of one text: of a JSON leaf, of a
+    message's part, of a log line. Each value is taken out of the whole text
+    first, wherever :func:`redact` finds it, so a line break that splits one
+    keeps no part of it; then each line that a reading could change, or that
+    holds a form of a value shorter than :data:`MIN_REDACT_CHARS`, is kept
+    by the rule for a kept text (:func:`redact_text`), so a line that still
+    holds a value in a form the redactor reads is replaced whole by its
+    mark, and no other line: a long prompt or a node's code loses the line
+    that held a value, never the rest. Whole values only: no part of a value
+    is looked for, so what is marked tells no one which part of a value a
+    text holds."""
+    return Scrubber((values or {}).items(), template=template)(value)

@@ -177,7 +177,7 @@ _CRED_NAME_RE = re.compile(
 _CRED_VALUE_RE = re.compile(r"^(?:Bearer\s+)?[A-Za-z0-9_\-.~+/=]{20,}$")
 _CRED_LITERAL_FALLBACK_RE = re.compile(
     r"""(?P<name>api[_-]?key|apikey|key|token|access[_-]?token|secret|password|authorization|x-api-key)"""
-    r"""["']?\s*[:=]\s*["'](?P<value>(?:Bearer\s+)?[A-Za-z0-9_\-.~+/=]{20,})["']""",
+    r"""["']?\s*[:=]\s*["'](?P<value>(?:Bearer\s+)?[A-Za-z0-9_\-.~+/=]{20,}|[^"'\n]*«redacted[^"'\n]*)["']""",
     re.IGNORECASE,
 )
 
@@ -1116,11 +1116,17 @@ def secret_names(code: object) -> list[str]:
     return _secret_names(code)
 
 
+#: Where a text a model read held a saved key, the mark it holds instead
+#: (``redaction.REDACTED_TEMPLATE``, ``common/sink_keys.py``): code that writes
+#: one writes a key it was never shown, which it reads by name with
+#: ``curio_secret``, so the gate counts it as the literal it stands for.
+_KEY_MARK_RE = re.compile(r"«redacted(?::[^»\s]{1,100})?»")
+
+
 def _is_credential_value(value: object) -> bool:
-    return (
-        isinstance(value, str)
-        and bool(_CRED_VALUE_RE.match(value.strip()))
-        and classify_literal(value) is None
+    return isinstance(value, str) and (
+        (bool(_CRED_VALUE_RE.match(value.strip())) and classify_literal(value) is None)
+        or bool(_KEY_MARK_RE.search(value))
     )
 
 

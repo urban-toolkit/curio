@@ -12,11 +12,14 @@ import json
 
 from flask import Blueprint, Response, jsonify, request, stream_with_context
 
+from utk_curio.backend.app.common import sink_keys
 from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
 from utk_curio.backend.app.runs import viewer
 from utk_curio.backend.app.runs.service import RunError
 
 dashboard_runs_bp = Blueprint("dashboard_runs_api", __name__)
+# Every JSON answer without a saved key, a leaf at a time (``sink_keys``).
+dashboard_runs_bp.after_request(sink_keys.scrubbed_response)
 
 
 def _error(exc: RunError):

@@ -16,6 +16,7 @@ from utk_curio.backend.app.agents import service as agents_services
 from utk_curio.backend.app.agents.infrastructure.provider_config import ProviderConfigError
 from utk_curio.backend.app.agents.service import AgentServiceError
 from utk_curio.backend.app.agents.infrastructure import provider_config as agents_provider_config
+from utk_curio.backend.app.common import sink_keys
 from utk_curio.backend.app.projects import access
 from utk_curio.backend.app.projects import visitor_copies
 from utk_curio.backend.app.projects.models import Project
@@ -25,6 +26,8 @@ from utk_curio.backend.extensions import db
 
 
 agents_bp = Blueprint("agents_api", __name__, url_prefix="/api/agents")
+# Every JSON answer without a saved key, a leaf at a time (``sink_keys``).
+agents_bp.after_request(sink_keys.scrubbed_response)
 
 
 def _error(message: str, status: int = 400):
