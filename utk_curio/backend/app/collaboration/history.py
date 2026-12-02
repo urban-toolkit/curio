@@ -42,7 +42,8 @@ dataflow with no node, then one point a node, then one a connection.
 **Clearing.** The owner may clear the history before a version
 (:func:`clear_before`): the points before it go, and so does what each log
 holds before the first place the remaining ones need in it, every log they
-do not need, and the earlier history set aside.
+do not need, and the earlier history set aside. A clearing that leaves any
+of it on the disk says so.
 
 ``dataflow_docs`` hands each change of an open doc to :func:`recorded`, under
 the doc's lock. Who may read it
@@ -1929,7 +1930,10 @@ def clear_before(user_key: str, project_id: str, point_id: str) -> dict:
     So a clearing asked again after one that failed once the points named
     their new logs clears what that one left: the open doc's log, which no
     point named any more, starts again, and the log of a change made between,
-    the open doc's, is written from that change on."""
+    the open doc's, is written from that change on. A log, or the earlier
+    history set aside, that the disk does not remove stays, so the clearing,
+    its points cleared, says so (:class:`HistoryError`), and the next one
+    removes it."""
     with dataflow_docs._spec_lock(user_key, project_id):
         with _held(user_key, project_id) as entry:
             close_typing(entry)
@@ -1963,10 +1967,20 @@ def clear_before(user_key: str, project_id: str, point_id: str) -> dict:
             for other in dataflow_docs.doc_ids_in(folder):
                 if other not in needed:
                     shutil.rmtree(folder / dataflow_docs.LOG_DIR / other, ignore_errors=True)
+            # A log the disk refused to remove, whole or in part, stays, and
+            # the next clearing takes it on again: no point names it now.
+            left = [f"the log of doc {other}" for other in dataflow_docs.doc_ids_in(folder) if other not in needed]
             entry.history = None
             _forget(folder)
             _tell(entry)
     storage.drop_history_aside(user_key, project_id)
+    if (folder / storage.HISTORY_DIR / storage.IMPORTED_DIR).exists():
+        left.append("the earlier history set aside")
+    if left:
+        logger.error("dataflow %s: its history cleared before %s, but the disk did not remove %s",
+                     project_id, point_id, ", ".join(left))
+        raise HistoryError("The history before this version is cleared, but part of it could not be removed "
+                           "from the disk. Clearing the history again removes it.", 500)
     return {"first": point_id, "versions": sum(1 for point in kept if _listed(point))}
 
 
