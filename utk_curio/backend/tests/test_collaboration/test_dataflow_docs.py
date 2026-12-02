@@ -2272,9 +2272,10 @@ def test_an_open_that_cannot_read_where_its_file_was_written_from_opens_on_a_dis
     the file was last written from fail once. And the disk takes no write,
     as when it is full. The doc opens all the same, as its log holds it,
     her line in it, and the dataflow reads so: the doc is built anew from
-    the file only on a disk that takes its new log. Before, the open raised,
-    so the dataflow could be neither opened nor read until the disk took
-    writes again."""
+    the file only on a disk that takes its new log. A guard of the build
+    anew: an open that built the doc anew on a disk that takes no write
+    would raise, so the dataflow could be neither opened nor read until the
+    disk took writes again."""
     import errno
 
     alice = _written_from_second_and_its_pointer_failed(room, monkeypatch)
@@ -2299,6 +2300,103 @@ def test_an_open_that_cannot_read_where_its_file_was_written_from_opens_on_a_dis
     assert ack.get("ok") is True, f"the doc did not open on a disk that takes no write: {ack}"
     read = room.live()["dataflow"]
     assert read["name"] == "Second" and _code(read).startswith("# held\n"), "the doc did not open as its log holds it"
+
+
+def test_an_open_that_cannot_read_where_its_file_was_written_from_tells_a_tab_it_synced_only_a_doc_it_keeps(
+        room, monkeypatch):
+    """As in the test above, the doc opens again unable to read where its
+    file was written from, holding a line the file lacks, and builds itself
+    anew from the file. The disk takes the new log's start but not its
+    first change, the line carried in, and the doc cannot be put back to
+    what its new log holds, a read failing too: it leaves memory. Her new
+    tab, told it synced, can edit: once the disk takes writes again, she
+    renames the dataflow Third, and the dataflow reads Third and her line;
+    told the open failed, her tab syncs again first. A guard of the build
+    anew: an open that went on with a doc that left memory would tell her
+    tab it synced a doc no change of hers reaches, and refuse her rename as
+    not synced."""
+    import errno
+
+    alice = _written_from_second_and_its_pointer_failed(room, monkeypatch)
+    assert alice.edit(_type("# held\n"))[0]["ok"] is True  # logged, not in the file yet
+    room.docs.reset_for_tests()  # the backend stopped before it wrote the file again
+    old = room.pointer()["doc"]
+    rebuild, append = room.docs._rebuild, room.docs._append
+
+    def reads_fail(*args, **kwargs):
+        if kwargs.get("whole") or (kwargs.get("cut_at") is not None and args[1] != old):
+            raise OSError(errno.EMFILE, "Too many open files")
+        return rebuild(*args, **kwargs)
+
+    def new_log_full(entry, updates):
+        if entry.doc_id != old:
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return append(entry, updates)
+
+    monkeypatch.setattr(room.docs, "_rebuild", reads_fail)
+    monkeypatch.setattr(room.docs, "_append", new_log_full)
+    tab = room.tab("alice")
+
+    ack = tab.sync()
+
+    monkeypatch.setattr(room.docs, "_rebuild", rebuild)
+    monkeypatch.setattr(room.docs, "_append", append)
+    if ack.get("ok") is not True:
+        assert tab.sync()["ok"] is True, "the doc did not open once the disk took writes again"
+    assert tab.edit(_renamed("Third"))[0]["ok"] is True, f"a tab told it synced could not edit: {ack}"
+    read = room.live()["dataflow"]
+    assert read["name"] == "Third" and _code(read).startswith("# held\n"), "the dataflow lost a change"
+
+
+def test_an_open_that_cannot_read_where_its_file_was_written_from_starts_its_history_once_the_disk_takes_it(
+        room, monkeypatch):
+    """As in the test above, the doc opens again unable to read where its
+    file was written from, holding a line the file lacks, and builds itself
+    anew from the file; and the dataflow's history has no points yet, as
+    when the disk took none before. The disk takes the new log and its
+    first change, the line carried in, but neither the pointer nor the
+    history's first points, as when it fills between them: the doc opens as
+    its log holds it. Once the disk takes writes again, her tab renames the
+    dataflow Third, and the history has its first points. A guard of the
+    build anew: an open that kept the history the failed build turned off
+    would record no change for as long as the doc stays open."""
+    import errno
+
+    from utk_curio.backend.app.collaboration import history
+
+    alice = _written_from_second_and_its_pointer_failed(room, monkeypatch)
+    assert alice.edit(_type("# held\n"))[0]["ok"] is True  # logged, not in the file yet
+    room.docs.reset_for_tests()  # the backend stopped before it wrote the file again
+    history._points_path(room.folder()).unlink()  # the dataflow has no points yet
+    rebuild, write, write_points = room.docs._rebuild, room.docs._write_atomically, history._write_points
+
+    def whole_reads_fail(*args, **kwargs):
+        if kwargs.get("whole"):
+            raise OSError(errno.EMFILE, "Too many open files")
+        return rebuild(*args, **kwargs)
+
+    def no_pointer(path, data):
+        if path.name == room.docs.POINTER_FILE:
+            raise OSError(errno.ENOSPC, "No space left on device", str(path))
+        return write(path, data)
+
+    def no_points(*args, **kwargs):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(room.docs, "_rebuild", whole_reads_fail)
+    monkeypatch.setattr(room.docs, "_write_atomically", no_pointer)
+    monkeypatch.setattr(history, "_write_points", no_points)
+    tab = room.tab("alice")
+    assert tab.sync()["ok"] is True  # the doc opens as its log holds it
+    monkeypatch.setattr(room.docs, "_rebuild", rebuild)
+    monkeypatch.setattr(room.docs, "_write_atomically", write)
+    monkeypatch.setattr(history, "_write_points", write_points)
+
+    assert tab.edit(_renamed("Third"))[0]["ok"] is True
+
+    assert history.points(room.owner_key, room.project_id), "the history recorded no change while the doc stayed open"
+    read = room.live()["dataflow"]
+    assert read["name"] == "Third" and _code(read).startswith("# held\n"), "the dataflow lost a change"
 
 
 @pytest.mark.parametrize("failing", ["the pointer before the file", "the file"], ids=["pointer", "file"])
