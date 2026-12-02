@@ -919,7 +919,7 @@ def test_a_delegate_reply_and_a_finder_mission_keep_no_saved_key(
     _check(streamed.status_code == 200, f"asking the Dataflow Builder answered {streamed.status_code}")
     events = _sse(streamed.get_data(as_text=True))
 
-    _assert_calls_hold_none("the models")
+    _assert_calls_hold_none("a model")
     for path, text in _files(sessions.sessions_dir(_user_dir_key(people.alice), project_id)):
         _assert_holds_none(f"the chat file {path}", text)
     for at, (name, data) in enumerate(events):
@@ -995,6 +995,10 @@ def test_a_failed_solve_keeps_no_saved_key_in_what_it_keeps_or_carries(
     project_id = _dataflow(client, people, [
         {"id": "n1", "type": DL, "goal": "load the heat data", "content": _keyed_loader(dataset_id), "x": 0, "y": 0},
     ])
+    # The heat data joins the dataflow, so the Solve's runs of its loader run.
+    listed = client.post(f"/api/dataflows/{project_id}/datasets/install", json={"datasetId": dataset_id},
+                         headers=_auth(ALICE_TOKEN))
+    _check(listed.status_code == 200, f"adding the heat data to alice's dataflow answered {listed.status_code}")
     _install(client, project_id, NB)
     att = _attach(client, project_id, NB, {"kind": "node", "targetId": "n1"})
     # Each correction the model writes: three tries a pass, two passes, and to spare.
@@ -1037,7 +1041,8 @@ def test_a_failed_solve_keeps_no_saved_key_in_what_it_keeps_or_carries(
     # What the checks read was of runs handed alice's key, which the journal
     # recorded, and of corrections the model was asked for.
     handed = any((body.get("secrets") or {}).get(ALICE_KEY_NAME) == CANARY_40 for body in ran)
-    _check(handed, "no run of the Solve was handed canary-alice")
+    _check(handed, f"no run of the Solve was handed canary-alice ({len(ran)} runs; the Solve said "
+                   f"{', '.join(name for name, _data in events) or 'nothing'})")
     _check(bool(journal), "the journal recorded no run of the Solve")
     _check(bool(testing_provider.captured()), "the Solve never asked the model for a correction")
 
@@ -1092,9 +1097,10 @@ def test_a_node_holding_a_saved_key_in_its_code_still_runs_after_an_agent_edits_
     app, client, people, scripted, monkeypatch,
 ):
     """alice's node holds her Node code key as written. She asks the Node
-    Builder on it to read the key by its name: the model is shown the key's
-    mark in its place, never the key, and writes ``curio_secret`` with the
-    key's name; the change lands, and a play of the node is handed her key."""
+    Builder on it to read the key by its name: the model reads the node and
+    is shown the key's mark in its place, never the key, and writes
+    ``curio_secret`` with the key's name; the change lands, and a play of the
+    node is handed her key."""
     from utk_curio.backend.app.agents.infrastructure import testing_provider
     from utk_curio.backend.app.collaboration import dataflow_docs
     from utk_curio.backend.app.projects.services import _user_dir_key
@@ -1107,6 +1113,7 @@ def test_a_node_holding_a_saved_key_in_its_code_still_runs_after_an_agent_edits_
     _install(client, project_id, NB)
     att = _attach(client, project_id, NB, {"kind": "node", "targetId": "n1"})
     testing_provider.push_replies(
+        _fenced({"toolRequest": {"tool": "node.read", "params": {"nodeId": "n1"}}}),
         _fenced({"toolRequest": {"tool": "node.content.write", "params": {"nodeId": "n1", "content": written}}}),
         "Written.",
         attachment=att,
@@ -1118,7 +1125,9 @@ def test_a_node_holding_a_saved_key_in_its_code_still_runs_after_an_agent_edits_
 
     _assert_calls_hold_none("the Node Builder")
     shown = [text for messages in testing_provider.captured() for text in _strings(messages)]
-    _check(any(MARK in text for text in shown), "the Node Builder was not shown canary-alice's mark")
+    _check(any(MARK in text for text in shown),
+           f"the Node Builder was not shown canary-alice's mark ({len(testing_provider.captured())} calls, "
+           f"{'some' if any(MARK_OPEN in text for text in shown) else 'no'} key's mark among them)")
 
     # The dataflow as it is now: the doc every writer goes through.
     live = dataflow_docs.live(_user_dir_key(people.alice), project_id) or {}
@@ -1140,3 +1149,34 @@ def test_a_node_holding_a_saved_key_in_its_code_still_runs_after_an_agent_edits_
     handed = any((body.get("secrets") or {}).get(ALICE_KEY_NAME) == CANARY_40 for body in played)
     _check(handed, "the play of n1 was not handed canary-alice")
     _check(answer.status_code == 200, f"the play of n1 answered {answer.status_code}")
+
+
+# ---------------------------------------------------------------------------
+# 8. A job whose first word is a log line
+# ---------------------------------------------------------------------------
+
+
+def test_a_job_whose_first_word_is_a_log_line_keeps_no_saved_key_in_it(app, client, people, caplog):
+    """A job on alice's dataflow logs, before it tells anything, a line
+    holding bob's key that names no dataflow: the line holds none, since the
+    job's scope asks who the dataflow's members are as it opens, in the
+    job's app, though the job's thread starts in none."""
+    from utk_curio.backend.app.common.job_registry import JobRegistry
+    from utk_curio.backend.app.projects.services import _user_dir_key
+
+    caplog.set_level(logging.DEBUG)
+    project_id = _dataflow(client, people, [], templates=False)
+    registry = JobRegistry(name="key-sinks", kinds=("probe",), max_active_per_user=None, finished_ttl_seconds=60.0,
+                           max_events=20, busy_message="busy", cap_message="at its cap")
+    said = logging.getLogger("utk_curio.tests.key_sinks")
+
+    def _events():
+        said.warning("the probe saw %s", CANARY_20)
+        yield "done", {}
+
+    job = registry.start(user_key=_user_dir_key(people.alice), project_id=project_id, key="probe", kind="probe",
+                         job_id=uuid.uuid4().hex, events=_events(), app_context=app.app_context)
+    job.thread.join(WAIT_S)
+    _check(not job.live, "the job did not end")
+    _check(any(record.name == said.name for record in caplog.records), "the job's log line was not made")
+    _assert_log_holds_none(caplog)

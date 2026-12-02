@@ -57,6 +57,9 @@ def _names(events) -> list[str]:
 # validates, then approves, each node, so it creates and connects nothing, and
 # each node's code rides the stream as a "change". Its "edgeStates", the
 # connections it drew, became "nodeChanges", the change it recorded per node.
+# turn_stream_deltas' "names" edited by hand from two deltas to one when a
+# reply's pieces came to be held back until no key can be cut across two of
+# them (sink_keys.Held): a reply shorter than the sign-in token comes whole.
 
 GOLDEN: dict[str, dict | None] = {'run_node_chain': {'doneKeys': ['blocker',
                                  'error',
@@ -160,7 +163,7 @@ GOLDEN: dict[str, dict | None] = {'run_node_chain': {'doneKeys': ['blocker',
                     'verdict': 'pass'},
  'turn_stream_deltas': {'content': [],
                         'doneKeys': ['content', 'durationMs', 'executionId', 'reply', 'skills', 'usage'],
-                        'names': ['execution', 'delta', 'delta', 'done'],
+                        'names': ['execution', 'delta', 'done'],
                         'reply': 'hello',
                         'turns': [['user', 'q1'], ['agent', 'hello']]},
  'validate_node_pass': {'doneKeys': ['attempts',

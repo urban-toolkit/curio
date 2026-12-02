@@ -996,9 +996,33 @@ class TestKeyedRequests:
         result = egress.fetch("https://api.example.org/data?get=NAME", request_fn=_fn, resolver=PUBLIC,
                               params={"key": "s3cr3t-value-0123"})
         assert seen == ["https://api.example.org/data?get=NAME&key=s3cr3t-value-0123"]
-        assert result.url == seen[0] and result.final_url == seen[0]
+        # What it hands back holds none of the keys it sent: the URL it sent,
+        # with the mark of the parameter that carried the key in its place.
+        marked = "https://api.example.org/data?get=NAME&key=«redacted:key»"
+        assert result.url == marked and result.final_url == marked
         assert egress.with_params("https://x.org/a", {"k": "v w"}) == "https://x.org/a?k=v+w"
         assert egress.with_params("https://x.org/a", None) == "https://x.org/a"
+
+    def test_a_content_type_that_names_a_key_sent_comes_back_without_it(self):
+        """An answer whose content type echoes the key the request sent: the
+        content type fetch and download hand back holds it nowhere, and is
+        the answer's but for the key's mark."""
+        key = "fake-echoed-key-" + "0123456789" * 2
+        answered = {"Content-Type": f"text/csv; charset=utf-8; note={key}"}
+
+        def _fn(method, url, trusted_host=None):
+            return 200, dict(answered), b"a,b\n", None
+
+        fetched = egress.fetch("https://api.example.org/data", request_fn=_fn, resolver=PUBLIC,
+                               params={"key": key})
+        request_fn, _ = _stream([b"a,b\n"], headers=answered)
+        downloaded = egress.download("https://api.example.org/data.csv", sink=lambda chunk: None, max_bytes=1024,
+                                     request_fn=request_fn, resolver=PUBLIC, params={"key": key})
+        for said, result in (("fetch", fetched), ("download", downloaded)):
+            held = key in result.content_type
+            assert not held, f"the content type {said} hands back holds the key it sent"
+            marked = result.content_type == "text/csv; charset=utf-8; note=«redacted:key»"
+            assert marked, f"the content type {said} hands back is not the answer's with the key's mark"
 
     def test_headers_reach_a_request_fn_that_accepts_them(self):
         seen = {}

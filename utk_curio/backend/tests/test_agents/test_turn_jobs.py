@@ -270,8 +270,8 @@ def test_a_streamed_ask_goes_on_when_its_tab_closes_the_stream(flow, monkeypatch
 def test_a_second_ask_waits_its_turn_and_reads_the_turn_before_it(flow, monkeypatch):
     """While alice's turn runs, bob asks the same agent: his ask waits, and a
     chat read now holds alice's turn as it stands, her message and the reply
-    so far, then bob's ask, waiting. His turn starts once hers ended, and its
-    model reads her exchange before his message."""
+    told so far, then bob's ask, waiting. His turn starts once hers ended,
+    and its model reads her exchange before his message."""
     first = _Held(before=("Looking at the sum.",), after=(" It adds the loader's rows.",))
     model = _Model(monkeypatch, first, "Yes, every row.")
     one, two = uuid.uuid4().hex, uuid.uuid4().hex
@@ -289,7 +289,11 @@ def test_a_second_ask_waits_its_turn_and_reads_the_turn_before_it(flow, monkeypa
         (one, "running", "What does the sum do?"), (two, "waiting", "Does it use every row?"),
     ]
     assert asks[0]["by"] == _person(flow.alice) and asks[1]["by"] == _person(flow.bob)
-    assert asks[0]["text"] == "Looking at the sum."
+    # The reply so far but its last characters, held back while the turn
+    # waits so that no key is cut across two of its pieces
+    # (``sink_keys.Held``): as many as the longest key its text may not hold,
+    # alice's sign-in token here, less one.
+    assert asks[0]["text"] == "Looking at the sum."[:-(len(ALICE) - 1)]
     assert [event["event"] for event in asks[0]["events"]] == ["execution"]
     assert len(model.calls) == 1, "the second turn started while the first ran"
 
