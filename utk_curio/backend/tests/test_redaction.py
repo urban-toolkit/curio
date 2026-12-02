@@ -517,3 +517,78 @@ def test_a_key_of_any_characters_is_taken_out_of_each_text_kept(size):
         kept.append(redact(text, keys))
     for out in kept:
         assert key not in out and not redaction.holds(out, [key]), out
+
+
+def _kept_by_each_rule(text: str, keys: dict, limit: int) -> dict:
+    """*text* as each rule for a kept or shown text keeps it, by the rule's
+    name: plain ``redact`` only for keys of the floor or more, which it
+    alone takes out."""
+    kept = {
+        "redact_text": redaction.redact_text(text, keys),
+        "redact_text whole": redaction.redact_text(text, keys, template="<key>", whole="sent as " + text),
+        "redact_cut": redaction.redact_cut(text, keys, limit),
+        "redact_tail": redaction.redact_tail(text, keys, limit),
+        "redact_head": redaction.redact_head(text, keys, limit),
+        "redact_lines": "\n".join(redaction.redact_lines(text, keys)),
+        "kept_cut": redaction.kept_cut(text, keys, limit),
+        "kept_cut end": redaction.kept_cut(text, keys, limit, end=True),
+        "kept_cut anew": redaction.kept_cut(text, keys, limit, anew=True),
+    }
+    if all(len(value) >= MIN_REDACT_CHARS for value in keys.values()):
+        kept["redact"] = redact(text, keys)
+    return kept
+
+
+def _python_reads(text: str) -> str:
+    """*text* with the escapes of a Python string literal read by Python's
+    own codec, as one who reads a ``repr`` reads it."""
+    return text.encode("latin-1", "backslashreplace").decode("unicode_escape")
+
+
+# -- A key that is a part of its mark --------------------------------------------
+
+
+@pytest.mark.parametrize("case", ["the mark's word", "its name"])
+def test_a_key_that_is_a_part_of_its_mark_is_in_no_text_kept(case):
+    """A key that the mark standing for it would hold, the mark's own word
+    or the name the key is saved under, is in no text a rule keeps: what
+    stands for it holds none."""
+    value = "".join(("redac", "ted")) if case == "the mark's word" else "-".join(("fake", "named", "k3y0123"))
+    keys = {"pin" if case == "the mark's word" else value: value}
+    text = f"the key {value} was refused\nnext line {value} too"
+    for rule, out in _kept_by_each_rule(text, keys, 30).items():
+        assert not redaction.holds(out, [value]), (rule, out)
+
+
+# -- A key as repr writes it -------------------------------------------------------
+
+
+@pytest.mark.parametrize("key", [
+    "k3y" + chr(0xA0) + "v4lue-0123",
+    "k3y'v4l" + '"' + "ue-0123",
+    "k3y" + chr(0x2028) + "v4lue" + chr(0xE0001) + "-0123",
+], ids=["no-break space", "both quotes", "separators"])
+def test_a_key_as_repr_writes_it_is_taken_out_of_each_text_kept(key):
+    """A key that holds a character Python's ``repr`` escapes is found
+    where ``repr`` wrote it, taken out in place by plain ``redact``, and in
+    no text a rule keeps once its escapes are read."""
+    text = f"ValueError: invalid header value {key!r} in {str({'h': key})}"
+    keys = {"pin": key}
+    assert redaction.holds(text, [key])
+    out = redact(text, keys)
+    assert repr(key)[1:-1] not in out and "«redacted:pin»" in out, out
+    for rule, kept in _kept_by_each_rule(text, keys, 400).items():
+        assert not redaction.holds(_python_reads(kept), [key]), (rule, kept)
+
+
+def test_a_short_key_after_white_space_repr_escapes_is_held():
+    """A short key that stands whole after white space ``repr`` writes as an
+    escape, as in a column's name a refusal quotes with the rows it holds,
+    is held, and in no text a rule keeps once its escapes are read."""
+    short = "".join(("q", "7x", "k"))
+    rows = [{"goal": "pool", "columns": [{"name": "area" + chr(0xA0) + short, "dtype": "str"}]}]
+    text = f"the result is empty; its inputs: {rows}"
+    keys = {"pin": short}
+    assert redaction.holds(text, [short])
+    for rule, kept in _kept_by_each_rule(text, keys, 400).items():
+        assert not redaction.holds(_python_reads(kept), [short]), (rule, kept)
