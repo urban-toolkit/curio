@@ -162,8 +162,8 @@ def _of_its_reset(then: Callable[[], None]) -> Callable[[], None]:
     run under the count of resets of the test rig the wait began under: the
     thread's own when the wait began on a thread that runs another's, as a
     build that waited and waits again does. Once a reset began since, *then*
-    does not begin, and a start it asks for as a reset begins is refused
-    (:func:`_refused_once_a_reset_began`, :func:`_driven`)."""
+    does not begin, and no job it asks for once a reset began, as it began or
+    while it ran, runs (:func:`_refused_once_a_reset_began`, :func:`_driven`)."""
     began = getattr(_WAITING, "resets", None)
     if began is None:
         began = _RESETS
@@ -210,13 +210,12 @@ def _refused_once_a_reset_began(job: Job) -> None:
 
 
 def a_reset_begins() -> list[Job]:
-    """A reset of the test rig begins (``testing/routes.py``): from now on
-    what a wait begun before it waited to run does not begin
-    (:func:`_of_its_reset`), no job such a wait asks for runs
-    (:func:`_driven`), and the jobs live now, which the reset stops, are
-    returned. Counted and listed under :data:`_STARTS`, under which a job's
-    thread starts too, so such a job runs by the time the jobs are listed,
-    and is among them, or never runs."""
+    """A reset of the test rig begins (``testing/routes.py``): from now on no
+    job that a wait begun before it asks for begins to run
+    (:func:`_of_its_reset`, :func:`_driven`), and the jobs live now, which
+    the reset stops, are returned. Counted and listed under :data:`_STARTS`,
+    under which a job's thread starts too, so such a job runs by the time the
+    jobs are listed, and is among them, or never runs."""
     global _RESETS
     with _STARTS:
         _RESETS += 1
@@ -407,7 +406,7 @@ def start_job(
         user_key=user_key, project_id=project_id, key=_key(project_id, attachment_id), kind=kind,
         job_id=job_id, redact_values=redact_values,
     )
-    return _driven(job, events, app_context)
+    return _driven(job, events, app_context)  # not run_job, which tests replace to keep a job unrun
 
 
 def register_job(
