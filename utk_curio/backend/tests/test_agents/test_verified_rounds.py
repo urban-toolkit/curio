@@ -850,14 +850,13 @@ class TestKeptTails:
         assert outcome["attempts"][0]["kind"] == "execution-error"
         self._holds_none(inputs[0]["validationError"], "the error the correction is told")
 
-    def test_what_a_correction_is_told_of_its_runs_result_holds_no_key_the_run_was_handed(self, app, tmp_curio):
+    @staticmethod
+    def _first_null(looked):
+        """A result's summary: the first run's result has a column it left
+        null, named as the key is; each later run's fills it."""
         from utk_curio.backend.tests._support.short_keys import PLAIN_SHORT
 
-        looked = []
-
         def summary(artifact_id):
-            # The first run's result has a column it left null, named as the
-            # key is; the next run's fills it.
             looked.append(artifact_id)
             null = len(looked) == 1
             return {
@@ -868,18 +867,52 @@ class TestKeptTails:
                                {"community": "Hyde Park", PLAIN_SHORT: None if null else 2}],
             }
 
+        return summary
+
+    def _refused_holds_none(self, outcome):
+        """What the trail keeps of the round whose result was refused."""
+        assert outcome["attempts"][0]["kind"] == "empty-result"
+        self._holds_none(outcome["attempts"][0]["detail"], "the refused round's attempt")
+        trail = [line for line in outcome["roundsTrace"] if "produced 2 rows" in line]
+        assert trail, outcome["roundsTrace"]
+        for line in trail:
+            self._holds_none(line, "the refused round's line in the trail")
+
+    def test_what_a_correction_is_told_of_its_runs_result_holds_no_key_the_run_was_handed(self, app, tmp_curio):
+        from utk_curio.backend.tests._support.short_keys import PLAIN_SHORT
+
         keyed = self.NAMES + "df = input_0[0]\nreturn df"
         node = {"id": "n1", "type": CA, "goal": "stats", "content": ""}
         exec_fn = _Exec()
         _events, outcome, inputs = _rounds(
             app, node, replies=[keyed, "# once more\n" + keyed, "df = input_0[0]\nreturn df"], exec_fn=exec_fn,
-            secrets_fn=self._keys, result_summary_fn=summary,
+            secrets_fn=self._keys, result_summary_fn=self._first_null([]),
         )
         assert exec_fn.calls[0].get("secrets") == {"pin": PLAIN_SHORT}
         assert [a["kind"] for a in outcome["attempts"]][:2] == ["empty-result", "repeated-attempt"]
         self._holds_none(inputs[1]["validationError"], "the error the correction is told")
         self._holds_none(outcome["attempts"][1]["detail"], "what the trail keeps of the repeat")
         self._holds_none(inputs[2]["validationError"], "the error the correction after the repeat is told")
+        self._refused_holds_none(outcome)
+
+    def test_what_a_later_pass_is_told_of_a_refused_result_holds_no_key_its_run_was_handed(self, app, tmp_curio):
+        # The candidate names its key past the start of it an attempt keeps,
+        # which is the code a later pass carries.
+        long_keyed = "df = input_0[0]\n# " + "x" * budgets.ATTEMPT_CODE_CHARS + "\n" + self.NAMES + "return df"
+        node = {"id": "n1", "type": CA, "goal": "stats", "content": ""}
+        looked = []
+        _events, first, _inputs = _rounds(
+            app, node, replies=[long_keyed, "df = input_0[0]\nreturn df"], exec_fn=_Exec(),
+            secrets_fn=self._keys, result_summary_fn=self._first_null(looked),
+        )
+        self._refused_holds_none(first)
+        carry = rounds._carry_forward_error(first)
+        assert carry and carry["kind"] == "empty-result" and 'curio_secret("pin")' not in carry["code"]
+        _events, _outcome, inputs = _rounds(
+            app, node, replies=["df = input_0[0]\nreturn df"], exec_fn=_Exec(), carry_forward=carry,
+            secrets_fn=self._keys, result_summary_fn=self._first_null(looked),
+        )
+        self._holds_none(inputs[0]["validationError"], "the error the later pass's correction is told")
 
     def test_keeping_a_failure_marks_no_key_used(self, app, tmp_curio):
         from utk_curio.backend.app.users.connection_keys import default_store
