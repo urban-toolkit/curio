@@ -928,7 +928,7 @@ def _the_build_of(project_id: str, node_id: str) -> str:
     """What the build of the loader *node_id* of the dataflow *project_id*
     from its pick waits for a job's end as (``agent_jobs.after_its_end``'s
     key): one waiting build of a loader, the latest."""
-    return f"the build of {node_id} in {project_id} from its pick"
+    return f"the build of {node_id} from its pick"
 
 
 def _waits_for_a_place(user_key: str, project_id: str, node_id: str, then, say, *,
