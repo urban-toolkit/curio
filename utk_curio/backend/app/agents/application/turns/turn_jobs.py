@@ -511,12 +511,18 @@ def _turn_events(asked: Ask) -> Iterator[tuple]:
         yield "error", _publish(asked, "error", {"error": str(exc)}, status=exc.status)
         return
     # The reply's pieces are held back until no key can be cut across two
-    # of them (``sink_keys.Held``), and what is held is told before anything else.
+    # of them (``sink_keys.Held``): the turn's other events never cut the
+    # reply, and what is held is told before the turn's end.
     held = sink_keys.Held(_keys(asked))
     for name, payload in turn.stream():
         if name == "done":
             asked.result = turn.result
-        rest = held.push(payload) if name == "delta" else held.flush()
+        if name == "delta":
+            rest = held.push(payload)
+        elif name in ENDINGS:
+            rest = held.flush()
+        else:
+            rest = ""
         if rest:
             yield "delta", _publish(asked, "delta", {"text": rest})
         if name == "delta":

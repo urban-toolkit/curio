@@ -326,17 +326,18 @@ class Held:
     """A text that comes a piece at a time, as a model's reply streams, sent
     on scrubbed a part at a time: what came up to and with its last white
     space (``redaction.settled_end``), each part read once, as it is sent.
-    A cut at white space splits no word, so no key is cut, nor a word a
-    short one stands whole in, as a URL's part, and each part reads as it
-    does in the whole. A key of words none of which is found on its own is
-    the one key such a cut could split: when the scrubber holds one, the
-    text is cut only at a line's end (``Scrubber.by_lines``). What is held
-    depends on the text and on whether the keys hold such a key alone,
-    never on whether the text holds a key."""
+    A cut at white space splits no word, so no key of one word is cut, nor
+    a word a short one stands whole in, as a URL's part, and each part
+    reads as it does in the whole. When the keys hold a key of words that
+    such a cut can leave in parts no rule finds (``Scrubber.parts_unfound``),
+    the text is held whole: nothing of it is sent until it ends, and then
+    all of it, read once. What is held depends on the text and on the keys
+    alone, never on whether the text holds a key."""
 
     def __init__(self, scrubber: redaction.Scrubber):
         self._keys = scrubber
-        self._lines = scrubber.by_lines
+        #: Whether nothing of the text is sent before its end (:meth:`flush`).
+        self._whole = scrubber.parts_unfound
         #: What came since the last cut, not sent yet.
         self._pending: list[str] = []
 
@@ -345,7 +346,7 @@ class Held:
         if not self._keys:
             return piece
         # What is held holds no place to cut: only *piece* can hold one.
-        cut = redaction.settled_end(piece, lines=self._lines)
+        cut = 0 if self._whole else redaction.settled_end(piece)
         if not cut:
             self._pending.append(piece)
             return ""
@@ -354,7 +355,7 @@ class Held:
         return sent
 
     def flush(self) -> str:
-        """What is held, scrubbed: at the text's end, or before anything else is sent."""
+        """What is held, scrubbed: at the text's end."""
         held, self._pending = "".join(self._pending), []
         return self._keys.text(held) if held and self._keys else held
 

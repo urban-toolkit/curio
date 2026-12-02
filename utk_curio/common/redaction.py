@@ -732,15 +732,11 @@ def cut_at_space(text: str, limit: int, *, end: bool = False) -> str:
     return text[:last.start()] if last is not None else ""
 
 
-def settled_end(text: str, *, lines: bool = False) -> int:
+def settled_end(text: str) -> int:
     """How much of *text*, the start of a text that goes on, reads as the
     whole will, whatever comes after it: everything up to and with the last
-    white space it holds, or with *lines* the last line's end, none when it
-    holds none. A cut at white space splits no word and no escape
-    (:func:`cut_at_space`); a cut at a line's end splits no line either,
-    the unit a text that leaves the server is scrubbed by (:func:`scrub_units`)."""
-    if lines:
-        return text.rfind("\n") + 1
+    white space it holds, none when it holds none. A cut at white space
+    splits no word and no escape (:func:`cut_at_space`)."""
     last = None
     for last in _SPACE.finditer(text):
         pass
@@ -996,10 +992,10 @@ class Scrubber:
         self._read = re.compile("|".join([_READ_OTHERWISE, *(re.escape(form) for form in sorted(short))]))
         #: Whether a value is a key of words none of which is found anywhere
         #: on its own (each shorter than :data:`MIN_REDACT_CHARS`, or a
-        #: placeholder): a cut at white space splits it where no rule finds
-        #: it, written or read, so a text that comes a piece at a time is
-        #: cut only at a line's end (:func:`settled_end`).
-        self.by_lines = any(
+        #: placeholder): a cut at white space (:func:`settled_end`) can
+        #: leave parts of it that no rule finds, written or read, so a text
+        #: that comes a piece at a time is read whole, once it ends.
+        self.parts_unfound = any(
             len(value) >= MIN_REDACT_CHARS and len(value.split()) > 1 and secret_words(value) == [value]
             for layer in layers for value in layer.values()
         )
