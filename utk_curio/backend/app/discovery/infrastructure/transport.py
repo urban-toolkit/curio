@@ -32,6 +32,7 @@ from typing import Any, Callable, Protocol
 from utk_curio.backend.app.agents.infrastructure import egress
 from utk_curio.backend.app.common import sink_keys
 from utk_curio.backend.app.common.egress_policy import url_origin
+from utk_curio.common import redaction
 from utk_curio.backend.app.discovery.domain.errors import (
     DiscoveryError,
     DownloadTooLarge,
@@ -126,6 +127,7 @@ class HttpDiscoveryTransport:
                 request_fn=_metadata_request,
                 headers=headers,
                 secret_headers=_merge(None, credential),
+                key_mark=KEY_MARK,
             )
         except egress.EgressDeadlinePassed as exc:
             # No answer came in time: none this time, as a portal not reached.
@@ -200,6 +202,7 @@ class HttpDiscoveryTransport:
                 secret_headers=_merge(None, credential),
                 progress=progress,
                 before_body=_before_body if before_body is not None and keys else before_body,
+                key_mark=KEY_MARK,
             )
         except DiscoveryError as exc:
             # The caller's own refusal from ``before_body``: its answer as it
@@ -250,7 +253,7 @@ class HttpDiscoveryTransport:
             result.url = url
             # Egress hands its URLs back without the keys it sent.
             sent_back = egress.without_sent_keys(sent, params=_query_key(credential),
-                                                 secret_headers=_merge(None, credential))
+                                                 secret_headers=_merge(None, credential), key_mark=KEY_MARK)
             result.final_url = (
                 url if result.final_url in (sent, sent_back)
                 else _redact(result.final_url, keys, whole=url, budget=work)
@@ -416,12 +419,10 @@ class CredentialedTransport:
 
     def _keys_kept_out(self, call, credential: str | None):
         """What *call*, a request sending *credential*, returns or raises,
-        holding none of its keys, nor any of the scope's (``sink_keys``),
-        whole, before anything cuts it: a text or what holds texts as it is,
-        a result's URLs, content type, headers and audit."""
-        sent = sink_keys.keys(also={
-            f"{egress.SENT_KEY}-{at}": key for at, key in enumerate(_keys(credential), start=1)
-        })
+        holding none of its keys, whole, before anything cuts it, each as
+        :data:`KEY_MARK`: a text or what holds texts as it is, a result's
+        URLs, content type, headers and audit."""
+        sent = redaction.Scrubber(((f"key{at}", key) for at, key in enumerate(_keys(credential))), template=KEY_MARK)
         try:
             answer = call(credential)
         except Exception as exc:

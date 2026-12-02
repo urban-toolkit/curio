@@ -90,6 +90,14 @@ DECODE_BUDGET = 8 * 1024 * 1024
 #: between two edges, a nested URL's pieces among them. A text that takes
 #: more holds every value sought, as one whose escapes still change it does.
 PIECES_BUDGET = 256 * 1024
+#: How many times over the readings of a long text read alone may decode it,
+#: and how many units of the search for whole pieces each of its characters
+#: may take, where that is more than :data:`DECODE_BUDGET` and
+#: :data:`PIECES_BUDGET` (:meth:`Budget.for_text`): a text whose escapes
+#: settle in a few rounds of each way of reading it is read to its end,
+#: however long, and only one whose escapes go deep holds every value.
+DECODES_PER_CHARACTER = 64
+PIECES_PER_CHARACTER = 1
 #: How deep a URL a query or fragment value holds is read as a URL itself
 #: (:func:`_url_parts`), as a sign-in page's ``next=`` holds the request.
 _NESTED_URLS = 4
@@ -240,12 +248,25 @@ class Budget:
     value's whole pieces (:data:`PIECES_BUDGET`). A text that needs more
     holds every value sought: :func:`redact_text` replaces it whole."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, decode_limit: int | None = None, pieces_limit: int | None = None) -> None:
         self.decoded = 0
         self.pieces = 0
+        self._decode_limit = DECODE_BUDGET if decode_limit is None else decode_limit
+        self._pieces_limit = PIECES_BUDGET if pieces_limit is None else pieces_limit
         #: The text whose words were listed last, its words' spans, and
         #: where each starts (:meth:`words`).
         self._listed: tuple[str, list[tuple[int, int]], list[int]] | None = None
+
+    @classmethod
+    def for_text(cls, text: str) -> "Budget":
+        """The budget of one text read alone: :data:`DECODE_BUDGET` and
+        :data:`PIECES_BUDGET`, or more for a long text, in step with its
+        length (:data:`DECODES_PER_CHARACTER`, :data:`PIECES_PER_CHARACTER`),
+        so a long text whose escapes go no deeper than a short one's is read
+        to its end as that one is."""
+        size = len(text)
+        return cls(decode_limit=max(DECODE_BUDGET, DECODES_PER_CHARACTER * size),
+                   pieces_limit=max(PIECES_BUDGET, PIECES_PER_CHARACTER * size))
 
     def words(self, text: str) -> tuple[list[tuple[int, int]], list[int]]:
         """The spans of *text*'s words (:data:`_WORD`), and where each
@@ -263,14 +284,14 @@ class Budget:
     def decode(self, characters: int) -> None:
         """Count *characters* that a decoding which changed a text read."""
         self.decoded += characters
-        if self.decoded > DECODE_BUDGET:
+        if self.decoded > self._decode_limit:
             raise _Unsettled
 
     def piece(self, units: int) -> None:
         """Count *units* of the search for whole pieces: a place a form
         stands, or a piece read."""
         self.pieces += units
-        if self.pieces > PIECES_BUDGET:
+        if self.pieces > self._pieces_limit:
             raise _Unsettled
 
 
@@ -931,17 +952,30 @@ class Scrubber:
         #: the next, so each layer is a mapping the redactor's rules take.
         self.layers: tuple[dict[str, str], ...] = tuple(layers)
         every = {str(at): value for at, value in enumerate(seen)}
+        #: Every value under a name of its own, which a line is read for at
+        #: once (:meth:`_line`), and the mark that stands for each.
+        self._sought: dict[str, str] = {}
+        self._marks: dict[str, str] = {}
         marks: dict[str, str] = {}
         short: set[str] = set()
         for layer in layers:
             for name, value in layer.items():
+                at = str(len(self._sought))
+                self._sought[at] = value
+                self._marks[at] = mark = _mark(name, every, template)
                 short |= {form for word in _short_words(value) for form in written_forms(word) if form}
                 if len(value) < MIN_REDACT_CHARS:
                     continue
-                mark = _mark(name, every, template)
                 for word in secret_words(value):
                     for form in written_forms(word):
                         marks.setdefault(form, mark)
+        #: Each layer's values found only where they stand whole
+        #: (:func:`_short_words`), and the mark a line whose search for them
+        #: takes more than its budget is replaced by: the first one's.
+        self._short_layers = tuple(
+            shorts for layer in layers if (shorts := {name: value for name, value in layer.items() if _short_words(value)})
+        )
+        self._past_budget = next((self._marks[at] for at, value in self._sought.items() if _short_words(value)), "")
         # Longest first, so a value that holds another is taken out whole.
         self._forms = sorted(marks.items(), key=lambda item: (len(item[0]), item[0]), reverse=True)
         self._read = re.compile("|".join([_READ_OTHERWISE, *(re.escape(form) for form in sorted(short))]))
@@ -953,20 +987,37 @@ class Scrubber:
     def __bool__(self) -> bool:
         return bool(self.layers)
 
+    def anywhere(self, text: str) -> str:
+        """*text* with every form of a value of :data:`MIN_REDACT_CHARS` or
+        more, and of a long word of one, taken out wherever it stands,
+        longest first: the first part of :meth:`text`."""
+        for form, mark in self._forms:
+            if form in text:
+                text = text.replace(form, mark)
+        return text
+
     def text(self, text: str) -> str:
         """One text scrubbed: see :func:`scrub_units`."""
-        out = text
-        for form, mark in self._forms:
-            if form in out:
-                out = out.replace(form, mark)
+        out = self.anywhere(text)
         if self._read.search(out) is None:
             return out
         return "\n".join(self._line(line) if self._read.search(line) else line for line in out.split("\n"))
 
     def _line(self, line: str) -> str:
-        for layer in self.layers:
-            line = redact_text(line, layer, template=self.template)
-        return line
+        """*line*, one a reading could change or that holds a form of a short
+        value, by the rule for a kept text (:func:`redact_text`), read once
+        for every value: each short value taken out where it stands whole,
+        then the line replaced whole by a value's mark when a reading of it
+        still holds one, or when that takes more than its budget, which is in
+        step with its length (:meth:`Budget.for_text`)."""
+        budget = Budget.for_text(line)
+        try:
+            for layer in self._short_layers:
+                line = _redact_whole_pieces(line, layer, self.template, budget)
+        except _Unsettled:
+            return self._past_budget
+        held = _held_name(line, self._sought, budget)
+        return line if held is None else self._marks[held]
 
     def __call__(self, value):
         """*value* with every text it holds scrubbed (:func:`map_texts`)."""

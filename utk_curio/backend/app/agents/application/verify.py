@@ -111,15 +111,10 @@ def _redirect_evidence(url: str, final, keys: dict) -> dict:
 
 def _sent_keys(headers, params) -> dict:
     """The keys a keyed probe sends (dev/116), by the header or parameter
-    that carries each: every value of *headers* and *params* is a saved key's,
-    which no text the probe keeps may hold."""
-    keys: dict = {}
-    for name, value in (*(params or {}).items(), *(headers or {}).items()):
-        label = str(name)
-        while label in keys:
-            label += "'"
-        keys[label] = str(value)
-    return keys
+    that carries each, as ``egress`` names them where it takes them out of
+    what it hands back (``egress.keys_sent``): every value of *headers* and
+    *params* is a saved key's, which no text the probe keeps may hold."""
+    return egress.keys_sent(params, headers)
 
 
 def _cut(text: str, limit: int, keys: dict) -> str:

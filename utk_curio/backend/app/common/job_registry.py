@@ -461,9 +461,11 @@ class JobRegistry:
 
     def _run(self, job: Job, events: Iterator[tuple[str, Any]], app_context=None, on_finish=None) -> None:
         """Drive *job*'s *events* in the scope of its dataflow's keys
-        (``sink_keys.scope``): a text it sends without naming its dataflow,
-        a model's request or a log line, holds none of them."""
-        with sink_keys.scope(dataflow=job.project_id, accounts=(job.user_key,), also=job.redact_values):
+        (``sink_keys.scope``), whose members are asked in its app's context:
+        a text it sends without naming its dataflow, a model's request or a
+        log line, holds none of them."""
+        with sink_keys.scope(dataflow=job.project_id, accounts=(job.user_key,), also=job.redact_values,
+                             app_context=app_context):
             self._drive(job, events, app_context, on_finish)
 
     def _drive(self, job: Job, events: Iterator[tuple[str, Any]], app_context=None, on_finish=None) -> None:

@@ -257,12 +257,18 @@ def scrub(value, *, dataflow: str | None = None, accounts: Iterable[str | None] 
 
 @contextmanager
 def scope(*, dataflow: str | None = None, accounts: Iterable[str | None] = (),
-          also: Mapping[str, str] | None = None):
+          also: Mapping[str, str] | None = None, app_context: Callable | None = None):
     """While it is open, every text that leaves the server on this thread
     without naming its dataflow is scrubbed of the keys of *dataflow*'s
-    members, of *accounts* and *also* too (:func:`keys`)."""
+    members, of *accounts* and *also* too (:func:`keys`). Its members are
+    asked as it opens, for the log lines made in it: in *app_context*, the
+    context of the app a caller in none works for, when given."""
     token = _scope.set(_Scope(dataflow, tuple(account for account in accounts if account), _pairs(also)))
-    members(dataflow)  # asked now, where it can be, for the log lines made in it
+    if app_context is None:
+        members(dataflow)
+    else:
+        with app_context():
+            members(dataflow)
     try:
         yield
     finally:
@@ -317,37 +323,62 @@ def carrying(target: Callable) -> Callable:
     return run
 
 
-#: What a reading changes: where a held text is cut only at a line's start
-#: (:class:`Held`).
-_READ_OTHERWISE = re.compile(redaction._READ_OTHERWISE)
+#: What a reading changes, or a ``%`` whose escape has not come whole yet:
+#: where a held text is cut only at a line's start (:class:`Held`).
+_MAY_READ = re.compile(redaction._READ_OTHERWISE + r"|%[0-9A-Fa-f]?\Z")
 
 
 class Held:
     """A text that comes a piece at a time, as a model's reply streams, sent
-    on scrubbed: the last pieces are held back until a key whose last piece
-    has not come yet could no longer be cut (the longest form of a key, less
-    one), and a line a reading could change is sent whole. The same length
-    is held whatever the text: what is held tells nothing of a key."""
+    on scrubbed. Its last characters are held back, as many as the longest
+    form of a key less one, so a key whose last piece has not come yet is
+    never cut; a line that a reading could change, or that ends in a part of
+    an escape, is held whole until it ends. What is held depends on the text
+    and that length alone, never on whether the text holds a key. A line
+    held whole is read once, as it is sent."""
 
     def __init__(self, scrubber: redaction.Scrubber):
         self._keys = scrubber
         self._hold = max(scrubber.longest - 1, 0)
+        #: What is not sent yet, every long form that came whole taken out.
         self._pending = ""
 
     def push(self, piece: str) -> str:
         """What of the text so far may be sent now, scrubbed; ``""`` for none."""
         if not self._keys:
             return piece
-        self._pending = self._keys.text(self._pending + piece)
-        cut = len(self._pending) - self._hold
-        if cut <= 0:
+        # A long form that came whole with *piece* ends in it, so it starts
+        # at most a hold before it.
+        start = max(len(self._pending) - self._hold, 0)
+        pending = self._pending[:start] + self._keys.anywhere(self._pending[start:] + piece)
+        if len(pending) <= self._hold:
+            self._pending = pending
             return ""
-        start = self._pending.rfind("\n", 0, cut) + 1
-        end = self._pending.find("\n", cut)
-        if start < cut and _READ_OTHERWISE.search(self._pending, start, len(self._pending) if end < 0 else end):
-            cut = start
-        sent, self._pending = self._pending[:cut], self._pending[cut:]
+        cut = self._whole_line_at(pending)
+        if cut is None:
+            # Where it is cut no reading changes the line: its short keys
+            # are taken out as they stand now, and then it is cut.
+            pending = self._keys.text(pending)
+            cut = self._whole_line_at(pending)
+            cut = max(len(pending) - self._hold, 0) if cut is None else cut
+            sent = pending[:cut]
+        else:
+            sent = self._keys.text(pending[:cut])
+        self._pending = pending[cut:]
         return sent
+
+    def _whole_line_at(self, pending: str) -> int | None:
+        """Where the line a cut of *pending* falls in starts, when that line
+        is held whole (:data:`_MAY_READ`); None when it is not, or when
+        nothing is cut."""
+        cut = len(pending) - self._hold
+        if cut <= 0:
+            return None
+        line = pending.rfind("\n", 0, cut) + 1
+        end = pending.find("\n", cut)
+        if line < cut and _MAY_READ.search(pending, line, len(pending) if end < 0 else end):
+            return line
+        return None
 
     def flush(self) -> str:
         """What is held, scrubbed: at the text's end, or before anything else is sent."""
