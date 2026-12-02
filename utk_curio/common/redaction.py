@@ -29,9 +29,9 @@ kept, and :func:`redact_lines` a line at a time, as what a node printed is
 kept; so is one whose escapes still change it after
 :data:`DECODE_BUDGET`, or whose whole pieces take more than
 :data:`PIECES_BUDGET` to look for. A text kept so is cut again where white
-space stands (:func:`cut_at_space`) when the keys it was kept without may
-not be the keys known then: a cut there makes no key of what it holds,
-whatever the keys. A key a keyless server takes in a real
+space stands (:func:`cut_at_space`) when the keys known then may not be
+those it was kept with: a text that holds no key holds none once cut
+there, whatever the keys. A key a keyless server takes in a real
 one's place (:data:`PLACEHOLDERS`) is no secret: nothing is taken out for
 it.
 """
@@ -638,8 +638,7 @@ def redact_cut(
     a short value that the word held only as a part of it, which then stands
     whole at the end: a cut that holds a value so (:func:`_held_name`) is
     replaced whole by *template* for the value's name. With *at_space*, it
-    is cut where white space stands (:func:`cut_at_space`), which makes no
-    value of what it holds, whatever the values."""
+    is cut where white space stands (:func:`cut_at_space`)."""
     kept = redact_text("" if text is None else str(text), values, template=template) or ""
     cut = cut_at_space(kept, limit) if at_space else kept[:limit]
     if cut == kept or not _secrets(values):
@@ -664,8 +663,7 @@ def redact_tail(
     bounds, never the whole by :func:`redact_text`, which would replace a
     long text whole past its budget: what a node printed is read so where it
     is made (:func:`redact_lines`, and the sandbox's stderr). With
-    *at_space*, it is cut where white space stands (:func:`cut_at_space`),
-    which makes no value of what it holds, whatever the values."""
+    *at_space*, it is cut where white space stands (:func:`cut_at_space`)."""
     out = redact("" if text is None else str(text), values, template=template) or ""
     if at_space:
         tail = cut_at_space(out, limit, end=True)
