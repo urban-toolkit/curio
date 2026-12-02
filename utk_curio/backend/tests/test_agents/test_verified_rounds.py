@@ -1341,15 +1341,20 @@ class TestKeptTails:
         assert kept and len(kept) <= budgets.AFTER_CHARS, kept
         assert not redaction.holds(kept, [key]), kept
 
+    @pytest.mark.parametrize("written", ["a value", "a column"])
     @pytest.mark.parametrize("kind", ["empty", "absent", "document"])
-    def test_a_refusal_quoting_its_inputs_reaches_the_correction_holding_no_key(self, app, tmp_curio, kind):
+    def test_a_refusal_quoting_its_inputs_reaches_the_correction_holding_no_key(self, app, tmp_curio, kind, written):
         from utk_curio.backend.tests._support.short_keys import PLAIN_SHORT
         from utk_curio.common import redaction
 
-        later = "/".join(("zz", "fake-long-new"))
-        quoted = f"see //a{later}@{PLAIN_SHORT}/ end"
         [row] = self.COMMUNITY
-        if kind == "document":
+        if written == "a column":
+            later = "/".join(("zz", "fake'long-new"))
+            quoted = f'"x" //a{later}@{PLAIN_SHORT}/'
+        else:
+            later = "/".join(("zz", "fake-long-new"))
+            quoted = f"see //a{later}@{PLAIN_SHORT}/ end"
+        if kind == "document" or written == "a column":
             schema = {**row["schema"], "columns": [*row["schema"]["columns"], {"name": quoted, "dtype": "str"}]}
         else:
             schema = {**row["schema"], "sampleRows": [{"community": quoted}]}
