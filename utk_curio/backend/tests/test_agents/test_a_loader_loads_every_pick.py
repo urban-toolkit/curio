@@ -165,9 +165,10 @@ def _during_the_build_of(h, monkeypatch, node_id, request) -> dict:
 
 def _a_job_until(free: threading.Event):
     """The events of another background job of the user's, which runs until
-    *free* is set."""
+    *free* is set: a test that starts one sets it at its end, whatever its
+    outcome (``request.addfinalizer``)."""
     yield ("solve_node_started", {})
-    free.wait(WAIT_S)
+    free.wait()
     yield ("done", {"verdict": "pass"})
 
 
@@ -613,6 +614,54 @@ class TestAPickMadeWhileASolveRuns:
         assert waiting == "The loader is built from this source once one of your background jobs ends.", waiting
         said = (dr.source_record(h.spec(), h.load) or {}).get("next")
         assert said == "Its Node Builder is writing the loader from this source.", said
+
+    def test_a_build_refused_a_place_starts_once_the_first_of_the_users_jobs_ends(
+        self, client, user_and_token, tmp_curio, monkeypatch, request
+    ):
+        """From this PR's second review: when the Solve ends, two other jobs
+        of the user's hold every place, and the loader's build is refused
+        one. It starts once the first of them ends, here the one started
+        last. The second review's head waited for the one started first
+        alone, so nothing built the loader while the card said it is built
+        once one of the user's background jobs ends."""
+        from utk_curio.backend.app.agents.infrastructure import agent_jobs
+
+        user, token = user_and_token
+        picked, offer = _offered(user, 2)
+        h = _Harness(client, user, token, monkeypatch, discover_replies=[offer], dl_replies=[_reads_each(picked)])
+        h.solve()
+        _picks(h, picked[:1], monkeypatch)
+        _the_loader_holds(h, content=_reads_each(picked[:1]))
+        builder = h.node_builder_attachment_id()
+        # Room for both beside the Solve; the builder's start is refused below.
+        monkeypatch.setattr(agent_jobs._REGISTRY, "max_active_per_user", 3)
+        frees = {name: threading.Event() for name in ("a-job-started-first", "a-job-started-last")}
+        jobs = {}
+        for name, free in frees.items():
+            request.addfinalizer(free.set)
+            jobs[name] = agent_jobs.start_job(
+                user_key=h.ukey, project_id=h.pid, attachment_id=name, kind="solve-node", job_id=name,
+                events=_a_job_until(free),
+            )
+        check = agent_jobs.check_can_start
+
+        def _every_place_held(user_key, attachment_id):
+            if attachment_id == builder and all(job.live for job in jobs.values()):
+                raise agent_jobs.JobRefused("at most 3 background jobs may run at once; wait for one to finish", 429)
+            check(user_key, attachment_id)
+
+        monkeypatch.setattr(agent_jobs, "check_can_start", _every_place_held)
+        _during_the_build_of(h, monkeypatch, h.stats, _a_pick_of(h, picked))
+        h.solve()
+        assert agent_jobs.latest_job(h.ukey, builder) is None, "the build started while every place was held"
+        followed = agent_jobs.subscribe(jobs["a-job-started-last"])
+        next(followed)
+        frees["a-job-started-last"].set()
+        list(followed)
+        job = agent_jobs.latest_job(h.ukey, builder)
+        assert job is not None, "nothing built the loader once the first of the user's jobs ended"
+        events = list(agent_jobs.subscribe(job))
+        assert h.node_content(h.load) == _reads_each(picked), (events[-1:], h.node_content(h.load))
 
 
 class TestTheGateHoldsTheCodeToEveryPick:
