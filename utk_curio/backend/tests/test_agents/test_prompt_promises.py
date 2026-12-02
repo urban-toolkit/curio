@@ -335,8 +335,9 @@ def test_a_research_check_is_told_which_inputs_the_runtime_probes():
 def test_the_dataset_finder_is_not_told_a_confirmed_fetchable_row_is_being_built():
     """A confirmed row Curio downloads is downloaded first, and its builder
     starts only when it lands within the confirmation's wait
-    (``acquire._DISCOVERY_APPLY_WAIT_S``); a node with no builder, or a Solve
-    already running, starts none (``dataset_selection._delegate_confirmed_fetch``)."""
+    (``acquire._DISCOVERY_APPLY_WAIT_S``); a node with no builder starts
+    none, and a Solve already running starts it only once that Solve ends
+    (``dataset_selection._delegate_confirmed_fetch``)."""
     text = _prompt(DATASET_FINDER)
     for promise in ("DELEGATES automatically", "the delegation has already started", "writing the loader now"):
         assert promise not in text, promise

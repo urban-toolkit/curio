@@ -134,6 +134,8 @@ class Job:
     #: Its place in its user's cap across processes, while it is live
     #: (``shared_budgets.Place``), when the registry counts the cap there.
     place: Any = field(default=None, repr=False, compare=False)
+    #: What runs once it ends, by key (:meth:`JobRegistry.after_its_end`).
+    waiting: dict = field(default_factory=dict, repr=False, compare=False)
 
     def __post_init__(self):
         if self.events is None:
@@ -405,16 +407,66 @@ class JobRegistry:
                               job.job_id, job.kind, logged_text(traceback.format_exc(), job.redact_values))
 
     @staticmethod
-    def _end(job: Job, status: str) -> None:
+    def after_its_end(job: Job, key: str, then: Callable[[], None]) -> bool:
+        """Run *then* once the live *job* ends (:meth:`_end`), the latest
+        *then* of one *key* in place of an earlier one. False, keeping
+        nothing, when *job* is live no more."""
         with job.lock:
-            job.status = status
-            job.finished_at = time.time()
-            job.heartbeat_at = job.finished_at
+            if not job.live:
+                return False
+            job.waiting[key] = then
+        return True
+
+    @staticmethod
+    def _end(job: Job, status: str) -> None:
+        """End *job*: its place in its user's cap is given back, and then it
+        is live no more, so whoever finds it ended finds its place free, a
+        reader that takes no lock of it (``live_jobs``) too. Both are one step
+        under the job's lock, which :meth:`after_its_end`, :meth:`publish` and
+        :meth:`subscribe` wait for, the places' own lock among it in a start of
+        several processes. Then what waits for its end runs, and then whoever
+        follows it hears that it ended. What waits runs on a thread of its
+        own: whoever ends a job, a refused start among them, may hold a lock
+        it takes (:meth:`_after_the_end`)."""
+        with job.lock:
+            try:
+                if job.place is not None:
+                    job.place.release()
+            finally:
+                job.status = status
+                job.finished_at = time.time()
+                job.heartbeat_at = job.finished_at
+                waiting = list(job.waiting.values())
+                job.waiting.clear()
+        if not waiting:
+            JobRegistry._tell_its_end(job)
+            return
+        threading.Thread(
+            target=JobRegistry._after_the_end, args=(job, waiting), daemon=True,
+            name=f"job-{job.kind}-{job.job_id[:8]}-after-its-end",
+        ).start()
+
+    @staticmethod
+    def _after_the_end(job: Job, waiting: list[Callable[[], None]]) -> None:
+        """Run what waited for *job*'s end, each on its own, then tell whoever
+        follows *job* that it ended."""
+        try:
+            for then in waiting:
+                try:
+                    then()
+                except Exception:  # what waits for a job never keeps its end from its followers
+                    log.error("job %s (%s): what waited for its end failed:\n%s", job.job_id, job.kind,
+                              logged_text(traceback.format_exc(), job.redact_values))
+        finally:
+            JobRegistry._tell_its_end(job)
+
+    @staticmethod
+    def _tell_its_end(job: Job) -> None:
+        """Tell whoever follows *job* that it ended."""
+        with job.lock:
             for q in job.subscribers:
                 q.put(_SENTINEL)
             job.subscribers.clear()
-        if job.place is not None:
-            job.place.release()
 
     @staticmethod
     def publish(job: Job, item: tuple[str, Any]) -> None:

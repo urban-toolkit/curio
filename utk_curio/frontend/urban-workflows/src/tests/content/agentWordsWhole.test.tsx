@@ -55,13 +55,13 @@ describe("a candidates card's note names the node its pick is recorded for", () 
     ).toBe(`Source recorded for ${NODE}: its Node Builder is writing the loader from it now.`);
   });
 
-  it("names it, and the running Solve that builds its loader", async () => {
+  it("names it, and says its loader is built once the running Solve ends", async () => {
     expect(
       await noteAfterThePick({
         status: "resolved",
-        delegated: { status: "session-running", reason: "the running Solve session picks this node up on its next pass" },
+        delegated: { status: "session-running", reason: "the loader is built from this source once the running Solve ends" },
       }),
-    ).toBe(`Source recorded for ${NODE}: the running Solve session builds its loader on its next pass.`);
+    ).toBe(`Source recorded for ${NODE}: its loader is built from it once the running Solve ends.`);
   });
 
   it("names it, and says the server's reason as a sentence of its own", async () => {
