@@ -135,7 +135,7 @@ def batch_job_over(user_key: str, spec: dict | None, node_id: str):
     """The job of a Solve of the whole plan that runs on a plan that holds
     the node *node_id* (:func:`_batch_job`), or None."""
     for record, session in _plan_sessions(spec):
-        if node_id in (session.get("nodeIds") or {}).values():
+        if session is not None:
             job = _batch_job(user_key, record.get("attachmentId"))
             if job is not None:
                 return job
