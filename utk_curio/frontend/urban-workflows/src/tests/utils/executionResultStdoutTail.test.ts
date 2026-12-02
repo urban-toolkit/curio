@@ -36,7 +36,6 @@ describe("a node's long stdout", () => {
     const cap = 4000;
     const piece = ['k3', 'y4'].join('');
     const after = (piece + ' end'.repeat(1000)).slice(0, cap - 1);
-    // The last 4000 characters start one character before a U+FEFF.
     const printed = 'filler '.repeat(10) + 'x\ufeff' + after;
     const { shown } = executionResultOutput({ stdout: [printed], stderr: '', output: OUTPUT });
     const [, , tail] = String(shown.content).split('\n');
