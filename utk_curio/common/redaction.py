@@ -996,7 +996,7 @@ class Scrubber:
         #: leave parts of it that no rule finds, written or read, so a text
         #: that comes a piece at a time is read whole, once it ends.
         self.parts_unfound = any(
-            len(value) >= MIN_REDACT_CHARS and len(value.split()) > 1 and secret_words(value) == [value]
+            len(value) >= MIN_REDACT_CHARS and _SPACE.search(value) and secret_words(value) == [value]
             for layer in layers for value in layer.values()
         )
 
