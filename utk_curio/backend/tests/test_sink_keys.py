@@ -8,6 +8,7 @@ its case, never a text or a key: CI logs are public."""
 from __future__ import annotations
 
 import random
+import re
 import string
 import time
 from urllib.parse import unquote
@@ -91,6 +92,25 @@ def test_a_short_key_in_a_url_is_never_cut_from_the_words_it_stands_whole_in():
         assert same, f"reply {case} in pieces of four was not sent with the short key's mark in its place"
 
 
+def test_a_key_of_words_is_never_cut_at_its_white_space():
+    """A reply holding a key of two words, each too short to be found
+    anywhere on its own, set in markdown's emphasis or run on into the word
+    after it, beside another account's key, cut into two pieces at each
+    place, and sent in pieces that start with a space, as a model's tokens
+    do: what is sent holds the key's mark in its place, and every other word
+    as it came."""
+    words = _key(7272, size=7) + " " + _key(7373, size=6)
+    scrubber = redaction.Scrubber([("spaced", words), ("long", _key(6262))])
+    replies = (f"see **{words}** now", f"see *{words}* now", f"see {words}_x now")
+    for case, reply in enumerate(replies):
+        expected = reply.replace(words, "«redacted:spaced»")
+        for at in range(1, len(reply)):
+            same = _streamed(scrubber, [reply[:at], reply[at:]]) == expected
+            assert same, f"reply {case} cut at {at} was not sent with the key's mark in its place"
+        same = _streamed(scrubber, re.findall(r"\s*\S+", reply)) == expected
+        assert same, f"reply {case} in tokens was not sent with the key's mark in its place"
+
+
 def test_each_character_of_a_long_reply_is_read_once_as_it_is_sent(monkeypatch):
     """A reply of a long line that a reading could change and a longer one
     of a single word, in pieces of four, scrubbed of the keys of several
@@ -118,5 +138,5 @@ def test_each_character_of_a_long_reply_is_read_once_as_it_is_sent(monkeypatch):
     same = sent == reply
     assert same, "the long reply was not sent as it came"
     once = sum(read) <= len(reply)
-    assert once, f"the long reply's characters were read {sum(read) / len(reply):.1f} times over"
+    assert once, f"the long reply's characters were read {sum(read) / len(reply):.4f} times over"
     assert took < 15, f"sending the long reply on took {took:.1f} s"

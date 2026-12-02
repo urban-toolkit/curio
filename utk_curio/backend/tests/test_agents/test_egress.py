@@ -6,6 +6,7 @@ from __future__ import annotations
 import base64
 import contextlib
 import functools
+import json
 import random
 import re
 import string
@@ -1028,11 +1029,12 @@ class TestKeyedRequests:
             assert marked, f"the content type {said} hands back is not the answer's with the key's mark"
 
     def test_a_page_holds_no_part_of_a_key_of_the_scope_it_is_fetched_in(self):
-        """A page that holds a saved key of the scope the fetch is made in
-        (``sink_keys.scope``), a key the request did not send, whole or
-        where the fetch's bound cuts the page: what fetch hands back holds
-        no part of it, the key taken out before the page is cut, so no cut
-        after it, as a tool's of what a model reads, can keep a part of it."""
+        """A page fetched for a model to read (``scope_keys``) that holds a
+        saved key of the scope the fetch is made in (``sink_keys.scope``), a
+        key the request did not send, whole or where the fetch's bound cuts
+        the page: what fetch hands back holds no part of it, the key taken
+        out before the page is cut, so no cut after it, as a tool's of what
+        a model reads, can keep a part of it."""
         chooser = random.Random(7171)
         key = "".join(chooser.choice(string.ascii_letters + string.digits) for _ in range(40))
         at = 3961
@@ -1042,13 +1044,31 @@ class TestKeyedRequests:
             return 200, {"Content-Type": "text/plain"}, page, None
 
         with sink_keys.scope(also={"bobs-key": key}):
-            whole = egress.fetch("https://api.example.org/page", request_fn=_fn, resolver=PUBLIC)
-            cut = egress.fetch("https://api.example.org/page", request_fn=_fn, resolver=PUBLIC, max_bytes=at + 20)
+            whole = egress.fetch("https://api.example.org/page", request_fn=_fn, resolver=PUBLIC, scope_keys=True)
+            cut = egress.fetch("https://api.example.org/page", request_fn=_fn, resolver=PUBLIC, max_bytes=at + 20,
+                               scope_keys=True)
         for said, result in (("whole", whole), ("cut", cut)):
             held = any(key[start:start + 8] in result.body for start in range(len(key) - 7))
             assert not held, f"the {said} page fetch hands back holds a part of the scope's key"
         marked = whole.body == "w" * at + "«redacted:bobs-key» and the rest."
         assert marked, "the whole page fetch hands back is not the page with the key's mark in its place"
+
+    def test_an_answer_a_caller_reads_comes_back_as_it_came_but_for_the_keys_sent(self):
+        """An answer of one line of JSON, fetched in a scope whose keys it
+        holds once its escapes are read (a short key after a ``\\n``), with
+        no key sent and no ``scope_keys``: fetch hands it back as it came, so
+        its caller reads it; every text is scrubbed where it leaves."""
+        chooser = random.Random(7272)
+        short = "".join(chooser.choice(string.ascii_letters + string.digits) for _ in range(6))
+        answer = json.dumps({"results": [{"title": "Trees", "notes": f"the notes\n{short} follow"}]})
+
+        def _fn(method, url, trusted_host=None):
+            return 200, {"Content-Type": "application/json"}, answer.encode(), None
+
+        with sink_keys.scope(also={"bobs-key": short}):
+            result = egress.fetch("https://api.example.org/search", request_fn=_fn, resolver=PUBLIC)
+        same = result.body == answer
+        assert same, "the answer fetch hands back is not the one that came"
 
     def test_headers_reach_a_request_fn_that_accepts_them(self):
         seen = {}

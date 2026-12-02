@@ -9,7 +9,8 @@ bob's asks of her dataflow's agents run on too; bob a Node code key named
 Wherever Curio keeps or shows a text (a run's rows, its replay and its
 stream, a download's job, a turn's events and the room's, the messages a
 model is sent, a chat's files, the runtime journal, the answers of the
-agents' routes, the files under the state folder and the log), the text holds
+agents' routes, a page and the results of a search a run reads, the files
+under the state folder and the log), the text holds
 none of those keys whole in any reading the detector below makes of it: as
 written, and once its URL, HTML, JSON or Python escapes are read, up to four
 times over. A stream's deltas hold none once joined either. What an editor
@@ -1180,3 +1181,61 @@ def test_a_job_whose_first_word_is_a_log_line_keeps_no_saved_key_in_it(app, clie
     _check(not job.live, "the job did not end")
     _check(any(record.name == said.name for record in caplog.records), "the job's log line was not made")
     _assert_log_holds_none(caplog)
+
+
+# ---------------------------------------------------------------------------
+# 9. A page and the results of a search a run reads
+# ---------------------------------------------------------------------------
+
+
+def _web(monkeypatch, answer: str, content_type: str) -> None:
+    """Every fetch a tool makes answered *answer*, through egress's own
+    fetch, its policy and its scrub, with no socket."""
+    from utk_curio.backend.app.agents.infrastructure import egress
+
+    fetch = egress.fetch
+
+    def _answer(method, url, trusted_host=None):
+        return 200, {"Content-Type": content_type}, answer.encode(), None
+
+    monkeypatch.setattr(egress, "fetch", lambda url, **kwargs: fetch(
+        url, request_fn=_answer, resolver=lambda host: ["93.184.216.34"], **kwargs))
+
+
+def test_a_page_a_run_fetches_holds_no_part_of_a_saved_key_where_the_tool_cuts_it(monkeypatch):
+    """A page a run fetches (web.fetch) holds alice's key where the tool cuts
+    the preview it hands the model: the preview holds no part of it, since
+    the key is taken out of the page before any cut."""
+    from utk_curio.backend.app.agents.application import tools
+    from utk_curio.backend.app.common import sink_keys
+
+    _web(monkeypatch, "w" * (tools._WEB_BODY_PREVIEW_MAX_CHARS - 25) + CANARY_40 + " and the rest.", "text/plain")
+    with sink_keys.scope(also={ALICE_KEY_NAME: CANARY_40}):
+        status, answer = tools._execute_web_fetch({"url": f"https://{KEY_HOST}/page"})
+    _check(status == "ok", f"web.fetch answered {status}")
+    _assert_no_part_of("web.fetch's answer", answer, "CANARY_40", CANARY_40)
+
+
+def test_the_results_of_a_search_a_run_makes_hold_no_saved_key_and_are_read_as_they_came(monkeypatch):
+    """A search a run makes (web.search) is answered one line of JSON: a
+    result whose title holds bob's key where the tool cuts the title, and one
+    whose snippet holds a short key of alice's once its escapes are read.
+    The answer is read as it came, and the results the tool hands the model
+    hold no part of bob's key, and the short key's mark in its place."""
+    from utk_curio.backend.app.agents.application import tools
+    from utk_curio.backend.app.common import sink_keys
+
+    short = _canary(6060, 6)
+    rows = [
+        {"title": "t" * 146 + CANARY_20 + " more", "url": "https://example.org/a", "content": "first"},
+        {"title": "Trees", "url": "https://example.org/b", "content": f"the notes\n{short} follow"},
+    ]
+    monkeypatch.setenv("CURIO_SEARCH_URL", f"https://{KEY_HOST}/search?q={{q}}")
+    _web(monkeypatch, json.dumps({"results": rows}), "application/json")
+    with sink_keys.scope(also={BOB_KEY_NAME: CANARY_20, "short": short}):
+        status, answer = tools._execute_web_search({"q": "trees"})
+    _check(status == "ok", f"web.search answered {status}")
+    _assert_no_part_of("web.search's answer", answer, "CANARY_20", CANARY_20)
+    snippet = json.loads(answer)["results"][1]["snippet"]
+    _check(snippet == "the notes\n" + MARK_OPEN + "short" + chr(0xBB) + " follow",
+           "the second result's snippet is not the answer's with the short key's mark in its place")
