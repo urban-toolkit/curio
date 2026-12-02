@@ -1433,7 +1433,8 @@ def _built_anew_from_the_file(entry: _OpenDoc, opened: _Base, doc) -> bool:
     and the next one reads its files again. Built or not, the doc's history
     is as the open found it: the carried change is no point of it, so a
     history its record could not start, its first points refused, is the
-    open's to start (:func:`_load`), as in a doc not built anew."""
+    open's to start (:func:`_load`), or its next change's, as in a doc not
+    built anew."""
     entry.revision, entry.base = opened.revision, opened.base
     found = entry.history
     try:
