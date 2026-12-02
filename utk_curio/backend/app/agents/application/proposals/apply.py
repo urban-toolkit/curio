@@ -317,7 +317,7 @@ def _apply_dataset_install(
             # A plan that waited for that install goes on with the node from a
             # click: the apply starts no run, so a pause that waited for it
             # stands, saying its source was added, and its Resume builds it.
-            agents_simulation.follow_the_sources(user_key, spec, keeps_the_pause=True)
+            agents_simulation.follow_the_sources(user_key, project_id, spec, keeps_the_pause=True)
         dataflow_docs.write(user_key, project_id, spec, _applied_by(user_key, spec, attachment_id))
     # Her Apply of the card is an add of her own, as her Add to project is:
     # an editor's request for the dataset settles (only the owner reviews an

@@ -1847,7 +1847,7 @@ class TestDetachedSolveJobs(TestVerifiedSolve):
         first = next(it)  # solve_started reached us; the child is blocked
         assert b"event: solve_started" in first
         r.close()  # the browser tab closes
-        job = agent_jobs.live_job(ctx["ukey"], ctx["att"])
+        job = agent_jobs.live_job(ctx["ukey"], ctx["pid"], ctx["att"])
         assert job is not None and job.live
         # The card shows the live job while it runs.
         cards = client.get(f"/api/agents/projects/{ctx['pid']}/attachments", headers=_auth(token)).get_json()["attachments"]

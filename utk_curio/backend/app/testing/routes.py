@@ -586,7 +586,11 @@ def reset_db():
     and its calls would take the replies the next test scripts. So are chat
     turns, which run as jobs too: every scripted hold released, every waiting
     ask withdrawn, every running turn stopped. One still running after the
-    wait is named in ``agent_jobs_still_running``.
+    wait is named in ``agent_jobs_still_running``. From the moment the jobs
+    are listed, no job starts from a wait begun before it, such as a pick's
+    build that waited for a Solve's end or for a place
+    (``agent_jobs.a_reset_begins``): each job is among those stopped and
+    waited for, or never starts.
 
     Runs on the server are stopped before all of that, as the user's Stop
     does, and before a hold is released: a test can end with its run going,

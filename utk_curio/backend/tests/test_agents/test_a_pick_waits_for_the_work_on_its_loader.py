@@ -113,7 +113,7 @@ def _said(h) -> str | None:
 def _built(h):
     """The latest job of the loader's Node Builder, followed to its end, or
     None when none started."""
-    job = agent_jobs.latest_job(h.ukey, h.node_builder_attachment_id())
+    job = agent_jobs.latest_job(h.ukey, h.pid, h.node_builder_attachment_id())
     if job is not None:
         list(agent_jobs.subscribe(job))
     return job
@@ -154,12 +154,12 @@ class TestAPickWhileWorkRunsOnItsLoader:
         check = agent_jobs.check_can_start
         refused: list = []
 
-        def _refused_as_the_other_ends(user_key, attachment_id):
+        def _refused_as_the_other_ends(user_key, project_id, attachment_id):
             if attachment_id == builder and not refused:
                 refused.append(attachment_id)
                 _ends(other, other_free)
                 raise agent_jobs.JobRefused(AT_THE_CAP, 429)
-            check(user_key, attachment_id)
+            check(user_key, project_id, attachment_id)
 
         monkeypatch.setattr(agent_jobs, "check_can_start", _refused_as_the_other_ends)
         answer = _a_pick_of(h, picked)()
@@ -187,14 +187,14 @@ class TestAPickWhileWorkRunsOnItsLoader:
         check = agent_jobs.check_can_start
         refused: list = []
 
-        def _refused_as_the_first_ends(user_key, attachment_id):
+        def _refused_as_the_first_ends(user_key, project_id, attachment_id):
             if attachment_id == builder and not refused:
                 refused.append(attachment_id)
                 _ends(first, first_free)
                 raise agent_jobs.JobRefused(
                     "at most 3 of your Solves in the background may run at once; wait for one to end", 429,
                 )
-            check(user_key, attachment_id)
+            check(user_key, project_id, attachment_id)
 
         monkeypatch.setattr(agent_jobs, "check_can_start", _refused_as_the_first_ends)
         answer = _a_pick_of(h, picked)()
@@ -224,10 +224,10 @@ class TestAPickWhileWorkRunsOnItsLoader:
         holding = agent_jobs.live_jobs_holding
         listed: list = []
 
-        def _no_place_while_the_other_runs(user_key, attachment_id):
+        def _no_place_while_the_other_runs(user_key, project_id, attachment_id):
             if attachment_id == builder and other.live:
                 raise agent_jobs.JobRefused(AT_THE_CAP, 429)
-            check(user_key, attachment_id)
+            check(user_key, project_id, attachment_id)
 
         def _listed_as_the_other_ends(*args, **kwargs):
             jobs = holding(*args, **kwargs)
@@ -265,10 +265,10 @@ class TestAPickWhileWorkRunsOnItsLoader:
         wait = agent_jobs.after_its_end
         waited: list = []
 
-        def _no_place_while_the_other_runs(user_key, attachment_id):
+        def _no_place_while_the_other_runs(user_key, project_id, attachment_id):
             if attachment_id == builder and other.live:
                 raise agent_jobs.JobRefused(AT_THE_CAP, 429)
-            check(user_key, attachment_id)
+            check(user_key, project_id, attachment_id)
 
         def _it_ends_as_its_wait_is_set(job, key, then):
             if job is other and not waited:
@@ -427,10 +427,10 @@ class TestAPickWhileWorkRunsOnItsLoader:
         other, other_free = _a_job_of(h, request, "another-job-of-theirs", "solve-node")
         check = agent_jobs.check_can_start
 
-        def _every_place_held(user_key, attachment_id):
+        def _every_place_held(user_key, project_id, attachment_id):
             if attachment_id == builder and other.live:
                 raise agent_jobs.JobRefused(AT_THE_CAP, 429)
-            check(user_key, attachment_id)
+            check(user_key, project_id, attachment_id)
 
         monkeypatch.setattr(agent_jobs, "check_can_start", _every_place_held)
         answer = _a_pick_of(h, picked)()
@@ -439,7 +439,7 @@ class TestAPickWhileWorkRunsOnItsLoader:
         assert _said(h) == ONCE_A_JOB_ENDS, _said(h)
         newer, newer_free = _a_job_of(h, request, h.att, "solve-batch")
         _ends(other, other_free)
-        assert agent_jobs.latest_job(h.ukey, builder) is None, "the build started beside the newer Solve"
+        assert agent_jobs.latest_job(h.ukey, h.pid, builder) is None, "the build started beside the newer Solve"
         assert _said(h) == ONCE_THE_SOLVE_ENDS, _said(h)
         _ends(newer, newer_free)
         job = _built(h)
@@ -501,7 +501,7 @@ class TestAPickWhileWorkRunsOnItsLoader:
         another_plan = r.get_json()["attachmentId"]
         _a_plan_of(h, another_plan, {"stats": h.stats})
         _a_job_of(h, request, another_plan, "solve-batch")
-        assert node_work.batch_over(h.ukey, h.spec(), h.stats), "the other plan's Solve runs on no node of it"
+        assert node_work.batch_over(h.ukey, h.pid, h.spec(), h.stats), "the other plan's Solve runs on no node of it"
         answer = _a_pick_of(h, picked)()
         assert _delegated(answer) == "delegating", answer
         job = _built(h)

@@ -139,8 +139,8 @@ def _attachment_card(spec: dict, record: dict, user_key: str, *, project_id: str
         "buildRunning": agents_node_work.build_running(record.get("builderSession")),
         "validating": agents_node_work.row_solve_running(record.get("builderSession")),
         # dev/115: the running background job this process holds for the
-        # attachment (Solve batch / per-node Solve), or null.
-        "liveJob": agents_store._live_job_payload(user_key, record),
+        # dataflow's attachment (Solve batch / per-node Solve), or null.
+        "liveJob": agents_store._live_job_payload(user_key, project_id, record),
         # The nodes whose source this agent waits for the user to pick: a
         # Dataset Finder's own node, and the nodes whose candidates its chat
         # asked for. Empty when it waits for none.
@@ -281,7 +281,7 @@ def detach_agent(user_key: str, project_id: str, attachment_id: str) -> dict:
         record = attachments.get_attachment(spec, attachment_id)
         removed = attachments.detach(spec, attachment_id)
         if removed:
-            agents_simulation.follow_the_sources(user_key, spec)
+            agents_simulation.follow_the_sources(user_key, project_id, spec)
             dataflow_docs.write(user_key, project_id, spec, agents_spec_reads._person(user_key, "attachment"))
     if removed:
         # A transcript lives exactly as long as its attachment (dev/20).
@@ -412,7 +412,7 @@ def clear_attachment_session(user_key: str, project_id: str, attachment_id: str)
         fresh_record = agents_spec_reads._record_or_404(fresh, attachment_id)
         changed = bool(agents_dataset_resolution.forget_asker(fresh, attachment_id))
         if agents_dataset_resolution.forget_candidates(fresh, attachment_id):
-            agents_simulation.follow_the_sources(user_key, fresh)
+            agents_simulation.follow_the_sources(user_key, project_id, fresh)
             changed = True
         # An auto-generated title describes the conversation that was just
         # cleared: drop it so the next first message regenerates one. A manual

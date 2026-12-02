@@ -430,7 +430,7 @@ def _record_the_wait(user_key: str, project_id: str, node: dict, rows: list[dict
         if fresh is None or attachments.get_attachment(fresh, finder) is None:
             return None
         agents_dataset_resolution.record_asked(fresh, finder, rows)
-        agents_simulation.follow_the_sources(user_key, fresh)
+        agents_simulation.follow_the_sources(user_key, project_id, fresh)
         dataflow_docs.write(user_key, project_id, fresh,
                             dataflow_docs.person(agents_askers.account(user_key, asker), "dataset"))
         detail = agents_dataset_resolution.node_source_state(fresh, node_id, user_key=user_key)["detail"]

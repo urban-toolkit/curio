@@ -638,7 +638,7 @@ class TestStreamedSolve:
         # its own; the persisted session is the truth once it has.
         from utk_curio.backend.app.agents.infrastructure import agent_jobs
 
-        job = agent_jobs.latest_job(_user_dir_key(user), att_id)
+        job = agent_jobs.latest_job(_user_dir_key(user), alice_project, att_id)
         assert job is not None
         job.thread.join(timeout=10)
         assert job.status == "done"

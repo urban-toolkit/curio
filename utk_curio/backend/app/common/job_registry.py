@@ -5,8 +5,8 @@ the job's bounded log and fanned out to live subscribers; an HTTP handler only
 subscribes, replaying what already happened and tailing what follows, so a
 client that disconnects only unsubscribes and the job keeps running.
 
-One :class:`JobRegistry` per kind of work: agent jobs key on an attachment,
-dataflow runs on a dataflow. Each registry allows one live job per key, caps
+One :class:`JobRegistry` per kind of work: agent jobs key on an attachment
+of a dataflow, dataflow runs on a dataflow. Each registry allows one live job per key, caps
 live jobs per user (a registry may set no cap, or bounds of its own, each a
 :class:`Bound` over the jobs of a group), and keeps finished jobs for a
 while so a reconnecting client can still replay them. What follows a job's end
@@ -229,9 +229,8 @@ class JobRegistry:
         self.busy_message = busy_message
         self.cap_message = cap_message
         self._bounds = bounds
-        self._places = (
-            shared_budgets.Places(f"{name}-jobs") if shared and max_active_per_user is not None else None
-        )
+        counts = max_active_per_user is not None or bounds is not None
+        self._places = shared_budgets.Places(f"{name}-jobs") if shared and counts else None
         self._lock = threading.Lock()
         self._jobs: dict[str, Job] = {}
         self._by_key: dict[tuple[str, str], str] = {}

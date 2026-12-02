@@ -23,8 +23,9 @@ never the source of truth for anything but liveness and the event log; the
 persisted ``builderSession`` remains the record.
 
 The registry itself is ``common/job_registry.py``, shared with dataflow runs;
-this module keys it by attachment. A chat turn is a job too, in a registry of
-its own (:func:`start_turn`): one turn of an attachment at a time, as one
+this module keys it by dataflow and attachment (:func:`_key`), so each
+dataflow's agents, a copy's among them, run their own jobs. A chat turn is a job too, in a registry of its own
+(:func:`start_turn`): one turn of a dataflow's attachment at a time, as one
 Solve is, and none refused for the account's other turns, since the turns of
 an attachment wait for each other instead (``turns/turn_jobs.py``), and asks
 to different attachments run side by side.
@@ -36,6 +37,7 @@ signed-in user's do, and every guest's together count in one bound of theirs
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import threading
 import time
@@ -97,8 +99,8 @@ def _bounds(user_key: str) -> tuple[Bound, ...]:
         own = Bound(f"{user_key}-{visitor}", own.limit, own.message)
     guests = Bound(
         GUESTS, MAX_ACTIVE_GUEST_JOBS,
-        f"at most {MAX_ACTIVE_GUEST_JOBS} background jobs of this Curio's guests may run at once; "
-        "wait for one to finish",
+        f"this Curio's guests may run at most {MAX_ACTIVE_GUEST_JOBS} Solves in the background at once; "
+        "wait for one to end",
     )
     return own, guests
 
@@ -111,16 +113,16 @@ _REGISTRY = JobRegistry(
     max_events=MAX_EVENTS_PER_JOB,
     busy_message="a job is already running for this attachment",
     cap_message=(
-        f"at most {MAX_ACTIVE_JOBS_PER_USER} background jobs may run at once; "
-        "wait for one to finish"
+        f"at most {MAX_ACTIVE_JOBS_PER_USER} of your Solves in the background may run at once; "
+        "wait for one to end"
     ),
     shared=True,
     bounds=_bounds,
 )
 
 
-#: The registry of chat turns: one live turn per attachment, and no cap on an
-#: account's turns at once.
+#: The registry of chat turns: one live turn per attachment of a dataflow, and
+#: no cap on an account's turns at once.
 _TURNS = JobRegistry(
     name="agent-turn",
     kinds=("turn",),
@@ -130,6 +132,75 @@ _TURNS = JobRegistry(
     busy_message="a turn is already running for this attachment",
     cap_message="",
 )
+
+#: The resets of the test rig begun in this process (:func:`a_reset_begins`).
+_RESETS = 0
+#: Held across a start's look at the resets and its hold of its attachment,
+#: and across a reset's count and its list of the jobs to stop, so a start
+#: is either in that list or refused (:func:`_unless_a_reset_outlived_its_wait`).
+_STARTS = threading.Lock()
+#: The count of resets the wait a thread runs began under, while it runs what
+#: that wait waited for (:func:`_of_its_reset`).
+_WAITING = threading.local()
+#: Why a start a wait asks for is refused once a reset of the test rig began
+#: after the wait did.
+RESET_REFUSAL = "the test rig was reset since this start began to wait"
+
+
+def _key(project_id: str, attachment_id: str) -> str:
+    """What both registries key a job of the agent *attachment_id* of the
+    dataflow *project_id* by: each dataflow's agents, a copy's among them,
+    run their own jobs."""
+    return f"{project_id}/{attachment_id}"
+
+
+def _of_its_reset(then: Callable[[], None]) -> Callable[[], None]:
+    """*then*, which a wait runs (:func:`after_its_end`, :func:`after_a_place`),
+    run under the count of resets of the test rig the wait began under: the
+    thread's own when the wait began on a thread that runs another's, as a
+    build that waited and waits again does. Once a reset began since, *then*
+    does not run, and a start it asks for as a reset begins is refused
+    (:func:`_unless_a_reset_outlived_its_wait`)."""
+    began = getattr(_WAITING, "resets", None)
+    if began is None:
+        began = _RESETS
+
+    def _run() -> None:
+        if began != _RESETS:  # what the wait would start is the test's before that reset
+            return
+        outer = getattr(_WAITING, "resets", None)
+        _WAITING.resets = began
+        try:
+            then()
+        finally:
+            _WAITING.resets = outer
+
+    return _run
+
+
+@contextlib.contextmanager
+def _unless_a_reset_outlived_its_wait():
+    """Hold :data:`_STARTS` while a start holds its attachment, and refuse it
+    (:class:`JobRefused`, 503) when a wait asks for it that a reset of the
+    test rig began after: what that wait would start is the test's before the
+    reset, which stopped that test's jobs. Final, never a want of a place, so
+    the build that asked waits for none."""
+    with _STARTS:
+        began = getattr(_WAITING, "resets", None)
+        if began is not None and began != _RESETS:
+            raise JobRefused(RESET_REFUSAL, 503)
+        yield
+
+
+def a_reset_begins() -> list[Job]:
+    """A reset of the test rig begins (``testing/routes.py``): no wait begun
+    before it starts a job from now on, and the jobs running now, which the
+    reset stops, are returned. Counted and listed under :data:`_STARTS`, so
+    every start is either among them or refused."""
+    global _RESETS
+    with _STARTS:
+        _RESETS += 1
+        return _REGISTRY.live_jobs()
 
 
 def reset_registry() -> None:
@@ -153,13 +224,13 @@ def start_turn(*, user_key: str, project_id: str, attachment_id: str, job_id: st
                events: Iterator[tuple[str, Any]], app_context=None, redact_values: dict | None = None,
                on_finish=None) -> Job:
     """Drive one chat turn's *events* on a thread of its own, as
-    :func:`start_job` drives a Solve's: the attachment's one live turn, its
-    failure a terminal ``error`` event with *redact_values* taken out, and
-    *on_finish* called once it is no longer live. Refused in a process that
-    does not own the dataflow (``collaboration/owner_guard.py``)."""
+    :func:`start_job` drives a Solve's: the one live turn of the dataflow's
+    attachment, its failure a terminal ``error`` event with *redact_values*
+    taken out, and *on_finish* called once it is no longer live. Refused in a
+    process that does not own the dataflow (``collaboration/owner_guard.py``)."""
     owner_guard.refuse(project_id, what="an agent's turn")
     return _TURNS.start(
-        user_key=user_key, project_id=project_id, key=attachment_id, kind="turn",
+        user_key=user_key, project_id=project_id, key=_key(project_id, attachment_id), kind="turn",
         job_id=job_id, events=_for_the_asker(events), app_context=app_context,
         redact_values=redact_values, on_finish=on_finish,
     )
@@ -175,14 +246,17 @@ def is_live(job_id: object) -> bool:
     return _REGISTRY.is_live(job_id)
 
 
-def live_job(user_key: str, attachment_id: str) -> Job | None:
-    return _REGISTRY.live_job(user_key, attachment_id)
+def live_job(user_key: str, project_id: str, attachment_id: str) -> Job | None:
+    """The running job of the agent *attachment_id* of the dataflow
+    *project_id*, or None."""
+    return _REGISTRY.live_job(user_key, _key(project_id, attachment_id))
 
 
-def latest_job(user_key: str, attachment_id: str) -> Job | None:
-    """The attachment's running job, or its most recent finished one still
-    within the replay TTL."""
-    return _REGISTRY.latest_job(user_key, attachment_id)
+def latest_job(user_key: str, project_id: str, attachment_id: str) -> Job | None:
+    """The running job of the agent *attachment_id* of the dataflow
+    *project_id*, or its most recent finished one still within the replay
+    TTL."""
+    return _REGISTRY.latest_job(user_key, _key(project_id, attachment_id))
 
 
 def get_job(job_id: str) -> Job | None:
@@ -214,30 +288,33 @@ _LOOKS: set = set()
 _LOOKS_LOCK = threading.Lock()
 
 
-def _a_place_for(user_key: str, attachment_id: str) -> bool:
-    """Whether a job of *attachment_id* would find a place now: no bound it
-    counts in refuses it (429, :func:`check_can_start`)."""
+def _a_place_for(user_key: str, project_id: str, attachment_id: str) -> bool:
+    """Whether a job of the agent *attachment_id* of the dataflow
+    *project_id* would find a place now: no bound it counts in refuses it
+    (429, :func:`check_can_start`)."""
     try:
-        check_can_start(user_key, attachment_id)
+        check_can_start(user_key, project_id, attachment_id)
     except JobRefused as exc:
         return exc.status != 429
     return True
 
 
-def after_a_place(user_key: str, attachment_id: str, then: Callable[[], None], *, until: float,
-                  stop: threading.Event) -> None:
-    """Run *then* once a job of *attachment_id* would find a place
-    (:func:`check_can_start`), looked for every :data:`PLACE_LOOK_S` on a
-    thread of its own, for the visitor the request or the run serves: so a
-    place another backend process frees is seen, which ends no job this one
-    runs (:func:`after_its_end`). At *until* (``time.monotonic``) *then* runs
-    all the same. A look that fails, as reading the places' file can on a
-    full disk or with no file left to open, is made again at the next, its
-    first failure logged. Setting *stop* ends the look, as the start of what
-    it waits for does, and so does a reset of the test rig
-    (:func:`forget_waits`)."""
+def after_a_place(user_key: str, project_id: str, attachment_id: str, then: Callable[[], None], *,
+                  until: float, stop: threading.Event) -> None:
+    """Run *then* once a job of the agent *attachment_id* of the dataflow
+    *project_id* would find a place (:func:`check_can_start`), looked for
+    every :data:`PLACE_LOOK_S` on a thread of its own, for the visitor the
+    request or the run serves: so a place another backend process frees is
+    seen, which ends no job this one runs (:func:`after_its_end`). At *until*
+    (``time.monotonic``) *then* runs all the same. A look that fails, as
+    reading the places' file can on a full disk or with no file left to
+    open, is made again at the next, its first failure logged. Setting
+    *stop* ends the look, as the start of what it waits for does, and so does
+    a reset of the test rig (:func:`forget_waits`), after which *then* does
+    not run, nor starts a job (:func:`_of_its_reset`)."""
     from utk_curio.backend.app.projects import visitor_copies
 
+    then = _of_its_reset(then)
     with _LOOKS_LOCK:
         _LOOKS.add(stop)
 
@@ -246,7 +323,7 @@ def after_a_place(user_key: str, attachment_id: str, then: Callable[[], None], *
         try:
             while not stop.wait(PLACE_LOOK_S):
                 try:
-                    found = time.monotonic() >= until or _a_place_for(user_key, attachment_id)
+                    found = time.monotonic() >= until or _a_place_for(user_key, project_id, attachment_id)
                 except Exception as exc:  # made again at the next look, until *until*
                     if not failed:
                         log.warning("A look for a place for agent job %s failed, and is made again: %s",
@@ -277,10 +354,11 @@ def forget_waits(jobs: list[Job]) -> None:
         stop.set()
 
 
-def check_can_start(user_key: str, attachment_id: str) -> None:
-    """Raise :class:`JobRefused` when a job may not start — called BEFORE the
-    caller persists any in-flight state, so a refusal leaves nothing behind."""
-    _REGISTRY.check_can_start(user_key, attachment_id)
+def check_can_start(user_key: str, project_id: str, attachment_id: str) -> None:
+    """Raise :class:`JobRefused` when a job of the agent *attachment_id* of
+    the dataflow *project_id* may not start — called BEFORE the caller
+    persists any in-flight state, so a refusal leaves nothing behind."""
+    _REGISTRY.check_can_start(user_key, _key(project_id, attachment_id))
 
 
 def start_job(
@@ -301,13 +379,16 @@ def start_job(
     inside the request. An exception in the generator becomes a terminal
     ``error`` event, never a lost job, with *redact_values* taken out of its
     text. Refused in a process that does not own the dataflow
-    (``collaboration/owner_guard.py``): only its owner runs its Solves."""
+    (``collaboration/owner_guard.py``): only its owner runs its Solves; and
+    when a wait asks for it that a reset of the test rig began after
+    (:func:`_unless_a_reset_outlived_its_wait`)."""
     owner_guard.refuse(project_id, what="a Solve")
-    return _REGISTRY.start(
-        user_key=user_key, project_id=project_id, key=attachment_id, kind=kind,
-        job_id=job_id, events=_for_the_asker(events), app_context=app_context,
-        redact_values=redact_values,
-    )
+    with _unless_a_reset_outlived_its_wait():
+        return _REGISTRY.start(
+            user_key=user_key, project_id=project_id, key=_key(project_id, attachment_id), kind=kind,
+            job_id=job_id, events=_for_the_asker(events), app_context=app_context,
+            redact_values=redact_values,
+        )
 
 
 def register_job(
@@ -319,17 +400,20 @@ def register_job(
     job_id: str,
     redact_values: dict | None = None,
 ) -> Job:
-    """Register *job_id* as the attachment's live job before the caller writes
-    the builder session that names it, so a read in between finds it live
-    (:func:`reconcile_builder_session`) and no other job starts for the
-    attachment. :func:`run_job` then drives its events, and :func:`fail_job`
-    ends it when the caller fails first. Refused in a process that does not
-    own the dataflow (``collaboration/owner_guard.py``)."""
+    """Register *job_id* as the live job of the dataflow's attachment before
+    the caller writes the builder session that names it, so a read in between
+    finds it live (:func:`reconcile_builder_session`) and no other job starts
+    for the attachment. :func:`run_job` then drives its events, and
+    :func:`fail_job` ends it when the caller fails first. Refused in a process
+    that does not own the dataflow (``collaboration/owner_guard.py``), and
+    when a wait asks for it that a reset of the test rig began after
+    (:func:`_unless_a_reset_outlived_its_wait`)."""
     owner_guard.refuse(project_id, what="a Solve")
-    return _REGISTRY.register(
-        user_key=user_key, project_id=project_id, key=attachment_id, kind=kind,
-        job_id=job_id, redact_values=redact_values,
-    )
+    with _unless_a_reset_outlived_its_wait():
+        return _REGISTRY.register(
+            user_key=user_key, project_id=project_id, key=_key(project_id, attachment_id), kind=kind,
+            job_id=job_id, redact_values=redact_values,
+        )
 
 
 def run_job(job: Job, events: Iterator[tuple[str, Any]], app_context=None) -> Job:
@@ -358,8 +442,9 @@ def after_its_end(job: Job, key: str, then: Callable[[], None]) -> bool:
     and before whoever follows the job hears that it ended; the latest *then*
     of one *key* in place of an earlier one. False, keeping nothing, when the
     job already ended. *then* runs in no app context and no request: it takes
-    its own."""
-    return _REGISTRY.after_its_end(job, key, then)
+    its own. Once a reset of the test rig began after this wait did, *then*
+    does not run, nor starts a job (:func:`_of_its_reset`)."""
+    return _REGISTRY.after_its_end(job, key, _of_its_reset(then))
 
 
 def heartbeat(job: Job) -> None:

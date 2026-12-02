@@ -101,7 +101,7 @@ def solve_node_stream(
     # Work on the node holds this Solve back (``node_work``): a build or a
     # Solve of the whole plan of a plan that holds the node would build it
     # beside this one, and so would a row's Solve of it.
-    held = agents_node_work.held_back(agents_node_work.NODE, user_key, spec, attachment_id, node_id)
+    held = agents_node_work.held_back(agents_node_work.NODE, user_key, project_id, spec, attachment_id, node_id)
     if held is not None:
         raise AgentServiceError(held, 409)
     manifest = agents_catalog._resolve_definition(user_key, record.get("coord", ""))
@@ -115,7 +115,7 @@ def solve_node_stream(
         user_key, project_id, manifest, config, agents_session._delegate_capabilities([node], templates),
     )
     try:
-        agent_jobs.check_can_start(user_key, attachment_id)
+        agent_jobs.check_can_start(user_key, project_id, attachment_id)
     except agent_jobs.JobRefused as exc:
         raise AgentServiceError(str(exc), exc.status)
     execution_id = uuid.uuid4().hex

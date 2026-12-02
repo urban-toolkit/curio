@@ -54,10 +54,11 @@ def _proposal_summary(proposal: object) -> dict | None:
     return summary
 
 
-def _live_job_payload(user_key: str, record: dict) -> dict | None:
-    """dev/115: the attachment's running background job, if this process
-    holds one — the dock's running indicator (docs/11:178)."""
-    job = agent_jobs.live_job(user_key, str(record.get("attachmentId") or ""))
+def _live_job_payload(user_key: str, project_id: str, record: dict) -> dict | None:
+    """dev/115: the running background job of the attachment *record* of the
+    dataflow *project_id*, if this process holds one — the dock's running
+    indicator (docs/11:178)."""
+    job = agent_jobs.live_job(user_key, project_id, str(record.get("attachmentId") or ""))
     return job.to_payload() if job is not None else None
 
 

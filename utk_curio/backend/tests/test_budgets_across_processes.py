@@ -314,7 +314,7 @@ class TestAnAccountsCapsAcrossProcesses:
 
         def a_third_guest_starts():
             with visitor_copies.serving("sign-in-of-a"):
-                return _refusal(functools.partial(agent_jobs.check_can_start, GUEST_KEY, f"{HERE}-a"))
+                return _refusal(functools.partial(agent_jobs.check_can_start, GUEST_KEY, f"{HERE}-a", f"{HERE}-a"))
 
         raced = race(window, two_guests_hold_a_job_each_then_die, a_third_guest_starts, monkeypatch)
         assert isinstance(raced.here, agent_jobs.JobRefused) and raced.here.status == 429, raced.here

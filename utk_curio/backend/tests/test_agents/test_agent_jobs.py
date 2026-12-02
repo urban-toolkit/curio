@@ -91,20 +91,20 @@ class TestRegistry:
                 events=_gen([("a", {}), ("done", {})], gate=gates[i]),
             ))
         with pytest.raises(agent_jobs.JobRefused) as same:
-            agent_jobs.check_can_start("u", "a0")
+            agent_jobs.check_can_start("u", "p", "a0")
         assert same.value.status == 409
         with pytest.raises(agent_jobs.JobRefused) as cap:
-            agent_jobs.check_can_start("u", "a9")
+            agent_jobs.check_can_start("u", "p", "a9")
         assert cap.value.status == 429
         # Another user is unaffected.
-        agent_jobs.check_can_start("v", "a0")
+        agent_jobs.check_can_start("v", "p", "a0")
         for g in gates:
             g.set()
         for job in jobs:
             job.thread.join(timeout=5)
-        agent_jobs.check_can_start("u", "a0")  # finished jobs free the slot
-        assert agent_jobs.live_job("u", "a0") is None
-        assert agent_jobs.latest_job("u", "a0") is jobs[0]  # replayable within the TTL
+        agent_jobs.check_can_start("u", "p", "a0")  # finished jobs free the slot
+        assert agent_jobs.live_job("u", "p", "a0") is None
+        assert agent_jobs.latest_job("u", "p", "a0") is jobs[0]  # replayable within the TTL
 
     def test_live_jobs_are_the_running_ones_of_every_user(self):
         """What a test rig's reset stops: every job still running, whoever
@@ -144,7 +144,7 @@ class TestRegistry:
         job.thread.join(timeout=5)
         assert agent_jobs.sweep_finished(now=time.time()) == 0
         assert agent_jobs.sweep_finished(now=time.time() + agent_jobs.FINISHED_TTL_SECONDS + 1) == 1
-        assert agent_jobs.latest_job("u", "a") is None
+        assert agent_jobs.latest_job("u", "p", "a") is None
 
 
 class TestWhatWaitsForAJobsEnd:
@@ -165,7 +165,7 @@ class TestWhatWaitsForAJobsEnd:
 
         def _then(name):
             def _run():
-                agent_jobs.check_can_start("u", "a")  # the job holds its attachment no more
+                agent_jobs.check_can_start("u", "p", "a")  # the job holds its attachment no more
                 ran.append((name, job.live))
             return _run
 
@@ -289,7 +289,7 @@ class TestWhatWaitsForAJobsEnd:
         gate.set()
         assert entered.wait(5), "the job's place was never given back"
         seen = (job.live, any(listed is job for listed in agent_jobs.live_jobs()),
-                agent_jobs.live_job("u", "a") is job)
+                agent_jobs.live_job("u", "p", "a") is job)
         go.set()
         job.thread.join(timeout=5)
         assert seen == (True, True, True), seen
@@ -467,7 +467,7 @@ class TestWhatWaitsForAJobsEnd:
         reset returns. Main let it start, and the reset never stopped it."""
         monkeypatch.setattr(agent_jobs, "PLACE_LOOK_S", 0.01)
         asked, go, came, answered = threading.Event(), threading.Event(), [], threading.Event()
-        agent_jobs.after_a_place("u", "b", self._a_build(asked, go, came, answered),
+        agent_jobs.after_a_place("u", "p", "b", self._a_build(asked, go, came, answered),
                                  until=time.monotonic() + 60, stop=threading.Event())
         assert asked.wait(10), "the look never found a place"
         self._reset_that_lets_it_ask_once_it_listed_the_jobs(app, monkeypatch, go, answered)
@@ -510,7 +510,7 @@ class TestEachHostedGuestsJobsCountOnTheirOwn:
 
         with visitor_copies.serving(visitor):
             try:
-                agent_jobs.check_can_start(GUEST_KEY, name)
+                agent_jobs.check_can_start(GUEST_KEY, f"copy-of-{visitor}", name)
             except agent_jobs.JobRefused as exc:
                 return exc
         return None
@@ -533,7 +533,7 @@ class TestEachHostedGuestsJobsCountOnTheirOwn:
         assert isinstance(past, agent_jobs.JobRefused) and past.status == 429, past
         assert "guests" in str(past) and "your" not in str(past), str(past)
         try:
-            agent_jobs.check_can_start("4242", "a-signed-in-users-job")
+            agent_jobs.check_can_start("4242", "a-signed-in-users-dataflow", "a-signed-in-users-job")
             users = None
         except agent_jobs.JobRefused as exc:
             users = exc
@@ -553,14 +553,15 @@ class TestALookForAPlace:
         monkeypatch.setattr(agent_jobs, "PLACE_LOOK_S", 0.01)
         looks: list = []
 
-        def _check(user_key, attachment_id):
+        def _check(user_key, project_id, attachment_id):
             looks.append(attachment_id)
             if len(looks) == 1:
                 raise OSError(24, "Too many open files")
 
         monkeypatch.setattr(agent_jobs, "check_can_start", _check)
         ran = threading.Event()
-        agent_jobs.after_a_place("4242", "a-builder", ran.set, until=time.monotonic() + 60, stop=threading.Event())
+        agent_jobs.after_a_place("4242", "p", "a-builder", ran.set, until=time.monotonic() + 60,
+                                 stop=threading.Event())
         assert ran.wait(10), f"what waited for a place never ran after {len(looks)} look(s)"
         assert len(looks) >= 2, looks
 
@@ -614,16 +615,16 @@ class TestAJobRegisteredBeforeItRuns:
             user_key="u", project_id="p", attachment_id="a", kind="solve-batch", job_id="r1",
         )
         assert job.thread is None and agent_jobs.is_live("r1")
-        assert agent_jobs.live_job("u", "a") is job
+        assert agent_jobs.live_job("u", "p", "a") is job
         with pytest.raises(agent_jobs.JobRefused) as busy:
-            agent_jobs.check_can_start("u", "a")
+            agent_jobs.check_can_start("u", "p", "a")
         assert busy.value.status == 409
         assert agent_jobs.run_job(job, _gen([("a", {}), ("done", {})], gate=gate)) is job
         gate.set()
         job.thread.join(timeout=5)
         assert job.status == "done"
         assert list(agent_jobs.subscribe(job)) == [("a", {}), ("done", {})]
-        agent_jobs.check_can_start("u", "a")  # its end frees the slot
+        agent_jobs.check_can_start("u", "p", "a")  # its end frees the slot
 
     def test_one_whose_caller_fails_before_it_runs_ends_with_the_error_and_frees_its_attachment(self):
         key = "sk-job-secret-0123456789"
@@ -633,13 +634,13 @@ class TestAJobRegisteredBeforeItRuns:
         )
         agent_jobs.fail_job(job, f"the Solve did not start: 401 for key {key}")
         assert job.status == "error" and job.finished_at is not None
-        assert not agent_jobs.is_live("r2") and agent_jobs.live_job("u", "a") is None
+        assert not agent_jobs.is_live("r2") and agent_jobs.live_job("u", "p", "a") is None
         events = list(agent_jobs.subscribe(job))
         assert len(events) == 1
         kind, message = events[0]
         assert kind == "error" and message.startswith("the Solve did not start: 401 for key")
         assert key not in message
-        agent_jobs.check_can_start("u", "a")  # nothing holds the attachment
+        agent_jobs.check_can_start("u", "p", "a")  # nothing holds the attachment
 
 
 class TestAStartAHoldRefuses:
