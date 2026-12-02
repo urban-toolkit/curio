@@ -52,6 +52,9 @@ PLAN_WAITING = "plan-waiting"
 #: and why, in the words its card and its chats say.
 SOLVE_RUNNING = "session-running"
 BUILT_ONCE_THE_SOLVE_ENDS = "the loader is built from this source once the running Solve ends"
+#: What a build that waited for a Solve says while every place among the
+#: person's background jobs is held (``_waits_for_a_place``).
+BUILT_ONCE_A_JOB_ENDS = "the loader is built from this source once one of your background jobs ends"
 
 
 def record_dataset_selection(
@@ -802,7 +805,7 @@ def _delegate_confirmed_fetch(
     except provider_config.ProviderConfigError as exc:
         return {"status": "skipped", "reason": f"the node's {builder_name} cannot start: {exc}"}
     except AgentServiceError as exc:
-        return {"status": "skipped", "reason": str(exc)}
+        return {"status": "skipped", "reason": str(exc), "httpStatus": exc.status}
     except Exception:  # noqa: BLE001 — a selection is recorded regardless
         log.warning("Could not delegate the fetch for node %s", node_id, exc_info=True)
         return {"status": "skipped", "reason": "the build could not be started"}
@@ -858,7 +861,12 @@ def _built_once_it_ends(user_key: str, project_id: str, finder: str | None, node
     which waits again for a Solve that runs then), in the request that picked,
     taken on again (``askers.as_asked``), for the visitor who picked, in a
     context of the app, and only while the Finder's record still holds that
-    pick: a pick recorded since builds from its own."""
+    pick: a pick recorded since builds from its own. Refused a place among
+    the person's background jobs, it waits again, for the end of one of
+    theirs (:func:`_waits_for_a_place`). The Finder's record then says what
+    came of it (``next``, :func:`_what_comes_next`), as after a pick outside
+    a Solve: the builder writing the loader, what it waits for, or why the
+    build could not start."""
     taken = agents_askers.asking()
 
     def _build() -> None:
@@ -868,11 +876,32 @@ def _built_once_it_ends(user_key: str, project_id: str, finder: str | None, node
             outcome = _delegate_confirmed_fetch(
                 user_key, project_id, node_id, rows, state, guest=guest, finder=finder,
             ) or {}
-            if outcome.get("status") not in ("delegating", SOLVE_RUNNING):
+            if outcome.get("status") == SOLVE_RUNNING:
+                return
+            if outcome.get("httpStatus") == 429 and _waits_for_a_place(user_key, node_id, built):
+                after = _sentence(BUILT_ONCE_A_JOB_ENDS)
+            else:
+                after = _what_comes_next(user_key, rows, state, outcome, None)
+            if outcome.get("status") != "delegating":
                 log.warning("The build of node %s from its pick did not start once the Solve ended: %s",
                             node_id, outcome.get("reason") or outcome.get("status"))
+            if finder:
+                _keep_what_comes_next(user_key, project_id, finder, state, after)
 
-    return job_registry.in_app_context(visitor_copies.carrying(_build))
+    built = job_registry.in_app_context(visitor_copies.carrying(_build))
+    return built
+
+
+def _waits_for_a_place(user_key: str, node_id: str, then) -> bool:
+    """Whether a background job of the person *user_key* runs in this
+    process, *then*, the build of the loader *node_id* refused a place among
+    their jobs (``agent_jobs.MAX_ACTIVE_JOBS_PER_USER``), then waiting for its
+    end (``agent_jobs.after_its_end``) to start again. False when none does,
+    as when the jobs that hold their places run in another backend process."""
+    return any(
+        agents_agent_jobs.after_its_end(job, f"the build of {node_id} from its pick", then)
+        for job in agents_agent_jobs.live_jobs() if job.user_key == user_key
+    )
 
 
 def _still_picked(user_key: str, project_id: str, finder: str | None, state: dict) -> bool:

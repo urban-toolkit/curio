@@ -456,9 +456,9 @@ class VerifiedRounds:
             ),
         }
         if self.is_data_loading and self.grounding_ctx is not None:
+            confirmed = source_grounding.picks_listed(self.confirmed_source, self.grounding_ctx)
             # dev/114's seventh DEC-063 application, on every caller.
             inputs["sourceGrounding"] = agents_grounding._source_grounding_inputs(self.grounding_ctx)
-            confirmed = source_grounding.picks_listed(self.confirmed_source, self.grounding_ctx)
             if confirmed is not None:
                 # dev/126: the source the USER confirmed on this node —
                 # handed over, not inferred from what was verified once; of

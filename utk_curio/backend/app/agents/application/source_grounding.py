@@ -1411,13 +1411,20 @@ def picks_listed(confirmed: object, ctx: GroundingContext | None) -> object:
     only the catalog picks the Data Catalog lists, as the gate's last read of
     the listing again gave it, the read it refuses code that leaves a pick
     out by (``GroundingContext.listed_now``, :func:`_picks_left_out`), else
-    as *ctx* read it; it reads nothing itself. A pick the listing no longer
-    holds, such as a dataset deleted since, is one no code can load. None
-    when no pick is left; *confirmed* itself when it holds no catalog pick,
-    or the listing could not be read."""
+    as *ctx* read it. With no such read yet, a pick *ctx*'s listing does not
+    hold, such as a download that landed since, has the listing read again
+    first, once, and kept in *ctx* as the gate keeps it
+    (:func:`_read_catalog_for`), so what the builder is handed of the
+    listing (``grounding._source_grounding_inputs``), read after, holds it
+    too. A pick the listing no longer holds, such as a dataset deleted since,
+    is one no code can load. None when no pick is left; *confirmed* itself
+    when it holds no catalog pick, or the listing could not be read."""
     picks = confirmed.get("picks") if isinstance(confirmed, dict) else None
-    if ctx is None or not confirmed_dataset_ids(confirmed):
+    picked = confirmed_dataset_ids(confirmed)
+    if ctx is None or not picked:
         return confirmed
+    if ctx.listed_now is None:
+        _read_catalog_for([], ctx, picked)
     if ctx.listed_now is None and not ctx.catalog_read:
         return confirmed
     listed = {bare_dataset_id(dataset_id)
@@ -2195,20 +2202,22 @@ def _import_refusals(code: object, ctx: GroundingContext) -> list[str]:
     return refusals
 
 
-def _read_catalog_for(refs: list[SourceRef], ctx: GroundingContext) -> object:
+def _read_catalog_for(refs: list[SourceRef], ctx: GroundingContext, picked: object = None) -> object:
     """When *refs* name a Data Catalog id *ctx* does not hold, or the user
-    picked for the loader a dataset it does not hold (``picked_dataset_ids``,
-    read bare), and *ctx* can read its catalog again (``read_catalog``),
-    *ctx* also holds what the catalog lists now: a dataset added since it was
-    read, by the Dataset Finder's Apply, an install or a download that landed
-    between two of a Solve's nodes, is judged as one it held. A read that
+    picked for the loader a dataset it does not hold (*picked*, else
+    ``picked_dataset_ids``, read bare), and *ctx* can read its catalog again
+    (``read_catalog``), *ctx* also holds what the catalog lists now: a
+    dataset added since it was read, by the Dataset Finder's Apply, an
+    install or a download that landed between two of a Solve's nodes, is
+    judged as one it held. A read that
     fails leaves *ctx* as it was. Gives what it read again
     (:func:`_read_again`, None for a read that fails), or :data:`_NOT_READ`."""
     if ctx.read_catalog is None:
         return _NOT_READ
     held = {bare_dataset_id(dataset_id) for dataset_id in ctx.catalog_ids}
     if all(ref.literal in ctx.catalog_ids for ref in refs if ref.kind == "catalog-id") and all(
-        bare_dataset_id(dataset_id) in held for dataset_id in ctx.picked_dataset_ids
+        bare_dataset_id(dataset_id) in held
+        for dataset_id in (ctx.picked_dataset_ids if picked is None else picked)
     ):
         return _NOT_READ
     read = _read_again(ctx)
