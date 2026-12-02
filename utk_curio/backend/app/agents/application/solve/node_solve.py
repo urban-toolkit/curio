@@ -426,7 +426,7 @@ def _run_node_loop(
         ),
         # dev/133: an empty result is a failed round here too — the
         # per-node Solve is where the owner presses "solve this node".
-        result_summary_fn=agents_session._artifact_summary_fn(),
+        result_summary_fn=agents_session._artifact_summary_fn(keys),
         exec_user_key=user_key,
         acting_user=acting_user,
         # The datasets the loader it builds reads join its dataflow.

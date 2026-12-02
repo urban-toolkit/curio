@@ -294,7 +294,7 @@ class SolveBatch:
         """What this Solve reads of an artifact its runs made, alike as a
         node's result and as the rows a dependent is handed of it: its shape
         and first rows, holding none of the saved keys of whoever asked for
-        the Solve (``upstream_schema.without_keys``); None when either cannot
+        the Solve (``upstream_schema.summarize``); None when either cannot
         be read."""
         if artifact_id in self.schema_cache:
             return self.schema_cache[artifact_id]
@@ -303,11 +303,9 @@ class SolveBatch:
         summary = None
         try:
             preview = _runner.load_artifact_preview(artifact_id)
-            summary = agents_upstream_schema.without_keys(
-                agents_upstream_schema.summarize(preview),
-                agents_grounding._saved_key_values(
-                    agents_grounding._keys_of(self.solve_ground, self.user_key, self.acting_user)),
-            ) if preview else None
+            summary = agents_upstream_schema.summarize(preview, agents_grounding._saved_key_values(
+                agents_grounding._keys_of(self.solve_ground, self.user_key, self.acting_user),
+            )) if preview else None
         except Exception:  # noqa: BLE001
             log.warning("Could not describe artifact %s", artifact_id, exc_info=True)
         self.schema_cache[artifact_id] = summary

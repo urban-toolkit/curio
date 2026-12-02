@@ -467,7 +467,8 @@ def test_the_lines_of_a_run_handed_no_key_are_as_printed():
 def test_only_a_printed_line_a_reading_could_change_is_read(monkeypatch, limit):
     """A line with no escape that a reading changes, and no short key in
     it, is kept as printed: no reading of it is made. A line with one is
-    read by the rule for a kept text."""
+    read by the rule for a kept text, and so is the mark it puts in the
+    line, which must hold no key either."""
     read = []
     held_name = redaction._held_name
 
@@ -481,7 +482,7 @@ def test_only_a_printed_line_a_reading_could_change_is_read(monkeypatch, limit):
     pin = f"the pin is {PLAIN_SHORT} here"
     lines = redaction.redact_lines("\n".join([*plain, escaped, pin]), {"pin": PLAIN_SHORT}, limit=limit)
     assert lines == [*plain, escaped, "the pin is «redacted:pin» here"]
-    assert read == [escaped, "the pin is «redacted:pin» here"]
+    assert read == [escaped, "«redacted:pin»", "the pin is «redacted:pin» here"]
 
 
 def test_the_lines_of_a_run_handed_no_key_are_not_read_one_at_a_time(monkeypatch):

@@ -685,7 +685,7 @@ def run_through_node(
             # Sandbox down / transport error: infrastructure, never the node.
             # Its words, kept by the one rule for a kept text, holding none of
             # the run's keys, and never empty.
-            report["infrastructure"] = redaction.kept_line(exc, secrets, 300)
+            report["infrastructure"] = redaction.kept_line(exc, secrets, 300).strip() or type(exc).__name__
             report["error"] = f"sandbox unreachable: {report['infrastructure']}"
             return report
         duration_ms = int((time.monotonic() - t0) * 1000)

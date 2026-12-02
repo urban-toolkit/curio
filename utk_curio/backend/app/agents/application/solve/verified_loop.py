@@ -1167,9 +1167,11 @@ class VerifiedRounds:
         """What each dataset the round's own code reads holds in its first
         rows (``DatasetPreviewService.first_rows``), as many as an input's
         summary samples, summarized as an input is
-        (``upstream_schema.table_of_rows``): read by the paths the round
+        (``upstream_schema.table_of_rows``), without the saved keys of
+        whoever asked, as its result is read: read by the paths the round
         looked up, a layer group's by its layers'. The datasets its slice
-        reads above the node are its inputs', which their rows describe."""
+        reads above the node are its inputs', which their rows describe.
+        None of them when the keys cannot be read."""
         from utk_curio.backend.app.datasets.domain.code_refs import dataset_ids_in_code
         from utk_curio.backend.app.datasets.domain.layer_group import ids_read
         from utk_curio.backend.app.datasets.service import DatasetPreviewService
@@ -1179,13 +1181,19 @@ class VerifiedRounds:
         reader = DatasetPreviewService()
         summaries: list[dict] = []
         code = node_run_code({**self.node, "content": self.candidate})
+        try:
+            keys = agents_grounding._saved_key_values(
+                agents_grounding._keys_of(self.grounding_base, self.user_key, self.acting_user),
+            )
+        except Exception:  # noqa: BLE001 - no keys read, no dataset described
+            return []
         for dataset_id in ids_read(dataset_ids_in_code(code), formats):
             if not paths.get(dataset_id):
                 continue
             entry = formats.get(dataset_id)
             fmt = entry.get("format") if isinstance(entry, dict) else None
             rows = reader.first_rows(paths[dataset_id], fmt, limit=upstream_schema.MAX_SAMPLE_ROWS)
-            summary = upstream_schema.table_of_rows(rows)
+            summary = upstream_schema.table_of_rows(rows, keys)
             if summary is not None:
                 summaries.append(summary)
         return summaries

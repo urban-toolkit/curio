@@ -674,9 +674,12 @@ def _batch_deadline_spent(started: float, deadline_s: int) -> bool:
     return (time.monotonic() - started) >= deadline_s
 
 
-def _artifact_summary_fn():
+def _artifact_summary_fn(keys_account: str | None = None):
     """A memoized ``artifact id -> shape summary`` reader (dev/127's preview +
-    dev/133's emptiness check), for a caller with no batch-wide cache."""
+    dev/133's emptiness check), for a caller with no batch-wide cache: each
+    summary holds none of the saved keys of the account *keys_account*,
+    whoever asked (``grounding._keys_of``), as a Solve's batch reads its
+    nodes' results; None when they cannot be read."""
     cache: dict = {}
 
     def _summary(artifact_id: str) -> dict | None:
@@ -687,7 +690,8 @@ def _artifact_summary_fn():
         summary = None
         try:
             preview = _runner.load_artifact_preview(artifact_id)
-            summary = upstream_schema.summarize(preview) if preview else None
+            keys = agents_grounding._saved_key_values(keys_account) if keys_account else None
+            summary = upstream_schema.summarize(preview, keys) if preview else None
         except Exception:  # noqa: BLE001
             log.warning("Could not describe artifact %s", artifact_id, exc_info=True)
         cache[artifact_id] = summary
