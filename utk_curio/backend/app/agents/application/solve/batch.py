@@ -1850,15 +1850,18 @@ class SolveBatch:
         for each read of the listing the batch keeps: its template, and the
         dataflow's datasets as the batch's last read that worked gave them
         (the grounding base, :meth:`_read_the_data_catalog_again`), since a
-        worker holds no request."""
-        if node_id not in self.dataflow_blocks:
+        worker holds no request. Another node's thread may keep a read and set
+        the blocks anew meanwhile, so the block is read from the blocks this
+        call found."""
+        blocks = self.dataflow_blocks
+        if node_id not in blocks:
             node = self.nodes_by_id.get(node_id) or {}
-            self.dataflow_blocks[node_id] = agents_dataflow_block.compose(
+            blocks[node_id] = agents_dataflow_block.compose(
                 self.user_key, self.project_id, node_type=node.get("type"),
                 datasets=self.solve_ground.get("dataflow_datasets"), user=self.acting_user,
                 keys=agents_grounding._keys_of(self.solve_ground, self.user_key, self.acting_user),
             )
-        return self.dataflow_blocks[node_id]
+        return blocks[node_id]
 
     def _worker_inputs(self, node_id: str, node: dict, wave_spec: dict, upstream_outputs) -> dict:
         inputs = {

@@ -277,8 +277,8 @@ class GroundingContext:
     requested_dataset_ids: set[str] = field(default_factory=set)
     #: The catalog rows the user picked for a loader on its Dataset Finder's
     #: card, as its confirmed source names them (``confirmed_dataset_ids``):
-    #: its code loads every one of them (:func:`_picks_left_out`). Empty
-    #: holds the code to no pick.
+    #: its code loads every one of them the Data Catalog lists
+    #: (:func:`_picks_left_out`). Empty holds the code to no pick.
     picked_dataset_ids: frozenset[str] = frozenset()
     #: The engine the node's code runs in (:func:`code_engine`): a function
     #: of the functions page another engine has is refused in it. None, for a
@@ -1877,8 +1877,15 @@ def _picks_left_out(refs: list[SourceRef], calls: list[FunctionCall], ctx: Groun
     (:func:`bare_dataset_id`). No source is missing, so the refusal is the
     code's own (:func:`failure_kind`). A read whose chip the gate could not
     resolve may load any pick, so code that holds one is not judged, as #411's
-    check does not judge it. None for code that loads every pick."""
-    picked = {bare_dataset_id(dataset_id): dataset_id for dataset_id in sorted(ctx.picked_dataset_ids)}
+    check does not judge it. A pick the Data Catalog no longer lists, as
+    *ctx* holds it once read again for it (:func:`_read_catalog_for`), such as
+    a dataset deleted since, is one no code can load, and the code is not
+    held to it. Empty for code that loads every pick."""
+    listed = {bare_dataset_id(dataset_id) for dataset_id in ctx.catalog_ids}
+    picked = {
+        bare_dataset_id(dataset_id): dataset_id for dataset_id in sorted(ctx.picked_dataset_ids)
+        if bare_dataset_id(dataset_id) in listed
+    }
     if not picked or any(call.kind in DATA_CATALOG_KINDS and call.unresolved for call in calls):
         return []
     read: set[str] = set()
@@ -2143,14 +2150,19 @@ def _import_refusals(code: object, ctx: GroundingContext) -> list[str]:
 
 
 def _read_catalog_for(refs: list[SourceRef], ctx: GroundingContext) -> None:
-    """When *refs* name a Data Catalog id *ctx* does not hold and *ctx* can
-    read its catalog again (``read_catalog``), *ctx* also holds what the
-    catalog lists now: a dataset added since it was read, by the Dataset
-    Finder's Apply or an install between two of a Solve's nodes, is judged as
-    one it held. A read that fails leaves *ctx* as it was."""
+    """When *refs* name a Data Catalog id *ctx* does not hold, or the user
+    picked for the loader a dataset it does not hold (``picked_dataset_ids``,
+    read bare), and *ctx* can read its catalog again (``read_catalog``),
+    *ctx* also holds what the catalog lists now: a dataset added since it was
+    read, by the Dataset Finder's Apply, an install or a download that landed
+    between two of a Solve's nodes, is judged as one it held. A read that
+    fails leaves *ctx* as it was."""
     if ctx.read_catalog is None:
         return
-    if all(ref.literal in ctx.catalog_ids for ref in refs if ref.kind == "catalog-id"):
+    held = {bare_dataset_id(dataset_id) for dataset_id in ctx.catalog_ids}
+    if all(ref.literal in ctx.catalog_ids for ref in refs if ref.kind == "catalog-id") and all(
+        bare_dataset_id(dataset_id) in held for dataset_id in ctx.picked_dataset_ids
+    ):
         return
     try:
         read = ctx.read_catalog()
