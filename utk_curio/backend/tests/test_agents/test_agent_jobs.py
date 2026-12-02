@@ -256,12 +256,43 @@ class TestWhatWaitsForAJobsEnd:
         ending = threading.Thread(target=agent_jobs.release_job, args=(job,), daemon=True)
         ending.start()
         assert entered.wait(5), "the job's place was never given back"
-        later = threading.Timer(0.2, go.set)
+        later = threading.Timer(1.0, go.set)
         later.start()
         seen = agent_jobs.after_its_end(job, "the loader", lambda: None)
         assert (seen, given_back) == (False, [True]), (seen, given_back)
         ending.join(timeout=5)
         later.join(timeout=5)
+
+    def test_a_job_is_live_until_its_place_is_given_back(self):
+        """From this step's fourth review: a job is live until its place is
+        given back, to a reader that takes no lock of it too (``live_jobs``,
+        ``live_job``), as a build refused a place lists the user's jobs to
+        wait for, and a pick asks whether a Solve runs. In a start of several
+        backend processes, a job seen ended with its place still held was
+        missed by both: the build said it could not start, and the pick
+        started a build that place could refuse. The fourth review's head
+        marked the job ended before it gave its place back."""
+        gate = threading.Event()
+        job = agent_jobs.start_job(
+            user_key="u", project_id="p", attachment_id="a", kind="solve-batch", job_id="w6",
+            events=_gen([("a", {}), ("done", {})], gate=gate),
+        )
+        entered, go = threading.Event(), threading.Event()
+
+        class _APlaceOfTheStart:
+            def release(self):
+                entered.set()
+                go.wait(5)
+
+        job.place = _APlaceOfTheStart()
+        gate.set()
+        assert entered.wait(5), "the job's place was never given back"
+        seen = (job.live, any(listed is job for listed in agent_jobs.live_jobs()),
+                agent_jobs.live_job("u", "a") is job)
+        go.set()
+        job.thread.join(timeout=5)
+        assert seen == (True, True, True), seen
+        assert not job.live
 
 
 class TestReconcileBuilderSession:
