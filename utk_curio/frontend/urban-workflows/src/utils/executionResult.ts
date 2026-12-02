@@ -10,7 +10,7 @@ import { formatDate, mapTypes } from "./formatters";
 const STDOUT_CAP = 4000;
 
 /** White space as the server reads it, Python's `\s`, where it cuts a kept text. */
-const SERVER_SPACE = /[\t\n\v\f\r \x1c-\x1f\x85   -     　]/;
+const SERVER_SPACE = /[\t\n\v\f\r \x1c-\x1f\x85\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/;
 
 /**
  * At most the last `cap` characters of `text`, from just past white space as
