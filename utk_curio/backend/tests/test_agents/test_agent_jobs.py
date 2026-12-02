@@ -455,6 +455,31 @@ class TestEachHostedGuestsJobsCountOnTheirOwn:
         assert users is None, f"a signed-in user's job counted in the guests' bound: {users}"
 
 
+class TestALookForAPlace:
+    """Step 5.44, item 6: a build that waits for a place in a start of several
+    backend processes looks for one every ``PLACE_LOOK_S``
+    (``agent_jobs.after_a_place``)."""
+
+    def test_a_look_that_fails_looks_again(self, monkeypatch):
+        """The review of step 5.44: a look fails once, as reading the places'
+        file can on a full disk or with no file left to open; the next look
+        finds a place, and what waits for it runs. The look ended at the
+        failure, and what waited for a place never ran."""
+        monkeypatch.setattr(agent_jobs, "PLACE_LOOK_S", 0.01)
+        looks: list = []
+
+        def _check(user_key, attachment_id):
+            looks.append(attachment_id)
+            if len(looks) == 1:
+                raise OSError(24, "Too many open files")
+
+        monkeypatch.setattr(agent_jobs, "check_can_start", _check)
+        ran = threading.Event()
+        agent_jobs.after_a_place("4242", "a-builder", ran.set, until=time.monotonic() + 60, stop=threading.Event())
+        assert ran.wait(10), f"what waited for a place never ran after {len(looks)} look(s)"
+        assert len(looks) >= 2, looks
+
+
 class TestReconcileBuilderSession:
     def test_solving_without_a_live_execution_becomes_interrupted(self):
         session = {"phase": "solving", "solveExecutionId": "dead", "solvingSince": 1.0,

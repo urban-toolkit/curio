@@ -6,9 +6,9 @@ ends, and a build refused a place among the user's background jobs then waits
 for one. Its review left these cases, each named by its item:
 
 1. a job that ends between the build's refused start and its look at the
-   user's jobs leaves a place free, and the build starts; a build refused
-   again and again while a place is free says, in the end, that it could not
-   start;
+   user's jobs, or as the build lists them, leaves a place free, and the
+   build starts; a build refused again and again while a place is free says,
+   in the end, that it could not start;
 2. a Solve that ends before the pick told the card what comes of it leaves
    the card saying the builder writes the loader;
 3. a build that starts again and meets a newer Solve says nothing after it
@@ -36,8 +36,11 @@ from __future__ import annotations
 import threading
 import uuid
 
+from utk_curio.backend.app.agents.application import attachments
 from utk_curio.backend.app.agents.application import dataset_resolution as dr
 from utk_curio.backend.app.agents.infrastructure import agent_jobs
+from utk_curio.backend.app.collaboration import dataflow_docs
+from utk_curio.backend.app.projects import storage as projects_storage
 from utk_curio.backend.tests._support.agent_routes import _auth
 from utk_curio.backend.tests.test_agents.test_a_loader_loads_every_pick import (
     _a_job_until,
@@ -115,6 +118,17 @@ def _delegated(answer: dict) -> str | None:
     return ((answer.get("body") or {}).get("delegated") or {}).get("status")
 
 
+def _a_plan_of(h, attachment_id: str, node_ids: dict) -> None:
+    """The agent *attachment_id* holds a plan of its own, whose ledger names
+    *node_ids* (``{ref: node id}``, ``builderSession.nodeIds``), as a plan
+    it made and landed would, written under the dataflow's spec lock."""
+    with projects_storage.spec_write_lock(h.ukey, h.pid):
+        spec = dataflow_docs.live(h.ukey, h.pid)
+        record = attachments.get_attachment(spec, attachment_id)
+        record["builderSession"] = {**dict(record.get("builderSession") or {}), "nodeIds": dict(node_ids)}
+        dataflow_docs.write(h.ukey, h.pid, spec, dataflow_docs.person(h.ukey, "edit"))
+
+
 class TestAPickWhileWorkRunsOnItsLoader:
     """A pick made while a Solve runs on its loader is built once that Solve
     ends, as a pick outside a Solve is built at once."""
@@ -183,6 +197,47 @@ class TestAPickWhileWorkRunsOnItsLoader:
         assert job is not None, f"the build waited though a place was free: {_said(h)!r}"
         assert second.live, "the second job ended before the build started"
         assert h.node_content(h.load) == _reads_each(picked), h.node_content(h.load)
+
+    def test_a_job_that_ends_as_the_build_lists_the_jobs_to_wait_for_leaves_it_a_place(
+        self, client, user_and_token, tmp_curio, monkeypatch, request
+    ):
+        """Item 1, the review of step 5.44: once the Solve ends, every place is
+        held while another job of the user's runs, so the loader's build is
+        refused one. That job ends as the build lists the jobs to wait for,
+        before it waits for its end, which is over by then. The build looks for
+        a place once its waits are set, finds one, and starts. With no look
+        then, it waited for an end that had come and gone, and nothing built
+        the loader."""
+        h, picked = _ready(client, user_and_token, monkeypatch)
+        builder = h.node_builder_attachment_id()
+        solve, solve_free = _a_job_of(h, request, h.att, "solve-batch")
+        other, other_free = _a_job_of(h, request, "another-job-of-theirs", "solve-node")
+        check = agent_jobs.check_can_start
+        holding = agent_jobs.live_jobs_holding
+        listed: list = []
+
+        def _no_place_while_the_other_runs(user_key, attachment_id):
+            if attachment_id == builder and other.live:
+                raise agent_jobs.JobRefused(AT_THE_CAP, 429)
+            check(user_key, attachment_id)
+
+        def _listed_as_the_other_ends(*args, **kwargs):
+            jobs = holding(*args, **kwargs)
+            if not listed:
+                listed.append(list(jobs))
+                _ends(other, other_free)
+            return jobs
+
+        monkeypatch.setattr(agent_jobs, "check_can_start", _no_place_while_the_other_runs)
+        monkeypatch.setattr(agent_jobs, "live_jobs_holding", _listed_as_the_other_ends)
+        answer = _a_pick_of(h, picked)()
+        assert _delegated(answer) == "session-running", answer
+        _ends(solve, solve_free)
+        assert listed and other in listed[0], f"the build never listed the job that held the place: {listed}"
+        job = _built(h)
+        assert job is not None, f"nothing built the loader though a place was free: {_said(h)!r}"
+        assert h.node_content(h.load) == _reads_each(picked), h.node_content(h.load)
+        assert _said(h) == WRITING, _said(h)
 
     def test_a_build_refused_again_and_again_while_a_place_is_free_says_it_could_not_start(
         self, client, user_and_token, tmp_curio, monkeypatch, request
@@ -350,9 +405,13 @@ class TestAPickWhileWorkRunsOnItsLoader:
         self, client, user_and_token, tmp_curio, monkeypatch, request
     ):
         """Item 8: a Solve of another plan runs on the dataflow, one that does
-        not hold the loader, as the user picks. The pick builds the loader at
-        once, as a pick outside a Solve does. Main held every pick back while
-        any Solve ran."""
+        not hold the loader but holds the node it feeds, as the user picks.
+        The pick builds the loader at once, as a pick outside a Solve does.
+        Main held every pick back while any Solve ran. The review of step
+        5.44: the other agent holds a plan, so its Solve is one the rule
+        reads, whose plan names no loader."""
+        from utk_curio.backend.app.agents.application.solve import node_work
+
         h, picked = _ready(client, user_and_token, monkeypatch)
         r = h.client.post(
             f"/api/agents/projects/{h.pid}/attachments",
@@ -360,7 +419,9 @@ class TestAPickWhileWorkRunsOnItsLoader:
         )
         assert r.status_code in (200, 201), r.get_data(as_text=True)
         another_plan = r.get_json()["attachmentId"]
+        _a_plan_of(h, another_plan, {"stats": h.stats})
         _a_job_of(h, request, another_plan, "solve-batch")
+        assert node_work.batch_over(h.ukey, h.spec(), h.stats), "the other plan's Solve runs on no node of it"
         answer = _a_pick_of(h, picked)()
         assert _delegated(answer) == "delegating", answer
         job = _built(h)
