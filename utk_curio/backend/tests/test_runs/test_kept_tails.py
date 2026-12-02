@@ -383,7 +383,7 @@ def test_what_a_tab_says_is_kept_from_its_start_however_long_it_is(
     # Read no further than its start and the longest form of the key.
     reach = max(len(form) for form in redaction.written_forms(PLAIN_SHORT))
     bound = max(runs.TAIL_CHARS, runtime_journal.BROWSER_MESSAGE_CHARS) + reach
-    assert all(length <= bound for length in lengths), max(lengths)
+    assert lengths and all(length <= bound for length in lengths), max(lengths or [0])
 
 
 def test_a_tabs_report_settles_its_step_when_its_dataflow_cannot_be_read(
@@ -405,6 +405,6 @@ def test_a_tabs_report_settles_its_step_when_its_dataflow_cannot_be_read(
     assert resp.status_code == 200, resp.get_data(as_text=True)
     db.session.rollback()
     step = DataflowRunStep.query.filter_by(run_id=run_id, node_id="a").one()
-    assert step.status == "error"
-    assert _said(client, token, run_id, resp.get_json())["status"] == "error"
-    assert not redaction.holds(step.stderr_tail or "", [PLAIN_SHORT])
+    said = _said(client, token, run_id, resp.get_json())
+    assert step.status == said["status"] == "error"
+    assert not step.stderr_tail and not said["stderrTail"]

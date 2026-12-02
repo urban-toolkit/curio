@@ -850,6 +850,37 @@ class TestKeptTails:
         assert outcome["attempts"][0]["kind"] == "execution-error"
         self._holds_none(inputs[0]["validationError"], "the error the correction is told")
 
+    def test_what_a_correction_is_told_of_its_runs_result_holds_no_key_the_run_was_handed(self, app, tmp_curio):
+        from utk_curio.backend.tests._support.short_keys import PLAIN_SHORT
+
+        looked = []
+
+        def summary(artifact_id):
+            # The first run's result has a column it left null, named as the
+            # key is; the next run's fills it.
+            looked.append(artifact_id)
+            null = len(looked) == 1
+            return {
+                "kind": "table", "rowCount": 2,
+                "columns": [{"name": "community", "dtype": "str"},
+                            {"name": PLAIN_SHORT, "dtype": "unknown" if null else "int"}],
+                "sampleRows": [{"community": "Loop", PLAIN_SHORT: None if null else 1},
+                               {"community": "Hyde Park", PLAIN_SHORT: None if null else 2}],
+            }
+
+        keyed = self.NAMES + "df = input_0[0]\nreturn df"
+        node = {"id": "n1", "type": CA, "goal": "stats", "content": ""}
+        exec_fn = _Exec()
+        _events, outcome, inputs = _rounds(
+            app, node, replies=[keyed, "# once more\n" + keyed, "df = input_0[0]\nreturn df"], exec_fn=exec_fn,
+            secrets_fn=self._keys, result_summary_fn=summary,
+        )
+        assert exec_fn.calls[0].get("secrets") == {"pin": PLAIN_SHORT}
+        assert [a["kind"] for a in outcome["attempts"]][:2] == ["empty-result", "repeated-attempt"]
+        self._holds_none(inputs[1]["validationError"], "the error the correction is told")
+        self._holds_none(outcome["attempts"][1]["detail"], "what the trail keeps of the repeat")
+        self._holds_none(inputs[2]["validationError"], "the error the correction after the repeat is told")
+
     def test_keeping_a_failure_marks_no_key_used(self, app, tmp_curio):
         from utk_curio.backend.app.users.connection_keys import default_store
         from utk_curio.backend.tests._support.short_keys import cut_on_it
