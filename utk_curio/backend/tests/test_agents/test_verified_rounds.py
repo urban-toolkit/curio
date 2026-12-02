@@ -1386,6 +1386,123 @@ class TestKeptTails:
             for key in (PLAIN_SHORT, later, "n3w5"):
                 assert not redaction.holds(text, [key]), f"{name}: {text[:80]!r}"
 
+    @staticmethod
+    def _named_then(form, size, limit):
+        """A text that holds both of :meth:`_always`'s keys whole near its
+        start, then a key in *form* where a cut to its first *limit*
+        characters falls."""
+        from utk_curio.backend.tests._support.short_keys import LONG, PLAIN_SHORT, at_the_cut
+
+        named = f"refused for {PLAIN_SHORT} and {LONG} "
+        return named + at_the_cut(form, size, limit - len(named))
+
+    @pytest.mark.parametrize("form", CUT_FORMS)
+    def test_what_a_failed_generation_keeps_holds_no_key(self, app, tmp_curio, form):
+        node = {"id": "n1", "type": CA, "goal": "stats", "content": ""}
+        with app.test_request_context():
+            loop = self._loop(node)
+            loop.previous_keys = self._always([])
+            loop.rounds_used = 2
+            loop._generation_failed(self._named_then(form, 900, 300))
+        self._holds_no_key(loop.verdict_result["evidence"]["detail"], "what the failure keeps")
+        self._holds_no_key(loop.attempts[-1]["detail"], "the attempt's detail")
+
+    @pytest.mark.parametrize("form", CUT_FORMS)
+    def test_what_a_validation_that_raised_keeps_holds_no_key(self, app, tmp_curio, monkeypatch, form):
+        from utk_curio.backend.app.agents.application.solve import verified_loop
+
+        said = self._named_then(form, 900, 300)
+
+        def raises(*args, **kwargs):
+            raise RuntimeError(said)
+
+        monkeypatch.setattr(verified_loop.agents_validation, "validate_candidate", raises)
+        node = {"id": "n1", "type": CA, "goal": "stats", "content": ""}
+        with app.test_request_context():
+            loop = self._loop(node)
+            _events, result = _drive(loop._validate_with(None, "x = 1", self._always([]), None, None))
+        assert result["verdict"] == "infrastructure", result
+        self._holds_no_key(result["evidence"]["detail"], "what the validation's failure keeps")
+
+    @pytest.mark.parametrize("form", CUT_FORMS)
+    def test_why_a_document_was_not_checked_holds_no_key(self, app, tmp_curio, monkeypatch, form):
+        from utk_curio.backend.app.agents.application.solve import verified_loop
+
+        why = self._named_then(form, 900, 300)
+        monkeypatch.setattr(verified_loop.document_validation, "validate",
+                            lambda *args, **kwargs: {"status": "unchecked", "why": why})
+        node = {"id": "n1", "type": VEGA, "goal": "Community chart", "content": ""}
+        with app.test_request_context():
+            loop = self._loop(node)
+            loop._resolved_document = lambda grammar: ("{}", None)
+            loop.secrets = self._always([])
+            loop.candidate = "{}"
+            loop.verdict_result = {"verdict": "not-executable", "evidence": {}}
+            _drive(loop._document_check())
+        self._holds_no_key(loop.verdict_result["evidence"]["documentUnchecked"], "why it was not checked")
+
+    @pytest.mark.parametrize("form", CUT_FORMS)
+    @pytest.mark.parametrize("wait, limit", [
+        ("download", 160), ("install", 160), ("search", 160), ("pick", 160), ("pick", 2000),
+    ])
+    def test_what_a_wait_for_a_source_keeps_holds_no_key(self, app, tmp_curio, wait, limit, form):
+        from utk_curio.backend.tests._support.short_keys import at_the_cut
+
+        node = {"id": "n1", "type": DL, "goal": "load the community area boundaries", "content": ""}
+        with app.test_request_context():
+            loop = self._loop(node)
+            waiting = loop._awaiting_source(
+                {"detail": at_the_cut(form, 3000, limit), "wait": wait}, rounds=0, after=None, stopped_by=None,
+            )
+        kept = waiting["roundsTrace"] if limit == 160 else [waiting["evidence"]["detail"]]
+        for text in kept:
+            self._holds_no_key(text, "what the wait keeps")
+
+    @pytest.mark.parametrize("form", CUT_FORMS)
+    @pytest.mark.parametrize("place", [
+        "said first", "found nothing first", "said after", "said in the trail after", "awaits a pick after",
+        "awaits another search",
+    ])
+    def test_what_a_loader_keeps_of_its_source_holds_no_key(self, app, tmp_curio, place, form):
+        from utk_curio.backend.tests._support.short_keys import at_the_cut
+
+        long_cut = place in ("found nothing first", "said after")
+        said = at_the_cut(form, 1500, 600) if long_cut else at_the_cut(form, 600, 160)
+        state = {
+            "said first": {"state": "unresolved", "discovery": "unavailable", "detail": said},
+            "said after": {"state": "unresolved", "detail": said},
+            "said in the trail after": {"state": "unresolved", "detail": said},
+            "awaits a pick after": {"state": "awaiting", "detail": said, "wait": "pick"},
+            "awaits another search": {"state": "awaiting", "detail": said, "wait": "search"},
+        }.get(place, {})
+
+        def resolve(node, ctx, *, stage=None, ask=True, rounds_failed=None):
+            if place == "said first":
+                return state if stage is None else {}
+            if place == "awaits another search":
+                return state if rounds_failed else {}
+            return state if stage == "post" and ask else {}
+
+        node = {"id": "n1", "type": DL, "goal": "load the community area boundaries", "content": ""}
+        with app.test_request_context():
+            loop = self._loop(node, resolve_source=resolve)
+            if place == "said first":
+                assert loop._resolve_source_first() is None
+                kept = loop.rounds_trace
+            elif place == "awaits another search":
+                loop.rounds_at_most = loop.rounds_used = 3
+                kept = loop._search_after_its_rounds("fail", {"kind": "empty-result", "detail": "nothing"})["roundsTrace"]
+            else:
+                loop.rounds_used = 1
+                loop.verdict_result = {"verdict": "fail", "evidence": {"kind": "source-missing", "detail": "nothing"}}
+                if place == "found nothing first":
+                    loop.found_no_source = said
+                outcome = loop._finish()
+                kept = [outcome["evidence"].get("discovery")] if long_cut else outcome["roundsTrace"]
+        assert kept, place
+        for text in kept:
+            self._holds_no_key(text, "what the loader keeps of its source")
+
 
 class TestNotExecutableKinds:
     """dev/118 (DEC-075): the loop returns the runner's honest outcome for a

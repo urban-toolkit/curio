@@ -951,3 +951,56 @@ class TestInputSlotOrderIsTheHandle:
         assert target["file_path"].index("art-b") < target["file_path"].index("art-p"), (
             target["file_path"]
         )
+
+
+class TestWhatTheRunnerKeepsOfAFailure:
+    """Step 5.45: what the runner keeps of a failure it met outside the node,
+    a sandbox it could not reach or an artifact it could not read, is cut by
+    the one rule for a kept text: it holds no key of the run and makes none,
+    and it always says something."""
+
+    @staticmethod
+    def _holds_no_key(text):
+        from utk_curio.backend.tests._support.short_keys import LONG, PLAIN_SHORT, holds_a_part
+        from utk_curio.common import redaction
+
+        assert text and not redaction.holds(text, [PLAIN_SHORT, LONG]), text[-60:]
+        assert not holds_a_part(text, LONG), text[-60:]
+
+    @pytest.mark.parametrize("form", ["whole", "escaped", "url", "long"])
+    def test_what_a_run_keeps_of_a_sandbox_it_could_not_reach_holds_no_key(self, tmp_curio, form):
+        from utk_curio.backend.tests._support.short_keys import LONG, PLAIN_SHORT, at_the_cut
+
+        named = f"refused for {PLAIN_SHORT} and {LONG} "
+        said = named + at_the_cut(form, 900, 300 - len(named))
+
+        def unreachable(endpoint, payload):
+            raise ConnectionError(said)
+
+        report = runner.run_through_node(
+            KEY, PID, _chain_spec(["a"]), "a", exec_fn=unreachable, secrets={"pin": PLAIN_SHORT, "v": LONG},
+        )
+        assert report["ok"] is False, report
+        self._holds_no_key(report["infrastructure"])
+        self._holds_no_key(report["error"])
+
+    def test_a_sandbox_it_could_not_reach_is_named_however_long_its_words(self, tmp_curio):
+        def unreachable(endpoint, payload):
+            raise ConnectionError("x" * 900)
+
+        report = runner.run_through_node(KEY, PID, _chain_spec(["a"]), "a", exec_fn=unreachable)
+        assert report["infrastructure"].strip() and "sandbox unreachable" in report["error"], report
+
+    @pytest.mark.parametrize("form", ["whole", "escaped", "url", "long"])
+    def test_what_a_failed_read_of_an_artifact_says_holds_no_key(self, monkeypatch, form):
+        import requests
+
+        from utk_curio.backend.tests._support.short_keys import at_the_cut
+
+        answer = _Resp(500)
+        answer.text = at_the_cut(form, 4000, 2000)
+        monkeypatch.setattr(requests, "get", lambda *args, **kwargs: answer)
+        with pytest.raises(AssertionError) as raised:
+            runner.load_artifact_as_dict("art-1")
+        assert "art-1" in str(raised.value)
+        self._holds_no_key(str(raised.value))
