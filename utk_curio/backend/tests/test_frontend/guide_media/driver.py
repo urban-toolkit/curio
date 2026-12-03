@@ -584,7 +584,9 @@ class Driver:
 
     def _wait(self, step: dict, rec: dict) -> float:
         """The step's named check, read until it holds; returns when the
-        result starts to hold: no sooner than planned, except after a cut."""
+        result starts to hold: no sooner than planned, except after a cut. A
+        check that raises TakeFailed has seen what cannot change, such as a
+        node's run ended in an error, and ends the take at once."""
         spec = step.get("wait")
         if not spec:
             return now()
@@ -594,6 +596,8 @@ class Driver:
         while True:
             try:
                 got = self._check(spec["check"], spec.get("args") or {})
+            except TakeFailed as exc:
+                raise TakeFailed(f"{step.get('name')}: {spec['check']}: {exc}") from None
             except Exception as exc:  # a read that fails is a state not yet reached
                 got, problem = None, repr(exc)[:400]
             if got:

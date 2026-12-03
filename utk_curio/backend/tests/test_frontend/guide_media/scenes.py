@@ -180,10 +180,11 @@ EDITOR_JS = r"""(nodeId) => {
     return editor ? {value: editor.getValue(), focus: editor.hasTextFocus()} : null;
 }"""
 
-#: ``(nodeId) => status``: idle, running, done or error.
+#: ``(nodeId) => {status, error} | null``: idle, running, done or error, and
+#: the failure's text when it failed.
 STATUS_JS = r"""(nodeId) => {
     const el = document.querySelector(`.react-flow__node[data-id="${nodeId}"] [data-curio-node-status]`);
-    return el ? el.getAttribute('data-curio-node-status') : null;
+    return el ? {status: el.getAttribute('data-curio-node-status'), error: el.getAttribute('data-curio-node-error')} : null;
 }"""
 
 #: ``(nodeId) => {code, active} | null``: the node's Code tab, if it has tabs.
@@ -1034,10 +1035,10 @@ class Build(Scene):
 
     def check_node_done(self, page, args):
         """The node's run done, its output still."""
-        status = page.evaluate(STATUS_JS, self.ids[args["role"]])
-        if status == "error":
-            raise AssertionError(f"the {args['role']} node's run ended in an error")
-        if status != "done":
+        got = page.evaluate(STATUS_JS, self.ids[args["role"]]) or {}
+        if got.get("status") == "error":
+            raise TakeFailed(f"the {args['role']} node's run ended in an error: {(got.get('error') or '')[:600]}")
+        if got.get("status") != "done":
             return None
         output = node(args["role"], '[data-curio-node-output="true"]')
         shown = output if page.evaluate(SHOWN_JS, fill(output, self.ids)) else node(args["role"])
