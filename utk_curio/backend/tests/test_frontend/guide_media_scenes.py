@@ -1,0 +1,94 @@
+"""The guide recorder's scenes: each recorded in two takes on the recorder's
+X display, every on-camera move, click, key, drag and scroll a real X event.
+
+It has no test_ name, so no suite collects it: only the guide-media job of
+.github/workflows/docker-compose.yml runs it, by its path, on a dispatch
+whose guide_media names scenes (``scenes canvas autark shadows``, or the
+names alone; ``gate`` and ``probe`` are the gate's), in the recorder's own
+image beside the job's stack. Each named scene is one test case
+(guide_media/takes.py): its folder in CURIO_GUIDE_MEDIA_OUT holds its
+actions, scores, clips and stills, and summary.json its numbers, written
+pass or fail. A value that names no scene, or a scene there is not, is one
+case that fails and says so.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import time
+from pathlib import Path
+
+import pytest
+
+from .utils import REPO_ROOT
+
+#: The scenes, in the order a dispatch that names several records them.
+SCENES = ("canvas", "autark", "shadows")
+#: How long the scenes of one run may take in all: the job stops the
+#: container 30 minutes in, and a take needs time after its last step to
+#: score and encode.
+BUDGET_S = float(os.environ.get("CURIO_GUIDE_MEDIA_BUDGET_S") or 1620)
+_STARTED: list[float] = []
+
+
+def _out() -> Path:
+    return Path(os.environ.get("CURIO_GUIDE_MEDIA_OUT") or Path(REPO_ROOT) / "guide-media")
+
+
+def _work() -> Path:
+    """Where the lossless recordings stay: never in the uploaded folder."""
+    return Path(os.environ.get("CURIO_GUIDE_MEDIA_WORK") or "/tmp/guide-media-work")
+
+
+def _record(part: str, numbers: dict) -> None:
+    """One part's numbers into summary.json, beside the parts before it."""
+    path = _out() / "summary.json"
+    try:
+        summary = json.loads(path.read_text())
+    except (OSError, ValueError):
+        summary = {}
+    summary[part] = numbers
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(summary, indent=2, sort_keys=True, default=str) + "\n")
+
+
+def requested(value: str) -> tuple[list[str], str | None]:
+    """The scenes *value* names, and what is wrong with it, if anything."""
+    words = value.split()
+    if words and words[0] == "scenes":
+        words = words[1:]
+    if not words:
+        return [], f"guide_media={value!r} names no scene; name some of {', '.join(SCENES)}"
+    unknown = [word for word in words if word not in SCENES]
+    if unknown:
+        return [], f"guide_media={value!r} names {unknown}, which are not scenes; the scenes are {', '.join(SCENES)}"
+    return list(dict.fromkeys(words)), None
+
+
+_NAMED, _PROBLEM = requested(os.environ.get("CURIO_GUIDE_MEDIA", ""))
+
+
+@pytest.mark.parametrize("scene", _NAMED or ["no-scene"])
+def test_scene(scene, frontend_server, current_server):
+    """The scene in two takes: every step done, every frame score passed, and
+    the two takes' step times within 0.1 s of each other outside cuts."""
+    if _PROBLEM:
+        _record("scenes", {"error": _PROBLEM})
+        pytest.fail(_PROBLEM)
+    from .guide_media import check, takes
+
+    if not _STARTED:
+        _STARTED.append(time.monotonic())
+    deadline = _STARTED[0] + BUDGET_S
+    result: dict = {}
+    try:
+        takes.run_scene(scene, _out(), _work(), frontend_server, current_server, deadline, result)
+    finally:
+        _record(scene, takes.numbers(result))
+        check.hand_back(_out())
+    failing = result.get("failing", ["the scene did not finish"])
+    assert not failing, (
+        f"the {scene} scene failed {failing}; {scene}/scores.json and summary.json have every number: "
+        f"{json.dumps(takes.numbers(result), default=str)[:6000]}"
+    )

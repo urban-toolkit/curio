@@ -192,7 +192,7 @@ on:
       # `probe` its probes: Monaco typing, Chrome's file dialog, a file
       # window's drag, the agent's cursor and dev.urbantk.org.
       guide_media:
-        description: 'The guide recorder only, on the gpu_pool runner: gate (its display check, cursor sheet and Curio page check) or probe (Monaco typing, Chrome''s file dialog, a file window''s drag, the agent''s cursor, dev), empty for a normal run'
+        description: 'The guide recorder only, on the gpu_pool runner: gate (its display check, cursor sheet and Curio page check) or probe (Monaco typing, Chrome''s file dialog, a file window''s drag, the agent''s cursor, dev), or the scenes to record, such as ''canvas autark'' (canvas, autark, shadows), empty for a normal run'
         type: string
         default: ''
 
@@ -1383,9 +1383,10 @@ jobs:
         with:
           project: curio-ci
 
-  # The guide recorder's gate (test_frontend/guide_media_gate.py) or its
-  # probes (test_frontend/guide_media_probe.py), as guide_media names; they
-  # have no test_ name, so no other job collects them. On a dispatch with
+  # The guide recorder's gate (test_frontend/guide_media_gate.py), its
+  # probes (test_frontend/guide_media_probe.py) or its scenes
+  # (test_frontend/guide_media_scenes.py), as guide_media names; they have no
+  # test_ name, so no other job collects them. On a dispatch with
   # guide_media, which every other job but pick-runners sits out. On the GPU
   # runner gpu_pool picks for test-gpu: the recorder's own image
   # (test_frontend/guide_media/Dockerfile: Ubuntu 24.04 with headed Chrome on
@@ -1425,10 +1426,10 @@ jobs:
       # and scripts/ci_image_cleanup.sh remove curio-ci-*-curio images too.
       GUIDE_MEDIA_IMAGE: curio-ci-guide-media-curio:${{ github.run_id }}-${{ github.run_attempt }}
       GUIDE_MEDIA_CONTAINER: guide-media-${{ github.run_id }}-${{ github.run_attempt }}
-      # The gate or the probes, named by its path, the one way each is
-      # collected; empty for any other guide_media, which the first check
-      # refuses.
-      GUIDE_MEDIA_MODULE: ${{ inputs.guide_media == 'gate' && 'tests/test_frontend/guide_media_gate.py' || inputs.guide_media == 'probe' && 'tests/test_frontend/guide_media_probe.py' || '' }}
+      # The gate (gate), the probes (probe) or the scenes (any other value,
+      # such as "scenes canvas autark"), named by its path, the one way each
+      # is collected. The scenes module fails a value that names no scene.
+      GUIDE_MEDIA_MODULE: ${{ inputs.guide_media == 'gate' && 'tests/test_frontend/guide_media_gate.py' || inputs.guide_media == 'probe' && 'tests/test_frontend/guide_media_probe.py' || 'tests/test_frontend/guide_media_scenes.py' }}
       CURIO_GUIDE_MEDIA: ${{ inputs.guide_media }}
 
     steps:
@@ -1456,10 +1457,9 @@ jobs:
       # virtual environment, and the checkout at its own path, where the e2e
       # harness finds the repository, first on PYTHONPATH; python-xlib comes
       # from the recorder's image, beside them. Before the stack starts and
-      # before any X display: guide_media must name the gate or the probes;
-      # then the imports, from where they must come, every module of the
-      # recorder's among them, and pytest's collection of the gate and of the
-      # probes, each in a container of its own, so a package that does not
+      # before any X display: the imports, from where they must come, every
+      # module of the recorder's among them, and pytest's collection of the
+      # gate, the probes and the scenes, each in a container of its own, so a package that does not
       # load on the recorder's Python fails here in seconds and names itself.
       # The collection keeps its state folder in its container, so the
       # stack's container still makes .curio/. The containers' arguments are
@@ -1469,7 +1469,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test -n "$GUIDE_MEDIA_MODULE" || { echo "::error::guide_media is gate or probe, not '$CURIO_GUIDE_MEDIA'"; exit 1; }
           site=$(python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')
           echo "The stack image's packages: $site"
           test -d "$site/playwright" || { echo "::error::no playwright in $site"; exit 1; }
@@ -1502,7 +1501,8 @@ jobs:
           docker run --rm --name "$GUIDE_MEDIA_CONTAINER-collect" "${args[@]}" \
             -e CURIO_STATE_DIR=/tmp/curio-collect-state "$GUIDE_MEDIA_IMAGE" \
             python -m pytest --collect-only -q -p no:cacheprovider \
-              tests/test_frontend/guide_media_gate.py tests/test_frontend/guide_media_probe.py
+              tests/test_frontend/guide_media_gate.py tests/test_frontend/guide_media_probe.py \
+              tests/test_frontend/guide_media_scenes.py
 
       - *gpu-start
       - *gpu-healthy
@@ -1516,7 +1516,7 @@ jobs:
       # above checked. pytest is the first process under tini (--init), so the
       # INT that `timeout` sends at the limit reaches it and each part still
       # writes its numbers.
-      - name: 🎬 Run the recorder's gate or probes
+      - name: 🎬 Run the recorder's gate, probes or scenes
         id: gate
         timeout-minutes: 40
         shell: bash

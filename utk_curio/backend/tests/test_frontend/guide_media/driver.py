@@ -688,7 +688,10 @@ class Driver:
         missing = [key for key, box in boxes.items() if not box]
         if missing:
             raise TakeFailed(f"{step.get('name')}: the still frames no {missing}")
-        self._close(step, rec, now())
+        # A screenshot takes as long as it takes: planned, as a wait is.
+        if self.mode == "record":
+            still["seconds"] = planned(now() - t0, WAIT_MARGIN)
+        self._close(step, rec, max(now(), t0 + float(still.get("seconds") or 0.0)))
 
     def _do_fit(self, step, rec):
         if step.get("target"):
