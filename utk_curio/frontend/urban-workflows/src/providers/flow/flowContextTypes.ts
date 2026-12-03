@@ -27,7 +27,7 @@ export interface FlowContextProps {
     addNode: (node: Node, customWorkflowName?: string, provenance?: boolean) => void;
     onNodesChange: (changes: NodeChange[]) => void;
     onEdgesChange: (changes: EdgeChange[]) => void;
-    onConnect: (connection: Connection, custom_nodes?: any, custom_edges?: any, custom_workflow?: string, provenance?: boolean, skipValidation?: boolean, sourceAddedByLoad?: boolean) => void;
+    onConnect: (connection: Connection, custom_nodes?: any, custom_edges?: any, custom_workflow?: string, provenance?: boolean, skipValidation?: boolean, sourceAddedByLoad?: boolean, targetAddedByLoad?: boolean) => void;
     /** For edges added as they are rather than through onConnect (an agent's
      * apply): what each one's source holds goes to its own target, as a drawn
      * connection hands it over. */

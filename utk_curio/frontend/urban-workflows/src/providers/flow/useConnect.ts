@@ -43,10 +43,14 @@ export function useConnect({
     // restored, and `hydrateRestoredOutputs` passes it down, so the edge does
     // not hand it over too.
     //
+    // *targetAddedByLoad*: such an edge into a node that load added. A result
+    // that node holds is one the load restored, made with this edge's input,
+    // so the edge does not make it stale.
+    //
     // It returns whether it took the edge: false for one it refused (an end
     // it cannot find, a pair of handles it never joins, a cycle).
     const onConnect = useCallback(
-        (connection: Connection, custom_nodes?: any, custom_edges?: any, custom_workflow?: string, provenance?: boolean, skipValidation?: boolean, sourceAddedByLoad?: boolean) => {
+        (connection: Connection, custom_nodes?: any, custom_edges?: any, custom_workflow?: string, provenance?: boolean, skipValidation?: boolean, sourceAddedByLoad?: boolean, targetAddedByLoad?: boolean) => {
             console.log(
                 "onConnect triggered:",
                 connection.source,
@@ -253,7 +257,13 @@ export function useConnect({
                     // circle or port here, as any new edge does.
                     const held = outputsRef.current.find((o) => o.nodeId === sourceId)?.output;
                     const restoredByLoad = !!sourceAddedByLoad && held != null && held !== "";
-                    markNodeStaleRef.current(conn.target as string);
+                    // A new input makes the result its node holds stale. A
+                    // result the load restored with the node was made with
+                    // this edge, so it stays the node's result: the nodes of
+                    // a reopened dataflow or of a dropped scenario show it,
+                    // not Stale.
+                    const resultRestored = !!targetAddedByLoad && target.data?.output?.code === "success";
+                    if (!resultRestored) markNodeStaleRef.current(conn.target as string);
                     if (!restoredByLoad) {
                         applyOutput(
                             inNodeType as NodeType,
