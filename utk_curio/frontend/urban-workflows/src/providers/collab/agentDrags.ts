@@ -39,7 +39,10 @@
  * goes to its drop point too. Either stays there until a frame has drawn it
  * there (in a tab that draws none, FRAME_WAIT_MS), and its agent's next drag
  * waits until then, so the agent keeps one cursor. A drag its agent's next drag
- * replaces, one whose agent leaves and one under reduced motion go at once.
+ * replaces, one whose agent leaves and one under reduced motion go at once. A
+ * drag whose drop ends while it still waits behind another was never shown,
+ * and goes as its drop ends: only the drag shown waits at its drop point, so
+ * in a tab that draws no frame an agent's drags never pile up.
  *
  * A canvas no doc binds (a hosted guest's example) has no awareness to read:
  * there, a run's `change` event says what each drag looked like, and the change
@@ -355,12 +358,13 @@ export interface PlayedDrag {
  *
  * A drag at its drop point before its motion ends (`landed`) stays there once
  * its drop ends, until this tab says a frame has drawn it there (`drawn`), and
- * its peer's next drag waits behind it.
+ * its peer's next drag waits behind it. One whose drop ends while it waits
+ * behind another goes then, never shown: one drag per peer lingers at most.
  */
 export class DragTracker {
     private readonly playing = new Map<string, PlayedDrag>();
     /** The drags whose drop ended while they wait for a frame to draw them at
-     *  their drop point. */
+     *  their drop point: of each peer's, the one shown, if any. */
     private readonly lingering = new Set<string>();
     /** The landed drags a frame has drawn at their drop point. */
     private readonly drawnThere = new Set<string>();
@@ -430,6 +434,11 @@ export class DragTracker {
         if (!present.has(drag.clientId) || drag.still) return true;
         // Its peer's next drag replaced it.
         if (held.has(drag.clientId) && !this.lingering.has(drag.key)) return true;
+        // It waited behind its peer's drag at its drop point, so no frame drew
+        // it: it goes as its drop ends. `shown` is the last read's, and a
+        // peer's first drag stays its first until it is forgotten, so a drag
+        // the last read did not show was never shown.
+        if (!this.shown.some((one) => one.key === drag.key)) return true;
         if (this.drawnThere.has(drag.key)) return true;
         // Its motion was over, as it was for every drag before.
         const ends = motionEndsAt(drag);
