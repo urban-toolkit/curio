@@ -26,6 +26,7 @@ RUN apt-get update \
       fonts-dejavu-core fonts-liberation \
       libvulkan1 vulkan-tools \
       python3 python3-venv \
+      libatomic1 \
  && rm -rf /var/lib/apt/lists/*
 
 # Playwright starts Chrome and reads the page's state, off camera only;
