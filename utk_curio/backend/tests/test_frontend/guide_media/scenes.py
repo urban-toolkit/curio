@@ -240,7 +240,10 @@ class Canvas(Scene):
         d.click(T(NEW_DATAFLOW, "+ New Dataflow"), name="+ New Dataflow", wait="canvas_ready", hold=HOLD_OPENED)
         for selector, name in self.RAIL:
             d.move(T(selector, name), name=f"{name}, named by its tooltip", tooltip=True, hold=HOLD_RESULT)
-        d.click(T(TRIGGER.format("builtin"), "Built-in palette"), name="open the Built-in palette",
+        # On its icon: the pointer comes up the rail from Run all, and the
+        # Node package button's tooltip, which sits above that button, covers
+        # the lower half of this one and takes the pointer.
+        d.click(T(TRIGGER.format("builtin"), "Built-in palette"), name="open the Built-in palette", at=(0.5, 0.3),
                 wait=("palette_open", {"region": "Built-in palette", "tiles": 1}), hold=HOLD_OPENED)
         tiles = d.page.evaluate(TILES_JS)
         self.notes["tiles"] = [tile["id"] for tile in tiles]
@@ -297,7 +300,7 @@ class Autark(Scene):
     FRAME = (180, 110, 1265, 735)
 
     def setup(self, page, ctx) -> None:
-        from ..utils import assert_autark_map_drawn, brush_area, dismiss_toasts, settled_viewport
+        from ..utils import brush_area, dismiss_toasts, settled_viewport
 
         sign_in(page, ctx)
         project = project_id(ctx, self.EXAMPLE)
@@ -305,7 +308,10 @@ class Autark(Scene):
         open_dataflow(page, ctx, project, nodes)
         run_all(page, [(n, "autk-grammar") for n in nodes], timeout_ms=300000)
         assert brush_area(page, self.PLOT_VIEW), "the histogram drew no brush area"
-        assert_autark_map_drawn(page, self.MAP)
+        deadline = time.monotonic() + 60
+        while not self.map_drawn(page):
+            assert time.monotonic() < deadline, "the map shows nothing drawn in its middle within 60 s"
+            time.sleep(0.5)
         framed = page.evaluate(FRAME_JS, {"ids": nodes, "box": list(self.FRAME), "maxZoom": 1.0})
         assert not framed.get("error"), f"the nodes could not be framed: {framed}"
         ctx.notes["zoom"] = framed.get("zoom")
@@ -328,6 +334,18 @@ class Autark(Scene):
         box = page.locator(self.MAP_VIEW).bounding_box()
         assert box, "the map shows no box"
         return Image.open(BytesIO(page.screenshot(clip=box, scale="css", caret="initial"))).convert("RGB")
+
+    def map_drawn(self, page) -> bool:
+        """Whether the map shows drawn, read off the screen as Chrome captures
+        it. A read of the WebGPU canvas's own pixels (assert_autark_map_drawn)
+        comes back empty in headed Chrome on arcade's GPUs while the map shows.
+        The middle of the map's box, clear of its legend and its menu, is one
+        or two colours of background until the buildings are drawn there."""
+        picture = self.map_picture(page)
+        width, height = picture.size
+        middle = picture.crop((int(width * 0.3), int(height * 0.25), int(width * 0.7), int(height * 0.6)))
+        colours = middle.getcolors(maxcolors=4096)
+        return colours is None or len(colours) > 24
 
     def check_brushed_and_lit(self, page, args):
         from ..utils import brush_mismatches, changed_pixels, lit_marks
