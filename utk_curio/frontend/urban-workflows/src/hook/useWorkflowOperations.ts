@@ -85,7 +85,7 @@ export interface WorkflowOperationsDeps {
     onEdgesDelete: (connections: Edge[]) => void;
     onNodesDelete: (changes: NodeChange[]) => void;
     onNodesChange: (changes: NodeChange[]) => void;
-    onConnect: (connection: Connection, custom_nodes?: any, custom_edges?: any, custom_workflow?: string, provenance?: boolean, skipValidation?: boolean, sourceAddedByLoad?: boolean) => void;
+    onConnect: (connection: Connection, custom_nodes?: any, custom_edges?: any, custom_workflow?: string, provenance?: boolean, skipValidation?: boolean, sourceAddedByLoad?: boolean, targetAddedByLoad?: boolean) => void;
     addNode: (node: Node, customWorkflowName?: string, provenance?: boolean) => void;
     // Workflow-wide default for the per-node "Save output dataset" toggle,
     // sourced from the backend (CURIO_DEFAULT_SAVE_NODE_OUTPUT) via FlowProvider.
@@ -670,8 +670,12 @@ export function useWorkflowOperations(deps: WorkflowOperationsDeps) {
         // outputs the caller restores: the caller passes those down itself,
         // once (`hydrateRestoredOutputs`). An edge from a node the canvas
         // already had (Duplicate selection wiring a copy to what fed the
-        // original) hands that node's output to its own target, as any new
-        // edge does.
+        // original, or a scenario joining its set's copy here, wired to
+        // nodes an earlier drop brought) hands that node's output to its own
+        // target, as any new edge does, and makes the target stale: that
+        // output may have changed since. A replayed edge
+        // between two nodes this load added leaves the result the load
+        // restored for its target as it is, not stale.
         const addedIds = new Set(addedNodes.map((n: Node) => n.id));
 
         /** Replay the loaded edges among *canvas*, the nodes as this load leaves them. */
@@ -696,7 +700,7 @@ export function useWorkflowOperations(deps: WorkflowOperationsDeps) {
                 const connectedSoFar: any[] = merge ? [...reactFlow.getEdges()] : [];
                 for (const edge of loaded_edges) {
                     if (merge && currentEdgeIds.has(edge.id)) continue;
-                    onConnect(edge, canvas, connectedSoFar, workflowName, false, true, addedIds.has(edge.source));
+                    onConnect(edge, canvas, connectedSoFar, workflowName, false, true, addedIds.has(edge.source), addedIds.has(edge.target));
                     connectedSoFar.push(edge);
                 }
             } finally {

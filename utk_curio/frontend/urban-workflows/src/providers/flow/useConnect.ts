@@ -43,10 +43,18 @@ export function useConnect({
     // restored, and `hydrateRestoredOutputs` passes it down, so the edge does
     // not hand it over too.
     //
+    // *targetAddedByLoad*: such an edge into a node that load added. When the
+    // load added both its ends, a result the target holds is one the load
+    // restored, made with what the source holds, so the edge leaves it as it
+    // is, not stale. When the source is a node the canvas already had, such
+    // as one an earlier drop of the scenario's set brought, the edge hands
+    // over that node's output as it is now, which may have changed since: it
+    // makes the target stale, as any new input does.
+    //
     // It returns whether it took the edge: false for one it refused (an end
     // it cannot find, a pair of handles it never joins, a cycle).
     const onConnect = useCallback(
-        (connection: Connection, custom_nodes?: any, custom_edges?: any, custom_workflow?: string, provenance?: boolean, skipValidation?: boolean, sourceAddedByLoad?: boolean) => {
+        (connection: Connection, custom_nodes?: any, custom_edges?: any, custom_workflow?: string, provenance?: boolean, skipValidation?: boolean, sourceAddedByLoad?: boolean, targetAddedByLoad?: boolean) => {
             console.log(
                 "onConnect triggered:",
                 connection.source,
@@ -253,7 +261,17 @@ export function useConnect({
                     // circle or port here, as any new edge does.
                     const held = outputsRef.current.find((o) => o.nodeId === sourceId)?.output;
                     const restoredByLoad = !!sourceAddedByLoad && held != null && held !== "";
-                    markNodeStaleRef.current(conn.target as string);
+                    // A new input makes the result its node holds stale. A
+                    // result the load restored, on an edge between two nodes
+                    // the load added, was made with what the source holds, so
+                    // it stays the node's result: the nodes of a reopened
+                    // dataflow or of a dropped scenario show it, not Stale.
+                    // An edge from a node the canvas already had hands over
+                    // that node's output as it is now, so it makes its target
+                    // stale even then.
+                    const resultRestored = !!sourceAddedByLoad && !!targetAddedByLoad
+                        && target.data?.output?.code === "success";
+                    if (!resultRestored) markNodeStaleRef.current(conn.target as string);
                     if (!restoredByLoad) {
                         applyOutput(
                             inNodeType as NodeType,
