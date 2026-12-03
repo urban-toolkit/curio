@@ -188,9 +188,11 @@ on:
       # The guide recorder (test_frontend/guide_media): only pick-runners and
       # the guide-media job run, on the GPU runner gpu_pool picks, with the
       # stack test-gpu starts and the recorder's own image. `gate` runs its
-      # gate: the display check, the cursor sheet and Curio's projects page.
+      # gate: the display check, the cursor sheet and Curio's projects page;
+      # `probe` its probes: Monaco typing, Chrome's file dialog, a file
+      # window's drag, the agent's cursor and dev.urbantk.org.
       guide_media:
-        description: 'The guide recorder only: gate (its display check, cursor sheet and Curio page check on the gpu_pool runner), empty for a normal run'
+        description: 'The guide recorder only, on the gpu_pool runner: gate (its display check, cursor sheet and Curio page check) or probe (Monaco typing, Chrome''s file dialog, a file window''s drag, the agent''s cursor, dev), empty for a normal run'
         type: string
         default: ''
 
@@ -1381,17 +1383,19 @@ jobs:
         with:
           project: curio-ci
 
-  # The guide recorder's gate (test_frontend/guide_media_gate.py, which has
-  # no test_ name, so no other job collects it), on a dispatch with
+  # The guide recorder's gate (test_frontend/guide_media_gate.py) or its
+  # probes (test_frontend/guide_media_probe.py), as guide_media names; they
+  # have no test_ name, so no other job collects them. On a dispatch with
   # guide_media, which every other job but pick-runners sits out. On the GPU
   # runner gpu_pool picks for test-gpu: the recorder's own image
   # (test_frontend/guide_media/Dockerfile: Ubuntu 24.04 with headed Chrome on
-  # Xvfb under picom, ffmpeg's x11grab, cursor themes), into which the stack
-  # image's Python packages are bound read-only as image-env gives them to
-  # test-gpu's pytest, never copied; then test-gpu's stack, through its steps
-  # anchored above, beside which the gate runs by its path. Its small files
-  # (summaries, strips, cursor sheets, screenshots, frames, crf 14 clips;
-  # never a lossless recording) are the artifact guide-media-<pool>.
+  # Xvfb under picom, ffmpeg's x11grab, cursor themes, a file manager), into
+  # which the stack image's Python packages are bound read-only as image-env
+  # gives them to test-gpu's pytest, never copied; then test-gpu's stack,
+  # through its steps anchored above, beside which the module runs by its
+  # path. Its small files (summaries, strips, cursor sheets, screenshots,
+  # frames, crf 14 clips; never a lossless recording) are the artifact
+  # guide-media-<pool>.
   guide-media:
     name: guide-media (${{ fromJSON(needs.pick-runners.outputs.runners || '{"test-gpu":["","none"]}')['test-gpu'][1] }})
     needs: pick-runners
@@ -1421,8 +1425,10 @@ jobs:
       # and scripts/ci_image_cleanup.sh remove curio-ci-*-curio images too.
       GUIDE_MEDIA_IMAGE: curio-ci-guide-media-curio:${{ github.run_id }}-${{ github.run_attempt }}
       GUIDE_MEDIA_CONTAINER: guide-media-${{ github.run_id }}-${{ github.run_attempt }}
-      # The gate, named by its path, the one way it is collected.
-      GUIDE_MEDIA_MODULE: tests/test_frontend/guide_media_gate.py
+      # The gate or the probes, named by its path, the one way each is
+      # collected; empty for any other guide_media, which the first check
+      # refuses.
+      GUIDE_MEDIA_MODULE: ${{ inputs.guide_media == 'gate' && 'tests/test_frontend/guide_media_gate.py' || inputs.guide_media == 'probe' && 'tests/test_frontend/guide_media_probe.py' || '' }}
       CURIO_GUIDE_MEDIA: ${{ inputs.guide_media }}
 
     steps:
@@ -1450,17 +1456,20 @@ jobs:
       # virtual environment, and the checkout at its own path, where the e2e
       # harness finds the repository, first on PYTHONPATH; python-xlib comes
       # from the recorder's image, beside them. Before the stack starts and
-      # before any X display: the gate's imports, from where they must come,
-      # then pytest's collection of the gate, each in a container of its own,
-      # so a package that does not load on the recorder's Python fails here
-      # in seconds and names itself. The collection keeps its state folder in
-      # its container, so the stack's container still makes .curio/. The
-      # containers' arguments are kept for the gate's run.
+      # before any X display: guide_media must name the gate or the probes;
+      # then the imports, from where they must come, every module of the
+      # recorder's among them, and pytest's collection of the gate and of the
+      # probes, each in a container of its own, so a package that does not
+      # load on the recorder's Python fails here in seconds and names itself.
+      # The collection keeps its state folder in its container, so the
+      # stack's container still makes .curio/. The containers' arguments are
+      # kept for the run.
       - name: 🔎 The recorder's Python, before anything starts
         timeout-minutes: 5
         shell: bash
         run: |
           set -euo pipefail
+          test -n "$GUIDE_MEDIA_MODULE" || { echo "::error::guide_media is gate or probe, not '$CURIO_GUIDE_MEDIA'"; exit 1; }
           site=$(python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')
           echo "The stack image's packages: $site"
           test -d "$site/playwright" || { echo "::error::no playwright in $site"; exit 1; }
@@ -1478,8 +1487,13 @@ jobs:
             -e CURIO_GUIDE_MEDIA_WORK=/tmp/guide-media-work
           )
           printf '%s\n' "${args[@]}" > "$RUNNER_TEMP/guide-media-run-args"
+          imports='import importlib, pkgutil, utk_curio, playwright, Xlib, numpy, PIL
+          from utk_curio.backend.tests.test_frontend import guide_media
+          for found in pkgutil.iter_modules(guide_media.__path__):
+              print("imports", importlib.import_module(f"{guide_media.__name__}.{found.name}").__name__)
+          print(utk_curio.__file__)'
           docker run --rm --name "$GUIDE_MEDIA_CONTAINER-imports" "${args[@]}" "$GUIDE_MEDIA_IMAGE" \
-            python -c "import utk_curio, playwright, Xlib, numpy, PIL; print(utk_curio.__file__)" \
+            python -c "$imports" \
             | tee "$RUNNER_TEMP/guide-media-imports.txt"
           case "$(tail -n 1 "$RUNNER_TEMP/guide-media-imports.txt")" in
             "$GITHUB_WORKSPACE"/*) echo "OK: utk_curio from the checkout, the rest from the stack image's packages." ;;
@@ -1487,7 +1501,8 @@ jobs:
           esac
           docker run --rm --name "$GUIDE_MEDIA_CONTAINER-collect" "${args[@]}" \
             -e CURIO_STATE_DIR=/tmp/curio-collect-state "$GUIDE_MEDIA_IMAGE" \
-            python -m pytest --collect-only -q -p no:cacheprovider "$GUIDE_MEDIA_MODULE"
+            python -m pytest --collect-only -q -p no:cacheprovider \
+              tests/test_frontend/guide_media_gate.py tests/test_frontend/guide_media_probe.py
 
       - *gpu-start
       - *gpu-healthy
@@ -1501,7 +1516,7 @@ jobs:
       # above checked. pytest is the first process under tini (--init), so the
       # INT that `timeout` sends at the limit reaches it and each part still
       # writes its numbers.
-      - name: 🎬 Run the recorder's gate
+      - name: 🎬 Run the recorder's gate or probes
         id: gate
         timeout-minutes: 40
         shell: bash
@@ -1517,14 +1532,14 @@ jobs:
                 --junitxml="$GITHUB_WORKSPACE/guide-media/junit.xml" \
             || status=$?
           if [ "$status" -eq 124 ] || [ "$status" -eq 137 ]; then
-            echo "::error::the gate reached its 30 minute limit; each part wrote what it had"
+            echo "::error::the run reached its 30 minute limit; each part wrote what it had"
           fi
           exit "$status"
 
       # The container hands its files back as it ends (check.hand_back); this
       # covers one that was killed. Then the stack's log, and the outcomes and
       # numbers on the job's page.
-      - name: 📋 Hand back the gate's files and write its summary
+      - name: 📋 Hand back the run's files and write its summary
         if: always() && steps.gate.outcome != 'skipped'
         shell: bash
         run: |
@@ -1532,9 +1547,10 @@ jobs:
           docker compose -p curio-ci logs --no-color --tail=3000 > guide-media/stack-log.txt 2>&1 || true
           python3 - >> "$GITHUB_STEP_SUMMARY" <<'PY' || true
           import json
+          import os
           import xml.etree.ElementTree as ET
 
-          print("## Guide recorder gate\n")
+          print(f"## Guide recorder: {os.environ.get('CURIO_GUIDE_MEDIA')}\n")
           try:
               cases = list(ET.parse("guide-media/junit.xml").getroot().iter("testcase"))
           except (OSError, ET.ParseError) as error:
@@ -1557,7 +1573,7 @@ jobs:
               print("```\n</details>")
           PY
 
-      - name: 📤 Upload the gate's files
+      - name: 📤 Upload the run's files
         if: always() && steps.gate.outcome != 'skipped'
         uses: actions/upload-artifact@v6
         with:

@@ -149,12 +149,7 @@ def set_way(way: str | None, theme: str, folder: Path, xs) -> tuple[dict, dict]:
            "XDG_CONFIG_HOME": str(config)}
     did: dict = {"way": way, "theme": theme, "resources_cleared": xrdb(xs, "-remove").get("rc")}
     if way == "gtk":
-        text = f"[Settings]\ngtk-cursor-theme-name={theme}\ngtk-cursor-theme-size={chrome.CURSOR_SIZE}\n"
-        for version in ("gtk-3.0", "gtk-4.0"):
-            path = config / version / "settings.ini"
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text)
-        did["settings.ini"] = text
+        did["settings.ini"] = chrome.gtk_settings(config, theme)
     elif way == "xrdb":
         path = folder / "Xresources"
         path.write_text(f"Xcursor.theme: {theme}\nXcursor.size: {chrome.CURSOR_SIZE}\n")

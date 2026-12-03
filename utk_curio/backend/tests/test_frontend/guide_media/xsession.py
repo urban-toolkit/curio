@@ -16,6 +16,7 @@ from __future__ import annotations
 import os
 import signal
 import subprocess
+import threading
 import time
 from pathlib import Path
 
@@ -174,6 +175,55 @@ class XServer:
         win.configure(x=0, y=0, width=WIDTH, height=HEIGHT, border_width=0)
         self.display.sync()
 
+    def place(self, window_id: int, x: int, y: int, width: int, height: int) -> None:
+        """What a window manager would do for a window it shows: *window_id*
+        at x, y, width by height screen pixels, above every other window."""
+        win = self.display.create_resource_object("window", window_id)
+        win.configure(x=x, y=y, width=width, height=height, border_width=0, stack_mode=X.Above)
+        self.display.sync()
+
+    def toplevel(self, window_id: int) -> int:
+        """The top-level window, a child of the root, that holds *window_id*."""
+        root = self.display.screen().root.id
+        current = window_id
+        for _ in range(64):
+            parent = self.display.create_resource_object("window", current).query_tree().parent
+            parent = getattr(parent, "id", parent)
+            if not parent or parent == root:
+                return current
+            current = parent
+        return current
+
+    def children(self, window_id: int) -> list[dict]:
+        """The windows inside *window_id*, one level down, mapped or not."""
+        out = []
+        for win in self.display.create_resource_object("window", window_id).query_tree().children:
+            try:
+                attrs = win.get_attributes()
+                geo = win.get_geometry()
+                out.append({"id": win.id, "x": geo.x, "y": geo.y, "width": geo.width, "height": geo.height,
+                            "viewable": attrs.map_state == X.IsViewable, "input_only": attrs.win_class == X.InputOnly})
+            except Exception as exc:
+                out.append({"id": getattr(win, "id", None), "error": repr(exc)})
+        return out
+
+    def input_focus(self) -> dict:
+        """Which window has the keyboard: the X focus, the top-level window it
+        is in, and where focus goes when that window goes."""
+        reply = self.display.get_input_focus()
+        focus = reply.focus
+        if isinstance(focus, int):
+            return {"focus": {X.NONE: "None", X.PointerRoot: "PointerRoot"}.get(focus, focus),
+                    "toplevel": None, "revert_to": reply.revert_to}
+        return {"focus": focus.id, "toplevel": self.toplevel(focus.id), "revert_to": reply.revert_to}
+
+    def set_focus(self, window_id: int) -> None:
+        """What a click-to-focus window manager does on a click: the keyboard
+        to *window_id*."""
+        win = self.display.create_resource_object("window", window_id)
+        win.set_input_focus(X.RevertToParent, X.CurrentTime)
+        self.display.sync()
+
     def stop(self) -> None:
         if self.display is not None:
             try:
@@ -329,8 +379,11 @@ class Keyboard:
 
     NAMES = {" ": "space", ",": "comma", ".": "period", "-": "minus", "_": "underscore", ":": "colon",
              ";": "semicolon", "(": "parenleft", ")": "parenright", "[": "bracketleft", "]": "bracketright",
-             "'": "apostrophe", '"': "quotedbl", "/": "slash", "=": "equal", "+": "plus", "!": "exclam",
-             "?": "question", "\n": "Return", "\t": "Tab"}
+             "{": "braceleft", "}": "braceright", "<": "less", ">": "greater", "'": "apostrophe",
+             '"': "quotedbl", "/": "slash", "\\": "backslash", "=": "equal", "+": "plus", "!": "exclam",
+             "?": "question", "#": "numbersign", "*": "asterisk", "&": "ampersand", "%": "percent",
+             "$": "dollar", "@": "at", "^": "asciicircum", "|": "bar", "~": "asciitilde", "`": "grave",
+             "\n": "Return", "\t": "Tab"}
 
     def __init__(self, server: XServer):
         from Xlib import XK
@@ -338,6 +391,32 @@ class Keyboard:
         self.d = server.display
         self.shift = self.d.keysym_to_keycode(XK.string_to_keysym("Shift_L"))
         self.log: list[list] = []
+
+    def code_for(self, name: str) -> int:
+        """The key of the X keysym *name* (Control_L, BackSpace, a, ...)."""
+        keysym = self.XK.string_to_keysym(name)
+        code = self.d.keysym_to_keycode(keysym) if keysym else 0
+        if not code:
+            raise ValueError(f"no key {name!r} in this keymap")
+        return code
+
+    def chord(self, *names: str) -> float:
+        """Press the keys of the X keysyms *names* in order and release them
+        the other way round, as a person presses Ctrl+A; one name is a single
+        key. Logged as the names joined by +. Returns when the X server has
+        them."""
+        codes = [self.code_for(name) for name in names]
+        for code in codes:
+            xtest.fake_input(self.d, X.KeyPress, code)
+            self.d.sync()
+            time.sleep(0.04)
+        for code in reversed(codes):
+            xtest.fake_input(self.d, X.KeyRelease, code)
+            self.d.sync()
+            time.sleep(0.02)
+        t = time.monotonic()
+        self.log.append([t, "+".join(names)])
+        return t
 
     def key_for(self, ch: str) -> tuple[int, bool]:
         keysym = self.XK.string_to_keysym(self.NAMES.get(ch, ch))
@@ -364,3 +443,59 @@ class Keyboard:
             if delay > 0:
                 time.sleep(delay)
         return t0, time.monotonic()
+
+
+class WindowWatch:
+    """A second connection to the display, read on a thread of its own every
+    *step* seconds until stopped: each override-redirect window mapped then
+    (a drag's image, a tooltip, a menu) as [monotonic s, id, x, y, width,
+    height] in *log*, and the pointer as [monotonic s, x, y] in *pointer*."""
+
+    def __init__(self, server: XServer, step: float = 0.01):
+        self.name = server.name
+        self.step = step
+        self.log: list[list] = []
+        self.pointer: list[list] = []
+        self.error: str | None = None
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def start(self) -> None:
+        self._thread = threading.Thread(target=self._watch, name="window-watch", daemon=True)
+        self._thread.start()
+
+    def _watch(self) -> None:
+        try:
+            d = xdisplay.Display(self.name)
+        except Exception as exc:
+            self.error = repr(exc)
+            return
+        try:
+            root = d.screen().root
+            while not self._stop.is_set():
+                t = time.monotonic()
+                try:
+                    children = root.query_tree().children
+                    pointer = root.query_pointer()
+                except Exception as exc:
+                    self.error = repr(exc)
+                    break
+                self.pointer.append([t, pointer.root_x, pointer.root_y])
+                for win in children:
+                    try:
+                        attrs = win.get_attributes()
+                        if attrs.map_state != X.IsViewable or not attrs.override_redirect:
+                            continue
+                        geo = win.get_geometry()
+                    except Exception:
+                        # A window that went between two requests.
+                        continue
+                    self.log.append([t, win.id, geo.x, geo.y, geo.width, geo.height])
+                self._stop.wait(self.step)
+        finally:
+            d.close()
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=10)

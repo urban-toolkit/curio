@@ -713,10 +713,14 @@ test_frontend/
   stress.py                   # stress harness: issue probe, step wrapper, report writer
   test_stress_tour_video.py   # records the six-chapter stress screencast (CURIO_STRESS=1)
   guide_media/                # the guide clips' recorder: X display, picom, x11grab, XTest input,
-                              # the display check, the cursor sheet, the frame scores, its image
+                              # the display check, the cursor sheet, the frame scores, the
+                              # probes (probe_*.py), its image
   guide_media_gate.py         # the recorder's gate: no test_ name, so only the guide-media
-                              # job of a guide_media dispatch runs it, by its path, in the
+                              # job of a guide_media=gate dispatch runs it, by its path, in the
                               # recorder's image
+  guide_media_probe.py        # the recorder's probes (Monaco typing, Chrome's file dialog, a
+                              # file window's drag, the agent's cursor, dev), run as the gate
+                              # is, on a guide_media=probe dispatch
 ```
 
 Four of these deliberately do not drive a browser. `test_examples.py` is a

@@ -5,10 +5,10 @@
 # .github/workflows/docker-compose.yml binds the stack's image's own Python
 # packages there, read-only, as .github/actions/image-env gives them to
 # test-gpu's pytest (never a copy into this image), so guide_media_gate.py
-# runs with the e2e harness and the stack's Playwright, pytest, NumPy and
-# Pillow. The job builds it with this folder as its context under a tag of
-# its run, runs the gate in it as root with the GPU, and removes it; nothing
-# is installed on the runner.
+# and guide_media_probe.py run with the e2e harness and the stack's
+# Playwright, pytest, NumPy and Pillow. The job builds it with this folder as
+# its context under a tag of its run, runs the gate or the probes in it as
+# root with the GPU, and removes it; nothing is installed on the runner.
 FROM ubuntu:24.04
 
 ENV DEBIAN_FRONTEND=noninteractive
@@ -17,8 +17,10 @@ ENV DEBIAN_FRONTEND=noninteractive
 # cursor sheet tries, among them); picom, the compositing manager under which
 # Chrome on X11 draws its drag image; ffmpeg, whose x11grab records the
 # screen; libatomic1, which Playwright's driver loads; the Vulkan loader and
-# vulkaninfo; fonts for fallback text; two cursor themes, the recording's
-# default among them; Python 3.12 with venv.
+# vulkaninfo; fonts for fallback text; three cursor themes, Breeze, the
+# recording's (chrome.py), among them; what GTK's file dialog in Chrome and a
+# file window draw their icons and file types with (the SVG loader, the MIME
+# database, GLib's schema compiler); Python 3.12 with venv.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl gnupg \
  && install -m 0755 -d /etc/apt/keyrings \
@@ -31,18 +33,35 @@ RUN apt-get update \
       xvfb x11-utils x11-xserver-utils picom \
       ffmpeg libatomic1 libvulkan1 vulkan-tools \
       fonts-dejavu-core fonts-liberation \
-      adwaita-icon-theme dmz-cursor-theme \
+      adwaita-icon-theme dmz-cursor-theme breeze-cursor-theme \
+      hicolor-icon-theme librsvg2-common shared-mime-info libglib2.0-bin \
       python3.12 python3.12-venv \
+ && glib-compile-schemas /usr/share/glib-2.0/schemas \
+ && rm -rf /var/lib/apt/lists/*
+
+# The file window the probes drag a file from (guide_media/probe_file_window.py):
+# PCManFM, alone, so the image builds without it when this Ubuntu cannot
+# install it; file-manager.txt says which, and the end of apt's output.
+RUN mkdir -p /etc/guide-media \
+ && apt-get update \
+ && if apt-get install -y --no-install-recommends pcmanfm > /tmp/pcmanfm-apt.txt 2>&1; then \
+      echo pcmanfm > /etc/guide-media/file-manager.txt; \
+    else \
+      echo missing > /etc/guide-media/file-manager.txt; \
+    fi \
+ && tail -n 40 /tmp/pcmanfm-apt.txt > /etc/guide-media/file-manager-apt.txt \
+ && rm -f /tmp/pcmanfm-apt.txt \
  && rm -rf /var/lib/apt/lists/*
 
 # More X cursor themes for the cursor sheet, each package alone, so one this
 # Ubuntu lacks leaves the rest; the two lists say which installed and which
 # did not (cursors.py reads them).
 RUN mkdir -p /etc/guide-media \
- && printf '%s\n' adwaita-icon-theme dmz-cursor-theme > /etc/guide-media/cursor-packages-installed.txt \
+ && printf '%s\n' adwaita-icon-theme dmz-cursor-theme breeze-cursor-theme \
+      > /etc/guide-media/cursor-packages-installed.txt \
  && : > /etc/guide-media/cursor-packages-missing.txt \
  && apt-get update \
- && for package in breeze-cursor-theme xcursor-themes oxygen-cursor-theme chameleon-cursor-theme \
+ && for package in xcursor-themes oxygen-cursor-theme chameleon-cursor-theme \
       bibata-cursor-theme yaru-theme-icon volantes-cursors comixcursors-righthanded; do \
       if apt-get install -y --no-install-recommends "$package"; then \
         echo "$package" >> /etc/guide-media/cursor-packages-installed.txt; \
