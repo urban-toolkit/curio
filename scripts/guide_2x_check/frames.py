@@ -244,14 +244,13 @@ def decode(path: Path, width: int, height: int):
         proc.wait(timeout=60)
 
 
-def thumb(arr: np.ndarray, label: str, marker: tuple[float, float] | None, scale: float = 0.25) -> Image.Image:
-    im = Image.fromarray(arr).resize((int(arr.shape[1] * scale), int(arr.shape[0] * scale)), Image.BILINEAR)
-    draw = ImageDraw.Draw(im)
-    if marker is not None:
-        mx, my = marker[0] * scale, marker[1] * scale
-        draw.ellipse((mx - 7, my - 7, mx + 7, my + 7), outline=(255, 0, 0), width=2)
-    draw.rectangle((0, 0, 8 + 7 * len(label), 16), fill=(0, 0, 0))
-    draw.text((4, 3), label, fill=(255, 255, 255))
+def thumb(arr: np.ndarray, label: str, scale: float = 0.25) -> Image.Image:
+    """The frame scaled down as recorded, nothing drawn on it, with its label
+    in a band below it."""
+    frame = Image.fromarray(arr).resize((int(arr.shape[1] * scale), int(arr.shape[0] * scale)), Image.BILINEAR)
+    im = Image.new("RGB", (frame.width, frame.height + 20), (40, 40, 40))
+    im.paste(frame, (0, 0))
+    ImageDraw.Draw(im).text((4, frame.height + 4), label, fill=(255, 255, 255))
     return im
 
 

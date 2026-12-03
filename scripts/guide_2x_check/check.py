@@ -3,24 +3,28 @@
 
 Runs in the image of the Dockerfile beside it, as root for the GPU's device
 files (what it writes goes back to the job's user), with the checkout
-read-only at --src and the artifact folder at --out. Three sessions:
+read-only at --src and the artifact folder at --out. Four sessions:
 
 1. *before*: Chrome headless (--headless=new, launched as the e2e conftest
    launches it) at 1280x752, device scale 2. Its screencast (JPEG 90) records a
    3 s glide of Playwright's mouse, a still beside page.screenshot(), and the
    drag of the tile onto the drop area with Playwright's mouse, which never
    starts an OS drag: the drag as headless recordings show it today.
-2. *composited*: Xvfb at 2560x1504 with a compositing manager, headed Chrome
-   in kiosk mode on it at device scale 2, recorded by ffmpeg's x11grab with
-   the X cursor drawn in. Every move, click and drag on camera goes through
-   XTest: cursor poses (arrow, text, hand, grab), a 3 s glide, a still beside
-   page.screenshot(), a click, and a real drag of the tile onto the drop area.
-3. *plain*: the same drag with no compositing manager.
+2. to 4. *plain*, *xcompmgr* and *picom*: Xvfb at 2560x1504 with no
+   compositing manager, then with each of two, headed Chrome in kiosk mode on
+   it at device scale 2, recorded by ffmpeg's x11grab with the X cursor drawn
+   in. Every move, click, key and drag on camera goes through XTest, the same
+   sequence in each: cursor poses (arrow, text, hand, grab), a 3 s glide, a
+   still beside page.screenshot(), a click, a line typed into a field, and four
+   real drags of the tile onto the drop area, each judged on its own.
 
-Nothing is drawn over the page in any session. Then it reads the frames and
-writes summary.json, capture.json, frames, crops, strips and review clips into
---out. A failed part is reported in summary.json's errors; nothing stands in
-for it.
+The pick, fixed before any run: plain if it passes every line, else the first
+compositing session that does; the method must pass on both machines.
+
+Nothing is drawn over the page in any session, nor on the strips' frames.
+Then it reads the frames and writes summary.json, capture.json, frames, crops,
+strips and review clips into --out. A failed part is reported in
+summary.json's errors; nothing stands in for it.
 """
 
 from __future__ import annotations
@@ -60,11 +64,21 @@ GRAB = (44.0, 24.0)
 EGL_ICD = "/etc/guide-2x/nvidia_egl_icd.json"
 CHROME_CANDIDATES = ("/usr/bin/google-chrome", "/usr/bin/google-chrome-stable",
                      "/usr/bin/chromium-browser", "/usr/bin/chromium")
+#: The X sessions, in order: (name, compositing manager or None).
+SESSIONS = (("plain", None), ("xcompmgr", "xcompmgr"), ("picom", "picom"))
+#: Where each drag lets go, in CSS pixels from the drop area's center.
+DROP_OFFSETS = ((0.0, 0.0), (-160.0, -50.0), (160.0, 40.0), (60.0, -70.0))
+#: Typed into the field at 12 characters a second, Shift held where a
+#: character needs it.
+TYPE_TEXT = 'Air temperature, 2x: df["temp"].mean() + 1_000'
 CRITERIA = {
     "text_mad_max": 3.0,
     "text_laplacian_ratio": [0.85, 1.15],
     "distinct_frames_per_second_min": 25,
-    "drag_image_coverage_away_min": 0.9,
+    # Every frame from the pointer leaving the tile to the release shows the
+    # drag image under it, in every drag.
+    "drag_misses_away_max": 0,
+    "drags_per_session": len(DROP_OFFSETS),
     "page_only_share_max": 0.001,
 }
 
@@ -471,19 +485,21 @@ def calibrate(page, pointer) -> dict:
     return out
 
 
-def run_x(pw, url: str, chrome: str, flags, xs, name: str, compositor: bool) -> dict:
-    from xsession import Compositor, Pointer, Recorder
+def run_x(pw, url: str, chrome: str, flags, xs, name: str, compositor: str | None) -> dict:
+    from xsession import Compositor, Keyboard, Pointer, Recorder
 
     out: dict = {"console": [], "compositor": None}
     CAPTURE[name] = out
     comp = None
     if compositor:
-        comp = Compositor(xs, LOGS)
+        comp = Compositor(xs, LOGS, compositor)
         out["compositor"] = comp.start()
     out["compositor_owner_at_start"] = xs.compositor_owner()
     pointer = Pointer(xs)
+    keyboard = Keyboard(xs)
     out["pointer_log"] = pointer.log
     out["buttons"] = pointer.buttons
+    out["key_log"] = keyboard.log
     pointer.move(PX_W - 40, PX_H - 40)
     theme = cursor_theme()
     gpu_args = [a for a in flags.HARDWARE if a != "--headless=new"]
@@ -534,82 +550,102 @@ def run_x(pw, url: str, chrome: str, flags, xs, name: str, compositor: bool) -> 
         out["recorder"] = recorder.start()
         time.sleep(0.8)
 
-        if name == "composited":
-            # Cursor poses, each with a screenshot of the same page state,
-            # which has no cursor: the frame's difference is the cursor.
-            para, button, tile = rects["para"], rects["hand-button"], rects["tile"]
-            poses = {"arrow": PARK, "text": (para["x"] + 150, para["y"] + 10), "hand": center(button),
-                     "grab": (tile["x"] + GRAB[0], tile["y"] + GRAB[1])}
-            out["poses"] = {}
-            here = to_screen(PARK)
-            for pose, css in poses.items():
-                target = to_screen(css)
-                pointer.glide(line(here, target), 0.5)
-                here = target
-                time.sleep(0.7)
-                shot = WORK / f"x-pose-{pose}.png"
-                t0 = time.monotonic()
-                page.screenshot(path=str(shot))
-                out["poses"][pose] = {"css": list(css), "screen": list(target), "shot": [t0, time.monotonic()],
-                                      "file": str(shot)}
-                time.sleep(0.3)
-
-            # The glide across the text, then the still beside a screenshot.
-            start, end = to_screen(GLIDE_START), to_screen(GLIDE_END)
-            pointer.glide(line(here, start), 0.5)
-            time.sleep(0.4)
-            gx = wave(GLIDE_START, GLIDE_END)
-            out["glide"] = pointer.glide(lambda u: to_screen(gx(u)), GLIDE_SECONDS)
-            park = to_screen(PARK)
-            pointer.glide(line(end, park), 0.4)
-            time.sleep(1.0)
+        # Cursor poses, each with a screenshot of the same page state, which
+        # has no cursor: the frame's difference is the cursor.
+        para, button, tile = rects["para"], rects["hand-button"], rects["tile"]
+        poses = {"arrow": PARK, "text": (para["x"] + 150, para["y"] + 10), "hand": center(button),
+                 "grab": (tile["x"] + GRAB[0], tile["y"] + GRAB[1])}
+        out["poses"] = {}
+        here = to_screen(PARK)
+        for pose, css in poses.items():
+            target = to_screen(css)
+            pointer.glide(line(here, target), 0.5)
+            here = target
+            time.sleep(0.7)
+            shot = WORK / f"x-{name}-pose-{pose}.png"
             t0 = time.monotonic()
-            page.screenshot(path=str(WORK / "x-screenshot.png"))
-            out["screenshot"] = [t0, time.monotonic()]
+            page.screenshot(path=str(shot))
+            out["poses"][pose] = {"css": list(css), "screen": list(target), "shot": [t0, time.monotonic()],
+                                  "file": str(shot)}
             time.sleep(0.3)
 
-            # A click on the button.
-            target = to_screen(center(button))
-            pointer.glide(line(park, target), 0.5)
-            time.sleep(0.4)
-            pointer.press()
-            time.sleep(0.08)
-            pointer.release()
-            time.sleep(0.8)
-            out["clicks"] = page.evaluate("() => window.__check.clicks")
-            here = target
-        else:
-            here = to_screen(PARK)
+        # The glide across the text, then the still beside a screenshot.
+        start, end = to_screen(GLIDE_START), to_screen(GLIDE_END)
+        pointer.glide(line(here, start), 0.5)
+        time.sleep(0.4)
+        gx = wave(GLIDE_START, GLIDE_END)
+        out["glide"] = pointer.glide(lambda u: to_screen(gx(u)), GLIDE_SECONDS)
+        park = to_screen(PARK)
+        pointer.glide(line(end, park), 0.4)
+        time.sleep(1.0)
+        t0 = time.monotonic()
+        page.screenshot(path=str(WORK / f"x-{name}-screenshot.png"))
+        out["screenshot"] = [t0, time.monotonic()]
+        time.sleep(0.3)
 
-        # The real drag: press on the tile, past the threshold, about a second
-        # to the drop area, release. No call into the page until it is over.
-        tile, drop = rects["tile"], rects["drop"]
+        # A click on the button.
+        target = to_screen(center(button))
+        pointer.glide(line(park, target), 0.5)
+        time.sleep(0.4)
+        pointer.press()
+        time.sleep(0.08)
+        pointer.release()
+        time.sleep(0.8)
+        out["clicks"] = page.evaluate("() => window.__check.clicks")
+        here = target
+
+        # A click into the field, then a line typed with real keys.
+        field = rects["type-field"]
+        target = to_screen((field["x"] + 40, field["y"] + field["height"] / 2))
+        pointer.glide(line(here, target), 0.6)
+        time.sleep(0.4)
+        pointer.press()
+        time.sleep(0.08)
+        pointer.release()
+        time.sleep(0.5)
+        out["typing"] = {"text": TYPE_TEXT, "times": list(keyboard.type(TYPE_TEXT))}
+        time.sleep(0.8)
+        out["typing"]["page"] = page.evaluate("() => window.__check.typed()")
+        here = target
+
+        # The real drags: press on the tile, past the threshold, about a
+        # second to the drop area, release. No call into the page while one
+        # is under way; the drop area is put back between them.
+        drop = rects["drop"]
         press = to_screen((tile["x"] + GRAB[0], tile["y"] + GRAB[1]))
-        target = to_screen(center(drop))
         out["drag_geometry"] = {
             "tile_px": [*to_screen((tile["x"], tile["y"])), tile["width"] * cal["scale"][0], tile["height"] * cal["scale"][1]],
             "grab_px": [GRAB[0] * cal["scale"][0], GRAB[1] * cal["scale"][1]],
-            "press_px": list(press), "target_px": list(target)}
-        pointer.glide(line(here, press), 0.6)
-        time.sleep(0.4)
-        out["press"] = pointer.press()
-        time.sleep(0.3)
-        step = 3 * cal["scale"][0]
-        here = press
-        for i in range(1, 5):
-            here = (press[0] + step * i, press[1])
-            pointer.move(*here)
-            time.sleep(0.03)
-        time.sleep(0.15)
-        mid = (here[0] + (target[0] - here[0]) / 2, here[1] + (target[1] - here[1]) / 2)
-        g0, _ = pointer.glide(line(here, mid), DRAG_SECONDS / 2)
-        out["x_windows_mid_drag"] = xs.windows()
-        _, g1 = pointer.glide(line(mid, target), DRAG_SECONDS / 2)
-        out["drag_glide"] = [g0, g1]
-        time.sleep(0.15)
-        out["release"] = pointer.release()
-        time.sleep(1.2)
-        out["drag"] = drag_state(page)
+            "press_px": list(press)}
+        out["drags"] = []
+        for dx, dy in DROP_OFFSETS:
+            cx, cy = center(drop)
+            target = to_screen((cx + dx, cy + dy))
+            d: dict = {"target_px": list(target)}
+            out["drags"].append(d)
+            pointer.glide(line(here, press), 0.6)
+            time.sleep(0.4)
+            d["press"] = pointer.press()
+            time.sleep(0.3)
+            step = 3 * cal["scale"][0]
+            here = press
+            for i in range(1, 5):
+                here = (press[0] + step * i, press[1])
+                pointer.move(*here)
+                time.sleep(0.03)
+            time.sleep(0.15)
+            mid = (here[0] + (target[0] - here[0]) / 2, here[1] + (target[1] - here[1]) / 2)
+            g0, _ = pointer.glide(line(here, mid), DRAG_SECONDS / 2)
+            d["x_windows_mid_drag"] = xs.windows()
+            _, g1 = pointer.glide(line(mid, target), DRAG_SECONDS / 2)
+            d["drag_glide"] = [g0, g1]
+            time.sleep(0.15)
+            d["release"] = pointer.release()
+            time.sleep(1.2)
+            d["drag"] = drag_state(page)
+            page.evaluate("() => window.__check.reset()")
+            here = target
+            time.sleep(0.3)
         out["x_windows_after"] = xs.windows()
         time.sleep(0.3)
     finally:
@@ -714,7 +750,7 @@ def analyze_before(cap: dict, out: dict) -> dict:
             row.update(t=round(f["t"] - cap["press"], 3), frame=f["index"])
             rows.append(row)
             if i in picks:
-                thumbs.append(fr.thumb(frame, f"+{row['t']:.2f}s share {row['box_share']:.2f}", pointer))
+                thumbs.append(fr.thumb(frame, f"+{row['t']:.2f} s after the press"))
             if i == len(drag_frames) // 2:
                 shutil.copy(f["file"], OUT / "frames" / f"before-drag-mid.{Path(f['file']).suffix[1:]}")
         fr.strip(thumbs, OUT / "strips" / "drag-before.png")
@@ -815,19 +851,29 @@ def analyze_x(cap: dict, name: str, out: dict) -> dict:
         want(info["shot"][0] - 0.05, ("pose", pose))
     if cap.get("screenshot"):
         want(cap["screenshot"][0] - 0.05, ("still", None))
-    if cap.get("drag_glide"):
-        g0, g1 = cap["drag_glide"]
+    drags = cap.get("drags") or []
+    if drags and drags[0].get("drag_glide"):
+        g0, g1 = drags[0]["drag_glide"]
         for k, u in enumerate((0.25, 0.5, 0.75)):
             want(g0 + (g1 - g0) * u, ("save", f"x-{name}-drag-{k + 1}.png"))
-    if cap.get("release"):
-        want(cap["release"] + 0.6, ("save", f"x-{name}-dropped.png"))
-    press, release = cap.get("press"), cap.get("release")
-    drag_list = [i for i, t in enumerate(times) if press and release and press <= t <= release]
-    drag_idx = set(drag_list)
-    picks = {drag_list[i] for i in pick_evenly(len(drag_list), 8)}
+    if drags and drags[0].get("release"):
+        want(drags[0]["release"] + 0.6, ("save", f"x-{name}-dropped.png"))
+    typing = cap.get("typing") or {}
+    if typing.get("times"):
+        want(typing["times"][1] + 0.7, ("save", f"x-{name}-typed.png"))
+    # Each frame from a drag's press to its release, by drag.
+    drag_of: dict[int, int] = {}
+    picks: set[int] = set()
+    for k, d in enumerate(drags):
+        if d.get("press") and d.get("release"):
+            idx = [i for i, t in enumerate(times) if d["press"] <= t <= d["release"]]
+            drag_of.update((i, k) for i in idx)
+            picks.update(idx[j] for j in pick_evenly(len(idx), 8))
     geo = cap.get("drag_geometry") or {}
 
-    crcs, rows, thumbs = [], [], []
+    crcs: list[int] = []
+    rows: list[list[dict]] = [[] for _ in drags]
+    thumbs: list[list] = [[] for _ in drags]
     for i, frame in enumerate(fr.decode(mkv, PX_W, PX_H)):
         if i >= len(times):
             break
@@ -836,7 +882,7 @@ def analyze_x(cap: dict, name: str, out: dict) -> dict:
             if kind == "pose":
                 info = cap["poses"][what]
                 shot = fr.load_rgb(Path(info["file"]))
-                fr.save_png(frame, OUT / "frames" / f"x-cursor-{what}.png")
+                fr.save_png(frame, OUT / "frames" / f"x-{name}-cursor-{what}.png")
                 # In the page's pixels, where the screenshot lines up.
                 part = page_part(frame, shot, fo)
                 at = (info["screen"][0] - fo[0], info["screen"][1] - fo[1])
@@ -844,32 +890,53 @@ def analyze_x(cap: dict, name: str, out: dict) -> dict:
                        else {"error": "the screenshot does not fit the frame at the calibrated offset"})
                 out.setdefault("cursor", {})[what] = {"frame": i, "at": info["screen"], **(box or {"box": None})}
             elif kind == "still":
-                shot = fr.load_rgb(WORK / "x-screenshot.png")
-                fr.save_png(frame, OUT / "frames" / "x-still.png")
-                shutil.copy(WORK / "x-screenshot.png", OUT / "frames" / "x-screenshot.png")
+                shot_path = WORK / f"x-{name}-screenshot.png"
+                shot = fr.load_rgb(shot_path)
+                fr.save_png(frame, OUT / "frames" / f"x-{name}-still.png")
+                shutil.copy(shot_path, OUT / "frames" / f"x-{name}-screenshot.png")
                 out["still"] = {"frame": i, "screenshot_size": [shot.shape[1], shot.shape[0]]}
                 out["sharpness"] = crops_for(frame, shot, rects, fs, fo, shot.shape[1] / CSS_W, f"x-{name}")
                 out["page_only"] = page_only(frame, shot, fo, last_at(plog, times[i]))
             elif kind == "save":
                 fr.save_png(frame, OUT / "frames" / what)
-        if i in drag_idx and geo:
+        k = drag_of.get(i)
+        if k is not None and geo:
             m = last_at(plog, times[i])
             if m:
                 row = fr.drag_frame(frame, (m[1], m[2]), tuple(geo["tile_px"]), tuple(geo["grab_px"]), fs[0])
-                row.update(t=round(times[i] - press, 3), frame=i)
-                rows.append(row)
-                if i in picks:
-                    thumbs.append(fr.thumb(frame, f"+{row['t']:.2f}s share {row['box_share']:.2f}", (m[1], m[2])))
+                row.update(t=round(times[i] - drags[k]["press"], 3), frame=i)
+                rows[k].append(row)
+                miss = not row["box_over_tile"] and not row["shown"]
+                if i in picks or (miss and len(thumbs[k]) < 16):
+                    label = f"drag {k + 1}, +{row['t']:.2f} s after the press" + (", no drag image" if miss else "")
+                    thumbs[k].append(fr.thumb(frame, label))
     if cap.get("glide"):
         out["pace"] = fr.pace(times, crcs, *cap["glide"])
-    if rows or cap.get("drag"):
-        fr.strip(thumbs, OUT / "strips" / f"drag-x-{name}.png")
-        state = cap.get("drag") or {}
-        out["drag"] = {"dropped": (state.get("label") or "").startswith("Dropped: Data Loading"),
-                       "label": state.get("label"), "events": state.get("events"),
-                       "coverage": fr.coverage(rows), "rows": rows}
+    out["drags"] = []
+    for k, d in enumerate(drags):
+        state = d.get("drag") or {}
+        cov = fr.coverage(rows[k])
+        misses = cov["frames_away"] - cov["under_pointer_away"]
+        out["drags"].append({"dropped": (state.get("label") or "").startswith("Dropped: Data Loading"),
+                             "label": state.get("label"), "events": state.get("events"),
+                             "coverage": cov, "misses_away": misses,
+                             "x_windows_mid_drag": d.get("x_windows_mid_drag"), "rows": rows[k]})
+        if k == 0 or misses:
+            fr.strip(thumbs[k], OUT / "strips" / f"drag-x-{name}-{k + 1}.png")
     if "clicks" in cap:
         out["click"] = {"clicks": cap["clicks"]}
+    if typing:
+        typed = typing.get("page") or {}
+        keys = typed.get("keys") or {}
+        t0, t1 = (typing.get("times") or [0.0, 0.0])[:2]
+        out["typing"] = {"text": typing.get("text"), "value": typed.get("value"),
+                         "value_matches": typed.get("value") == typing.get("text"),
+                         "has_focus": typed.get("hasFocus"), "active": typed.get("active"),
+                         "keydowns": keys.get("down"),
+                         "all_trusted": keys.get("untrusted") == 0 and (keys.get("down") or 0) > 0,
+                         "focus_events": keys.get("focusEvents"),
+                         "seconds": round(t1 - t0, 2),
+                         "characters_per_second": round(len(typing.get("text") or "") / (t1 - t0), 1) if t1 > t0 else None}
     out["clip"] = fr.encode_recording(mkv, OUT / "clips" / f"x-{name}.mp4")
     if mkv.stat().st_size <= 150 * 1024 * 1024:
         (OUT / "lossless").mkdir(exist_ok=True)
@@ -907,31 +974,50 @@ def page_only(frame, shot, offset, pointer_entry) -> dict:
     return out
 
 
-def verdict(summary: dict) -> dict:
-    comp = summary.get("composited") or {}
-    plain = summary.get("plain") or {}
-    before = summary.get("before") or {}
-    text = ((comp.get("sharpness") or {}).get("text") or {})
+PASS_LINES = ("window_1280x752_at_2x", "text_matches_screenshot", "pace_ok", "page_only_on_screen",
+              "webgpu_hardware", "webgpu_drawn_in_frames", "click_landed", "typing_landed",
+              "every_drag_dropped", "drag_image_every_frame")
+
+
+def session_verdict(s: dict) -> dict:
+    text = ((s.get("sharpness") or {}).get("text") or {})
     lo, hi = CRITERIA["text_laplacian_ratio"]
     ratio = text.get("laplacian_ratio")
-    window = comp.get("window") or {}
+    window = s.get("window") or {}
+    drags = s.get("drags") or []
+    typing = s.get("typing") or {}
     out = {
         "window_1280x752_at_2x": (window.get("innerWidth"), window.get("innerHeight"), window.get("devicePixelRatio")) == (CSS_W, CSS_H, SCALE),
         "text_matches_screenshot": bool(text) and text.get("mad", 99) <= CRITERIA["text_mad_max"] and ratio is not None and lo <= ratio <= hi,
-        "pace_ok": ((comp.get("pace") or {}).get("distinct_per_second") or 0) >= CRITERIA["distinct_frames_per_second_min"],
-        "page_only_on_screen": ((comp.get("page_only") or {}).get("share_differing", 1) <= CRITERIA["page_only_share_max"]),
-        "webgpu_kind_headed": (comp.get("gpu_kind") or {}).get("webgpu"),
-        "webgl_kind_headed": (comp.get("gpu_kind") or {}).get("webgl"),
-        "webgpu_drawn_in_frames": ((comp.get("sharpness") or {}).get("gpu_drawn_in_frame")),
-        "drop_landed": {"before": (before.get("drag") or {}).get("dropped"),
-                        "composited": (comp.get("drag") or {}).get("dropped"),
-                        "plain": (plain.get("drag") or {}).get("dropped")},
-        "drag_image_under_pointer": {
-            key: (((s.get("drag") or {}).get("coverage") or {}).get("coverage_away") or 0) >= CRITERIA["drag_image_coverage_away_min"]
-            for key, s in (("before", before), ("composited", comp), ("plain", plain))},
+        "pace_ok": ((s.get("pace") or {}).get("distinct_per_second") or 0) >= CRITERIA["distinct_frames_per_second_min"],
+        "page_only_on_screen": ((s.get("page_only") or {}).get("share_differing", 1) <= CRITERIA["page_only_share_max"]),
+        "webgpu_hardware": (s.get("gpu_kind") or {}).get("webgpu") == "hardware",
+        "webgpu_drawn_in_frames": bool((s.get("sharpness") or {}).get("gpu_drawn_in_frame")),
+        "click_landed": (s.get("click") or {}).get("clicks") == 1,
+        "typing_landed": bool(typing.get("value_matches") and typing.get("has_focus") and typing.get("all_trusted")),
+        "every_drag_dropped": len(drags) == CRITERIA["drags_per_session"] and all(d.get("dropped") for d in drags),
+        "drag_image_every_frame": len(drags) == CRITERIA["drags_per_session"] and all(
+            d["coverage"]["frames_away"] > 0 and d["misses_away"] <= CRITERIA["drag_misses_away_max"] for d in drags),
+        "drag_misses_away": [d.get("misses_away") for d in drags],
+        "drag_frames_away": [d["coverage"]["frames_away"] for d in drags],
+    }
+    out["passes"] = all(out[line] for line in PASS_LINES)
+    return out
+
+
+def verdict(summary: dict) -> dict:
+    before = (summary.get("before") or {}).get("drag") or {}
+    sessions = {name: session_verdict(summary.get(name) or {}) for name, _ in SESSIONS}
+    passing = [name for name, _ in SESSIONS if sessions[name]["passes"]]
+    return {
+        "sessions": sessions,
+        "before": {"drop_landed": before.get("dropped"),
+                   "drag_image_frames": (before.get("coverage") or {}).get("under_pointer")},
+        "pick": passing[0] if passing else None,
+        "pick_rule": "plain if it passes every line, else the first compositing session that does; "
+                     "the method must pass on both machines",
         "criteria": CRITERIA,
     }
-    return out
 
 
 # --- main ---------------------------------------------------------------------
@@ -973,9 +1059,9 @@ def main() -> int:
             try:
                 SUMMARY["xserver"] = phase("xserver", xs.start)
                 if SUMMARY["xserver"]:
-                    phase("composited", run_x, pw, url, chrome, flags, xs, "composited", True)
-                    write_json("capture.json", CAPTURE)
-                    phase("plain", run_x, pw, url, chrome, flags, xs, "plain", False)
+                    for name, compositor in SESSIONS:
+                        phase(name, run_x, pw, url, chrome, flags, xs, name, compositor)
+                        write_json("capture.json", CAPTURE)
             finally:
                 xs.stop()
         write_json("capture.json", CAPTURE)
@@ -986,7 +1072,7 @@ def main() -> int:
         if "before" in CAPTURE and CAPTURE["before"].get("screencast"):
             SUMMARY["before"] = {}
             phase("analyze before", analyze_before, CAPTURE["before"], SUMMARY["before"])
-        for name in ("composited", "plain"):
+        for name, _ in SESSIONS:
             if name in CAPTURE:
                 SUMMARY[name] = {}
                 phase(f"analyze {name}", analyze_x, CAPTURE[name], name, SUMMARY[name])

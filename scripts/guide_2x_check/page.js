@@ -74,6 +74,23 @@
     button.textContent = `Clicked ${state.clicks}`;
   });
 
+  // The keys the field gets, and whether each came from the system (isTrusted).
+  const field = document.getElementById('type-field');
+  state.keys = { down: 0, untrusted: 0, focusEvents: [] };
+  field.addEventListener('keydown', (e) => {
+    state.keys.down += 1;
+    if (!e.isTrusted) state.keys.untrusted += 1;
+  });
+  for (const type of ['focus', 'blur']) {
+    field.addEventListener(type, () => state.keys.focusEvents.push({ type, t: now() }));
+  }
+  state.typed = () => ({
+    value: field.value,
+    hasFocus: document.hasFocus(),
+    active: document.activeElement ? document.activeElement.id || document.activeElement.tagName : null,
+    keys: state.keys,
+  });
+
   // Put the drop area back for the next drag.
   state.reset = () => {
     dropLabel.textContent = 'Drop here';
@@ -85,7 +102,7 @@
   // Rectangles in CSS pixels of what the check crops and aims at.
   state.rects = () => {
     const out = {};
-    for (const id of ['sharp', 'para', 'chart', 'gpu', 'tile', 'drop', 'hand-button', 'palette']) {
+    for (const id of ['sharp', 'para', 'chart', 'gpu', 'tile', 'drop', 'hand-button', 'palette', 'type-field']) {
       const el = document.getElementById(id);
       if (!el) continue;
       const r = el.getBoundingClientRect();

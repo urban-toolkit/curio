@@ -1,8 +1,9 @@
 """A real X display for the guide 2x check (diag/guide-2x only).
 
 Xvfb at 2560x1504, an optional compositing manager, an x11grab recording of
-the whole screen with the X cursor drawn in, and a pointer that moves, presses
-and releases through XTest, as a person's would, with every position logged.
+the whole screen with the X cursor drawn in, a pointer that moves, presses
+and releases through XTest, as a person's would, with every position logged,
+and a keyboard that types through XTest.
 """
 
 from __future__ import annotations
@@ -132,33 +133,32 @@ class XServer:
 
 
 class Compositor:
-    """xcompmgr (picom when it does not start), plain compositing, no shadows."""
+    """One compositing manager, plain compositing: no shadows, no fades.
+    picom reads no config file (Ubuntu's turns shadows and fades on)."""
 
-    def __init__(self, server: XServer, logs: Path):
+    COMMANDS = {
+        "xcompmgr": ["xcompmgr", "-n"],
+        "picom": ["picom", "--config", "/dev/null", "--backend", "xrender"],
+    }
+
+    def __init__(self, server: XServer, logs: Path, name: str):
         self.server = server
         self.logs = logs
+        self.name = name
         self.proc: subprocess.Popen | None = None
-        self.name = None
 
     def start(self) -> dict:
-        tried = []
-        for name, cmd in (("xcompmgr", ["xcompmgr", "-n"]),
-                          ("picom", ["picom", "--backend", "xrender"])):
-            log = open(self.logs / f"{name}.log", "w")
-            env = {**os.environ, **self.server.env()}
-            try:
-                self.proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, env=env)
-            except FileNotFoundError:
-                tried.append({"name": name, "error": "not installed"})
-                continue
-            owner = _wait(lambda: self.proc.poll() is None and self.server.compositor_owner(), 8)
-            if owner:
-                self.name = name
-                return {"name": name, "cmd": cmd, "owner": owner, "tried": tried}
-            tried.append({"name": name, "exit": self.proc.poll()})
-            _stop(self.proc)
-            self.proc = None
-        raise RuntimeError(f"no compositing manager took _NET_WM_CM_S0: {tried}")
+        cmd = self.COMMANDS[self.name]
+        log = open(self.logs / f"{self.name}.log", "w")
+        env = {**os.environ, **self.server.env()}
+        self.proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, env=env)
+        owner = _wait(lambda: self.proc.poll() is None and self.server.compositor_owner(), 8)
+        if owner:
+            return {"name": self.name, "cmd": cmd, "owner": owner}
+        code = self.proc.poll()
+        _stop(self.proc)
+        self.proc = None
+        raise RuntimeError(f"{self.name} did not take _NET_WM_CM_S0 (exit {code}); see {self.name}.log")
 
     def stop(self) -> dict:
         code = _stop(self.proc)
@@ -254,6 +254,50 @@ class Pointer:
                 break
             k += 1
             delay = t0 + k / rate - time.monotonic()
+            if delay > 0:
+                time.sleep(delay)
+        return t0, time.monotonic()
+
+
+class Keyboard:
+    """Keys pressed and released through XTest, as a person types them, with
+    Shift held for a character on a key's second level. Every key is logged
+    as [monotonic s, character] after the X server has it."""
+
+    NAMES = {" ": "space", ",": "comma", ".": "period", "-": "minus", "_": "underscore", ":": "colon",
+             ";": "semicolon", "(": "parenleft", ")": "parenright", "[": "bracketleft", "]": "bracketright",
+             "'": "apostrophe", '"': "quotedbl", "/": "slash", "=": "equal", "+": "plus", "!": "exclam",
+             "?": "question", "\n": "Return", "\t": "Tab"}
+
+    def __init__(self, server: XServer):
+        from Xlib import XK
+        self.XK = XK
+        self.d = server.display
+        self.shift = self.d.keysym_to_keycode(XK.string_to_keysym("Shift_L"))
+        self.log: list[list] = []
+
+    def key_for(self, ch: str) -> tuple[int, bool]:
+        keysym = self.XK.string_to_keysym(self.NAMES.get(ch, ch))
+        code = self.d.keysym_to_keycode(keysym) if keysym else 0
+        if not code:
+            raise ValueError(f"no key types {ch!r} in this keymap")
+        shifted = self.d.keycode_to_keysym(code, 0) != keysym and self.d.keycode_to_keysym(code, 1) == keysym
+        return code, shifted
+
+    def type(self, text: str, rate: float = 12.0) -> tuple[float, float]:
+        """Type *text* at about *rate* characters a second. Returns the start and end times."""
+        keys = [self.key_for(ch) for ch in text]
+        t0 = time.monotonic()
+        for k, (ch, (code, shifted)) in enumerate(zip(text, keys)):
+            if shifted:
+                xtest.fake_input(self.d, X.KeyPress, self.shift)
+            xtest.fake_input(self.d, X.KeyPress, code)
+            xtest.fake_input(self.d, X.KeyRelease, code)
+            if shifted:
+                xtest.fake_input(self.d, X.KeyRelease, self.shift)
+            self.d.sync()
+            self.log.append([time.monotonic(), ch])
+            delay = t0 + (k + 1) / rate - time.monotonic()
             if delay > 0:
                 time.sleep(delay)
         return t0, time.monotonic()

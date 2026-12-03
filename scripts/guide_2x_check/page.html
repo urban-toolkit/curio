@@ -99,6 +99,15 @@
   #drop * { pointer-events: none; }
   #drop.over { background: var(--sky); }
 
+  /* Below every drag's path: the drag image never passes over it. */
+  #type-label { position: absolute; left: 336px; top: 648px; font-size: 12px; font-weight: 600; color: var(--muted); }
+  #type-field {
+    position: absolute; left: 336px; top: 668px; width: 280px; height: 36px; padding: 0 10px;
+    border: 1px solid #C9CCD3; border-radius: 6px; background: #fff;
+    font: 400 14px "Source Code Pro", ui-monospace, Menlo, monospace; color: var(--text);
+  }
+  #type-field:focus { outline: 2px solid var(--sky-fg); outline-offset: 0; }
+
   footer { position: absolute; left: 32px; top: 764px; font-size: 12px; color: var(--muted); }
 </style>
 </head>
@@ -182,6 +191,9 @@
   </section>
 
   <div id="drop"><span class="label">Drop here</span></div>
+
+  <label id="type-label" for="type-field">Typed with real keys</label>
+  <input id="type-field" type="text" spellcheck="false" autocomplete="off" placeholder="Click, then type">
 
   <footer>Below the fold: this line is under the window's bottom edge.</footer>
 
