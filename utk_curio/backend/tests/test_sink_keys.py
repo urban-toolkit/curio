@@ -130,7 +130,7 @@ def test_a_key_of_words_with_a_long_word_holds_nothing_back_past_white_space():
     assert same, "words that white space ended were held back"
 
 
-def test_every_key_of_words_comes_with_its_mark_in_its_place_however_the_reply_is_cut():
+def test_a_key_of_short_words_comes_with_its_mark_in_its_place_however_the_reply_is_cut():
     """A reply holding a key of words none of which is found on its own, in
     each way a reply may set it off, beside another account's key, cut into
     two pieces at each place, and sent in pieces that start with white space,
