@@ -65,8 +65,11 @@ const VIEW: View = [100, 50, 2];
 const MS = 500;
 /** Past the drag's length by more than a frame. */
 const PAST_MS = MS + 50;
-/** A frame: the fake clock's requestAnimationFrame calls back within it. */
-const FRAME = 16;
+/** Long enough for a frame to draw what is on the page: the fake clock calls a
+ *  requestAnimationFrame back at its next 16 ms frame, up to 31 ms away while
+ *  its time is set before the real time it counts its frames from, and a
+ *  timeout set in that callback 1 ms later. */
+const FRAME = 32;
 /** Where the Built-in palette's root, as tall as its button, sits in the rail. */
 const RAIL = { left: 50, top: 150, width: 112, height: 50 };
 /** The rail's edge at that button, on the page. */
@@ -861,10 +864,7 @@ describe("the layer it is drawn in", () => {
         expect(layer).not.toBeNull();
         expect(layer.parentElement).toBe(document.body);
         expect(layer.getAttribute("aria-hidden")).toBe("true");
-        // Its drop ends on its way: it goes once a frame has drawn it at its
-        // drop point, and the layer with it.
         builderIs(null);
-        advance(FRAME);
         expect(document.querySelector("[data-agent-drags]")).toBeNull();
 
         // Its stylesheet: jest maps CSS modules to their class names, so the
