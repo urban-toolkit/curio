@@ -723,7 +723,8 @@ test_frontend/
                               # is, on a guide_media=probe dispatch
   guide_media_scenes.py       # the guide's scenes, two takes each, every on-camera input a real
                               # X event (guide_media/driver.py); run the same way on a dispatch
-                              # whose guide_media names them (scenes canvas autark shadows);
+                              # whose guide_media names them (scenes canvas autark shadows, or
+                              # run 1's datacatalog build lineage agentcatalog agentattach);
                               # scripts/record_guide_media.py dispatches one and fetches its files
   tour_actions/               # a scene's action file (<scene>.json): when there, take 1 plays it
 ```
