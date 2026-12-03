@@ -1,0 +1,854 @@
+"""The guide's hand on camera.
+
+Every move, click, key, drag and scroll a take shows is a real X event
+(xsession.Pointer and Keyboard, through XTest), aimed at a page element that
+Playwright only finds and reads, off camera: its CSS box times the device
+scale plus the window's origin on the screen, which calibrate() reads from
+where the page sees the real pointer. Nothing is drawn on the page, no input
+goes through Playwright, and no key on camera is Escape or Enter.
+
+A scene's code calls the Driver's step methods (move, click, drag, type,
+scroll, wait, cut, still, fit). Each call is one step: done at once, paced by
+the defaults below, and written down as it was done, so the scene's action
+file (tour_actions/<scene>.json) plays it again: each target found anew by
+its selector, the same path relative to its box, the same timing, and each
+wait's named check run again.
+
+The action file::
+
+    {"format": "curio-guide-actions/1", "scene": "canvas",
+     "screen": {"css": [1280, 752], "scale": 2},
+     "start": {"spot": "bare", "name": "bare page"},
+     "steps": [step, ...]}
+
+A step holds:
+
+* ``kind``: move, click, type, drag, scroll, wait, cut, still or fit;
+  ``name``: what it does, in plain words.
+* ``target``: ``{"selector", "name"}``, a Playwright selector and a plain
+  name (a CSS selector when the step waits for a tooltip), or
+  ``{"spot": "bare"}``, the quietest point of the page.
+* ``at``: where on the target the pointer goes, ``[fx, fy]`` of its box or
+  ``[fx, fy, dx, dy]`` with an offset in CSS pixels; ``glide``: the seconds
+  it takes to get there on an eased path; ``rest``: the seconds it rests
+  there.
+* ``tooltip``: ``{"says": text, "seconds": s}``, Curio's tooltip naming the
+  target, waited for after the rest.
+* ``press``: how long a click holds the button down.
+* A drag's ``drop`` and ``drop_at`` (where it goes), ``press_hold`` (the
+  button held still before it moves), ``drag_glide`` (the glide to the
+  drop), ``settle`` (the rest before the release) and ``how``: ``pointer``
+  for the app's own pointer handling, ``dnd`` for Chrome's drag and drop and
+  its drag image.
+* Typing's ``text`` and ``rate``; scrolling's ``ticks``, ``direction`` and
+  ``seconds``.
+* A camera move's ``fit`` (``{"center": node id, "zoom": z}``,
+  ``{"nodes": [ids], "padding": p}`` or ``{"all": true, "padding": p}``) and
+  ``seconds``: the app's own animated fit, which only a step with no camera
+  on it may script; on camera a fit is a click on the app's control.
+* A still's ``still``: ``{"name", "boxes": {key: selector}}``.
+* ``wait``: ``{"check": name, "args": {...}, "seconds": s, "limit": s,
+  "cut": bool}``, the named app state the step waits for, read off camera:
+  *s* seconds planned for it, and a cut (its length left out of the clip and
+  of the comparison of two takes) when it runs past CUT_OVER.
+* ``hold``: the seconds its result stays on screen before the next step.
+
+Timing: each step starts when the one before it has held its result, and its
+target is found while that result holds. A wait runs at least as long as it
+was planned (the first take's measure, with a margin), so two takes keep one
+pace; a take that runs late shows it in its times, which take.json keeps as
+measured, never as planned.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import math
+import time
+from pathlib import Path
+
+FORMAT = "curio-guide-actions/1"
+
+#: A glide takes 0.4 s, up to 0.9 s for GLIDE_FAR_CSS or farther.
+GLIDE_SECONDS = (0.4, 0.9)
+GLIDE_FAR_CSS = 800.0
+#: The rest on a target once the pointer is there.
+REST = 0.3
+#: How long a click's button is down.
+CLICK_PRESS = 0.08
+#: Holds: a result, an opened menu, dialog, drawer or run result, the first
+#: and the last frame.
+HOLD_RESULT = 1.2
+HOLD_OPENED = 1.8
+HOLD_FIRST = 1.0
+HOLD_LAST = 2.0
+#: Typing, characters a second.
+TYPE_RATE = 12.0
+#: A drag: the button held still after the press, the glide to the drop
+#: (0.8 s, up to 1.2 s for GLIDE_FAR_CSS or farther), the rest before the
+#: release.
+PRESS_HOLD = 0.3
+DRAG_SECONDS = (0.8, 1.2)
+DRAG_SETTLE = 0.15
+#: Scrolling: about 0.8 s a screen, a wheel notch about this many CSS pixels.
+SCROLL_SECONDS_PER_SCREEN = 0.8
+WHEEL_NOTCH_CSS = 53.0
+#: A camera move: the app's animated fit.
+FIT_SECONDS = 0.6
+#: A wait longer than this is a cut.
+CUT_OVER = 3.0
+#: What a first take adds to a wait it measured, and the step it rounds up to.
+WAIT_MARGIN = 0.3
+TOOLTIP_MARGIN = 0.2
+PLAN_STEP = 0.05
+#: How long a check, a tooltip and a target's box are waited for at most.
+WAIT_LIMIT = 60.0
+TOOLTIP_LIMIT = 5.0
+RESOLVE_LIMIT_MS = 15000
+#: How often a check is read.
+POLL = 0.05
+#: Two takes' step times must agree within this, outside cuts.
+AGREE_WITHIN = 0.1
+
+KINDS = ("move", "click", "type", "drag", "scroll", "wait", "cut", "still", "fit")
+POINTER_KINDS = ("move", "click", "drag", "scroll")
+#: The times of a step that two takes compare.
+COMPARED = ("start", "acted", "released", "passed", "end")
+
+BARE = {"spot": "bare", "name": "bare page"}
+
+#: ``(el, {fx, fy, dx, dy}) => {...}``: the element's box, the point at
+#: (fx, fy) of it plus (dx, dy), whether the point is inside the box and the
+#: window, and the element there.
+RESOLVE_JS = r"""(el, {fx, fy, dx, dy}) => {
+    const r = el.getBoundingClientRect();
+    const x = r.left + fx * r.width + dx, y = r.top + fy * r.height + dy;
+    const name = (e) => !e ? null : (e.tagName.toLowerCase() + (e.id ? '#' + e.id : '')
+        + (typeof e.className === 'string' && e.className.trim() ? '.' + e.className.trim().split(/\s+/).join('.') : '')).slice(0, 160);
+    const inView = x >= 0 && y >= 0 && x < innerWidth && y < innerHeight;
+    const hit = inView ? document.elementFromPoint(x, y) : null;
+    return {box: {x: r.left, y: r.top, width: r.width, height: r.height}, x, y,
+            visible: r.width > 0 && r.height > 0, inView,
+            inside: x >= r.left && x <= r.right && y >= r.top && y <= r.bottom,
+            hits: !!hit && (hit === el || el.contains(hit)), there: name(hit)};
+}"""
+
+#: ``(el) => {hovered, there}``: whether the real pointer is on the element,
+#: and the innermost element it is on.
+HOVERED_JS = r"""(el) => {
+    const all = [...document.querySelectorAll(':hover')];
+    const last = all[all.length - 1] || null;
+    const name = (e) => !e ? null : (e.tagName.toLowerCase() + (e.id ? '#' + e.id : '')
+        + (typeof e.className === 'string' && e.className.trim() ? '.' + e.className.trim().split(/\s+/).join('.') : '')).slice(0, 160);
+    return {hovered: el.matches(':hover'), there: name(last)};
+}"""
+
+#: ``(opts) => {x, y, clearance} | null``: of the points on a grid over the
+#: canvas's empty pane, the one farthest from every node, control, panel and
+#: line of text. A canvas page has no bare page outside its pane, whose
+#: grab cursor is its own.
+PANE_SPOT_JS = r"""({loud, step, margin}) => {
+    const laidOut = (r) => r.width > 0 && r.height > 0;
+    const boxes = [...document.querySelectorAll(loud + ', .react-flow__node, .react-flow__edge, [role="region"], [role="toolbar"]')]
+        .map((el) => el.getBoundingClientRect()).filter(laidOut);
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (!node.textContent.trim()) continue;
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        boxes.push(...[...range.getClientRects()].filter(laidOut));
+    }
+    const away = (x, y, r) => Math.hypot(Math.max(r.left - x, 0, x - r.right), Math.max(r.top - y, 0, y - r.bottom));
+    let best = null;
+    const busy = '.react-flow__node, .react-flow__edge, .react-flow__panel, .react-flow__controls, .react-flow__minimap';
+    for (let y = margin; y <= innerHeight - margin; y += step) {
+        for (let x = margin; x <= innerWidth - margin; x += step) {
+            const el = document.elementFromPoint(x, y);
+            if (!el || !el.closest('.react-flow') || el.closest(busy) || el.closest(loud)) continue;
+            let clearance = Infinity;
+            for (const r of boxes) {
+                clearance = Math.min(clearance, away(x, y, r));
+                if (clearance === 0) break;
+            }
+            if (clearance > 0 && (!best || clearance > best.clearance)) {
+                best = {x, y, clearance: Math.min(Math.round(clearance), 10000),
+                        element: el.tagName.toLowerCase() + '.' + [...el.classList].join('.')};
+            }
+        }
+    }
+    return best;
+}"""
+
+#: ``(spec) => {...}``: the app's own animated camera move on the canvas.
+FIT_JS = r"""(spec) => {
+    const rf = window.__curio_reactFlow;
+    if (!rf) return {error: 'no canvas'};
+    const duration = spec.duration;
+    if (spec.center) {
+        const node = rf.getNodes().find((n) => n.id === spec.center);
+        if (!node) return {error: 'no node ' + spec.center};
+        const w = node.width || (node.measured && node.measured.width) || 525;
+        const h = node.height || (node.measured && node.measured.height) || 350;
+        rf.setCenter(node.position.x + w / 2, node.position.y + h / 2, {zoom: spec.zoom || 1, duration});
+        return {center: spec.center};
+    }
+    const options = {padding: spec.padding ?? 0.06, duration};
+    if (spec.nodes) options.nodes = spec.nodes.map((id) => ({id}));
+    if (spec.maxZoom) options.maxZoom = spec.maxZoom;
+    if (window.__curio_fitViewWithMenuOffset) window.__curio_fitViewWithMenuOffset(options);
+    else rf.fitView(options);
+    return {fit: options};
+}"""
+
+#: ``(selectors) => {key: {x, y, w, h} | null}``: each selector's box in CSS
+#: pixels, as main's stills wrote them beside each still.
+BOXES_JS = r"""(selectors) => Object.fromEntries(Object.entries(selectors).map(([key, sel]) => {
+    const el = document.querySelector(sel);
+    if (!el) return [key, null];
+    const b = el.getBoundingClientRect();
+    return [key, {x: b.x, y: b.y, w: b.width, h: b.height}];
+}))"""
+
+#: ``() => true``: where the page sees the real pointer, from now on.
+LISTEN_JS = r"""() => {
+    if (!window.__guidePointerWatch) {
+        window.__guidePointerWatch = true;
+        window.__guidePointer = null;
+        addEventListener('pointermove', (e) => {
+            window.__guidePointer = {x: e.clientX, y: e.clientY, n: ((window.__guidePointer || {}).n || 0) + 1};
+        }, {capture: true, passive: true});
+    }
+    return true;
+}"""
+
+
+class TakeFailed(AssertionError):
+    """The take cannot go on: a target with no box, something else under the
+    pointer, a tooltip or a check that never came."""
+
+
+def now() -> float:
+    return time.monotonic()
+
+
+def sleep_until(t: float) -> None:
+    delay = t - time.monotonic()
+    if delay > 0:
+        time.sleep(delay)
+
+
+def planned(seconds: float, margin: float) -> float:
+    """A measured wait with *margin* added, rounded up to PLAN_STEP."""
+    return round(math.ceil((max(seconds, 0.0) + margin) / PLAN_STEP - 1e-9) * PLAN_STEP, 3)
+
+
+def eased(u: float) -> float:
+    return 0.5 - 0.5 * math.cos(math.pi * min(max(u, 0.0), 1.0))
+
+
+def eased_line(a, b):
+    """u from 0 to 1 along the line from *a* to *b*, slow at both ends."""
+    return lambda u: (a[0] + (b[0] - a[0]) * eased(u), a[1] + (b[1] - a[1]) * eased(u))
+
+
+def glide_seconds(distance_css: float, bounds=GLIDE_SECONDS) -> float:
+    """Longer the farther it goes, from bounds[0] to bounds[1]."""
+    lo, hi = bounds
+    share = min(max(distance_css / GLIDE_FAR_CSS, 0.0), 1.0)
+    return planned(lo + (hi - lo) * share, 0.0)
+
+
+def target(selector: str, name: str, **extra) -> dict:
+    """A step's target: a Playwright selector and a plain name."""
+    return {"selector": selector, "name": name, **extra}
+
+
+def wait_spec(wait) -> dict | None:
+    """A step's wait from what a scene names: a check's name, (name, args) or
+    the spec itself."""
+    if wait is None:
+        return None
+    if isinstance(wait, str):
+        return {"check": wait, "args": {}}
+    if isinstance(wait, (tuple, list)):
+        return {"check": wait[0], "args": dict(wait[1]) if len(wait) > 1 else {}}
+    return dict(wait)
+
+
+def normalized(text: str | None) -> str:
+    return " ".join((text or "").split())
+
+
+def calibrate(page, pointer, size_px: tuple[int, int], scale: float) -> dict:
+    """The page's CSS pixels on the screen, from where the page sees the real
+    pointer at three points: scale and origin. Off camera."""
+    page.evaluate(LISTEN_JS)
+    seen = []
+    for fx, fy in ((0.3, 0.35), (0.7, 0.65), (0.5, 0.5)):
+        sx, sy = int(size_px[0] * fx), int(size_px[1] * fy)
+        pointer.move(sx, sy)
+        deadline = now() + 2.0
+        got = None
+        while now() < deadline:
+            time.sleep(0.1)
+            got = page.evaluate("() => window.__guidePointer")
+            if got and abs(got["x"] * scale - sx) < 40 * scale and abs(got["y"] * scale - sy) < 40 * scale:
+                break
+        if got:
+            seen.append({"screen": [sx, sy], "css": [got["x"], got["y"]]})
+    out: dict = {"points": seen}
+    if len(seen) < 2:
+        raise TakeFailed(f"the page saw the real pointer at {len(seen)} of 3 points: {seen}")
+    a, b = seen[0], seen[1]
+    kx = (b["screen"][0] - a["screen"][0]) / ((b["css"][0] - a["css"][0]) or 1e-9)
+    ky = (b["screen"][1] - a["screen"][1]) / ((b["css"][1] - a["css"][1]) or 1e-9)
+    out["scale"] = [round(kx, 4), round(ky, 4)]
+    out["origin"] = [round(a["screen"][0] - a["css"][0] * scale, 2), round(a["screen"][1] - a["css"][1] * scale, 2)]
+    if abs(kx - scale) > 0.05 or abs(ky - scale) > 0.05:
+        raise TakeFailed(f"the page's pixels are not {scale} screen pixels each: {out}")
+    return out
+
+
+class Driver:
+    """One take's hand: performs steps, writes them down as it goes (when it
+    records) and keeps when each part of each step happened.
+
+    *scene* answers the named checks (``scene.check(name, page, args)``,
+    truthy once the state holds); *origin* and *scale* map CSS pixels to the
+    screen; *video* is whether a camera is on (a scripted camera move is
+    refused then); stills go to *stills*."""
+
+    def __init__(self, page, pointer, keyboard, *, scene, mode: str, origin, scale: float,
+                 css_size, video: bool, stills: Path, work: Path):
+        assert mode in ("record", "play"), mode
+        self.page, self.pointer, self.keyboard = page, pointer, keyboard
+        self.scene, self.mode = scene, mode
+        self.origin, self.scale = (float(origin[0]), float(origin[1])), float(scale)
+        self.css_size, self.video = tuple(css_size), video
+        self.stills, self.work = stills, work
+        #: The steps as done, the action file's (when recording).
+        self.steps: list[dict] = []
+        #: When each step's parts happened, on the monotonic clock.
+        self.records: list[dict] = []
+        self.ready_at: float | None = None
+        self.began: float | None = None
+        self.finished: float | None = None
+        self.last_hold: list[float] | None = None
+        self.shots: dict[str, dict] = {}
+
+    # --- where things are -----------------------------------------------------
+
+    def screen(self, x: float, y: float) -> tuple[float, float]:
+        return self.origin[0] + x * self.scale, self.origin[1] + y * self.scale
+
+    def locator(self, tgt: dict):
+        base = self.page.locator(tgt["selector"])
+        return base.nth(int(tgt["nth"])) if "nth" in tgt else base.first
+
+    def spot(self, kind: str) -> dict:
+        """The quietest point of the page, as the gate rests its pointer: bare
+        page, or on a canvas the empty pane."""
+        from . import curio_page
+
+        if kind != "bare":
+            raise TakeFailed(f"no spot called {kind!r}")
+        found = self.page.evaluate(PANE_SPOT_JS, {"loud": curio_page.loud_selector(), "step": curio_page.REST_STEP,
+                                                  "margin": curio_page.REST_MARGIN}) or curio_page.bare_spot(self.page)
+        if not found:
+            raise TakeFailed("the page has no bare spot to rest on")
+        return found
+
+    def resolve(self, tgt: dict | None, at=None) -> dict:
+        """Where the pointer goes on *tgt*, in CSS pixels, read off camera. A
+        target that shows no box fails the take."""
+        if not tgt:
+            raise TakeFailed("a step with no target")
+        if "spot" in tgt:
+            found = self.spot(tgt["spot"])
+            return {"x": found["x"], "y": found["y"], "box": None, "inside": False, "spot": found}
+        loc = self.locator(tgt)
+        try:
+            loc.wait_for(state="visible", timeout=RESOLVE_LIMIT_MS)
+        except Exception as exc:
+            raise TakeFailed(f"{tgt['name']} ({tgt['selector']}) shows no box: {exc!r}"[:600]) from None
+        if "nth" not in tgt:
+            count = self.page.locator(tgt["selector"]).count()
+            if count > 1:
+                raise TakeFailed(f"{tgt['name']} ({tgt['selector']}) matches {count} elements, not one")
+        fx, fy, dx, dy = (list(at or (0.5, 0.5)) + [0.0, 0.0])[:4]
+        got = loc.evaluate(RESOLVE_JS, {"fx": fx, "fy": fy, "dx": dx, "dy": dy})
+        if not got["visible"]:
+            raise TakeFailed(f"{tgt['name']} ({tgt['selector']}) has an empty box: {got['box']}")
+        if not got["inView"]:
+            raise TakeFailed(f"{tgt['name']}: the point ({got['x']:.0f}, {got['y']:.0f}) is outside the window")
+        return got
+
+    # --- timing -------------------------------------------------------------
+
+    def _open(self, rec: dict) -> float:
+        """The step's turn: once the step before has held its result."""
+        if self.ready_at is not None:
+            sleep_until(self.ready_at)
+        t = now()
+        if len(self.records) >= 2 and self.records[-2].get("end") is None:
+            self.records[-2]["end"] = t
+        rec["began"] = t
+        return t
+
+    def _close(self, step: dict, rec: dict, done: float) -> None:
+        self.ready_at = done + float(step.get("hold") or 0.0)
+        rec["ready"] = self.ready_at
+
+    def begin(self, hold: float = HOLD_FIRST) -> float:
+        """The camera is on: the first frame holds *hold* seconds."""
+        self.began = now()
+        self.ready_at = self.began + hold
+        return self.began
+
+    def finish(self, hold: float = HOLD_LAST, during=None) -> float:
+        """The last step's result held, then the last frame *hold* seconds;
+        *during(label)* runs while it holds."""
+        if self.ready_at is not None:
+            sleep_until(self.ready_at)
+        t = now()
+        if self.records and self.records[-1].get("end") is None:
+            self.records[-1]["end"] = t
+        self.last_hold = [t, t + hold]
+        if during is not None:
+            sleep_until(t + min(0.4, hold / 3))
+            during("last")
+        sleep_until(t + hold)
+        self.finished = now()
+        return self.finished
+
+    def shot(self, label: str, path: Path) -> dict:
+        """A 2x screenshot of the page now (no X cursor in it), and when."""
+        t0 = now()
+        self.page.screenshot(path=str(path), scale="device", caret="initial")
+        info = {"file": str(path), "at": [t0, now()], "pointer": list(self.pointer.position())}
+        self.shots[label] = info
+        return info
+
+    # --- the parts of a step ---------------------------------------------------
+
+    def _glide_to(self, point: dict, seconds: float, rec: dict, key: str = "glide") -> tuple[float, float]:
+        sx, sy = self.screen(point["x"], point["y"])
+        start = self.pointer.position()
+        if seconds <= 0:
+            self.pointer.move(sx, sy)
+            t = now()
+            rec["marks"][key] = [t, t]
+            return sx, sy
+        t0, t1 = self.pointer.glide(eased_line(start, (sx, sy)), seconds)
+        rec["marks"][key] = [t0, t1]
+        return sx, sy
+
+    def _distance_css(self, point: dict) -> float:
+        sx, sy = self.screen(point["x"], point["y"])
+        px, py = self.pointer.position()
+        return math.hypot(sx - px, sy - py) / self.scale
+
+    def _approach(self, step: dict, rec: dict) -> dict:
+        """Find the target (while the step before holds), wait for the step's
+        turn, glide there and rest."""
+        point = self.resolve(step.get("target"), step.get("at"))
+        self._open(rec)
+        if self.mode == "record":
+            step["glide"] = glide_seconds(self._distance_css(point))
+            step.setdefault("rest", REST)
+        self._glide_to(point, float(step["glide"]), rec)
+        rec["start"] = rec["marks"]["glide"][0]
+        sleep_until(rec["marks"]["glide"][1] + float(step.get("rest", REST)))
+        self._on_target(step, point)
+        rec["point_css"] = [round(point["x"], 2), round(point["y"], 2)]
+        return point
+
+    def _on_target(self, step: dict, point: dict) -> None:
+        """The real pointer is on the target, not on something over it."""
+        tgt = step.get("target") or {}
+        if "spot" in tgt or not point.get("inside"):
+            return
+        seen = self.locator(tgt).evaluate(HOVERED_JS)
+        if not seen["hovered"]:
+            raise TakeFailed(f"{step.get('name')}: the pointer is on {seen['there']}, not on {tgt['name']} "
+                             f"({tgt['selector']})")
+
+    def _tooltip(self, step: dict, rec: dict) -> None:
+        """Curio's tooltip names the target, once the pointer rests on it."""
+        from ..utils import tooltips_on_screen
+
+        spec = step.get("tooltip")
+        if spec is None:
+            return
+        tgt = step["target"]
+        if self.mode == "record" and not spec.get("says"):
+            said = self.locator(tgt).get_attribute("data-tooltip")
+            if not said:
+                raise TakeFailed(f"{tgt['name']} ({tgt['selector']}) has no data-tooltip to wait for")
+            spec["says"] = normalized(said)
+        expected = normalized(spec["says"])
+        t0 = now()
+        tips: list = []
+        while True:
+            tips = tooltips_on_screen(self.page, tgt["selector"])
+            if (len(tips) == 1 and tips[0].get("target") and expected in normalized(tips[0].get("text"))
+                    and tips[0].get("inBody") and not tips[0].get("inRoot") and not tips[0].get("inViewport")):
+                break
+            if now() - t0 > TOOLTIP_LIMIT:
+                raise TakeFailed(f"{step.get('name')}: no tooltip saying {expected!r} on {tgt['name']} within "
+                                 f"{TOOLTIP_LIMIT:.0f} s; on screen: {[t.get('text') for t in tips]}")
+            time.sleep(POLL)
+        seen = now()
+        rec["marks"]["tooltip"] = [t0, seen]
+        rec["tooltip"] = tips[0].get("text")
+        if self.mode == "record":
+            spec["seconds"] = planned(seen - t0, TOOLTIP_MARGIN)
+        sleep_until(t0 + float(spec.get("seconds") or 0.0))
+
+    def _check(self, name: str, args: dict):
+        if name in BUILTIN_CHECKS:
+            return BUILTIN_CHECKS[name](self.page, args)
+        return self.scene.check(name, self.page, args)
+
+    def _wait(self, step: dict, rec: dict) -> float:
+        """The step's named check, read until it holds; returns when the
+        result starts to hold: no sooner than planned, except after a cut."""
+        spec = step.get("wait")
+        if not spec:
+            return now()
+        limit = float(spec.get("limit") or WAIT_LIMIT)
+        t0 = now()
+        problem = None
+        while True:
+            try:
+                got = self._check(spec["check"], spec.get("args") or {})
+            except Exception as exc:  # a read that fails is a state not yet reached
+                got, problem = None, repr(exc)[:400]
+            if got:
+                break
+            if now() - t0 > limit:
+                raise TakeFailed(f"{step.get('name')}: {spec['check']} {spec.get('args') or ''} did not hold "
+                                 f"within {limit:.0f} s" + (f" ({problem})" if problem else ""))
+            time.sleep(POLL)
+        passed = now()
+        rec["marks"]["wait"] = [t0, passed]
+        rec["passed"] = passed
+        if isinstance(got, dict):
+            rec["checked"] = got
+        if self.mode == "record":
+            took = passed - t0
+            if step["kind"] == "cut" or took > CUT_OVER:
+                spec["cut"] = True
+            spec["seconds"] = round(took, 3) if spec.get("cut") else planned(took, WAIT_MARGIN)
+        if spec.get("cut"):
+            rec["cut"] = True
+            return passed
+        plan = t0 + float(spec.get("seconds") or 0.0)
+        rec["planned_passed"] = plan
+        sleep_until(plan)
+        return max(passed, plan)
+
+    def _press(self, step: dict, rec: dict, point: dict) -> None:
+        # Off camera, the instant before the press: the real pointer is on the
+        # target, so the click lands where it is meant to.
+        self._on_target(step, point)
+        t = self.pointer.press(1)
+        sleep_until(t + float(step.get("press", CLICK_PRESS)))
+        r = self.pointer.release(1)
+        rec["marks"]["press"] = [t, r]
+        rec["acted"] = t
+
+    # --- the steps ---------------------------------------------------------------
+
+    def perform(self, step: dict) -> dict:
+        """Do one step; in a recording, *step* is filled in with what was
+        measured and kept as the action file's."""
+        kind = step.get("kind")
+        if kind not in KINDS:
+            raise TakeFailed(f"no step kind {kind!r}")
+        rec = {"index": len(self.records), "kind": kind, "name": step.get("name"), "marks": {}}
+        self.records.append(rec)
+        if self.mode == "record":
+            self.steps.append(step)
+        try:
+            getattr(self, f"_do_{kind}")(step, rec)
+        except Exception as exc:
+            rec["error"] = repr(exc)[:1000]
+            raise
+        return rec
+
+    def play(self, steps: list[dict]) -> None:
+        for step in steps:
+            self.perform(copy.deepcopy(step))
+
+    def _do_move(self, step, rec):
+        self._approach(step, rec)
+        self._tooltip(step, rec)
+        self._close(step, rec, self._wait(step, rec))
+
+    def _do_click(self, step, rec):
+        point = self._approach(step, rec)
+        self._tooltip(step, rec)
+        self._press(step, rec, point)
+        self._close(step, rec, self._wait(step, rec))
+
+    def _do_drag(self, step, rec):
+        how = step.get("how", "pointer")
+        point = self.resolve(step.get("target"), step.get("at"))
+        drop = self.resolve(step.get("drop"), step.get("drop_at"))
+        template = None
+        if how == "dnd":
+            # The source as the page shows it, for the drag image's score.
+            template = self.work / f"drag-{rec['index']}-source.png"
+            self.locator(step["target"]).screenshot(path=str(template), scale="device", caret="initial")
+        self._open(rec)
+        if self.mode == "record":
+            step["glide"] = glide_seconds(self._distance_css(point))
+            step.setdefault("rest", REST)
+            step.setdefault("press_hold", PRESS_HOLD)
+            step.setdefault("settle", DRAG_SETTLE)
+        self._glide_to(point, float(step["glide"]), rec)
+        rec["start"] = rec["marks"]["glide"][0]
+        sleep_until(rec["marks"]["glide"][1] + float(step.get("rest", REST)))
+        self._on_target(step, point)
+        sx, sy = self.screen(point["x"], point["y"])
+        ex, ey = self.screen(drop["x"], drop["y"])
+        if self.mode == "record":
+            step["drag_glide"] = glide_seconds(math.hypot(ex - sx, ey - sy) / self.scale, DRAG_SECONDS)
+        t_press = self.pointer.press(1)
+        rec["acted"] = t_press
+        sleep_until(t_press + float(step.get("press_hold", PRESS_HOLD)))
+        t0, t1 = self.pointer.glide(eased_line((sx, sy), (ex, ey)), float(step["drag_glide"]))
+        rec["marks"]["drag_glide"] = [t0, t1]
+        sleep_until(t1 + float(step.get("settle", DRAG_SETTLE)))
+        t_release = self.pointer.release(1)
+        rec["released"] = t_release
+        rec["marks"]["drag"] = [t_press, t_release]
+        box = point.get("box") or {}
+        rec["drag"] = {"how": how, "from": [sx, sy], "to": [ex, ey],
+                       "source_px": [box.get("x", 0) * self.scale + self.origin[0],
+                                     box.get("y", 0) * self.scale + self.origin[1],
+                                     box.get("width", 0) * self.scale, box.get("height", 0) * self.scale],
+                       "template": str(template) if template else None}
+        self._close(step, rec, self._wait(step, rec))
+
+    def _do_type(self, step, rec):
+        text = step.get("text") or ""
+        if any(ch in text for ch in "\n\r\x1b"):
+            raise TakeFailed(f"{step.get('name')}: Enter and Escape are keys, and a take clicks instead")
+        self._open(rec)
+        t0, t1 = self.keyboard.type(text, rate=float(step.get("rate", TYPE_RATE)))
+        rec["start"], rec["acted"] = t0, t0
+        rec["marks"]["type"] = [t0, t1]
+        self._close(step, rec, self._wait(step, rec))
+
+    def _do_scroll(self, step, rec):
+        self._approach(step, rec)
+        ticks = int(step.get("ticks") or 1)
+        button = 4 if step.get("direction") == "up" else 5
+        if self.mode == "record" and not step.get("seconds"):
+            screens = ticks * WHEEL_NOTCH_CSS / self.css_size[1]
+            step["seconds"] = planned(max(SCROLL_SECONDS_PER_SCREEN * screens, 0.2), 0.0)
+        seconds = float(step["seconds"])
+        t0 = now()
+        for k in range(ticks):
+            sleep_until(t0 + k * seconds / max(ticks, 1))
+            self.pointer.press(button)
+            self.pointer.release(button)
+        rec["acted"] = t0
+        rec["marks"]["scroll"] = [t0, now()]
+        sleep_until(t0 + seconds)
+        self._close(step, rec, self._wait(step, rec))
+
+    def _do_wait(self, step, rec):
+        rec["start"] = self._open(rec)
+        self._close(step, rec, self._wait(step, rec))
+
+    def _do_cut(self, step, rec):
+        step.setdefault("wait", {"check": "nothing", "args": {}})
+        step["wait"]["cut"] = True
+        rec["start"] = self._open(rec)
+        self._close(step, rec, self._wait(step, rec))
+
+    def _do_still(self, step, rec):
+        rec["start"] = self._open(rec)
+        self._wait(step, rec)
+        still = step["still"]
+        path = self.stills / f"{still['name']}.png"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        t0 = now()
+        self.page.screenshot(path=str(path), scale="device", caret="initial")
+        t1 = now()
+        boxes = self.page.evaluate(BOXES_JS, still.get("boxes") or {})
+        (self.stills / f"{still['name']}.json").write_text(json.dumps(boxes, indent=2) + "\n")
+        rec["acted"] = t0
+        rec["marks"]["still"] = [t0, t1]
+        rec["still"] = {"file": path.name, "boxes": boxes}
+        missing = [key for key, box in boxes.items() if not box]
+        if missing:
+            raise TakeFailed(f"{step.get('name')}: the still frames no {missing}")
+        self._close(step, rec, now())
+
+    def _do_fit(self, step, rec):
+        if step.get("target"):
+            # On camera, the app's own fit control, clicked.
+            self._do_click(step, rec)
+            return
+        if self.video:
+            raise TakeFailed(f"{step.get('name')}: a camera move on camera is the app's fit control, clicked")
+        rec["start"] = self._open(rec)
+        seconds = float(step.get("seconds") or FIT_SECONDS)
+        step["seconds"] = seconds
+        t0 = now()
+        said = self.page.evaluate(FIT_JS, {**step["fit"], "duration": int(seconds * 1000)})
+        if said.get("error"):
+            raise TakeFailed(f"{step.get('name')}: {said['error']}")
+        rec["acted"] = t0
+        rec["marks"]["fit"] = [t0, t0 + seconds]
+        sleep_until(t0 + seconds)
+        self._close(step, rec, self._wait(step, rec))
+
+    # --- what a scene's code calls ----------------------------------------------
+
+    def move(self, tgt: dict, *, name: str | None = None, at=(0.5, 0.5), tooltip: bool = False,
+             wait=None, hold: float = HOLD_RESULT) -> dict:
+        return self.perform({"kind": "move", "name": name or f"rest on {tgt['name']}", "target": tgt,
+                             "at": list(at), "tooltip": {} if tooltip else None, "wait": wait_spec(wait),
+                             "hold": hold})
+
+    def click(self, tgt: dict, *, name: str | None = None, at=(0.5, 0.5), tooltip: bool = False,
+              wait=None, hold: float = HOLD_RESULT) -> dict:
+        return self.perform({"kind": "click", "name": name or f"click {tgt['name']}", "target": tgt,
+                             "at": list(at), "tooltip": {} if tooltip else None, "press": CLICK_PRESS,
+                             "wait": wait_spec(wait), "hold": hold})
+
+    def drag(self, source: dict, drop: dict, *, name: str | None = None, at=(0.5, 0.5), drop_at=(0.5, 0.5),
+             how: str = "pointer", wait=None, hold: float = HOLD_RESULT) -> dict:
+        return self.perform({"kind": "drag", "name": name or f"drag {source['name']} to {drop['name']}",
+                             "target": source, "at": list(at), "drop": drop, "drop_at": list(drop_at),
+                             "how": how, "wait": wait_spec(wait), "hold": hold})
+
+    def type(self, text: str, *, name: str | None = None, rate: float = TYPE_RATE, wait=None,
+             hold: float = HOLD_RESULT) -> dict:
+        return self.perform({"kind": "type", "name": name or f"type {text!r}", "text": text, "rate": rate,
+                             "wait": wait_spec(wait), "hold": hold})
+
+    def scroll(self, tgt: dict, ticks: int, *, name: str | None = None, direction: str = "down",
+               at=(0.5, 0.5), wait=None, hold: float = HOLD_RESULT) -> dict:
+        return self.perform({"kind": "scroll", "name": name or f"scroll {tgt['name']} {direction}",
+                             "target": tgt, "at": list(at), "ticks": int(ticks), "direction": direction,
+                             "wait": wait_spec(wait), "hold": hold})
+
+    def wait(self, check: str, *, name: str | None = None, args: dict | None = None, hold: float = 0.0,
+             limit: float = WAIT_LIMIT) -> dict:
+        return self.perform({"kind": "wait", "name": name or f"wait for {check}",
+                             "wait": {"check": check, "args": args or {}, "limit": limit}, "hold": hold})
+
+    def cut(self, check: str, *, name: str | None = None, args: dict | None = None, hold: float = 0.0,
+            limit: float = WAIT_LIMIT) -> dict:
+        return self.perform({"kind": "cut", "name": name or f"cut while {check}",
+                             "wait": {"check": check, "args": args or {}, "limit": limit, "cut": True},
+                             "hold": hold})
+
+    def still(self, still_name: str, boxes: dict, *, name: str | None = None, wait=None,
+              hold: float = 0.0) -> dict:
+        return self.perform({"kind": "still", "name": name or f"still {still_name}",
+                             "still": {"name": still_name, "boxes": boxes}, "wait": wait_spec(wait),
+                             "hold": hold})
+
+    def fit(self, spec: dict, *, name: str | None = None, seconds: float = FIT_SECONDS,
+            wait="viewport_settled", hold: float = HOLD_RESULT) -> dict:
+        return self.perform({"kind": "fit", "name": name or f"fit {spec}", "fit": spec, "seconds": seconds,
+                             "wait": wait_spec(wait), "hold": hold})
+
+    def hold(self, seconds: float) -> None:
+        """The step before holds its result *seconds* longer."""
+        if not self.steps or self.ready_at is None:
+            raise TakeFailed("nothing to hold")
+        self.steps[-1]["hold"] = round(float(self.steps[-1].get("hold") or 0.0) + seconds, 3)
+        self.ready_at += seconds
+        self.records[-1]["ready"] = self.ready_at
+
+
+def _viewport_settled(page, args: dict):
+    from ..utils.capture_waits import settled_viewport
+
+    return settled_viewport(page, timeout_ms=int(args.get("timeout_ms", 15000))) or True
+
+
+def _no_tooltip(page, args: dict):
+    from ..utils import tooltips_on_screen
+
+    return tooltips_on_screen(page) == []
+
+
+def _nothing(page, args: dict):
+    return True
+
+
+#: Checks every scene has.
+BUILTIN_CHECKS = {"viewport_settled": _viewport_settled, "no_tooltip": _no_tooltip, "nothing": _nothing}
+
+
+# --- action files and the times of a take ------------------------------------------
+
+
+def action_file(scene: str, css_size, scale: float, start: dict, steps: list[dict]) -> dict:
+    return {"format": FORMAT, "scene": scene, "screen": {"css": list(css_size), "scale": scale},
+            "start": start, "steps": steps}
+
+
+def load_actions(path: Path) -> dict:
+    actions = json.loads(Path(path).read_text())
+    if actions.get("format") != FORMAT:
+        raise TakeFailed(f"{path} is not a {FORMAT} file: {actions.get('format')!r}")
+    bad = [s.get("kind") for s in actions.get("steps") or [] if s.get("kind") not in KINDS]
+    if bad:
+        raise TakeFailed(f"{path} has steps of no known kind: {bad}")
+    return actions
+
+
+def timeline(records: list[dict], began: float | None) -> list[dict]:
+    """Each step's times, in seconds from its stretch's start: the take's first
+    frame hold, or the end of the last cut before it. A cut's own wait, whose
+    length a clip leaves out, is in neither stretch."""
+    origin = began or 0.0
+    stretch = 0
+    rows = []
+    for rec in records:
+        row: dict = {"index": rec["index"], "name": rec.get("name"), "stretch": stretch}
+        for key in ("start", "acted", "released"):
+            if rec.get(key) is not None:
+                row[key] = round(rec[key] - origin, 3)
+        if rec.get("cut") and rec.get("passed") is not None:
+            origin = rec["passed"]
+            stretch += 1
+            row["cut"] = True
+        elif rec.get("passed") is not None:
+            row["passed"] = round(rec["passed"] - origin, 3)
+        if rec.get("end") is not None:
+            row["end"] = round(rec["end"] - origin, 3)
+        rows.append(row)
+    return rows
+
+
+def agreement(first: list[dict], second: list[dict], within: float = AGREE_WITHIN) -> dict:
+    """Whether two takes' timelines agree within *within* s, time by time."""
+    out: dict = {"within_s": within, "steps": [len(first), len(second)]}
+    worst = {"difference_s": 0.0}
+    over = []
+    for a, b in zip(first, second):
+        for key in COMPARED:
+            if key in a and key in b:
+                d = abs(a[key] - b[key])
+                if d > worst["difference_s"]:
+                    worst = {"difference_s": round(d, 3), "step": a["index"], "name": a.get("name"), "time": key,
+                             "takes": [a[key], b[key]]}
+                if d > within:
+                    over.append({"step": a["index"], "name": a.get("name"), "time": key,
+                                 "takes": [a[key], b[key]], "difference_s": round(d, 3)})
+    out["largest"] = worst
+    out["over"] = over[:20]
+    out["passes"] = len(first) == len(second) and len(first) > 0 and not over
+    return out

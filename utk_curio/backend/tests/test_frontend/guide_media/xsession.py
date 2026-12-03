@@ -82,21 +82,24 @@ def _stop(proc: subprocess.Popen | None, sig=signal.SIGTERM, timeout: float = 10
 
 class XServer:
     """Xvfb on a free display, with Composite, which a compositing manager
-    needs."""
+    needs. Its screen is *size* pixels, 2560x1504 unless a scene asks for
+    another."""
 
-    def __init__(self, logs: Path, number: int | None = None):
+    def __init__(self, logs: Path, number: int | None = None, size: tuple[int, int] = (WIDTH, HEIGHT)):
         self.number = free_display() if number is None else number
         self.name = f":{self.number}"
         self.logs = logs
+        self.size = (int(size[0]), int(size[1]))
         self.proc: subprocess.Popen | None = None
         self.display = None
 
     def start(self) -> dict:
         tried = []
+        width, height = self.size
         # Its socket file alone first; with the abstract socket too when this
         # Xvfb refuses that, on a number no host X server holds either way.
         for local in (["-nolisten", "local"], []):
-            cmd = ["Xvfb", self.name, "-screen", "0", f"{WIDTH}x{HEIGHT}x24", "+extension", "Composite",
+            cmd = ["Xvfb", self.name, "-screen", "0", f"{width}x{height}x24", "+extension", "Composite",
                    "-ac", "-nolisten", "tcp", *local, "-noreset"]
             log = open(self.logs / "xvfb.log", "a")
             self.proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT)
@@ -172,7 +175,7 @@ class XServer:
         """What a window manager would do for a full-screen window: Chrome's
         kiosk window put at 0,0 at the screen's size, when nothing else did."""
         win = self.display.create_resource_object("window", window_id)
-        win.configure(x=0, y=0, width=WIDTH, height=HEIGHT, border_width=0)
+        win.configure(x=0, y=0, width=self.size[0], height=self.size[1], border_width=0)
         self.display.sync()
 
     def place(self, window_id: int, x: int, y: int, width: int, height: int) -> None:
@@ -279,9 +282,10 @@ class Recorder:
         self.started = None
 
     def start(self) -> dict:
+        width, height = getattr(self.server, "size", (WIDTH, HEIGHT))
         grab = ["ffmpeg", "-hide_banner", "-y",
                 "-f", "x11grab", "-draw_mouse", "1", "-framerate", "30",
-                "-video_size", f"{WIDTH}x{HEIGHT}", "-i", f"{self.server.name}.0+0,0", "-copyts"]
+                "-video_size", f"{width}x{height}", "-i", f"{self.server.name}.0+0,0", "-copyts"]
         encode = ["-c:v", "libx264rgb", "-crf", "0", "-preset", "ultrafast", str(self.path)]
         # Each grabbed frame kept at its own time, to the millisecond, none
         # added or dropped to make 30 a second, so a stall shows as a gap;
@@ -310,8 +314,9 @@ class Recorder:
 def grab_frame(server: XServer, path: Path) -> dict:
     """One frame of the whole screen as the recording grabs it (x11grab, the
     X cursor drawn in), written losslessly as a PNG."""
+    width, height = getattr(server, "size", (WIDTH, HEIGHT))
     cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "x11grab", "-draw_mouse", "1",
-           "-video_size", f"{WIDTH}x{HEIGHT}", "-i", f"{server.name}.0+0,0",
+           "-video_size", f"{width}x{height}", "-i", f"{server.name}.0+0,0",
            "-frames:v", "1", "-pix_fmt", "rgb24", str(path)]
     t0 = time.monotonic()
     done = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)

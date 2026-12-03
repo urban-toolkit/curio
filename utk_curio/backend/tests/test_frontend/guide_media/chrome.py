@@ -134,22 +134,23 @@ def find_chrome() -> str:
     raise RuntimeError("no Chrome in the container")
 
 
-def kiosk_args() -> list[str]:
+def kiosk_args(size: tuple[int, int] = (CSS_W, CSS_H)) -> list[str]:
+    """Chrome's flags: kiosk at *size* CSS pixels and device scale 2."""
     gpu_args = [a for a in chrome_flags.HARDWARE if a != "--headless=new"]
     return [*gpu_args, "--kiosk", "--no-first-run", "--no-default-browser-check",
             f"--force-device-scale-factor={SCALE}", "--hide-scrollbars",
-            "--window-position=0,0", f"--window-size={CSS_W},{CSS_H}"]
+            "--window-position=0,0", f"--window-size={size[0]},{size[1]}"]
 
 
-def launch(pw, xs, profile: Path, env: dict | None = None):
-    """Chrome in kiosk mode on *xs* with the recording's cursor: GTK's
-    settings.ini naming CURSOR_THEME at CURSOR_SIZE in a config folder beside
-    the profile, its XDG_CONFIG_HOME, and XCURSOR_THEME and XCURSOR_SIZE to
-    match; then *env* over them, where None leaves a variable out (the cursor
-    sheet names its own theme each trial so). Returns the context and how it
-    was launched."""
+def launch(pw, xs, profile: Path, env: dict | None = None, size: tuple[int, int] = (CSS_W, CSS_H)):
+    """Chrome in kiosk mode on *xs*, *size* CSS pixels, with the recording's
+    cursor: GTK's settings.ini naming CURSOR_THEME at CURSOR_SIZE in a config
+    folder beside the profile, its XDG_CONFIG_HOME, and XCURSOR_THEME and
+    XCURSOR_SIZE to match; then *env* over them, where None leaves a variable
+    out (the cursor sheet names its own theme each trial so). Returns the
+    context and how it was launched."""
     chrome = find_chrome()
-    args = kiosk_args()
+    args = kiosk_args(size)
     config = profile.parent / f"{profile.name}-config"
     settings = gtk_settings(config)
     merged = {**os.environ, **xs.env(), "XDG_CONFIG_HOME": str(config), "XCURSOR_THEME": CURSOR_THEME,
@@ -179,7 +180,8 @@ def fill_screen(xs) -> dict:
     windows = xs.windows()
     out: dict = {"x_windows": windows}
     win = chrome_window(windows)
-    if win and (win["x"], win["y"], win["width"], win["height"]) != (0, 0, PX_W, PX_H):
+    width, height = getattr(xs, "size", (PX_W, PX_H))
+    if win and (win["x"], win["y"], win["width"], win["height"]) != (0, 0, width, height):
         xs.place_fullscreen(win["id"])
         time.sleep(1.0)
         out["placed"] = {"was": win, "now": chrome_window(xs.windows())}
