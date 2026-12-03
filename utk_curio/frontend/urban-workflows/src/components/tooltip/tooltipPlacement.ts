@@ -4,9 +4,9 @@
  * Pure: the target's box on screen, the tooltip's size and the window's in,
  * a place out. Above the target, centered on it, TOOLTIP_GAP px away; below
  * it when there is no room above; shifted to stay TOOLTIP_MARGIN px inside the
- * window. A tool rail palette row opens it to the right. A chart's data
- * tooltip goes where the pointer is, by the same rules, the pointer standing
- * for a target of no size.
+ * window. The tool rail's buttons and its palette rows open it to the right.
+ * A chart's data tooltip goes where the pointer is, by the same rules, the
+ * pointer standing for a target of no size.
  *
  * The tooltip is drawn on document.body from these on-screen boxes, so the
  * canvas's zoom never scales it.

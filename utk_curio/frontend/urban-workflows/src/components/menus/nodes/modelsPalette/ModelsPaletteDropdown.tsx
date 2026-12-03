@@ -76,6 +76,7 @@ export const ModelsPaletteDropdown = memo(function ModelsPaletteDropdown({
           aria-expanded={open}
           aria-haspopup="true"
           data-tooltip={open ? "Close model palette" : "Open model palette"}
+          data-tooltip-side="right"
         >
           <span className={styles.triggerTop}>
             <FontAwesomeIcon icon={faBrain} className={styles.triggerIcon} />
