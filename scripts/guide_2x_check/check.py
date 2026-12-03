@@ -213,7 +213,7 @@ def serve_page(src: Path) -> str:
 # --- the page ----------------------------------------------------------------
 
 def wait_ready(page) -> None:
-    page.wait_for_function("() => window.__check && window.__check.ready === true", timeout=60000)
+    page.wait_for_function("() => window.__check && window.__check.ready === true", timeout=90000)
 
 
 def page_state(page) -> dict:

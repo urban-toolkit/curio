@@ -245,17 +245,31 @@ struct VOut { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
     note.textContent = `WebGPU: ${said || 'adapter'}${gpu.fallback ? ' (fallback)' : ''}`;
   }
 
+  // A GPU process in trouble can leave a promise pending for good: each step
+  // gets a bound, so ready always comes and says what did not.
+  const within = (promise, ms, what) => Promise.race([
+    promise,
+    sleep(ms).then(() => { throw new Error(`${what} did not settle in ${ms / 1000} s`); }),
+  ]);
+  const failed = (name, err) => {
+    const text = `${name}: ${String(err && err.stack ? err.stack : err)}`;
+    state.error = state.error ? `${state.error}\n${text}` : text;
+  };
+
   (async () => {
     try {
-      await loadFonts();
-      state.webgl = webglInfo();
-      await drawWebGpu();
+      await within(loadFonts(), 20000, 'the fonts');
     } catch (err) {
-      state.error = String(err && err.stack ? err.stack : err);
-    } finally {
-      await frame();
-      await frame();
-      state.ready = true;
+      failed('fonts', err);
     }
+    state.webgl = webglInfo();
+    try {
+      await within(drawWebGpu(), 30000, 'WebGPU');
+    } catch (err) {
+      state.gpu.error = state.gpu.error || String(err);
+      failed('webgpu', err);
+    }
+    await within(frame().then(frame), 2000, 'two frames').catch((err) => failed('frames', err));
+    state.ready = true;
   })();
 })();
