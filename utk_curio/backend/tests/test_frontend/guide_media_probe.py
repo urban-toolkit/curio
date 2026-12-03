@@ -4,8 +4,10 @@ It has no test_ name, so no suite collects it: only the guide-media job of
 .github/workflows/docker-compose.yml runs it, by its path, on a dispatch with
 guide_media=probe, as it runs the gate (guide_media_gate.py): in the
 recorder's own image beside the job's stack. Each probe has its own Xvfb
-under picom and headed kiosk Chrome with the recording's cursor (Breeze at
-48), recorded by ffmpeg's x11grab; on camera every input is a real X event
+under picom, with the recording's cursor (Breeze at 48) on its root and
+dialogs placed as a window manager would place them (xsession.py), and
+headed kiosk Chrome with the same cursor, at home in /home/curio, recorded
+by ffmpeg's x11grab; on camera every input is a real X event
 and nothing is drawn over the page, and Playwright sets a scene up and reads
 it off camera (guide_media/probing.py). Each probe writes its numbers, its
 pass lines and the lines that fail into summary.json in
@@ -18,17 +20,22 @@ the one before it did:
    indentation after a line break, and which gives the text exactly; the
    I-beam over the editor.
 2. Chrome's file dialog (guide_media/probe_dialog.py): Import Jupyter
-   notebook clicked, the X window Chrome opens, where and whether it holds
-   the keyboard, the notebook's path typed into it, and the import landed
-   with a node for each code cell.
+   notebook clicked, the GTK dialog Chrome opens fully on screen and
+   centred over the page with its Open button in sight and the theme's
+   arrow over it, Documents, the notebook and Open clicked in it on camera,
+   and the import landed with a node for each code cell; the notebook's
+   path typed, off camera, only as a fallback that fails the probe.
 3. A file window (guide_media/probe_file_window.py): a CSV dragged from
-   PCManFM onto the canvas, GTK's drag image in every frame from lift to
-   drop, and the Data Loading node Curio makes of it.
+   PCManFM, at 2x on the home's Documents over the right of the canvas,
+   onto the canvas, GTK's drag image in every frame from lift to drop where
+   its window is, and the Data Loading node Curio makes of it.
 4. dev.urbantk.org (guide_media/probe_dev.py): what loads, and its projects
    page as a guest where it offers that.
 5. The agent's cursor (guide_media/probe_agent.py): the walkthrough
-   crown-heights-build-first-version with no reduced motion, the Dataflow
-   Builder's cursor carrying each node of its plan onto the canvas.
+   crown-heights-build-first-version with no reduced motion, its plan's
+   drop area framed left of the chat panel off camera, the Dataflow
+   Builder's cursor and ghost carrying each node of its plan onto the
+   canvas, to the node's place.
 """
 
 from __future__ import annotations
@@ -86,7 +93,8 @@ def test_monaco_typing(frontend_server, current_server):
 
 
 def test_file_dialog(frontend_server, current_server):
-    """Chrome's file dialog opens, takes a typed path and the import lands."""
+    """Chrome's file dialog opens on screen, the notebook is opened in it by
+    clicks and the import lands."""
     from .guide_media import probe_dialog
 
     _probe("dialog", probe_dialog, frontend_server, current_server)
