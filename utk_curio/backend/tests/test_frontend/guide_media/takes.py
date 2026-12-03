@@ -141,6 +141,7 @@ def run_take(cls, k: int, actions: dict | None, xs, pw, out: Path, work: Path, f
         t0 = time.monotonic()
         scene.setup(page, ctx)
         info["setup_seconds"] = round(time.monotonic() - t0, 1)
+        info["window_placed_after_setup"] = chrome.fill_screen(xs).get("placed")
         window = page.evaluate("() => ({innerWidth, innerHeight, devicePixelRatio, screenX, screenY})")
         info["window"] = window
         if (window["innerWidth"], window["innerHeight"], window["devicePixelRatio"]) != (cls.css[0], cls.css[1], SCALE):
@@ -175,9 +176,9 @@ def run_take(cls, k: int, actions: dict | None, xs, pw, out: Path, work: Path, f
         else:
             d.play(actions["steps"])
         d.finish(drv.HOLD_LAST, during=shoot)
-    except BaseException as exc:  # the job's time limit interrupts too
+    except (Exception, KeyboardInterrupt) as exc:  # the job's time limit interrupts too
         _error(info, "take", exc)
-        if not isinstance(exc, Exception):
+        if isinstance(exc, KeyboardInterrupt):
             interrupted = exc
         if page is not None:
             name = f"failed-{cls.name}.png" if k == 1 else f"failed-{cls.name}-take-{k}.png"
@@ -206,12 +207,16 @@ def run_take(cls, k: int, actions: dict | None, xs, pw, out: Path, work: Path, f
         first_frame = None
         if mkv.exists():
             try:
+                times, _ = check.recording_times(mkv, info.get("recorder"), logs)
+                first_frame = times[0] if times else None
+            except Exception as exc:
+                _error(info, "frame times", exc)
+            try:
                 if interrupted is None and d is not None and d.began is not None:
                     info["scores"] = take_scores.score_take(
                         mkv, info.get("recorder"), logs, size=xs.size, began=d.began,
                         finished=d.finished or ended, records=d.records, shots=d.shots, origin=d.origin,
                         pointer_log=pointer.log)
-                    first_frame = info["scores"]["frames_summary"]["first_frame"]
             except Exception as exc:
                 _error(info, "scores", exc)
             try:
@@ -280,9 +285,9 @@ def run_scene(name: str, out_root: Path, work_root: Path, frontend: str, backend
             if comp is not None:
                 result["compositor_stop"] = comp.stop()
             xs.stop()
-    except BaseException as exc:  # the job's time limit interrupts too
+    except (Exception, KeyboardInterrupt) as exc:  # the job's time limit interrupts too
         _error(result, "scene", exc)
-        if not isinstance(exc, Exception):
+        if isinstance(exc, KeyboardInterrupt):
             interrupted = exc
     finally:
         done = actions or (result["takes"][0].get("actions") if result["takes"] else None)

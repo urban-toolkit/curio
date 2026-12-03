@@ -112,7 +112,6 @@ POLL = 0.05
 AGREE_WITHIN = 0.1
 
 KINDS = ("move", "click", "type", "drag", "scroll", "wait", "cut", "still", "fit")
-POINTER_KINDS = ("move", "click", "drag", "scroll")
 #: The times of a step that two takes compare.
 COMPARED = ("start", "acted", "released", "passed", "end")
 
