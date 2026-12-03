@@ -63,7 +63,7 @@ def requested(value: str) -> tuple[list[str], str | None]:
     unknown = [word for word in words if word not in SCENES]
     if unknown:
         return [], f"guide_media={value!r} names {unknown}, which are not scenes; the scenes are {', '.join(SCENES)}"
-    return list(dict.fromkeys(words)), None
+    return [scene for scene in SCENES if scene in words], None
 
 
 _NAMED, _PROBLEM = requested(os.environ.get("CURIO_GUIDE_MEDIA", ""))
