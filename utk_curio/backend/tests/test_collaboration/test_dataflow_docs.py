@@ -2444,6 +2444,185 @@ def test_a_doc_built_anew_from_its_file_as_it_opens_starts_its_history_once_the_
     assert read["name"] == "Third" and _code(read).startswith("# held\n"), "the dataflow lost a change"
 
 
+def _grown_with_a_change_its_file_lacks(room, monkeypatch, change) -> str:
+    """alice's tab makes *change*, which the doc's log holds and its file
+    not yet, and the backend stops before it writes the file; the
+    dataflow's history has no points then. From now on a doc no tab holds
+    is grown too large as it opens, so its next open builds it anew, its
+    new log's first change what the doc holds past the file. The doc it
+    replaces."""
+    from utk_curio.backend.app.collaboration import history
+
+    alice = room.tab("alice")
+    assert alice.sync()["ok"] is True
+    assert alice.edit(change)[0]["ok"] is True  # logged, not in the file yet
+    room.docs.reset_for_tests()  # the backend stopped before it wrote the file again
+    history._points_path(room.folder()).unlink()  # the dataflow has no points yet
+    monkeypatch.setattr(room.docs, "REBUILD_FLOOR_BYTES", 0)
+    monkeypatch.setattr(room.docs, "GROWN_TOO_LARGE", 0)
+    return alice.doc_id
+
+
+def test_a_doc_built_anew_with_a_change_its_file_lacks_starts_its_history_once_the_disk_takes_it(room, monkeypatch):
+    """alice's tab types a line the doc's file never got, as the backend
+    stops, and the dataflow's history has no points yet. Her doc, grown too
+    large, opens again built anew, its new log's first change the line
+    carried in, while the disk refuses the history's first points. Once the
+    disk takes writes again, her tab renames the dataflow Third, and the
+    history has its first points. Before, the carried line's record tried
+    the first points and, refused, turned the history off for as long as
+    the doc stayed open."""
+    import errno
+
+    from utk_curio.backend.app.collaboration import history
+
+    old = _grown_with_a_change_its_file_lacks(room, monkeypatch, _type("# held\n"))
+    write_points = history._write_points
+
+    def no_points(*args, **kwargs):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(history, "_write_points", no_points)
+    tab = room.tab("alice")
+    assert tab.sync()["ok"] is True
+    monkeypatch.setattr(history, "_write_points", write_points)
+    assert room.pointer()["doc"] != old, "the open did not build the doc anew"
+
+    assert tab.edit(_renamed("Third"))[0]["ok"] is True
+
+    assert history.points(room.owner_key, room.project_id), "the history recorded no change while the doc stayed open"
+    read = room.live()["dataflow"]
+    assert read["name"] == "Third" and _code(read).startswith("# held\n"), "the dataflow lost a change"
+
+
+def test_an_open_that_builds_its_doc_anew_tries_the_historys_first_points_once(room, monkeypatch):
+    """As above, alice's doc, grown too large, opens built anew with a line
+    its file lacks carried in, while the disk refuses the history's first
+    points. The open tries them once, as an open that builds nothing does.
+    Before, the carried line's record tried them as well, so an open that
+    built its doc anew tried them twice."""
+    import errno
+
+    from utk_curio.backend.app.collaboration import history
+
+    old = _grown_with_a_change_its_file_lacks(room, monkeypatch, _type("# held\n"))
+    tries: list = []
+
+    def no_points(*args, **kwargs):
+        tries.append(args[:2])
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(history, "_write_points", no_points)
+    assert room.tab("alice").sync()["ok"] is True
+    assert room.pointer()["doc"] != old, "the open did not build the doc anew"
+
+    assert len(tries) == 1, f"the open tried the history's first points {len(tries)} times"
+
+
+def _datasets(value):
+    """A change that sets the dataflow's datasets, as a tab's canvas writes one."""
+
+    def change(doc):
+        from pycrdt import Map
+
+        from utk_curio.backend.app.collaboration import doc_mapping
+
+        doc.get("dataflow", type=Map)["datasets"] = doc_mapping.encode(value)
+
+    return change
+
+
+def test_a_build_anew_that_fails_at_its_pointer_tells_no_word_of_the_datasets_it_carried(room, monkeypatch):
+    """alice's tab adds a dataset to the dataflow, which the doc's log holds
+    and its file not yet, as the backend stops. Her doc, grown too large,
+    opens again built anew, its new log's first change the dataset carried
+    in, but the write of the pointer naming the new doc fails, as on a full
+    disk, so the doc is not built anew. No word that the dataflow's
+    datasets changed is told. Before, the carried change told it, though
+    the build then failed."""
+    old = _grown_with_a_change_its_file_lacks(room, monkeypatch, _datasets([{"dirName": "ds-hers", "name": "Hers"}]))
+    told: list = []
+    monkeypatch.setattr(room.docs._attachments_word, "tell", lambda project_id, *args, **kwargs: told.append(project_id))
+    failed = _pointer_writes_fail(room, monkeypatch)
+
+    room.tab("alice").sync()
+
+    assert failed and room.pointer()["doc"] == old, "the doc was built anew though its pointer write failed"
+    assert told == [], "a build anew that failed told that the dataflow's datasets changed"
+
+
+def test_a_sync_whose_answer_could_not_be_sent_leaves_no_tab_of_the_doc(room, monkeypatch, caplog):
+    """alice's tab starts its sync, but the server's answer could not be
+    sent to it, as when its connection went away mid-send, so it is refused
+    and asked to start again. It is then no tab of the doc: bob's change is
+    not relayed to it, and the doc, which no tab holds, idles to be written.
+    The log says the answer could not be sent. Before, the refused tab
+    stayed one of the doc's until it disconnected, the doc relayed to it
+    and never idled, and the log said the doc could not be opened."""
+    import logging
+
+    emit = room.docs._emit
+    unsent: list = []
+
+    def answer_unsent(message, project_id, *, to, skip_sid=None):
+        if not to.startswith("doc:") and not unsent:
+            unsent.append(to)
+            return [to]
+        return emit(message, project_id, to=to, skip_sid=skip_sid)
+
+    monkeypatch.setattr(room.docs, "_emit", answer_unsent)
+    alice = room.tab("alice")
+    with caplog.at_level(logging.WARNING, logger=room.docs.__name__):
+        ack = alice.sync()
+    assert unsent and ack.get("error") == "unavailable", ack
+
+    entry = room.server_doc()
+    assert not entry.tabs, "the tab whose sync was refused is still a tab of the doc"
+    assert room.project_id not in room.docs._sid_docs.get(unsent[0], {}), "its socket is still listed as synced"
+    assert entry.idle_since is not None, "the doc no tab holds does not idle"
+    bob = room.tab("bob")
+    assert bob.sync()["ok"] is True
+    alice.socket.get_received(NAMESPACE)
+    assert bob.edit(_type("# bob\n"))[0]["ok"] is True
+    relayed = [event for event in alice.socket.get_received(NAMESPACE) if event["name"] == room.docs.EVENT]
+    assert relayed == [], "bob's change was relayed to the tab whose sync was refused"
+    logged = caplog.text
+    assert "could not be opened" not in logged and "could not be sent" in logged, logged
+
+
+def test_a_word_to_the_editors_reaches_each_though_a_send_to_one_raises(room, monkeypatch):
+    """alice's and bob's tabs, who edit the dataflow, are in its room. A
+    word to its editors goes to each, and the send to the first raises, as
+    when its connection went away mid-send: the other gets the word all
+    the same, and the word counts the one tab it reached. Before, the raise
+    stopped the sends and came out of the word."""
+    from utk_curio.backend.app.collaboration import roles
+
+    from ._support import received
+
+    alice, bob = room.socket("alice"), room.socket("bob")
+    sio = room.application.extensions["socketio"]
+    emit = sio.emit
+    sent: list = []
+
+    def first_raises(event, *args, **kwargs):
+        if event == "a_word":
+            sent.append(kwargs.get("to"))
+            if len(sent) == 1:
+                raise ConnectionError("the connection went away mid-send")
+        return emit(event, *args, **kwargs)
+
+    monkeypatch.setattr(sio, "emit", first_raises)
+    try:
+        told = roles.tell_editors(room.project_id, "a_word", {"projectId": room.project_id}, app=room.application)
+    except ConnectionError:
+        told = None
+
+    heard = sorted(bool(received(socket, "a_word")) for socket in (alice, bob))
+    assert len(sent) == 2 and heard == [False, True], f"{len(sent)} sends, heard by {heard}"
+    assert told == 1, told
+
+
 @pytest.mark.parametrize("failing", ["the pointer before the file", "the file"], ids=["pointer", "file"])
 def test_a_writers_change_the_log_holds_is_written_though_the_write_of_its_file_fails(room, monkeypatch, failing):
     """A writer renames the dataflow, and the doc's log holds the change,
