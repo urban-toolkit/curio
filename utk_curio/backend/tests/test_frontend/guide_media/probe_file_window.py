@@ -1,23 +1,37 @@
 """Probe: a file dragged from a real file window onto the canvas.
 
 An empty dataflow opened off camera, Chrome over the whole screen. PCManFM
-(the image's file-manager.txt says whether it installed), started on an
-empty folder of the work folder with the recording's cursor and bigger text
-and icons for the 2x screen (GTK's scale 2 for a GTK 3 build, its gtkrc for
-a GTK 2 one), is put over the right of the canvas, above Chrome, as a window
-manager would put it. letters.csv is written into its folder then, and the
-file's icon is found where the window changed. On camera the real pointer
-glides to the icon, presses, moves past GTK's drag threshold, carries the
-file onto the canvas and releases there, XTest all the way. A second
-connection to the display logs, every 10 ms, the override-redirect windows
-mapped: GTK draws a drag's image in one, which moves with the pointer. Each
-frame from lift to drop must show that image at its logged place once it is
-off the file's own icon (the recording is lossless and nothing else on the
-screen changes, so its pixels there differ from the frame before the press;
-the part right of and below the cursor's hot spot, where a cursor of any
-size hangs, is left out, and a frame with too little left is unreadable,
-not a miss), its window must stay mapped from lift to drop, and Curio must
-make the file's Data Loading node.
+(the image's file-manager.txt says whether it installed, and
+file-manager-toolkit.txt which GTK it links), a GTK 3 build, drawn at 2x
+(GDK_SCALE) with large icons and the recording's cursor, in Chrome's home
+(chrome.HOME), starts on its emptied Documents and is put over the right of
+the canvas, above Chrome, fully on screen. letters.csv is written into
+Documents then, and the file's icon is found where the window changed. The
+window names no cursor, so the root's, the theme's arrow, shows over it:
+XFixes's image of the cursor at rest on the icon must be Breeze's left_ptr at
+48.
+
+On camera the real pointer glides to the icon and rests; the screen is
+grabbed there without the cursor, the reference the drag is read against.
+It presses, moves past GTK's drag threshold, carries the file onto the canvas
+and releases there, XTest all the way. A second connection to the display
+logs, every 10 ms, the override-redirect windows mapped (GTK draws a drag's
+image in one, which moves with the pointer, and its pixels are read as it
+shows), and the cursor XFixes gives, its image once per serial.
+
+Each frame from lift to drop is read where the drag window was logged around
+its time: the pixels that differ from the reference, leaving out only the
+cursor's own pixels, which are found where its image is drawn within
+CURSOR_SEARCH of a pointer logged then. A frame shows the image when at least
+ICON_SHARE of the icon's own visible pixels (those its window holds, drawn
+over the background unlike it, not under the cursor) differ, and never fewer
+than IMAGE_MIN_PIXELS. A frame whose cursor is not found, whose icon would
+show fewer than IMAGE_MIN_PIXELS, or whose ring around the window changed
+(the background moved, so the frame is no evidence) is unreadable, not a
+miss. Every readable frame off the file's own icon must show the image, at
+least FRAMES_AWAY_MIN of them; the window must stay logged from lift to drop
+within NEAR_POINTER_PX of the pointer and be drawn at 2x (no side under
+DRAG_WINDOW_MIN); and Curio must make the file's Data Loading node.
 """
 
 from __future__ import annotations
@@ -41,28 +55,43 @@ CSV_NAME = "letters.csv"
 CSV_TEXT = "letter,count\na,5\nb,3\nc,8\nd,2\ne,6\n"
 DATA_LOADING = "curio.builtin/data-loading"
 FILE_MANAGER = "/usr/bin/pcmanfm"
+#: The image's notes on the file manager (its Dockerfile).
+FILE_MANAGER_NOTES = Path("/etc/guide-media")
 #: PCManFM's window, in screen pixels: x, y, width, height, over the right
-#: of the canvas.
+#: of the canvas, above the version strip.
 WINDOW = (1560, 300, 920, 860)
+#: The version strip at the screen's foot, which the cutter drops.
+STRIP_PX = 64
 #: How long the window, the file in it and the drop's node may take, in seconds.
 WINDOW_S, FILE_S, LAND_S = 25.0, 8.0, 45.0
-#: A pixel of the drag image's window shows it where it differs from the
-#: frame before the press by more than this in a channel: GTK draws the
-#: file's icon and name on the view's white, which is 15 off the canvas's
-#: #f0f0f0. A frame shows the image where at least this many of the
-#: window's pixels away from the cursor do.
-IMAGE_LEVEL, IMAGE_MIN_PIXELS = 10, 300
-#: A cursor hangs right and down from its hot spot, at whatever size GTK
-#: draws a drag's cursor: what is right of and below a point this far up and
-#: left of the hot spot is left out of that count, in screen pixels. A frame
-#: whose drag window keeps fewer than AREA_MIN pixels outside that part is
-#: not read (unreadable, not a miss).
-CURSOR_MARGIN, AREA_MIN = 16, 1500
+#: A pixel differs from the reference when a channel differs by more than
+#: IMAGE_LEVEL. A frame shows the drag image when at least ICON_SHARE of the
+#: icon's visible pixels differ, and never fewer than IMAGE_MIN_PIXELS (the
+#: least round 1 asked).
+IMAGE_LEVEL, ICON_SHARE, IMAGE_MIN_PIXELS = 10, 0.5, 300
+#: A frame is read against the logs from FRAME_SLACK_S before its time to
+#: FRAME_SLACK_S after it (a frame at 30 a second), and the newest before.
+FRAME_SLACK_S = 0.034
+#: The cursor's image is looked for this far around each pointer logged
+#: then, in screen pixels, and found where at least CURSOR_MATCH_MIN of its
+#: opaque pixels are drawn exactly (within 2 in a channel).
+CURSOR_SEARCH, CURSOR_MATCH_MIN = 12, 0.8
+#: The drag window's logged places then are joined and widened by ALIGN
+#: pixels; the ring is RING pixels around that, and a frame whose ring has
+#: more than RING_MAX_SHARE of its pixels changed, or RING_MAX_FLOOR,
+#: whichever is more, is unreadable.
+ALIGN, RING, RING_MAX_SHARE, RING_MAX_FLOOR = 8, 12, 0.02, 40
 #: The fewest readable frames off the file's icon, from lift to drop, a drag
 #: is read on.
 FRAMES_AWAY_MIN = 8
 #: The longest the drag image's window may go unlogged between lift and drop.
 IMAGE_GAP_MAX_S = 0.25
+#: The drag image's window is the override-redirect window within this many
+#: screen pixels of the pointer most often from press to drop, and stays this
+#: near it from lift to drop.
+NEAR_POINTER_PX = 96
+#: The drag window's least side at 2x: GTK's 32-pixel icon is 64 there.
+DRAG_WINDOW_MIN = 48
 
 PCMANFM_CONF = """[config]
 bm_open_method=0
@@ -98,7 +127,7 @@ show_thumbnail=0
 
 [places]
 places_home=1
-places_desktop=0
+places_desktop=1
 places_root=0
 places_computer=0
 places_trash=0
@@ -115,50 +144,50 @@ def run(out: Path, work: Path, frontend_url: str, backend_url: str) -> dict:
     return execute(probe, lambda p, pw: _scene(p, pw, frontend_url, backend_url), DragImageCheck)
 
 
-def toolkit(binary: str) -> str:
-    """gtk3, gtk2 or unknown: the GTK *binary* is built with."""
-    linked = chrome.run(["ldd", binary]).get("out") or ""
-    if "libgtk-3" in linked:
-        return "gtk3"
-    if "libgtk-x11-2.0" in linked:
-        return "gtk2"
-    return "unknown"
+def toolkit(binary: str) -> dict:
+    """The GTK *binary* is built with (gtk3, gtk2 or unknown), from ldd's
+    whole output, and the GTK libraries it names."""
+    try:
+        done = subprocess.run(["ldd", binary], capture_output=True, text=True, timeout=30)
+        linked = done.stdout
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return {"toolkit": "unknown", "error": repr(exc)}
+    libs = sorted({line.split()[0] for line in linked.splitlines() if "libgtk" in line or "libfm" in line})
+    kind = "gtk3" if "libgtk-3" in linked else "gtk2" if "libgtk-x11-2.0" in linked else "unknown"
+    return {"toolkit": kind, "libs": libs}
 
 
 def file_manager_env(probe: Probe, gtk: str) -> tuple[dict, dict]:
-    """PCManFM's home, config and environment: the recording's cursor, icons
-    and text the size of the 2x page's, no tooltips, no trash and no mounts.
-    Returns its environment and what was set."""
-    home, config, runtime = probe.work / "fm-home", probe.work / "fm-config", probe.work / "fm-runtime"
-    for folder in (home, config, runtime):
+    """PCManFM's environment: Chrome's home, a config folder of its own, the
+    recording's cursor, icons and text at 2x (GTK's scale 2; GTK 2, which
+    draws at 1, gets twice the icon size instead), large icons, no tooltips,
+    no trash and no mounts. Returns its environment and what was set."""
+    config, runtime = probe.work / "fm-config", probe.work / "fm-runtime"
+    for folder in (config, runtime):
         folder.mkdir(parents=True, exist_ok=True)
     runtime.chmod(0o700)
     icons = "Yaru" if Path("/usr/share/icons/Yaru").is_dir() else "Adwaita"
-    # GTK 3 doubles what it draws at GDK_SCALE 2; GTK 2 draws at 1, so its
-    # icons and text are set twice as big instead.
-    big, small = (48, 24) if gtk == "gtk3" else (96, 48)
-    settings = (f"[Settings]\ngtk-cursor-theme-name={CURSOR_THEME}\ngtk-cursor-theme-size={CURSOR_SIZE}\n"
-                f"gtk-icon-theme-name={icons}\n")
-    for version in ("gtk-3.0", "gtk-4.0"):
-        (config / version).mkdir(parents=True, exist_ok=True)
-        (config / version / "settings.ini").write_text(settings)
-    gtkrc = home / ".gtkrc-2.0"
+    two_x = gtk != "gtk2"
+    big, small = (48, 24) if two_x else (96, 48)
+    settings = chrome.gtk_settings(config, extra={"gtk-icon-theme-name": icons, "gtk-enable-tooltips": "false"})
+    gtkrc = config / "gtkrc-2.0"
     gtkrc.write_text(f'gtk-cursor-theme-name="{CURSOR_THEME}"\ngtk-cursor-theme-size={CURSOR_SIZE}\n'
                      f'gtk-icon-theme-name="{icons}"\ngtk-font-name="DejaVu Sans 18"\ngtk-enable-tooltips=0\n')
     (config / "pcmanfm" / "default").mkdir(parents=True, exist_ok=True)
     (config / "pcmanfm" / "default" / "pcmanfm.conf").write_text(
-        PCMANFM_CONF.format(width=WINDOW[2] // (2 if gtk == "gtk3" else 1),
-                            height=WINDOW[3] // (2 if gtk == "gtk3" else 1)))
+        PCMANFM_CONF.format(width=WINDOW[2] // (2 if two_x else 1), height=WINDOW[3] // (2 if two_x else 1)))
     (config / "libfm").mkdir(parents=True, exist_ok=True)
     (config / "libfm" / "libfm.conf").write_text(LIBFM_CONF.format(big=big, small=small))
-    env = {**os.environ, **probe.xs.env(), "HOME": str(home), "XDG_CONFIG_HOME": str(config),
+    dirs = chrome.user_dirs(config)
+    env = {**os.environ, **probe.xs.env(), "HOME": str(chrome.HOME), "XDG_CONFIG_HOME": str(config),
            "XDG_RUNTIME_DIR": str(runtime), "GTK2_RC_FILES": str(gtkrc), "XCURSOR_THEME": CURSOR_THEME,
            "XCURSOR_SIZE": CURSOR_SIZE, "NO_AT_BRIDGE": "1", "GIO_USE_VFS": "local",
            "GIO_USE_VOLUME_MONITOR": "unix"}
-    if gtk == "gtk3":
+    if two_x:
         env["GDK_SCALE"] = "2"
     return env, {"toolkit": gtk, "icons": icons, "big_icon_size": big, "settings.ini": settings,
-                 "gtkrc": gtkrc.read_text(), "GDK_SCALE": env.get("GDK_SCALE")}
+                 "gtkrc": gtkrc.read_text(), "user_dirs": dirs, "HOME": env["HOME"],
+                 "GDK_SCALE": env.get("GDK_SCALE")}
 
 
 def changed_part(a: np.ndarray, b: np.ndarray, rect) -> dict | None:
@@ -199,18 +228,31 @@ def changed_part(a: np.ndarray, b: np.ndarray, rect) -> dict | None:
     return best
 
 
+def _grab(probe: Probe, name: str) -> Path:
+    """The screen now, without the cursor, as the recording grabs it."""
+    from .xsession import grab_frame
+
+    path = probe.work / f"{name}.png"
+    grab_frame(probe.xs, path, cursor=False)
+    return path
+
+
 def _scene(probe: Probe, pw, frontend_url: str, backend_url: str) -> None:
     from ..utils import CANVAS_DROP_TARGET, canvas_nodes, stub_login_and_enter_workflow, wait_for_dataflow_open
-    from .xsession import WindowWatch, grab_frame
+    from .xsession import WindowWatch, cursor_brief, same_cursor, theme_cursor
 
     R = probe.result
-    listed = Path("/etc/guide-media/file-manager.txt")
+    listed = FILE_MANAGER_NOTES / "file-manager.txt"
     R["file_manager_installed"] = listed.read_text().strip() if listed.is_file() else None
-    apt = Path("/etc/guide-media/file-manager-apt.txt")
+    notes = FILE_MANAGER_NOTES / "file-manager-toolkit.txt"
+    R["file_manager_toolkit_at_build"] = notes.read_text()[-3000:] if notes.is_file() else None
+    apt = FILE_MANAGER_NOTES / "file-manager-apt.txt"
     if R["file_manager_installed"] != "pcmanfm" and apt.is_file():
         R["file_manager_apt"] = apt.read_text()[-3000:]
     if not Path(FILE_MANAGER).is_file():
         raise AssertionError(f"no file manager at {FILE_MANAGER}: {R['file_manager_installed']}")
+    arrow = theme_cursor()
+    R["theme_arrow"] = cursor_brief(arrow)
 
     page = probe.launch(pw, backend_url=backend_url)
     login = stub_login_and_enter_workflow(page, frontend_url, backend_url, username=USERNAME, name="Guide Probe",
@@ -227,16 +269,16 @@ def _scene(probe: Probe, pw, frontend_url: str, backend_url: str) -> None:
         "chrome's child windows", lambda: probe.xs.children(next(
             w["id"] for w in probe.xs.windows() if w.get("width") == probe.xs.display.screen().width_in_pixels)))
 
-    folder = probe.work / "files"
-    folder.mkdir(parents=True, exist_ok=True)
-    for old in folder.iterdir():
-        old.unlink()
-    gtk = toolkit(FILE_MANAGER)
-    env, R["file_manager"] = file_manager_env(probe, gtk)
+    R["home"] = chrome.make_home()
+    folder = chrome.HOME / "Documents"
+    R["cleared"] = chrome.clear_folder(folder)
+    R["folder"] = str(folder)
+    R["toolkit"] = toolkit(FILE_MANAGER)
+    env, R["file_manager"] = file_manager_env(probe, R["toolkit"]["toolkit"])
     before = {w.get("id") for w in probe.xs.windows()}
     log = open(probe.logs / "pcmanfm.log", "a")
-    proc = subprocess.Popen([FILE_MANAGER, str(folder)], env=env, stdout=log, stderr=subprocess.STDOUT,
-                            stdin=subprocess.DEVNULL, start_new_session=True)
+    proc = subprocess.Popen([FILE_MANAGER, str(folder)], env=env, cwd=str(chrome.HOME), stdout=log,
+                            stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
     try:
         window = None
         deadline = time.monotonic() + WINDOW_S
@@ -256,20 +298,23 @@ def _scene(probe: Probe, pw, frontend_url: str, backend_url: str) -> None:
         probe.xs.place(window["id"], *WINDOW)
         time.sleep(1.5)
         R["file_window"] = next((w for w in probe.xs.windows() if w.get("id") == window["id"]), None)
+        placed = R["file_window"] or {}
+        width, height = probe.xs.size
+        R["file_window_on_screen"] = bool(placed) and placed["x"] >= 0 and placed["y"] >= 0 \
+            and placed["x"] + placed["width"] <= width and placed["y"] + placed["height"] <= height - STRIP_PX
         R["stacking"] = [{key: w.get(key) for key in ("id", "name", "class", "width", "height")}
                          for w in probe.xs.windows()]
+        R["focus_with_file_window"] = probe.xs.input_focus()
 
         # The file written into the shown folder, and found where the window changed.
         rect = (WINDOW[0], WINDOW[1], WINDOW[2], WINDOW[3])
-        grab_frame(probe.xs, probe.work / "files-before.png")
-        empty = fr.load_rgb(probe.work / "files-before.png")
+        empty = fr.load_rgb(_grab(probe, "files-before"))
         (folder / CSV_NAME).write_text(CSV_TEXT)
         item = None
         deadline = time.monotonic() + FILE_S
         while item is None and time.monotonic() < deadline:
             time.sleep(0.5)
-            grab_frame(probe.xs, probe.work / "files-after.png")
-            item = changed_part(empty, fr.load_rgb(probe.work / "files-after.png"), rect)
+            item = changed_part(empty, fr.load_rgb(_grab(probe, "files-after")), rect)
         R["item"] = item
         if item is None:
             raise AssertionError(f"{CSV_NAME} never showed in the file window within {FILE_S:.0f} s")
@@ -280,11 +325,19 @@ def _scene(probe: Probe, pw, frontend_url: str, backend_url: str) -> None:
 
         probe.record()
         watch = WindowWatch(probe.xs)
+        probe.watch = watch
         watch.start()
         try:
             probe.glide(on_file, 1.0, "to the file's icon")
             time.sleep(0.25)
             probe.still("on-the-file")
+            shown = probe.xs.cursor_image()
+            R["cursor_over_file_window"] = {**(cursor_brief(shown) or {}), **same_cursor(shown, arrow),
+                                            "over_the_window": bool(placed) and placed["x"] <= shown["x"] < placed["x"] + placed["width"]
+                                            and placed["y"] <= shown["y"] < placed["y"] + placed["height"]}
+            # What the drag is read against: the screen with the pointer on
+            # the file, without the cursor.
+            R["reference_png"] = str(_grab(probe, "reference"))
             R["press"] = probe.pointer.press(1)
             # Past GTK's drag threshold, as a hand starts a drag.
             for k in range(1, 11):
@@ -298,7 +351,13 @@ def _scene(probe: Probe, pw, frontend_url: str, backend_url: str) -> None:
             watch.stop()
             R["window_log"] = watch.log
             R["watch_pointer"] = watch.pointer
+            R["watch_cursor"] = watch.cursor
+            R["watch_cursor_images"] = {serial: {k: v for k, v in image.items() if k != "argb"}
+                                        for serial, image in watch.cursor_images.items()}
+            R["watch_window_images"] = {wid: [{k: v for k, v in shot.items() if k != "data"} for shot in shots]
+                                        for wid, shots in watch.window_images.items()}
             R["watch_error"] = watch.error
+            R["watch_cursor_error"] = watch.cursor_error
         probe.still("carrying-off-the-file", t0 + 0.2 * (t1 - t0))
         probe.still("carrying-across", t0 + 0.55 * (t1 - t0))
         probe.still("carrying-over-the-canvas", t1 + 0.2)
@@ -342,19 +401,86 @@ class Newest:
         return self.log[i - 1] if i else None
 
 
+def sprite_of(image: dict) -> dict:
+    """An XFixes cursor image as arrays: its alpha, its colour (premultiplied,
+    which is the colour drawn where it is opaque) and its hot spot."""
+    argb = np.asarray(image["argb"], dtype=np.uint32).reshape(image["height"], image["width"])
+    rgb = np.stack([(argb >> 16) & 255, (argb >> 8) & 255, argb & 255], axis=-1).astype(np.uint8)
+    return {"alpha": (argb >> 24).astype(np.uint8), "rgb": rgb, "xhot": image["xhot"], "yhot": image["yhot"]}
+
+
+#: The offsets a cursor's image is looked for at, nearest first.
+OFFSETS = sorted(((dx, dy) for dx in range(-CURSOR_SEARCH, CURSOR_SEARCH + 1)
+                  for dy in range(-CURSOR_SEARCH, CURSOR_SEARCH + 1)), key=lambda o: o[0] ** 2 + o[1] ** 2)
+
+
+def find_sprite(frame: np.ndarray, sprite: dict, at) -> dict:
+    """Where *sprite* is drawn in *frame* near the pointer *at*: the top-left
+    whose opaque pixels the frame holds most exactly, and how many of them."""
+    height, width = frame.shape[:2]
+    h, w = sprite["alpha"].shape
+    opaque = sprite["alpha"] == 255
+    best = (0.0, None)
+    for dx, dy in OFFSETS:
+        x0, y0 = int(at[0]) - sprite["xhot"] + dx, int(at[1]) - sprite["yhot"] + dy
+        fx0, fy0, fx1, fy1 = max(x0, 0), max(y0, 0), min(x0 + w, width), min(y0 + h, height)
+        if fx1 <= fx0 or fy1 <= fy0:
+            continue
+        part = opaque[fy0 - y0:fy1 - y0, fx0 - x0:fx1 - x0]
+        n = int(part.sum())
+        if n < 20:
+            continue
+        drawn = np.abs(frame[fy0:fy1, fx0:fx1].astype(np.int16)
+                       - sprite["rgb"][fy0 - y0:fy1 - y0, fx0 - x0:fx1 - x0].astype(np.int16)).max(axis=-1) <= 2
+        score = float((drawn & part).sum()) / n
+        if score > best[0]:
+            best = (score, (x0, y0, dx, dy))
+        if score >= 0.98:
+            break
+    if best[1] is None:
+        return {"found": False, "match": 0.0}
+    x0, y0, dx, dy = best[1]
+    return {"found": best[0] >= CURSOR_MATCH_MIN, "match": round(best[0], 3), "x": x0, "y": y0, "offset": [dx, dy]}
+
+
+def icon_of(shots: list[dict] | None) -> dict | None:
+    """The drag window's own pixels, the read of it with most opaque pixels
+    (alpha 128 or more): its colour, premultiplied as X holds it, and its
+    alpha. None when no read has an alpha (a window of depth 24)."""
+    best = None
+    for shot in shots or []:
+        if shot.get("depth") != 32 or len(shot["data"]) < shot["width"] * shot["height"] * 4:
+            continue
+        # ZPixmap at 32 bits a pixel, least significant byte first: B, G, R, A.
+        arr = np.frombuffer(shot["data"], dtype=np.uint8)[:shot["width"] * shot["height"] * 4]
+        arr = arr.reshape(shot["height"], shot["width"], 4)
+        opaque = int((arr[..., 3] >= 128).sum())
+        if best is None or opaque > best["opaque_pixels"]:
+            best = {"rgb": arr[..., 2::-1].copy(), "alpha": arr[..., 3].copy(), "opaque_pixels": opaque,
+                    "size": [shot["width"], shot["height"]], "read_at_sighting": shot.get("seen")}
+    return best
+
+
 class DragImageCheck:
     """Each frame from lift to drop, read for the drag's image at the place
-    its window was logged."""
+    its window was logged, against the reference grabbed before the press,
+    the cursor's own pixels left out."""
 
     def __init__(self, probe: Probe):
         R = probe.result
         self.R = R
-        self.pointer = Newest(probe.pointer.log if probe.pointer is not None else [])
         self.press, self.release = R.get("press"), R.get("release")
         self.item = (R.get("item") or {}).get("box")
+        watch = getattr(probe, "watch", None)
+        self.cursor_log = Newest(R.get("watch_cursor") or [])
+        self.sprites = {serial: sprite_of(image) for serial, image in (watch.cursor_images if watch else {}).items()}
+        reference = Path(R["reference_png"]) if R.get("reference_png") else None
+        self.reference = fr.load_rgb(reference) if reference is not None and reference.is_file() else None
         self.entries: list[list] = []
+        self.window_log = Newest([])
         self.rows: list[dict] = []
         self.base = self.previous = None
+        self.icon = None
         R["drag_image"] = {"window": None}
         if self.press is None or self.release is None:
             return
@@ -366,48 +492,130 @@ class DragImageCheck:
             if not (self.press <= t <= self.release + 0.3):
                 continue
             at = watch_pointer.at(t)
-            if at and x - 96 <= at[1] <= x + w + 96 and y - 96 <= at[2] <= y + h + 96:
+            if at and x - NEAR_POINTER_PX <= at[1] <= x + w + NEAR_POINTER_PX \
+                    and y - NEAR_POINTER_PX <= at[2] <= y + h + NEAR_POINTER_PX:
                 near[wid] = near.get(wid, 0) + 1
         if not near:
             return
         wid = max(near, key=near.get)
         self.entries = [e for e in R.get("window_log") or [] if len(e) == 6 and e[1] == wid]
+        self.window_log = Newest(self.entries)
         times = [e[0] for e in self.entries]
         gaps = [b - a for a, b in zip(times, times[1:]) if a <= self.release]
         self.lift = times[0]
+        self.icon = icon_of(watch.window_images.get(wid) if watch else None)
+        # How far the window was from the pointer, read at the same tick, from
+        # lift to drop.
+        far = []
+        for t, _, x, y, w, h in self.entries:
+            at = watch_pointer.at(t)
+            if at is not None and t <= self.release:
+                dx, dy = max(x - at[1], 0, at[1] - (x + w)), max(y - at[2], 0, at[2] - (y + h))
+                far.append((dx * dx + dy * dy) ** 0.5)
         R["drag_image"] = {
             "window": wid, "logged": len(self.entries), "size": self.entries[0][4:6],
             "mapped_after_press_s": round(self.lift - self.press, 3),
             "last_logged_after_release_s": round(times[-1] - self.release, 3),
             "longest_unlogged_s": round(max(gaps), 3) if gaps else None,
+            "farthest_from_the_pointer_px": round(max(far), 1) if far else None,
             "windows_near_the_pointer": near,
+            "icon": {k: v for k, v in (self.icon or {}).items() if k in ("opaque_pixels", "size", "read_at_sighting")}
+            or None,
+            "reference": "the screen grabbed without the cursor before the press" if self.reference is not None
+            else "the recording's frame before the press",
+            "cursor_images": len(self.sprites),
         }
 
-    def _rects(self, t: float) -> list[tuple[int, int, int, int]]:
-        before = [e for e in self.entries if e[0] <= t]
-        after = [e for e in self.entries if t < e[0] <= t + 0.05]
-        return [tuple(e[2:6]) for e in ([before[-1]] if before else []) + after[:1]]
+    @staticmethod
+    def _around(log: Newest, t: float) -> list:
+        """The entries of *log* a frame at *t* may show: the newest at or
+        before t, and those within FRAME_SLACK_S of it, nearest first."""
+        newest = log.at(t)
+        lo = bisect.bisect_left(log.times, t - FRAME_SLACK_S)
+        hi = bisect.bisect_right(log.times, t + FRAME_SLACK_S)
+        near = sorted(log.log[lo:hi], key=lambda e: abs(e[0] - t))
+        return ([newest] if newest is not None else []) + [e for e in near if e is not newest]
 
-    def _shown(self, frame: np.ndarray, rect, t: float) -> dict | None:
-        """How *frame* shows the drag image in *rect*: the pixels outside the
-        cursor's part that differ from the frame before the press, the
-        pixels outside it, whether that is enough to read and shows the
-        image, and the differing pixels counted with the cursor's part."""
-        x, y, w, h = rect
-        x0, y0 = max(x, 0), max(y, 0)
-        x1, y1 = min(x + w, frame.shape[1]), min(y + h, frame.shape[0])
-        if x1 <= x0 or y1 <= y0:
+    def _rects(self, t: float) -> list[tuple[int, int, int, int]]:
+        return [tuple(e[2:6]) for e in self._around(self.window_log, t)]
+
+    def _sprite(self, t: float, frame: np.ndarray) -> dict | None:
+        """Where the cursor is drawn in the frame at *t*: each cursor logged
+        then tried at its pointer, the best match kept."""
+        entries = self._around(self.cursor_log, t)
+        if not entries:
             return None
-        diff = np.abs(frame[y0:y1, x0:x1].astype(np.int16)
-                      - self.base[y0:y1, x0:x1].astype(np.int16)).max(axis=-1) > IMAGE_LEVEL
-        keep = np.ones_like(diff)
-        at = self.pointer.at(t)
-        if at:
-            cx, cy = int(at[1]) - CURSOR_MARGIN - x0, int(at[2]) - CURSOR_MARGIN - y0
-            keep[max(cy, 0):, max(cx, 0):] = False
-        count, kept = int((diff & keep).sum()), int(keep.sum())
-        return {"pixels": count, "kept_area": kept, "all_pixels": int(diff.sum()), "readable": kept >= AREA_MIN,
-                "shown": kept >= AREA_MIN and count >= IMAGE_MIN_PIXELS}
+        best = None
+        for entry in entries:
+            sprite = self.sprites.get(entry[3])
+            if sprite is None:
+                continue
+            found = find_sprite(frame, sprite, entry[1:3])
+            found["sprite"] = sprite
+            if best is None or found["match"] > best["match"]:
+                best = found
+            if found["found"] and found["match"] >= 0.98:
+                break
+        return best or {"found": False, "match": 0.0, "why": f"no image of cursor {entries[0][3]}"}
+
+    def _shown(self, frame: np.ndarray, rects, sprite: dict | None) -> dict | None:
+        """How *frame* shows the drag image at the windows *rects* (the logs
+        around its time): the pixels there unlike the reference, the cursor's
+        own left out; the icon's visible pixels and the threshold they give;
+        the ring's changed pixels; whether it is readable and shows the image."""
+        height, width = frame.shape[:2]
+        xs0 = min(r[0] for r in rects) - ALIGN
+        ys0 = min(r[1] for r in rects) - ALIGN
+        xs1 = max(r[0] + r[2] for r in rects) + ALIGN
+        ys1 = max(r[1] + r[3] for r in rects) + ALIGN
+        bx0, by0 = max(xs0 - RING, 0), max(ys0 - RING, 0)
+        bx1, by1 = min(xs1 + RING, width), min(ys1 + RING, height)
+        if bx1 <= bx0 or by1 <= by0:
+            return None
+        diff = np.abs(frame[by0:by1, bx0:bx1].astype(np.int16)
+                      - self.base[by0:by1, bx0:bx1].astype(np.int16)).max(axis=-1) > IMAGE_LEVEL
+        inside = np.zeros_like(diff)
+        inside[max(ys0 - by0, 0):max(ys1 - by0, 0), max(xs0 - bx0, 0):max(xs1 - bx0, 0)] = True
+        cursor = np.zeros_like(diff)
+        if sprite and sprite.get("found"):
+            alpha = sprite["sprite"]["alpha"] > 0
+            sx, sy = sprite["x"] - bx0, sprite["y"] - by0
+            h, w = alpha.shape
+            cx0, cy0, cx1, cy1 = max(sx, 0), max(sy, 0), min(sx + w, cursor.shape[1]), min(sy + h, cursor.shape[0])
+            if cx1 > cx0 and cy1 > cy0:
+                cursor[cy0:cy1, cx0:cx1] = alpha[cy0 - sy:cy1 - sy, cx0 - sx:cx1 - sx]
+        count = int((diff & inside & ~cursor).sum())
+        ring = ~inside & ~cursor
+        ring_changed = int((diff & ring).sum())
+        ring_max = max(RING_MAX_FLOOR, RING_MAX_SHARE * int(ring.sum()))
+        expected = None
+        x, y, w, h = rects[0]
+        if self.icon is not None and self.icon["size"] == [w, h]:
+            # The icon's pixels that show at the window's newest place: drawn
+            # over what is under them (its colour premultiplied, so the
+            # compositor's over), unlike it, and not under the cursor.
+            ix0, iy0, ix1, iy1 = max(x, 0), max(y, 0), min(x + w, width), min(y + h, height)
+            if ix1 > ix0 and iy1 > iy0:
+                under_icon = self.base[iy0:iy1, ix0:ix1].astype(np.float32)
+                alpha = self.icon["alpha"][iy0 - y:iy1 - y, ix0 - x:ix1 - x].astype(np.float32)[..., None] / 255.0
+                drawn = self.icon["rgb"][iy0 - y:iy1 - y, ix0 - x:ix1 - x].astype(np.float32) \
+                    + (1.0 - alpha) * under_icon
+                unlike = np.abs(drawn - under_icon).max(axis=-1) > IMAGE_LEVEL
+                under = cursor[iy0 - by0:iy1 - by0, ix0 - bx0:ix1 - bx0]
+                expected = int((unlike & ~under).sum())
+            else:
+                expected = 0
+        threshold = max(IMAGE_MIN_PIXELS, ICON_SHARE * expected) if expected is not None else IMAGE_MIN_PIXELS
+        why = None
+        if not (sprite and sprite.get("found")):
+            why = "cursor not found"
+        elif ring_changed > ring_max:
+            why = "ring changed"
+        elif expected is not None and expected < IMAGE_MIN_PIXELS:
+            why = "too little of the icon can show"
+        return {"pixels": count, "threshold": round(threshold), "expected": expected, "ring_changed": ring_changed,
+                "ring_max": round(ring_max), "cursor_match": (sprite or {}).get("match"),
+                "readable": why is None, "unreadable_why": why, "shown": why is None and count >= threshold}
 
     def see(self, i: int, t: float, frame: np.ndarray) -> None:
         if not self.entries:
@@ -416,37 +624,55 @@ class DragImageCheck:
             self.previous = frame
             return
         if self.base is None:
-            self.base = self.previous if self.previous is not None else frame
+            usable = self.reference is not None and self.reference.shape == frame.shape
+            self.base = self.reference if usable else (self.previous if self.previous is not None else frame)
+            if usable and self.previous is not None:
+                differs = np.abs(self.previous.astype(np.int16) - self.reference.astype(np.int16)).max(axis=-1) > IMAGE_LEVEL
+                self.R["drag_image"]["reference_vs_frame_before_press"] = {
+                    "pixels_differing": int(differs.sum()),
+                    "box": [int(v) for v in (np.nonzero(differs.any(axis=0))[0][[0, -1]].tolist()
+                                             + np.nonzero(differs.any(axis=1))[0][[0, -1]].tolist())]
+                    if differs.any() else None}
         if not (self.lift + 0.05 <= t <= self.release - 0.03):
             return
         rects = self._rects(t)
-        results = [r for r in (self._shown(frame, rect, t) for rect in rects) if r]
-        if not results:
-            self.rows.append({"frame": i, "t": t, "away": None, "readable": False, "shown": False, "pixels": 0})
+        if not rects:
+            self.rows.append({"frame": i, "t": t, "away": None, "readable": False, "shown": False, "pixels": 0,
+                              "unreadable_why": "no window logged"})
             return
-        x, y, w, h = rects[0]
+        sprite = self._sprite(t, frame)
+        result = self._shown(frame, rects, sprite)
+        if result is None:
+            self.rows.append({"frame": i, "t": t, "away": None, "readable": False, "shown": False, "pixels": 0,
+                              "unreadable_why": "off the screen"})
+            return
+        x0, y0 = min(r[0] for r in rects), min(r[1] for r in rects)
+        x1, y1 = max(r[0] + r[2] for r in rects), max(r[1] + r[3] for r in rects)
         away = True
         if self.item:
             ix, iy, iw, ih = self.item
-            away = x + w < ix - 8 or ix + iw + 8 < x or y + h < iy - 8 or iy + ih + 8 < y
-        readable = [r for r in results if r["readable"]]
-        best = max(readable or results, key=lambda r: r["pixels"])
-        self.rows.append({"frame": i, "t": t, "away": away, "readable": bool(readable),
-                          "shown": any(r["shown"] for r in readable), "pixels": best["pixels"],
-                          "kept_area": best["kept_area"], "all_pixels": best["all_pixels"]})
+            away = x1 < ix - 8 or ix + iw + 8 < x0 or y1 < iy - 8 or iy + ih + 8 < y0
+        self.rows.append({"frame": i, "t": t, "away": away, **result})
 
     def finish(self, times: list[float], crcs: list[int]) -> None:
         away = [r for r in self.rows if r["away"]]
         readable = [r for r in away if r["readable"]]
         misses = [r for r in readable if not r["shown"]]
+        why: dict[str, int] = {}
+        for r in away:
+            if not r["readable"]:
+                why[r.get("unreadable_why") or "?"] = why.get(r.get("unreadable_why") or "?", 0) + 1
         self.R["drag_image"].update(
             frames_lift_to_drop=len(self.rows), frames_away=len(away), frames_away_readable=len(readable),
-            unreadable_away=len(away) - len(readable), misses_away=len(misses),
+            unreadable_away=len(away) - len(readable), unreadable_why=why, misses_away=len(misses),
             missed_at=[{"frame": r["frame"], "after_press_s": round(r["t"] - self.press, 3), "pixels": r["pixels"],
-                        "kept_area": r["kept_area"], "all_pixels": r["all_pixels"]} for r in misses][:20],
+                        "threshold": r["threshold"], "expected": r["expected"]} for r in misses][:20],
             fewest_pixels_away=min((r["pixels"] for r in readable), default=None),
-            least_kept_area_away=min((r["kept_area"] for r in away if "kept_area" in r), default=None),
-            fewest_pixels_with_the_cursor_away=min((r["all_pixels"] for r in away if "all_pixels" in r), default=None),
+            thresholds_away=sorted({r["threshold"] for r in readable})[:6],
+            expected_away=[min((r["expected"] for r in readable if r["expected"] is not None), default=None),
+                           max((r["expected"] for r in readable if r["expected"] is not None), default=None)],
+            cursor_match_away=min((r["cursor_match"] for r in away if r.get("cursor_match") is not None), default=None),
+            most_ring_changed_away=max((r["ring_changed"] for r in readable), default=None),
         )
 
 
@@ -455,13 +681,21 @@ def lines(result: dict) -> dict[str, bool]:
     image = result.get("drag_image") or {}
     gap = image.get("longest_unlogged_s")
     last = image.get("last_logged_after_release_s")
+    far = image.get("farthest_from_the_pointer_px")
+    size = image.get("size") or [0, 0]
+    cursor = result.get("cursor_over_file_window") or {}
     return {
         **common_lines(result),
         "file_window_shown": bool(result.get("file_window")) and bool(result.get("item")),
+        "file_window_fully_on_screen": result.get("file_window_on_screen") is True,
+        "file_window_at_2x": (result.get("file_manager") or {}).get("GDK_SCALE") == "2"
+        and (result.get("toolkit") or {}).get("toolkit") == "gtk3" and min(size) >= DRAG_WINDOW_MIN,
+        "cursor_is_the_theme_arrow_over_the_file_window": cursor.get("over_the_window") is True
+        and cursor.get("same") is True,
         "drag_image_lift_to_drop": bool(image.get("window"))
         and (image.get("frames_away_readable") or 0) >= FRAMES_AWAY_MIN
         and image.get("misses_away") == 0 and gap is not None and gap <= IMAGE_GAP_MAX_S
-        and last is not None and last >= -0.05,
+        and last is not None and last >= -0.05 and far is not None and far <= NEAR_POINTER_PX,
         "drop_lands": bool(result.get("landed")),
     }
 
@@ -474,16 +708,27 @@ def numbers(result: dict) -> dict:
         **common_numbers(result),
         "file_manager": result.get("file_manager"),
         "file_manager_installed": result.get("file_manager_installed"),
+        "file_manager_toolkit_at_build": result.get("file_manager_toolkit_at_build"),
         "file_manager_apt": result.get("file_manager_apt"),
+        "toolkit": result.get("toolkit"),
+        "home": result.get("home"),
+        "folder": result.get("folder"),
         "file_window": {key: window.get(key) for key in keep} if window else None,
         "file_window_mapped_at": {key: (result.get("file_window_mapped") or {}).get(key) for key in keep},
+        "file_window_on_screen": result.get("file_window_on_screen"),
+        "focus_with_file_window": result.get("focus_with_file_window"),
         "stacking": result.get("stacking"),
         "chrome_window_children": result.get("chrome_window_children"),
         "item": result.get("item"),
         "press_px": result.get("press_px"),
         "drop_px": result.get("drop_px"),
+        "theme_arrow": result.get("theme_arrow"),
+        "cursor_over_file_window": result.get("cursor_over_file_window"),
         "drag_image": result.get("drag_image"),
+        "cursor_images": result.get("watch_cursor_images"),
+        "window_images": result.get("watch_window_images"),
         "watch_error": result.get("watch_error"),
+        "watch_cursor_error": result.get("watch_cursor_error"),
         "landed": result.get("landed"),
         "landed_after_release_s": result.get("landed_after_release_s"),
         "file_manager_exit": result.get("file_manager_exit"),
