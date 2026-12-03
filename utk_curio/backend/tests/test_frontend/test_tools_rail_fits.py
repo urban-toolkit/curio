@@ -20,16 +20,21 @@ Run::
 """
 from __future__ import annotations
 
+import time
 from typing import TYPE_CHECKING
 
+import pytest
 from playwright.sync_api import expect
 
 from .utils import (
+    close_tools_palette,
+    hover_until_tooltip_says,
     open_tools_palette,
     require_owner_view,
     require_project_page,
     require_user_auth,
     stub_db_login,
+    tools_palette_is_open,
 )
 
 if TYPE_CHECKING:
@@ -426,5 +431,154 @@ def test_escape_does_not_close_any_palette(
             expect(panel).to_be_visible(
                 timeout=5000,
             ), f"Escape collapsed the {kind} palette"
+    finally:
+        context.close()
+
+
+#: Run all, found by its name: what its tooltip says changes with a run and
+#: with auto-run.
+RUN_ALL_BUTTON = '#tools-menu button[aria-label="Run all nodes"]'
+
+#: The rail's controls, top to bottom: how a test finds each one while every
+#: palette is closed, what its tooltip says then, and the palette a click on it
+#: opens. Run all opens none, and is only rested on here.
+RAIL_CONTROLS = {
+    "Built-in": (
+        '#builtin-palette button[data-tooltip="Open built-in palette"]',
+        "Open built-in palette",
+        "builtin",
+    ),
+    "Node package": (
+        '#packages-palette button[data-tooltip="Open node package palette"]',
+        "Open node package palette",
+        "packages",
+    ),
+    "Dataset": (
+        '#datasets-palette button[data-tooltip="Open dataset palette"]',
+        "Open dataset palette",
+        "datasets",
+    ),
+    "Agent": (
+        '#agents-palette button[data-tooltip="Open agent palette"]',
+        "Open agent palette",
+        "agents",
+    ),
+    "Model": (
+        '#models-palette button[data-tooltip="Open model palette"]',
+        "Open model palette",
+        "models",
+    ),
+    "Run all": (RUN_ALL_BUTTON, "Run all nodes", None),
+}
+RAIL_ORDER = tuple(RAIL_CONTROLS)
+
+#: Neighbors on the rail: the control the pointer rests on, then the one beside
+#: it that the pointer moves to and clicks. Every pair going up, and one going
+#: down.
+RAIL_NEIGHBORS = (
+    ("Node package", "Built-in"),
+    ("Dataset", "Node package"),
+    ("Agent", "Dataset"),
+    ("Model", "Agent"),
+    ("Run all", "Model"),
+    ("Built-in", "Node package"),
+)
+
+
+def _going_up(rest: str, neighbor: str) -> bool:
+    return RAIL_ORDER.index(neighbor) < RAIL_ORDER.index(rest)
+
+
+def _neighbors_id(pair: tuple[str, str]) -> str:
+    rest, neighbor = pair
+    way = "up" if _going_up(rest, neighbor) else "down"
+    return f"{rest} {way} to {neighbor}".lower().replace(" ", "-")
+
+
+def _box_text(box: dict) -> str:
+    return "{" + ", ".join(f"{side} {box[side]:.0f}" for side in ("left", "top", "right", "bottom")) + "}"
+
+
+#: Where a click on the element *selector* finds would land, at its middle
+#: across and *fraction* of its height down: the point, whether what lies there
+#: is in that element, what it is, and the element's box.
+CLICK_POINT_JS = r"""({ selector, fraction }) => {
+    const said = (el) => JSON.stringify((el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 60));
+    const target = Array.from(document.querySelectorAll(selector)).find((e) => e.getClientRects().length > 0);
+    if (!target) return null;
+    const r = target.getBoundingClientRect();
+    const x = r.left + r.width / 2;
+    const y = r.top + r.height * fraction;
+    const el = document.elementFromPoint(x, y);
+    const tip = el ? el.closest('[role="tooltip"]') : null;
+    const under = !el ? "nothing"
+        : tip ? `the tooltip that says ${said(tip)}`
+        : `${el.tagName.toLowerCase()} ${said(el)}`;
+    return {
+        x, y, on: !!el && target.contains(el), under,
+        box: { left: r.left, top: r.top, right: r.right, bottom: r.bottom },
+    };
+}"""
+
+
+@pytest.mark.parametrize(
+    ("rest", "neighbor"), RAIL_NEIGHBORS, ids=[_neighbors_id(pair) for pair in RAIL_NEIGHBORS]
+)
+def test_a_rail_tooltip_leaves_the_button_beside_it_clickable(
+    browser, frontend_server: str, current_server: str, rest: str, neighbor: str
+):
+    """Resting on a rail button, then clicking the one beside it, opens that one.
+
+    A rail button's tooltip opened above it, 6px away, and the rail's buttons
+    are 6px apart, so the card lay over the lower half of the button above.
+    The card takes the pointer, since the pointer may cross onto a tooltip
+    without it closing, so a click there landed on the card and nothing opened.
+    Found by the guide recorder's canvas scene.
+
+    Each case rests on one control until its tooltip shows, checks what lies
+    under the half of its neighbor nearest it (75% down going up, 25% going
+    down), then glides the real pointer there and clicks. The case going down
+    is a guard: a tooltip that opened below a button would cover the one under
+    it.
+    """
+    require_project_page()
+    require_user_auth()
+    rest_selector, rest_says, _ = RAIL_CONTROLS[rest]
+    neighbor_selector, _, palette = RAIL_CONTROLS[neighbor]
+    if _going_up(rest, neighbor):
+        fraction, half, where = 0.75, "lower half", "above"
+    else:
+        fraction, half, where = 0.25, "upper half", "below"
+    context, page = _canvas_at_short_viewport(
+        browser, frontend_server, current_server
+    )
+    try:
+        for kind in ("builtin", "packages", "datasets", "agents", "models"):
+            close_tools_palette(page, kind)
+
+        tip = hover_until_tooltip_says(page, rest_selector, f"the {rest} button", [rest_says])
+
+        click = page.evaluate(CLICK_POINT_JS, {"selector": neighbor_selector, "fraction": fraction})
+        assert click, f"the rail shows no {neighbor} button ({neighbor_selector})"
+        assert click["on"], (
+            f"with the {rest} button's tooltip open, a click on the {half} of the {neighbor} button "
+            f"{where} it, at ({click['x']:.0f}, {click['y']:.0f}), lands on {click['under']}, not on the button:\n"
+            f"  the {rest} button's tooltip: {_box_text(tip['box'])}\n"
+            f"  the {neighbor} button: {_box_text(click['box'])}\n"
+            f"  the {rest} button: {_box_text(tip['hovered'])}"
+        )
+
+        # The real pointer, gliding over from where it rests, then a click.
+        page.mouse.move(click["x"], click["y"], steps=12)
+        page.mouse.down()
+        page.mouse.up()
+        deadline = time.time() + 10
+        while not tools_palette_is_open(page, palette) and time.time() < deadline:
+            page.wait_for_timeout(100)
+        assert tools_palette_is_open(page, palette), (
+            f"after resting on the {rest} button, a click on the {half} of the {neighbor} button "
+            f"at ({click['x']:.0f}, {click['y']:.0f}) did not open its palette; before the pointer "
+            f"moved, {click['under']} lay there"
+        )
     finally:
         context.close()
