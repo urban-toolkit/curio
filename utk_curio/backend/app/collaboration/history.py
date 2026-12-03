@@ -1000,12 +1000,14 @@ def first_points(entry) -> bool:
         for point in made:
             point.setdefault("doc", doc_id)
             point.setdefault("day", day)
+        written = False
         try:
             dataflow_docs.write_segment(folder, doc_id, day, built.checkpoint, bytes(built.records))
             _write_points(entry.user_key, entry.project_id, made)
-        except BaseException:
-            shutil.rmtree(folder / dataflow_docs.LOG_DIR / doc_id, ignore_errors=True)
-            raise
+            written = True
+        finally:
+            if not written:
+                shutil.rmtree(folder / dataflow_docs.LOG_DIR / doc_id, ignore_errors=True)
         if sections and (imported or not _holds_history(sections)):
             storage.set_history_aside(entry.user_key, entry.project_id)
         entry.history = None

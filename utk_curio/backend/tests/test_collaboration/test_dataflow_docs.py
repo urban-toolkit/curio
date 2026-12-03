@@ -2519,7 +2519,7 @@ def test_an_open_that_builds_its_doc_anew_tries_the_historys_first_points_once(r
     assert len(tries) == 1, f"the open tried the history's first points {len(tries)} times"
 
 
-def _datasets(value):
+def _datasets_change(value):
     """A change that sets the dataflow's datasets, as a tab's canvas writes one."""
 
     def change(doc):
@@ -2540,7 +2540,7 @@ def test_a_build_anew_that_fails_at_its_pointer_tells_no_word_of_the_datasets_it
     disk, so the doc is not built anew. No word that the dataflow's
     datasets changed is told. Before, the carried change told it, though
     the build then failed."""
-    old = _grown_with_a_change_its_file_lacks(room, monkeypatch, _datasets([{"dirName": "ds-hers", "name": "Hers"}]))
+    old = _grown_with_a_change_its_file_lacks(room, monkeypatch, _datasets_change([{"dirName": "ds-hers", "name": "Hers"}]))
     told: list = []
     monkeypatch.setattr(room.docs._attachments_word, "tell", lambda project_id, *args, **kwargs: told.append(project_id))
     failed = _pointer_writes_fail(room, monkeypatch)
