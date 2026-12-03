@@ -42,6 +42,8 @@ RUN apt-get update \
 # The file window the probes drag a file from (guide_media/probe_file_window.py):
 # PCManFM, alone, so the image builds without it when this Ubuntu cannot
 # install it; file-manager.txt says which, and the end of apt's output.
+# file-manager-toolkit.txt says which GTK it draws with: the GTK libraries it
+# and libfm-gtk link, and its package's dependencies.
 RUN mkdir -p /etc/guide-media \
  && apt-get update \
  && if apt-get install -y --no-install-recommends pcmanfm > /tmp/pcmanfm-apt.txt 2>&1; then \
@@ -50,8 +52,18 @@ RUN mkdir -p /etc/guide-media \
       echo missing > /etc/guide-media/file-manager.txt; \
     fi \
  && tail -n 40 /tmp/pcmanfm-apt.txt > /etc/guide-media/file-manager-apt.txt \
+ && { echo "ldd /usr/bin/pcmanfm:"; ldd /usr/bin/pcmanfm | grep -E "gtk|gdk|libfm" || true; \
+      for lib in /usr/lib/x86_64-linux-gnu/libfm-gtk*.so.*; do \
+        [ -f "$lib" ] && echo "ldd $lib:" && { ldd "$lib" | grep -E "gtk|gdk" || true; }; \
+      done; \
+      echo "apt-cache depends pcmanfm:"; apt-cache depends pcmanfm || true; \
+    } > /etc/guide-media/file-manager-toolkit.txt 2>&1 \
  && rm -f /tmp/pcmanfm-apt.txt \
  && rm -rf /var/lib/apt/lists/*
+
+# The home every recorder Chrome and file window has (chrome.py's HOME), with
+# the folders a person's has, which a file dialog's places show.
+RUN mkdir -p /home/curio/Desktop /home/curio/Documents /home/curio/Downloads
 
 # More X cursor themes for the cursor sheet, each package alone, so one this
 # Ubuntu lacks leaves the rest; the two lists say which installed and which

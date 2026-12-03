@@ -173,7 +173,7 @@ class Probe:
         if self.comp is not None and getattr(self.comp, "proc", None) is not None:
             self.result["compositor_stop"] = self.attempt("stop picom", self.comp.stop)
         if self.xs is not None:
-            self.attempt("stop xvfb", self.xs.stop)
+            self.result["placer"] = self.attempt("stop xvfb", self.xs.stop)
         if self.keys is not None:
             self.result["keys"] = self.keys.log[-400:]
         if self.pointer is not None:
