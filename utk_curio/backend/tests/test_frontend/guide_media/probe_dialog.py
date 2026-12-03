@@ -1,30 +1,51 @@
-"""Probe: Chrome's own file dialog, opened and answered with real input.
+"""Probe: Chrome's own file dialog, opened and answered with real clicks.
 
 Signed in on the projects page, off camera; the notebook the import tests use
-(docs/examples/dataflows/test_notebook.ipynb) copied alone into a folder of
-the work folder. Chrome runs with GTK at device scale 2 (GDK_SCALE), as on a
-2x desktop, so its dialog matches the page. On camera the real pointer glides
-to Import Jupyter notebook and clicks it, and the X window Chrome opens is
-found: its place and size, its name and class, whether it holds the keyboard
-with no window manager to give it, and its frames as a viewer sees it. The
-pointer glides onto it; keys reach it when the X focus is in it, or is
-PointerRoot (keys go to the window under the pointer) with the pointer on
-it. When they do not, a click on it, then, as a click-to-focus window
-manager would, the keyboard given to it; how they reached it is said, and
-only real input passes. Ctrl+L opens the dialog's location field, XTest
-types the notebook's path at 12 characters a second and Return opens it.
-The dialog must close and the import land: a dataflow named after the
-notebook with a node for each code cell (the import-only cell's is the Setup
-node).
+(docs/examples/dataflows/test_notebook.ipynb) copied alone into Documents in
+Chrome's home (chrome.HOME), whose Desktop and Downloads are emptied. Chrome's
+GTK draws the dialog at 2x in its header-bar layout and opens it in the home
+(chrome.py); the placer fits it inside the screen and centres it over the
+page as it maps (xsession.Placer).
+
+On camera, real clicks only. The pointer glides to Import Jupyter notebook
+and clicks it, and the dialog opens on the home, Home selected in its places.
+Its places, its list and its Open button are read from a frame grabbed
+without the cursor (read_dialog): Documents is the second place below the
+selected Home when the list shows the home's three folders alone. The
+pointer glides to Documents and clicks it, then to the notebook, alone in the
+list, and clicks it, then to Open (Adwaita's blue, the suggested action) and
+clicks it; with no Open button to read, it double-clicks the notebook. The
+dialog must close and the import land. When a step cannot be read or does not
+do what it should, the recording stops there and the notebook is opened off
+camera by its path (Ctrl+L, the path typed, Return), which fails
+opened_by_clicks_on_camera.
+
+Off camera after that, the dialog is opened a second time for the keyboard's
+lines: keys typed through XTest reach it (its X focus, which the placer gives
+a window as it maps, as a window manager does, or the pointer on it under
+PointerRoot; a click on it otherwise, and the probe's own focus last, which
+fails), and Return on its typed path closes it. The import's lines read the
+first opening: a dataflow named after the notebook with a node for each code
+cell (the import-only cell's is the Setup node).
+
+The dialog must open fully on screen above the version strip the cutter
+drops, centred over the page within DIALOG_CENTRE_PX, with its Open button
+whole; and the cursor at rest over its list must be the theme's arrow:
+XFixes's image of it, which ffmpeg draws, the same as Breeze's left_ptr at 48.
 """
 
 from __future__ import annotations
 
 import json
+import shutil
 import time
 from pathlib import Path
 
-from .probing import (TYPE_RATE, Probe, box_center, common_lines, common_numbers, execute)
+import numpy as np
+
+from . import chrome
+from . import frames as fr
+from .probing import TYPE_RATE, Probe, box_center, common_lines, common_numbers, execute
 
 NAME = "dialog"
 USERNAME = "guideprobe_dialog"
@@ -34,10 +55,24 @@ IMPORTED = "test_notebook"
 BUTTON = "Import Jupyter notebook"
 #: How long the dialog, its closing and the import may take, in seconds.
 DIALOG_S, CLOSE_S, IMPORT_S = 20.0, 15.0, 150.0
-#: Where on the dialog the pointer rests, and clicks when the keyboard is not
-#: in it: a share of its width and height, over its list of files, below the
-#: files a fresh folder shows.
-ON_DIALOG = (0.62, 0.72)
+#: The version strip at the screen's foot, which the cutter drops: a dialog
+#: must end above it.
+STRIP_PX = 64
+#: How far a dialog's centre may be from the page's, in screen pixels.
+DIALOG_CENTRE_PX = 4
+#: Adwaita's blue: a selected row's background and a suggested action's button.
+BLUE, BLUE_TOLERANCE = (53, 132, 228), 40
+#: The line between the places and the list (#cdc7c2, #d5d0cc when the dialog
+#: is not focused), within SEPARATOR_TOLERANCE in each channel.
+SEPARATOR, SEPARATOR_TOLERANCE = (209, 203, 199), 14
+#: Text and icons: darker than INK_DARK on a light row, lighter than INK_LIGHT
+#: on a blue one. A row's ink spans at least INK_SPAN pixels across (an icon
+#: and its name do; a stray mark does not).
+INK_DARK, INK_LIGHT, INK_SPAN = 150, 200, 40
+#: The folders the home's list shows, which tell that Home is the place selected.
+HOME_ROWS = len(chrome.HOME_FOLDERS)
+#: The Open button's least and largest width and height, in screen pixels.
+BUTTON_W, BUTTON_H = (60, 600), (30, 140)
 
 RESULT: dict = {}
 
@@ -46,6 +81,8 @@ def run(out: Path, work: Path, frontend_url: str, backend_url: str) -> dict:
     probe = Probe(NAME, out, work, RESULT)
     return execute(probe, lambda p, pw: _scene(p, pw, frontend_url, backend_url))
 
+
+# --- windows ----------------------------------------------------------------------
 
 def new_window(xs, before: set, seconds: float) -> tuple[dict | None, float | None]:
     """The largest window mapped since *before* (the ids then) that no window
@@ -64,32 +101,350 @@ def mapped(xs, window_id: int) -> bool:
     return any(w.get("id") == window_id for w in xs.windows())
 
 
-def keys_reach(focus: dict, window: dict, pointer: tuple[int, int]) -> str | None:
-    """How keys go to *window*: its X focus (the X focus is in it), the
+def window(xs, window_id: int) -> dict | None:
+    return next((w for w in xs.windows() if w.get("id") == window_id), None)
+
+
+def wait_gone(xs, window_id: int, seconds: float) -> float | None:
+    """When *window_id* went, within *seconds*; None while it stays."""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if not mapped(xs, window_id):
+            return time.monotonic()
+        time.sleep(0.05)
+    return None
+
+
+def rect_of(win: dict | None) -> list[int] | None:
+    return [win["x"], win["y"], win["width"], win["height"]] if win and "width" in win else None
+
+
+def keys_reach(focus: dict, win: dict, pointer: tuple[int, int]) -> str | None:
+    """How keys go to *win*: its X focus (the X focus is in it), the
     pointer on it (the X focus is PointerRoot, so keys go to the window under
     the pointer, and the pointer is on it); None when they do not."""
-    if focus.get("toplevel") == window["id"]:
+    if focus.get("toplevel") == win["id"]:
         return "its X focus"
     if focus.get("focus") == "PointerRoot":
         x, y = pointer
-        if window["x"] <= x < window["x"] + window["width"] and window["y"] <= y < window["y"] + window["height"]:
+        if win["x"] <= x < win["x"] + win["width"] and win["y"] <= y < win["y"] + win["height"]:
             return "the pointer on it"
     return None
 
 
+def dialog_geometry(rect: list[int], page: list[int] | None, screen: tuple[int, int]) -> dict:
+    """Whether the dialog at *rect* is on the screen, above the version
+    strip, and centred over the page's window *page*."""
+    x, y, w, h = rect
+    width, height = screen
+    out: dict = {"rect": rect, "page": page, "screen": [width, height], "bottom_limit": height - STRIP_PX,
+                 "on_screen": x >= 0 and y >= 0 and x + w <= width and y + h <= height - STRIP_PX}
+    if page:
+        off = [x + w / 2 - (page[0] + page[2] / 2), y + h / 2 - (page[1] + page[3] / 2)]
+        out["centre_off_px"] = [round(v, 1) for v in off]
+        out["centred"] = all(abs(v) <= DIALOG_CENTRE_PX for v in off)
+    else:
+        out["centred"] = False
+    return out
+
+
+# --- reading the dialog from a frame ----------------------------------------------
+
+def _near(arr: np.ndarray, color, tolerance: int) -> np.ndarray:
+    return np.abs(arr.astype(np.int16) - np.asarray(color, dtype=np.int16)).max(axis=-1) <= tolerance
+
+
+def _luma(arr: np.ndarray) -> np.ndarray:
+    return arr[..., 0] * 0.299 + arr[..., 1] * 0.587 + arr[..., 2] * 0.114
+
+
+def runs(flags, min_len: int = 1, gap: int = 0) -> list[tuple[int, int]]:
+    """The runs of true in *flags*, each (start, end) with its end left out;
+    runs closer than *gap* joined, runs shorter than *min_len* dropped."""
+    found: list[list[int]] = []
+    start = None
+    for i, flag in enumerate(list(flags) + [False]):
+        if flag and start is None:
+            start = i
+        elif not flag and start is not None:
+            if found and start - found[-1][1] < gap:
+                found[-1][1] = i
+            else:
+                found.append([start, i])
+            start = None
+    return [(a, b) for a, b in found if b - a >= min_len]
+
+
+def separator(frame: np.ndarray, rect: list[int]) -> dict | None:
+    """The line between the dialog's places and its list: its x, and the top
+    and bottom of the part of the dialog it divides."""
+    x, y, w, h = rect
+    x0, x1 = x + int(w * 0.05), x + int(w * 0.6)
+    y0, y1 = y + int(h * 0.2), y + int(h * 0.95)
+    counts = _near(frame[y0:y1, x0:x1], SEPARATOR, SEPARATOR_TOLERANCE).sum(axis=0)
+    if counts.size == 0 or counts.max() < 0.5 * (y1 - y0):
+        return None
+    sx = x0 + int(np.nonzero(counts >= 0.9 * counts.max())[0].min())
+    column = _near(frame[y:y + h, sx:sx + 1], SEPARATOR, SEPARATOR_TOLERANCE)[:, 0]
+    longest = max(runs(column, min_len=20, gap=6), key=lambda r: r[1] - r[0], default=None)
+    if longest is None:
+        return None
+    return {"x": sx, "top": y + longest[0], "bottom": y + longest[1]}
+
+
+def _rows(part: np.ndarray, top: int) -> dict:
+    """The rows of a list of a GTK dialog in *part* (its top at *top* on the
+    screen): where its text and icons are, and which rows are selected (blue)."""
+    blue = _near(part, BLUE, BLUE_TOLERANCE).mean(axis=1) >= 0.6
+    luma = _luma(part)
+    marks = np.where(blue[:, None], luma > INK_LIGHT, luma < INK_DARK)
+    ink = marks.sum(axis=1) >= 2
+    blue_runs = runs(blue, min_len=20)
+    rows = []
+    for a, b in runs(ink, min_len=8, gap=12):
+        cols = np.nonzero(marks[a:b].any(axis=0))[0]
+        if cols.size == 0 or cols.max() - cols.min() < INK_SPAN:
+            continue
+        rows.append({"top": top + a, "bottom": top + b, "centre": top + (a + b) // 2,
+                     "selected": any(ra < b and a < rb for ra, rb in blue_runs)})
+    return {"rows": rows, "selected": [i for i, r in enumerate(rows) if r["selected"]],
+            "blue": [[top + a, top + b] for a, b in blue_runs]}
+
+
+def places(frame: np.ndarray, rect: list[int], sep: dict) -> dict:
+    """The dialog's places: each row and which is selected."""
+    x0, x1 = rect[0] + 6, sep["x"] - 6
+    out = _rows(frame[sep["top"]:sep["bottom"], x0:x1], sep["top"])
+    out.update(x0=x0, x1=x1)
+    return out
+
+
+def file_list(frame: np.ndarray, rect: list[int], sep: dict) -> dict | None:
+    """The dialog's list of files: the rows between the column header's rule
+    and the next rule below it (the foot's), and which is selected."""
+    x0, x1 = sep["x"] + 8, rect[0] + rect[2] - 8
+    part = frame[sep["top"]:sep["bottom"], x0:x1]
+    luma = _luma(part)
+    rules = runs(((luma >= 180) & (luma <= 240)).mean(axis=1) >= 0.85)
+    if not rules:
+        return None
+    top = sep["top"] + rules[0][1] + 2
+    bottom = sep["top"] + rules[1][0] if len(rules) > 1 else sep["bottom"]
+    if bottom - top < 20:
+        return None
+    out = _rows(frame[top:bottom, x0:x1], top)
+    out.update(x0=x0, x1=x1, top=top, bottom=bottom, rules=[[sep["top"] + a, sep["top"] + b] for a, b in rules])
+    return out
+
+
+def open_button(frame: np.ndarray, rect: list[int], sep: dict | None) -> dict | None:
+    """The blue button in the dialog's header bar, above its places and
+    list, right of its middle (its foot's when it has no header bar): its box
+    and centre, and whether it is whole on the dialog and above the strip."""
+    x, y, w, h = rect
+    if sep is not None and sep["top"] - y >= 40:
+        y0, y1, where = y, sep["top"], "header bar"
+    else:
+        y0, y1, where = (sep["bottom"] if sep is not None else y + h // 2), y + h, "foot"
+    x0, x1 = x + w // 2, x + w
+    blue = _near(frame[y0:y1, x0:x1], BLUE, BLUE_TOLERANCE)
+    rows_of = runs(blue.sum(axis=1) >= 8, min_len=20, gap=4)
+    cols_of = runs(blue.sum(axis=0) >= 8, min_len=40, gap=12)
+    if not rows_of or not cols_of:
+        return {"where": where, "box": None, "blue_pixels": int(blue.sum()), "whole": False}
+    ra = max(rows_of, key=lambda r: r[1] - r[0])
+    ca = max(cols_of, key=lambda r: r[1] - r[0])
+    box = [x0 + ca[0], y0 + ra[0], ca[1] - ca[0], ra[1] - ra[0]]
+    plausible = BUTTON_W[0] <= box[2] <= BUTTON_W[1] and BUTTON_H[0] <= box[3] <= BUTTON_H[1]
+    inside = box[0] > x and box[1] > y and box[0] + box[2] < x + w and box[1] + box[3] < y + h
+    above = box[1] + box[3] <= frame.shape[0] - STRIP_PX
+    return {"where": where, "box": box, "centre": [box[0] + box[2] / 2, box[1] + box[3] / 2],
+            "blue_pixels": int(blue.sum()), "plausible": plausible, "inside_the_dialog": inside,
+            "above_the_strip": above, "whole": plausible and inside and above}
+
+
+def read_dialog(frame: np.ndarray, rect: list[int]) -> dict:
+    """What a frame without the cursor shows of the dialog at *rect*: the
+    line between its places and its list, its places, its list, its Open
+    button, and where Documents is: the second place below the selected one
+    when that one is Home, the list showing the home's folders alone."""
+    out: dict = {"rect": rect}
+    sep = separator(frame, rect)
+    out["separator"] = sep
+    out["open"] = open_button(frame, rect, sep)
+    if sep is None:
+        out["why"] = "no line between places and list"
+        return out
+    out["places"] = places(frame, rect, sep)
+    out["list"] = file_list(frame, rect, sep)
+    rows = out["places"]["rows"]
+    selected = out["places"]["selected"]
+    listed = len(out["list"]["rows"]) if out["list"] else None
+    if len(selected) != 1:
+        out["why"] = f"{len(selected)} places selected"
+    elif listed != HOME_ROWS:
+        out["why"] = f"the list shows {listed} rows, not the home's {HOME_ROWS} folders"
+    elif selected[0] + 2 >= len(rows):
+        out["why"] = f"no place two below the selected one ({len(rows)} places)"
+    else:
+        row = rows[selected[0] + 2]
+        x0, x1 = out["places"]["x0"], out["places"]["x1"]
+        out["documents"] = {"index": selected[0] + 2, "at": [x0 + 0.45 * (x1 - x0), row["centre"]]}
+    return out
+
+
+# --- the scene ---------------------------------------------------------------------
+
+def _grab(probe: Probe, name: str, keep: bool = False) -> np.ndarray:
+    """The screen now, without the cursor, as the recording grabs it."""
+    from .xsession import grab_frame
+
+    path = probe.work / f"{name}-nocursor.png"
+    grab_frame(probe.xs, path, cursor=False)
+    if keep:
+        shutil.copyfile(path, probe.out / "frames" / f"{name}-nocursor.png")
+    return fr.load_rgb(path)
+
+
+def _cursor(probe: Probe, arrow: dict | None, rect: list[int] | None) -> dict:
+    """The cursor the screen shows now (XFixes), whether it is the theme's
+    arrow and whether the pointer is on *rect*."""
+    from .xsession import cursor_brief, same_cursor
+
+    shown = probe.xs.cursor_image()
+    out = {**(cursor_brief(shown) or {}), **same_cursor(shown, arrow)}
+    x, y = shown["x"], shown["y"]
+    out["over_the_dialog"] = bool(rect) and rect[0] <= x < rect[0] + rect[2] and rect[1] <= y < rect[1] + rect[3]
+    return out
+
+
+def _by_clicks(probe: Probe, dialog_id: int, rect: list[int], layout: dict, arrow: dict | None) -> str | None:
+    """Documents, the notebook and Open clicked on camera, each read off a
+    frame first. None once the dialog has closed; else why it did not."""
+    R = probe.result
+    R["clicks"] = {}
+    docs = layout.get("documents")
+    if docs is None:
+        return f"Documents not read from the places: {layout.get('why')}"
+    probe.glide(docs["at"], 1.0, "to Documents")
+    time.sleep(0.3)
+    R["clicks"]["documents"] = probe.click()
+    time.sleep(0.9)
+    probe.still("documents")
+    there = read_dialog(_grab(probe, "documents"), rect)
+    R["layout_in_documents"] = there
+    R["documents_selected"] = (there.get("places") or {}).get("selected") == [docs["index"]]
+    files = (there.get("list") or {}).get("rows") or []
+    R["files_in_documents"] = len(files)
+    if not R["documents_selected"] or len(files) != 1:
+        return "Documents did not open with the notebook alone in its list"
+    listed = there["list"]
+    at = (listed["x0"] + min(320.0, 0.3 * (listed["x1"] - listed["x0"])), files[0]["centre"])
+    probe.glide(at, 0.8, "to the notebook")
+    time.sleep(0.3)
+    R["clicks"]["notebook"] = probe.click()
+    time.sleep(0.6)
+    probe.still("notebook-selected")
+    R["cursor_over_dialog"] = _cursor(probe, arrow, rect)
+    chosen = read_dialog(_grab(probe, "notebook-selected"), rect)
+    R["layout_with_the_notebook"] = chosen
+    R["notebook_selected"] = any(r["selected"] for r in (chosen.get("list") or {}).get("rows") or [])
+    button = chosen.get("open") or {}
+    R["open_button"] = button
+    if button.get("whole"):
+        probe.glide(tuple(button["centre"]), 0.8, "to Open")
+        time.sleep(0.3)
+        R["clicks"]["open"] = probe.click()
+        R["opened_by"] = "Open"
+    else:
+        # No Open button to read: the notebook double-clicked, as a person
+        # opens a file with no button to hand.
+        first = probe.click()
+        time.sleep(0.1)
+        R["clicks"]["double"] = [first, probe.click()]
+        R["opened_by"] = "a double click on the notebook"
+    gone = wait_gone(probe.xs, dialog_id, CLOSE_S)
+    R["dialog_closed_by_clicks"] = gone is not None
+    if gone is None:
+        return "the dialog stayed open after the clicks"
+    R["closed_at"] = gone
+    R["closed_after_last_click_s"] = round(gone - probe.pointer.buttons[-1][0], 3)
+    return None
+
+
+def _by_keys(probe: Probe, dialog_id: int, path: Path) -> dict:
+    """The dialog answered with keys, off camera: how keys reach it, Ctrl+L,
+    *path* typed at TYPE_RATE, Return, and whether it closed."""
+    out: dict = {}
+    win = window(probe.xs, dialog_id)
+    if win is None:
+        return {"error": "the dialog is not mapped"}
+    out["focus"] = probe.xs.input_focus()
+    out["keys_by"] = keys_reach(out["focus"], win, probe.pointer.position())
+    if out["keys_by"] is None:
+        probe.glide((win["x"] + win["width"] * 0.62, win["y"] + win["height"] * 0.72), 0.6, "onto the dialog, off camera")
+        time.sleep(0.3)
+        out["clicked_on_dialog"] = probe.click()
+        time.sleep(0.5)
+        out["focus_after_click"] = probe.xs.input_focus()
+        clicked = keys_reach(out["focus_after_click"], win, probe.pointer.position())
+        if clicked:
+            out["keys_by"] = f"a click on it ({clicked})"
+        else:
+            probe.xs.set_focus(dialog_id)
+            time.sleep(0.3)
+            out["focus_given_by_probe"] = probe.xs.input_focus()
+            out["keys_by"] = "the probe's X focus"
+    probe.keys.chord("Control_L", "l")
+    time.sleep(0.8)
+    out["typed"] = probe.keys.type(str(path), rate=TYPE_RATE)
+    time.sleep(0.6)
+    out["return"] = probe.keys.chord("Return")
+    gone = wait_gone(probe.xs, dialog_id, CLOSE_S)
+    out["closed"] = gone is not None
+    out["closed_after_return_s"] = round(gone - out["return"], 3) if gone is not None else None
+    return out
+
+
+def _import(probe: Probe, backend_url: str, token: str, closed_at: float | None) -> dict:
+    """The dataflow the import made, once it is there; none comes while the
+    dialog stays open."""
+    from ..utils import api_json
+
+    found = None
+    deadline = time.monotonic() + (IMPORT_S if closed_at is not None else 0)
+    while time.monotonic() < deadline:
+        projects = api_json(f"{backend_url}/api/projects", token, timeout=120)
+        found = next((p for p in projects if p.get("name") == IMPORTED), None)
+        if found:
+            break
+        time.sleep(1.0)
+    out = {"project": found, "waited": closed_at is not None,
+           "after_close_s": round(time.monotonic() - closed_at, 1) if found and closed_at else None}
+    if found:
+        dataflow = api_json(f"{backend_url}/api/projects/{found['id']}", token)["spec"]["dataflow"]
+        nodes = dataflow.get("nodes") or []
+        out.update(nodes=len(nodes), edges=len(dataflow.get("edges") or []),
+                   node_types=[n.get("type") for n in nodes], titles=[n.get("title") for n in nodes])
+    return out
+
+
 def _scene(probe: Probe, pw, frontend_url: str, backend_url: str) -> None:
-    from ..utils import REPO_ROOT, api_json, stub_db_login, wait_for_projects_page
+    from ..utils import REPO_ROOT, stub_db_login, wait_for_projects_page
+    from .xsession import cursor_brief, theme_cursor
 
     R = probe.result
     source = Path(REPO_ROOT) / "docs" / "examples" / "dataflows" / NOTEBOOK
-    folder = probe.work / "notebooks"
-    folder.mkdir(parents=True, exist_ok=True)
-    notebook = folder / NOTEBOOK
+    R["home"] = chrome.make_home()
+    R["cleared"] = {name: chrome.clear_folder(chrome.HOME / name) for name in chrome.HOME_FOLDERS}
+    notebook = chrome.HOME / "Documents" / NOTEBOOK
     notebook.write_bytes(source.read_bytes())
     R["notebook"] = str(notebook)
     R["code_cells"] = sum(1 for cell in json.loads(source.read_text())["cells"] if cell.get("cell_type") == "code")
+    arrow = theme_cursor()
+    R["theme_arrow"] = cursor_brief(arrow)
 
-    page = probe.launch(pw, backend_url=backend_url, env={"GDK_SCALE": "2", "NO_AT_BRIDGE": "1"})
+    page = probe.launch(pw, backend_url=backend_url)
     login = stub_db_login(page, frontend_url, backend_url, username=USERNAME, name="Guide Probe",
                           project_name="Guide probe")
     token = login["token"]
@@ -98,13 +453,16 @@ def _scene(probe: Probe, pw, frontend_url: str, backend_url: str) -> None:
     probe.fill_screen()
     button = page.get_by_role("button", name=BUTTON, exact=True)
     button.wait_for(state="visible", timeout=30000)
-    target = box_center(button.bounding_box())
+    target = probe.screen(box_center(button.bounding_box()))
     windows = probe.xs.windows()
     R["x_windows_before"] = windows
     R["focus_before"] = probe.xs.input_focus()
+    page_window = chrome.chrome_window(windows)
+    R["page_window"] = page_window
+    R["cursor_on_page"] = _cursor(probe, arrow, None)
 
     probe.record()
-    probe.glide(probe.screen(target), 1.2, "to Import Jupyter notebook")
+    probe.glide(target, 1.2, "to Import Jupyter notebook")
     time.sleep(0.4)
     R["click"] = probe.click()
     dialog, seen = new_window(probe.xs, {w.get("id") for w in windows}, DIALOG_S)
@@ -115,77 +473,80 @@ def _scene(probe: Probe, pw, frontend_url: str, backend_url: str) -> None:
     R["dialog_seen_after_click_s"] = round(seen - R["click"][1], 3)
     time.sleep(1.5)
     probe.still("dialog-open")
-    R["dialog_settled"] = next((w for w in probe.xs.windows() if w.get("id") == dialog["id"]), None)
+    settled = window(probe.xs, dialog["id"]) or dialog
+    R["dialog_settled"] = settled
     R["x_windows_with_dialog"] = probe.xs.windows()
     R["dialog_children"] = probe.attempt("dialog children", probe.xs.children, dialog["id"])
+    R["placed"] = (probe.xs.placements() or {}).get("dialogs_placed")
+    rect = rect_of(settled)
+    R["dialog_geometry"] = dialog_geometry(rect, rect_of(page_window), probe.xs.size)
     R["focus_on_open"] = probe.xs.input_focus()
     R["focus_in_dialog_on_open"] = R["focus_on_open"].get("toplevel") == dialog["id"]
+    R["chrome_gtk"] = probe.attempt("chrome's gtk", chrome.browser_process, probe.work / "profile")
+    layout = read_dialog(_grab(probe, "dialog-layout", keep=True), rect)
+    R["layout_at_open"] = layout
+    R["open_button"] = layout.get("open")
 
-    placed = R["dialog_settled"] or dialog
-    rest = (placed["x"] + placed["width"] * ON_DIALOG[0], placed["y"] + placed["height"] * ON_DIALOG[1])
-    probe.glide(rest, 1.0, "onto the dialog")
-    time.sleep(0.4)
-    R["focus_with_pointer_on_it"] = probe.xs.input_focus()
-    R["keys_by"] = keys_reach(R["focus_with_pointer_on_it"], placed, probe.pointer.position())
-    if R["keys_by"] is None:
-        R["clicked_on_dialog"] = probe.click()
+    why = _by_clicks(probe, dialog["id"], rect, layout, arrow)
+    R["on_camera"] = why or "opened by clicks"
+    if why is None:
+        R["import"] = _import(probe, backend_url, token, R.get("closed_at"))
+        time.sleep(2.0)
+        probe.still("imported")
         time.sleep(0.5)
-        R["focus_after_click"] = probe.xs.input_focus()
-        clicked = keys_reach(R["focus_after_click"], placed, probe.pointer.position())
-        if clicked:
-            R["keys_by"] = f"a click on it ({clicked})"
-        else:
-            probe.xs.set_focus(dialog["id"])
-            time.sleep(0.3)
-            R["focus_given_by_probe"] = probe.xs.input_focus()
-            R["keys_by"] = "the probe's X focus"
-    probe.keys.chord("Control_L", "l")
-    time.sleep(0.8)
-    probe.still("location-field")
-    R["typed"] = probe.keys.type(str(notebook), rate=TYPE_RATE)
-    time.sleep(0.8)
-    probe.still("path-typed")
-    R["return"] = probe.keys.chord("Return")
-    deadline = time.monotonic() + CLOSE_S
-    while mapped(probe.xs, dialog["id"]) and time.monotonic() < deadline:
-        time.sleep(0.05)
-    R["dialog_closed"] = not mapped(probe.xs, dialog["id"])
-    R["dialog_closed_after_return_s"] = round(time.monotonic() - R["return"], 3) if R["dialog_closed"] else None
-    if not R["dialog_closed"]:
-        probe.still("dialog-still-open")
-        R["x_windows_dialog_open"] = probe.xs.windows()
+        probe.stop_recording()
+    else:
+        time.sleep(0.6)
+        probe.still("where-the-clicks-stopped")
+        time.sleep(0.3)
+        probe.stop_recording()
+        if "cursor_over_dialog" not in R:
+            win = window(probe.xs, dialog["id"])
+            if win:
+                probe.glide((win["x"] + win["width"] * 0.62, win["y"] + win["height"] * 0.72), 0.6,
+                            "onto the dialog, off camera")
+                time.sleep(0.4)
+            R["cursor_over_dialog"] = _cursor(probe, arrow, rect)
+        R["fallback"] = _by_keys(probe, dialog["id"], notebook)
+        R["import"] = _import(probe, backend_url, token,
+                              time.monotonic() if R["fallback"].get("closed") else None)
 
-    found = None
-    # No import comes while the dialog stays open.
-    deadline = time.monotonic() + (IMPORT_S if R["dialog_closed"] else 0)
-    while time.monotonic() < deadline:
-        projects = api_json(f"{backend_url}/api/projects", token, timeout=120)
-        found = next((p for p in projects if p.get("name") == IMPORTED), None)
-        if found:
-            break
-        time.sleep(1.0)
-    R["import"] = {"project": found, "after_return_s": round(time.monotonic() - R["return"], 1) if found else None,
-                   "waited": R["dialog_closed"]}
-    if found:
-        dataflow = api_json(f"{backend_url}/api/projects/{found['id']}", token)["spec"]["dataflow"]
-        nodes = dataflow.get("nodes") or []
-        R["import"].update(nodes=len(nodes), edges=len(dataflow.get("edges") or []),
-                           node_types=[n.get("type") for n in nodes], titles=[n.get("title") for n in nodes])
-    time.sleep(2.0)
-    probe.still("imported")
-    time.sleep(0.5)
-    probe.stop_recording()
+    # The keyboard's lines: the fallback's keys when it ran, else a second
+    # opening of the dialog, off camera.
+    keys = R.get("fallback")
+    if keys is None:
+        target = probe.screen(box_center(button.bounding_box()))
+        probe.glide(target, 0.6, "to Import Jupyter notebook again, off camera")
+        time.sleep(0.3)
+        before = {w.get("id") for w in probe.xs.windows()}
+        R["second_click"] = probe.click()
+        again, _ = new_window(probe.xs, before, DIALOG_S)
+        if again is None:
+            keys = {"error": f"no window opened within {DIALOG_S:.0f} s of the second click"}
+        else:
+            time.sleep(1.2)
+            keys = _by_keys(probe, again["id"], notebook)
+        R["second_opening"] = keys
+    R["keys_by"] = keys.get("keys_by")
+    R["dialog_closed_on_return"] = keys.get("closed")
 
 
 def lines(result: dict) -> dict[str, bool]:
     """The probe's pass lines."""
     imported = result.get("import") or {}
+    geometry = result.get("dialog_geometry") or {}
+    cursor = result.get("cursor_over_dialog") or {}
     return {
         **common_lines(result),
         "dialog_opened": bool(result.get("dialog")),
+        "dialog_fully_on_screen": geometry.get("on_screen") is True,
+        "dialog_centered": geometry.get("centred") is True,
+        "open_button_visible": (result.get("open_button") or {}).get("whole") is True,
+        "cursor_is_the_theme_arrow_over_the_dialog": cursor.get("over_the_dialog") is True and cursor.get("same") is True,
+        "opened_by_clicks_on_camera": result.get("on_camera") == "opened by clicks" and not result.get("fallback"),
         "keys_reach_the_dialog_by_real_input": bool(result.get("keys_by"))
         and result.get("keys_by") != "the probe's X focus",
-        "dialog_closed_on_return": result.get("dialog_closed") is True,
+        "dialog_closed_on_return": result.get("dialog_closed_on_return") is True,
         "import_landed": bool(imported.get("project")) and imported.get("nodes") == result.get("code_cells"),
     }
 
@@ -198,19 +559,37 @@ def numbers(result: dict) -> dict:
         **common_numbers(result),
         "dialog": {key: dialog.get(key) for key in keep} if dialog else None,
         "dialog_seen_after_click_s": result.get("dialog_seen_after_click_s"),
+        "dialog_geometry": result.get("dialog_geometry"),
+        "placed": result.get("placed"),
         "dialog_children": result.get("dialog_children"),
         "x_windows_with_dialog": [{key: w.get(key) for key in keep} for w in result.get("x_windows_with_dialog") or []],
+        "page_window": result.get("page_window"),
+        "chrome_gtk": result.get("chrome_gtk"),
+        "file_chooser_read": (result.get("launch") or {}).get("file_chooser_read"),
+        "home": result.get("home"),
+        "layout_at_open": result.get("layout_at_open"),
+        "layout_in_documents": result.get("layout_in_documents"),
+        "layout_with_the_notebook": result.get("layout_with_the_notebook"),
+        "documents_selected": result.get("documents_selected"),
+        "files_in_documents": result.get("files_in_documents"),
+        "notebook_selected": result.get("notebook_selected"),
+        "open_button": result.get("open_button"),
+        "opened_by": result.get("opened_by"),
+        "on_camera": result.get("on_camera"),
+        "clicks": result.get("clicks"),
+        "dialog_closed_by_clicks": result.get("dialog_closed_by_clicks"),
+        "closed_after_last_click_s": result.get("closed_after_last_click_s"),
+        "theme_arrow": result.get("theme_arrow"),
+        "cursor_on_page": result.get("cursor_on_page"),
+        "cursor_over_dialog": result.get("cursor_over_dialog"),
         "focus_before": result.get("focus_before"),
         "focus_on_open": result.get("focus_on_open"),
         "focus_in_dialog_on_open": result.get("focus_in_dialog_on_open"),
-        "focus_with_pointer_on_it": result.get("focus_with_pointer_on_it"),
-        "focus_after_click": result.get("focus_after_click"),
-        "focus_given_by_probe": result.get("focus_given_by_probe"),
+        "fallback": result.get("fallback"),
+        "second_opening": result.get("second_opening"),
         "keys_by": result.get("keys_by"),
-        "window": result.get("window"),
+        "dialog_closed_on_return": result.get("dialog_closed_on_return"),
         "notebook": result.get("notebook"),
-        "dialog_closed": result.get("dialog_closed"),
-        "dialog_closed_after_return_s": result.get("dialog_closed_after_return_s"),
         "code_cells": result.get("code_cells"),
         "import": result.get("import"),
     }
