@@ -48,6 +48,7 @@ from utk_curio.backend.app.agents.domain import node_context
 from utk_curio.backend.app.agents.domain import result_shape
 from utk_curio.backend.app.agents.domain import upstream_schema
 from utk_curio.backend.app.agents.infrastructure import egress
+from utk_curio.backend.app.common import sink_keys
 from utk_curio.backend.app.agents.infrastructure.providers import ProviderConfig
 from utk_curio.backend.app.agents.application.solve import budgets as agents_budgets
 from utk_curio.backend.app.agents.application.solve import rounds as agents_rounds
@@ -882,7 +883,7 @@ class VerifiedRounds:
                 raise
             progress_queue.put(("done", result))
 
-        thread = threading.Thread(target=_run_validation)
+        thread = threading.Thread(target=sink_keys.carrying(_run_validation))
         thread.start()
         while True:
             item = progress_queue.get()

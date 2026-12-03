@@ -39,6 +39,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
+from utk_curio.backend.app.common import sink_keys
 from utk_curio.backend.app.common.file_locks import exclusive_lock
 from utk_curio.backend.app.projects import storage as projects_storage
 
@@ -222,8 +223,11 @@ def append_turns(
 ) -> list[dict]:
     """Append turns and persist; returns the full transcript. The change is
     told (:func:`when_changed`), unless *told_by_its_ask*: the exchange of a
-    chat turn, whose own events carry it to every tab that follows the chat."""
+    chat turn, whose own events carry it to every tab that follows the chat.
+    Every key of the dataflow's members is taken out of the new turns first
+    (``sink_keys``)."""
     path = _session_path(user_key, project_id, session_id)
+    new_turns = sink_keys.scrub(list(new_turns), dataflow=project_id, accounts=(user_key,))
     with _writing(user_key, project_id):
         turns = read_turns(user_key, project_id, session_id) + list(new_turns)
         _write(path, session_id, attachment_id, turns, _clears_of(_read(path)))
@@ -261,6 +265,7 @@ def _set_part_status(user_key: str, project_id: str, session_id: str, kind: str,
     path = _session_path(user_key, project_id, session_id)
     if not path.exists():
         return False
+    also = sink_keys.scrub(dict(also or {}), dataflow=project_id, accounts=(user_key,))
     with _writing(user_key, project_id):
         turns = read_turns(user_key, project_id, session_id)
         changed = False

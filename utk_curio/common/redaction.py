@@ -90,6 +90,14 @@ DECODE_BUDGET = 8 * 1024 * 1024
 #: between two edges, a nested URL's pieces among them. A text that takes
 #: more holds every value sought, as one whose escapes still change it does.
 PIECES_BUDGET = 256 * 1024
+#: How many times over the readings of a long text read alone may decode it,
+#: and how many units of the search for whole pieces each of its characters
+#: may take, where that is more than :data:`DECODE_BUDGET` and
+#: :data:`PIECES_BUDGET` (:meth:`Budget.for_text`): a text whose escapes
+#: settle in a few rounds of each way of reading it is read to its end,
+#: however long, and only one whose escapes go deep holds every value.
+DECODES_PER_CHARACTER = 64
+PIECES_PER_CHARACTER = 1
 #: How deep a URL a query or fragment value holds is read as a URL itself
 #: (:func:`_url_parts`), as a sign-in page's ``next=`` holds the request.
 _NESTED_URLS = 4
@@ -240,12 +248,25 @@ class Budget:
     value's whole pieces (:data:`PIECES_BUDGET`). A text that needs more
     holds every value sought: :func:`redact_text` replaces it whole."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, decode_limit: int | None = None, pieces_limit: int | None = None) -> None:
         self.decoded = 0
         self.pieces = 0
+        self._decode_limit = DECODE_BUDGET if decode_limit is None else decode_limit
+        self._pieces_limit = PIECES_BUDGET if pieces_limit is None else pieces_limit
         #: The text whose words were listed last, its words' spans, and
         #: where each starts (:meth:`words`).
         self._listed: tuple[str, list[tuple[int, int]], list[int]] | None = None
+
+    @classmethod
+    def for_text(cls, text: str) -> "Budget":
+        """The budget of one text read alone: :data:`DECODE_BUDGET` and
+        :data:`PIECES_BUDGET`, or more for a long text, in step with its
+        length (:data:`DECODES_PER_CHARACTER`, :data:`PIECES_PER_CHARACTER`),
+        so a long text whose escapes go no deeper than a short one's is read
+        to its end as that one is."""
+        size = len(text)
+        return cls(decode_limit=max(DECODE_BUDGET, DECODES_PER_CHARACTER * size),
+                   pieces_limit=max(PIECES_BUDGET, PIECES_PER_CHARACTER * size))
 
     def words(self, text: str) -> tuple[list[tuple[int, int]], list[int]]:
         """The spans of *text*'s words (:data:`_WORD`), and where each
@@ -263,14 +284,14 @@ class Budget:
     def decode(self, characters: int) -> None:
         """Count *characters* that a decoding which changed a text read."""
         self.decoded += characters
-        if self.decoded > DECODE_BUDGET:
+        if self.decoded > self._decode_limit:
             raise _Unsettled
 
     def piece(self, units: int) -> None:
         """Count *units* of the search for whole pieces: a place a form
         stands, or a piece read."""
         self.pieces += units
-        if self.pieces > PIECES_BUDGET:
+        if self.pieces > self._pieces_limit:
             raise _Unsettled
 
 
@@ -711,6 +732,17 @@ def cut_at_space(text: str, limit: int, *, end: bool = False) -> str:
     return text[:last.start()] if last is not None else ""
 
 
+def settled_end(text: str) -> int:
+    """How much of *text*, the start of a text that goes on, reads as the
+    whole will, whatever comes after it: everything up to and with the last
+    white space it holds, none when it holds none. A cut at white space
+    splits no word and no escape (:func:`cut_at_space`)."""
+    last = None
+    for last in _SPACE.finditer(text):
+        pass
+    return last.end() if last is not None else 0
+
+
 def kept_cut(
     text: str | None, values: Mapping[str, str] | None, limit: int, *, end: bool = False,
     anew: bool = False, template: str = REDACTED_TEMPLATE,
@@ -905,3 +937,147 @@ def redact_tree(value, values: Mapping[str, str] | None):
     if not values:
         return value
     return map_texts(value, lambda text: redact_text(text, values))
+
+
+class Scrubber:
+    """:func:`scrub_units` for one set of values, its forms worked out once.
+
+    *pairs* are ``(name, value)`` pairs, where two values may share a name,
+    as two accounts' keys may: each value is marked with its own name
+    (``«redacted:<name>»``). What is no secret (:func:`_secrets`) is left
+    out. Calling it scrubs a value (:meth:`__call__`)."""
+
+    def __init__(self, pairs: Iterable[tuple[str, str]], *, template: str = REDACTED_TEMPLATE):
+        self.template = template
+        layers: list[dict[str, str]] = []
+        seen: set[str] = set()
+        for name, value in pairs:
+            if not _secrets({name: value}) or value in seen:
+                continue
+            seen.add(value)
+            layer = next((layer for layer in layers if name not in layer), None)
+            if layer is None:
+                layers.append(layer := {})
+            layer[name] = value
+        #: Each name once: a value whose name an earlier layer holds goes to
+        #: the next, so each layer is a mapping the redactor's rules take.
+        self.layers: tuple[dict[str, str], ...] = tuple(layers)
+        every = {str(at): value for at, value in enumerate(seen)}
+        #: Every value under a name of its own, which a line is read for at
+        #: once (:meth:`_line`), and the mark that stands for each.
+        self._sought: dict[str, str] = {}
+        self._marks: dict[str, str] = {}
+        marks: dict[str, str] = {}
+        short: set[str] = set()
+        for layer in layers:
+            for name, value in layer.items():
+                at = str(len(self._sought))
+                self._sought[at] = value
+                self._marks[at] = mark = _mark(name, every, template)
+                short |= {form for word in _short_words(value) for form in written_forms(word) if form}
+                if len(value) < MIN_REDACT_CHARS:
+                    continue
+                for word in secret_words(value):
+                    for form in written_forms(word):
+                        marks.setdefault(form, mark)
+        #: Each layer's values found only where they stand whole
+        #: (:func:`_short_words`), and the mark a line whose search for them
+        #: takes more than its budget is replaced by: the first one's.
+        self._short_layers = tuple(
+            shorts for layer in layers if (shorts := {name: value for name, value in layer.items() if _short_words(value)})
+        )
+        self._past_budget = next((self._marks[at] for at, value in self._sought.items() if _short_words(value)), "")
+        # Longest first, so a value that holds another is taken out whole.
+        self._forms = sorted(marks.items(), key=lambda item: (len(item[0]), item[0]), reverse=True)
+        self._read = re.compile("|".join([_READ_OTHERWISE, *(re.escape(form) for form in sorted(short))]))
+        #: Whether a value is a key of words none of which is found anywhere
+        #: on its own (each shorter than :data:`MIN_REDACT_CHARS`, or a
+        #: placeholder): a cut at white space (:func:`settled_end`) can
+        #: leave parts of it that no rule finds, written or read, so a text
+        #: that comes a piece at a time is read whole, once it ends.
+        self.parts_unfound = any(
+            len(value) >= MIN_REDACT_CHARS and _SPACE.search(value) and secret_words(value) == [value]
+            for layer in layers for value in layer.values()
+        )
+
+    def __bool__(self) -> bool:
+        return bool(self.layers)
+
+    def anywhere(self, text: str) -> str:
+        """*text* with every form of a value of :data:`MIN_REDACT_CHARS` or
+        more, and of a long word of one, taken out wherever it stands,
+        longest first: the first part of :meth:`text`."""
+        for form, mark in self._forms:
+            if form in text:
+                text = text.replace(form, mark)
+        return text
+
+    def text(self, text: str) -> str:
+        """One text scrubbed: see :func:`scrub_units`."""
+        out = self.anywhere(text)
+        if self._read.search(out) is None:
+            return out
+        return "\n".join(self._line(line) if self._read.search(line) else line for line in out.split("\n"))
+
+    def _line(self, line: str) -> str:
+        """*line*, one a reading could change or that holds a form of a short
+        value, by the rule for a kept text (:func:`redact_text`), read once
+        for every value: each short value taken out where it stands whole,
+        then the line replaced whole by a value's mark when a reading of it
+        still holds one, or when that takes more than its budget, which is in
+        step with its length (:meth:`Budget.for_text`)."""
+        budget = Budget.for_text(line)
+        try:
+            for layer in self._short_layers:
+                line = _redact_whole_pieces(line, layer, self.template, budget)
+        except _Unsettled:
+            return self._past_budget
+        held = _held_name(line, self._sought, budget)
+        return line if held is None else self._marks[held]
+
+    def __call__(self, value):
+        """*value* with every text it holds scrubbed (:func:`map_texts`)."""
+        if not self.layers:
+            return value
+        return map_texts(value, self.text)
+
+
+class Scrubbers:
+    """Several :class:`Scrubber`, each in turn, as one: a text is scrubbed
+    by the first, then by the next, so a value two of them hold is marked as
+    the first marks it."""
+
+    def __init__(self, *scrubbers: Scrubber):
+        self._each = tuple(scrubber for scrubber in scrubbers if scrubber)
+
+    def __bool__(self) -> bool:
+        return bool(self._each)
+
+    def text(self, text: str) -> str:
+        """One text scrubbed by each in turn."""
+        for scrubber in self._each:
+            text = scrubber.text(text)
+        return text
+
+    def __call__(self, value):
+        """*value* with every text it holds scrubbed (:func:`map_texts`)."""
+        if not self._each:
+            return value
+        return map_texts(value, self.text)
+
+
+def scrub_units(value, values: Mapping[str, str] | None, *, template: str = REDACTED_TEMPLATE):
+    """*value* with *values* taken out of every text it holds, however deep
+    (:func:`map_texts`), a unit at a time, for a text that leaves the server
+    whole or in part. A unit is one line of one text: of a JSON leaf, of a
+    message's part, of a log line. Each value is taken out of the whole text
+    first, wherever :func:`redact` finds it, so a line break that splits one
+    keeps no part of it; then each line that a reading could change, or that
+    holds a form of a value shorter than :data:`MIN_REDACT_CHARS`, is kept
+    by the rule for a kept text (:func:`redact_text`), so a line that still
+    holds a value in a form the redactor reads is replaced whole by its
+    mark, and no other line: a long prompt or a node's code loses the line
+    that held a value, never the rest. Whole values only: no part of a value
+    is looked for, so what is marked tells no one which part of a value a
+    text holds."""
+    return Scrubber((values or {}).items(), template=template)(value)

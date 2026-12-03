@@ -48,6 +48,7 @@ import re
 import textwrap
 import time
 
+from utk_curio.backend.app.common import sink_keys
 from utk_curio.backend.app.execution.run_text import WITHHELD as _TEXT_WITHHELD
 from utk_curio.backend.app.projects import storage as projects_storage
 from utk_curio.common import redaction
@@ -175,6 +176,10 @@ def record_execution(
         else:
             stdout_text = str(stdout or "")
         stderr_text = str(stderr or "")
+        # Every key of the dataflow's members out of the whole, before the
+        # ends are cut (``sink_keys``).
+        stdout_text, stderr_text = sink_keys.scrub(
+            (stdout_text, stderr_text), dataflow=project_id, accounts=(user_key, ran_by), also=secrets)
         if (
             recorded_status == STATUS_ERROR
             and not stderr_text.strip()
@@ -258,7 +263,11 @@ def record_browser_execution(
     """
     if status not in STATUSES:
         return False
-    text = redaction.redact_tail(str(message or ""), secrets, BROWSER_MESSAGE_CHARS)
+    try:
+        whole = sink_keys.scrub(str(message or ""), dataflow=project_id, accounts=(user_key,), also=secrets)
+    except Exception:  # never raises, like every write here: the message is kept by its own keys alone
+        whole = str(message or "")
+    text = redaction.redact_tail(whole, secrets, BROWSER_MESSAGE_CHARS)
     # dev/137: its OWN file. dev/135 wrote through `record_execution`, which is
     # latest-per-node — and the client always writes LAST (the sandbox responds,
     # React settles the output, the reporter posts), so every code node's run

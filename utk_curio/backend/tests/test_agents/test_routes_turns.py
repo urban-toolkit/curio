@@ -158,7 +158,10 @@ class TestStreamRun:
         assert events[0][0] == "execution"
         execution_id = events[0][1]["executionId"]
         assert execution_id
-        assert events[1:3] == [("delta", {"text": "hel"}), ("delta", {"text": "lo"})]
+        # The reply's pieces are held back until white space ends a word, so
+        # that no key is cut across two of them (``sink_keys.Held``): a reply
+        # of one word comes whole before done.
+        assert events[1:2] == [("delta", {"text": "hello"})]
         # No provider-reported usage → no interim usage event (dev/80): the
         # done frame follows the deltas directly, now carrying durationMs.
         # It names the skills the run held, as its saved record does: the
@@ -168,7 +171,7 @@ class TestStreamRun:
 
         handed = list(builtin.get_builtin_manifest("agent.curio.researcher@1").instruction_skills)
         assert handed
-        done_name, done_payload = events[3]
+        done_name, done_payload = events[2]
         assert done_name == "done"
         duration = done_payload.pop("durationMs")
         assert duration >= 0

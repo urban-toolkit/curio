@@ -247,6 +247,11 @@ def create_app(config_class=config_class, *, startup_work=None):
         response.status_code = 500
         return _apply_cors(response)
 
+    # Every log record without a saved key of the scope it is made in, nor
+    # this Curio's own, as it is made (``common/sink_keys.py``).
+    from utk_curio.backend.app.common import sink_keys
+    sink_keys.install_log_scrub()
+
     if not app.debug and not app.testing:
         if app.config['LOG_TO_STDOUT']:
             stream_handler = logging.StreamHandler()

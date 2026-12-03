@@ -28,6 +28,7 @@ from utk_curio.backend.app.discovery.application.storage_acquire import (
 from utk_curio.backend.app.discovery.application import jobs as job_store
 from utk_curio.backend.app.discovery.application.catalog import DiscoveryCatalog
 from utk_curio.backend.app.agents.infrastructure import egress
+from utk_curio.backend.app.common import sink_keys
 from utk_curio.backend.app.discovery.domain.errors import (
     CapabilityUnsupported,
     CredentialRequired,
@@ -824,7 +825,7 @@ class DiscoveryService:
                     job_store.jobs.finish(
                         job,
                         "failed",
-                        error=f"{type(exc).__name__}: {exc}"[:300],
+                        error=_failure_words(f"{type(exc).__name__}: {exc}", user_key),
                         stage_message="Failed",
                     )
                 finally:
@@ -1048,7 +1049,7 @@ class DiscoveryService:
                     )
                 except Exception as exc:  # noqa: BLE001 - a job must always end
                     job_store.jobs.finish(
-                        job, "failed", error=f"{type(exc).__name__}: {exc}"[:300],
+                        job, "failed", error=_failure_words(f"{type(exc).__name__}: {exc}", user_key),
                         stage_message="Failed",
                     )
                 finally:
@@ -1100,9 +1101,15 @@ def _start(job, run, user_key: str) -> dict[str, Any]:
         job_store.run_in_background(visitor_copies.carrying(run))
     except Exception as exc:  # noqa: BLE001 - no thread, so nothing else will
         ratelimit.download_slots.release(user_key)
-        job_store.jobs.finish(job, "failed", error=f"{exc}"[:300], stage_message="Failed")
+        job_store.jobs.finish(job, "failed", error=_failure_words(f"{exc}", user_key), stage_message="Failed")
         raise
     return row
+
+
+def _failure_words(text: str, user_key: str, limit: int = 300) -> str:
+    """*text*, a failed job's words, with every key the account saved, and
+    this Curio's own, taken out whole (``sink_keys``), then cut to *limit*."""
+    return sink_keys.scrub(text, accounts=(user_key,))[:limit]
 
 
 def _bucket_host(manifest: DiscoverySourceManifest) -> str | None:

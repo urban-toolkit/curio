@@ -25,11 +25,14 @@ from __future__ import annotations
 
 from flask import Blueprint, g, jsonify, request, send_file, url_for
 
+from utk_curio.backend.app.common import sink_keys
 from utk_curio.backend.app.discovery.application import media
 from utk_curio.backend.app.discovery.routes import _map_discovery_errors, _service
 from utk_curio.backend.app.users.dependencies import require_auth
 
 media_bp = Blueprint("collection_media", __name__, url_prefix="/api")
+# Every JSON answer without a saved key, a leaf at a time (``sink_keys``).
+media_bp.after_request(sink_keys.scrubbed_response)
 
 _VARIANTS = ("thumb", "poster", "original")
 

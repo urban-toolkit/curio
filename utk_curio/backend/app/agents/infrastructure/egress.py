@@ -74,6 +74,8 @@ from utk_curio.backend.app.common.egress_policy import (  # noqa: F401 - re-expo
     url_origin,
 )
 from utk_curio.backend.app.agents.domain import agent_text
+from utk_curio.backend.app.common import sink_keys
+from utk_curio.common import redaction
 
 MAX_BODY_BYTES = 256 * 1024
 TIMEOUT_S = 10
@@ -801,6 +803,63 @@ def _keys_of(params: dict | None, secret_headers: dict | None) -> list:
     return [str(value) for value in (*(params or {}).values(), *(secret_headers or {}).values())]
 
 
+def keys_sent(params: dict | None, secret_headers: dict | None) -> dict:
+    """The keys a request sends, by the name of the parameter or header that
+    carries each: every value of *params* and *secret_headers*. A name two
+    carry is told apart by a ``'``."""
+    keys: dict = {}
+    for name, value in (*(params or {}).items(), *(secret_headers or {}).items()):
+        label = str(name)
+        while label in keys:
+            label += "'"
+        keys[label] = str(value)
+    return keys
+
+
+def _sent(params: dict | None, secret_headers: dict | None, mark: str | None = None, *,
+          scope: bool = False) -> redaction.Scrubber | redaction.Scrubbers:
+    """The scrubber of the keys a request sends (:func:`keys_sent`), each
+    marked by *mark*, or by the name of what carries it when None
+    (``«redacted:<name>»``): what it returns or raises holds none of them,
+    whole, before anything cuts it. With *scope*, then of every key of the
+    scope it is made in and this Curio's own too (``sink_keys.keys``), each
+    by its own name."""
+    sent = redaction.Scrubber(keys_sent(params, secret_headers).items(), template=mark or redaction.REDACTED_TEMPLATE)
+    return redaction.Scrubbers(sent, sink_keys.keys()) if scope else sent
+
+
+def without_sent_keys(text, *, params: dict | None = None, secret_headers: dict | None = None,
+                      key_mark: str | None = None):
+    """*text* as :func:`fetch` and :func:`download` hand a text back: without
+    the keys a request with *params* and *secret_headers* sends, each marked
+    by *key_mark* (:func:`_sent`)."""
+    return _sent(params, secret_headers, key_mark)(text)
+
+
+def _keys_kept_out(call):
+    """*call*, a request of this module's: what it raises holds none of the
+    keys it sends (``sink_keys.failure_without``), nor the scope's when it
+    asks for that (``scope_keys``), whole, as what it returns holds none
+    (:func:`fetch`, :func:`download`)."""
+    @functools.wraps(call)
+    def request(*args, **kwargs):
+        try:
+            return call(*args, **kwargs)
+        except Exception as exc:
+            sent = _sent(kwargs.get("params"), kwargs.get("secret_headers"), kwargs.get("key_mark"),
+                         scope=bool(kwargs.get("scope_keys")))
+            if not sent:
+                raise
+            raise sink_keys.failure_without(exc, sent) from None
+
+    return request
+
+
+def _cut_bytes(text: str, max_bytes: int) -> str:
+    """*text*'s first *max_bytes* bytes in UTF-8, read back as text."""
+    return text.encode("utf-8", errors="surrogatepass")[:max_bytes].decode("utf-8", errors="replace")
+
+
 def _content_type(headers: dict) -> str:
     return str(headers.get("Content-Type") or headers.get("content-type") or "")
 
@@ -838,6 +897,7 @@ def _hop_headers(headers: dict | None, secret_headers: dict | None, current: str
     return sent
 
 
+@_keys_kept_out
 def fetch(
     url: str,
     *,
@@ -852,6 +912,8 @@ def fetch(
     max_bytes: int = MAX_BODY_BYTES,
     secret_headers: dict | None = None,
     deadline_s: float | None = None,
+    key_mark: str | None = None,
+    scope_keys: bool = False,
 ) -> EgressResult:
     """Fetch one URL under the full policy. Raises :class:`EgressRefused` on
     a policy violation (any hop); transport errors propagate (the caller maps
@@ -877,6 +939,15 @@ def fetch(
     values of both are keys, which go only to *url*'s origin: a redirect to
     another origin whose URL carries one of them is refused, never followed
     (:func:`_next_hop`).
+
+    What it returns and raises holds none of those keys, whole: its URLs,
+    content type, headers and body, the body scrubbed whole before it is cut
+    to ``max_bytes``. Each stands as ``key_mark``, or as the mark of the
+    parameter's or header's name when None (:func:`_sent`). With
+    ``scope_keys``, for a page a model reads, it holds none of the scope's
+    keys either (``sink_keys``); without it, an answer is as it came but for
+    the keys sent, as its caller reads it, and a text that leaves the server
+    is scrubbed of every other key where it leaves.
     """
     request_fn = request_fn or _default_request
     started = time.monotonic()
@@ -911,23 +982,25 @@ def fetch(
                 current = following
                 continue
             truncated = len(body) > max_bytes
-            text = body[:max_bytes].decode("utf-8", errors="replace")
+            sent = _sent(params, secret_headers, key_mark, scope=scope_keys)
+            text = _cut_bytes(sent(body.decode("utf-8", errors="replace")), max_bytes) if sent else (
+                body[:max_bytes].decode("utf-8", errors="replace"))
             if truncated:
                 text += "\n" + agent_text.message("egress.body-truncated")
             result = EgressResult(
-                url=url,
-                final_url=current,
+                url=sent(url),
+                final_url=sent(current),
                 status=int(status),
-                content_type=_content_type(resp_headers),
+                content_type=sent(_content_type(resp_headers)),
                 body=text,
                 truncated=truncated,
                 redirects=redirects,
                 elapsed_ms=int((time.monotonic() - started) * 1000),
-                headers=dict(resp_headers or {}),
+                headers=sent(dict(resp_headers or {})),
             )
             result.audit = {
-                "url": url,
-                "finalUrl": current,
+                "url": result.url,
+                "finalUrl": result.final_url,
                 "status": result.status,
                 "bytes": len(body),
             }
@@ -936,6 +1009,7 @@ def fetch(
             return result
 
 
+@_keys_kept_out
 def download(
     url: str,
     *,
@@ -954,6 +1028,7 @@ def download(
     before_body=None,
     params: dict | None = None,
     deadline_s: float | None = None,
+    key_mark: str | None = None,
 ) -> DownloadResult:
     """Stream one URL to *sink* under the same policy :func:`fetch` uses,
     with a deadline of ``deadline_s``, :data:`DOWNLOAD_DEADLINE_S` when None.
@@ -982,6 +1057,9 @@ def download(
     hop's response headers before a single body byte is read, and with its
     ``status`` too when it takes that keyword; whatever it raises ends the
     download there.
+
+    What it returns and raises holds none of the keys it sent, whole, each
+    marked as :func:`fetch` marks it (``key_mark``).
     """
     request_fn = request_fn or _default_stream_request
     started = time.monotonic()
@@ -1048,20 +1126,22 @@ def download(
             finally:
                 _close(chunks)
 
+            # What it returns holds none of the keys it sent.
+            sent = _sent(params, secret_headers, key_mark)
             result = DownloadResult(
-                url=url,
-                final_url=current,
+                url=sent(url),
+                final_url=sent(current),
                 status=int(status),
-                content_type=_content_type(response_headers),
+                content_type=sent(_content_type(response_headers)),
                 bytes_written=written,
                 sha256=digest.hexdigest(),
-                headers=dict(response_headers),
+                headers=sent(dict(response_headers)),
                 redirects=redirects,
                 elapsed_ms=int((time.monotonic() - started) * 1000),
             )
             result.audit = {
-                "url": url,
-                "finalUrl": current,
+                "url": result.url,
+                "finalUrl": result.final_url,
                 "status": result.status,
                 "bytes": written,
             }

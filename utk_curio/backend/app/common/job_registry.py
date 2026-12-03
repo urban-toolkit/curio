@@ -35,7 +35,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Callable, Iterable, Iterator
 
-from utk_curio.backend.app.common import shared_budgets
+from utk_curio.backend.app.common import shared_budgets, sink_keys
 
 log = logging.getLogger(__name__)
 
@@ -93,14 +93,17 @@ def failure_text(text: object, redact_values: dict | None) -> str:
     """*text*, what a failure says, as a job's ``error`` event keeps it: at
     most :data:`FAILURE_TEXT_CHARS` characters, cut by the one rule for a
     kept text, holding none of *redact_values* in a form the redactor
-    reads, each taken out before the cut, so no part of one outlives it;
-    never empty for a text that says something (``redaction.kept_line``).
-    Every text of a failure a job's work keeps goes through it: the events
-    of :meth:`JobRegistry.fail` and of a generator that raised, and a
-    dataflow run's error (``runs/service.py``)."""
+    reads, each taken out before the cut, so no part of one outlives it,
+    and none of the saved keys of the scope it is made in, whole, taken out
+    before the cut too (``sink_keys``); never empty for a text that says
+    something (``redaction.kept_line``). Every text of a failure a job's
+    work keeps goes through it: the events of :meth:`JobRegistry.fail` and
+    of a generator that raised, and a dataflow run's error
+    (``runs/service.py``)."""
     from utk_curio.common.redaction import kept_line
 
-    return kept_line(text, redact_values, FAILURE_TEXT_CHARS)
+    whole = "" if text is None else str(text)
+    return kept_line(sink_keys.keys(also=redact_values)(whole), redact_values, FAILURE_TEXT_CHARS)
 
 
 def logged_text(text: str, redact_values: dict | None) -> str:
@@ -132,8 +135,10 @@ def app_context_at_hand() -> Callable | None:
 def in_app_context(fn: Callable) -> Callable:
     """*fn*, run in a context of the app the calling thread runs in, pushed
     for each call and popped when it returns, for a pool's thread to run: the
-    database and the app's config answer there as on the calling thread. *fn*
-    itself outside an app."""
+    database and the app's config answer there as on the calling thread, and
+    the keys no text it sends may hold are the calling thread's
+    (``sink_keys.carrying``). Outside an app, in those keys alone."""
+    fn = sink_keys.carrying(fn)
     app_context = app_context_at_hand()
     if app_context is None:
         return fn
@@ -455,6 +460,15 @@ class JobRegistry:
         return job
 
     def _run(self, job: Job, events: Iterator[tuple[str, Any]], app_context=None, on_finish=None) -> None:
+        """Drive *job*'s *events* in the scope of its dataflow's keys
+        (``sink_keys.scope``), whose members are asked in its app's context:
+        a text it sends without naming its dataflow, a model's request or a
+        log line, holds none of them."""
+        with sink_keys.scope(dataflow=job.project_id, accounts=(job.user_key,), also=job.redact_values,
+                             app_context=app_context):
+            self._drive(job, events, app_context, on_finish)
+
+    def _drive(self, job: Job, events: Iterator[tuple[str, Any]], app_context=None, on_finish=None) -> None:
         status = "done"
         try:
             if app_context is not None:
@@ -574,6 +588,9 @@ class JobRegistry:
 
     @staticmethod
     def publish(job: Job, item: tuple[str, Any]) -> None:
+        """Keep *item* in the job's log and tell its followers, with every
+        key of its dataflow's members, its user's and its own taken out."""
+        item = sink_keys.scrub(item, dataflow=job.project_id, accounts=(job.user_key,), also=job.redact_values)
         with job.lock:
             job.events.append(item)
             job.heartbeat_at = time.time()

@@ -16,6 +16,7 @@ import json
 import time
 from dataclasses import dataclass
 
+from utk_curio.backend.app.common import sink_keys
 from utk_curio.backend.app.datasets.domain.code_refs import (
     MAX_DATASET_IDS as MAX_EXEC_DATASET_IDS,
     dataset_ids_in_code,
@@ -1234,18 +1235,21 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
             _forget_run_folder(run, user_key, media_dir)
             raise
     t2 = time.perf_counter()
+    # What the run returns, without the keys it was handed or any of the
+    # dataflow's members', whole, before anything cuts it.
+    sent_keys = sink_keys.keys(dataflow=run.dataflow_id, accounts=(sink_keys.account_of(user),), also=exec_secrets)
 
     try:
-        response_json = response.json()
+        response_json = sent_keys(response.json())
     except Exception as e:
         print(f"[{tag}] sandbox {endpoint} returned non-JSON: "
               f"status={response.status_code} "
-              f"body={response.text[:500]!r}", flush=True)
+              f"body={sent_keys(response.text)[:500]!r}", flush=True)
         _forget_kept_run(kept_run)
         _forget_run_folder(run, user_key, media_dir)
         return {
             'stdout': '',
-            'stderr': f'Sandbox error: {e}',
+            'stderr': sent_keys(f'Sandbox error: {e}'),
             'input': input_ref,
             'output': {}
         }, 500

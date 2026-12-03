@@ -30,7 +30,9 @@ from pathlib import Path
 from typing import Any, Callable, Protocol
 
 from utk_curio.backend.app.agents.infrastructure import egress
+from utk_curio.backend.app.common import sink_keys
 from utk_curio.backend.app.common.egress_policy import url_origin
+from utk_curio.common import redaction
 from utk_curio.backend.app.discovery.domain.errors import (
     DiscoveryError,
     DownloadTooLarge,
@@ -125,6 +127,7 @@ class HttpDiscoveryTransport:
                 request_fn=_metadata_request,
                 headers=headers,
                 secret_headers=_merge(None, credential),
+                key_mark=KEY_MARK,
             )
         except egress.EgressDeadlinePassed as exc:
             # No answer came in time: none this time, as a portal not reached.
@@ -199,6 +202,7 @@ class HttpDiscoveryTransport:
                 secret_headers=_merge(None, credential),
                 progress=progress,
                 before_body=_before_body if before_body is not None and keys else before_body,
+                key_mark=KEY_MARK,
             )
         except DiscoveryError as exc:
             # The caller's own refusal from ``before_body``: its answer as it
@@ -247,8 +251,12 @@ class HttpDiscoveryTransport:
             # taken out of it where it stands. The answer's headers and
             # content type, which name the file, with the keys taken out.
             result.url = url
+            # Egress hands its URLs back without the keys it sent.
+            sent_back = egress.without_sent_keys(sent, params=_query_key(credential),
+                                                 secret_headers=_merge(None, credential), key_mark=KEY_MARK)
             result.final_url = (
-                url if result.final_url == sent else _redact(result.final_url, keys, whole=url, budget=work)
+                url if result.final_url in (sent, sent_back)
+                else _redact(result.final_url, keys, whole=url, budget=work)
             )
             result.audit = {**result.audit, "url": url, "finalUrl": result.final_url}
             result.headers = _handed_headers(result.headers)
@@ -409,14 +417,33 @@ class CredentialedTransport:
             return credential
         return self._credential if url_origin(url) in self._origins else None
 
+    def _keys_kept_out(self, call, credential: str | None):
+        """What *call*, a request sending *credential*, returns or raises,
+        holding none of its keys, whole, before anything cuts it, each as
+        :data:`KEY_MARK`: a text or what holds texts as it is, a result's
+        URLs, content type, headers and audit."""
+        sent = redaction.Scrubber(((f"key{at}", key) for at, key in enumerate(_keys(credential))), template=KEY_MARK)
+        try:
+            answer = call(credential)
+        except Exception as exc:
+            if not sent:
+                raise
+            raise sink_keys.failure_without(exc, sent) from None
+        if not sent or isinstance(answer, (str, bytes, dict, list, tuple)):
+            return sent(answer)
+        for name in ("url", "final_url", "content_type", "headers", "audit"):
+            if hasattr(answer, name):
+                setattr(answer, name, sent(getattr(answer, name)))
+        return answer
+
     def json_get(self, url, *, credential=None, headers=None):
-        return self._inner.json_get(
-            url, credential=self._for(url, credential), headers=headers
+        return self._keys_kept_out(
+            lambda sent: self._inner.json_get(url, credential=sent, headers=headers), self._for(url, credential),
         )
 
     def get_page(self, url, *, credential=None, headers=None):
-        return self._inner.get_page(
-            url, credential=self._for(url, credential), headers=headers
+        return self._keys_kept_out(
+            lambda sent: self._inner.get_page(url, credential=sent, headers=headers), self._for(url, credential),
         )
 
     def download(self, url, sink, *, max_bytes, credential=None, headers=None, progress=None,
@@ -424,15 +451,18 @@ class CredentialedTransport:
         # Passed only when given, so a transport written before the hook
         # existed still takes every other download.
         extra = {"before_body": before_body} if before_body is not None else {}
-        return self._inner.download(
-            url,
-            sink,
-            max_bytes=max_bytes,
-            credential=self._for(url, credential),
-            headers=headers,
-            progress=progress,
-            ceiling=ceiling,
-            **extra,
+        return self._keys_kept_out(
+            lambda sent: self._inner.download(
+                url,
+                sink,
+                max_bytes=max_bytes,
+                credential=sent,
+                headers=headers,
+                progress=progress,
+                ceiling=ceiling,
+                **extra,
+            ),
+            self._for(url, credential),
         )
 
 

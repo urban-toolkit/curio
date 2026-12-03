@@ -592,3 +592,19 @@ def test_each_rule_keeps_no_short_key_of_the_rows_a_text_quotes():
     assert redaction.holds(text, [short])
     for rule, kept in _kept_by_each_rule(text, keys, 400).items():
         assert not redaction.holds(_python_reads(kept), [short]), (rule, kept)
+
+
+def test_a_long_line_whose_escapes_settle_comes_back_from_the_scrubber_as_it_is():
+    """A JSON answer of one line of more than a mebibyte, whose JSON, HTML
+    and URL escapes each way of reading it reads in a round or two, holds no
+    key: the scrubber hands it back as it is, never a key's mark in its
+    place, however long the line."""
+    import json
+
+    rows = [{"url": "https://portal.test/a?b=1&c=2%20x", "name": "café + tea &amp; cake", "at": at}
+            for at in range(12000)]
+    line = json.dumps(rows)
+    assert "\n" not in line and len(line) > 1024 * 1024
+    scrubber = redaction.Scrubber([("canary", "fake-long-key-" + "0123456789" * 3)])
+    kept = scrubber.text(line) == line
+    assert kept, "a long line that holds no key was not handed back as it is"

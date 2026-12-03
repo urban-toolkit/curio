@@ -65,6 +65,7 @@ from utk_curio.backend.app.agents.infrastructure import provider_config
 from utk_curio.backend.app.agents.infrastructure import testing_provider
 from utk_curio.backend.app.agents.repositories import sessions
 from utk_curio.backend.app.collaboration import owner_guard, roles
+from utk_curio.backend.app.common import sink_keys
 from utk_curio.backend.app.monitor import usage as monitor_usage
 from utk_curio.common.redaction import redact_text
 
@@ -509,11 +510,28 @@ def _turn_events(asked: Ask) -> Iterator[tuple]:
     except AgentServiceError as exc:
         yield "error", _publish(asked, "error", {"error": str(exc)}, status=exc.status)
         return
+    # The reply's pieces are held back until no key can be cut across two
+    # of them (``sink_keys.Held``): the turn's other events never cut the
+    # reply, and what is held is told before the turn's end.
+    held = sink_keys.Held(_keys(asked))
     for name, payload in turn.stream():
         if name == "done":
             asked.result = turn.result
-        data = {"text": payload} if name == "delta" else {"error": payload} if name == "error" else payload
+        if name == "delta":
+            rest = held.push(payload)
+        elif name in ENDINGS:
+            rest = held.flush()
+        else:
+            rest = ""
+        if rest:
+            yield "delta", _publish(asked, "delta", {"text": rest})
+        if name == "delta":
+            continue
+        data = {"error": payload} if name == "error" else payload
         yield name, _publish(asked, name, data, status=502 if name == "error" else None)
+    rest = held.flush()
+    if rest:
+        yield "delta", _publish(asked, "delta", {"text": rest})
 
 
 # ---------------------------------------------------------------------------
@@ -524,7 +542,9 @@ def _publish(asked: Ask, name: str, data, *, status: Optional[int] = None) -> Op
     """Tell event *name* with *data* of *asked*: to its followers and to the
     tabs in its room that edit the dataflow, in the order of its events, and
     keep what a tab that opens later reads of it. An ask says nothing after
-    its end. Its envelope, or None."""
+    its end. Its envelope, or None. Every key of the dataflow's members is
+    taken out of *data* first (``sink_keys``)."""
+    data = _keys(asked)(data)
     with asked.lock:
         if asked.state == ENDED:
             return None
@@ -570,10 +590,16 @@ def _keep(asked: Ask, envelope: dict, status: Optional[int]) -> None:
 
 def _secrets(asked: Ask) -> dict:
     """What no event or log line of *asked*'s turn may carry: the model's key
-    and the asker's sign-in token."""
+    and the asker's sign-in token, besides every member's keys (:func:`_keys`)."""
     return {name: value for name, value in (
         ("llm-api-key", getattr(asked.config, "api_key", None)), ("session", asked.asking.token),
     ) if value}
+
+
+def _keys(asked: Ask):
+    """The scrubber of every key no event of *asked* may carry: those of its
+    dataflow's members and its asker's, this Curio's own, and :func:`_secrets`."""
+    return sink_keys.keys(dataflow=asked.project_id, accounts=(asked.user_key,), also=_secrets(asked))
 
 
 def _addressed(asked: Ask) -> dict:

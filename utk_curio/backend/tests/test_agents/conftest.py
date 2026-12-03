@@ -58,6 +58,21 @@ def pytest_pycollect_makeitem(collector, name, obj):
     return None
 
 
+#: The test module whose failures show their own message alone (below).
+_MESSAGE_ALONE = "test_key_sinks.py"
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item, call):
+    """A test of ``test_key_sinks.py`` that fails shows its own message
+    alone, which names a sink and a reading: what it captured of the log and
+    of the output can hold the keys it makes up, and CI's log is public."""
+    outcome = yield
+    if item.path.name == _MESSAGE_ALONE:
+        report = outcome.get_result()
+        report.sections = [section for section in report.sections if not section[0].startswith("Captured ")]
+
+
 @pytest.fixture()
 def alice_project(client, user_and_token):
     _, token = user_and_token

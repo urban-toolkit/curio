@@ -18,6 +18,7 @@ from typing import Iterable, List, Optional
 from uuid import uuid4
 
 from utk_curio.backend.extensions import commit_with_retry, db
+from utk_curio.backend.app.common import sink_keys
 from utk_curio.common import redaction
 from utk_curio.backend.app.runs.models import (
     ACTIVE_RUN_STATUSES,
@@ -63,10 +64,35 @@ def _tail(text) -> Optional[str]:
     kept of what its node printed (``run_engine._tail``), or what a tab
     said of a node it ran (``service._reported``), each within this bound
     already and holding no key its run was handed; cut as a kept tail is
-    (``redaction.redact_tail``)."""
+    (``redaction.redact_tail``), once every key of its dataflow's members
+    is out of it (:func:`_scrubbed`)."""
     if text is None:
         return None
     return redaction.redact_tail(str(text), None, TAIL_CHARS)
+
+
+#: The texts of a run's row and of a step's that a key could be in.
+_RUN_TEXTS = ("error",)
+_STEP_TEXTS = ("stdout_tail", "stderr_tail", "skip_reason", "install_warnings")
+
+
+def _scrubbed(run_id: str, fields: dict, names: tuple) -> dict:
+    """*fields* with every key of the members of the dataflow of run
+    *run_id* taken out of each text *names* names, whole, before any cut
+    (``sink_keys``)."""
+    texts = {name: str(fields[name]) for name in names if fields.get(name) is not None}
+    if not texts:
+        return fields
+    run = get_run(run_id)
+    scrub = sink_keys.keys(dataflow=run.project_id if run is not None else None,
+                           accounts=(str(run.user_id),) if run is not None else ())
+    if "install_warnings" in texts:
+        # JSON: each text in it is a unit, so the column still reads as JSON.
+        try:
+            texts["install_warnings"] = json.dumps(scrub(json.loads(texts["install_warnings"])))
+        except ValueError:
+            texts["install_warnings"] = scrub(texts["install_warnings"])
+    return {**fields, **{name: text if name == "install_warnings" else scrub(text) for name, text in texts.items()}}
 
 
 def _naive_utc(moment: datetime) -> datetime:
@@ -196,6 +222,7 @@ def update_run(run_id: str, **fields) -> DataflowRun:
         raise ValueError(f"a run's {', '.join(sorted(unknown))} cannot change")
     if "status" in fields:
         _check(fields["status"], RUN_STATUSES, "status")
+    fields = _scrubbed(run_id, fields, _RUN_TEXTS)
 
     def _apply() -> DataflowRun:
         run = get_run(run_id)
@@ -215,6 +242,7 @@ def update_step(run_id: str, node_id: str, **fields) -> DataflowRunStep:
         raise ValueError(f"a step's {', '.join(sorted(unknown))} cannot change")
     if "status" in fields:
         _check(fields["status"], STEP_STATUSES, "status")
+    fields = _scrubbed(run_id, fields, _STEP_TEXTS)
     for name in ("stdout_tail", "stderr_tail"):
         if name in fields:
             fields[name] = _tail(fields[name])
