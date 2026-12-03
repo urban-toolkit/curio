@@ -22,7 +22,9 @@
  *   whose drop ends on its way goes to its drop point. Either stays there
  *   until a frame has drawn it there, and its agent's next drag waits for
  *   that. One its agent's next drag replaces, or whose agent leaves, goes at
- *   once.
+ *   once. In a tab that draws no frame, an agent's drags never pile up: one
+ *   waits at its drop point at a time, and one whose drop ends behind it
+ *   never shows.
  */
 import fs from "fs";
 import path from "path";
@@ -703,6 +705,76 @@ describe("a drag whose change lands before it reaches its drop", () => {
             expect(dragOf(builder)).not.toBeNull();
             advance(1_000);
             expect(dragOf(builder)).toBeNull();
+        } finally {
+            frames.mockRestore();
+        }
+    });
+
+    test("in a tab that draws no frame, as its agent's adds land back to back, never piles up: one waits at its drop point at a time, and the newest shows within a second", () => {
+        // A tab in the background draws no frame, so a drag that lands waits
+        // at its drop point up to a second, while the agent's adds come one
+        // every MS. The page shows one drag of an agent's at a time: had a
+        // second waited at its drop point behind the first, it would show as
+        // the first went, at its old drop point, ahead of the agent's live
+        // drag. So a drag whose drop ended while the page showed another of
+        // the agent's never shows.
+        const frames = jest.spyOn(window, "requestAnimationFrame").mockImplementation(() => 0);
+        try {
+            const { nodes } = renderCanvas(builtinPalette(false));
+            placeBuiltinPalette();
+            const canvasNodes = new Map<string, unknown>();
+            const endedBehind = new Set<string>();
+            /** The agent's drag the page shows, by what its ghost carries. */
+            const shown = () => {
+                expect(document.querySelectorAll(`[data-agent-cursor="${builder.clientID}"]`).length).toBeLessThanOrEqual(1);
+                const drag = dragOf(builder);
+                return drag ? ghostOf(drag).textContent : null;
+            };
+            const oneWaitsAtATime = () => {
+                const label = shown();
+                expect({ shows: label, endedBehindAnother: label !== null && endedBehind.has(label) }).toEqual({
+                    shows: label,
+                    endedBehindAnother: false,
+                });
+            };
+            /** The agent's add *n* begins its drag, carrying "Load n", the node it brings `node-n`. */
+            const begin = (n: number) => {
+                const drop = { x: 100 + 80 * n, y: 60 + 50 * n };
+                builderIs(
+                    adding(BUILTIN_DATA_LOADING, `drag-${n}`, drop, { ...DATA_LOADING, label: `Load ${n}`, id: `node-${n}` }),
+                );
+                return drop;
+            };
+            /** Its change lands: this tab's canvas holds its node, and every node before it. */
+            const land = (n: number, drop: { x: number; y: number }) => {
+                const [id, node] = landedAt(`node-${n}`, drop);
+                canvasNodes.set(id, node);
+                nodes(new Map(canvasNodes));
+            };
+
+            // Six adds back to back, as a plan lands them: each drag, its ms,
+            // its change, then its drop.
+            for (let n = 1; n <= 6; n++) {
+                const drop = begin(n);
+                oneWaitsAtATime();
+                advance(MS);
+                oneWaitsAtATime();
+                land(n, drop);
+                oneWaitsAtATime();
+                if (shown() !== `Load ${n}`) endedBehind.add(`Load ${n}`);
+                builderIs(null);
+                oneWaitsAtATime();
+            }
+
+            // Its newest drag, whose change is slow to land, shows within a second.
+            const newest = begin(7);
+            advance(1_000);
+            expect(shown()).toBe("Load 7");
+            // It lands and its drop ends: within a second, nothing of the agent's is left.
+            land(7, newest);
+            builderIs(null);
+            advance(1_000);
+            expect(shown()).toBeNull();
         } finally {
             frames.mockRestore();
         }
