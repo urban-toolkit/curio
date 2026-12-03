@@ -543,7 +543,26 @@ def _forms_by_name(values: Mapping[str, str]) -> dict[str, tuple[set[str], set[s
     return out
 
 
-def _held_name(text: str, values: Mapping[str, str], budget: Budget | None = None) -> str | None:
+#: What :func:`_held_name` looks for of a set of values (:func:`_sought_forms`).
+_Sought = tuple[dict[str, tuple[set[str], set[str]]], dict[str, str]]
+
+
+def _sought_forms(values: Mapping[str, str]) -> _Sought:
+    """What :func:`_held_name` looks for of *values*: the forms of each
+    secret by its name (:func:`_forms_by_name`), and the name of each form
+    found only where it stands whole, the first of the names that share it.
+    A :class:`Scrubber` works them out once, for every line it reads."""
+    sought = _forms_by_name(values)
+    whole_names: dict[str, str] = {}
+    for name in sought:
+        for form in sought[name][1]:
+            whole_names.setdefault(form, name)
+    return sought, whole_names
+
+
+def _held_name(
+    text: str, values: Mapping[str, str], budget: Budget | None = None, *, forms: _Sought | None = None,
+) -> str | None:
     """The name of the first of *values* that *text* holds in a form the
     redactor reads, as written or once its escapes are read
     (:func:`_each_reading`): a value of :data:`MIN_REDACT_CHARS` or more,
@@ -551,19 +570,17 @@ def _held_name(text: str, values: Mapping[str, str], budget: Budget | None = Non
     one after its first, where it stands whole (:func:`_whole_spans`, one
     search of each reading for every value). A text that needs more work
     than *budget* allows (a :class:`Budget` of its own when None) holds the
-    first value. None when it holds none."""
-    sought = _forms_by_name(values)
+    first value. None when it holds none. *forms*, when given, are what
+    :func:`_sought_forms` works out of *values*, worked out once for many
+    texts."""
+    sought, whole_names = _sought_forms(values) if forms is None else forms
     if not sought or not isinstance(text, str):
         return None
     budget = budget or Budget()
-    whole_names: dict[str, str] = {}
-    for name, (_anywhere, whole) in sought.items():
-        for form in whole:
-            whole_names.setdefault(form, name)
     try:
         for reading in _each_reading(text, budget):
-            for name, (anywhere, _whole) in sought.items():
-                if any(form in reading for form in anywhere):
+            for name in sought:
+                if any(form in reading for form in sought[name][0]):
                     return name
             spans = _whole_spans(reading, whole_names, budget, first=True) if whole_names else []
             if spans:
@@ -646,30 +663,44 @@ def redact_all(texts: Mapping[str, str | None], values: Mapping[str, str] | None
     return {key: redact(text, values) for key, text in texts.items()}
 
 
-def _redact_whole_pieces(text: str, values: Mapping[str, str], template: str, budget: Budget) -> str:
-    """*text* with each value of *values* shorter than
-    :data:`MIN_REDACT_CHARS`, and each short word of one after its first
-    (:func:`_short_words`), replaced by *template* for its name where one of
-    its :func:`written_forms` stands as a whole piece (:func:`_whole_spans`),
-    from the start, the longest where several start together. Raises
-    :class:`_Unsettled` past *budget*."""
-    named = {
+def _short_forms(values: Mapping[str, str]) -> dict[str, str]:
+    """Each of the :func:`written_forms` of each secret of *values* shorter
+    than :data:`MIN_REDACT_CHARS`, and of each short word of one after its
+    first (:func:`_short_words`), by the name of the last that has it: what
+    :func:`_redact_whole_pieces` takes out where it stands whole."""
+    return {
         form: name
         for name, value in _secrets(values).items()
         for word in _short_words(value)
         for form in written_forms(word)
     }
+
+
+def _redact_whole_pieces(
+    text: str, values: Mapping[str, str], template: str, budget: Budget, *,
+    named: Mapping[str, str] | None = None, marks: Mapping[str, str] | None = None,
+) -> str:
+    """*text* with each value of *values* shorter than
+    :data:`MIN_REDACT_CHARS`, and each short word of one after its first
+    (:func:`_short_words`), replaced by *template* for its name where one of
+    its :func:`written_forms` stands as a whole piece (:func:`_whole_spans`),
+    from the start, the longest where several start together. Raises
+    :class:`_Unsettled` past *budget*. *named* and *marks*, when given, are
+    what it works out of *values* and *template*: their forms
+    (:func:`_short_forms`) and the mark of each name (:func:`_mark`), worked
+    out once for many texts."""
+    named = _short_forms(values) if named is None else named
     if not named:
         return text
     parts: list[str] = []
     reached = 0
-    marks: dict[str, str] = {}
+    made: dict[str, str] = {}
     for start, end in sorted(_whole_spans(text, named, budget), key=lambda span: (span[0], -span[1])):
         if start >= reached:
             name = named[text[start:end]]
-            if name not in marks:
-                marks[name] = _mark(name, values, template)
-            parts += [text[reached:start], marks[name]]
+            if name not in made:
+                made[name] = _mark(name, values, template) if marks is None else marks[name]
+            parts += [text[reached:start], made[name]]
             reached = end
     return "".join([*parts, text[reached:]])
 
@@ -980,11 +1011,18 @@ class Scrubber:
                 for word in secret_words(value):
                     for form in written_forms(word):
                         marks.setdefault(form, mark)
+        #: What a line is read for of every value (:func:`_sought_forms`),
+        #: worked out once for every line read.
+        self._sought_forms = _sought_forms(self._sought)
         #: Each layer's values found only where they stand whole
-        #: (:func:`_short_words`), and the mark a line whose search for them
-        #: takes more than its budget is replaced by: the first one's.
+        #: (:func:`_short_words`), with their forms (:func:`_short_forms`)
+        #: and the mark of each, worked out once for every line read; and the
+        #: mark a line whose search for them takes more than its budget is
+        #: replaced by: the first one's.
         self._short_layers = tuple(
-            shorts for layer in layers if (shorts := {name: value for name, value in layer.items() if _short_words(value)})
+            (shorts, _short_forms(shorts), {name: _mark(name, shorts, template) for name in shorts})
+            for layer in layers
+            if (shorts := {name: value for name, value in layer.items() if _short_words(value)})
         )
         self._past_budget = next((self._marks[at] for at, value in self._sought.items() if _short_words(value)), "")
         # Longest first, so a value that holds another is taken out whole.
@@ -1028,11 +1066,11 @@ class Scrubber:
         step with its length (:meth:`Budget.for_text`)."""
         budget = Budget.for_text(line)
         try:
-            for layer in self._short_layers:
-                line = _redact_whole_pieces(line, layer, self.template, budget)
+            for shorts, named, marks in self._short_layers:
+                line = _redact_whole_pieces(line, shorts, self.template, budget, named=named, marks=marks)
         except _Unsettled:
             return self._past_budget
-        held = _held_name(line, self._sought, budget)
+        held = _held_name(line, self._sought, budget, forms=self._sought_forms)
         return line if held is None else self._marks[held]
 
     def __call__(self, value):

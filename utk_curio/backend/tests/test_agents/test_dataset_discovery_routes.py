@@ -2657,9 +2657,9 @@ class TestNoTwoStartsRunTogether:
         or two Solve this node from the loader's Node Builder. The second
         registers its job after the registry checked the first's and before
         it held the first's place (``job_registry.Job``, made in between).
-        Only one runs: the first is refused with 409, a job is already
-        running for this attachment, and the second's job is the one the
-        attachment runs. On 6244ac3f3d both answered 200, and the first's job
+        Only one runs: the first is refused with 409, the agent's Solve
+        already running in the background, and the second's job is the one
+        the attachment runs. On 6244ac3f3d both answered 200, and the first's job
         took the second's place. Review of #1664's round 7, N2."""
         user, token = user_and_token
         h = _Harness(client, user, token, monkeypatch)
@@ -2679,7 +2679,8 @@ class TestNoTwoStartsRunTogether:
             live = [job for job in agent_jobs.live_jobs() if job.key == key and job.kind == kind]
         finally:
             _leave(other)
-        assert first == (409, "a job is already running for this attachment"), (first, other)
+        assert first == (409, "this agent's Solve is already running in the background; wait for it to end"), (
+            first, other)
         assert other.get("other") == (200, ""), other
         assert len(live) == 1 and agent_jobs.live_job(h.ukey, h.pid, attachment) is live[0], live
 

@@ -110,13 +110,14 @@ _REGISTRY = JobRegistry(
     max_active_per_user=MAX_ACTIVE_JOBS_PER_USER,
     finished_ttl_seconds=FINISHED_TTL_SECONDS,
     max_events=MAX_EVENTS_PER_JOB,
-    busy_message="a job is already running for this attachment",
+    busy_message="this agent's Solve is already running in the background; wait for it to end",
     cap_message=(
         f"at most {MAX_ACTIVE_JOBS_PER_USER} of your Solves in the background may run at once; "
         "wait for one to end"
     ),
     shared=True,
     bounds=_bounds,
+    failure_words="the Solve stopped on an error",
 )
 
 
@@ -130,24 +131,37 @@ _TURNS = JobRegistry(
     max_events=MAX_EVENTS_PER_JOB,
     busy_message="a turn is already running for this attachment",
     cap_message="",
+    failure_words="the turn stopped on an error",
 )
 
-#: The resets of the test rig begun in this process (:func:`a_reset_begins`).
+#: The resets of the test rig begun in this process, and ended
+#: (:func:`a_reset_begins`, :func:`a_reset_ends`): a wait runs what it
+#: waited for only under the count it began under (:func:`_of_its_reset`).
 _RESETS = 0
+#: Whether a reset of the test rig is under way in this process, from its
+#: list of the jobs to stop (:func:`a_reset_begins`) to its end
+#: (:func:`a_reset_ends`): no agent job starts meanwhile, whoever asks.
+_UNDER_WAY = False
+#: The threads that run what a wait waited for now (:func:`_of_its_reset`),
+#: which a reset of the test rig waits for (:func:`waits_running`).
+_RUNNING_WAITS: set = set()
 #: Held across a reset's count and its list of the jobs to stop, across a
 #: start's look at that count once its job is registered
-#: (:func:`_refused_once_a_reset_began`), and across the start of a job's
-#: thread (:func:`_driven`), so a job a wait asks for runs among the jobs a
-#: reset lists, or never runs. Under it, the reset's list takes the
-#: registry's lock, whose holders never wait for this one, and a start waits
-#: only for its thread to begin.
+#: (:func:`_refused_once_a_reset_began`), across the start of a job's
+#: thread (:func:`_driven`), and across a wait's look at that count as it
+#: begins to run what it waited for (:func:`_of_its_reset`), so a job runs
+#: among the jobs a reset lists, or never runs, and what a wait runs is
+#: among the waits the reset waits for, or never runs. Under it, the
+#: reset's list takes the registry's lock, whose holders never wait for
+#: this one, and a start waits only for its thread to begin.
 _STARTS = threading.Lock()
 #: The count of resets the wait a thread runs began under, while it runs what
 #: that wait waited for (:func:`_of_its_reset`).
 _WAITING = threading.local()
-#: Why a start a wait asks for is refused once a reset of the test rig began
-#: after the wait did.
-RESET_REFUSAL = "the test rig was reset since this start began to wait"
+#: Why a start is refused (503) while a reset of the test rig is under way,
+#: or once one began after the wait that asks for it began: never a want of
+#: a place, which a build waits out, nor a busy agent.
+RESET_REFUSAL = "a reset of the test rig stopped this start"
 
 
 def _key(project_id: str, attachment_id: str) -> str:
@@ -161,22 +175,31 @@ def _of_its_reset(then: Callable[[], None]) -> Callable[[], None]:
     """*then*, which a wait runs (:func:`after_its_end`, :func:`after_a_place`),
     run under the count of resets of the test rig the wait began under: the
     thread's own when the wait began on a thread that runs another's, as a
-    build that waited and waits again does. Once a reset began since, *then*
-    does not begin, and no job it asks for once a reset began, as it began or
-    while it ran, runs (:func:`_refused_once_a_reset_began`, :func:`_driven`)."""
+    build that waited and waits again does. Once a reset began since, or
+    while one is under way, *then* does not begin. Once it began, its thread
+    is among those a reset waits for until it returns (:func:`waits_running`),
+    and no job it asks for once a reset began, as it began or while it ran,
+    runs (:func:`_refused_once_a_reset_began`, :func:`_driven`)."""
     began = getattr(_WAITING, "resets", None)
     if began is None:
         began = _RESETS
 
     def _run() -> None:
-        if began != _RESETS:  # what the wait would start is the test's before that reset
-            return
         outer = getattr(_WAITING, "resets", None)
+        thread = threading.current_thread()
+        with _STARTS:
+            if began != _RESETS or _UNDER_WAY:  # what the wait would start is the test's before that reset
+                return
+            if outer is None:
+                _RUNNING_WAITS.add(thread)
         _WAITING.resets = began
         try:
             then()
         finally:
             _WAITING.resets = outer
+            if outer is None:
+                with _STARTS:
+                    _RUNNING_WAITS.discard(thread)
 
     return _run
 
@@ -189,18 +212,46 @@ def _a_reset_outlived_its_wait() -> bool:
     return began is not None and began != _RESETS
 
 
-def _refused_once_a_reset_began(job: Job) -> None:
-    """Take *job* back, registered for a start that a wait asks for, and
-    refuse the start (:class:`JobRefused`, 503) when a reset of the test rig
-    began after that wait did: what the wait would start is the test's before
-    the reset, which stopped that test's jobs. The count is looked at under
-    :data:`_STARTS` once the job is registered, so a start that passes is
-    among the jobs the reset lists (:func:`a_reset_begins`); :func:`run_job`
-    looks again as it starts the job. Final, never a want of a place, so the
-    build that asked waits for none."""
+def _held() -> bool:
+    """Whether a reset of the test rig holds what this thread runs: one is
+    under way in this process, or began after the wait whose *then* this
+    thread runs (:func:`_a_reset_outlived_its_wait`). Read under
+    :data:`_STARTS`."""
+    return _UNDER_WAY or _a_reset_outlived_its_wait()
+
+
+def held_by_a_reset() -> bool:
+    """Whether a reset of the test rig holds what this thread runs
+    (:func:`_held`): then it starts no job (:data:`RESET_REFUSAL`), sets no
+    wait (:func:`after_its_end`, :func:`after_a_place`), and writes nothing
+    of the test before the reset, as a pick's build leaves its Finder's
+    record as it is (``dataset_selection._built_once_it_ends``)."""
     with _STARTS:
-        outlived = _a_reset_outlived_its_wait()
-    if not outlived:
+        return _held()
+
+
+def _refused_while_a_reset_holds() -> None:
+    """Refuse a start that a reset of the test rig holds (:func:`_held`):
+    :class:`JobRefused`, 503, before any refusal of the registry's, so such
+    a start is never told that its agent is busy (409) or that no place is
+    free (429), which a build would wait out."""
+    if held_by_a_reset():
+        raise JobRefused(RESET_REFUSAL, 503)
+
+
+def _refused_once_a_reset_began(job: Job) -> None:
+    """Take *job* back, registered for a start, and refuse the start
+    (:class:`JobRefused`, 503) when a reset of the test rig holds it
+    (:func:`_held`), one that began as the job was registered among them:
+    what it would start is the test's before the reset, which stops that
+    test's jobs. Looked at under :data:`_STARTS` once the job is registered,
+    so a start that passes is among the jobs the reset lists
+    (:func:`a_reset_begins`); :func:`run_job` looks again as it starts the
+    job. Final, never a want of a place, so the build that asked waits for
+    none."""
+    with _STARTS:
+        held = _held()
+    if not held:
         return
     try:
         _REGISTRY.release(job)
@@ -210,21 +261,69 @@ def _refused_once_a_reset_began(job: Job) -> None:
 
 
 def a_reset_begins() -> list[Job]:
-    """A reset of the test rig begins (``testing/routes.py``): from now on no
-    job that a wait begun before it asks for begins to run
-    (:func:`_of_its_reset`, :func:`_driven`), and the jobs live now, which
-    the reset stops, are returned. Counted and listed under :data:`_STARTS`,
-    under which a job's thread starts too, so such a job runs by the time the
-    jobs are listed, and is among them, or never runs."""
-    global _RESETS
+    """A reset of the test rig begins (``testing/routes.py``): from now on
+    until it ends (:func:`a_reset_ends`) no agent job starts in this
+    process, whether a request in flight or a wait asks for it, and none
+    that a wait begun before it asks for starts at all (:func:`_held`). The
+    jobs live now, which the reset stops, are returned. Counted and listed
+    under :data:`_STARTS`, under which a job's thread starts too, so a job
+    runs by the time the jobs are listed, and is among them, or never runs.
+    Asked again as the reset goes on, it lists the jobs live then, which a
+    request in flight may have registered since and none of which runs."""
+    global _RESETS, _UNDER_WAY
     with _STARTS:
         _RESETS += 1
+        _UNDER_WAY = True
         return _REGISTRY.live_jobs()
 
 
+def a_reset_ends() -> None:
+    """The reset of the test rig under way in this process ends
+    (``testing/routes.py``): agent jobs start again, and what a wait set
+    while it was under way waited for never runs (:func:`_of_its_reset`)."""
+    global _RESETS, _UNDER_WAY
+    with _STARTS:
+        if _UNDER_WAY:
+            _RESETS += 1
+            _UNDER_WAY = False
+
+
+def waits_running() -> list[threading.Thread]:
+    """The threads that run what a wait waited for now (:func:`_of_its_reset`),
+    as a pick's build runs once a Solve ended: what a reset of the test rig
+    waits for once it began, since from then on none of them starts a job,
+    sets a wait or writes what a test reads (:func:`held_by_a_reset`)."""
+    with _STARTS:
+        return list(_RUNNING_WAITS)
+
+
+def take_back_unstarted(jobs: list[Job]) -> list[Job]:
+    """For a reset of the test rig, once it waited for the requests in
+    flight and the waits running (``testing/routes.py``): each of *jobs*
+    that was registered and never started, which no start may run any more
+    (:func:`_driven`), taken back as if it never was (:meth:`JobRegistry.release`),
+    so it holds no attachment and no place after the reset, and no one names
+    it as running. Returns those taken back."""
+    taken = []
+    for job in jobs:
+        if job.kind not in JOB_KINDS or job.thread is not None or not job.live:
+            continue
+        try:
+            _REGISTRY.release(job)
+        except Exception:  # taken back all the same; the reset goes on
+            log.error("A job a reset took back could not give its place back", exc_info=True)
+        taken.append(job)
+    return taken
+
+
 def reset_registry() -> None:
-    """Test seam: drop every job (threads already running finish unobserved),
-    and stop every wait for a place (:func:`after_a_place`)."""
+    """Test seam: drop every job (threads already running finish unobserved,
+    as do the waits they run), stop every wait for a place
+    (:func:`after_a_place`), and end a reset a test began and did not end
+    (:func:`a_reset_ends`)."""
+    a_reset_ends()
+    with _STARTS:
+        _RUNNING_WAITS.clear()
     forget_waits([])
     _REGISTRY.reset()
     _TURNS.reset()
@@ -330,12 +429,19 @@ def after_a_place(user_key: str, project_id: str, attachment_id: str, then: Call
     open, is made again at the next, its first failure logged. Setting
     *stop* ends the look, as the start of what it waits for does, and so does
     a reset of the test rig (:func:`forget_waits`), after which *then* does
-    not run, nor starts a job (:func:`_of_its_reset`)."""
+    not run, nor starts a job (:func:`_of_its_reset`). No look starts while
+    a reset holds the thread that asks (:func:`_held`): what it would run
+    never could. Looked at with the look kept under :data:`_STARTS`, so a
+    look starts before a reset lists the jobs, and is among those it stops,
+    or never."""
     from utk_curio.backend.app.projects import visitor_copies
 
     then = _of_its_reset(then)
-    with _LOOKS_LOCK:
-        _LOOKS.add(stop)
+    with _STARTS:
+        if _held():
+            return
+        with _LOOKS_LOCK:
+            _LOOKS.add(stop)
 
     def _look() -> None:
         failed = False
@@ -376,7 +482,10 @@ def forget_waits(jobs: list[Job]) -> None:
 def check_can_start(user_key: str, project_id: str, attachment_id: str) -> None:
     """Raise :class:`JobRefused` when a job of the agent *attachment_id* of
     the dataflow *project_id* may not start; called BEFORE the caller
-    persists any in-flight state, so a refusal leaves nothing behind."""
+    persists any in-flight state, so a refusal leaves nothing behind. A
+    start a reset of the test rig holds is refused for it first
+    (:func:`_refused_while_a_reset_holds`)."""
+    _refused_while_a_reset_holds()
     _REGISTRY.check_can_start(user_key, _key(project_id, attachment_id))
 
 
@@ -399,9 +508,10 @@ def start_job(
     ``error`` event, never a lost job, with *redact_values* taken out of its
     text. Refused in a process that does not own the dataflow
     (``collaboration/owner_guard.py``): only its owner runs its Solves; and
-    when a wait asks for it that a reset of the test rig began after
-    (:func:`_driven`)."""
+    while a reset of the test rig holds it (:func:`_refused_while_a_reset_holds`,
+    :func:`_driven`)."""
     owner_guard.refuse(project_id, what="a Solve")
+    _refused_while_a_reset_holds()
     job = _REGISTRY.register(
         user_key=user_key, project_id=project_id, key=_key(project_id, attachment_id), kind=kind,
         job_id=job_id, redact_values=redact_values,
@@ -424,9 +534,11 @@ def register_job(
     for the attachment. :func:`run_job` then drives its events, and
     :func:`fail_job` ends it when the caller fails first. Refused in a process
     that does not own the dataflow (``collaboration/owner_guard.py``), and
-    when a wait asks for it that a reset of the test rig began after
-    (:func:`_refused_once_a_reset_began`)."""
+    while a reset of the test rig holds it: before the registry's own
+    refusals (:func:`_refused_while_a_reset_holds`), and again once the job
+    is registered (:func:`_refused_once_a_reset_began`)."""
     owner_guard.refuse(project_id, what="a Solve")
+    _refused_while_a_reset_holds()
     job = _REGISTRY.register(
         user_key=user_key, project_id=project_id, key=_key(project_id, attachment_id), kind=kind,
         job_id=job_id, redact_values=redact_values,
@@ -443,14 +555,15 @@ def run_job(job: Job, events: Iterator[tuple[str, Any]], app_context=None) -> Jo
 
 def _driven(job: Job, events: Iterator[tuple[str, Any]], app_context) -> Job:
     """Drive a registered *job*'s *events* in a daemon thread, which starts
-    under :data:`_STARTS`, so a job a wait asks for runs by the time a reset
-    of the test rig lists the jobs, or never: once a reset began after that
-    wait did (:func:`_a_reset_outlived_its_wait`), the job ends with none of
-    its events run (:data:`RESET_REFUSAL`), and its start is refused
-    (:class:`JobRefused`, 503)."""
+    under :data:`_STARTS`, so a job runs by the time a reset of the test rig
+    lists the jobs, or never: while a reset holds its start (:func:`_held`),
+    under way or begun after the wait that asks for it, the job ends with
+    none of its events run (:data:`RESET_REFUSAL`), and its start is refused
+    (:class:`JobRefused`, 503). So is the start of a job a reset took back
+    (:func:`take_back_unstarted`), which is not ended again."""
     carried = _for_the_asker(events)
     with _STARTS:
-        if not _a_reset_outlived_its_wait():
+        if job.live and not _held():
             return _REGISTRY.run(job, carried, app_context=app_context)
     try:
         fail_job(job, RESET_REFUSAL)
@@ -461,8 +574,11 @@ def _driven(job: Job, events: Iterator[tuple[str, Any]], app_context) -> Job:
 
 def fail_job(job: Job, message: str) -> None:
     """End a registered *job* that never ran with a terminal ``error`` event,
-    so its attachment may start a job again."""
-    _REGISTRY.fail(job, message)
+    so its attachment may start a job again. A job that already ended, as
+    one a reset of the test rig took back (:func:`take_back_unstarted`), is
+    left as it is: it would tell its end twice."""
+    if job.live:
+        _REGISTRY.fail(job, message)
 
 
 def release_job(job: Job) -> None:
@@ -478,9 +594,15 @@ def after_its_end(job: Job, key: str, then: Callable[[], None]) -> bool:
     live no more and its attachment and its place in its user's cap are free,
     and before whoever follows the job hears that it ended; the latest *then*
     of one *key* in place of an earlier one. False, keeping nothing, when the
-    job already ended. *then* runs in no app context and no request: it takes
-    its own. Once a reset of the test rig began after this wait did, *then*
-    does not run, nor starts a job (:func:`_of_its_reset`)."""
+    job already ended, and while a reset of the test rig holds the thread
+    that asks (:func:`_held`): *then*, run now, starts nothing. *then* runs
+    in no app context and no request: it takes its own. Once a reset of the
+    test rig began after this wait did, *then* does not run, nor starts a
+    job (:func:`_of_its_reset`)."""
+    with _STARTS:
+        held = _held()
+    if held:
+        return False
     return _REGISTRY.after_its_end(job, key, _of_its_reset(then))
 
 

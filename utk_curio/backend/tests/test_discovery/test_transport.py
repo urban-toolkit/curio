@@ -629,6 +629,35 @@ class TestNoKeyInWhatTheTransportSays:
         assert set(headers) == {"Link", "X-Echo"}
         assert not any(_holds_a_part(str(value), SECRET) for value in headers.values()), headers
 
+    @pytest.mark.parametrize("credential", list(CREDENTIALS))
+    def test_an_answer_a_provider_reads_comes_back_as_it_came_but_for_the_key_sent(self, wire, credential):
+        """A listing asked through a source's bound transport in a scope
+        (``sink_keys.scope``) whose saved key its answer holds, in its body
+        and in a header, a key the request did not send: what the transport
+        hands back is the source's answer with the key it sent as its mark
+        and nothing else changed, so the provider reads what the source
+        wrote; a text that leaves the server is scrubbed of the scope's keys
+        where it leaves."""
+        import random
+        import string
+
+        from utk_curio.backend.app.common import sink_keys
+
+        chooser = random.Random(8383)
+        scoped = "".join(chooser.choice(string.ascii_letters + string.digits) for _ in range(40))
+        url = "https://portal.example/api/x"
+        sent = T._keyed(url, CREDENTIALS[credential])[0]
+        answer = json.dumps({"results": [{"title": "Trees", "notes": f"the notes {scoped} and {SECRET}"}]})
+        wire({sent: (200, {"Content-Type": "application/json", "X-Note": scoped}, answer.encode())})
+        bound = T.CredentialedTransport(T.HttpDiscoveryTransport(), CREDENTIALS[credential],
+                                        origins=("https://portal.example",))
+        with sink_keys.scope(also={"bobs-key": scoped}):
+            body, headers = bound.get_page(url)
+        same = body == answer.replace(SECRET, T.KEY_MARK)
+        assert same, "the answer the bound transport hands back is not the one that came but for the key sent"
+        kept = headers.get("X-Note") == scoped
+        assert kept, "a header the bound transport hands back is not the one that came"
+
 
 #: A fake key with a character a URL escapes and none that a file's name
 #: drops what comes before (``/``).

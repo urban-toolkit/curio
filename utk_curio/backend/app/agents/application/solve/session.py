@@ -191,9 +191,11 @@ def stop_agent_jobs() -> list:
     return them; for a test rig's reset (``testing/routes.py``), which then
     waits for them. A Solve session keeps making passes until its deadline,
     so the test that started one can end with it running. A per-node Solve
-    has no stop: it ends after its rounds. From now on a job that a wait
-    begun before asks for runs only if it ran by the time the jobs are listed
-    (``agent_jobs.a_reset_begins``), so none runs past this list."""
+    has no stop: it ends after its rounds. From now on until the reset ends
+    no agent job starts in this process, and none that a wait begun before
+    asks for starts at all (``agent_jobs.a_reset_begins``), so none runs
+    past this list. Asked again as the reset goes on, it stops the jobs a
+    request in flight registered since, none of which runs."""
     jobs = agent_jobs.a_reset_begins()
     for job in jobs:
         stop_solve_execution(job.job_id)
@@ -383,12 +385,17 @@ def solve_attachment_stream(
     except Exception as exc:
         # Nothing will run it. A session it named stays solving until its next
         # read reconciles it to interrupted, as a gone process's would.
+        _SOLVE_CANCEL_EVENTS.pop(solve_execution_id, None)
         agent_jobs.fail_job(job, f"the Solve did not start: {exc}")
         raise
     # dev/115 (DEC-021, single-process slice): the batch runs as a detached
     # job — the request only SUBSCRIBES (replay + tail); a disconnect no
     # longer ends the Solve, and a reload re-attaches through the jobs stream.
-    agent_jobs.run_job(job, events)
+    try:
+        agent_jobs.run_job(job, events)
+    except agent_jobs.JobRefused as exc:  # ended unrun, as a reset of the test rig ends a start
+        _SOLVE_CANCEL_EVENTS.pop(solve_execution_id, None)
+        raise AgentServiceError(str(exc), exc.status)
     return agent_jobs.subscribe(job)
 
 

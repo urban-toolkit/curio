@@ -49,17 +49,24 @@ def tell_editors(project_id: str, event: str, payload: dict, *, app=None) -> int
     edit the dataflow, its owner's and its editors', each tab's role read now:
     a watcher's tab is told nothing. *app* is the app whose SocketIO server
     sends it, for a thread that holds no app context; else the app at hand's,
-    else the backend's. How many tabs were told."""
+    else the backend's. A send to one tab that raises, as when its
+    connection went away mid-send, is logged, and every other tab is told
+    all the same. How many tabs were told."""
     from utk_curio.backend import extensions
     from utk_curio.backend.config import COLLAB_NAMESPACE
 
     sio = (app.extensions.get("socketio") if app is not None else None) or _app_socketio() or extensions.socketio
     if sio is None:
         return 0
-    sids = room_state.edit_sids(room_state.room_for(project_id))
-    for sid in sids:
-        sio.emit(event, payload, to=sid, namespace=COLLAB_NAMESPACE)
-    return len(sids)
+    told = 0
+    for sid in room_state.edit_sids(room_state.room_for(project_id)):
+        try:
+            sio.emit(event, payload, to=sid, namespace=COLLAB_NAMESPACE)
+        except Exception:  # noqa: BLE001 - one tab's send keeps no other from the word
+            log.warning("dataflow %s: a tab could not be told %s; the others are", project_id, event, exc_info=True)
+            continue
+        told += 1
+    return told
 
 
 def _app_socketio():

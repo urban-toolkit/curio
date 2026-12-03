@@ -20,7 +20,8 @@ what another input left waiting for it is no one's
 (``dataflow_docs.TAKEN_IN_ORIGIN``): its point names no one, and it ends the
 typing under way, so no person's typing point holds it. What a doc built anew
 takes from the doc it replaces as its new log's first change
-(``dataflow_docs.CARRIED_ORIGIN``) is no point: the replaced doc's own hold it.
+(``dataflow_docs.CARRIED_ORIGIN``) is no point: the replaced doc's own hold it,
+and it makes no first points: the open makes them, or the next change.
 
 **Entries.** A node's run or edit is a note on a point: a run names the kinds of
 data it read and returned and its times, an edit its label. Its code is the
@@ -584,15 +585,22 @@ def _code_in(doc, node_id: str) -> Optional[str]:
 
 def _tell(entry) -> None:
     """Tell the doc's owner's and editors' tabs the history changed. A
-    watcher's tab is told nothing: the history is not a watcher's to read."""
+    watcher's tab is told nothing: the history is not a watcher's to read.
+    A send to one tab that raises, as when its connection went away
+    mid-send, is logged, and every other tab is told all the same."""
     sio = dataflow_docs._socketio()
     if sio is None:
         return
     room = room_state.room_for(entry.project_id)
     for sid in list(entry.tabs):
         me = room_state.participant(room, sid)
-        if me is not None and me.get("role") in room_state.EDIT_ROLES:
+        if me is None or me.get("role") not in room_state.EDIT_ROLES:
+            continue
+        try:
             sio.emit(CHANGED_EVENT, {"projectId": entry.project_id}, to=sid, namespace=COLLAB_NAMESPACE)
+        except Exception:  # noqa: BLE001 - one tab's send keeps no other from the word
+            logger.warning("dataflow %s: a tab could not be told its history changed; the others are",
+                           entry.project_id, exc_info=True)
 
 
 def _first_made(entry) -> bool:
@@ -662,15 +670,24 @@ def recorded(entry, changes: list[Change], *, point: Optional[dict] = None) -> N
     cannot be written never fails the change: it is logged and dropped, and
     so is a point that cannot reach the disk once the locks are let go
     (:func:`_a_changes_own_points`). A dataflow with no points gets its
-    first, which hold the change."""
-    try:
-        if _first_made(entry):
-            return
-    except Exception:  # noqa: BLE001 - the change is the doc's already
-        logger.exception("dataflow %s: its first history points could not be made", entry.project_id)
-        return
+    first, which hold the change. What a doc built anew carries in
+    (``dataflow_docs.CARRIED_ORIGIN``) makes none, so a disk that refuses
+    them never turns the history off for a build: the open makes them, or
+    the next change. Whatever the history does, the digests of the codes
+    each change left are kept (:func:`_remember_codes`)."""
+    held = False
+    if any(change.origin != dataflow_docs.CARRIED_ORIGIN for change in changes):
+        try:
+            held = _first_made(entry)
+        except Exception:  # noqa: BLE001 - the change is the doc's already
+            logger.exception("dataflow %s: its first history points could not be made", entry.project_id)
+            held = True
     for change in changes:
         try:
+            if held:
+                # The first points hold it, or the history is off.
+                _remember_codes(entry, change.touched or Touched())
+                continue
             with _a_changes_own_points():
                 _record(entry, change, point)
         except Exception:  # noqa: BLE001 - the change is the doc's already
@@ -959,7 +976,8 @@ def first_points(entry) -> bool:
     node and then a connection at a time. Each in a doc of its own, whose log
     holds a step's change between each point and the next. The file of points
     is written last, whole, so a stop before it leaves the dataflow with no
-    points, to be given them on its next open. A history that cannot be
+    points, to be given them on its next open, and the log of their doc,
+    which no point names then, goes with them. A history that cannot be
     imported leaves its sections where they are and starts from the
     dataflow. Under the doc's lock; whether the dataflow has points."""
     folder = entry.folder()
@@ -979,11 +997,17 @@ def first_points(entry) -> bool:
                 logger.exception("dataflow %s: its earlier history could not be imported", entry.project_id)
         if not imported:
             built, made = _loaded(dataflow, doc_id)
-        dataflow_docs.write_segment(folder, doc_id, day, built.checkpoint, bytes(built.records))
         for point in made:
             point.setdefault("doc", doc_id)
             point.setdefault("day", day)
-        _write_points(entry.user_key, entry.project_id, made)
+        written = False
+        try:
+            dataflow_docs.write_segment(folder, doc_id, day, built.checkpoint, bytes(built.records))
+            _write_points(entry.user_key, entry.project_id, made)
+            written = True
+        finally:
+            if not written:
+                shutil.rmtree(folder / dataflow_docs.LOG_DIR / doc_id, ignore_errors=True)
         if sections and (imported or not _holds_history(sections)):
             storage.set_history_aside(entry.user_key, entry.project_id)
         entry.history = None
@@ -1930,10 +1954,13 @@ def clear_before(user_key: str, project_id: str, point_id: str) -> dict:
     So a clearing asked again after one that failed once the points named
     their new logs clears what that one left: the open doc's log, which no
     point named any more, starts again, and the log of a change made between,
-    the open doc's, is written from that change on. A log, or the earlier
-    history set aside, that the disk does not remove stays, so the clearing,
-    its points cleared, says so (:class:`HistoryError`), and the next one
-    removes it."""
+    the open doc's, is written from that change on. A log, the open doc's
+    earlier segments, or the earlier history set aside, that the disk does
+    not remove or the log begun again does not leave, stays, so the
+    clearing, its points cleared, says so in its own words
+    (:class:`HistoryError`), and the next one removes it. Once the points
+    are cleared, the open doc's history in memory is read again from them,
+    whatever the logs then do."""
     with dataflow_docs._spec_lock(user_key, project_id):
         with _held(user_key, project_id) as entry:
             close_typing(entry)
@@ -1960,21 +1987,35 @@ def clear_before(user_key: str, project_id: str, point_id: str) -> dict:
                 if point.get("kind") == HEAD and point.get("head") not in ids:
                     point["head"] = first["id"]
             _write_points(user_key, project_id, kept)
-            needed = {point.get("doc") for point in kept}
-            if entry.doc_id not in needed:
-                dataflow_docs.restart_log(entry)
-            needed.add(entry.doc_id)
-            for other in dataflow_docs.doc_ids_in(folder):
-                if other not in needed:
-                    shutil.rmtree(folder / dataflow_docs.LOG_DIR / other, ignore_errors=True)
-            # A log the disk refused to remove, whole or in part, stays, and
-            # the next clearing takes it on again: no point names it now.
-            left = [f"the log of doc {other}" for other in dataflow_docs.doc_ids_in(folder) if other not in needed]
-            entry.history = None
-            _forget(folder)
-            _tell(entry)
-    storage.drop_history_aside(user_key, project_id)
-    if (folder / storage.HISTORY_DIR / storage.IMPORTED_DIR).exists():
+            left = []
+            try:
+                needed = {point.get("doc") for point in kept}
+                if entry.doc_id not in needed:
+                    try:
+                        dataflow_docs.restart_log(entry)
+                    except OSError:
+                        logger.error("dataflow %s: its doc's log could not begin again as its history was cleared",
+                                     project_id, exc_info=True)
+                        left.append(f"the earlier segments of the log of doc {entry.doc_id}")
+                needed.add(entry.doc_id)
+                for other in dataflow_docs.doc_ids_in(folder):
+                    if other not in needed:
+                        shutil.rmtree(folder / dataflow_docs.LOG_DIR / other, ignore_errors=True)
+                # A log the disk refused to remove, whole or in part, stays, and
+                # the next clearing takes it on again: no point names it now.
+                left += [f"the log of doc {other}" for other in dataflow_docs.doc_ids_in(folder)
+                         if other not in needed]
+            finally:
+                entry.history = None
+                _forget(folder)
+                _tell(entry)
+    try:
+        storage.drop_history_aside(user_key, project_id)
+        aside_kept = False
+    except OSError:
+        logger.error("dataflow %s: the earlier history set aside could not be dropped", project_id, exc_info=True)
+        aside_kept = True
+    if aside_kept or (folder / storage.HISTORY_DIR / storage.IMPORTED_DIR).exists():
         left.append("the earlier history set aside")
     if left:
         logger.error("dataflow %s: its history cleared before %s, but the disk did not remove %s",
@@ -2051,10 +2092,13 @@ def copy_history(from_key: str, from_id: str, to_key: str, to_id: str) -> bool:
 
 
 def drop(user_key: str, project_id: str) -> None:
-    """Drop the dataflow's history: its points, the logs only they needed, and
-    the earlier history set aside. The seeder does, before it puts an example
-    back to its shipped copy, which keeps none of the history of what it
-    replaces."""
+    """Drop the dataflow's history: the logs only its points needed, the
+    earlier history set aside, and then its points. The seeder does, before
+    it puts an example back to its shipped copy, which keeps none of the
+    history of what it replaces. A drop that leaves any of it on the disk,
+    as a file the disk does not remove, says so (:class:`HistoryError`) and
+    keeps the points, which name what it left, so the next drop removes
+    it."""
     try:
         folder = _folder(user_key, project_id)
     except ValueError:
@@ -2064,12 +2108,28 @@ def drop(user_key: str, project_id: str) -> None:
     entry = dataflow_docs._open_entry(project_id, user_key)
     live = entry.doc_id if entry is not None else dataflow_docs.live_doc_id(folder)
     named = {point.get("doc") for point in _read_points(folder)}
-    with storage.history_lock(user_key, project_id):
-        _points_path(folder).unlink(missing_ok=True)
-        shutil.rmtree(folder / storage.HISTORY_DIR / storage.IMPORTED_DIR, ignore_errors=True)
-    for doc_id in named - {live, None}:
-        if isinstance(doc_id, str) and doc_id in dataflow_docs.doc_ids_in(folder):
+    left = []
+    for doc_id in sorted(doc for doc in named if isinstance(doc, str) and doc != live):
+        if doc_id in dataflow_docs.doc_ids_in(folder):
             shutil.rmtree(folder / dataflow_docs.LOG_DIR / doc_id, ignore_errors=True)
+            if doc_id in dataflow_docs.doc_ids_in(folder):
+                left.append(f"the log of doc {doc_id}")
+    aside = folder / storage.HISTORY_DIR / storage.IMPORTED_DIR
+    with storage.history_lock(user_key, project_id):
+        shutil.rmtree(aside, ignore_errors=True)
+        if aside.exists():
+            left.append("the earlier history set aside")
+        if not left:
+            try:
+                _points_path(folder).unlink(missing_ok=True)
+            except OSError:
+                logger.error("dataflow %s: its history's points could not be removed", project_id, exc_info=True)
+                left.append("its points")
     if entry is not None:
         entry.history = None
     _forget(folder)
+    if left:
+        logger.error("dataflow %s: its history could not be dropped whole: the disk did not remove %s",
+                     project_id, ", ".join(left))
+        raise HistoryError("This dataflow's history could not be dropped whole: part of it could not be removed "
+                           "from the disk. Dropping it again removes it.", 500)

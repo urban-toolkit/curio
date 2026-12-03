@@ -46,6 +46,7 @@ import contextlib
 import logging
 import re
 import shutil
+import threading
 import time
 from datetime import datetime, timedelta, timezone
 
@@ -399,6 +400,44 @@ def _wait_for_jobs(jobs: list, timeout: float) -> list[str]:
     return sorted(_job_name(job) for job in jobs if job.live)
 
 
+def _wait_for_waits(threads: list, timeout: float) -> list[str]:
+    """Wait up to *timeout* seconds for *threads*, each running what a wait
+    for a job's end or for a place waited for, as a pick's build does
+    (``agent_jobs.waits_running``), which starts no job, sets no wait and
+    writes nothing a test reads once a reset began; name those still
+    running, each as a wait with its thread's name."""
+    deadline = time.monotonic() + timeout
+    here = threading.current_thread()
+    others = [thread for thread in threads if thread is not here]
+    for thread in others:
+        thread.join(max(deadline - time.monotonic(), 0.0))
+    return sorted(f"wait {thread.name}" for thread in others if thread.is_alive())
+
+
+def _with_those_since(known: list, found: list) -> list:
+    """*known*, and the jobs of *found* it does not hold, by id."""
+    ids = {job.job_id for job in known}
+    return known + [job for job in found if job.job_id not in ids]
+
+
+def _agent_jobs_stopped(solves: list, turns: list) -> tuple[list, list]:
+    """The agent jobs and the chat turns live now, with *solves* and
+    *turns*, those a reset listed before: each stopped as the user's Stop
+    does, before the reset waits, since a page's stream of a job is a
+    request in flight until the job ends; the turns' scripted holds released
+    and their waiting asks withdrawn first, so none starts; and nothing that
+    waits for their ends runs, nor any wait for a place, as a pick's build
+    that waits for a Solve would start a job after it. From the first list
+    on, no agent job starts in this process until the reset ends
+    (``agent_jobs.a_reset_begins``); listed again once the requests in
+    flight ended, they hold a job a request registered or a turn it asked
+    for meanwhile."""
+    solves = _with_those_since(solves, agents_service.stop_agent_jobs())
+    turns = _with_those_since(turns, agents_service.stop_turns())
+    agent_jobs.forget_waits(solves + turns)
+    return solves, turns
+
+
 def _runs_going(known: list) -> list:
     """*known*, and every other run this process holds that is still going: a
     dataflow's run is stopped as the user's Stop stops it
@@ -460,11 +499,20 @@ def _closed_for_a_reset(_arguments: dict) -> dict:
     """This process's part of a reset before anything is deleted: its door
     closed to every new request but the liveness probe, its runs stopped as
     the user's Stop does and the run hold released, its agent jobs and chat
-    turns stopped, with nothing left to run once they end, then the requests
-    running when the door closed, those jobs and what their ends already
-    started, and those runs waited for, within ``RESET_WAIT_SECONDS`` in all. What it
-    waited for and what is still going, by name (:data:`_WAIT_LISTS`), and how
-    long it waited. The door stays closed until ``reset.open``."""
+    turns stopped, with nothing left to run once they end, and no agent job
+    started in it until ``reset.open`` (``agent_jobs.a_reset_begins``). Then
+    the requests running when the door closed are waited for; the jobs and
+    turns are listed again, as a request in flight may have registered a
+    job or asked a turn meanwhile; what a wait for a job's end or for a
+    place runs, as a pick's build does, is waited for, since it starts no
+    job, sets no wait and writes nothing once the reset began
+    (``agent_jobs.waits_running``); a job registered that never started is
+    taken back, as none may start any more (``agent_jobs.take_back_unstarted``);
+    and the jobs, what their ends already started, and the runs are waited
+    for, all within ``RESET_WAIT_SECONDS``. What it waited for and what is
+    still going, by name (:data:`_WAIT_LISTS`), a wait still running among
+    the agent jobs by its thread's name, and how long it waited. The door
+    stays closed until ``reset.open``."""
     in_flight = _in_flight()
     waited_for = in_flight.close()
     try:
@@ -474,31 +522,35 @@ def _closed_for_a_reset(_arguments: dict) -> dict:
         # A hold a failed test left standing would stop the next test's runs,
         # and a held run's stream would hold this reset for the whole wait.
         run_jobs.set_hold(False)
-        # Stopped before the wait: a page's stream of a job is a request in
-        # flight until the job ends. Chat turns too: their scripted holds
-        # released and their waiting asks withdrawn first, so none starts.
-        stopped_jobs = agents_service.stop_agent_jobs() + agents_service.stop_turns()
-        # Nothing that waits for their ends runs, nor any wait for a place:
-        # a pick's build that waits for a Solve would start a job after it.
-        agent_jobs.forget_waits(stopped_jobs)
+        solves, turns = _agent_jobs_stopped([], [])
         if waited_for:
             log.info("reset-db waits for %d request(s) in flight: %s",
                      len(waited_for), ", ".join(waited_for))
-        if stopped_jobs:
+        if solves or turns:
             log.info("reset-db stops %d agent job(s): %s",
-                     len(stopped_jobs), ", ".join(map(_job_name, stopped_jobs)))
+                     len(solves) + len(turns), ", ".join(map(_job_name, solves + turns)))
         if runs:
             log.info("reset-db stops %d run(s): %s", len(runs), ", ".join(map(_job_name, runs)))
         started = time.monotonic()
+
+        def _left() -> float:
+            return RESET_WAIT_SECONDS - (time.monotonic() - started)
+
         still_running = in_flight.drain(RESET_WAIT_SECONDS)
         # And a run a request in flight started after the door closed.
         runs = _runs_going(runs)
-        jobs_still_running = _wait_for_jobs(
-            stopped_jobs, RESET_WAIT_SECONDS - (time.monotonic() - started),
-        )
-        runs_still_going = _wait_for_runs(runs, RESET_WAIT_SECONDS - (time.monotonic() - started))
+        solves, turns = _agent_jobs_stopped(solves, turns)
+        waits_still_running = _wait_for_waits(agent_jobs.waits_running(), _left())
+        taken_back = agent_jobs.take_back_unstarted(solves)
+        if taken_back:
+            log.info("reset-db takes back %d agent job(s) that never started: %s",
+                     len(taken_back), ", ".join(map(_job_name, taken_back)))
+        stopped_jobs = solves + turns
+        jobs_still_running = sorted(_wait_for_jobs(stopped_jobs, _left()) + waits_still_running)
+        runs_still_going = _wait_for_runs(runs, _left())
         waited_seconds = round(time.monotonic() - started, 3)
     except BaseException:
+        agent_jobs.a_reset_ends()
         in_flight.open()
         raise
     if still_running:
@@ -507,7 +559,7 @@ def _closed_for_a_reset(_arguments: dict) -> dict:
     elif waited_for:
         log.info("reset-db waited %.2f s for %s", waited_seconds, ", ".join(waited_for))
     if jobs_still_running:
-        log.warning("reset-db waited %.1f s and resets under %d agent job(s) still running: %s",
+        log.warning("reset-db waited %.1f s and resets under %d agent job(s) and wait(s) still running: %s",
                     waited_seconds, len(jobs_still_running), ", ".join(jobs_still_running))
     return {
         "waited_for": waited_for,
@@ -522,13 +574,15 @@ def _closed_for_a_reset(_arguments: dict) -> dict:
 
 @every_process.step("reset.open")
 def _opened_after_a_reset(arguments: dict) -> dict:
-    """This process's door open again after a reset. With ``restore``, after
-    a reset that deleted, its record clock and its LLM endpoints are put back
+    """This process's door open again after a reset, and its agent jobs free
+    to start again (``agent_jobs.a_reset_ends``). With ``restore``, after a
+    reset that deleted, its record clock and its LLM endpoints are put back
     first: a clock a failed test left set would date the next test's records,
     and a stand-in endpoint would offer the next test Curio's models."""
     if arguments.get("restore"):
         record_clock.set_now(None)
         _restore_llm_deployment()
+    agent_jobs.a_reset_ends()
     _in_flight().open()
     return {}
 
@@ -587,11 +641,18 @@ def reset_db():
     turns, which run as jobs too: every scripted hold released, every waiting
     ask withdrawn, every running turn stopped. One still running after the
     wait is named in ``agent_jobs_still_running``. From the moment the jobs
-    are listed, no job starts from a wait begun before it, such as a pick's
-    build that waited for a Solve's end or for a place
-    (``agent_jobs.a_reset_begins``): a job such a wait asks for runs by the
-    time they are listed, and is among those stopped and waited for, or never
-    runs (``agent_jobs.run_job``).
+    are listed until the reset ends, no agent job starts in the process,
+    whether a request in flight or a wait asks for it (503), and none ever
+    starts from a wait begun before the reset, such as a pick's build that
+    waited for a Solve's end or for a place (``agent_jobs.a_reset_begins``):
+    such a build starts nothing, sets no new wait and leaves its Finder's
+    record as it is. Once the requests in flight are waited for, the jobs
+    and turns are listed again and stopped, the builds still running are
+    waited for within the same bound, and one past it is named in
+    ``agent_jobs_still_running`` as a wait, by its thread's name. A job
+    registered that never started is taken back, since nothing may start
+    it any more (``agent_jobs.take_back_unstarted``), and is named nowhere
+    as running.
 
     Runs on the server are stopped before all of that, as the user's Stop
     does, and before a hold is released: a test can end with its run going,

@@ -192,3 +192,111 @@ def test_a_duplicate_runs_its_agents_beside_the_dataflow_it_copies(client, user_
                                                   job_id="duplicate-turn", events=_a_turn_until(free)))
     assert solve is None, f"the duplicate's Solve was refused while its original's ran: {solve!r}"
     assert turn is None, f"the duplicate's chat turn was refused while its original's ran: {turn!r}"
+
+
+def _a_batch_of(visitor: str, copy: str, attachment: str, job_id: str):
+    """A Solve of the whole plan of the guest *visitor*'s, from the agent
+    *attachment* of their copy *copy*, registered as its start registers it
+    (``session._claim_the_plan``), and running until the test ends."""
+    from utk_curio.backend.app.projects import visitor_copies
+
+    with visitor_copies.serving(visitor):
+        return agent_jobs.register_job(user_key=GUEST_KEY, project_id=copy, attachment_id=attachment,
+                                       kind="solve-batch", job_id=job_id)
+
+
+def test_each_guests_copy_of_an_example_runs_a_solve_of_its_agents_whole_plan_at_once(copies):
+    """Step 5.48: a Solve of the whole plan of the agent in one guest's copy
+    holds back the same start in that copy alone: in the other copy its
+    checks pass (``session._refuse_while_held``) and its job starts."""
+    from utk_curio.backend.app.agents.application.solve import session as solve_session
+    from utk_curio.backend.app.projects import visitor_copies
+
+    attachment, copy_a, copy_b = copies[1:]
+    _a_batch_of(VISITOR_A, copy_a, attachment, "a-batch")
+
+    def _checked(visitor: str, copy: str):
+        spec = storage.read_spec(GUEST_KEY, copy)
+        try:
+            with visitor_copies.serving(visitor):
+                solve_session._refuse_while_held(GUEST_KEY, copy, spec, attachment)
+        except Exception as exc:  # noqa: BLE001 - the refusal its start answers
+            return getattr(exc, "status", repr(exc))
+        return None
+
+    checks = (_checked(VISITOR_A, copy_a), _checked(VISITOR_B, copy_b))
+    refused = _refusal(lambda: _a_batch_of(VISITOR_B, copy_b, attachment, "b-batch"))
+    assert checks == (409, None), checks
+    assert refused is None, f"a Solve of one copy's plan was refused while another copy's ran: {refused!r}"
+    assert (agent_jobs.is_live("a-batch"), agent_jobs.is_live("b-batch")) == (True, True)
+
+
+def test_a_solve_in_one_guests_copy_of_an_example_holds_back_no_start_in_another(copies):
+    """Step 5.48: Solve this node running in one guest's copy holds back a
+    plan row's Solve of that node in that copy alone
+    (``node_work.held_back``)."""
+    from utk_curio.backend.app.agents.application.solve import node_work
+
+    attachment, copy_a, copy_b = copies[1:]
+    _a_solve_of(VISITOR_A, copy_a, attachment, "a-solve")
+    holds = [
+        node_work.held_back(node_work.ROW, GUEST_KEY, copy, storage.read_spec(GUEST_KEY, copy), attachment, "n1")
+        for copy in (copy_a, copy_b)
+    ]
+    assert holds == [node_work.NODE_SOLVING, None], holds
+
+
+def _a_duplicate(client, user, token) -> tuple[str, str, str, str]:
+    """An account's dataflow with the agent attached to its node, and its
+    duplicate: ``(the account's key, the dataflow, its duplicate, the
+    agent's attachment)``."""
+    from utk_curio.backend.app.projects.services import _user_dir_key
+
+    created = client.post("/api/projects", json={"name": "Mine", "spec": ONE_NODE, "outputs": []},
+                          headers=_auth(token))
+    assert created.status_code == 201, created.get_data(as_text=True)
+    original = created.get_json()["id"]
+    installed = client.post(f"/api/agents/projects/{original}/install", json={"coord": COORD}, headers=_auth(token))
+    assert installed.status_code == 201, installed.get_data(as_text=True)
+    attached = client.post(f"/api/agents/projects/{original}/attachments",
+                           json={"coord": COORD, "target": {"kind": "node", "targetId": "n1"}},
+                           headers=_auth(token))
+    assert attached.status_code == 201, attached.get_data(as_text=True)
+    duplicated = client.post(f"/api/projects/{original}/duplicate", headers=_auth(token))
+    assert duplicated.status_code == 201, duplicated.get_data(as_text=True)
+    return _user_dir_key(user), original, duplicated.get_json()["id"], attached.get_json()["attachmentId"]
+
+
+def test_a_duplicate_lists_its_own_solve(client, user_and_token, tmp_curio):
+    """Step 5.48: the agents' card of a duplicate lists the Solve its agent
+    runs there, and the card of the dataflow it copies lists none."""
+    user, token = user_and_token
+    ukey, original, duplicate, attachment = _a_duplicate(client, user, token)
+    agent_jobs.register_job(user_key=ukey, project_id=duplicate, attachment_id=attachment, kind="solve-node",
+                            job_id="duplicate-solve")
+    [mine] = _attachments(client, token, duplicate)
+    [theirs] = _attachments(client, token, original)
+    assert (mine["attachmentId"], theirs["attachmentId"]) == (attachment, attachment)
+    assert (mine["liveJob"] or {}).get("executionId") == "duplicate-solve", mine["liveJob"]
+    assert theirs["liveJob"] is None, theirs["liveJob"]
+
+
+def test_a_duplicate_follows_its_own_solve_again(client, user_and_token, tmp_curio):
+    """Step 5.48: a page of a duplicate that follows its agent's Solve again
+    follows the duplicate's, though the dataflow it copies runs one of the
+    same agent."""
+    user, token = user_and_token
+    ukey, original, duplicate, attachment = _a_duplicate(client, user, token)
+    ended = agent_jobs.start_job(
+        user_key=ukey, project_id=duplicate, attachment_id=attachment, kind="solve-node",
+        job_id="duplicate-solve", events=iter([("node_result", {"nodeId": "n1"}), ("done", {})]),
+    )
+    ended.thread.join(10)
+    assert not ended.live
+    agent_jobs.register_job(user_key=ukey, project_id=original, attachment_id=attachment, kind="solve-node",
+                            job_id="original-solve")
+    followed = client.get(f"/api/agents/projects/{duplicate}/attachments/{attachment}/jobs/stream",
+                          headers=_auth(token))
+    text = followed.get_data(as_text=True)
+    assert followed.status_code == 200, text
+    assert '"executionId": "duplicate-solve"' in text and '"executionId": "original-solve"' not in text, text

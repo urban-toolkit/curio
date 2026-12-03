@@ -1279,6 +1279,243 @@ def test_dropping_the_history_starts_it_again_from_the_dataflow(kept):
     assert {"gone-soon", "next"} <= {node["id"] for node in listed[-1]["preview"]["nodes"]}
 
 
+#: What a clearing answers when it cleared the points but left part of the
+#: history on the disk.
+CLEARED_IN_PART = ("The history before this version is cleared, but part of it could not be removed from the disk. "
+                   "Clearing the history again removes it.")
+
+#: What a clearing removes once its points are cleared, and the disk refuses
+#: to, as a file it cannot delete: an earlier day's segment of the open doc's
+#: log, which the log begun again leaves behind, or the earlier history the
+#: first points imported, set aside.
+REFUSED_UNLINKS = ["an earlier segment of the doc's log", "the earlier history set aside"]
+
+
+@pytest.mark.parametrize("refused", REFUSED_UNLINKS, ids=["earlier-segment", "history-aside"])
+def test_a_clearing_whose_removal_the_disk_refuses_says_so_in_its_own_words_and_asked_again_clears(
+        kept, monkeypatch, refused):
+    """alice's dataflow holds a key in a segment of its doc's log, typed and
+    taken out the day before, or in the earlier history its first points
+    imported. The owner clears the history before a later version, but the
+    disk refuses to remove that segment, or the earlier history set aside.
+    The clearing answers, in the history's own words, that it cleared but
+    left part on the disk. Asked again, it clears: the key is in no file of
+    the dataflow. Before, the refusal came out of the clearing as the disk's
+    own error, which no route answers."""
+    import errno
+    from pathlib import Path
+
+    from utk_curio.backend.app.projects import storage
+
+    if refused == "an earlier segment of the doc's log":
+        keep_from = _a_key_typed_and_taken_out_then_a_node_added(kept)[0]
+        earlier, kept.day = kept.day, "2026-10-29"
+        log_dir = kept.server_doc().log_dir()
+        unlink = Path.unlink
+        refusals: list = []
+
+        def refusing(path, *args, **kwargs):
+            if path.parent == log_dir and path.stem == earlier and not refusals:
+                refusals.append(path)
+                raise PermissionError(errno.EACCES, "Permission denied", str(path))
+            return unlink(path, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "unlink", refusing)
+    else:
+        flow = copy.deepcopy(FLOW)
+        flow.update(_earlier_history_holding("SECRET-KEY-123\n"))
+        storage.write_spec(kept.owner_key, kept.project_id, flow)
+        alice = _synced(kept, "alice")
+        assert alice.edit(_add_node("first"))[0]["ok"] is True
+        keep_from = _points(kept)[-1]["id"]
+        assert kept.docs.flush(kept.project_id) is True  # the file holds the doc: nothing is due
+        drop_history = storage.drop_history
+        refusals = []
+
+        def refusing(user_key, project_id):
+            if not refusals:
+                refusals.append(project_id)
+                raise PermissionError(errno.EACCES, "Permission denied")
+            return drop_history(user_key, project_id)
+
+        monkeypatch.setattr(storage, "drop_history", refusing)
+    assert _files_holding(kept, b"SECRET-KEY-123"), "no file held the key before the clearing"
+
+    try:
+        cleared = _cleared_before(kept, keep_from)
+    except OSError as exc:
+        cleared = exc
+    assert refusals, f"the clearing never removed {refused}: {cleared!r}"
+
+    assert getattr(cleared, "status_code", None) == 500, f"the clearing did not answer in its own words: {cleared!r}"
+    assert cleared.get_json() == {"error": CLEARED_IN_PART}, cleared.get_json()
+    cleared = _cleared_before(kept, keep_from)
+    assert cleared.status_code == 200, cleared.get_json()
+    assert not _files_holding(kept, b"SECRET-KEY-123"), "the clearing asked again left what it was to take out"
+
+
+def test_a_change_after_a_clearing_whose_log_restart_failed_descends_from_a_version_the_history_holds(
+        kept, monkeypatch):
+    """alice's dataflow carries an earlier history whose version on the
+    canvas is not its newest. Her tab types a line and takes it out again,
+    so her typing is under way, and the owner clears the history before
+    the newest version: the version on the canvas is cleared, so the
+    newest is on the canvas now. The write of the doc's log begun again
+    fails, as on a full disk. Her tab then adds a node: its version
+    descends from a version the history holds. Before, the history the
+    open doc held in memory was the one before the clearing, so the new
+    version descended from the version the clearing took out."""
+    from utk_curio.backend.app.collaboration import history
+    from utk_curio.backend.app.projects import storage
+
+    earlier = _earlier_history()
+    storage.write_spec(kept.owner_key, kept.project_id, {**copy.deepcopy(FLOW), **copy.deepcopy(earlier)})
+    alice = _synced(kept, "alice")
+    newest = list(earlier["dataflowProvenance"]["versions"])[-1]
+    assert history.versions(kept.owner_key, kept.project_id)["head"] != newest
+    assert alice.edit(_type("# t\n"))[0]["ok"] is True
+    assert alice.edit(_erase("# t\n"))[0]["ok"] is True
+    failed = _restart_fails_at(kept, monkeypatch, "the day's checkpoint")
+    try:
+        cleared = _cleared_before(kept, newest)
+    except OSError as exc:
+        cleared = exc
+    assert failed, f"the clearing never began the doc's log again: {cleared!r}"
+
+    assert alice.edit(_add_node("later"))[0]["ok"] is True
+
+    listed = history.versions(kept.owner_key, kept.project_id)["versions"]
+    held = {version["id"] for version in listed}
+    assert listed[-1].get("parent") in held, (
+        f"the change's version descends from {listed[-1].get('parent')}, which the history no longer holds"
+    )
+
+
+def test_a_history_drop_that_cannot_remove_a_log_says_so_and_dropped_again_removes_it(kept, monkeypatch):
+    """alice's tab adds a node, so the first points' log is one only the
+    points need. The seeder drops the history, but the disk refuses to
+    remove that log, as a file it cannot delete: the drop says so, in the
+    history's own words. Dropped again, the log is gone and so are the
+    points. Before, the drop said nothing, and its points went first, so
+    no later drop named the log it left."""
+    import errno
+    import shutil
+    from pathlib import Path
+
+    from utk_curio.backend.app.collaboration import history
+
+    alice = _synced(kept, "alice")
+    assert alice.edit(_add_node("first"))[0]["ok"] is True
+    target = kept.folder() / kept.docs.LOG_DIR / _points(kept)[0]["doc"]
+    assert target.is_dir() and target.name != kept.server_doc().doc_id
+    remove = shutil.rmtree
+    refused: list = []
+
+    def refusing(path, *args, **kwargs):
+        if Path(path) == target and not refused:
+            refused.append(path)
+            if kwargs.get("ignore_errors") or (args and args[0]):
+                return None  # what it could not remove stays, and nothing says so
+            raise PermissionError(errno.EACCES, "Permission denied", str(path))
+        return remove(path, *args, **kwargs)
+
+    monkeypatch.setattr(shutil, "rmtree", refusing)
+    try:
+        history.drop(kept.owner_key, kept.project_id)
+        said = None
+    except history.HistoryError as exc:
+        said = exc
+    assert refused, "the drop never removed the first points' log"
+
+    assert said is not None, "the drop said nothing of the log it left on the disk"
+    history.drop(kept.owner_key, kept.project_id)
+    assert not target.exists(), "the drop asked again left the log"
+    assert _points(kept) == []
+
+
+def test_typing_that_changed_nothing_in_a_node_added_as_the_history_began_again_is_no_point(kept):
+    """The seeder drops the history while alice's tab is open, and her next
+    change, a node added, gives the dataflow its first points again. She
+    types a line in that node and takes it out again, so its code is as it
+    began: no point is made. Before, the change whose record made the first
+    points kept no digest of the new node's code, so the typing found no
+    code it began from, and became a version."""
+    from utk_curio.backend.app.collaboration import dataflow_docs, history
+
+    alice = _synced(kept, "alice")
+    history.drop(kept.owner_key, kept.project_id)
+    assert alice.edit(_add_node("fresh"))[0]["ok"] is True
+    count = len(_points(kept))
+    assert count, "the change after the drop gave the history no points"
+
+    assert alice.edit(_type("# c\n", node="fresh"))[0]["ok"] is True
+    assert alice.edit(_erase("# c\n", node="fresh"))[0]["ok"] is True
+    kept.clock.now += history.TYPING_PAUSE_S + 1
+    dataflow_docs.flush_due(kept.clock.now)
+
+    made = [(point["kind"], point.get("what")) for point in _points(kept)[count:]]
+    assert made == [], f"typing that changed nothing became {made}"
+
+
+def test_an_open_whose_first_points_the_disk_refuses_leaves_no_log_of_theirs(kept, monkeypatch):
+    """The dataflow's history has no points when its doc opens again, and
+    the disk refuses the file of its first points, as when it is full. No
+    log is left of the doc the first points were made in. Before, each
+    refused try left that doc's log on the disk, which no point names."""
+    import errno
+
+    from utk_curio.backend.app.collaboration import dataflow_docs, history
+
+    _synced(kept, "alice")
+    dataflow_docs.close_all()
+    history._points_path(kept.folder()).unlink()  # the dataflow has no points
+    logs = set(dataflow_docs.doc_ids_in(kept.folder()))
+
+    def no_points(*args, **kwargs):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(history, "_write_points", no_points)
+    _synced(kept, "alice")
+
+    left = sorted(set(dataflow_docs.doc_ids_in(kept.folder())) - logs)
+    assert left == [], f"the refused first points left the logs of {len(left)} doc(s)"
+    assert not history.has_points(kept.owner_key, kept.project_id)
+
+
+def test_the_word_that_the_history_changed_reaches_every_tab_though_a_send_to_one_raises(kept, monkeypatch):
+    """alice's and bob's tabs edit the dataflow, and alice adds a node, a
+    new version, so each tab is told the history changed. The send to the
+    first raises, as when its connection went away mid-send: the other tab
+    is told all the same. Before, the raise stopped the sends, and the tabs
+    after it never heard the history changed."""
+    from utk_curio.backend.app.collaboration import history
+
+    alice, bob = _synced(kept, "alice"), _synced(kept, "bob")
+    sio = kept.application.extensions["socketio"]
+    emit = sio.emit
+    sent: list = []
+
+    def first_raises(event, *args, **kwargs):
+        if event == history.CHANGED_EVENT:
+            sent.append(kwargs.get("to"))
+            if len(sent) == 1:
+                raise ConnectionError("the connection went away mid-send")
+        return emit(event, *args, **kwargs)
+
+    for tab in (alice, bob):
+        tab.pump()
+        tab.events.clear()
+    monkeypatch.setattr(sio, "emit", first_raises)
+
+    assert alice.edit(_add_node("told"))[0]["ok"] is True
+
+    heard = []
+    for tab in (alice, bob):
+        tab.pump()
+        heard.append(any(event["name"] == history.CHANGED_EVENT for event in tab.events))
+    assert len(sent) == 2 and sorted(heard) == [False, True], f"{len(sent)} sends, heard by {heard}"
+
+
 def test_node_history_read_reads_the_points(kept):
     """The agents read what the drawer lists: a node's entries, newest first,
     and one entry's code."""

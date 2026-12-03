@@ -225,7 +225,7 @@ from pathlib import Path
 from typing import Callable, Iterable, Iterator, NamedTuple, Optional
 
 from flask import request
-from flask_socketio import join_room
+from flask_socketio import join_room, leave_room
 from pycrdt import (
     Array,
     Awareness,
@@ -1195,7 +1195,8 @@ def _built_anew(entry: _OpenDoc, dataflow: dict, *, carrying: Optional[dict] = N
     the file's own changes against it. A failure before leaves the old doc
     named, its log as it was, and takes the new log's folder away: no
     pointer names it, and a start asked again each second would leave one
-    more each time."""
+    more each time. Datasets the carried change changed are told only once
+    the pointer names the new doc (:func:`_tell_datasets`)."""
     doc = doc_mapping.new_doc()
     doc_mapping.dataflow_to_doc(dataflow, doc, doc_id=uuid.uuid4().hex)
     _attach(entry, doc)
@@ -1207,6 +1208,7 @@ def _built_anew(entry: _OpenDoc, dataflow: dict, *, carrying: Optional[dict] = N
     except BaseException:
         shutil.rmtree(entry.log_dir(), ignore_errors=True)
         raise
+    _tell_datasets(entry)
 
 
 def _load_unmade(entry: _OpenDoc) -> None:
@@ -1433,12 +1435,11 @@ def _built_anew_from_the_file(entry: _OpenDoc, opened: _Base, doc) -> bool:
     rather than not at all. A doc that left memory as the build failed, its
     new log not put back (:func:`_put_back`), opens nothing: the open fails,
     and the next one reads its files again. Built or not, the doc's history
-    is as the open found it: the carried change is no point of it, so a
-    history its record could not start, its first points refused, is the
+    is as the open found it: the carried change is no point of it and makes
+    no first points (``history.recorded``), so a history with none is the
     open's to start (:func:`_load`), or its next change's, as in a doc not
     built anew."""
     entry.revision, entry.base = opened.revision, opened.base
-    found = entry.history
     try:
         _built_anew(entry, _owned(_in_sets({"dataflow": entry.base})), carrying=doc_mapping.doc_to_dataflow(doc))
     except OSError:
@@ -1447,8 +1448,6 @@ def _built_anew_from_the_file(entry: _OpenDoc, opened: _Base, doc) -> bool:
         logger.error("dataflow %s: its log does not read where its file was written from, and its doc could not "
                      "be built anew from the file; it opens as its log holds it", entry.project_id, exc_info=True)
         return False
-    finally:
-        entry.history = found
     return True
 
 
@@ -3091,13 +3090,15 @@ def _relayed(entry: _OpenDoc, changes: list[tuple[Optional[str], list[bytes]]], 
     while it records (:func:`_spans`), *point* the writer's own name for it.
     A relay that raises is logged, and the rest follows all the same: the
     log holds the changes, so the spec is due to take them, and the history
-    to hold them."""
+    to hold them. What a doc built anew carries in tells its datasets' word
+    once the pointer names the new doc (:func:`_built_anew`)."""
     try:
         _relay(entry, changes)
     except Exception:  # noqa: BLE001 - the log holds the changes: what follows still runs
         logger.exception("dataflow %s: a change its log holds could not be relayed to every tab", entry.project_id)
     _changed(entry)
-    _tell_datasets(entry)
+    if not taken or any(change[0] != CARRIED_ORIGIN for change in taken):
+        _tell_datasets(entry)
     if taken:
         history.recorded(entry, _spans(changes, taken, span[0]), point=point)
 
@@ -3449,8 +3450,12 @@ def _start(sid: str, me: dict, project_id: str, message: bytes, held_id) -> dict
             join_room(_relay_room(project_id, entry.doc_id), sid=sid, namespace=COLLAB_NAMESPACE)
             for reply in replies:
                 if reply and _emit(reply, project_id, to=sid):
-                    # Told it synced, the tab would edit a doc it never got.
-                    raise ConnectionError(f"dataflow {project_id}: a sync's answer could not be sent to its tab")
+                    # Told it synced, the tab would edit a doc it never got:
+                    # it is no tab of the doc, and starts again.
+                    _not_synced(entry, sid)
+                    logger.warning("dataflow %s: a sync's answer could not be sent to its tab, which is asked to "
+                                   "start again", project_id)
+                    return _refused("unavailable")
             return {"ok": True, "docId": entry.doc_id, "role": me.get("role")}
     except _NoDataflow:
         return _refused("no_dataflow")
@@ -3459,6 +3464,26 @@ def _start(sid: str, me: dict, project_id: str, message: bytes, held_id) -> dict
     except OSError:
         logger.error("the doc of dataflow %s could not be opened", project_id, exc_info=True)
         return _refused("unavailable")
+
+
+def _not_synced(entry: _OpenDoc, sid: str) -> None:
+    """The socket *sid*, whose sync of the open doc *entry* was refused once
+    it was registered (:func:`_start`), is no tab of the doc: it leaves the
+    doc's tabs, its own list of syncs and the relay room, and a doc no tab
+    holds idles, as when a tab leaves (:func:`leave`). Under the doc's
+    lock."""
+    entry.tabs.pop(sid, None)
+    with _lock:
+        synced = _sid_docs.get(sid)
+        if synced is not None:
+            synced.pop(entry.project_id, None)
+            if not synced:
+                del _sid_docs[sid]
+        if not entry.tabs:
+            entry.idle_since = _clock()
+    leave_room(_relay_room(entry.project_id, entry.doc_id), sid=sid, namespace=COLLAB_NAMESPACE)
+    if not entry.tabs:
+        _ensure_flusher()
 
 
 def _synced(project_id: str, sid: str) -> Optional[_OpenDoc]:

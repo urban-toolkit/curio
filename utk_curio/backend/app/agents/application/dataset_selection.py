@@ -895,21 +895,27 @@ def _built_once_it_ends(user_key: str, project_id: str, finder: str | None, node
     ends the wait before it begins. The Finder's record says what came of it
     (``next``, :func:`_what_comes_next`), as after a pick outside that work:
     the builder writing the loader, what it waits for, or why the build could
-    not start, the refusal of its place among them."""
+    not start, the refusal of its place among them. Once a reset of the test
+    rig holds it (``agent_jobs.held_by_a_reset``), begun after the wait that
+    runs it or under way, it starts nothing, writes nothing to the Finder's
+    record and waits for nothing more: what it would build is the test's
+    before the reset."""
     taken = agents_askers.asking()
     waited: dict = {}
 
     def _say(after: str) -> None:
-        if finder:
+        if finder and not agents_agent_jobs.held_by_a_reset():
             _keep_what_comes_next(user_key, project_id, finder, state, after)
 
     def _build() -> None:
         with agents_askers.as_asked(taken):
             outcome: dict = {}
             for _start in range(1 + PLACE_TRIES):
-                if not _still_picked(user_key, project_id, finder, state):
+                if agents_agent_jobs.held_by_a_reset() or not _still_picked(user_key, project_id, finder, state):
                     return
                 outcome = _delegate_confirmed_fetch(user_key, project_id, node_id, rows, state, guest=guest) or {}
+                if agents_agent_jobs.held_by_a_reset():
+                    return
                 if outcome.get("status") == SOLVE_RUNNING:
                     _say(_what_comes_next(user_key, rows, state, outcome, None))
                     _builds_once_the_work_ends(user_key, project_id, finder, node_id, rows, state, guest=guest)
