@@ -44,8 +44,11 @@ permissions:
 jobs:
   evaluate:
     runs-on: [self-hosted, arcade, skill-evals]
-    # A run of every skill took gemma4 about 7.5 hours on 10-29.
-    timeout-minutes: 720
+    # A full run of five models took 571 minutes on 11-17, the slowest
+    # model's (Qwen's), most of the 700 the evaluation step had then. A step
+    # stopped at its limit saves no model's numbers, since the summaries are
+    # written only once every model has ended, so the step has 1,000 minutes.
+    timeout-minutes: 1020
     permissions:
       contents: read
       packages: read
@@ -204,7 +207,7 @@ jobs:
       # CURIO_EVAL_SEARCH, the words the report names that search with.
       - name: 🧪 Run the skills' evaluations on every model
         if: steps.scope.outputs.skill_evals != ''
-        timeout-minutes: 700
+        timeout-minutes: 1000
         env:
           CURIO_EVAL_BASE_URL: ${{ secrets.CURIO_EVAL_BASE_URL }}
           CURIO_EVAL_API_KEY: ${{ secrets.CURIO_EVAL_API_KEY }}
