@@ -434,6 +434,32 @@ class TestWhatWaitsForAJobsEnd:
             finally:
                 testing_routes._opened_after_a_reset({})
 
+    @staticmethod
+    def _a_reset(app, monkeypatch, once_listed, at_its_return=None):
+        """A reset (``reset-db``) of this process that runs *once_listed*
+        once, right after it listed the jobs to stop: its part before
+        anything is deleted (``reset.close``), then its door opened again
+        (``reset.open``). Returns that part's answer, and what
+        *at_its_return* read as it returned."""
+        from utk_curio.backend.app.testing import routes as testing_routes
+
+        forget, listed = agent_jobs.forget_waits, []
+
+        def _then_once_listed(jobs):
+            forget(jobs)
+            if not listed:
+                listed.append(jobs)
+                once_listed()
+
+        monkeypatch.setattr(agent_jobs, "forget_waits", _then_once_listed)
+        with app.app_context():
+            try:
+                answer = testing_routes._closed_for_a_reset({})
+                read = at_its_return() if at_its_return is not None else None
+                return answer, read
+            finally:
+                testing_routes._opened_after_a_reset({})
+
     def test_a_reset_starts_no_job_from_what_waited_for_an_end_that_came_before_it(self, app, monkeypatch):
         """The review of #1707: a Solve ends just before a reset
         (``reset-db``), and what waited for its end, as the build of a pick
@@ -544,6 +570,307 @@ class TestWhatWaitsForAJobsEnd:
         assert not ran.is_set(), f"a job registered before the reset ran once the reset listed the jobs: {came!r}"
         assert came and isinstance(came[0], agent_jobs.JobRefused) and came[0].status != 429, came
         assert agent_jobs.live_jobs() == [], agent_jobs.live_jobs()
+
+    def test_a_reset_waits_for_a_build_that_registered_its_job_before_the_list_and_names_that_job_nowhere(
+            self, app, monkeypatch):
+        """Step 5.48, B4: what waited for a Solve's end, as the build of a
+        pick waits, registers its job before a reset (``reset-db``) lists the
+        jobs to stop, and asks to run it a moment after. That job never runs,
+        so the reset does not name it as still running, and it returns only
+        once the build ended. Main named the job in
+        ``agent_jobs_still_running``, as it had no thread to wait for, and
+        returned while the build still ran."""
+        gate = threading.Event()
+        job = agent_jobs.start_job(
+            user_key="u", project_id="p", attachment_id="a", kind="solve-batch", job_id="w16",
+            events=_gen([("a", {}), ("done", {})], gate=gate),
+        )
+        registered, go, ended, came = threading.Event(), threading.Event(), threading.Event(), []
+
+        def _its_events():
+            yield ("done", {})
+
+        def _a_build():
+            try:
+                built = agent_jobs.register_job(user_key="u", project_id="p", attachment_id="b",
+                                                kind="solve-node", job_id="a-build")
+                registered.set()
+                go.wait(10)
+                time.sleep(1.0)  # its holds checked, which takes a moment
+                came.append(agent_jobs.run_job(built, _its_events()))
+            except agent_jobs.JobRefused as exc:
+                came.append(exc)
+            finally:
+                ended.set()
+
+        waits = agent_jobs.after_its_end(job, "the loader", _a_build)
+        assert waits is True
+        gate.set()
+        assert registered.wait(10), "what waited for the Solve's end never registered its job"
+        answer, ended_at_its_return = self._a_reset(app, monkeypatch, go.set, at_its_return=ended.is_set)
+        ended.wait(10)
+        assert "solve-node a-build" not in answer["agent_jobs_still_running"], answer
+        assert ended_at_its_return, "the reset returned while a build that registered its job before it still ran"
+        assert came and isinstance(came[0], agent_jobs.JobRefused) and came[0].status == 503, came
+        assert agent_jobs.live_jobs() == [], agent_jobs.live_jobs()
+
+    @pytest.mark.parametrize("attachment, on_main", [("c", 429), ("a", 409)])
+    def test_a_start_a_reset_outlived_is_refused_for_the_reset_before_a_full_bound_or_a_busy_agent(
+            self, app, monkeypatch, attachment, on_main):
+        """Step 5.48, B5: what waited for a Solve's end, as the build of a
+        pick waits, asks to start a job once a reset (``reset-db``) listed
+        the jobs to stop, while the user's Solves hold every place, one of
+        them on the agent it asks for. Its check and its register are
+        refused for the reset (503), never for want of a place (429) or for
+        a busy agent (409), which a build waits out. Main answered 429 or
+        409: the registry refused before the reset's check ran."""
+        gates = [threading.Event() for _ in range(3)]
+        awaited = agent_jobs.start_job(
+            user_key="v", project_id="p", attachment_id="w", kind="solve-batch", job_id="w17",
+            events=_gen([("a", {}), ("done", {})], gate=gates[0]),
+        )
+        for name, gate in (("a", gates[1]), ("b", gates[2])):
+            agent_jobs.start_job(user_key="u", project_id="p", attachment_id=name, kind="solve-batch",
+                                 job_id=f"held-{name}", events=_gen([("a", {}), ("done", {})], gate=gate))
+        asked, go, answered, came = threading.Event(), threading.Event(), threading.Event(), []
+
+        def _a_build():
+            asked.set()
+            go.wait(10)
+            starts = (
+                lambda: agent_jobs.check_can_start("u", "p", attachment),
+                lambda: agent_jobs.register_job(user_key="u", project_id="p", attachment_id=attachment,
+                                                kind="solve-node", job_id="a-build"),
+            )
+            try:
+                for start in starts:
+                    try:
+                        start()
+                        came.append(200)
+                    except agent_jobs.JobRefused as exc:
+                        came.append(exc.status)
+            finally:
+                answered.set()
+
+        def _once_listed():
+            go.set()
+            answered.wait(10)
+            for gate in gates:
+                gate.set()
+
+        try:
+            waits = agent_jobs.after_its_end(awaited, "the loader", _a_build)
+            assert waits is True
+            gates[0].set()
+            assert asked.wait(10), "what waited for the Solve's end never ran"
+            self._a_reset(app, monkeypatch, _once_listed)
+        finally:
+            for gate in gates:
+                gate.set()
+        assert came == [503, 503], f"a start a reset outlived answered {came}; main answered {on_main}"
+
+    @pytest.mark.parametrize("met", ["newer-solve", "no-place"])
+    def test_a_pick_build_a_reset_outlived_writes_nothing_and_sets_no_wait(self, app, monkeypatch, met):
+        """Step 5.48, B5: the build of a pick that waited for a Solve's end
+        runs as a reset (``reset-db``) begins, and its start meets a newer
+        Solve on the loader (``SOLVE_RUNNING``) or no place among the user's
+        Solves (429). It writes nothing to the Finder's record and sets no
+        new wait. Main told the Finder's card that the build waits, and set
+        a wait under the count of resets before, which never runs."""
+        from utk_curio.backend.app.agents.application import dataset_selection
+
+        gates = [threading.Event() for _ in range(3)]
+        awaited = agent_jobs.start_job(
+            user_key="v", project_id="p", attachment_id="w", kind="solve-batch", job_id="w18",
+            events=_gen([("a", {}), ("done", {})], gate=gates[0]),
+        )
+        running = [
+            agent_jobs.start_job(user_key="u", project_id="p", attachment_id=name, kind="solve-batch",
+                                 job_id=f"held-{name}", events=_gen([("a", {}), ("done", {})], gate=gate))
+            for name, gate in (("a", gates[1]), ("b", gates[2]))
+        ]
+        met_with = (
+            {"status": dataset_selection.SOLVE_RUNNING, "reason": dataset_selection.BUILT_ONCE_THE_SOLVE_ENDS}
+            if met == "newer-solve" else {"status": "skipped", "reason": "no place", "httpStatus": 429}
+        )
+        building, go, ended, wrote, kept = threading.Event(), threading.Event(), threading.Event(), [], {}
+
+        def _its_start(*_args, **_kwargs):
+            building.set()
+            go.wait(10)
+            return dict(met_with)
+
+        monkeypatch.setattr(dataset_selection, "_still_picked", lambda *_args: True)
+        monkeypatch.setattr(dataset_selection, "_delegate_confirmed_fetch", _its_start)
+        monkeypatch.setattr(dataset_selection, "_keep_what_comes_next", lambda *args: wrote.append(args[-1]))
+        monkeypatch.setattr(dataset_selection, "_the_work_on", lambda *_args: running[0])
+        built = dataset_selection._built_once_it_ends("u", "p", "the-finder", "the-loader", [], {"recordedAt": 1.0},
+                                                      guest=False)
+
+        def _the_build():
+            try:
+                built()
+            finally:
+                ended.set()
+
+        def _once_listed():
+            go.set()
+            ended.wait(10)
+            kept.update({job.job_id: sorted(job.waiting) for job in running})
+            for gate in gates:
+                gate.set()
+
+        try:
+            waits = agent_jobs.after_its_end(awaited, "the loader", _the_build)
+            assert waits is True
+            gates[0].set()
+            assert building.wait(10), "the build never ran once its Solve ended"
+            self._a_reset(app, monkeypatch, _once_listed)
+        finally:
+            for gate in gates:
+                gate.set()
+        assert wrote == [], f"a build a reset outlived wrote the Finder's record: {wrote}"
+        assert kept == {"held-a": [], "held-b": []}, f"a build a reset outlived set new waits: {kept}"
+
+    def test_a_reset_runs_no_job_a_request_registered_before_it_listed_the_jobs(self, app, monkeypatch):
+        """Step 5.48, B7a: a request in flight, whose thread runs no wait,
+        registers its job before a reset (``reset-db``) lists the jobs to
+        stop, and asks to run it once the reset listed them. While a reset
+        is under way no agent job starts: the start is refused (503), and
+        none of its events run. Main ran it: it refused only a start a wait
+        asked for."""
+        registered, go, ran, answered, came = (threading.Event(), threading.Event(), threading.Event(),
+                                               threading.Event(), [])
+
+        def _its_events():
+            ran.set()
+            yield ("done", {})
+
+        def _a_request():
+            try:
+                job = agent_jobs.register_job(user_key="u", project_id="p", attachment_id="b",
+                                              kind="solve-node", job_id="a-request")
+                registered.set()
+                go.wait(10)
+                came.append(agent_jobs.run_job(job, _its_events()))
+            except agent_jobs.JobRefused as exc:
+                came.append(exc)
+            finally:
+                answered.set()
+
+        asking = threading.Thread(target=_a_request, name="a-request", daemon=True)
+        asking.start()
+        assert registered.wait(10), "the request never registered its job"
+        self._reset_that_lets_it_ask_once_it_listed_the_jobs(app, monkeypatch, go, answered)
+        asking.join(10)
+        started = agent_jobs.get_job("a-request")
+        if started is not None and started.thread is not None:
+            started.thread.join(10)
+        assert came and isinstance(came[0], agent_jobs.JobRefused) and came[0].status == 503, came
+        assert str(came[0]) == agent_jobs.RESET_REFUSAL, came
+        assert not ran.is_set(), "a job a request registered before the reset ran once the reset listed the jobs"
+        assert agent_jobs.live_jobs() == [], agent_jobs.live_jobs()
+
+    def test_a_reset_registers_no_job_a_request_asks_for_once_it_listed_the_jobs(self, app, monkeypatch):
+        """Step 5.48, B7a: a request in flight, whose thread runs no wait,
+        asks to register a job once a reset (``reset-db``) listed the jobs
+        to stop. While a reset is under way no agent job starts: the
+        register is refused (503), and no job is left live. Main registered
+        it, a job the reset neither stopped nor waited for."""
+        go, answered, came = threading.Event(), threading.Event(), []
+
+        def _a_request():
+            go.wait(10)
+            try:
+                came.append(agent_jobs.register_job(user_key="u", project_id="p", attachment_id="b",
+                                                    kind="solve-node", job_id="a-request"))
+            except agent_jobs.JobRefused as exc:
+                came.append(exc)
+            finally:
+                answered.set()
+
+        asking = threading.Thread(target=_a_request, name="a-request", daemon=True)
+        asking.start()
+        self._reset_that_lets_it_ask_once_it_listed_the_jobs(app, monkeypatch, go, answered)
+        asking.join(10)
+        assert came and isinstance(came[0], agent_jobs.JobRefused) and came[0].status == 503, came
+        assert agent_jobs.live_jobs() == [], agent_jobs.live_jobs()
+
+    def test_a_reset_returns_once_a_pick_build_whose_solve_ended_before_it_ended(self, app, monkeypatch):
+        """Step 5.48, B7b: the Solve a pick's build waited for ends before a
+        reset (``reset-db``), and the build still runs as the reset lists
+        the jobs to stop. The reset returns only once the build ended, and
+        nothing of it runs after: it leaves the Finder's record as it was.
+        Main listed no such build and waited for none: it returned while the
+        build ran, which then wrote the Finder's record."""
+        from utk_curio.backend.app.agents.application import dataset_selection
+
+        gate = threading.Event()
+        awaited = agent_jobs.start_job(
+            user_key="u", project_id="p", attachment_id="a", kind="solve-batch", job_id="w19",
+            events=_gen([("a", {}), ("done", {})], gate=gate),
+        )
+        building, go, ended, wrote = threading.Event(), threading.Event(), threading.Event(), []
+
+        def _its_start(*_args, **_kwargs):
+            building.set()
+            go.wait(10)
+            time.sleep(1.0)  # a build's start, which takes a moment
+            return {"status": "skipped", "reason": "the build could not be started"}
+
+        monkeypatch.setattr(dataset_selection, "_still_picked", lambda *_args: True)
+        monkeypatch.setattr(dataset_selection, "_delegate_confirmed_fetch", _its_start)
+        monkeypatch.setattr(dataset_selection, "_keep_what_comes_next", lambda *args: wrote.append(args[-1]))
+        built = dataset_selection._built_once_it_ends("u", "p", "the-finder", "the-loader", [], {"recordedAt": 1.0},
+                                                      guest=False)
+
+        def _the_build():
+            try:
+                built()
+            finally:
+                ended.set()
+
+        waits = agent_jobs.after_its_end(awaited, "the loader", _the_build)
+        assert waits is True
+        gate.set()
+        assert building.wait(10), "the build never ran once its Solve ended"
+        answer, ended_at_its_return = self._a_reset(app, monkeypatch, go.set, at_its_return=ended.is_set)
+        ended.wait(10)
+        assert ended_at_its_return, "the reset returned while a build whose Solve ended before it still ran"
+        assert wrote == [], f"a build wrote the Finder's record once the reset began: {wrote}"
+        assert answer["agent_jobs_still_running"] == [], answer
+
+    def test_a_build_still_running_past_the_resets_bound_is_named_by_its_thread(self, app, monkeypatch):
+        """Step 5.48: what waited for a Solve's end, as the build of a pick
+        waits, still runs once a reset (``reset-db``) waited its bound for
+        it. The reset names it by its thread in ``agent_jobs_still_running``
+        and goes ahead. Main named nothing: it never waited for such a
+        build."""
+        from utk_curio.backend.app.testing import routes as testing_routes
+
+        # raising=False: the bound is part of what this pins.
+        monkeypatch.setattr(testing_routes, "RESET_WAIT_SECONDS", 0.5, raising=False)
+        gate, building, release = threading.Event(), threading.Event(), threading.Event()
+        job = agent_jobs.start_job(
+            user_key="u", project_id="p", attachment_id="a", kind="solve-batch", job_id="w20",
+            events=_gen([("a", {}), ("done", {})], gate=gate),
+        )
+
+        def _a_build():
+            building.set()
+            release.wait(10)
+
+        waits = agent_jobs.after_its_end(job, "the loader", _a_build)
+        assert waits is True
+        gate.set()
+        assert building.wait(10), "what waited for the Solve's end never ran"
+        try:
+            answer = self._a_reset(app, monkeypatch, lambda: None)[0]
+        finally:
+            release.set()
+        assert job.after_the_end is not None
+        job.after_the_end.join(10)
+        assert f"wait {job.after_the_end.name}" in answer["agent_jobs_still_running"], answer
 
 
 class TestEachHostedGuestsJobsCountOnTheirOwn:
