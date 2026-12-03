@@ -525,6 +525,30 @@ def test_a_drag_shows_its_pointer_and_what_it_carries_for_its_length_before_its_
     assert "filter" in _ids(bob.dataflow())
 
 
+def test_a_drag_that_adds_a_node_names_the_node_it_brings(room, monkeypatch):
+    """A tab puts an agent's copy on the node it adds as soon as its canvas
+    holds that node, even when the drag is still on its way there
+    (``agentDrags.ts``), so the drag of an add names the node it brings. A drag
+    that names none carries no id (above)."""
+    bob = room.tab("bob")
+    seen: list = []
+
+    def _sleep(seconds):
+        seen.append(bob.others()[peer.client_id]["carrying"])
+
+    monkeypatch.setattr(room.peers, "_sleep", _sleep)
+    with room.agent() as peer:
+        acted = room.peers.act(peer, room.peers.Action(
+            what="add a Filter node", write=room.writes(peer, _add_node("filter")),
+            drag={**DRAG, "node": {**DRAG["node"], "id": "filter"}}, did=(("added", "node", "filter"),),
+        ))
+
+    assert acted.landed, acted
+    [carrying] = seen
+    assert carrying["node"] == {"type": "curio.builtin/code", "label": "Filter", "id": "filter"}, carrying
+    assert acted.dragged["carrying"]["node"] == carrying["node"], acted.dragged
+
+
 def test_a_removal_names_the_nodes_it_removes_in_its_state_until_its_write_lands(room):
     bob = room.tab("bob")
     seen: list = []

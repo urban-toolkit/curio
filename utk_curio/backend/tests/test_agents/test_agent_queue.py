@@ -242,9 +242,10 @@ def test_a_plan_lands_a_step_at_a_time_each_new_node_dragged_from_its_tile_as_it
     fetch, clean = planned["Fetch"]["id"], planned["Clean"]["id"]
     steps = _only(timeline, "drag", "dropped", "write")
     drags = [entry for entry in steps if entry[0] == "drag"]
-    assert [entry[1]["node"] for entry in drags] == [{"type": CA, "label": "Fetch"}, {"type": CA, "label": "Clean"}], (
-        f"the plan's nodes were not dragged in, one after another in plan order: {steps}"
-    )
+    # Each drag names the node it brings, which a tab puts its copy on.
+    assert [entry[1]["node"] for entry in drags] == [
+        {"type": CA, "label": "Fetch", "id": fetch}, {"type": CA, "label": "Clean", "id": clean},
+    ], f"the plan's nodes were not dragged in, one after another in plan order: {steps}"
     for (_, carrying, pointer, _thread), node_id in zip(drags, (fetch, clean)):
         assert (carrying["kind"], carrying["from"], carrying["ms"]) == (
             "add", {"palette": "builtin", "item": CA}, 500), carrying
@@ -400,6 +401,7 @@ def test_node_create_is_dragged_from_its_tile_and_lands_as_its_drop_ends(client,
     _, carrying, pointer, _thread = steps[0]
     assert (carrying["kind"], carrying["from"], carrying["node"]["type"]) == (
         "add", {"palette": "builtin", "item": CA}, CA), carrying
+    assert carrying["node"].get("id") == new_id, f"the drag does not name the node it brings: {carrying}"
     assert (pointer["x"], pointer["y"]) == (node["x"], node["y"]), (pointer, node)
     assert new_id in steps[1][1], "the write after the drag is not the new node's"
     assert waits[0] == 0.5, waits
