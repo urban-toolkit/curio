@@ -4,8 +4,12 @@ Chrome, signed in through the e2e harness's stub login.
 The page must load with its Rubik font, the app's own WebGPU probe
 (utils/webgpu.py) must find an adapter, and a hardware one, and a frame
 recorded after a 3 s glide of the real pointer must equal Chrome's 2x
-screenshot away from the cursor. The screenshot, that frame and a crf 14 clip
-are kept; the recording stays in the work folder.
+screenshot away from the cursor. The pointer rests for that frame and the
+screenshot on bare page: no element under it or around it shows a tooltip,
+takes a click or sets a cursor, no text is near it, and no tooltip and
+nothing it could change is hovered while the screenshot is taken. The
+screenshot, that frame and a crf 14 clip are kept; the recording stays in
+the work folder.
 """
 
 from __future__ import annotations
@@ -30,24 +34,82 @@ PAGE_ONLY_SHARE_MAX = 0.001
 FONT_LOADED_JS = """(family) => !!document.fonts && [...document.fonts].some((f) =>
     (f.family || '').replace(/["']/g, '').includes(family) && f.status === 'loaded')"""
 
-#: ``(points) => [x, y] | null``: the first point whose element nothing
-#: hovers or clicks, where the pointer can rest without changing the page.
-QUIET_SPOT_JS = """(points) => {
-    for (const [x, y] of points) {
-        const el = document.elementFromPoint(x, y);
-        if (!el) continue;
-        if (el.closest('a,button,input,textarea,select,label,summary,[role],[tabindex],[title],[draggable="true"],[data-project-id]')) continue;
-        return [x, y];
+#: The rest point's grid and its room from the page's edges, in CSS pixels,
+#: and the least room it must have from anything loud or any text.
+REST_STEP, REST_MARGIN, REST_CLEARANCE_MIN = 20, 24, 16
+#: What the pointer must not rest on or near besides what the e2e helpers keep
+#: it off (utils/tooltips.py's LOUD_SELECTOR): the page's cards, links, menus
+#: and labels.
+PAGE_LOUD = ', [data-tooltip-content], label, summary, [role="link"], [role="menuitem"], [data-project-id]'
+
+#: ``({loud, step, margin}) => {x, y, clearance, element} | null``: of the
+#: points on a grid over the page, those whose element is not and is not in
+#: anything *loud* and sets no cursor of its own, the one farthest from every
+#: loud element's box and every line of text.
+BARE_SPOT_JS = r"""({loud, step, margin}) => {
+    const laidOut = (r) => r.width > 0 && r.height > 0;
+    const boxes = [...document.querySelectorAll(loud)].map((el) => el.getBoundingClientRect()).filter(laidOut);
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (!node.textContent.trim()) continue;
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        boxes.push(...[...range.getClientRects()].filter(laidOut));
     }
-    return null;
+    const away = (x, y, r) => Math.hypot(Math.max(r.left - x, 0, x - r.right), Math.max(r.top - y, 0, y - r.bottom));
+    const name = (el) => (el.tagName.toLowerCase() + (el.id ? '#' + el.id : '')
+        + (typeof el.className === 'string' && el.className.trim() ? '.' + el.className.trim().split(/\s+/).join('.') : '')).slice(0, 160);
+    let best = null;
+    for (let y = margin; y <= innerHeight - margin; y += step) {
+        for (let x = margin; x <= innerWidth - margin; x += step) {
+            const el = document.elementFromPoint(x, y);
+            if (!el || el.closest(loud)) continue;
+            const cursor = getComputedStyle(el).cursor;
+            if (cursor !== 'auto' && cursor !== 'default') continue;
+            let clearance = Infinity;
+            for (const r of boxes) {
+                clearance = Math.min(clearance, away(x, y, r));
+                if (clearance === 0) break;
+            }
+            if (clearance > 0 && (!best || clearance > best.clearance)) {
+                best = {x, y, clearance: Math.min(Math.round(clearance), 10000), element: name(el)};
+            }
+        }
+    }
+    return best;
+}"""
+
+#: ``(loud) => {hovered, loud}``: every element the pointer hovers, and those
+#: of them that are loud.
+AT_REST_JS = r"""(loud) => {
+    const name = (el) => (el.tagName.toLowerCase() + (el.id ? '#' + el.id : '')
+        + (typeof el.className === 'string' && el.className.trim() ? '.' + el.className.trim().split(/\s+/).join('.') : '')).slice(0, 160);
+    const hovered = [...document.querySelectorAll(':hover')];
+    return {hovered: hovered.map(name), loud: hovered.filter((el) => el.matches(loud)).map(name)};
 }"""
 
 RESULT: dict = {}
 
 
-def quiet_spot(page) -> list[float]:
-    points = [[x, y] for y in (CSS_H - 12, CSS_H - 60, 40) for x in range(CSS_W - 20, 0, -80)]
-    return page.evaluate(QUIET_SPOT_JS, points) or [CSS_W - 8.0, CSS_H - 8.0]
+def loud_selector() -> str:
+    from ..utils import LOUD_SELECTOR
+
+    return LOUD_SELECTOR + PAGE_LOUD
+
+
+def bare_spot(page) -> dict | None:
+    """Where the pointer rests for the screenshot: bare page, as far as the
+    grid goes from anything it could change and from text."""
+    return page.evaluate(BARE_SPOT_JS, {"loud": loud_selector(), "step": REST_STEP, "margin": REST_MARGIN})
+
+
+def at_rest(page, xs) -> dict:
+    """What the resting pointer hovers, the page's tooltips on screen, and the
+    X windows, where a tooltip of Chrome's own would be one more."""
+    from ..utils import tooltips_on_screen
+
+    return {**page.evaluate(AT_REST_JS, loud_selector()), "tooltips": tooltips_on_screen(page),
+            "x_windows": xs.windows()}
 
 
 def run(out: Path, work: Path, frontend_url: str, backend_url: str) -> dict:
@@ -109,7 +171,9 @@ def run(out: Path, work: Path, frontend_url: str, backend_url: str) -> dict:
                         def to_screen(p):
                             return (p[0] * SCALE, p[1] * SCALE)
 
-                        rest = quiet_spot(page)
+                        RESULT["rest"] = bare_spot(page)
+                        rest = ([RESULT["rest"]["x"], RESULT["rest"]["y"]] if RESULT["rest"]
+                                else [CSS_W - 8.0, CSS_H - 8.0])
                         RESULT["rest_css"] = rest
                         pointer.glide(check.line(to_screen((CSS_W - 4, CSS_H - 4)), to_screen(GLIDE_START)), 0.6)
                         time.sleep(0.5)
@@ -124,6 +188,7 @@ def run(out: Path, work: Path, frontend_url: str, backend_url: str) -> dict:
                         t0 = time.monotonic()
                         page.screenshot(path=str(shot_path))
                         RESULT["screenshot"] = [t0, time.monotonic()]
+                        RESULT["at_rest"] = at_rest(page, xs)
                         time.sleep(0.5)
                     finally:
                         try:
@@ -180,7 +245,14 @@ def numbers(result: dict) -> dict:
     page_only = result.get("page_only") or {}
     frames = result.get("frames") or {}
     window = result.get("window") or {}
+    rest = result.get("at_rest") or {}
     return {
+        "rest": result.get("rest"),
+        "hovered_at_rest": rest.get("hovered"),
+        "loud_hovered_at_rest": rest.get("loud"),
+        "tooltips_at_rest": rest.get("tooltips"),
+        "x_windows_at_rest": [{k: w.get(k) for k in ("name", "class", "width", "height", "override_redirect")}
+                              for w in rest.get("x_windows") or []],
         "projects_page": bool(result.get("login")) and "rubik_loaded" in result,
         "rubik_loaded": result.get("rubik_loaded"),
         "webgpu_adapter": (result.get("webgpu_probe") or {}).get("adapter"),
@@ -202,8 +274,12 @@ def verdict(result: dict) -> list[str]:
     """The lines the Curio part fails, empty when it passes."""
     page_only = result.get("page_only") or {}
     window = result.get("window") or {}
+    rest = result.get("at_rest") or {}
     lines = {
         "no_errors": not result.get("errors"),
+        "rest_on_bare_page": bool(result.get("rest")) and (result["rest"].get("clearance") or 0) >= REST_CLEARANCE_MIN
+        and rest.get("hovered") is not None and not rest.get("loud"),
+        "no_tooltip_at_rest": rest.get("tooltips") == [],
         "rubik_loaded": bool(result.get("rubik_loaded")),
         "webgpu_hardware": bool((result.get("webgpu_probe") or {}).get("adapter")) and result.get("gpu_kind") == "hardware",
         "window_1280x752_at_2x": (window.get("innerWidth"), window.get("innerHeight"), window.get("devicePixelRatio")) == (CSS_W, CSS_H, SCALE),

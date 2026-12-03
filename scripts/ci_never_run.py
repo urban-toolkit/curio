@@ -73,11 +73,6 @@ KNOWN = {
     f"{_E2E}test_ui_surface_gallery::test_gallery_canvas_and_drawers[chromium]",
     f"{_E2E}test_ui_surface_gallery::test_gallery_modals[chromium]",
     f"{_E2E}test_ui_surface_gallery::test_gallery_pages[chromium]",
-    # The guide recorder's gate (CURIO_GUIDE_MEDIA=gate), which runs only in
-    # its own image, in the guide-media job of a dispatch that asks for it.
-    f"{_E2E}test_guide_media::test_display_check",
-    f"{_E2E}test_guide_media::test_cursor_sheet",
-    f"{_E2E}test_guide_media::test_curio_projects_page",
     # A stack started with --no-project (CURIO_NO_PROJECT=1).
     f"{_E2E}test_no_project_menu::test_file_menu_has_no_orphan_divider_in_no_project_mode[chromium]",
     f"{_E2E}test_no_project_menu::test_file_menu_hides_project_entries_in_no_project_mode[chromium]",

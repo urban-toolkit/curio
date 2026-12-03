@@ -9,6 +9,7 @@ the element it describes names it in ``aria-describedby``.
 
 from __future__ import annotations
 
+import json
 import math
 import time
 
@@ -35,14 +36,18 @@ _BOX_JS = r"""(selector) => {
     return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height };
 }"""
 
+#: What a resting pointer must not be on: an element that shows a tooltip, a
+#: control, something to drag, an editor, a handle or a canvas.
+LOUD_SELECTOR = ('[data-tooltip], [title], [aria-describedby], button, a, input, select, textarea, '
+                 '[role="button"], [role="tab"], [draggable="true"], .monaco-editor, .react-flow__handle, canvas')
+
 # A point on the canvas where the pointer rests on nothing that shows a
 # tooltip, away from the element *avoid* finds: the bare pane when some is in
 # view, else a part of a card that holds no control and no editor.
 _QUIET_POINT_JS = r"""(avoid) => {
     const area = document.querySelector(".curio-canvas-drop-target") || document.body;
     const away = avoid ? Array.from(document.querySelectorAll(avoid)).find((e) => e.getClientRects().length > 0) : null;
-    const loud = '[data-tooltip], [title], [aria-describedby], button, a, input, select, textarea, '
-        + '[role="button"], [role="tab"], [draggable="true"], .monaco-editor, .react-flow__handle, canvas';
+    const loud = """ + json.dumps(LOUD_SELECTOR) + r""";
     const r = area.getBoundingClientRect();
     let fallback = null;
     for (let fy = 0.05; fy < 1; fy += 0.1) {

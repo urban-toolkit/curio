@@ -13,8 +13,10 @@ import glob
 import importlib.metadata
 import json
 import os
+import platform
 import shutil
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -46,6 +48,16 @@ def version(name: str) -> str | None:
         return None
 
 
+def packages_folder() -> str | None:
+    """The folder Playwright is imported from: the stack image's
+    site-packages, bound into the recorder's virtual environment."""
+    try:
+        import playwright
+    except ImportError:
+        return None
+    return str(Path(playwright.__file__).resolve().parent.parent)
+
+
 def container_info() -> dict:
     info = {
         "uid": os.getuid(),
@@ -53,6 +65,9 @@ def container_info() -> dict:
         "ffmpeg": (run(["ffmpeg", "-version"]).get("out") or "").splitlines()[:1],
         "picom": run(["picom", "--version"]).get("out"),
         "xvfb": (run(["dpkg-query", "-W", "-f", "${Version}", "xvfb"]).get("out") or None),
+        "python": platform.python_version(),
+        "python_executable": sys.executable,
+        "packages_from": packages_folder(),
         "playwright": version("playwright"),
         "pytest": version("pytest"),
         "python_xlib": version("python-xlib"),
@@ -118,18 +133,21 @@ def kiosk_args() -> list[str]:
             "--window-position=0,0", f"--window-size={CSS_W},{CSS_H}"]
 
 
-def launch(pw, xs, profile: Path, theme: str | None = None):
-    """Chrome in kiosk mode on *xs*, with the cursor theme *theme* (the
-    default theme when None). Returns the context and how it was launched."""
+def launch(pw, xs, profile: Path, theme: str | None = None, env: dict | None = None):
+    """Chrome in kiosk mode on *xs*, with XCURSOR_THEME *theme* (the default
+    theme when None) and XCURSOR_SIZE, then *env* over them, where None
+    leaves a variable out. Returns the context and how it was launched."""
     chrome = find_chrome()
     theme = theme or cursor_theme()
     args = kiosk_args()
-    env = {**os.environ, **xs.env(), "XCURSOR_THEME": theme, "XCURSOR_SIZE": CURSOR_SIZE}
+    merged = {**os.environ, **xs.env(), "XCURSOR_THEME": theme, "XCURSOR_SIZE": CURSOR_SIZE, **(env or {})}
+    merged = {key: value for key, value in merged.items() if value is not None}
     info = {"executable": chrome, "args": args, "ignore_default_args": ["--enable-automation"],
-            "XCURSOR_THEME": theme, "XCURSOR_SIZE": CURSOR_SIZE, "DISPLAY": xs.name}
+            "XCURSOR_THEME": merged.get("XCURSOR_THEME"), "XCURSOR_SIZE": merged.get("XCURSOR_SIZE"),
+            "DISPLAY": xs.name, "env": env}
     context = pw.chromium.launch_persistent_context(
         str(profile), executable_path=chrome, headless=False, args=args,
-        ignore_default_args=["--enable-automation"], no_viewport=True, env=env, timeout=90000)
+        ignore_default_args=["--enable-automation"], no_viewport=True, env=merged, timeout=90000)
     return context, info
 
 

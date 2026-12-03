@@ -1381,15 +1381,17 @@ jobs:
         with:
           project: curio-ci
 
-  # The guide recorder's gate (test_frontend/test_guide_media.py), on a
-  # dispatch with guide_media, which every other job but pick-runners sits
-  # out. On the GPU runner gpu_pool picks for test-gpu: test-gpu's stack,
-  # through its steps anchored above, then the recorder's image on the
-  # stack's image (test_frontend/guide_media/Dockerfile: headed Chrome on
-  # Xvfb under picom, ffmpeg's x11grab, cursor themes), which runs the test
-  # module beside the stack. Its small files (summaries, strips, cursor
-  # sheets, screenshots, frames, crf 14 clips; never a lossless recording)
-  # are the artifact guide-media-<pool>.
+  # The guide recorder's gate (test_frontend/guide_media_gate.py, which has
+  # no test_ name, so no other job collects it), on a dispatch with
+  # guide_media, which every other job but pick-runners sits out. On the GPU
+  # runner gpu_pool picks for test-gpu: the recorder's own image
+  # (test_frontend/guide_media/Dockerfile: Ubuntu 24.04 with headed Chrome on
+  # Xvfb under picom, ffmpeg's x11grab, cursor themes), into which the stack
+  # image's Python packages are bound read-only as image-env gives them to
+  # test-gpu's pytest, never copied; then test-gpu's stack, through its steps
+  # anchored above, beside which the gate runs by its path. Its small files
+  # (summaries, strips, cursor sheets, screenshots, frames, crf 14 clips;
+  # never a lossless recording) are the artifact guide-media-<pool>.
   guide-media:
     name: guide-media (${{ fromJSON(needs.pick-runners.outputs.runners || '{"test-gpu":["","none"]}')['test-gpu'][1] }})
     needs: pick-runners
@@ -1419,6 +1421,9 @@ jobs:
       # and scripts/ci_image_cleanup.sh remove curio-ci-*-curio images too.
       GUIDE_MEDIA_IMAGE: curio-ci-guide-media-curio:${{ github.run_id }}-${{ github.run_attempt }}
       GUIDE_MEDIA_CONTAINER: guide-media-${{ github.run_id }}-${{ github.run_attempt }}
+      # The gate, named by its path, the one way it is collected.
+      GUIDE_MEDIA_MODULE: tests/test_frontend/guide_media_gate.py
+      CURIO_GUIDE_MEDIA: ${{ inputs.guide_media }}
 
     steps:
       - *reclaim
@@ -1427,47 +1432,88 @@ jobs:
       - *gpu-report-folder
       - *gpu-memory
       - *gpu-library-threads
+
+      - name: 🔨 Build the guide recorder's image
+        run: docker build -t "$GUIDE_MEDIA_IMAGE" utk_curio/backend/tests/test_frontend/guide_media
+
       - *gpu-build
+
+      # The stack image's Python packages, as test-gpu's pytest gets them: on
+      # an arcade runner the image's own site-packages mounted read-only in
+      # place, elsewhere a copy under RUNNER_TEMP; stop-stack lets the mount
+      # go at the job's end.
+      - uses: ./.github/actions/image-env
+        with:
+          image: curio-ci-curio
+
+      # That folder is bound read-only as the site-packages of the recorder's
+      # virtual environment, and the checkout at its own path, where the e2e
+      # harness finds the repository, first on PYTHONPATH; python-xlib comes
+      # from the recorder's image, beside them. Before the stack starts and
+      # before any X display: the gate's imports, from where they must come,
+      # then pytest's collection of the gate, each in a container of its own,
+      # so a package that does not load on the recorder's Python fails here
+      # in seconds and names itself. The collection keeps its state folder in
+      # its container, so the stack's container still makes .curio/. The
+      # containers' arguments are kept for the gate's run.
+      - name: 🔎 The recorder's Python, before anything starts
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          set -euo pipefail
+          site=$(python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')
+          echo "The stack image's packages: $site"
+          test -d "$site/playwright" || { echo "::error::no playwright in $site"; exit 1; }
+          args=(
+            --mount "type=bind,source=$site,target=/opt/venv/lib/python3.12/site-packages,readonly"
+            -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -w "$GITHUB_WORKSPACE/utk_curio/backend"
+            -e "PYTHONPATH=$GITHUB_WORKSPACE:/opt/guide-media/python"
+            -e PYTHONUNBUFFERED=1 -e PYTHONDONTWRITEBYTECODE=1
+            -e CURIO_E2E_USE_EXISTING=1 -e "HOST_UID=$(id -u)" -e "HOST_GID=$(id -g)" -e RUNNER_NAME
+            -e TZ -e CURIO_WEBGPU_BACKEND -e CURIO_REQUIRE_HARDWARE_WEBGPU
+            -e CURIO_E2E_HOST -e CURIO_E2E_BACKEND_PORT -e CURIO_E2E_SANDBOX_PORT
+            -e CURIO_E2E_FRONTEND_PORT -e CURIO_E2E_BACKEND_URL
+            -e FLASK_SANDBOX_HOST -e FLASK_SANDBOX_PORT -e CURIO_SANDBOX_TOKEN
+            -e CURIO_GUIDE_MEDIA -e "CURIO_GUIDE_MEDIA_OUT=$GITHUB_WORKSPACE/guide-media"
+            -e CURIO_GUIDE_MEDIA_WORK=/tmp/guide-media-work
+          )
+          printf '%s\n' "${args[@]}" > "$RUNNER_TEMP/guide-media-run-args"
+          docker run --rm --name "$GUIDE_MEDIA_CONTAINER-imports" "${args[@]}" "$GUIDE_MEDIA_IMAGE" \
+            python -c "import utk_curio, playwright, Xlib, numpy, PIL; print(utk_curio.__file__)" \
+            | tee "$RUNNER_TEMP/guide-media-imports.txt"
+          case "$(tail -n 1 "$RUNNER_TEMP/guide-media-imports.txt")" in
+            "$GITHUB_WORKSPACE"/*) echo "OK: utk_curio from the checkout, the rest from the stack image's packages." ;;
+            *) echo "::error::utk_curio did not come from the checkout"; exit 1 ;;
+          esac
+          docker run --rm --name "$GUIDE_MEDIA_CONTAINER-collect" "${args[@]}" \
+            -e CURIO_STATE_DIR=/tmp/curio-collect-state "$GUIDE_MEDIA_IMAGE" \
+            python -m pytest --collect-only -q -p no:cacheprovider "$GUIDE_MEDIA_MODULE"
+
       - *gpu-start
       - *gpu-healthy
       - *gpu-stubs
       - *gpu-curio-permissions
 
-      - name: 🔨 Build the guide recorder's image
-        run: |
-          docker build --build-arg BASE=curio-ci-curio -t "$GUIDE_MEDIA_IMAGE" \
-            utk_curio/backend/tests/test_frontend/guide_media
-
       # As root, as the image runs Xvfb, Chrome and ffmpeg; on the host's
       # network, where the stack's ports are (xsession.py takes a display no
       # X server of the host uses, whose abstract sockets show there too);
-      # with the GPU, as test-gpu's stack has it. pytest is the first process
-      # under tini (--init), so the INT that `timeout` sends at the limit
-      # reaches it and each part still writes its numbers. The checkout is
-      # mounted at its own path, where the e2e harness finds the repository.
+      # with the GPU, as test-gpu's stack has it; with the arguments the step
+      # above checked. pytest is the first process under tini (--init), so the
+      # INT that `timeout` sends at the limit reaches it and each part still
+      # writes its numbers.
       - name: 🎬 Run the recorder's gate
         id: gate
         timeout-minutes: 40
         shell: bash
-        env:
-          CURIO_GUIDE_MEDIA: ${{ inputs.guide_media }}
         run: |
           mkdir -p guide-media
+          mapfile -t args < "$RUNNER_TEMP/guide-media-run-args"
           status=0
           timeout --signal=INT --kill-after=120 1800 \
             docker run --rm --init --name "$GUIDE_MEDIA_CONTAINER" \
               --network host --gpus all -e NVIDIA_DRIVER_CAPABILITIES=all --shm-size 2g \
-              -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -w "$GITHUB_WORKSPACE/utk_curio/backend" \
-              -e PYTHONPATH="$GITHUB_WORKSPACE" -e PYTHONUNBUFFERED=1 -e PYTHONDONTWRITEBYTECODE=1 \
-              -e CURIO_E2E_USE_EXISTING=1 -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" -e RUNNER_NAME \
-              -e TZ -e CURIO_WEBGPU_BACKEND -e CURIO_REQUIRE_HARDWARE_WEBGPU \
-              -e CURIO_E2E_HOST -e CURIO_E2E_BACKEND_PORT -e CURIO_E2E_SANDBOX_PORT \
-              -e CURIO_E2E_FRONTEND_PORT -e CURIO_E2E_BACKEND_URL \
-              -e FLASK_SANDBOX_HOST -e FLASK_SANDBOX_PORT -e CURIO_SANDBOX_TOKEN \
-              -e CURIO_GUIDE_MEDIA -e CURIO_GUIDE_MEDIA_OUT="$GITHUB_WORKSPACE/guide-media" \
-              -e CURIO_GUIDE_MEDIA_WORK=/tmp/guide-media-work \
-              "$GUIDE_MEDIA_IMAGE" \
-              python -m pytest tests/test_frontend/test_guide_media.py -v -p no:cacheprovider \
+              "${args[@]}" "$GUIDE_MEDIA_IMAGE" \
+              python -m pytest "$GUIDE_MEDIA_MODULE" -v -p no:cacheprovider \
                 --junitxml="$GITHUB_WORKSPACE/guide-media/junit.xml" \
             || status=$?
           if [ "$status" -eq 124 ] || [ "$status" -eq 137 ]; then
@@ -1520,11 +1566,12 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
 
-      - name: 🧹 Remove the recorder's container and image
+      - name: 🧹 Remove the recorder's containers and image
         if: always()
         shell: bash
         run: |
-          docker rm -f "$GUIDE_MEDIA_CONTAINER" > /dev/null 2>&1 || true
+          docker rm -f "$GUIDE_MEDIA_CONTAINER" "$GUIDE_MEDIA_CONTAINER-imports" "$GUIDE_MEDIA_CONTAINER-collect" \
+            > /dev/null 2>&1 || true
           docker image rm "$GUIDE_MEDIA_IMAGE" > /dev/null 2>&1 || true
 
       - uses: ./.github/actions/stop-stack

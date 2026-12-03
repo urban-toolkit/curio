@@ -139,6 +139,7 @@ from .interactions import (  # noqa: F401
     save_interaction_frame,
 )
 from .tooltips import (  # noqa: F401
+    LOUD_SELECTOR,
     TOOLTIP_FRAME_MARGIN_PX,
     TOOLTIP_SHOW_MS,
     box_middle,

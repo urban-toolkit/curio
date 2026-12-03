@@ -1,25 +1,30 @@
 """The guide recorder's gate: the way the guide's clips are recorded, checked
-on a GPU runner before any clip is (CURIO_GUIDE_MEDIA=gate).
+on a GPU runner before any clip is.
 
-It runs only in the recorder's own image (guide_media/Dockerfile), started by
-the guide-media job of .github/workflows/docker-compose.yml beside the job's
-stack, and skips everywhere else. Headed Chrome in kiosk mode on Xvfb under
-picom, recorded by ffmpeg's x11grab, every input on camera a real X event
-(guide_media/xsession.py). Each part writes its numbers into summary.json in
-CURIO_GUIDE_MEDIA_OUT as soon as it has them, pass or fail, then asserts:
+It has no test_ name, so no suite collects it: only the guide-media job of
+.github/workflows/docker-compose.yml runs it, by its path, on a dispatch with
+guide_media, in the recorder's own image (guide_media/Dockerfile: Ubuntu
+24.04, with the stack image's Python packages bound in) beside the job's
+stack. Headed Chrome in kiosk mode on Xvfb under picom, recorded by ffmpeg's
+x11grab, every input on camera a real X event (guide_media/xsession.py).
+Each part writes its numbers into summary.json in CURIO_GUIDE_MEDIA_OUT as
+soon as it has them, pass or fail, then asserts:
 
 1. the display check (guide_media/check.py): four real drags with the drag
    image under the cursor in every frame once it leaves the tile, each drop
    landed, no trail and a clean ring around the image (guide_media/scores.py),
    30 frames a second with no gap over 40 ms, a recorded frame equal to
    Chrome's screenshot with nothing else on screen, hardware WebGPU drawn in
-   the frames, the typed line exact and the click landed once;
-2. the cursor sheet (guide_media/cursors.py): each cursor the frontend's CSS
-   names, and the common ones, under each X cursor theme the image has, as
-   the recording shows it;
+   the frames, the typed line exact and the click landed once; the
+   container's versions go beside it;
+2. the cursor sheet (guide_media/cursors.py): a way of naming an X cursor
+   theme that Chrome takes, proven on two unlike themes, whose cursors must
+   differ, and each cursor a guide clip shows most under a few themes, as the
+   recording shows it;
 3. Curio (guide_media/curio_page.py): this stack's projects page in the same
    Chrome, with its Rubik font, a hardware WebGPU adapter by the app's own
-   probe, and a recorded frame equal to Chrome's 2x screenshot.
+   probe, and, with the pointer at rest on bare page with no tooltip, a
+   recorded frame equal to Chrome's 2x screenshot.
 """
 
 from __future__ import annotations
@@ -28,14 +33,11 @@ import json
 import os
 from pathlib import Path
 
-import pytest
-
 from .utils import REPO_ROOT
 
-pytestmark = pytest.mark.skipif(
-    os.environ.get("CURIO_GUIDE_MEDIA") != "gate",
-    reason="the guide recorder's gate runs only in its own image, with CURIO_GUIDE_MEDIA=gate",
-)
+#: What the container part of summary.json names.
+CONTAINER_KEYS = ("os", "picom", "xvfb", "ffmpeg", "chrome", "playwright", "python", "python_executable",
+                  "packages_from")
 
 
 def _out() -> Path:
@@ -92,6 +94,12 @@ def _display_numbers(summary: dict) -> dict:
     }
 
 
+def _container_numbers(summary: dict) -> dict:
+    """The recorder container's versions, as the display check read them."""
+    container = summary.get("container") or {}
+    return {key: container.get(key) for key in CONTAINER_KEYS}
+
+
 def test_display_check():
     """The recording method passes every line of the display check."""
     from .guide_media import check
@@ -99,6 +107,7 @@ def test_display_check():
     try:
         check.run(_out() / "display-check", _work() / "display-check", Path(REPO_ROOT))
     finally:
+        _record("container", _container_numbers(check.SUMMARY))
         _record("display_check", _display_numbers(check.SUMMARY))
         check.hand_back(_out())
     summary = check.SUMMARY
@@ -111,7 +120,8 @@ def test_display_check():
 
 
 def test_cursor_sheet():
-    """Each cursor under each X cursor theme the image has, as recorded."""
+    """Chrome takes an X cursor theme some way, proven on two unlike themes,
+    and the recording shows each cursor of the sweep."""
     from .guide_media import check, cursors
 
     try:
@@ -120,18 +130,22 @@ def test_cursor_sheet():
         _record("cursor_sheet", cursors.numbers(cursors.RESULT))
         check.hand_back(_out())
     result = cursors.RESULT
-    assert not result.get("errors"), f"the cursor sheet had errors: {result.get('errors')}"
-    assert result.get("themes"), "the image has no X cursor theme"
-    first = [t["name"] for t in cursors.themes() if t["package"] in cursors.FIRST_PACKAGES]
-    assert not set(first) & set(result.get("left_out_for_time") or []), (
-        f"the time budget left out themes of {cursors.FIRST_PACKAGES}: {result.get('left_out_for_time')}")
-    unseen = {t["name"]: t["not_found"] for t in result["themes"] if t.get("not_found")}
+    errors = cursors.numbers(result)["errors"]
+    assert not errors, f"the cursor sheet had errors: {errors}"
+    tried = {way: {"takes_the_theme": trial.get("takes_the_theme"), "pixels_differing": trial.get("pixels_differing")}
+             for way, trial in (result.get("ways") or {}).items()}
+    assert result.get("way"), (
+        f"no way of naming an X cursor theme changed Chrome's cursors: {result.get('pair')} drew the same "
+        f"arrow each way: {tried}")
+    assert not result.get("left_out_for_time"), f"the sweep ran out of time before {result.get('left_out_for_time')}"
+    unseen = {theme["name"]: theme.get("not_found") for theme in result.get("sweep") or [] if theme.get("not_found")}
     assert not unseen, f"cursors the recording did not show: {unseen}"
 
 
 def test_curio_projects_page(frontend_server, current_server):
-    """Curio's projects page on the recorder: Rubik, hardware WebGPU, and a
-    recorded frame equal to Chrome's screenshot."""
+    """Curio's projects page on the recorder: Rubik, hardware WebGPU, and,
+    with the pointer at rest on bare page, a recorded frame equal to Chrome's
+    screenshot."""
     from .guide_media import check, curio_page
 
     try:
