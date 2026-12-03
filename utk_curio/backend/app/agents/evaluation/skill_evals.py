@@ -11,6 +11,10 @@ leaves out (``domain/skills.py``), so no run is offered it:
 - ``trigger_queries``, for a skill a chat loads with ``skill.read``: about
   twenty queries, each a ``query`` and whether it ``should_trigger`` the
   skill, half of each (https://agentskills.io/skill-creation/optimizing-descriptions).
+  No query may hand the chat the skill as a person's message does, through
+  ``/<name>`` before its first other word (``skill_format.named_in``) or a
+  word or phrase of the skill's ``curio-asks`` (``skill_format.asks_held``):
+  its runs could not measure whether the chat loads the skill by itself.
 
 Curio's own fields say where a test case runs, at the top level and on any
 test case: ``agent``, the agent whose chat runs it (``<id>@<major>``);
@@ -295,12 +299,13 @@ def _case(raw, folder: Path, default: Context | None, seen: set, problems: list[
                 assertions=tuple(assertions), context=context, checks=found)
 
 
-def _queries(raw, problems: list[str]) -> tuple[Query, ...]:
+def _queries(raw, skill: skill_format.Skill | None, problems: list[str]) -> tuple[Query, ...]:
     if raw is None:
         return ()
     if not isinstance(raw, list):
         problems.append("trigger_queries must be a list")
         return ()
+    listed = {skill.name, *(folder.name for folder in skill_folders())} if skill else set()
     found: list[Query] = []
     seen: set[str] = set()
     for index, item in enumerate(raw, start=1):
@@ -313,13 +318,34 @@ def _queries(raw, problems: list[str]) -> tuple[Query, ...]:
             problems.append(f"trigger_queries[{index}] repeats an earlier query")
             continue
         seen.add(query)
+        handing = _hands_the_chat(query, skill, listed)
+        if handing:
+            problems.append(f"trigger_queries[{index}] {handing}, which hands the chat the skill")
+            continue
         found.append(Query(index=index, query=query, should_trigger=should))
     return tuple(found)
 
 
+def _hands_the_chat(query: str, skill: skill_format.Skill | None, listed: set[str]) -> str | None:
+    """What in *query* hands the chat *skill* as a person's message does:
+    ``/<name>`` before its first other word, each name one of *listed*, the
+    skills Curio ships and *skill* (``skill_format.named_in``), or a word or
+    phrase of *skill*'s ``curio-asks`` (``skill_format.asks_held``). None when
+    nothing does."""
+    if skill is None:
+        return None
+    if skill.name in skill_format.named_in(query, listed):
+        return f"starts with /{skill.name}"
+    held = skill_format.asks_held(query, skill)
+    if held:
+        return "holds " + ", ".join(repr(phrase) for phrase in held)
+    return None
+
+
 def read(folder) -> SkillEvals:
     """The evaluations of the skill in *folder*. Raises :class:`EvalsError`
-    naming every problem of its ``evals/evals.json``."""
+    naming every problem of its ``evals/evals.json``, and its ``SKILL.md``'s
+    when it does not read as Curio reads a skill it ships, strictly."""
     folder = Path(folder)
     file = evals_file(folder)
     where = f"{folder.name}/{skill_format.EVALS_DIR}/{EVALS_FILE}"
@@ -330,6 +356,11 @@ def read(folder) -> SkillEvals:
     if not isinstance(data, Mapping):
         raise EvalsError(f"{where} is no JSON object")
     problems: list[str] = []
+    try:
+        skill = skill_format.parse(folder)
+    except skill_format.SkillError as exc:
+        skill = None
+        problems.append(str(exc))
     if data.get("skill_name") != folder.name:
         problems.append(f"skill_name must be {folder.name!r}, its folder's name")
     default = _context(data, folder, None, "the top level", problems)
@@ -339,7 +370,7 @@ def read(folder) -> SkillEvals:
         cases_raw = []
     seen: set = set()
     cases = [_case(raw, folder, default, seen, problems) for raw in cases_raw]
-    queries = _queries(data.get("trigger_queries"), problems)
+    queries = _queries(data.get("trigger_queries"), skill, problems)
     if problems or default is None:
         raise EvalsError(f"{where}: " + "; ".join(problems))
     return SkillEvals(name=folder.name, folder=folder, cases=tuple(c for c in cases if c),
