@@ -200,6 +200,7 @@ export const DatasetsPaletteDropdown = memo(function DatasetsPaletteDropdown({
           // or an import), so the number shown may be about to change.
           aria-busy={catalog.loading || catalog.refreshing}
           data-tooltip={open ? "Close dataset palette" : "Open dataset palette"}
+          data-tooltip-side="right"
         >
           <span className={styles.triggerTop}>
             <FontAwesomeIcon icon={faDatabase} className={styles.triggerIcon} />

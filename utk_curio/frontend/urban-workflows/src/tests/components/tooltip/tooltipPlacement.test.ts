@@ -2,8 +2,9 @@
  * Where the one Curio tooltip goes, as a pure function of the target's box on
  * screen, the tooltip's size and the window's: above the target, centered on
  * it, 6 px away; below it when there is no room above; shifted to stay 8 px
- * inside the window. Tool rail palette rows open it to the right, and a chart's
- * data tooltip goes where the pointer is, by the same rules.
+ * inside the window. The tool rail's buttons and its palette rows open it to
+ * the right, and a chart's data tooltip goes where the pointer is, by the same
+ * rules.
  *
  * Its size caps are pure too: plain text is at most 320 px wide, a preview at
  * most 480 x 360 px, and neither is wider than the window less 16 px.
@@ -67,7 +68,7 @@ describe("above the target", () => {
   });
 });
 
-describe("to the right, for a tool rail palette row", () => {
+describe("to the right, for the tool rail's buttons and its palette rows", () => {
   test("6 px right of the row, centered on it from top to bottom", () => {
     expect(placeTooltip({ target: box(40, 300, 200, 24), size: SIZE, viewport: WINDOW, side: "right" })).toEqual({
       left: 246,
