@@ -712,6 +712,10 @@ test_frontend/
   test_feature_tour_video.py  # records the feature-tour screencast (CURIO_TOUR=1; not a test)
   stress.py                   # stress harness: issue probe, step wrapper, report writer
   test_stress_tour_video.py   # records the six-chapter stress screencast (CURIO_STRESS=1)
+  guide_media/                # the guide clips' recorder: X display, picom, x11grab, XTest input,
+                              # the display check, the cursor sheet, the frame scores, its image
+  test_guide_media.py         # the recorder's gate (CURIO_GUIDE_MEDIA=gate), only in the
+                              # guide-media job of a dispatch, in the recorder's image
 ```
 
 Four of these deliberately do not drive a browser. `test_examples.py` is a
