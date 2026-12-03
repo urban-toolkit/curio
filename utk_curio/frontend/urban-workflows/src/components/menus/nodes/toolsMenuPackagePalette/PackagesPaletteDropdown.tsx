@@ -202,6 +202,7 @@ export const PackagesPaletteDropdown = memo(function PackagesPaletteDropdown({
                     aria-expanded={open}
                     aria-haspopup="true"
                     data-tooltip={open ? "Close node package palette" : "Open node package palette"}
+                    data-tooltip-side="right"
                 >
                     <span className={packageStyles.packagePaletteTriggerTop}>
                         <FontAwesomeIcon icon={faCube} className={packageStyles.packagePaletteTriggerIcon} />

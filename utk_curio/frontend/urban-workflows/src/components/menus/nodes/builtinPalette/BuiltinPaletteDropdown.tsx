@@ -122,6 +122,7 @@ export const BuiltinPaletteDropdown = memo(function BuiltinPaletteDropdown({
                     aria-expanded={open}
                     aria-haspopup="true"
                     data-tooltip={open ? "Close built-in palette" : "Open built-in palette"}
+                    data-tooltip-side="right"
                 >
                     <span className={styles.triggerTop}>
                         <FontAwesomeIcon icon={faShapes} className={styles.triggerIcon} />

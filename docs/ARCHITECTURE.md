@@ -864,10 +864,10 @@ canvas's viewport, so it is the same size at every zoom and no node clips it.
   `useTooltipContent(node)`, whose props, `data-tooltip-content`, go on the element.
 - `data-tooltip-side` says where it opens: `top`, the default, above the element and
   centered on it, or below when there is no room; `right`, for the tool rail's
-  palette rows; `pointer`, for a chart's marks. `placeTooltip` (`tooltipPlacement.ts`)
-  keeps it in the window, 6 px from its target. An open tooltip is placed again
-  whenever its size changes (a preview growing as its read comes back), so it never
-  covers its target.
+  buttons and its palette rows; `pointer`, for a chart's marks. `placeTooltip`
+  (`tooltipPlacement.ts`) keeps it in the window, 6 px from its target. An open
+  tooltip is placed again whenever its size changes (a preview growing as its read
+  comes back), so it never covers its target.
 - `tooltipStore.ts` holds the timing: the tooltip shows 400 ms after the pointer
   rests, at once when another closed less than 600 ms before, and hides 100 ms after
   the pointer leaves. The pointer may cross over onto the tooltip, and leaving the
