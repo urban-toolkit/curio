@@ -11,7 +11,8 @@ before the file is deleted.
   to just short of the cursor differing from the frame before the press;
   a drag and drop carries Chrome's drag image, read as the source's own
   picture under the cursor, at least DND_ALPHA_MIN opaque, with the ring
-  around it read as scores.py reads it;
+  around it read as scores.py reads it, both against the frame before its
+  glide (the press has hidden the tooltip that named the source by then);
 * page only: at the first and the last hold, the frame equals Chrome's 2x
   screenshot away from the cursor, so nothing but the page is on screen.
 """
@@ -175,11 +176,17 @@ def score_take(mkv: Path, recorder: dict | None, logs: Path, *, size, began: flo
             continue
         t_press, t_release = rec["marks"]["drag"]
         info = rec["drag"]
+        # The page the drag starts from: the frame before the press, or for a
+        # drag and drop the frame before its glide, the button held still,
+        # where the tooltip that named an icon-only source is gone (the
+        # press hides it) and nothing has moved yet.
+        lift = t_press
         if info["how"] == "dnd" and info.get("template"):
             scorer = DragImageUnderCursor(Path(info["template"]), info["source_px"], info["from"])
+            lift = (rec["marks"].get("drag_glide") or [t_press])[0]
         else:
             scorer = SelectionUnderCursor(info["from"])
-        plans.append({"rec": rec, "scorer": scorer, "base": last_before(times, t_press - 0.02),
+        plans.append({"rec": rec, "scorer": scorer, "base": last_before(times, lift - 0.02),
                       "frames": {i for i, t in enumerate(times) if t_press <= t <= t_release}, "rows": [],
                       "base_frame": None})
 

@@ -3,8 +3,9 @@ X display, every on-camera move, click, key, drag and scroll a real X event.
 
 It has no test_ name, so no suite collects it: only the guide-media job of
 .github/workflows/docker-compose.yml runs it, by its path, on a dispatch
-whose guide_media names scenes (``scenes canvas autark shadows``, or the
-names alone; ``gate`` and ``probe`` are the gate's), in the recorder's own
+whose guide_media names scenes (``scenes canvas autark shadows``, run 1's
+``datacatalog build lineage agentcatalog agentattach``, or the names alone;
+``gate`` and ``probe`` are the gate's), in the recorder's own
 image beside the job's stack. Each named scene is one test case
 (guide_media/takes.py): its folder in CURIO_GUIDE_MEDIA_OUT holds its
 actions, scores, clips and stills, and summary.json its numbers, written
@@ -24,7 +25,7 @@ import pytest
 from .utils import REPO_ROOT
 
 #: The scenes, in the order a dispatch that names several records them.
-SCENES = ("canvas", "autark", "shadows")
+SCENES = ("canvas", "autark", "shadows", "datacatalog", "build", "lineage", "agentcatalog", "agentattach")
 #: How long the scenes of one run may take in all: the job stops the
 #: container 30 minutes in, and a take needs time after its last step to
 #: score and encode.

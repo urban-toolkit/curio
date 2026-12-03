@@ -14,6 +14,26 @@ waits read, off camera.
   summer shadow) framed by the app's own animated fit and taken as a 2x
   still with the box of its node.
 
+Run 1, the pilot (1280x752 each, on a fresh account's saved dataflow):
+
+* datacatalog: the Data Catalog palette's Browse Data Catalog; ACS
+  Neighborhood Profile's card, found with the search; Add to project,
+  confirmed; the dataset in the palette.
+* build: the dataset dragged onto the canvas, a Data Loading node; a Python
+  Computation tile dragged beside it, a wire drawn; its Functions list
+  opened and its code typed with real keys; Play on each node; File > Save
+  dataflow.
+* lineage: build's dataflow made and saved off camera; the dataset's
+  details on their Lineage tab, the Python node its consumer.
+* agentcatalog: the Agent Catalog's In project tab with the four agents; one
+  agent's details, down to its skills; Remove from project, then Add to
+  project from Browse all.
+* agentattach: build's dataflow made off camera; from the Agents palette,
+  one agent dropped on the Python node, one on the wire, one on the canvas.
+
+A node made on camera is named in a target by its role (``%%loader%%``),
+which each take fills in with the id its own checks found.
+
 What main's scenes did to open each example is kept (test_feature_tour_video.py:
 the account's copy found through /api/projects, the dataflow's page opened,
 Run All); every on-camera action goes through the driver.
@@ -23,8 +43,9 @@ from __future__ import annotations
 
 import time
 from io import BytesIO
+from types import SimpleNamespace
 
-from .driver import BARE, HOLD_OPENED, HOLD_RESULT
+from .driver import BARE, HOLD_OPENED, HOLD_RESULT, REST, ROLE, WHEEL_NOTCH_CSS, TakeFailed
 from .driver import target as T
 
 SCREEN_CSS = (1280, 752)
@@ -105,6 +126,211 @@ FRAME_JS = r"""({ids, box, maxZoom}) => {
 }"""
 
 
+#: ``(sel) => [x, y, w, h] | null``: the box of the first element *sel*
+#: finds, to a tenth of a CSS pixel; null when it shows none.
+BOX_OF_JS = r"""(sel) => {
+    const el = document.querySelector(sel);
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    if (!r.width || !r.height) return null;
+    const k = (v) => Math.round(v * 10) / 10;
+    return [k(r.x), k(r.y), k(r.width), k(r.height)];
+}"""
+
+#: ``(sel) => bool``: the first element *sel* finds shows a box.
+SHOWN_JS = r"""(sel) => {
+    const el = document.querySelector(sel);
+    if (!el) return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+}"""
+
+#: ``(type) => [{id, box}]``: the canvas's nodes of *type*, each with its box
+#: on screen.
+NODES_JS = r"""(type) => {
+    const rf = window.__curio_reactFlow;
+    if (!rf) return null;
+    return rf.getNodes().filter((n) => (n.data && n.data.nodeType) === type).map((n) => {
+        const el = document.querySelector(`.react-flow__node[data-id="${n.id}"]`);
+        const r = el ? el.getBoundingClientRect() : null;
+        return {id: n.id, box: r && r.width ? [r.x, r.y, r.width, r.height] : null};
+    });
+}"""
+
+#: ``() => [{id, source, target}]``: the canvas's connections.
+EDGES_JS = r"""() => (window.__curio_reactFlow ? window.__curio_reactFlow.getEdges() : [])
+    .map((e) => ({id: e.id, source: e.source, target: e.target}))"""
+
+#: ``({nodeId, name}) => value``: what the node's dataset widget *name* holds.
+WIDGET_JS = r"""({nodeId, name}) => {
+    const node = (window.__curio_reactFlow ? window.__curio_reactFlow.getNodes() : []).find((n) => n.id === nodeId);
+    if (!node) return null;
+    const widget = (node.data.widgets || []).find((w) => w && w.name === name);
+    return widget ? (widget.value ?? widget.default ?? null) : null;
+}"""
+
+#: ``(nodeId) => {value, focus} | null``: the node's code editor, its text
+#: and whether it has the keyboard.
+EDITOR_JS = r"""(nodeId) => {
+    const nodeEl = document.querySelector(`.react-flow__node[data-id="${nodeId}"]`);
+    const editorEl = nodeEl && nodeEl.querySelector('.monaco-editor');
+    if (!editorEl) return null;
+    const editors = (window.monaco && window.monaco.editor && window.monaco.editor.getEditors()) || [];
+    const editor = editors.find((e) => editorEl.contains(e.getDomNode()));
+    return editor ? {value: editor.getValue(), focus: editor.hasTextFocus()} : null;
+}"""
+
+#: ``(nodeId) => status``: idle, running, done or error.
+STATUS_JS = r"""(nodeId) => {
+    const el = document.querySelector(`.react-flow__node[data-id="${nodeId}"] [data-curio-node-status]`);
+    return el ? el.getAttribute('data-curio-node-status') : null;
+}"""
+
+#: ``(nodeId) => {code, active} | null``: the node's Code tab, if it has tabs.
+CODE_TAB_JS = r"""(nodeId) => {
+    const tab = document.querySelector(`.react-flow__node[data-id="${nodeId}"] .nav-link[data-rr-ui-event-key="code"]`);
+    return tab ? {active: tab.classList.contains('active')} : null;
+}"""
+
+#: ``({source, target}) => {out, in}``: the centres of *source*'s output
+#: handle and *target*'s input handle.
+HANDLES_JS = r"""({source, target}) => {
+    const centre = (id, handle) => {
+        const el = document.querySelector(`.react-flow__node[data-id="${id}"] .react-flow__handle[data-handleid="${handle}"]`);
+        if (!el) return null;
+        const r = el.getBoundingClientRect();
+        return {x: r.x + r.width / 2, y: r.y + r.height / 2};
+    };
+    return {out: centre(source, 'out'), in: centre(target, 'in')};
+}"""
+
+#: ``(nodeId) => {dx, dy, there} | null``: of the points on a grid over the
+#: node, the one nearest its middle where nothing takes a drop or a press of
+#: its own (its code editor, a field, a button, a handle), as an offset from
+#: the node's top-left.
+QUIET_POINT_JS = r"""(nodeId) => {
+    const node = document.querySelector(`.react-flow__node[data-id="${nodeId}"]`);
+    if (!node) return null;
+    const r = node.getBoundingClientRect();
+    const loud = '.monaco-editor, input, textarea, select, button, a, [contenteditable="true"], [role="button"], .react-flow__handle';
+    let best = null;
+    for (let y = r.top + 8; y <= r.bottom - 8; y += 6) {
+        for (let x = r.left + 8; x <= r.right - 8; x += 6) {
+            const el = document.elementFromPoint(x, y);
+            if (!el || el.closest('.react-flow__node') !== node || el.closest(loud)) continue;
+            const d = Math.hypot(x - (r.left + r.width / 2), y - (r.top + r.height / 2));
+            if (!best || d < best.d) best = {x, y, d, there: el.tagName.toLowerCase() + '.' + [...el.classList].join('.')};
+        }
+    }
+    return best && {dx: best.x - r.left, dy: best.y - r.top, there: best.there};
+}"""
+
+#: ``({zoom}) => viewport``: the canvas zoomed to *zoom* at once, off camera.
+ZOOM_JS = r"""({zoom}) => {
+    const rf = window.__curio_reactFlow;
+    if (!rf) return {error: 'no canvas'};
+    rf.setViewport({x: 0, y: 0, zoom}, {duration: 0});
+    return rf.getViewport();
+}"""
+
+#: ``(root) => {...} | null``: a catalog drawer: whether it is hidden or
+#: presented, its panel's box and how many cards it lists.
+DRAWER_JS = r"""(root) => {
+    const el = document.querySelector(root);
+    if (!el) return null;
+    const aside = el.querySelector('aside');
+    const r = aside ? aside.getBoundingClientRect() : null;
+    return {hidden: el.getAttribute('aria-hidden') === 'true',
+            presented: !!(aside && aside.hasAttribute('data-curio-open-drawer')),
+            box: r ? [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)] : null,
+            cards: el.querySelectorAll('article:not([role="status"])').length};
+}"""
+
+#: ``(label) => {box, disabled} | null``: the dialog whose button says
+#: *label*, never the drawer's button of that name behind it.
+CONFIRM_JS = r"""(label) => {
+    for (const shell of document.querySelectorAll('[data-curio-modal-shell="true"]')) {
+        const button = [...shell.querySelectorAll('button')].find((b) => (b.innerText || '').trim() === label);
+        if (button) {
+            const r = shell.getBoundingClientRect();
+            return {box: [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)], disabled: button.disabled};
+        }
+    }
+    return null;
+}"""
+
+#: ``() => n``: the dialogs open.
+MODALS_JS = r"""() => document.querySelectorAll('[data-curio-modal-shell="true"]').length"""
+
+#: ``(sel) => [text] | null``: the trimmed text of each button inside the
+#: first element *sel* finds.
+BUTTONS_JS = r"""(sel) => {
+    const el = document.querySelector(sel);
+    return el ? [...el.querySelectorAll('button')].map((b) => (b.innerText || '').trim()) : null;
+}"""
+
+#: ``(root) => {scope, coords}``: an Agent Catalog drawer's pressed scope tab
+#: and the agents its cards list, in order.
+AGENT_CARDS_JS = r"""(root) => {
+    const el = document.querySelector(root);
+    if (!el) return null;
+    const pressed = el.querySelector('nav[aria-label="Agent catalog scopes"] button[aria-pressed="true"]');
+    return {scope: pressed ? (pressed.innerText || '').replace(/\d+/g, '').trim() : null,
+            coords: [...el.querySelectorAll('article[data-agent-coord]')].map((a) => a.getAttribute('data-agent-coord'))};
+}"""
+
+#: ``() => {modal, skills} | null``: the agent details' box and its Skills
+#: section's.
+SKILLS_JS = r"""() => {
+    const skills = document.querySelector('[data-curio-modal-shell="true"] [data-curio-agent-skills="true"]');
+    if (!skills) return null;
+    const modal = skills.closest('[data-curio-modal-shell="true"]');
+    const box = (el) => { const r = el.getBoundingClientRect(); return {x: r.x, y: r.y, w: r.width, h: r.height}; };
+    return {modal: box(modal), skills: box(skills)};
+}"""
+
+#: ``() => {...} | null``: a dataset's Lineage tab: its text, the consumers
+#: it lists, its box, and the boxes of what shows a path on this machine
+#: (blurred in the clip).
+LINEAGE_JS = r"""() => {
+    const section = document.querySelector('section[aria-label="Dataset content"]');
+    if (!section) return null;
+    const r = section.getBoundingClientRect();
+    const info = document.querySelector('aside[aria-label="Dataset info"]');
+    const path = /(^|\s)(\/|~\/|[A-Za-z]:\\)\S+/;
+    const shown = info ? [...info.querySelectorAll('p[data-tooltip], p, dd, span, code')].filter((el) =>
+        el.matches('p[data-tooltip]') || (el.children.length === 0 && path.test(el.textContent || ''))) : [];
+    const paths = [...new Set(shown)].map((el) => el.getBoundingClientRect()).filter((b) => b.width > 0 && b.height > 0)
+        .map((b) => ({x: Math.round(b.x), y: Math.round(b.y), w: Math.round(b.width), h: Math.round(b.height)}));
+    return {text: (section.innerText || '').slice(0, 3000), box: [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)],
+            consumers: [...section.querySelectorAll('article')].map((a) => (a.innerText || '').replace(/\s+/g, ' ').trim()),
+            paths};
+}"""
+
+#: ``({x, y}) => testid | element``: the connection at the point, by its
+#: data-testid (``rf__edge-<id>``), or what is there instead.
+EDGE_AT_JS = r"""({x, y}) => {
+    const el = document.elementFromPoint(x, y);
+    const edge = el && el.closest('.react-flow__edge');
+    return edge ? edge.getAttribute('data-testid') : (el ? el.tagName.toLowerCase() + '.' + [...el.classList].join('.') : null);
+}"""
+
+#: ``() => state | null``: what the top bar's save icon reads.
+SAVE_STATE_JS = r"""() => {
+    const el = document.querySelector('[data-curio-save-state]');
+    return el ? el.getAttribute('data-curio-save-state') : null;
+}"""
+
+#: ``(text) => bool``: a toast saying *text* is on screen.
+TOAST_SAYS_JS = r"""(text) => [...document.querySelectorAll('[aria-label="Notifications"] .toast')]
+    .some((el) => el.getClientRects().length > 0 && (el.innerText || '').includes(text))"""
+
+
+def fill(selector: str, ids: dict) -> str:
+    """*selector* with each ``%%role%%`` the id of that role's node."""
+    return ROLE.sub(lambda m: str(ids.get(m.group(1), m.group(0))), selector)
+
+
 def node_box(node_id: str) -> str:
     return f'.react-flow__node[data-id="{node_id}"]'
 
@@ -181,6 +407,156 @@ def steady_count(page, selector: str, *, seconds: float = 1.5, limit: float = 30
     return count
 
 
+# --- run 1: the Data Catalog, a dataflow built, its lineage, the agents ------
+
+DATASET = "data.utk.acs-neighborhood-profile"
+DATASET_TITLE = "ACS Neighborhood Profile"
+DATAFLOW = "Neighborhood income"
+LOADER_TYPE = "curio.builtin/data-loading"
+PYTHON_TYPE = "curio.builtin/python-computation"
+#: What build types into its Python node, and what the scenes that start from
+#: build's dataflow give that node off camera. A Return ends a line only after
+#: a bracket, where Monaco's word suggestions, which a Return would take, are
+#: closed.
+CODE = 'df = input_0.copy()\ndf["income_k"] = (df["median_income"] / 1000)\nreturn df.round(1)'
+PANE = ".react-flow__pane"
+DATASET_ROW = f'#datasets-palette [data-dataset-id="{DATASET}"]'
+DATASET_GRIP = f'{DATASET_ROW} > div[draggable="true"]'
+PYTHON_TILE = "#tile-python-computation"
+DATA_DRAWER = '[data-curio-dataset-catalog-drawer="true"]'
+DATASET_CARD = f'{DATA_DRAWER} article[data-dataset-id="{DATASET}"]:not([role="status"])'
+AGENT_DRAWER = '[data-curio-agent-catalog-drawer="true"]'
+MODAL = '[data-curio-modal-shell="true"]'
+CATALOGS = '[role="group"][aria-label="Catalogs"] button[aria-label="{}"]'
+PLAY = 'svg[aria-label^="Run this node"]'
+#: Build's two nodes: their size at zoom 1, the room between them, the
+#: largest zoom they are shown at, and how far from where it was let go a
+#: dropped node may land (a grid's snap).
+NODE_W, NODE_H, GAP, MAX_ZOOM, DROP_SLACK = 525.0, 350.0, 150.0, 0.92, 24.0
+#: The agents agentattach drops, by where, each the first of its list that
+#: attaches there (the catalog's hooks), as the 1x tour chose them.
+ATTACH_PREFERENCES = (("node", ("agent.curio.researcher@1",)),
+                      ("connection", ("agent.curio.node-builder@1",)),
+                      ("canvas", ("agent.curio.dataflow-builder@1",)))
+
+
+def node(role: str, inside: str = "") -> str:
+    """The node of *role* (its id filled in by each take), or *inside* it."""
+    return f'.react-flow__node[data-id="%%{role}%%"]' + (f" {inside}" if inside else "")
+
+
+def confirm(label: str) -> str:
+    """The open dialog's button *label*."""
+    return f'{MODAL} button:text-is("{label}")'
+
+
+def account(page, ctx, *, dataflow: str | None = None, dataset: bool = False) -> str | None:
+    """A fresh account signed in, the copies of the examples its first sign-in
+    seeds settled (they load the server while they come in), and its four
+    agents there; with *dataflow*, a saved empty dataflow of that name, the
+    agents in it as every save puts them, and its id; with *dataset*, ACS
+    Neighborhood Profile added to it."""
+    from ..utils import api_json
+
+    sign_in(page, ctx)
+    ctx.notes["dataflows"] = len(listing(ctx))
+    deadline = time.monotonic() + 60
+    while True:
+        agents = (api_json(f"{ctx.backend}/api/agents/imports", ctx.token) or {}).get("agents") or []
+        if len(agents) >= 4:
+            break
+        assert time.monotonic() < deadline, f"the account has {len(agents)} agents, not the four every account starts with"
+        time.sleep(1)
+    if dataflow is None:
+        return None
+    made = api_json(f"{ctx.backend}/api/testing/stub-project", ctx.token, method="POST",
+                    payload={"username": ctx.username, "name": dataflow})
+    project = made["id"]
+    ctx.notes["project"] = project
+    if dataset:
+        api_json(f"{ctx.backend}/api/dataflows/{project}/datasets/install", ctx.token, method="POST",
+                 payload={"datasetId": DATASET}, timeout=120)
+    return project
+
+
+def warm_sandbox(ctx) -> dict:
+    """One small run of node code through the backend, off camera, so the
+    first Play on camera does not pay for the sandbox's first run."""
+    from ..utils import api_json
+
+    t0 = time.monotonic()
+    try:
+        api_json(f"{ctx.backend}/processPythonCode", ctx.token, method="POST",
+                 payload={"code": "return 1\n", "nodeType": PYTHON_TYPE, "nodeId": "guide-warm-up"}, timeout=180)
+        return {"seconds": round(time.monotonic() - t0, 1)}
+    except Exception as exc:  # a warm-up that fails only leaves the sandbox cold
+        return {"seconds": round(time.monotonic() - t0, 1), "error": repr(exc)[:300]}
+
+
+def still_box(page, selector: str, *, limit: float = 10.0) -> dict:
+    """*selector*'s box once two reads 0.2 s apart agree."""
+    deadline = time.monotonic() + limit
+    last = None
+    while True:
+        box = page.evaluate(BOX_OF_JS, selector)
+        if box is not None and box == last:
+            return {"x": box[0], "y": box[1], "width": box[2], "height": box[3]}
+        assert time.monotonic() < deadline, f"{selector} did not hold still within {limit:.0f} s: {box}"
+        last = box
+        time.sleep(0.2)
+
+
+def lay_out(page) -> dict:
+    """Where build's two nodes go, read off camera on the open dataflow, in
+    CSS pixels: the loader just below the Data Catalog palette's panel
+    (opened, measured and closed again), the Python node GAP to its right,
+    both as large as the window holds, and the canvas zoomed to that size, at
+    once. Lineage and agentattach make build's dataflow at the same places."""
+    from ..utils import close_tools_palette, open_tools_palette, settled_viewport
+
+    open_tools_palette(page, "datasets")
+    page.locator(DATASET_ROW).wait_for(state="visible", timeout=30000)
+    panel = still_box(page, '[role="region"][aria-label="Dataset palette"]')
+    close_tools_palette(page, "datasets")
+    pane = still_box(page, PANE)
+    left, top = panel["x"] + 14, panel["y"] + panel["height"] + 24
+    right, bottom = pane["x"] + pane["width"] - 16, pane["y"] + pane["height"] - 12
+    zoom = round(min(MAX_ZOOM, (right - left - GAP) / (2 * NODE_W), (bottom - top) / NODE_H), 3)
+    assert zoom >= 0.55, f"build's two nodes would be shown at zoom {zoom}: panel {panel}, pane {pane}"
+    viewport = page.evaluate(ZOOM_JS, {"zoom": zoom})
+    assert not viewport.get("error"), f"the canvas could not be zoomed: {viewport}"
+    settled_viewport(page)
+    return {"zoom": zoom, "pane": [pane["x"], pane["y"]], "panel": panel, "loader": [left, top],
+            "python": [round(left + NODE_W * zoom + GAP, 1), top]}
+
+
+def build_off_camera(page, scene, layout: dict) -> None:
+    """Build's dataflow made off camera where build makes it on camera: ACS
+    Neighborhood Profile's loader and a Python Computation at build's two
+    places, wired, the Python node holding CODE, and saved; their ids in
+    scene.ids. Through the e2e suite's helpers, as setup may."""
+    from ..utils import (close_tools_palette, connect_nodes, dismiss_toasts, drag_builtin_to_canvas, drag_to_canvas,
+                         open_tools_palette, save_dataflow, set_node_code)
+    from ..utils.canvas_authoring import CANVAS_DROP_TARGET
+
+    drop = page.locator(CANVAS_DROP_TARGET).bounding_box()
+
+    def at(point):
+        return (point[0] - drop["x"], point[1] - drop["y"])
+
+    open_tools_palette(page, "datasets")
+    loader = drag_to_canvas(page, page.locator(DATASET_GRIP), at=at(layout["loader"]))
+    close_tools_palette(page, "datasets")
+    python = drag_builtin_to_canvas(page, PYTHON_TILE, at=at(layout["python"]))
+    connect_nodes(page, loader, python)
+    edges = [e for e in page.evaluate(EDGES_JS) if e["source"] == loader and e["target"] == python]
+    assert len(edges) == 1, f"the loader and the Python node are wired by {edges}"
+    set_node_code(page, python, CODE)
+    save_dataflow(page)
+    dismiss_toasts(page)
+    scene.ids.update(loader=loader, python=python, edge=edges[0]["id"])
+
+
 class Scene:
     """One scene. A fresh instance serves each take, so what its checks keep
     (``self.state``) is that take's."""
@@ -192,10 +568,30 @@ class Scene:
     #: begun with less left of the run's time.
     take_seconds = 300.0
     start = BARE
+    #: The guide's clips cut from a take, as the plan's "Cut into" column
+    #: names them: (clip, planned seconds) for the whole take, or (clip,
+    #: seconds, the step it starts at, the step it ends with). take.json
+    #: gives each as measured (takes.windows).
+    windows: tuple = ()
 
     def __init__(self):
         self.state: dict = {}
         self.notes: dict = {}
+        #: The nodes this take made, by role: what ``%%role%%`` in a target's
+        #: selector stands for (driver.Driver.selector_of).
+        self.ids: dict = {}
+
+    def steady(self, page, key: str, selector: str, *, held: float = 0.0):
+        """*selector*'s box once reads a poll apart have agreed for *held*
+        seconds (two reads at least), else None: a drawer that slides in or
+        a node that grows is not aimed at yet."""
+        box = page.evaluate(BOX_OF_JS, fill(selector, self.ids))
+        t = time.monotonic()
+        last = self.state.get(f"box:{key}")
+        same = last is not None and box is not None and last[0] == box and t - last[2] < 0.3
+        since = last[1] if same else t
+        self.state[f"box:{key}"] = (box, since, t)
+        return box if same and t - since >= held else None
 
     def setup(self, page, ctx) -> None:
         raise NotImplementedError
@@ -208,6 +604,58 @@ class Scene:
         if fn is None:
             raise KeyError(f"the {self.name} scene has no check {name!r}")
         return fn(page, args or {})
+
+    # Checks the scenes share, each truthy once its state holds and is still.
+
+    def check_region_open(self, page, args):
+        """The tool palette *region* shows, still, with *has* in it."""
+        if args.get("has") and not page.evaluate(SHOWN_JS, fill(args["has"], self.ids)):
+            return None
+        return self.steady(page, f"region {args['region']}", f'[role="region"][aria-label="{args["region"]}"]')
+
+    def check_region_closed(self, page, args):
+        return not page.evaluate(SHOWN_JS, f'[role="region"][aria-label="{args["region"]}"]')
+
+    def check_drawer_open(self, page, args):
+        """The catalog drawer *root* presented, its panel still, listing at
+        least *cards* cards."""
+        got = page.evaluate(DRAWER_JS, args["root"])
+        if not got or got["hidden"] or not got["presented"] or got["cards"] < args.get("cards", 1):
+            return None
+        last, self.state["drawer"] = self.state.get("drawer"), (got["box"], time.monotonic())
+        return got if last and last[0] == got["box"] and time.monotonic() - last[1] < 0.3 else None
+
+    def check_drawer_closed(self, page, args):
+        """The catalog drawer *root* gone, its panel still where it went, and
+        *then* still on screen."""
+        got = page.evaluate(DRAWER_JS, args["root"])
+        if got and (not got["hidden"] or got["presented"]):
+            return None
+        if got and got["box"]:
+            last, self.state["drawer"] = self.state.get("drawer"), (got["box"], time.monotonic())
+            if not (last and last[0] == got["box"] and time.monotonic() - last[1] < 0.3):
+                return None
+        return self.steady(page, "then", args["then"]) if args.get("then") else True
+
+    def check_confirm_open(self, page, args):
+        """The dialog that asks to confirm with *label*, still and ready."""
+        got = page.evaluate(CONFIRM_JS, args["label"])
+        if not got or got["disabled"]:
+            return None
+        last, self.state["confirm"] = self.state.get("confirm"), (got["box"], time.monotonic())
+        return got if last and last[0] == got["box"] and time.monotonic() - last[1] < 0.3 else None
+
+    def check_menu_open(self, page, args):
+        return page.evaluate(MENU_JS, args["label"]) and page.evaluate(OPEN_MENUS_JS) == [f"{args['label']} menu"]
+
+    def check_card_listed(self, page, args):
+        """The card *card* listed and still in the drawer *root*, which lists
+        as many cards as the read before (a search's answer in)."""
+        got = page.evaluate(DRAWER_JS, args["root"])
+        count = got["cards"] if got else -1
+        last, self.state["cards"] = self.state.get("cards"), count
+        box = self.steady(page, "card", args["card"])
+        return {"box": box, "cards": count} if box and last == count else None
 
 
 class Canvas(Scene):
@@ -394,4 +842,466 @@ class Shadows(Scene):
             d.still(still, {"node": node_box(node)}, name=f"still of the {still} map")
 
 
-SCENES = {scene.name: scene for scene in (Canvas, Autark, Shadows)}
+def saved_versions(backend: str, token: str, project: str) -> int:
+    """How many saved versions the dataflow's history holds."""
+    from ..utils import api_json
+
+    got = api_json(f"{backend}/api/projects/{project}/history", token)
+    versions = got.get("versions") if isinstance(got, dict) else got
+    return sum(1 for v in versions or [] if isinstance(v, dict) and v.get("kind") == "saved")
+
+
+def agents_in(ctx, project: str) -> list[str]:
+    """The agents the dataflow holds."""
+    from ..utils import api_json
+
+    got = api_json(f"{ctx.backend}/api/agents/projects/{project}", ctx.token) or {}
+    return [a.get("dirName") for a in got.get("agents") or []]
+
+
+class DataCatalog(Scene):
+    """Browse Data Catalog from the Tools panel's Data Catalog palette; ACS
+    Neighborhood Profile's card, found with the search; Add to project,
+    confirmed; the dataset in the palette, named by its tooltip."""
+
+    name = "datacatalog"
+    take_seconds = 240.0
+    windows = (("data-catalog/datacatalog", 17.0),)
+
+    def setup(self, page, ctx) -> None:
+        from ..utils import dismiss_toasts
+
+        project = account(page, ctx, dataflow=DATAFLOW)
+        open_dataflow(page, ctx, project, [])
+        dismiss_toasts(page)
+
+    def record(self, d) -> None:
+        d.click(T(TRIGGER.format("datasets"), "Data Catalog palette"), name="open the Data Catalog palette",
+                wait=("region_open", {"region": "Dataset palette"}), hold=HOLD_OPENED)
+        d.click(T('#datasets-palette button:has-text("Browse Data Catalog")', "Browse Data Catalog +"),
+                name="Browse Data Catalog", wait=("drawer_open", {"root": DATA_DRAWER}), hold=HOLD_OPENED)
+        d.click(T(f'{DATA_DRAWER} input[type="search"]', "the Data Catalog's search"), name="click into the search",
+                hold=REST)
+        d.type("acs", name="search for acs", wait=("card_listed", {"root": DATA_DRAWER, "card": DATASET_CARD}),
+               hold=HOLD_RESULT)
+        d.move(T(DATASET_CARD, f"{DATASET_TITLE}'s card"), name=f"{DATASET_TITLE}'s card", at=(0.55, 0.3),
+               hold=HOLD_RESULT)
+        d.click(T(f'{DATASET_CARD} button:has-text("Add to project")', "Add to project"), name="Add to project",
+                wait=("confirm_open", {"label": "Add to project"}), hold=HOLD_OPENED)
+        d.click(T(confirm("Add to project"), "the dialog's Add to project"), name="confirm Add to project",
+                wait="dataset_added", hold=HOLD_RESULT)
+        d.click(T(f'{DATA_DRAWER} button[aria-label="Close Data Catalog drawer"]', "close the Data Catalog"),
+                name="close the Data Catalog", wait=("drawer_closed", {"root": DATA_DRAWER, "then": DATASET_ROW}),
+                hold=HOLD_RESULT)
+        d.move(T(DATASET_ROW, f"{DATASET_TITLE} in the palette"), name="the dataset in the Tools panel",
+               tooltip=DATASET_TITLE, hold=HOLD_RESULT)
+        d.wait("no_toast", name="the toasts gone")
+
+    def check_dataset_added(self, page, args):
+        """ACS Neighborhood Profile in the project: its card offers Remove
+        from project, and the dialog is gone."""
+        if page.evaluate(MODALS_JS) or "Remove from project" not in (page.evaluate(BUTTONS_JS, DATASET_CARD) or []):
+            return None
+        return self.steady(page, "card", DATASET_CARD)
+
+
+class Build(Scene):
+    """A dataflow built: ACS Neighborhood Profile dragged from the Data
+    Catalog palette onto the canvas becomes a Data Loading node, open on its
+    Data box; a Python Computation tile dragged beside it and a wire drawn;
+    its Functions list opened and its code typed under it with real keys;
+    Play on each node; File > Save dataflow saves a version."""
+
+    name = "build"
+    take_seconds = 360.0
+    windows = (("dataflows/build", 45.0),)
+
+    def setup(self, page, ctx) -> None:
+        from ..utils import dismiss_toasts
+
+        project = account(page, ctx, dataflow=DATAFLOW, dataset=True)
+        ctx.notes["warm_up"] = warm_sandbox(ctx)
+        open_dataflow(page, ctx, project, [])
+        self.state["layout"] = ctx.notes["layout"] = lay_out(page)
+        self.state["api"] = (ctx.backend, ctx.token, project)
+        self.state["saved_before"] = saved_versions(ctx.backend, ctx.token, project)
+        dismiss_toasts(page)
+
+    def record(self, d) -> None:
+        lay = self.state["layout"]
+        px, py = lay["pane"]
+        canvas = T(PANE, "the canvas")
+        d.click(T(TRIGGER.format("datasets"), "Data Catalog palette"), name="open the Data Catalog palette",
+                wait=("region_open", {"region": "Dataset palette", "has": DATASET_GRIP}), hold=HOLD_OPENED)
+        d.drag(T(DATASET_GRIP, f"{DATASET_TITLE}'s handle"), canvas, name="drag the dataset onto the canvas",
+               drop_at=(0, 0, lay["loader"][0] - px, lay["loader"][1] - py), how="dnd",
+               wait={"check": "node_dropped", "limit": 30,
+                     "args": {"type": LOADER_TYPE, "role": "loader", "at": lay["loader"], "dataset": DATASET}})
+        d.click(T(TRIGGER.format("builtin"), "Built-in palette"), name="open the Built-in palette",
+                wait=("region_open", {"region": "Built-in palette", "has": PYTHON_TILE}), hold=HOLD_OPENED)
+        d.drag(T(PYTHON_TILE, "the Python Computation tile"), canvas, name="drag a Python Computation beside it",
+               drop_at=(0, 0, lay["python"][0] - px, lay["python"][1] - py), how="dnd",
+               wait={"check": "node_dropped", "limit": 30,
+                     "args": {"type": PYTHON_TYPE, "role": "python", "at": lay["python"]}})
+        d.click(T(TRIGGER.format("builtin"), "Built-in palette"), name="close the Built-in palette",
+                wait=("region_closed", {"region": "Built-in palette"}), hold=HOLD_RESULT)
+        # The wire is scored along the row of the pointer: the two handles
+        # must share it.
+        handles = d.page.evaluate(HANDLES_JS, {"source": self.ids["loader"], "target": self.ids["python"]})
+        self.notes["handles"] = handles
+        if not handles["out"] or not handles["in"] or abs(handles["out"]["y"] - handles["in"]["y"]) > 6:
+            raise TakeFailed(f"the loader's output and the Python node's input are not on one row: {handles}")
+        d.drag(T(node("loader", '.react-flow__handle[data-handleid="out"]'), "the loader's output"),
+               T(node("python", '.react-flow__handle[data-handleid="in"]'), "the Python node's input"),
+               name="draw a wire from the loader to the Python node", how="pointer", wait="wired", hold=HOLD_RESULT)
+        tab = d.page.evaluate(CODE_TAB_JS, self.ids["python"])
+        if tab and not tab["active"]:
+            d.click(T(node("python", '.nav-link[data-rr-ui-event-key="code"]'), "the Python node's Code tab"),
+                    name="its Code tab", wait=("tab_active", {"role": "python"}), hold=HOLD_RESULT)
+        d.click(T(node("python", '[data-widget-strip] [data-strip-category="functions"]'), "its Functions"),
+                name="open its Functions list", wait=("strip_open", {"role": "python", "category": "functions"}),
+                hold=HOLD_OPENED)
+        d.click(T(node("python", ".monaco-editor .view-lines"), "its code editor"), at=(0.4, 0, 0, 8),
+                name="click into its code", wait=("editor_focused", {"role": "python"}), hold=REST)
+        d.type(CODE, code=True, name="type its code",
+               wait={"check": "code_is", "args": {"role": "python", "code": CODE}, "limit": 15}, hold=HOLD_RESULT)
+        d.click(T(node("loader", PLAY), "the loader's Play"), name="play the loader",
+                wait={"check": "node_done", "args": {"role": "loader"}, "limit": 180}, hold=HOLD_OPENED)
+        d.click(T(node("python", PLAY), "the Python node's Play"), name="play the Python node",
+                wait={"check": "node_done", "args": {"role": "python"}, "limit": 180}, hold=HOLD_OPENED)
+        d.click(T(MENU.format("File"), "File menu"), name="open the File menu", wait=("menu_open", {"label": "File"}),
+                hold=HOLD_OPENED)
+        d.click(T('button:text-is("Save dataflow")', "Save dataflow"), name="File > Save dataflow",
+                wait={"check": "saved_version", "args": {}, "limit": 60}, hold=HOLD_RESULT)
+        d.wait("no_toast", name="the toasts gone")
+
+    def check_node_dropped(self, page, args):
+        """The one node of *type*, still, at the point it was let go (within
+        DROP_SLACK), its id kept as *role*'s; a loader's widget holding
+        *dataset*; *ready* shown in it."""
+        nodes = page.evaluate(NODES_JS, args["type"]) or []
+        if len(nodes) != 1 or not nodes[0]["box"]:
+            return None
+        found = nodes[0]
+        self.ids[args["role"]] = found["id"]
+        x, y = found["box"][0], found["box"][1]
+        if abs(x - args["at"][0]) > DROP_SLACK or abs(y - args["at"][1]) > DROP_SLACK:
+            raise AssertionError(f"the node landed at ({x:.0f}, {y:.0f}), not where it was let go, "
+                                 f"({args['at'][0]:.0f}, {args['at'][1]:.0f})")
+        if args.get("dataset") and page.evaluate(WIDGET_JS, {"nodeId": found["id"], "name": "data"}) != args["dataset"]:
+            return None
+        if args.get("ready") and not page.evaluate(SHOWN_JS, fill(args["ready"], self.ids)):
+            return None
+        box = self.steady(page, args["role"], node(args["role"]), held=0.3)
+        return {"id": found["id"], "box": box} if box else None
+
+    def check_wired(self, page, args):
+        """The wire from the loader to the Python node, and the Python node's
+        chip categories still: an input puts its own before Functions."""
+        edges = [e for e in page.evaluate(EDGES_JS)
+                 if e["source"] == self.ids.get("loader") and e["target"] == self.ids.get("python")]
+        if len(edges) != 1:
+            return None
+        self.ids["edge"] = edges[0]["id"]
+        strip = node("python", '[data-widget-strip] [data-strip-category="functions"]')
+        if page.evaluate(SHOWN_JS, fill(strip, self.ids)) and not self.steady(page, "strip", strip, held=0.6):
+            return None
+        return edges[0]
+
+    def check_tab_active(self, page, args):
+        tab = page.evaluate(CODE_TAB_JS, self.ids[args["role"]])
+        return bool(tab and tab["active"]) and self.steady(page, "editor", node(args["role"], ".monaco-editor"))
+
+    def check_strip_open(self, page, args):
+        """The node's chips of *category* shown, and its code editor still
+        below them."""
+        if not page.evaluate(SHOWN_JS, fill(node(args["role"], f'[data-strip-chips="{args["category"]}"]'), self.ids)):
+            return None
+        return self.steady(page, "editor", node(args["role"], ".monaco-editor .view-lines"), held=0.3)
+
+    def check_editor_focused(self, page, args):
+        got = page.evaluate(EDITOR_JS, self.ids[args["role"]])
+        return got if got and got["focus"] and got["value"] == "" else None
+
+    def check_code_is(self, page, args):
+        got = page.evaluate(EDITOR_JS, self.ids[args["role"]]) or {}
+        value = got.get("value")
+        if value == args["code"]:
+            return {"lines": value.count("\n") + 1}
+        if value is not None and not args["code"].startswith(value):
+            raise AssertionError(f"the editor holds {value!r}")
+        return None
+
+    def check_node_done(self, page, args):
+        """The node's run done, its output still."""
+        status = page.evaluate(STATUS_JS, self.ids[args["role"]])
+        if status == "error":
+            raise AssertionError(f"the {args['role']} node's run ended in an error")
+        if status != "done":
+            return None
+        output = node(args["role"], '[data-curio-node-output="true"]')
+        shown = output if page.evaluate(SHOWN_JS, fill(output, self.ids)) else node(args["role"])
+        return self.steady(page, f"output {args['role']}", shown)
+
+    def check_saved_version(self, page, args):
+        """A version saved: the history holds one saved version more, the
+        save icon reads saved, and the File menu is closed."""
+        if page.evaluate(OPEN_MENUS_JS) or page.evaluate(SAVE_STATE_JS) != "saved":
+            return None
+        backend, token, project = self.state["api"]
+        count = saved_versions(backend, token, project)
+        return {"saved_versions": count} if count > self.state["saved_before"] else None
+
+
+class Lineage(Scene):
+    """The dataset's details on its Lineage tab, from the top bar's Data
+    Catalog: the saved dataflow's Python node, which reads it, listed as its
+    consumer. What shows a path on this machine is blurred in the clip."""
+
+    name = "lineage"
+    take_seconds = 240.0
+    windows = (("data-catalog/lineage", 12.0),)
+
+    def setup(self, page, ctx) -> None:
+        from ..utils import api_json, dismiss_toasts
+
+        project = account(page, ctx, dataflow=DATAFLOW, dataset=True)
+        open_dataflow(page, ctx, project, [])
+        ctx.notes["layout"] = layout = lay_out(page)
+        build_off_camera(page, self, layout)
+        ctx.notes["ids"] = dict(self.ids)
+        # The server's usage of the dataset, read from the saved dataflow,
+        # names the Python node, as the tab's dataflow list will.
+        deadline = time.monotonic() + 60
+        while True:
+            usage = api_json(f"{ctx.backend}/api/datasets/{DATASET}/usage", ctx.token) or {}
+            named = [n.get("nodeId") for flow in usage.get("dataflows") or [] for n in flow.get("nodes") or []]
+            if self.ids["python"] in named:
+                break
+            assert time.monotonic() < deadline, f"the dataset's usage does not name the saved Python node: {usage}"
+            time.sleep(1)
+        dismiss_toasts(page)
+
+    def record(self, d) -> None:
+        d.click(T(CATALOGS.format("Data Catalog"), "Data Catalog"), name="open the Data Catalog",
+                wait=("drawer_open", {"root": DATA_DRAWER}), hold=HOLD_OPENED)
+        d.click(T(f'{DATA_DRAWER} nav[aria-label="Data Catalog sections"] button:has-text("In project")', "In project"),
+                name="its In project tab", wait=("card_listed", {"root": DATA_DRAWER, "card": DATASET_CARD}),
+                hold=HOLD_RESULT)
+        d.click(T(f'{DATASET_CARD} button[aria-label^="View {DATASET_TITLE} ("]', f"{DATASET_TITLE}'s details"),
+                name="open the dataset's details", wait="details_open", hold=HOLD_OPENED)
+        d.click(T('nav[aria-label="Dataset detail sections"] button:has-text("Lineage")', "Lineage"),
+                name="its Lineage tab", wait="lineage_shown", hold=2.5)
+        d.wait("no_toast", name="the toasts gone")
+
+    def check_details_open(self, page, args):
+        if not page.evaluate(SHOWN_JS, 'nav[aria-label="Dataset detail sections"]'):
+            return None
+        return self.steady(page, "details", 'section[aria-label="Dataset content"]')
+
+    def check_lineage_shown(self, page, args):
+        """The Lineage tab lists the Python node as the one consumer, still;
+        the boxes of what shows a path go to the clip's blur."""
+        got = page.evaluate(LINEAGE_JS)
+        if not got or "Consumed by (1)" not in got["text"] or not any("Python Computation" in c for c in got["consumers"]):
+            return None
+        if not self.steady(page, "lineage", 'section[aria-label="Dataset content"]'):
+            return None
+        return {"consumers": got["consumers"], "blur": got["paths"]}
+
+
+class AgentCatalog(Scene):
+    """The Agent Catalog drawer on a new dataflow lists, under In project,
+    the four agents already in it; one agent's details show its tools and
+    skills; Remove from project, then Add to project brings it back."""
+
+    name = "agentcatalog"
+    take_seconds = 300.0
+    windows = (("ai-agents/agentcatalog", 30.0),)
+
+    def setup(self, page, ctx) -> None:
+        from ..utils import api_json, dismiss_toasts
+
+        project = account(page, ctx, dataflow=DATAFLOW)
+        inside = agents_in(ctx, project)
+        assert len(inside) >= 4, f"the new dataflow holds {inside}, not the account's four agents"
+        cards = api_json(f"{ctx.backend}/api/agents/catalog", ctx.token)["items"]
+        # One that no other agent requires: Remove takes it out alone.
+        required = {r["coord"] for card in cards for r in card.get("requiresAgents") or []}
+        free = [c for c in cards if c.get("dirName") in inside and c["dirName"] not in required]
+        assert free, f"every agent in the dataflow is one another requires: {inside}"
+        chosen = next((c for c in free if c["dirName"] == "agent.curio.researcher@1"), free[0])
+        self.state["agent"] = ctx.notes["agent"] = {"coord": chosen["dirName"], "name": chosen.get("name")}
+        self.state["api"] = (ctx.backend, ctx.token, project)
+        ctx.notes["in_dataflow"] = inside
+        open_dataflow(page, ctx, project, [])
+        dismiss_toasts(page)
+
+    def record(self, d) -> None:
+        coord, name = self.state["agent"]["coord"], self.state["agent"]["name"]
+        card = f'{AGENT_DRAWER} article[data-agent-coord="{coord}"]'
+        scopes = f'{AGENT_DRAWER} nav[aria-label="Agent catalog scopes"]'
+        d.click(T(CATALOGS.format("Agent Catalog"), "Agent Catalog"), name="open the Agent Catalog",
+                wait=("drawer_open", {"root": AGENT_DRAWER}), hold=HOLD_OPENED)
+        d.click(T(f'{scopes} button:has-text("In project")', "In project"), name="its In project tab",
+                wait=("agents_listed", {"scope": "In project", "count": 4}), hold=HOLD_OPENED)
+        d.click(T(f'{card} button[aria-label="View {name} details"]', f"{name}'s details"),
+                name=f"open {name}'s details", wait="agent_details_open", hold=HOLD_OPENED)
+        # Down to its skills, past its tools, when they are below the fold.
+        got = d.page.evaluate(SKILLS_JS)
+        self.notes["details"] = got
+        reach = got["skills"]["y"] - (got["modal"]["y"] + got["modal"]["h"] * 0.3) if got else 0
+        if got and got["skills"]["y"] + 60 > got["modal"]["y"] + got["modal"]["h"]:
+            ticks = min(15, max(1, -(-int(reach) // int(WHEEL_NOTCH_CSS))))
+            d.scroll(T(f'{MODAL}:has([data-curio-agent-skills="true"])', f"{name}'s details"), ticks, at=(0.5, 0.7),
+                     name="scroll down to its skills", wait="skills_in_view", hold=HOLD_OPENED)
+        d.click(T(f'{MODAL} > button[aria-label="Close"]', "close the details"), name="close the details",
+                wait="agent_details_closed", hold=HOLD_RESULT)
+        d.click(T(f'{card} button:has-text("Remove from project")', "Remove from project"),
+                name=f"Remove {name} from project", wait=("confirm_open", {"label": "Remove"}), hold=HOLD_OPENED)
+        d.click(T(confirm("Remove"), "the dialog's Remove"), name="confirm Remove",
+                wait=("agents_listed", {"scope": "In project", "count": 3, "without": coord}), hold=HOLD_RESULT)
+        d.click(T(f'{scopes} button:has-text("Browse all")', "Browse all"), name="its Browse all tab",
+                wait=("agent_offers_add", {"coord": coord}), hold=HOLD_RESULT)
+        d.click(T(f'{card} button:has-text("Add to project")', "Add to project"), name=f"Add {name} to project",
+                wait=("confirm_open", {"label": "Add to project"}), hold=HOLD_OPENED)
+        d.click(T(confirm("Add to project"), "the dialog's Add to project"), name="confirm Add to project",
+                wait=("agent_in_project", {"coord": coord}), hold=HOLD_RESULT)
+        d.click(T(f'{scopes} button:has-text("In project")', "In project"), name="back to In project",
+                wait=("agents_listed", {"scope": "In project", "count": 4}), hold=HOLD_OPENED)
+        d.wait("no_toast", name="the toasts gone")
+
+    def check_agents_listed(self, page, args):
+        """The drawer's *scope* tab pressed, listing *count* agents (without
+        *without*), the same ones as the read before, the list still."""
+        got = page.evaluate(AGENT_CARDS_JS, AGENT_DRAWER)
+        if not got or got["scope"] != args["scope"] or len(got["coords"]) != args["count"]:
+            return None
+        if args.get("without") in got["coords"] or page.evaluate(MODALS_JS):
+            return None
+        last, self.state["coords"] = self.state.get("coords"), got["coords"]
+        return got if last == got["coords"] and self.steady(page, "list", f"{AGENT_DRAWER} aside") else None
+
+    def check_agent_details_open(self, page, args):
+        if not page.evaluate(SKILLS_JS):
+            return None
+        return self.steady(page, "details", f'{MODAL}:has([data-curio-agent-skills="true"])')
+
+    def check_skills_in_view(self, page, args):
+        got = page.evaluate(SKILLS_JS)
+        if not got or not (got["modal"]["y"] <= got["skills"]["y"] <= got["modal"]["y"] + got["modal"]["h"] - 60):
+            return None
+        return self.steady(page, "skills", f'{MODAL} [data-curio-agent-skills="true"]')
+
+    def check_agent_details_closed(self, page, args):
+        return not page.evaluate(MODALS_JS)
+
+    def check_agent_offers_add(self, page, args):
+        got = page.evaluate(AGENT_CARDS_JS, AGENT_DRAWER)
+        card = f'{AGENT_DRAWER} article[data-agent-coord="{args["coord"]}"]'
+        if not got or got["scope"] != "Browse all":
+            return None
+        if not any(text.startswith("Add to project") for text in page.evaluate(BUTTONS_JS, card) or []):
+            return None
+        return self.steady(page, "card", card)
+
+    def check_agent_in_project(self, page, args):
+        card = f'{AGENT_DRAWER} article[data-agent-coord="{args["coord"]}"]'
+        if page.evaluate(MODALS_JS) or "Remove from project" not in (page.evaluate(BUTTONS_JS, card) or []):
+            return None
+        backend, token, project = self.state["api"]
+        if args["coord"] not in agents_in(SimpleNamespace(backend=backend, token=token), project):
+            return None
+        return self.steady(page, "card", card)
+
+
+class AgentAttach(Scene):
+    """From the Agents palette, one agent dragged onto the Python node, one
+    onto the wire and one onto the empty canvas, each attach confirmed, on
+    build's dataflow made off camera."""
+
+    name = "agentattach"
+    take_seconds = 300.0
+    windows = (("ai-agents/agentattach", 32.0),)
+
+    def setup(self, page, ctx) -> None:
+        from ..utils import api_json
+
+        project = account(page, ctx, dataflow=DATAFLOW, dataset=True)
+        inside = agents_in(ctx, project)
+        assert len(inside) >= 4, f"the new dataflow holds {inside}, not the account's four agents"
+        cards = {c["dirName"]: c for c in api_json(f"{ctx.backend}/api/agents/catalog", ctx.token)["items"]}
+        # Each place's agent: the first of its list that attaches there, the
+        # connection's chosen first since the fewest agents take it.
+        plan, used = {}, set()
+        for kind, preferred in sorted(ATTACH_PREFERENCES, key=lambda entry: entry[0] != "connection"):
+            fits = [c for c in dict.fromkeys((*preferred, *inside))
+                    if c in inside and c not in used and kind in ((cards.get(c) or {}).get("hooks") or [])]
+            assert fits, f"no agent in the dataflow attaches to a {kind}: " + str(
+                {c: (cards.get(c) or {}).get("hooks") for c in inside})
+            used.add(fits[0])
+            plan[kind] = {"kind": kind, "coord": fits[0], "name": (cards.get(fits[0]) or {}).get("name") or fits[0]}
+        self.state["plan"] = ctx.notes["plan"] = [plan[kind] for kind, _ in ATTACH_PREFERENCES]
+        self.state["api"] = (ctx.backend, ctx.token, project)
+        open_dataflow(page, ctx, project, [])
+        ctx.notes["layout"] = layout = lay_out(page)
+        build_off_camera(page, self, layout)
+        ctx.notes["ids"] = dict(self.ids)
+
+    def record(self, d) -> None:
+        d.click(T(TRIGGER.format("agents"), "Agents palette"), name="open the Agents palette",
+                wait=("region_open", {"region": "Agent palette", "has": "#agents-palette [data-agent-coord]"}),
+                hold=HOLD_OPENED)
+        # Where each drop goes, read off camera: on the node, a point that
+        # takes no drop of its own (its code editor would); on the wire, its
+        # middle, between the two handles on one row.
+        quiet = d.page.evaluate(QUIET_POINT_JS, self.ids["python"])
+        handles = d.page.evaluate(HANDLES_JS, {"source": self.ids["loader"], "target": self.ids["python"]})
+        self.notes.update(node_point=quiet, handles=handles)
+        if not quiet:
+            raise TakeFailed(f"the Python node shows no point that would hand a drop to the canvas: {quiet}")
+        if not handles["out"] or not handles["in"] or abs(handles["out"]["y"] - handles["in"]["y"]) > 6:
+            raise TakeFailed(f"the wire's two ends are not on one row: {handles}")
+        middle = {"x": (handles["out"]["x"] + handles["in"]["x"]) / 2, "y": handles["in"]["y"]}
+        there = d.page.evaluate(EDGE_AT_JS, middle)
+        self.notes["wire_point"] = {**middle, "there": there}
+        if not (there or "").startswith("rf__edge-"):
+            raise TakeFailed(f"the wire's middle {middle} is under {there}, not the wire")
+        drops = {"node": (T(node("python"), "the Python node"), (0, 0, quiet["dx"], quiet["dy"])),
+                 "connection": (T(node("python", '.react-flow__handle[data-handleid="in"]'), "the wire"),
+                                (0.5, 0.5, middle["x"] - handles["in"]["x"], 0)),
+                 "canvas": (BARE, (0.5, 0.5))}
+        for agent in self.state["plan"]:
+            drop, drop_at = drops[agent["kind"]]
+            d.drag(T(f'#agents-palette [data-agent-coord="{agent["coord"]}"] > div[draggable="true"]',
+                     f"{agent['name']}'s handle"), drop,
+                   name=f"drag {agent['name']} onto the {'wire' if agent['kind'] == 'connection' else agent['kind']}",
+                   drop_at=drop_at, how="dnd",
+                   wait={"check": "attached", "args": {"coord": agent["coord"], "kind": agent["kind"]}, "limit": 30})
+        d.click(T(TRIGGER.format("agents"), "Agents palette"), name="close the Agents palette",
+                wait=("region_closed", {"region": "Agent palette"}), hold=HOLD_RESULT)
+        d.wait("no_toast", name="the toasts gone")
+
+    def check_attached(self, page, args):
+        """The agent attached where it was let go: Curio says so, and the
+        dataflow's attachments hold it on that node, connection or canvas."""
+        from ..utils import api_json
+
+        where = {"node": "the node", "connection": "the connection", "canvas": "the canvas"}[args["kind"]]
+        if not page.evaluate(TOAST_SAYS_JS, f"Agent attached to {where}."):
+            return None
+        backend, token, project = self.state["api"]
+        want = {"node": self.ids.get("python"), "connection": self.ids.get("edge")}.get(args["kind"])
+        listed = (api_json(f"{backend}/api/agents/projects/{project}/attachments", token) or {}).get("attachments") or []
+        mine = [a for a in listed if a.get("coord") == args["coord"]]
+        for a in mine:
+            target = a.get("target") or {}
+            if target.get("kind") == args["kind"] and (want is None or target.get("targetId") == want):
+                return {"attachment": a.get("id"), "target": target}
+        if mine:
+            raise AssertionError(f"{args['coord']} attached to {[a.get('target') for a in mine]}, not the {args['kind']}")
+        return None
+
+
+SCENES = {scene.name: scene for scene in (Canvas, Autark, Shadows, DataCatalog, Build, Lineage, AgentCatalog,
+                                          AgentAttach)}

@@ -27,21 +27,28 @@ A step holds:
   ``name``: what it does, in plain words.
 * ``target``: ``{"selector", "name"}``, a Playwright selector and a plain
   name (a CSS selector when the step waits for a tooltip), or
-  ``{"spot": "bare"}``, the quietest point of the page.
+  ``{"spot": "bare"}``, the quietest point of the page. A selector may name
+  a node made on camera or in setup by its role, ``%%loader%%``: each take
+  fills in the id its own checks found for that role (``scene.ids``), so
+  the action file plays again on a take whose nodes have other ids.
 * ``at``: where on the target the pointer goes, ``[fx, fy]`` of its box or
   ``[fx, fy, dx, dy]`` with an offset in CSS pixels; ``glide``: the seconds
   it takes to get there on an eased path; ``rest``: the seconds it rests
   there.
 * ``tooltip``: ``{"says": text, "seconds": s}``, Curio's tooltip naming the
-  target, waited for after the rest.
+  target, waited for after the rest. A recording waits for it on every
+  icon-only control (no text of its own, a ``data-tooltip``), a drag's
+  source among them, whether the scene asked or not.
 * ``press``: how long a click holds the button down.
 * A drag's ``drop`` and ``drop_at`` (where it goes), ``press_hold`` (the
   button held still before it moves), ``drag_glide`` (the glide to the
   drop), ``settle`` (the rest before the release) and ``how``: ``pointer``
   for the app's own pointer handling, ``dnd`` for Chrome's drag and drop and
   its drag image.
-* Typing's ``text`` and ``rate``; scrolling's ``ticks``, ``direction`` and
-  ``seconds``.
+* Typing's ``text`` and ``rate``; code's ``keys`` too (``code``: true),
+  the text with no indentation after a line break, which Monaco adds
+  itself, and the one kind of step whose keys may hold Return;
+  scrolling's ``ticks``, ``direction`` and ``seconds``.
 * A camera move's ``fit`` (``{"center": node id, "zoom": z}``,
   ``{"nodes": [ids], "padding": p}`` or ``{"all": true, "padding": p}``) and
   ``seconds``: the app's own animated fit, which only a step with no camera
@@ -65,6 +72,7 @@ from __future__ import annotations
 import copy
 import json
 import math
+import re
 import time
 from pathlib import Path
 
@@ -83,6 +91,8 @@ HOLD_RESULT = 1.2
 HOLD_OPENED = 1.8
 HOLD_FIRST = 1.0
 HOLD_LAST = 2.0
+#: A prompt stays on screen this long before it is sent.
+HOLD_PROMPT = 1.5
 #: Typing, characters a second.
 TYPE_RATE = 12.0
 #: A drag: the button held still after the press, the glide to the drop
@@ -116,6 +126,20 @@ KINDS = ("move", "click", "type", "drag", "scroll", "wait", "cut", "still", "fit
 COMPARED = ("start", "acted", "released", "passed", "end")
 
 BARE = {"spot": "bare", "name": "bare page"}
+
+#: A node's role in a selector, filled in with that take's id for it.
+ROLE = re.compile(r"%%([A-Za-z_][A-Za-z0-9_]*)%%")
+
+#: ``(el) => {tooltip, text}``: the element's data-tooltip and its own text.
+LABEL_JS = r"""(el) => ({tooltip: el.getAttribute('data-tooltip'), text: (el.innerText || el.textContent || '').trim()})"""
+
+#: ``(sel) => n``: how many elements the CSS selector *sel* finds, -1 when it
+#: is not CSS (a Playwright selector).
+CSS_COUNT_JS = r"""(sel) => { try { return document.querySelectorAll(sel).length; } catch (e) { return -1; } }"""
+
+#: ``() => n``: the toasts on screen.
+TOASTS_JS = r"""() => [...document.querySelectorAll('[aria-label="Notifications"] .toast')]
+    .filter((el) => el.getClientRects().length > 0).length"""
 
 #: ``(el, {fx, fy, dx, dy}) => {...}``: the element's box, the point at
 #: (fx, fy) of it plus (dx, dy), whether the point is inside the box and the
@@ -263,6 +287,14 @@ def target(selector: str, name: str, **extra) -> dict:
     return {"selector": selector, "name": name, **extra}
 
 
+def tooltip_spec(tooltip) -> dict | None:
+    """A step's tooltip from what a scene names: none (False), the target's
+    data-tooltip (True) or text the tooltip holds (a string)."""
+    if isinstance(tooltip, str):
+        return {"says": tooltip}
+    return {} if tooltip else None
+
+
 def wait_spec(wait) -> dict | None:
     """A step's wait from what a scene names: a check's name, (name, args) or
     the spec itself."""
@@ -277,6 +309,14 @@ def wait_spec(wait) -> dict | None:
 
 def normalized(text: str | None) -> str:
     return " ".join((text or "").split())
+
+
+def monaco_keys(text: str) -> str:
+    """The keys that type *text* into a code editor: nothing after a line
+    break but the line's own text, since Monaco indents the new line itself
+    (probe_monaco.py's adjusted way, which gave the text exactly)."""
+    first, *rest = text.split("\n")
+    return "\n".join([first, *(line.lstrip(" ") for line in rest)])
 
 
 def calibrate(page, pointer, size_px: tuple[int, int], scale: float) -> dict:
@@ -341,8 +381,21 @@ class Driver:
     def screen(self, x: float, y: float) -> tuple[float, float]:
         return self.origin[0] + x * self.scale, self.origin[1] + y * self.scale
 
+    def selector_of(self, tgt: dict) -> str:
+        """*tgt*'s selector, each ``%%role%%`` in it the id this take's
+        checks or setup found for that role (``scene.ids``)."""
+        ids = getattr(self.scene, "ids", None) or {}
+
+        def fill(match):
+            role = match.group(1)
+            if role not in ids:
+                raise TakeFailed(f"{tgt.get('name')}: this take has no node for {role!r} yet; it has {sorted(ids)}")
+            return str(ids[role])
+
+        return ROLE.sub(fill, tgt["selector"])
+
     def locator(self, tgt: dict):
-        base = self.page.locator(tgt["selector"])
+        base = self.page.locator(self.selector_of(tgt))
         return base.nth(int(tgt["nth"])) if "nth" in tgt else base.first
 
     def spot(self, kind: str) -> dict:
@@ -372,7 +425,7 @@ class Driver:
         except Exception as exc:
             raise TakeFailed(f"{tgt['name']} ({tgt['selector']}) shows no box: {exc!r}"[:600]) from None
         if "nth" not in tgt:
-            count = self.page.locator(tgt["selector"]).count()
+            count = self.page.locator(self.selector_of(tgt)).count()
             if count > 1:
                 raise TakeFailed(f"{tgt['name']} ({tgt['selector']}) matches {count} elements, not one")
         fx, fy, dx, dy = (list(at or (0.5, 0.5)) + [0.0, 0.0])[:4]
@@ -473,6 +526,24 @@ class Driver:
             raise TakeFailed(f"{step.get('name')}: the pointer is on {seen['there']}, not on {tgt['name']} "
                              f"({tgt['selector']})")
 
+    def _icon_only(self, step: dict) -> None:
+        """In a recording, a target with no text of its own and a
+        data-tooltip (an icon-only control) is named by Curio's tooltip
+        before it is pressed: the step waits for it, as if the scene had
+        asked. Its selector must then be CSS that finds it first, which is
+        how the tooltip's target is read."""
+        tgt = step.get("target") or {}
+        if self.mode != "record" or step.get("tooltip") is not None or "spot" in tgt:
+            return
+        label = self.locator(tgt).evaluate(LABEL_JS)
+        if not (label.get("tooltip") or "").strip() or label.get("text"):
+            return
+        selector = self.selector_of(tgt)
+        if "nth" in tgt or self.page.evaluate(CSS_COUNT_JS, selector) != 1:
+            raise TakeFailed(f"{step.get('name')}: {tgt['name']} is an icon-only control, named by its tooltip, and "
+                             f"its selector {tgt['selector']!r} must be CSS that finds it alone")
+        step["tooltip"] = {}
+
     def _tooltip(self, step: dict, rec: dict) -> None:
         """Curio's tooltip names the target, once the pointer rests on it."""
         from ..utils import tooltips_on_screen
@@ -489,8 +560,9 @@ class Driver:
         expected = normalized(spec["says"])
         t0 = now()
         tips: list = []
+        selector = self.selector_of(tgt)
         while True:
-            tips = tooltips_on_screen(self.page, tgt["selector"])
+            tips = tooltips_on_screen(self.page, selector)
             if (len(tips) == 1 and tips[0].get("target") and expected in normalized(tips[0].get("text"))
                     and tips[0].get("inBody") and not tips[0].get("inRoot") and not tips[0].get("inViewport")):
                 break
@@ -583,11 +655,13 @@ class Driver:
 
     def _do_move(self, step, rec):
         self._approach(step, rec)
+        self._icon_only(step)
         self._tooltip(step, rec)
         self._close(step, rec, self._wait(step, rec))
 
     def _do_click(self, step, rec):
         point = self._approach(step, rec)
+        self._icon_only(step)
         self._tooltip(step, rec)
         self._press(step, rec, point)
         self._close(step, rec, self._wait(step, rec))
@@ -611,6 +685,11 @@ class Driver:
         rec["start"] = rec["marks"]["glide"][0]
         sleep_until(rec["marks"]["glide"][1] + float(step.get("rest", REST)))
         self._on_target(step, point)
+        # An icon-only source is named by its tooltip before the press,
+        # which hides it.
+        self._icon_only(step)
+        self._tooltip(step, rec)
+        self._on_target(step, point)
         sx, sy = self.screen(point["x"], point["y"])
         ex, ey = self.screen(drop["x"], drop["y"])
         if self.mode == "record":
@@ -633,11 +712,14 @@ class Driver:
         self._close(step, rec, self._wait(step, rec))
 
     def _do_type(self, step, rec):
-        text = step.get("text") or ""
-        if any(ch in text for ch in "\n\r\x1b"):
+        keys = step.get("keys", step.get("text") or "")
+        # Return breaks the lines of code typed into a code editor; anywhere
+        # else Enter and Escape are keys, and a take clicks instead.
+        refused = "\r\x1b" if step.get("code") else "\n\r\x1b"
+        if any(ch in keys for ch in refused):
             raise TakeFailed(f"{step.get('name')}: Enter and Escape are keys, and a take clicks instead")
         self._open(rec)
-        t0, t1 = self.keyboard.type(text, rate=float(step.get("rate", TYPE_RATE)))
+        t0, t1 = self.keyboard.type(keys, rate=float(step.get("rate", TYPE_RATE)))
         rec["start"], rec["acted"] = t0, t0
         rec["marks"]["type"] = [t0, t1]
         self._close(step, rec, self._wait(step, rec))
@@ -713,28 +795,44 @@ class Driver:
 
     # --- what a scene's code calls ----------------------------------------------
 
-    def move(self, tgt: dict, *, name: str | None = None, at=(0.5, 0.5), tooltip: bool = False,
+    def move(self, tgt: dict, *, name: str | None = None, at=(0.5, 0.5), tooltip: bool | str = False,
              wait=None, hold: float = HOLD_RESULT) -> dict:
+        """*tooltip*: wait for Curio's tooltip on the target, saying its
+        data-tooltip (True) or text that holds *tooltip* (a string)."""
         return self.perform({"kind": "move", "name": name or f"rest on {tgt['name']}", "target": tgt,
-                             "at": list(at), "tooltip": {} if tooltip else None, "wait": wait_spec(wait),
+                             "at": list(at), "tooltip": tooltip_spec(tooltip), "wait": wait_spec(wait),
                              "hold": hold})
 
-    def click(self, tgt: dict, *, name: str | None = None, at=(0.5, 0.5), tooltip: bool = False,
+    def click(self, tgt: dict, *, name: str | None = None, at=(0.5, 0.5), tooltip: bool | str = False,
               wait=None, hold: float = HOLD_RESULT) -> dict:
         return self.perform({"kind": "click", "name": name or f"click {tgt['name']}", "target": tgt,
-                             "at": list(at), "tooltip": {} if tooltip else None, "press": CLICK_PRESS,
+                             "at": list(at), "tooltip": tooltip_spec(tooltip), "press": CLICK_PRESS,
                              "wait": wait_spec(wait), "hold": hold})
 
     def drag(self, source: dict, drop: dict, *, name: str | None = None, at=(0.5, 0.5), drop_at=(0.5, 0.5),
-             how: str = "pointer", wait=None, hold: float = HOLD_RESULT) -> dict:
+             how: str = "pointer", tooltip: bool | str = False, wait=None, hold: float = HOLD_RESULT) -> dict:
         return self.perform({"kind": "drag", "name": name or f"drag {source['name']} to {drop['name']}",
                              "target": source, "at": list(at), "drop": drop, "drop_at": list(drop_at),
-                             "how": how, "wait": wait_spec(wait), "hold": hold})
+                             "how": how, "tooltip": tooltip_spec(tooltip), "wait": wait_spec(wait),
+                             "hold": hold})
 
-    def type(self, text: str, *, name: str | None = None, rate: float = TYPE_RATE, wait=None,
-             hold: float = HOLD_RESULT) -> dict:
-        return self.perform({"kind": "type", "name": name or f"type {text!r}", "text": text, "rate": rate,
-                             "wait": wait_spec(wait), "hold": hold})
+    def type(self, text: str, *, name: str | None = None, rate: float = TYPE_RATE, code: bool = False,
+             wait=None, hold: float = HOLD_RESULT) -> dict:
+        """*text* typed with real keys where the caret is. *code*: into a code
+        editor, Return between its lines, each line's indentation left to
+        Monaco (monaco_keys); a wait then reads the editor's text."""
+        step = {"kind": "type", "name": name or f"type {text!r}", "text": text, "rate": rate,
+                "wait": wait_spec(wait), "hold": hold}
+        if code:
+            step.update(code=True, keys=monaco_keys(text))
+        return self.perform(step)
+
+    def prompt(self, text: str, send: dict, *, name: str | None = None, wait=None,
+               hold: float = HOLD_OPENED) -> dict:
+        """A prompt typed where the caret is, left on screen HOLD_PROMPT, then
+        sent with a click on *send*."""
+        self.type(text, name=f"type the prompt {text!r}", hold=HOLD_PROMPT)
+        return self.click(send, name=name or f"send with {send['name']}", wait=wait, hold=hold)
 
     def scroll(self, tgt: dict, ticks: int, *, name: str | None = None, direction: str = "down",
                at=(0.5, 0.5), wait=None, hold: float = HOLD_RESULT) -> dict:
@@ -785,12 +883,19 @@ def _no_tooltip(page, args: dict):
     return tooltips_on_screen(page) == []
 
 
+def _no_toast(page, args: dict):
+    """No toast on screen: a scene ends on this, since a toast that leaves
+    during the last hold would be all its last frame differs by."""
+    return page.evaluate(TOASTS_JS) == 0
+
+
 def _nothing(page, args: dict):
     return True
 
 
 #: Checks every scene has.
-BUILTIN_CHECKS = {"viewport_settled": _viewport_settled, "no_tooltip": _no_tooltip, "nothing": _nothing}
+BUILTIN_CHECKS = {"viewport_settled": _viewport_settled, "no_tooltip": _no_tooltip, "no_toast": _no_toast,
+                  "nothing": _nothing}
 
 
 # --- action files and the times of a take ------------------------------------------

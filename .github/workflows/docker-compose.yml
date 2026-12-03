@@ -192,7 +192,7 @@ on:
       # `probe` its probes: Monaco typing, Chrome's file dialog, a file
       # window's drag, the agent's cursor and dev.urbantk.org.
       guide_media:
-        description: 'The guide recorder only, on the gpu_pool runner: gate (its display check, cursor sheet and Curio page check) or probe (Monaco typing, Chrome''s file dialog, a file window''s drag, the agent''s cursor, dev), or the scenes to record, such as ''canvas autark'' (canvas, autark, shadows), empty for a normal run'
+        description: 'The guide recorder only, on the gpu_pool runner: gate (its display check, cursor sheet and Curio page check) or probe (Monaco typing, Chrome''s file dialog, a file window''s drag, the agent''s cursor, dev), or the scenes to record, such as ''canvas autark'' (canvas, autark, shadows, datacatalog, build, lineage, agentcatalog, agentattach), empty for a normal run'
         type: string
         default: ''
 

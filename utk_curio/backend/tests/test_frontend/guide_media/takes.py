@@ -16,9 +16,10 @@ lossless recording stays in the work folder: its scores are read from it
 (take_scores.py), its crf 14 clip is written beside them, and it is deleted.
 
 In the scene's folder: actions.json (take 1's actions), scores.json, and for
-each take take-<n>/raw.mp4, take-<n>/take.json, take-<n>/stills/ (2x PNGs and
-their boxes) and take-<n>/logs/; failed-<scene>.png (failed-<scene>-take-2.png
-for take 2) when a take fails.
+each take take-<n>/raw.mp4, take-<n>/take.json (every step's name and times,
+the cuts, and the scene's planned clip windows as measured), take-<n>/stills/
+(2x PNGs and their boxes) and take-<n>/logs/; failed-<scene>.png
+(failed-<scene>-take-2.png for take 2) when a take fails.
 """
 
 from __future__ import annotations
@@ -68,6 +69,40 @@ def x_windows(xs) -> list[dict]:
     return [{key: w.get(key) for key in keys} for w in xs.windows()]
 
 
+def windows(scene, d, at) -> list[dict]:
+    """The scene's planned clips (Scene.windows: the guide's name, the
+    seconds the plan gives it, and the steps it runs from and to, the first
+    and the last frame hold when not named) as this take measured them:
+    where each starts and ends, the cuts inside it, its seconds without them,
+    and the boxes to blur in it, which a step's check returned (``blur``,
+    CSS pixels), from the time the check held."""
+    first = d.began
+    last = d.last_hold[1] if d.last_hold else d.finished
+    cuts = [rec["marks"]["wait"] for rec in d.records if rec.get("cut") and "wait" in rec["marks"]]
+    out = []
+    for clip, planned_s, *span in scene.windows:
+        start_name, end_name = (list(span) + [None, None])[:2]
+        start = first if start_name is None else next(
+            (rec.get("start", rec.get("began")) for rec in d.records if rec.get("name") == start_name), None)
+        end = last if end_name is None else next(
+            (rec.get("end") for rec in d.records if rec.get("name") == end_name), None)
+        known = start is not None and end is not None
+        inside = [[a, b] for a, b in cuts if known and a >= start and b <= end]
+        blur = []
+        for rec in d.records:
+            checked = rec.get("checked") if isinstance(rec.get("checked"), dict) else {}
+            for box in checked.get("blur") or []:
+                blur.append({"step": rec.get("name"), "from": at(rec.get("passed")), "css": box,
+                             "screen_px": [round(d.origin[0] + box["x"] * d.scale), round(d.origin[1] + box["y"] * d.scale),
+                                           round(box["w"] * d.scale), round(box["h"] * d.scale)]})
+        out.append({"clip": clip, "planned_s": planned_s, "from": start_name or "the first frame hold",
+                    "to": end_name or "the last frame hold", "start": at(start), "end": at(end),
+                    "cuts": [[at(a), at(b)] for a, b in inside],
+                    "seconds_without_cuts": round(end - start - sum(b - a for a, b in inside), 3) if known else None,
+                    "blur": blur})
+    return out
+
+
 def take_json(scene, info: dict, d, first_frame: float | None) -> dict:
     """When each step's parts happened, in seconds from the recording's first
     frame (raw.mp4's clock), or from the first frame hold when no video ran."""
@@ -98,6 +133,7 @@ def take_json(scene, info: dict, d, first_frame: float | None) -> dict:
         "finished": at(d.finished),
         "cuts": [[at(rec["marks"]["wait"][0]), at(rec["marks"]["wait"][1])]
                  for rec in d.records if rec.get("cut") and "wait" in rec["marks"]],
+        "windows": windows(scene, d, at),
         "steps": steps,
         # What two takes compare: each step's times from the start of its stretch.
         "stretches": drv.timeline(d.records, d.began),
