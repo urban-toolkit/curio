@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Guide 2x check</title>
+<!--
+  The guide 2x check's page (diag/guide-2x only). Words in Rubik and code in
+  Source Code Pro, from the font files Curio bundles (check.py copies them
+  beside this page), a hand-written SVG chart, a WebGPU canvas, a button, and
+  an HTML5-draggable tile with a drop area. The page draws nothing over itself:
+  no cursor, no copy of the tile. It is 800 px tall in a 752 px window, so a
+  scrollbar would show without --hide-scrollbars.
+-->
+<style>
+  @font-face { font-family: 'Rubik'; font-style: normal; font-weight: 300; font-display: swap; src: url('fonts/rubik-latin.woff2') format('woff2'); }
+  @font-face { font-family: 'Rubik'; font-style: normal; font-weight: 400; font-display: swap; src: url('fonts/rubik-latin.woff2') format('woff2'); }
+  @font-face { font-family: 'Rubik'; font-style: normal; font-weight: 600; font-display: swap; src: url('fonts/rubik-latin.woff2') format('woff2'); }
+  @font-face { font-family: 'Source Code Pro'; font-style: normal; font-weight: 400; font-display: swap; src: url('fonts/source-code-pro-latin.woff2') format('woff2'); }
+  @font-face { font-family: 'Source Code Pro'; font-style: normal; font-weight: 600; font-display: swap; src: url('fonts/source-code-pro-latin.woff2') format('woff2'); }
+
+  :root {
+    --text: #1E1F23;
+    --body: #45454F;
+    --muted: #6B6B76;
+    --border: #E5E5E7;
+    --surface: #ECEEF2;
+    --sky: #DCE8FF;
+    --sky-fg: #3567C7;
+    /* The tile's color, found nowhere else on the page: the check looks for
+       it under the pointer to see Chrome's own drag image. */
+    --tile: rgb(229, 0, 126);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    position: relative;
+    width: 1280px;
+    height: 800px;
+    background: #fff;
+    color: var(--body);
+    font-family: Rubik, -apple-system, BlinkMacSystemFont, "Helvetica Neue", Helvetica, Arial, sans-serif;
+  }
+  header {
+    position: absolute; left: 0; top: 0; width: 1280px; height: 56px;
+    display: flex; align-items: center; gap: 16px; padding: 0 32px;
+    border-bottom: 1px solid var(--border);
+  }
+  header h1 { margin: 0; font-size: 18px; font-weight: 600; color: var(--text); }
+  header .sub { font-size: 13px; color: var(--muted); }
+  #hand-button {
+    position: absolute; left: 1116px; top: 12px; width: 132px; height: 32px;
+    border: 1px solid var(--sky-fg); border-radius: 6px; background: #fff;
+    color: var(--sky-fg); font: 600 13px Rubik, sans-serif; cursor: pointer;
+  }
+  #hand-button:hover { background: var(--sky); }
+
+  #sharp { position: absolute; left: 32px; top: 80px; width: 560px; }
+  #sharp h2 { margin: 0 0 8px; font-size: 16px; font-weight: 600; color: var(--text); }
+  #sharp p { margin: 0 0 10px; font-size: 14px; line-height: 20px; }
+  #sharp p.small { font-size: 12px; font-weight: 300; line-height: 17px; color: var(--muted); }
+  #sharp dl { display: grid; grid-template-columns: 140px 1fr; gap: 4px 12px; margin: 0 0 12px; font-size: 13px; }
+  #sharp dt { color: var(--muted); }
+  #sharp dd { margin: 0; color: var(--text); }
+  #sharp pre {
+    margin: 0; padding: 10px 12px; border-radius: 6px; background: var(--surface);
+    font-family: "Source Code Pro", ui-monospace, Menlo, monospace; font-size: 12.5px; line-height: 18px;
+    color: var(--text);
+  }
+  #sharp pre .kw { color: #5B3FA3; font-weight: 600; }
+  #sharp pre .str { color: #2F8F4A; }
+
+  #chart { position: absolute; left: 624px; top: 80px; }
+  #chart text { font-family: Rubik, sans-serif; font-size: 11px; fill: var(--muted); }
+  #chart .title { font-size: 13px; font-weight: 600; fill: var(--text); }
+
+  #gpu-wrap { position: absolute; left: 1032px; top: 80px; width: 216px; }
+  #gpu { display: block; width: 216px; height: 216px; border-radius: 6px; background: #0f1729; }
+  #gpu-note { margin-top: 6px; font-size: 11px; line-height: 14px; color: var(--muted); height: 30px; overflow: hidden; }
+
+  #palette {
+    position: absolute; left: 32px; top: 476px; width: 280px; height: 244px;
+    padding: 12px 16px; border: 1px solid var(--border); border-radius: 8px;
+  }
+  #palette .head { font-size: 12px; font-weight: 600; letter-spacing: .4px; text-transform: uppercase; color: var(--muted); margin-bottom: 12px; }
+  .tile {
+    display: flex; align-items: center; width: 220px; height: 48px; margin-bottom: 12px;
+    padding-left: 96px; border-radius: 8px; user-select: none;
+    font-size: 14px; font-weight: 600;
+  }
+  #tile { background: var(--tile); color: #fff; cursor: grab; }
+  .tile.other { background: var(--surface); color: var(--text); cursor: default; }
+
+  #drop {
+    position: absolute; left: 640px; top: 476px; width: 608px; height: 244px;
+    display: flex; align-items: center; justify-content: center;
+    border: 2px dashed #9DB4E0; border-radius: 10px; background: #F4F7FD;
+    font-size: 20px; color: var(--text);
+  }
+  #drop * { pointer-events: none; }
+  #drop.over { background: var(--sky); }
+
+  footer { position: absolute; left: 32px; top: 764px; font-size: 12px; color: var(--muted); }
+</style>
+</head>
+<body>
+  <header>
+    <h1>Curio guide 2x check</h1>
+    <span class="sub">1280 x 752 at device scale 2, 2560 x 1504 frames</span>
+  </header>
+  <button id="hand-button" type="button">Run</button>
+
+  <section id="sharp">
+    <h2>Air temperature by block</h2>
+    <p id="para">Each block's reading is the mean of the sensors inside it over the
+    last hour. Darker blocks ran warmer, and the chart beside it counts the blocks
+    in each band, so a viewer can follow the text, the chart and the map at once.</p>
+    <p class="small">Small print, light weight: values are rounded to a tenth of a
+    degree, and a block with fewer than three sensors is left out of the bands.</p>
+    <dl>
+      <dt>Dataset</dt><dd>Chicago Array of Things, hourly</dd>
+      <dt>Blocks</dt><dd>2,431 of 2,617 (93%)</dd>
+      <dt>Warmest band</dt><dd>31.5 to 33.0 &deg;C, 214 blocks</dd>
+    </dl>
+<pre><span class="kw">def</span> bands(table, width=<span class="str">1.5</span>):
+    <span class="str">"""Count the blocks in each band."""</span>
+    edges = np.arange(table.temp.min(), table.temp.max() + width, width)
+    <span class="kw">return</span> pd.cut(table.temp, edges).value_counts().sort_index()</pre>
+  </section>
+
+  <svg id="chart" width="384" height="260" viewBox="0 0 384 260" role="img" aria-label="Blocks per temperature band">
+    <text class="title" x="0" y="14">Blocks per band</text>
+    <g transform="translate(44,28)">
+      <line x1="0" y1="0" x2="0" y2="190" stroke="#9E9E9E" stroke-width="1"/>
+      <line x1="0" y1="190" x2="324" y2="190" stroke="#9E9E9E" stroke-width="1"/>
+      <g stroke="#E5E5E7" stroke-width="1">
+        <line x1="1" y1="152" x2="324" y2="152"/>
+        <line x1="1" y1="114" x2="324" y2="114"/>
+        <line x1="1" y1="76" x2="324" y2="76"/>
+        <line x1="1" y1="38" x2="324" y2="38"/>
+        <line x1="1" y1="0" x2="324" y2="0"/>
+      </g>
+      <g text-anchor="end">
+        <text x="-6" y="194">0</text>
+        <text x="-6" y="156">100</text>
+        <text x="-6" y="118">200</text>
+        <text x="-6" y="80">300</text>
+        <text x="-6" y="42">400</text>
+        <text x="-6" y="4">500</text>
+      </g>
+      <g fill="#4C78A8">
+        <rect x="12" y="160" width="36" height="30"/>
+        <rect x="64" y="112" width="36" height="78"/>
+        <rect x="116" y="47" width="36" height="143"/>
+        <rect x="168" y="18" width="36" height="172"/>
+        <rect x="220" y="61" width="36" height="129"/>
+        <rect x="272" y="109" width="36" height="81"/>
+      </g>
+      <polyline fill="none" stroke="#F58518" stroke-width="2" points="30,150 82,120 134,70 186,52 238,80 290,118"/>
+      <g text-anchor="middle">
+        <text x="30" y="206">24</text>
+        <text x="82" y="206">25.5</text>
+        <text x="134" y="206">27</text>
+        <text x="186" y="206">28.5</text>
+        <text x="238" y="206">30</text>
+        <text x="290" y="206">31.5</text>
+        <text x="162" y="226">Band start (&deg;C)</text>
+      </g>
+      <text transform="translate(-34,95) rotate(-90)" text-anchor="middle">Blocks</text>
+    </g>
+  </svg>
+
+  <div id="gpu-wrap">
+    <canvas id="gpu" width="432" height="432"></canvas>
+    <div id="gpu-note">WebGPU: waiting</div>
+  </div>
+
+  <section id="palette">
+    <div class="head">Built-in</div>
+    <div id="tile" class="tile" draggable="true" data-name="Data Loading">Data Loading</div>
+    <div class="tile other">Computation</div>
+    <div class="tile other">Vega-Lite</div>
+  </section>
+
+  <div id="drop"><span class="label">Drop here</span></div>
+
+  <footer>Below the fold: this line is under the window's bottom edge.</footer>
+
+  <script src="page.js"></script>
+</body>
+</html>

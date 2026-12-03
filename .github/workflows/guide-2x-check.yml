@@ -1,0 +1,166 @@
+name: Guide 2x check
+
+# Step 4 of the guide 2x re-record plan, on the diag/guide-2x branch only (it
+# never merges): once on an arcade GPU runner and once on utk-gpu. A probe of
+# the host first (probe.json), then scripts/guide_2x_check/check.py in an image
+# this job builds from scripts/guide_2x_check/Dockerfile, so nothing is
+# installed on the shared runners: headless Chrome's screencast as recordings
+# make it today, then headed Chrome on a real X display (Xvfb) recorded with
+# ffmpeg's x11grab, every on-camera input through XTest, a real drag with and
+# without a compositing manager. No stack. Self-hosted rules as test-gpu keeps
+# them: reclaim first, a full checkout, stop-stack last.
+
+on:
+  push:
+    branches: [diag/guide-2x]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: guide-2x (${{ matrix.machine }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - machine: arcade
+            labels: [self-hosted, arcade, gpu]
+          - machine: utk
+            labels: [self-hosted, utk, gpu]
+    runs-on: ${{ matrix.labels }}
+    # The image build (Chrome, ffmpeg, Xvfb, Playwright) takes a few minutes
+    # the first time on each Docker daemon.
+    timeout-minutes: 45
+    # One queue per machine, never cancelled on a shared GPU.
+    concurrency:
+      group: guide-2x-check-${{ matrix.machine }}
+      cancel-in-progress: false
+    env:
+      TZ: UTC
+      MACHINE: ${{ matrix.machine }}
+      GUIDE_2X_IMAGE: guide-2x-check:${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.machine }}
+      GUIDE_2X_CONTAINER: guide-2x-check-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.machine }}
+
+    steps:
+      # test-gpu's first step, as docker-compose.yml has it (&reclaim).
+      - name: 🧹 Remove stacks and images an earlier job left, reclaim root-owned files (self-hosted)
+        if: runner.environment == 'self-hosted'
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: |
+          projects=$(docker ps -a --format '{{.Label "com.docker.compose.project"}}' | grep '^curio-ci' | sort -u || true)
+          [ -n "$projects" ] || echo "no stack an earlier job left"
+          for project in $projects; do
+            echo "removing stack $project"
+            label="label=com.docker.compose.project=$project"
+            docker ps -aq --filter "$label" | xargs -r docker rm -f
+            docker volume ls -q --filter "$label" | xargs -r docker volume rm
+            docker network ls -q --filter "$label" | xargs -r docker network rm
+          done
+          echo "removing CI images an earlier job left"
+          docker image ls --format '{{.Repository}}:{{.Tag}}' \
+            | grep -E "^(curio-ci(-[a-z-]+)?-curio|ghcr\.io/${GITHUB_REPOSITORY,,}-ci):" \
+            | xargs -r docker image rm > /dev/null 2>&1 || true
+          docker image prune -f > /dev/null 2>&1 || true
+          echo "handing root-owned files back to the runner user"
+          docker run --rm -v "$PWD:/w" -w /w alpine chown -R "$(id -u):$(id -g)" /w 2>/dev/null || true
+          if [ -d .git ]; then
+            echo "forgetting a sparse checkout an earlier job left"
+            git config --local --unset-all core.sparseCheckout || true
+            git config --local --unset-all core.sparseCheckoutCone || true
+            rm -f .git/info/sparse-checkout || true
+          fi
+
+      # A full checkout: never a sparse one on a self-hosted runner.
+      - name: 📥 Checkout repository
+        uses: actions/checkout@v6
+
+      # Read only: the OS, the X and video tools, sudo, the GPUs, any display,
+      # Docker's runtimes and whether `docker run --gpus all` works, the host's
+      # Chrome. Sets GUIDE_2X_GPUS for the run below.
+      - name: 🔎 Probe the host
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/guide-2x/out"
+          python3 scripts/guide_2x_check/probe.py --out "$RUNNER_TEMP/guide-2x/out/probe.json" --github-env
+
+      # As test-gpu shows it: what Vulkan the runner itself has.
+      - name: 🎮 Vulkan on this runner
+        run: |
+          echo "VK_ICD_FILENAMES=${VK_ICD_FILENAMES:-unset}"
+          vulkaninfo --summary 2>/dev/null | grep -m1 deviceName || echo "vulkaninfo: no device or not installed"
+
+      - name: 🔨 Build the check's image
+        shell: bash
+        run: |
+          docker build --build-arg UID="$(id -u)" -t "$GUIDE_2X_IMAGE" \
+            -f scripts/guide_2x_check/Dockerfile scripts/guide_2x_check
+
+      # The checkout read-only, the results folder the job's own, the GPU when
+      # the probe found `--gpus all` works (graphics and display included, for
+      # Vulkan). An interrupt at 25 minutes lets check.py write what it has.
+      - name: 🎥 Record at 2x in the check's container
+        shell: bash
+        run: |
+          gpu=()
+          if [ "${GUIDE_2X_GPUS:-0}" = 1 ]; then
+            gpu=(--gpus all -e NVIDIA_DRIVER_CAPABILITIES=all)
+          else
+            echo "::warning::docker run --gpus all failed in the probe, so the container runs without the GPU (probe.json says why)"
+          fi
+          status=0
+          timeout --signal=INT --kill-after=240 1500 \
+            docker run --rm --init --name "$GUIDE_2X_CONTAINER" "${gpu[@]}" \
+              --user "$(id -u):$(id -g)" -e HOME=/tmp/home -e PYTHONDONTWRITEBYTECODE=1 \
+              --shm-size 2g \
+              -e MACHINE -e RUNNER_NAME -e GUIDE_2X_GPUS \
+              -v "$GITHUB_WORKSPACE:/src:ro" \
+              -v "$RUNNER_TEMP/guide-2x/out:/out" \
+              "$GUIDE_2X_IMAGE" python3 /src/scripts/guide_2x_check/check.py --src /src --out /out \
+            || status=$?
+          echo "the check's container ended with $status"
+          test -s "$RUNNER_TEMP/guide-2x/out/summary.json"
+
+      - name: 📋 What the check found
+        if: always()
+        shell: bash
+        run: |
+          python3 - "$RUNNER_TEMP/guide-2x/out/summary.json" <<'EOF' | tee -a "$GITHUB_STEP_SUMMARY"
+          import json, sys
+          try:
+              with open(sys.argv[1]) as fh:
+                  s = json.load(fh)
+          except Exception as exc:
+              print(f"no summary.json: {exc}")
+              raise SystemExit(0)
+          errors = [f"{e.get('phase')}: {e.get('error')}" for e in s.get("errors", [])]
+          print(f"### {s.get('machine')} on {s.get('runner')}")
+          print("```json")
+          print(json.dumps({"verdict": s.get("verdict"), "errors": errors}, indent=2, default=str))
+          print("```")
+          EOF
+
+      - name: 📤 Upload the check's results
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: guide-2x-${{ matrix.machine }}
+          path: ${{ runner.temp }}/guide-2x/out/
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: 🧹 Remove the check's container and image
+        if: always()
+        shell: bash
+        run: |
+          docker rm -f "$GUIDE_2X_CONTAINER" > /dev/null 2>&1 || true
+          docker image rm "$GUIDE_2X_IMAGE" || true
+
+      # test-gpu's last step: on a self-hosted runner it hands back root-owned
+      # files and removes CI images and old build cache from the daemon.
+      - uses: ./.github/actions/stop-stack
+        if: always()
+        with:
+          project: curio-guide-2x
