@@ -10,15 +10,17 @@ page as it maps (xsession.Placer).
 On camera, real clicks only. The pointer glides to Import Jupyter notebook
 and clicks it, and the dialog opens on the home, Home selected in its places.
 Its places, its list and its Open button are read from a frame grabbed
-without the cursor (read_dialog): Documents is the second place below the
+without the cursor (read_dialog): the header bar down to its rule, the Open
+button the last of the bar's buttons on the right, found by their edges (no
+default response makes it blue); the list below its column header's rule, a
+selected row its blue band. Documents is the second place below the
 selected Home when the list shows the home's three folders alone. The
 pointer glides to Documents and clicks it, then to the notebook, alone in the
-list, and clicks it, then to Open (Adwaita's blue, the suggested action) and
-clicks it; with no Open button to read, it double-clicks the notebook. The
-dialog must close and the import land. When a step cannot be read or does not
-do what it should, the recording stops there and the notebook is opened off
-camera by its path (Ctrl+L, the path typed, Return), which fails
-opened_by_clicks_on_camera.
+list, and clicks it, then to Open and clicks it; with no Open button to read,
+it double-clicks the notebook. The dialog must close and the import land.
+When a step cannot be read or does not do what it should, the recording
+stops there and the notebook is opened off camera by its path (Ctrl+L, the
+path typed, Return), which fails opened_by_clicks_on_camera.
 
 Off camera after that, the dialog is opened a second time for the keyboard's
 lines: keys typed through XTest reach it (its X focus, which the placer gives
@@ -60,19 +62,34 @@ DIALOG_S, CLOSE_S, IMPORT_S = 20.0, 15.0, 150.0
 STRIP_PX = 64
 #: How far a dialog's centre may be from the page's, in screen pixels.
 DIALOG_CENTRE_PX = 4
-#: Adwaita's blue: a selected row's background and a suggested action's button.
+#: Adwaita's blue: a selected row's background.
 BLUE, BLUE_TOLERANCE = (53, 132, 228), 40
 #: The line between the places and the list (#cdc7c2, #d5d0cc when the dialog
 #: is not focused), within SEPARATOR_TOLERANCE in each channel.
 SEPARATOR, SEPARATOR_TOLERANCE = (209, 203, 199), 14
-#: Text and icons: darker than INK_DARK on a light row, lighter than INK_LIGHT
-#: on a blue one. A row's ink spans at least INK_SPAN pixels across (an icon
-#: and its name do; a stray mark does not).
-INK_DARK, INK_LIGHT, INK_SPAN = 150, 200, 40
+#: A rule: a line across a part of the dialog (the header bar's foot, the
+#: list's column header's, the foot's), 1 to RULE_PX rows each of one tone
+#: (RULE_EVEN of its pixels within RULE_TONE in luma of the row's median, and
+#: that median within RULE_LUMA), which differs by more than RULE_STEP from the
+#: rows just above and below it.
+RULE_PX, RULE_EVEN, RULE_TONE, RULE_LUMA, RULE_STEP = 6, 0.9, 6, (150, 235), 8
+#: The header bar runs from the dialog's top to its first rule across the
+#: dialog, at least HEADER_MIN_PX below the top.
+HEADER_MIN_PX = 40
+#: A header bar's button is where its pixels differ from their row's median by
+#: more than BUTTON_STEP in luma (its face is lighter than the bar, its edges
+#: darker), in at least BUTTON_H[0] of the bar's rows.
+BUTTON_STEP = 12
+#: Text and icons on a row that is not selected: darker than INK_DARK. A row's
+#: ink spans at least INK_SPAN pixels across (an icon and its name do; a stray
+#: mark does not). A selected row is its blue band, whatever is on it.
+INK_DARK, INK_SPAN = 150, 40
 #: The folders the home's list shows, which tell that Home is the place selected.
 HOME_ROWS = len(chrome.HOME_FOLDERS)
-#: The Open button's least and largest width and height, in screen pixels.
-BUTTON_W, BUTTON_H = (60, 600), (30, 140)
+#: The Open button's least and largest width and height, in screen pixels; it
+#: holds its label, so it is at least BUTTON_ASPECT times as wide as tall (the
+#: search button beside it is square).
+BUTTON_W, BUTTON_H, BUTTON_ASPECT = (60, 600), (30, 140), 1.5
 
 RESULT: dict = {}
 
@@ -175,9 +192,47 @@ def runs(flags, min_len: int = 1, gap: int = 0) -> list[tuple[int, int]]:
     return [(a, b) for a, b in found if b - a >= min_len]
 
 
-def separator(frame: np.ndarray, rect: list[int]) -> dict | None:
-    """The line between the dialog's places and its list: its x, and the top
-    and bottom of the part of the dialog it divides."""
+def rules(frame: np.ndarray, x0: int, x1: int, y0: int, y1: int) -> list[tuple[int, int]]:
+    """The rules across the screen's columns x0 to x1 between its rows y0 and
+    y1, each (top, bottom) with its bottom left out: runs of 1 to RULE_PX
+    rows of one tone, each within RULE_LUMA, set off by more than RULE_STEP
+    from the rows above and below them (RULE_*). A run at y0 or y1 has no row
+    on that side to differ from, so it is none."""
+    luma = _luma(frame[y0:y1, x0:x1].astype(np.float32))
+    if luma.size == 0:
+        return []
+    median = np.median(luma, axis=1)
+    even = (np.abs(luma - median[:, None]) <= RULE_TONE).mean(axis=1) >= RULE_EVEN
+    toned = even & (median >= RULE_LUMA[0]) & (median <= RULE_LUMA[1])
+    found: list[tuple[int, int]] = []
+    start = None
+    for i in range(len(median) + 1):
+        if start is not None and not (i < len(median) and toned[i] and abs(median[i] - median[i - 1]) <= RULE_TONE / 2):
+            if i - start <= RULE_PX and start > 0 and i < len(median):
+                tone = float(median[start:i].mean())
+                if abs(float(median[start - 1]) - tone) > RULE_STEP and abs(float(median[i]) - tone) > RULE_STEP:
+                    found.append((y0 + start, y0 + i))
+            start = None
+        if start is None and i < len(median) and toned[i]:
+            start = i
+    return found
+
+
+def header_bar(frame: np.ndarray, rect: list[int]) -> dict | None:
+    """The dialog's header bar: from its top to its first rule across the
+    dialog HEADER_MIN_PX or more below it (the bar's foot); None with no such
+    rule in its upper half."""
+    x, y, w, h = rect
+    found = rules(frame, x + 10, x + w - 10, y + HEADER_MIN_PX, y + h // 2)
+    if not found:
+        return None
+    return {"top": y, "bottom": found[0][0], "rule": list(found[0])}
+
+
+def separator(frame: np.ndarray, rect: list[int], top: int) -> dict | None:
+    """The line between the dialog's places and its list, below *top* (the
+    header bar's foot): its x, and the top and bottom of the part of the
+    dialog it divides."""
     x, y, w, h = rect
     x0, x1 = x + int(w * 0.05), x + int(w * 0.6)
     y0, y1 = y + int(h * 0.2), y + int(h * 0.95)
@@ -185,28 +240,33 @@ def separator(frame: np.ndarray, rect: list[int]) -> dict | None:
     if counts.size == 0 or counts.max() < 0.5 * (y1 - y0):
         return None
     sx = x0 + int(np.nonzero(counts >= 0.9 * counts.max())[0].min())
-    column = _near(frame[y:y + h, sx:sx + 1], SEPARATOR, SEPARATOR_TOLERANCE)[:, 0]
+    column = _near(frame[top:y + h, sx:sx + 1], SEPARATOR, SEPARATOR_TOLERANCE)[:, 0]
     longest = max(runs(column, min_len=20, gap=6), key=lambda r: r[1] - r[0], default=None)
     if longest is None:
         return None
-    return {"x": sx, "top": y + longest[0], "bottom": y + longest[1]}
+    return {"x": sx, "top": top + longest[0], "bottom": top + longest[1]}
 
 
 def _rows(part: np.ndarray, top: int) -> dict:
     """The rows of a list of a GTK dialog in *part* (its top at *top* on the
-    screen): where its text and icons are, and which rows are selected (blue)."""
+    screen), in order: a selected row is its blue band; the others are where
+    text and icons are between the bands, none joined across a band."""
     blue = _near(part, BLUE, BLUE_TOLERANCE).mean(axis=1) >= 0.6
-    luma = _luma(part)
-    marks = np.where(blue[:, None], luma > INK_LIGHT, luma < INK_DARK)
-    ink = marks.sum(axis=1) >= 2
+    dark = _luma(part) < INK_DARK
+    ink = dark.sum(axis=1) >= 2
     blue_runs = runs(blue, min_len=20)
+    edges = [0] + [v for band in blue_runs for v in band] + [len(blue)]
     rows = []
-    for a, b in runs(ink, min_len=8, gap=12):
-        cols = np.nonzero(marks[a:b].any(axis=0))[0]
-        if cols.size == 0 or cols.max() - cols.min() < INK_SPAN:
+    for k, (s, e) in enumerate(zip(edges, edges[1:])):
+        if k % 2:
+            rows.append({"top": top + s, "bottom": top + e, "centre": top + (s + e) // 2, "selected": True})
             continue
-        rows.append({"top": top + a, "bottom": top + b, "centre": top + (a + b) // 2,
-                     "selected": any(ra < b and a < rb for ra, rb in blue_runs)})
+        for a, b in runs(ink[s:e], min_len=8, gap=12):
+            cols = np.nonzero(dark[s + a:s + b].any(axis=0))[0]
+            if cols.size == 0 or cols.max() - cols.min() < INK_SPAN:
+                continue
+            rows.append({"top": top + s + a, "bottom": top + s + b, "centre": top + s + (a + b) // 2,
+                         "selected": False})
     return {"rows": rows, "selected": [i for i, r in enumerate(rows) if r["selected"]],
             "blue": [[top + a, top + b] for a, b in blue_runs]}
 
@@ -220,58 +280,79 @@ def places(frame: np.ndarray, rect: list[int], sep: dict) -> dict:
 
 
 def file_list(frame: np.ndarray, rect: list[int], sep: dict) -> dict | None:
-    """The dialog's list of files: the rows between the column header's rule
-    and the next rule below it (the foot's), and which is selected."""
+    """The dialog's list of files, right of its places: the tallest part
+    between two rules there, below the path bar and the column header (whose
+    rule is the list's top) down to the foot's rule; its rows, and which is
+    selected."""
     x0, x1 = sep["x"] + 8, rect[0] + rect[2] - 8
-    part = frame[sep["top"]:sep["bottom"], x0:x1]
-    luma = _luma(part)
-    rules = runs(((luma >= 180) & (luma <= 240)).mean(axis=1) >= 0.85)
-    if not rules:
+    found = rules(frame, x0, x1, sep["top"], rect[1] + rect[3])
+    parts = [(a[1], b[0]) for a, b in zip(found, found[1:])]
+    if not parts:
         return None
-    top = sep["top"] + rules[0][1] + 2
-    bottom = sep["top"] + rules[1][0] if len(rules) > 1 else sep["bottom"]
+    top, bottom = max(parts, key=lambda p: p[1] - p[0])
     if bottom - top < 20:
         return None
     out = _rows(frame[top:bottom, x0:x1], top)
-    out.update(x0=x0, x1=x1, top=top, bottom=bottom, rules=[[sep["top"] + a, sep["top"] + b] for a, b in rules])
+    out.update(x0=x0, x1=x1, top=top, bottom=bottom, rules=[list(r) for r in found])
     return out
 
 
-def open_button(frame: np.ndarray, rect: list[int], sep: dict | None) -> dict | None:
-    """The blue button in the dialog's header bar, above its places and
-    list, right of its middle (its foot's when it has no header bar): its box
-    and centre, and whether it is whole on the dialog and above the strip."""
+def header_buttons(frame: np.ndarray, rect: list[int], header: dict) -> list[list[int]]:
+    """The buttons in the right half of the dialog's header bar, left to
+    right, each its box [x, y, width, height]: the columns whose pixels
+    differ from their row's median (the bar's own tone) by more than
+    BUTTON_STEP in BUTTON_H[0] or more of the bar's rows, at least BUTTON_W[0]
+    wide, and the rows where most of those columns do."""
+    x, _, w, _ = rect
+    y0, y1 = header["top"], header["bottom"]
+    luma = _luma(frame[y0:y1, x:x + w].astype(np.float32))
+    if luma.size == 0:
+        return []
+    away = np.abs(luma - np.median(luma, axis=1)[:, None]) > BUTTON_STEP
+    half = w // 2
+    boxes = []
+    for a, b in runs(away[:, half:].sum(axis=0) >= BUTTON_H[0], min_len=BUTTON_W[0]):
+        rows_of = runs(away[:, half + a:half + b].mean(axis=1) >= 0.5, min_len=BUTTON_H[0], gap=4)
+        if rows_of:
+            ra = max(rows_of, key=lambda r: r[1] - r[0])
+            boxes.append([x + half + a, y0 + ra[0], b - a, ra[1] - ra[0]])
+    return boxes
+
+
+def open_button(frame: np.ndarray, rect: list[int], header: dict) -> dict:
+    """The Open button: the last button on the right of the dialog's header
+    bar, read by its edges (header_buttons); its box and centre, and whether
+    it is whole on the dialog and above the strip."""
     x, y, w, h = rect
-    if sep is not None and sep["top"] - y >= 40:
-        y0, y1, where = y, sep["top"], "header bar"
-    else:
-        y0, y1, where = (sep["bottom"] if sep is not None else y + h // 2), y + h, "foot"
-    x0, x1 = x + w // 2, x + w
-    blue = _near(frame[y0:y1, x0:x1], BLUE, BLUE_TOLERANCE)
-    rows_of = runs(blue.sum(axis=1) >= 8, min_len=20, gap=4)
-    cols_of = runs(blue.sum(axis=0) >= 8, min_len=40, gap=12)
-    if not rows_of or not cols_of:
-        return {"where": where, "box": None, "blue_pixels": int(blue.sum()), "whole": False}
-    ra = max(rows_of, key=lambda r: r[1] - r[0])
-    ca = max(cols_of, key=lambda r: r[1] - r[0])
-    box = [x0 + ca[0], y0 + ra[0], ca[1] - ca[0], ra[1] - ra[0]]
-    plausible = BUTTON_W[0] <= box[2] <= BUTTON_W[1] and BUTTON_H[0] <= box[3] <= BUTTON_H[1]
+    buttons = header_buttons(frame, rect, header)
+    if not buttons:
+        return {"where": "header bar", "buttons": [], "box": None, "whole": False}
+    box = buttons[-1]
+    plausible = (BUTTON_W[0] <= box[2] <= BUTTON_W[1] and BUTTON_H[0] <= box[3] <= BUTTON_H[1]
+                 and box[2] >= BUTTON_ASPECT * box[3])
     inside = box[0] > x and box[1] > y and box[0] + box[2] < x + w and box[1] + box[3] < y + h
     above = box[1] + box[3] <= frame.shape[0] - STRIP_PX
-    return {"where": where, "box": box, "centre": [box[0] + box[2] / 2, box[1] + box[3] / 2],
-            "blue_pixels": int(blue.sum()), "plausible": plausible, "inside_the_dialog": inside,
-            "above_the_strip": above, "whole": plausible and inside and above}
+    return {"where": "header bar", "buttons": buttons, "box": box,
+            "centre": [box[0] + box[2] / 2, box[1] + box[3] / 2], "plausible": plausible,
+            "inside_the_dialog": inside, "above_the_strip": above, "whole": plausible and inside and above}
 
 
 def read_dialog(frame: np.ndarray, rect: list[int]) -> dict:
-    """What a frame without the cursor shows of the dialog at *rect*: the
-    line between its places and its list, its places, its list, its Open
-    button, and where Documents is: the second place below the selected one
-    when that one is Home, the list showing the home's folders alone."""
+    """What a frame without the cursor shows of the dialog at *rect*: its
+    header bar and the Open button in it, the line between its places and
+    its list below the bar, its places, its list, and where Documents is:
+    the second place below the selected one when that one is Home, the list
+    showing the home's folders alone."""
     out: dict = {"rect": rect}
-    sep = separator(frame, rect)
+    header = header_bar(frame, rect)
+    out["header_bar"] = header
+    if header is None:
+        out["open"] = {"where": "header bar", "buttons": [], "box": None, "whole": False}
+        out["why"] = "no header bar: no rule across the dialog below its top"
+        return out
+    out["open"] = open_button(frame, rect, header)
+    sep = separator(frame, rect, header["bottom"])
     out["separator"] = sep
-    out["open"] = open_button(frame, rect, sep)
     if sep is None:
         out["why"] = "no line between places and list"
         return out
