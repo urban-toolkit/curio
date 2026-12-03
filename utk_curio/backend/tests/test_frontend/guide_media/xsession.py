@@ -263,20 +263,37 @@ class Placer:
 
     def _run(self) -> None:
         d = self.d
-        fd = d.fileno()
-        while not self._stop.is_set():
+        try:
+            fd = d.fileno()
+            while not self._stop.is_set():
+                try:
+                    while d.pending_events():
+                        self._handle(d.next_event())
+                except xerror.ConnectionClosedError as exc:
+                    self.faults.append(repr(exc)[:300])
+                    return
+                except Exception as exc:  # one event's fault must not stop the windows' requests
+                    self.faults.append(repr(exc)[:300])
+                try:
+                    select.select([fd], [], [], 0.05)
+                except (OSError, ValueError) as exc:
+                    self.faults.append(repr(exc)[:300])
+                    return
+        finally:
+            # A loop that ends before stop() lets go of the root's redirect by
+            # closing its connection, so every window maps and moves as it
+            # asks rather than waiting on a placer that is gone.
+            if not self._stop.is_set():
+                self.faults.append("the loop ended before stop(): its connection closed, the redirect let go")
+                self._release()
+
+    def _release(self) -> None:
+        d, self.d = self.d, None
+        if d is not None:
             try:
-                while d.pending_events():
-                    self._handle(d.next_event())
-            except xerror.ConnectionClosedError as exc:
-                self.faults.append(repr(exc)[:300])
-                return
-            except Exception as exc:  # one event's fault must not stop the windows' requests
-                self.faults.append(repr(exc)[:300])
-            try:
-                select.select([fd], [], [], 0.05)
-            except (OSError, ValueError):
-                return
+                d.close()
+            except Exception:
+                pass
 
     def _x_error(self, err, request) -> None:
         if len(self.errors) < 50:
@@ -449,12 +466,7 @@ class Placer:
         if self._thread is not None:
             self._thread.join(timeout=5)
         out = self.summary()
-        if self.d is not None:
-            try:
-                self.d.close()
-            except Exception:
-                pass
-            self.d = None
+        self._release()
         return out
 
 
