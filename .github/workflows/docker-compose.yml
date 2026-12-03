@@ -185,6 +185,14 @@ on:
         description: 'Run only these tests: space-separated pytest node ids or paths under utk_curio/backend/tests or utk_curio/sandbox/tests, and Jest test files under utk_curio/frontend/urban-workflows/src (empty for all)'
         type: string
         default: ''
+      # The guide recorder (test_frontend/guide_media): only pick-runners and
+      # the guide-media job run, on the GPU runner gpu_pool picks, with the
+      # stack test-gpu starts and the recorder's own image. `gate` runs its
+      # gate: the display check, the cursor sheet and Curio's projects page.
+      guide_media:
+        description: 'The guide recorder only: gate (its display check, cursor sheet and Curio page check on the gpu_pool runner), empty for a normal run'
+        type: string
+        default: ''
 
 # Least privilege: the job needs only to read the checked-out code. It must
 # NOT have access to deploy/Tailscale secrets (see deploy.yml).
@@ -363,9 +371,11 @@ jobs:
   # build or a reuse alike, picks the runners of the jobs that wait on it.
   build-image:
     needs: pick-runners
-    # A tests run of Jest files alone needs no image.
+    # A tests run of Jest files alone needs no image, and neither does a
+    # guide_media run.
     if: >-
       needs.pick-runners.result == 'success' &&
+      !inputs.guide_media &&
       (!inputs.tests || contains(inputs.tests, 'utk_curio/backend/tests') ||
        contains(inputs.tests, 'utk_curio/sandbox/tests'))
     runs-on: ${{ fromJSON(needs.pick-runners.outputs.runners)['build-image'] }}
@@ -712,8 +722,9 @@ jobs:
     # after it sit out those runs: the code they cover was already tested on
     # the push or PR that produced the ref, and repeating them would hold the
     # GPU for another 20 minutes. A push to main whose tree a run already
-    # tested green (pick-runners' tested_by) runs none of them either.
-    if: ${{ needs.pick-runners.result == 'success' && needs.pick-runners.outputs.tested_by == '' && (!inputs.tests || contains(inputs.tests, 'utk_curio/backend/tests/test_frontend')) }}
+    # tested green (pick-runners' tested_by) runs none of them either, and
+    # neither does a guide_media dispatch, whose guide-media job takes the GPU.
+    if: ${{ needs.pick-runners.result == 'success' && needs.pick-runners.outputs.tested_by == '' && !inputs.guide_media && (!inputs.tests || contains(inputs.tests, 'utk_curio/backend/tests/test_frontend')) }}
 
     env:
       # A tests run that names an e2e test (the job sits out one that names
@@ -806,26 +817,30 @@ jobs:
       # is fine here and not a credential: docker-compose.ci.yml publishes the
       # sandbox on the runner's loopback only, and the stack is torn down with
       # the job. Every other launch mints a random token per start.
-      CURIO_SANDBOX_TOKEN: ci-sandbox-token-not-a-secret
+      CURIO_SANDBOX_TOKEN: &ci-sandbox-token ci-sandbox-token-not-a-secret
 
     steps:
       - *reclaim
 
       # The runner image points Vulkan at NVIDIA's EGL library on GPU runners
-      # (uic-evl/evl-github-runners); this shows what the job got.
-      - name: 🎮 Vulkan on this runner
+      # (uic-evl/evl-github-runners); this shows what the job got. The steps
+      # anchored here (&gpu-...) start guide-media's stack too.
+      - &gpu-vulkan
+        name: 🎮 Vulkan on this runner
         run: |
           echo "VK_ICD_FILENAMES=${VK_ICD_FILENAMES:-unset}"
           vulkaninfo --summary 2>/dev/null | grep -m1 deviceName || echo "vulkaninfo: no device or not installed"
 
-      - name: 📥 Checkout repository
+      - &gpu-checkout
+        name: 📥 Checkout repository
         uses: actions/checkout@v6
 
       # Where the CI report page's inputs collect. Created here, as the runner
       # user: the Jest step mounts it into a root container, and a directory
       # Docker creates for a mount is root-owned, so every later write into it
       # would fail.
-      - name: 📁 Create the CI report folder
+      - &gpu-report-folder
+        name: 📁 Create the CI report folder
         run: mkdir -p ci-report
 
       # Six workers fill a desktop's memory and an RTX 3070's video memory,
@@ -833,7 +848,8 @@ jobs:
       # before the build, while nothing of this job holds memory yet. A
       # runner that holds one worker runs one, beside a second shard for
       # test_shard_isolation_e2e.
-      - name: 📏 Size this job to the runner's free memory
+      - &gpu-memory
+        name: 📏 Size this job to the runner's free memory
         run: |
           python3 scripts/ci_memory_budget.py --github-env --workers-max "$CURIO_E2E_MAX_PARALLEL" \
             || echo "CURIO_E2E_PARALLEL=$CURIO_E2E_MAX_PARALLEL" >> "$GITHUB_ENV"
@@ -846,7 +862,8 @@ jobs:
       # docker-compose.ci.yml hands the count on as OMP_NUM_THREADS, which
       # those packages hand onnxruntime; each shard, started in the container
       # with `docker compose exec`, gets the container's environment.
-      - name: 📏 Size the stack's library threads to this runner
+      - &gpu-library-threads
+        name: 📏 Size the stack's library threads to this runner
         run: |
           threads=$(nproc); [ "$threads" -gt 8 ] && threads=8
           echo "CURIO_CI_LIBRARY_THREADS=$threads" >> "$GITHUB_ENV"
@@ -927,7 +944,8 @@ jobs:
       # writes only its new layers, and replayed with the builds holding slots,
       # the last CPU job of a run got its image 60 s later instead of 28
       # (median, 11-15).
-      - name: 🔨 Build all service images in parallel
+      - &gpu-build
+        name: 🔨 Build all service images in parallel
         run: docker compose -p curio-ci build --parallel
 
       # A filtered run (a re-mint with a remint_filter, or tests): this job
@@ -975,7 +993,8 @@ jobs:
       # docker-compose.ci-shards.yml asks for the runner's GPU, and a Docker
       # without the NVIDIA Container Toolkit starts no container for it. Its
       # own message does not name the toolkit, so this one does.
-      - name: ▶️ Start containers
+      - &gpu-start
+        name: ▶️ Start containers
         if: env.CURIO_CI_HOLDS != 'false'
         shell: bash
         run: |
@@ -994,7 +1013,8 @@ jobs:
         with:
           image: curio-ci-curio
 
-      - name: 🧪 Wait for services to become healthy
+      - &gpu-healthy
+        name: 🧪 Wait for services to become healthy
         if: env.CURIO_CI_HOLDS != 'false'
         id: stack_healthy
         shell: bash
@@ -1047,7 +1067,8 @@ jobs:
       # Drop it and the stack still comes up healthy while all ~207 e2e tests
       # error inside an autouse fixture on a bare 404 -- 12k log lines that say
       # nothing about the cause. Ask once, here, and name it.
-      - name: 🔒 Assert the test stubs are reachable
+      - &gpu-stubs
+        name: 🔒 Assert the test stubs are reachable
         if: env.CURIO_CI_HOLDS != 'false'
         shell: bash
         run: |
@@ -1075,7 +1096,8 @@ jobs:
             | grep -qF "<meta name=\"curio-backend-url\" content=\"${CURIO_E2E_BACKEND_URL}\">"
           echo "OK: the page names ${CURIO_E2E_BACKEND_URL}."
 
-      - name: 🔧 Give .curio/ permissions for host-side tests
+      - &gpu-curio-permissions
+        name: 🔧 Give .curio/ permissions for host-side tests
         if: env.CURIO_CI_HOLDS != 'false'
         run: |
           # Docker creates .curio/ as root; the host runner needs write access
@@ -1359,6 +1381,157 @@ jobs:
         with:
           project: curio-ci
 
+  # The guide recorder's gate (test_frontend/test_guide_media.py), on a
+  # dispatch with guide_media, which every other job but pick-runners sits
+  # out. On the GPU runner gpu_pool picks for test-gpu: test-gpu's stack,
+  # through its steps anchored above, then the recorder's image on the
+  # stack's image (test_frontend/guide_media/Dockerfile: headed Chrome on
+  # Xvfb under picom, ffmpeg's x11grab, cursor themes), which runs the test
+  # module beside the stack. Its small files (summaries, strips, cursor
+  # sheets, screenshots, frames, crf 14 clips; never a lossless recording)
+  # are the artifact guide-media-<pool>.
+  guide-media:
+    name: guide-media (${{ fromJSON(needs.pick-runners.outputs.runners || '{"test-gpu":["","none"]}')['test-gpu'][1] }})
+    needs: pick-runners
+    if: ${{ needs.pick-runners.result == 'success' && needs.pick-runners.outputs.tested_by == '' && inputs.guide_media != '' }}
+    runs-on: ${{ fromJSON(needs.pick-runners.outputs.runners)['test-gpu'] }}
+    timeout-minutes: 60
+    concurrency:
+      group: guide-media-${{ fromJSON(needs.pick-runners.outputs.runners || '{"test-gpu":["","none"]}')['test-gpu'][1] }}
+      cancel-in-progress: false
+    env:
+      # test-gpu's stack, as test-gpu's env says why: the same compose files,
+      # ports and sandbox token, in UTC, with hardware WebGPU.
+      COMPOSE_FILE: docker/docker-compose.yml:docker/docker-compose.ci.yml:docker/docker-compose.ci-shards.yml
+      TZ: UTC
+      CURIO_WEBGPU_BACKEND: hardware
+      CURIO_REQUIRE_HARDWARE_WEBGPU: "1"
+      CURIO_E2E_MAX_PARALLEL: "6"
+      CURIO_E2E_BACKEND_URL: "http://localhost:5022"
+      CURIO_E2E_HOST: localhost
+      CURIO_E2E_BACKEND_PORT: "5022"
+      CURIO_E2E_SANDBOX_PORT: "2020"
+      CURIO_E2E_FRONTEND_PORT: "8100"
+      FLASK_SANDBOX_HOST: localhost
+      FLASK_SANDBOX_PORT: "2020"
+      CURIO_SANDBOX_TOKEN: *ci-sandbox-token
+      # The recorder's image and container, named for this run; the reclaim
+      # and scripts/ci_image_cleanup.sh remove curio-ci-*-curio images too.
+      GUIDE_MEDIA_IMAGE: curio-ci-guide-media-curio:${{ github.run_id }}-${{ github.run_attempt }}
+      GUIDE_MEDIA_CONTAINER: guide-media-${{ github.run_id }}-${{ github.run_attempt }}
+
+    steps:
+      - *reclaim
+      - *gpu-vulkan
+      - *gpu-checkout
+      - *gpu-report-folder
+      - *gpu-memory
+      - *gpu-library-threads
+      - *gpu-build
+      - *gpu-start
+      - *gpu-healthy
+      - *gpu-stubs
+      - *gpu-curio-permissions
+
+      - name: 🔨 Build the guide recorder's image
+        run: |
+          docker build --build-arg BASE=curio-ci-curio -t "$GUIDE_MEDIA_IMAGE" \
+            utk_curio/backend/tests/test_frontend/guide_media
+
+      # As root, as the image runs Xvfb, Chrome and ffmpeg; on the host's
+      # network, where the stack's ports are (xsession.py takes a display no
+      # X server of the host uses, whose abstract sockets show there too);
+      # with the GPU, as test-gpu's stack has it. pytest is the first process
+      # under tini (--init), so the INT that `timeout` sends at the limit
+      # reaches it and each part still writes its numbers. The checkout is
+      # mounted at its own path, where the e2e harness finds the repository.
+      - name: 🎬 Run the recorder's gate
+        id: gate
+        timeout-minutes: 40
+        shell: bash
+        env:
+          CURIO_GUIDE_MEDIA: ${{ inputs.guide_media }}
+        run: |
+          mkdir -p guide-media
+          status=0
+          timeout --signal=INT --kill-after=120 1800 \
+            docker run --rm --init --name "$GUIDE_MEDIA_CONTAINER" \
+              --network host --gpus all -e NVIDIA_DRIVER_CAPABILITIES=all --shm-size 2g \
+              -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -w "$GITHUB_WORKSPACE/utk_curio/backend" \
+              -e PYTHONPATH="$GITHUB_WORKSPACE" -e PYTHONUNBUFFERED=1 -e PYTHONDONTWRITEBYTECODE=1 \
+              -e CURIO_E2E_USE_EXISTING=1 -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" -e RUNNER_NAME \
+              -e TZ -e CURIO_WEBGPU_BACKEND -e CURIO_REQUIRE_HARDWARE_WEBGPU \
+              -e CURIO_E2E_HOST -e CURIO_E2E_BACKEND_PORT -e CURIO_E2E_SANDBOX_PORT \
+              -e CURIO_E2E_FRONTEND_PORT -e CURIO_E2E_BACKEND_URL \
+              -e FLASK_SANDBOX_HOST -e FLASK_SANDBOX_PORT -e CURIO_SANDBOX_TOKEN \
+              -e CURIO_GUIDE_MEDIA -e CURIO_GUIDE_MEDIA_OUT="$GITHUB_WORKSPACE/guide-media" \
+              -e CURIO_GUIDE_MEDIA_WORK=/tmp/guide-media-work \
+              "$GUIDE_MEDIA_IMAGE" \
+              python -m pytest tests/test_frontend/test_guide_media.py -v -p no:cacheprovider \
+                --junitxml="$GITHUB_WORKSPACE/guide-media/junit.xml" \
+            || status=$?
+          if [ "$status" -eq 124 ] || [ "$status" -eq 137 ]; then
+            echo "::error::the gate reached its 30 minute limit; each part wrote what it had"
+          fi
+          exit "$status"
+
+      # The container hands its files back as it ends (check.hand_back); this
+      # covers one that was killed. Then the stack's log, and the outcomes and
+      # numbers on the job's page.
+      - name: 📋 Hand back the gate's files and write its summary
+        if: always() && steps.gate.outcome != 'skipped'
+        shell: bash
+        run: |
+          docker run --rm -v "$PWD/guide-media:/g" alpine chown -R "$(id -u):$(id -g)" /g 2>/dev/null || true
+          docker compose -p curio-ci logs --no-color --tail=3000 > guide-media/stack-log.txt 2>&1 || true
+          python3 - >> "$GITHUB_STEP_SUMMARY" <<'PY' || true
+          import json
+          import xml.etree.ElementTree as ET
+
+          print("## Guide recorder gate\n")
+          try:
+              cases = list(ET.parse("guide-media/junit.xml").getroot().iter("testcase"))
+          except (OSError, ET.ParseError) as error:
+              cases = []
+              print(f"No test outcomes: {error}\n")
+          if cases:
+              print("| Test | Outcome |\n|---|---|")
+              for case in cases:
+                  kinds = [k for k in ("failure", "error", "skipped") if case.find(k) is not None]
+                  print(f"| {case.get('name')} | {kinds[0] if kinds else 'passed'} |")
+          try:
+              with open("guide-media/summary.json") as f:
+                  summary = json.load(f)
+          except (OSError, ValueError) as error:
+              summary = {}
+              print(f"\nNo numbers: {error}")
+          for part, numbers in summary.items():
+              print(f"\n<details><summary>{part}</summary>\n\n```json")
+              print(json.dumps(numbers, indent=1, sort_keys=True, default=str)[:20000])
+              print("```\n</details>")
+          PY
+
+      - name: 📤 Upload the gate's files
+        if: always() && steps.gate.outcome != 'skipped'
+        uses: actions/upload-artifact@v6
+        with:
+          name: guide-media-${{ fromJSON(needs.pick-runners.outputs.runners)['test-gpu'][1] }}
+          path: guide-media/
+          retention-days: 7
+          if-no-files-found: warn
+
+      - name: 🧹 Remove the recorder's container and image
+        if: always()
+        shell: bash
+        run: |
+          docker rm -f "$GUIDE_MEDIA_CONTAINER" > /dev/null 2>&1 || true
+          docker image rm "$GUIDE_MEDIA_IMAGE" > /dev/null 2>&1 || true
+
+      - uses: ./.github/actions/stop-stack
+        if: always()
+        with:
+          project: curio-ci
+
   # The Python unit suites need the image but neither a GPU nor a browser, so
   # they run here, beside test-gpu, instead of adding nine minutes to it. The
   # backend suite, the longest of them, runs as six balanced parts
@@ -1368,7 +1541,7 @@ jobs:
   unit:
     name: unit (${{ matrix.name }})
     needs: [pick-runners, build-image]
-    if: ${{ !cancelled() && needs.pick-runners.result == 'success' && needs.pick-runners.outputs.tested_by == '' && needs.build-image.result == 'success' && !inputs.remint }}
+    if: ${{ !cancelled() && needs.pick-runners.result == 'success' && needs.pick-runners.outputs.tested_by == '' && needs.build-image.result == 'success' && !inputs.remint && !inputs.guide_media }}
     # The sandbox suite holds #408's re-run memory test, which measures a 4-core,
     # 16 GB laptop, so like test-desktop-stress it runs on ubuntu-latest.
     runs-on: ${{ matrix.suite == 'sandbox' && 'ubuntu-latest' || fromJSON(needs.build-image.outputs.runners)[format('unit-{0}', matrix.name)] }}
@@ -1459,7 +1632,7 @@ jobs:
   # they run on the checkout rather than inside an image.
   jest:
     needs: pick-runners
-    if: ${{ needs.pick-runners.result == 'success' && needs.pick-runners.outputs.tested_by == '' && !inputs.remint && (!inputs.tests || contains(inputs.tests, 'utk_curio/frontend/urban-workflows/src/')) }}
+    if: ${{ needs.pick-runners.result == 'success' && needs.pick-runners.outputs.tested_by == '' && !inputs.remint && !inputs.guide_media && (!inputs.tests || contains(inputs.tests, 'utk_curio/frontend/urban-workflows/src/')) }}
     runs-on: ${{ fromJSON(needs.pick-runners.outputs.runners)['jest'] }}
     timeout-minutes: ${{ inputs.repeat > 1 && 350 || 30 }}
     defaults:
@@ -1540,7 +1713,7 @@ jobs:
   # that compares it.
   e2e-desktop:
     needs: [pick-runners, build-image]
-    if: ${{ !cancelled() && needs.pick-runners.result == 'success' && needs.pick-runners.outputs.tested_by == '' && needs.build-image.result == 'success' }}
+    if: ${{ !cancelled() && needs.pick-runners.result == 'success' && needs.pick-runners.outputs.tested_by == '' && needs.build-image.result == 'success' && !inputs.guide_media }}
     runs-on: ${{ fromJSON(needs.build-image.outputs.runners)[format('e2e-desktop-{0}', matrix.part)] }}
     timeout-minutes: ${{ inputs.repeat > 1 && 350 || 45 }}
     permissions:
@@ -1715,7 +1888,7 @@ jobs:
   # curio-exec.
   test-isolated:
     needs: [pick-runners, build-image]
-    if: ${{ !cancelled() && needs.pick-runners.result == 'success' && needs.pick-runners.outputs.tested_by == '' && needs.build-image.result == 'success' && !inputs.remint && !inputs.tests }}
+    if: ${{ !cancelled() && needs.pick-runners.result == 'success' && needs.pick-runners.outputs.tested_by == '' && needs.build-image.result == 'success' && !inputs.remint && !inputs.tests && !inputs.guide_media }}
     runs-on: ${{ fromJSON(needs.build-image.outputs.runners)['test-isolated'] }}
     timeout-minutes: ${{ inputs.repeat > 1 && 350 || 45 }}
     permissions:
@@ -1888,7 +2061,7 @@ jobs:
   # HTTP API instead, which touches none of the hardened paths from the host.
   test-exec-user:
     needs: [pick-runners, build-image]
-    if: ${{ !cancelled() && needs.pick-runners.result == 'success' && needs.pick-runners.outputs.tested_by == '' && needs.build-image.result == 'success' && !inputs.remint && !inputs.tests }}
+    if: ${{ !cancelled() && needs.pick-runners.result == 'success' && needs.pick-runners.outputs.tested_by == '' && needs.build-image.result == 'success' && !inputs.remint && !inputs.tests && !inputs.guide_media }}
     runs-on: ${{ fromJSON(needs.build-image.outputs.runners)['test-exec-user'] }}
     timeout-minutes: 30
     permissions:
@@ -2015,6 +2188,7 @@ jobs:
       !cancelled() &&
       needs.pick-runners.outputs.tested_by == '' &&
       !inputs.remint &&
+      !inputs.guide_media &&
       github.event_name != 'schedule' &&
       github.event.action != 'labeled' &&
       !inputs.tests
@@ -2119,6 +2293,7 @@ jobs:
       !cancelled() &&
       needs.pick-runners.outputs.tested_by == '' &&
       !inputs.remint &&
+      !inputs.guide_media &&
       github.event_name != 'schedule' &&
       github.event.action != 'labeled' &&
       !inputs.tests
@@ -2225,7 +2400,7 @@ jobs:
   #   container (--probe).
   test-desktop-stress:
     needs: [pick-runners, build-image]
-    if: ${{ !cancelled() && needs.pick-runners.outputs.tested_by == '' && needs.build-image.result == 'success' && !inputs.remint && !inputs.tests }}
+    if: ${{ !cancelled() && needs.pick-runners.outputs.tested_by == '' && needs.build-image.result == 'success' && !inputs.remint && !inputs.tests && !inputs.guide_media }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -2411,6 +2586,7 @@ jobs:
     # went red, same as the two above.
     if: >-
       !cancelled() &&
+      !inputs.guide_media &&
       (github.event_name != 'pull_request' ||
        github.event.pull_request.head.repo.full_name == github.repository) &&
       (github.event_name == 'schedule' ||
@@ -2710,7 +2886,7 @@ jobs:
   # a CPU runner and then skipped because it wanted WebGPU after all.
   ci-report:
     needs: [pick-runners, test-gpu, unit, jest, e2e-desktop, test-isolated, test-exec-user, preview-runner, bucket-mounts, test-desktop-stress]
-    if: ${{ !cancelled() && needs.pick-runners.result == 'success' && needs.pick-runners.outputs.tested_by == '' }}
+    if: ${{ !cancelled() && needs.pick-runners.result == 'success' && needs.pick-runners.outputs.tested_by == '' && !inputs.guide_media }}
     runs-on: ${{ fromJSON(needs.pick-runners.outputs.runners)['ci-report'] }}
     timeout-minutes: 30
     # actions: read lets the page list every job of the run through the jobs API.
