@@ -412,7 +412,7 @@ def _by_clicks(probe: Probe, dialog_id: int, rect: list[int], layout: dict, arro
     R["clicks"]["documents"] = probe.click()
     time.sleep(0.9)
     probe.still("documents")
-    there = read_dialog(_grab(probe, "documents"), rect)
+    there = read_dialog(_grab(probe, "documents", keep=True), rect)
     R["layout_in_documents"] = there
     R["documents_selected"] = (there.get("places") or {}).get("selected") == [docs["index"]]
     files = (there.get("list") or {}).get("rows") or []
@@ -427,7 +427,7 @@ def _by_clicks(probe: Probe, dialog_id: int, rect: list[int], layout: dict, arro
     time.sleep(0.6)
     probe.still("notebook-selected")
     R["cursor_over_dialog"] = _cursor(probe, arrow, rect)
-    chosen = read_dialog(_grab(probe, "notebook-selected"), rect)
+    chosen = read_dialog(_grab(probe, "notebook-selected", keep=True), rect)
     R["layout_with_the_notebook"] = chosen
     R["notebook_selected"] = any(r["selected"] for r in (chosen.get("list") or {}).get("rows") or [])
     button = chosen.get("open") or {}
