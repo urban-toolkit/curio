@@ -670,9 +670,12 @@ export function useWorkflowOperations(deps: WorkflowOperationsDeps) {
         // outputs the caller restores: the caller passes those down itself,
         // once (`hydrateRestoredOutputs`). An edge from a node the canvas
         // already had (Duplicate selection wiring a copy to what fed the
-        // original) hands that node's output to its own target, as any new
-        // edge does. A replayed edge into a node this load added leaves the
-        // result the load restored for that node as it is, not stale.
+        // original, or a scenario joining its set's copy here, wired to
+        // nodes an earlier drop brought) hands that node's output to its own
+        // target, as any new edge does, and makes the target stale: that
+        // output may have changed since. A replayed edge
+        // between two nodes this load added leaves the result the load
+        // restored for its target as it is, not stale.
         const addedIds = new Set(addedNodes.map((n: Node) => n.id));
 
         /** Replay the loaded edges among *canvas*, the nodes as this load leaves them. */
