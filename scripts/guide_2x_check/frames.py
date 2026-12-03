@@ -187,10 +187,14 @@ def pace(times: list[float], crcs: list[int], t0: float, t1: float) -> dict:
     seconds = max(t1 - t0, 1e-6)
     distinct = 0
     previous = None
+    changes = []
     for t, c in inside:
         if c != previous:
             distinct += 1
+            changes.append(t)
         previous = c
+    # The longest the picture stood still while the pointer moved.
+    stills = [b - a for a, b in zip(changes, changes[1:])]
     stamps = [t0] + [t for t, _ in inside] + [t1]
     gaps = [b - a for a, b in zip(stamps, stamps[1:])]
     inner = [b - a for a, b in zip([t for t, _ in inside], [t for t, _ in inside][1:])]
@@ -203,6 +207,7 @@ def pace(times: list[float], crcs: list[int], t0: float, t1: float) -> dict:
         "largest_gap_ms": round(max(gaps) * 1000, 1) if gaps else None,
         "largest_gap_between_frames_ms": round(max(inner) * 1000, 1) if inner else None,
         "median_gap_ms": round(float(np.median(inner)) * 1000, 1) if inner else None,
+        "longest_still_ms": round(max(stills) * 1000, 1) if stills else None,
     }
 
 

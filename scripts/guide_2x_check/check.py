@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """The guide 2x check: step 4 of the guide 2x re-record plan (diag/guide-2x only).
 
-Runs in the image of the Dockerfile beside it, as the job's user, with the
-checkout read-only at --src and the artifact folder at --out. Three sessions:
+Runs in the image of the Dockerfile beside it, as root for the GPU's device
+files (what it writes goes back to the job's user), with the checkout
+read-only at --src and the artifact folder at --out. Three sessions:
 
 1. *before*: Chrome headless (--headless=new, launched as the e2e conftest
    launches it) at 1280x752, device scale 2. Its screencast (JPEG 90) records a
@@ -461,6 +462,10 @@ def calibrate(page, pointer) -> dict:
         sy = (b["screen"][1] - a["screen"][1]) / ((b["css"][1] - a["css"][1]) or 1)
         out.update(scale=[round(sx, 4), round(sy, 4)],
                    offset=[round(a["screen"][0] - a["css"][0] * sx, 2), round(a["screen"][1] - a["css"][1] * sy, 2)])
+        if abs(sx - SCALE) > 0.2 or abs(sy - SCALE) > 0.2:
+            # The page did not follow the pointer: stale or missing events.
+            out["rejected"] = {"scale": out["scale"], "offset": out["offset"]}
+            out.update(scale=[float(SCALE), float(SCALE)], offset=[0.0, 0.0], assumed=True)
     else:
         out.update(scale=[float(SCALE), float(SCALE)], offset=[0.0, 0.0], assumed=True)
     return out
@@ -489,9 +494,15 @@ def run_x(pw, url: str, chrome: str, flags, xs, name: str, compositor: bool) -> 
     out["launch"] = {"executable": chrome, "args": args, "ignore_default_args": ["--enable-automation"],
                      "XCURSOR_THEME": theme, "XCURSOR_SIZE": "48", "DISPLAY": xs.name}
     recorder = None
-    context = pw.chromium.launch_persistent_context(
-        str(WORK / f"profile-{name}"), executable_path=chrome, headless=False, args=args,
-        ignore_default_args=["--enable-automation"], no_viewport=True, env=env, timeout=90000)
+    try:
+        context = pw.chromium.launch_persistent_context(
+            str(WORK / f"profile-{name}"), executable_path=chrome, headless=False, args=args,
+            ignore_default_args=["--enable-automation"], no_viewport=True, env=env, timeout=90000)
+    except BaseException:
+        # The next session must not start under this one's compositing manager.
+        if comp is not None:
+            out["compositor_stop"] = comp.stop()
+        raise
     try:
         page = context.pages[0] if context.pages else context.new_page()
         watch_console(page, out["console"])
@@ -645,9 +656,10 @@ def crops_for(frame, shot, rects: dict, frame_scale, frame_offset, shot_scale: f
     return out
 
 
-def analyze_before(cap: dict) -> dict:
+def analyze_before(cap: dict, out: dict) -> dict:
+    """*out* fills as it goes, so a failure keeps what came before it."""
     frames = cap["screencast"]["frames"]
-    out: dict = {"chrome": cap.get("chrome"), "launch": cap.get("launch")}
+    out.update({"chrome": cap.get("chrome"), "launch": cap.get("launch")})
     page = cap.get("page") or {}
     out["window"] = page.get("window")
     out["fonts"] = page.get("fonts")
@@ -744,10 +756,11 @@ def frame_clock(times: list[float], started: dict) -> dict:
             "shift": started["monotonic"] + 0.3 - first}
 
 
-def analyze_x(cap: dict, name: str) -> dict:
-    out: dict = {"chrome": cap.get("chrome"), "launch": cap.get("launch"), "compositor": cap.get("compositor"),
-                 "compositor_owner_at_start": cap.get("compositor_owner_at_start"),
-                 "compositor_stop": cap.get("compositor_stop")}
+def analyze_x(cap: dict, name: str, out: dict) -> dict:
+    """*out* fills as it goes, so a failure keeps what came before it."""
+    out.update({"launch": cap.get("launch"), "compositor": cap.get("compositor"),
+                "compositor_owner_at_start": cap.get("compositor_owner_at_start"),
+                "compositor_stop": cap.get("compositor_stop")})
     page = cap.get("page") or {}
     out["window"] = page.get("window")
     out["window_at_load"] = cap.get("window_at_load")
@@ -824,7 +837,11 @@ def analyze_x(cap: dict, name: str) -> dict:
                 info = cap["poses"][what]
                 shot = fr.load_rgb(Path(info["file"]))
                 fr.save_png(frame, OUT / "frames" / f"x-cursor-{what}.png")
-                box = fr.cursor_box(frame, shot, info["screen"])
+                # In the page's pixels, where the screenshot lines up.
+                part = page_part(frame, shot, fo)
+                at = (info["screen"][0] - fo[0], info["screen"][1] - fo[1])
+                box = (fr.cursor_box(part, shot, at) if part is not None
+                       else {"error": "the screenshot does not fit the frame at the calibrated offset"})
                 out.setdefault("cursor", {})[what] = {"frame": i, "at": info["screen"], **(box or {"box": None})}
             elif kind == "still":
                 shot = fr.load_rgb(WORK / "x-screenshot.png")
@@ -862,6 +879,16 @@ def analyze_x(cap: dict, name: str) -> dict:
         out["lossless_uploaded"] = False
     out["console"] = cap.get("console", [])[-30:]
     return out
+
+
+def page_part(frame, shot, offset):
+    """The part of a screen frame the page's screenshot covers at the
+    calibrated offset, or None when it would leave the screen."""
+    ox, oy = int(round(offset[0])), int(round(offset[1]))
+    h, w = shot.shape[:2]
+    if ox < 0 or oy < 0 or oy + h > frame.shape[0] or ox + w > frame.shape[1]:
+        return None
+    return frame[oy:oy + h, ox:ox + w]
 
 
 def page_only(frame, shot, offset, pointer_entry) -> dict:
@@ -924,7 +951,12 @@ def main() -> int:
 
     SUMMARY.update(machine=os.environ.get("MACHINE"), runner=os.environ.get("RUNNER_NAME"),
                    time_utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), errors=[],
-                   gpus_given=os.environ.get("GUIDE_2X_GPUS"), probe="probe.json")
+                   gpus_given=os.environ.get("GUIDE_2X_GPUS"))
+    try:
+        # The host probe, which the job ran before this container (probe.py).
+        SUMMARY["probe"] = json.loads((OUT / "probe.json").read_text())
+    except (OSError, ValueError) as exc:
+        SUMMARY["probe"] = {"error": f"probe.json unread: {exc}"}
     try:
         SUMMARY["container"] = phase("container", container_info)
         SUMMARY["vulkan"] = phase("vulkan", choose_vulkan)
@@ -952,15 +984,30 @@ def main() -> int:
     finally:
         write_json("capture.json", CAPTURE)
         if "before" in CAPTURE and CAPTURE["before"].get("screencast"):
-            SUMMARY["before"] = phase("analyze before", analyze_before, CAPTURE["before"])
+            SUMMARY["before"] = {}
+            phase("analyze before", analyze_before, CAPTURE["before"], SUMMARY["before"])
         for name in ("composited", "plain"):
             if name in CAPTURE:
-                SUMMARY[name] = phase(f"analyze {name}", analyze_x, CAPTURE[name], name)
+                SUMMARY[name] = {}
+                phase(f"analyze {name}", analyze_x, CAPTURE[name], name, SUMMARY[name])
         SUMMARY["verdict"] = phase("verdict", verdict, SUMMARY)
         SUMMARY["files"] = sorted(str(p.relative_to(OUT)) for p in OUT.rglob("*") if p.is_file())
         write_json("summary.json", SUMMARY)
         log(f"summary written; {len(SUMMARY['errors'])} error(s)")
+        hand_back(OUT)
     return 0
+
+
+def hand_back(folder: Path) -> None:
+    """The container runs as root; what it wrote goes back to the runner's user."""
+    uid, gid = os.environ.get("HOST_UID"), os.environ.get("HOST_GID")
+    if not uid or not gid or os.getuid() != 0:
+        return
+    for path in [folder, *folder.rglob("*")]:
+        try:
+            os.chown(path, int(uid), int(gid))
+        except OSError:
+            pass
 
 
 if __name__ == "__main__":

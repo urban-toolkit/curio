@@ -143,7 +143,7 @@ class Compositor:
     def start(self) -> dict:
         tried = []
         for name, cmd in (("xcompmgr", ["xcompmgr", "-n"]),
-                          ("picom", ["picom", "--backend", "xrender", "--no-vsync"])):
+                          ("picom", ["picom", "--backend", "xrender"])):
             log = open(self.logs / f"{name}.log", "w")
             env = {**os.environ, **self.server.env()}
             try:
@@ -179,19 +179,26 @@ class Recorder:
         self.started = None
 
     def start(self) -> dict:
-        cmd = ["ffmpeg", "-hide_banner", "-y",
-               "-f", "x11grab", "-draw_mouse", "1", "-framerate", "30",
-               "-video_size", f"{WIDTH}x{HEIGHT}", "-i", f"{self.server.name}.0+0,0",
-               "-copyts", "-c:v", "libx264rgb", "-crf", "0", "-preset", "ultrafast",
-               str(self.path)]
-        self.started = {"monotonic": time.monotonic(), "wall": time.time()}
-        log = open(self.log_path, "w")
-        self.proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
-        # It is recording once it reports its first frames.
-        ok = _wait(lambda: self.proc.poll() is not None or "frame=" in self.log_path.read_text(errors="replace"), 15)
-        if self.proc.poll() is not None:
-            raise RuntimeError(f"ffmpeg x11grab exited with {self.proc.returncode}; see {self.log_path.name}")
-        return {"cmd": cmd, "started": self.started, "reporting": bool(ok)}
+        grab = ["ffmpeg", "-hide_banner", "-y",
+                "-f", "x11grab", "-draw_mouse", "1", "-framerate", "30",
+                "-video_size", f"{WIDTH}x{HEIGHT}", "-i", f"{self.server.name}.0+0,0", "-copyts"]
+        encode = ["-c:v", "libx264rgb", "-crf", "0", "-preset", "ultrafast", str(self.path)]
+        # Each grabbed frame kept at its own time, to the millisecond, none
+        # added or dropped to make 30 a second, so a stall shows as a gap;
+        # ffmpeg's defaults when this ffmpeg refuses that.
+        tried = []
+        for timing in (["-fps_mode", "passthrough", "-enc_time_base", "1:1000"], []):
+            cmd = grab + timing + encode
+            self.started = {"monotonic": time.monotonic(), "wall": time.time()}
+            log = open(self.log_path, "w")
+            self.proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+            # It is recording once it reports its first frames.
+            ok = _wait(lambda: self.proc.poll() is not None or "frame=" in self.log_path.read_text(errors="replace"), 15)
+            if self.proc.poll() is None:
+                return {"cmd": cmd, "started": self.started, "reporting": bool(ok), "tried": tried}
+            tried.append({"cmd": cmd, "exit": self.proc.returncode,
+                          "log": self.log_path.read_text(errors="replace")[-1500:]})
+        raise RuntimeError(f"ffmpeg x11grab exited at once: {tried}")
 
     def stop(self) -> dict:
         # SIGINT lets ffmpeg finish the file.

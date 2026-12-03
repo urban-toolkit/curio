@@ -95,12 +95,13 @@ jobs:
       - name: 🔨 Build the check's image
         shell: bash
         run: |
-          docker build --build-arg UID="$(id -u)" -t "$GUIDE_2X_IMAGE" \
-            -f scripts/guide_2x_check/Dockerfile scripts/guide_2x_check
+          docker build -t "$GUIDE_2X_IMAGE" -f scripts/guide_2x_check/Dockerfile scripts/guide_2x_check
 
-      # The checkout read-only, the results folder the job's own, the GPU when
-      # the probe found `--gpus all` works (graphics and display included, for
-      # Vulkan). An interrupt at 25 minutes lets check.py write what it has.
+      # The checkout read-only, the GPU when the probe found `--gpus all` works
+      # (graphics and display included, for Vulkan). Root in the container, as
+      # test-gpu's container is, so the GPU's device files open; check.py hands
+      # what it writes back to the runner's user. An interrupt at 25 minutes
+      # lets it write what it has.
       - name: 🎥 Record at 2x in the check's container
         shell: bash
         run: |
@@ -113,7 +114,8 @@ jobs:
           status=0
           timeout --signal=INT --kill-after=240 1500 \
             docker run --rm --init --name "$GUIDE_2X_CONTAINER" "${gpu[@]}" \
-              --user "$(id -u):$(id -g)" -e HOME=/tmp/home -e PYTHONDONTWRITEBYTECODE=1 \
+              -e HOME=/tmp/home -e PYTHONDONTWRITEBYTECODE=1 \
+              -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
               --shm-size 2g \
               -e MACHINE -e RUNNER_NAME -e GUIDE_2X_GPUS \
               -v "$GITHUB_WORKSPACE:/src:ro" \
@@ -156,6 +158,7 @@ jobs:
         shell: bash
         run: |
           docker rm -f "$GUIDE_2X_CONTAINER" > /dev/null 2>&1 || true
+          docker run --rm -v "$RUNNER_TEMP/guide-2x:/w" alpine chown -R "$(id -u):$(id -g)" /w 2>/dev/null || true
           docker image rm "$GUIDE_2X_IMAGE" || true
 
       # test-gpu's last step: on a self-hosted runner it hands back root-owned

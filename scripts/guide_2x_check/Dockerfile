@@ -5,9 +5,6 @@
 # mounted read-only, and removes it; nothing is installed on the runner.
 FROM ubuntu:24.04
 
-# The runner's uid, which the job runs the container as, so nothing it writes
-# into the job's folders is root's.
-ARG UID=1000
 ENV DEBIAN_FRONTEND=noninteractive
 
 # Chrome from Google's repository, as the arcade runner image has it; Xvfb and
@@ -46,6 +43,12 @@ ENV PATH=/opt/venv/bin:$PATH \
 # container.
 RUN mkdir -p /etc/guide-2x \
  && printf '%s\n' '{"file_format_version": "1.0.0", "ICD": {"library_path": "libEGL_nvidia.so.0", "api_version": "1.3.277"}}' \
-      > /etc/guide-2x/nvidia_egl_icd.json
+      > /etc/guide-2x/nvidia_egl_icd.json \
+ && mkdir -p /tmp/.X11-unix && chmod 1777 /tmp/.X11-unix
 
-RUN getent passwd "$UID" > /dev/null || useradd -m -u "$UID" -s /bin/bash checker
+# Chrome's own policy that keeps its warning bar for command-line flags (it
+# names --no-sandbox, which Playwright passes as root) off the screen, so the
+# page is all a headed window shows.
+RUN mkdir -p /etc/opt/chrome/policies/managed \
+ && printf '%s\n' '{"CommandLineFlagSecurityWarningsEnabled": false}' \
+      > /etc/opt/chrome/policies/managed/guide-2x.json
