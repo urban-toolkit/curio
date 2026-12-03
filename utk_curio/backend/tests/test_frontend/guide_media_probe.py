@@ -34,8 +34,10 @@ the one before it did:
 5. The agent's cursor (guide_media/probe_agent.py): the walkthrough
    crown-heights-build-first-version with no reduced motion, its plan's
    drop area framed left of the chat panel off camera, the Dataflow
-   Builder's cursor and ghost carrying each node of its plan onto the
-   canvas, to the node's place.
+   Builder's cursor painted within 0.25 s of each drag's start, and it and
+   its ghost carrying each node of its plan onto the canvas, to the node's
+   place; each drag's pace a number to review, since only the recorder's
+   own glides have the 25 a second line.
 """
 
 from __future__ import annotations

@@ -10,11 +10,11 @@ its folder at the end.
 
 The recording is read once, frame by frame, for the lines every probe has
 (COMMON_LINES): no error, frames 2560x1504, at least 25 distinct frames a
-second while the cursor glides, and no gap over 200 ms between frames; a
-probe's own check of each frame rides along. The frames that show a probe's
-point are kept as PNGs at the recording's own pixels, with a strip of them
-small, and the whole recording as a crf 14 clip; the lossless recording stays
-in the work folder.
+second while the recorder's pointer glides, and no gap over 200 ms between
+frames; a probe's own check of each frame rides along. The frames that show a
+probe's point are kept as PNGs at the recording's own pixels, with a strip of
+them small, and the whole recording as a crf 14 clip; the lossless recording
+stays in the work folder.
 """
 
 from __future__ import annotations
@@ -343,15 +343,18 @@ def execute(probe: Probe, body, check_frames=None) -> dict:
     return probe.result
 
 
-def common_lines(result: dict) -> dict[str, bool]:
-    """COMMON_LINES for *result*."""
+def common_lines(result: dict, glides_on_camera: bool = True) -> dict[str, bool]:
+    """COMMON_LINES for *result*. The glide line holds for the recorder's own
+    pointer's glides on camera (glide_pace): each at DISTINCT_PER_SECOND_MIN or
+    more, and at least one for a probe whose pointer glides on camera; the
+    agent probe's, whose moving cursor is Curio's own, has none."""
     frames = result.get("frames") or {}
     paces = result.get("glide_pace") or []
     gap = frames.get("largest_gap_ms")
     return {
         "no_errors": not result.get("errors"),
         "frames_2560x1504": result.get("frame_size") == [PX_W, PX_H] and (frames.get("decoded") or 0) > 0,
-        "distinct_25_per_second_in_glides": bool(paces) and all(
+        "distinct_25_per_second_in_glides": (bool(paces) or not glides_on_camera) and all(
             (pace.get("distinct_per_second") or 0) >= DISTINCT_PER_SECOND_MIN for pace in paces),
         "no_gap_over_200_ms": gap is not None and gap <= GAP_MS_MAX,
     }

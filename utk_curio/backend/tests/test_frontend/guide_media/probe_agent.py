@@ -23,16 +23,20 @@ the cursor's own element is 0 by 0) and the cursor's tint as sRGB; and, as
 each drag appears, goes and settles, the canvas's nodes on the dataflow and
 on the page, and what covers the canvas (the dock, the top bar, the chat).
 
-Each drag of the recording is read frame by frame, from 0.10 s after it
-appears to its last logged frame, at each of its places of the 0.15 s
+Each drag of the recording is read frame by frame, from its first paint (the
+first frame that shows its cursor, which the screen shows after the page logs
+the drag) to its last logged frame, at each of its places of the 0.15 s
 before: the frame must hold new pixels of the cursor's tint in its cursor's
 box, and its ghost must show (its box, outside the cursor's, changed from the
-frame before the drag). Each drag that adds a node must start on the rail, a
-tile or a card, carry a ghost, show its cursor and ghost in its frames but at
-most one, and end within END_DISTANCE_MAX CSS pixels of the top-left of a
-node that was not on the canvas before it, measured on the dataflow at the
-view's zoom; there must be as many such drags as nodes the plan added, and
-each drop point must have been in sight.
+frame before the drag). Each drag that adds a node must paint its cursor
+within FIRST_PAINT_S_MAX of its logged start, start on the rail, a tile or a
+card, carry a ghost, show its cursor and ghost in its frames from its first
+paint but at most one, and end within END_DISTANCE_MAX CSS pixels of the
+top-left of a node that was not on the canvas before it, measured on the
+dataflow at the view's zoom; there must be as many such drags as nodes the
+plan added, and each drop point must have been in sight. A drag is Curio's
+own animation, not a glide of the recorder's pointer: its pace from its first
+paint, with where its longest still falls, is a number to review, no line.
 """
 
 from __future__ import annotations
@@ -67,10 +71,13 @@ BOX_MARGIN = 6
 #: A ghost with less than GHOST_AREA_MIN screen pixels outside the cursor's
 #: box is not read in that frame.
 GHOST_LEVEL, GHOST_SHARE, GHOST_AREA_MIN = 6, 0.4, 400
-#: Where a frame is read in a drag: from this long after it appears to this
-#: long before its last logged frame; at the places of this long before it
-#: (the page draws a frame before the screen shows it) to just after.
-READ_FROM_S, READ_TO_S, SHOWN_WITHIN_S = 0.10, 0.02, 0.15
+#: Where a drag's frames are read: from its first paint, the first frame from
+#: FIRST_PAINT_FROM_S before its logged start on that shows its cursor (the
+#: page logs a drag as it puts it on the page, and the screen shows it later),
+#: which must come within FIRST_PAINT_S_MAX of that start, to READ_TO_S before
+#: its last logged frame; each frame at the drag's places of SHOWN_WITHIN_S
+#: before it (the page draws a frame before the screen shows it) to just after.
+FIRST_PAINT_FROM_S, FIRST_PAINT_S_MAX, READ_TO_S, SHOWN_WITHIN_S = 0.05, 0.25, 0.02, 0.15
 #: The fewest frames read in a drag, for its cursor and for its ghost, the
 #: most it may miss, and how far from a new node's top-left it may end, in
 #: CSS pixels at the view's zoom.
@@ -433,10 +440,11 @@ def _numbers(values) -> bool:
 def _landing(trip: dict, at_cut: list | None) -> None:
     """Where *trip* dropped, on the dataflow and on the page, whether that was
     in sight, and the new node nearest it with how far, on the dataflow and in
-    CSS pixels at the view's zoom."""
+    CSS pixels at the view's zoom, and the share of its way from its start to
+    that node's top-left it had gone when it left."""
     flow, view = trip.get("flow_last"), trip.get("view_last")
     trip.update(end_distance_flow=None, end_distance_css=None, new_node=None, new_node_from=None,
-                drop_client_css=None, drop_in_view=None)
+                drop_client_css=None, drop_in_view=None, share_of_way=None)
     if not (_numbers(flow) and _numbers(view)):
         return
     ox, oy, tx, ty, zoom = view
@@ -455,9 +463,17 @@ def _landing(trip: dict, at_cut: list | None) -> None:
         source = "first cut"
     if not fresh:
         return
-    distance, node = min((math.hypot(at[0] - flow[0], at[1] - flow[1]), nid) for nid, at in fresh)
+    distance, node, at = min((math.hypot(at[0] - flow[0], at[1] - flow[1]), nid, at) for nid, at in fresh)
     trip.update(end_distance_flow=round(distance, 2), end_distance_css=round(distance * zoom, 2), new_node=node,
                 new_node_from=source)
+    # How far along the way from its start to that node's top-left it left:
+    # under 1 when it left short of the node on its own path.
+    start = trip.get("flow_first")
+    if _numbers(start):
+        way = (at[0] - start[0], at[1] - start[1])
+        length = way[0] ** 2 + way[1] ** 2
+        if length > 0:
+            trip["share_of_way"] = round(((flow[0] - start[0]) * way[0] + (flow[1] - start[1]) * way[1]) / length, 4)
 
 
 def trips_of(log: list, offset: float, at_cut: list | None = None) -> list[dict]:
@@ -541,7 +557,8 @@ class AgentCursorCheck:
         R["nodes_before_first_drag"] = self.trips[0]["before"] if self.trips else None
         self.previous = None
         for trip in self.trips:
-            trip.update(base=None, read=0, misses=[], pixels=[], ghost_read=0, ghost_shares=[])
+            trip.update(base=None, first_paint=None, unpainted=0, read=0, misses=[], pixels=[], ghost_read=0,
+                        ghost_shares=[], pace=None)
         # The first, middle and last drags: mid-way and as each arrives.
         if self.trips:
             picks = sorted({0, len(self.trips) // 2, len(self.trips) - 1})
@@ -595,7 +612,7 @@ class AgentCursorCheck:
     def see(self, i: int, t: float, frame: np.ndarray) -> None:
         height, width = frame.shape[:2]
         for trip in self.trips:
-            if trip["base"] is None and t >= trip["t_first"] - 0.05:
+            if trip["base"] is None and t >= trip["t_first"] - FIRST_PAINT_FROM_S:
                 path = self._path_box(trip, width, height)
                 source = self.previous if self.previous is not None else frame
                 trip["path_box"] = path
@@ -603,7 +620,7 @@ class AgentCursorCheck:
             # No base yet, or no box to read (base False).
             if trip["base"] is None or trip["base"] is False:
                 continue
-            if not trip["t_first"] + READ_FROM_S <= t <= trip["t_last"] - READ_TO_S:
+            if not trip["t_first"] - FIRST_PAINT_FROM_S <= t <= trip["t_last"] - READ_TO_S:
                 continue
             if trip.get("color") is None or not trip.get("path_box"):
                 continue
@@ -624,6 +641,12 @@ class AgentCursorCheck:
                     ghost_best = share if ghost_best is None else max(ghost_best, share)
                 if pixels >= TINT_PIXELS_MIN and (share is None or share >= GHOST_SHARE):
                     carried = True
+            # Read from the first frame that shows the cursor on.
+            if trip["first_paint"] is None:
+                if best < TINT_PIXELS_MIN:
+                    trip["unpainted"] += 1
+                    continue
+                trip["first_paint"] = {"frame": i, "t": t, "after_start_s": round(t - trip["t_first"], 3)}
             trip["read"] += 1
             trip["pixels"].append(best)
             if ghost_read:
@@ -635,20 +658,54 @@ class AgentCursorCheck:
         self.previous = frame
 
     def finish(self, times: list[float], crcs: list[int]) -> None:
+        # A drag is Curio's own animation, not a glide of the recorder's
+        # pointer: its pace is a number to review (trip_pace), no line.
         R = self.R
+        R["trip_pace"] = []
         for k, trip in enumerate(self.trips):
-            if trip["motion_s"] >= 0.25 and trip["t_first"] >= times[0] and trip["motion_end"] <= times[-1]:
-                R["glide_pace"].append({"label": f"agent drag {k + 1}",
-                                        **fr.pace(times, crcs, trip["t_first"] + 0.05, trip["motion_end"] + 0.02)})
+            paint = trip.get("first_paint")
+            if paint and trip["motion_end"] > paint["t"] and trip["motion_end"] <= times[-1]:
+                trip["pace"] = trip_pace(times, crcs, paint["t"], trip["motion_end"] + 0.02)
+                R["trip_pace"].append({"label": f"agent drag {k + 1}", **trip["pace"]})
             trip["frames"] = [frame_at(times, trip["t_first"]), frame_at(times, trip["t_last"])]
         R["drags"] = [_summary(trip) for trip in self.trips]
+
+
+def trip_pace(times: list[float], crcs: list[int], t0: float, t1: float) -> dict:
+    """A drag's pace (fr.pace) from its first painted frame, at *t0*, to
+    just after its motion ends, *t1*, and where its longest still falls: from
+    and to, in seconds after *t0*, and in which third of the time (start,
+    middle or end) its middle is."""
+    out = fr.pace(times, crcs, t0, t1)
+    changes: list[float] = []
+    previous = None
+    for t, c in zip(times, crcs):
+        if t0 <= t <= t1:
+            if c != previous:
+                changes.append(t)
+            previous = c
+    stills = [(b - a, a, b) for a, b in zip(changes, changes[1:])]
+    if stills:
+        _, a, b = max(stills)
+        middle = ((a + b) / 2 - t0) / max(t1 - t0, 1e-6)
+        out.update(longest_still_from_s=round(a - t0, 3), longest_still_to_s=round(b - t0, 3),
+                   longest_still_in="start" if middle < 1 / 3 else "middle" if middle < 2 / 3 else "end")
+    return out
 
 
 def _summary(trip: dict) -> dict:
     pixels = trip.get("pixels") or []
     shares = trip.get("ghost_shares") or []
     view = trip.get("view_last")
+    paint = trip.get("first_paint") or {}
+    pace = trip.get("pace") or {}
     return {
+        "first_paint_after_start_s": paint.get("after_start_s"), "first_paint_frame": paint.get("frame"),
+        "frames_before_first_paint": trip.get("unpainted"),
+        "pace": {key: pace.get(key) for key in ("seconds", "frames", "distinct_frames", "distinct_per_second",
+                                                "longest_still_ms", "longest_still_from_s", "longest_still_to_s",
+                                                "longest_still_in")} if pace else None,
+        "share_of_way": trip.get("share_of_way"),
         "start": trip.get("start"), "kind": trip.get("kind"), "ghost": trip.get("ghost"), "client": trip.get("client"),
         "color": trip.get("color"), "logged": len(trip.get("entries") or []), "motion_s": trip.get("motion_s"),
         "shown_s": round(trip["t_last"] - trip["t_first"], 3), "path_css": trip.get("path_css"),
@@ -687,13 +744,20 @@ def nodes_added(result: dict) -> int | None:
     return len(set(after) - set(before)) if before is not None and after is not None else None
 
 
+def _painted_in_time(drag: dict) -> bool:
+    paint = drag.get("first_paint_after_start_s")
+    return paint is not None and paint <= FIRST_PAINT_S_MAX
+
+
 def lines(result: dict) -> dict[str, bool]:
-    """The probe's pass lines."""
+    """The probe's pass lines. The recorder's pointer never glides on its
+    camera: the cursor that moves is Curio's own."""
     adds = [d for d in result.get("drags") or [] if d.get("kind") == ADD]
     added = nodes_added(result)
     return {
-        **common_lines(result),
+        **common_lines(result, glides_on_camera=False),
         "no_reduced_motion": result.get("reduced_motion_at_open") is False and result.get("reduced_motion") is False,
+        "each_agent_cursor_paints_within_250_ms": bool(adds) and all(_painted_in_time(d) for d in adds),
         "agent_cursor_carries_each_node": bool(added) and len(adds) == added and all(_carries(d) for d in adds),
         "each_drop_point_in_view": bool(adds) and all(d.get("drop_in_view") is True for d in adds),
     }
@@ -716,8 +780,15 @@ def numbers(result: dict) -> dict:
         "nodes_added": nodes_added(result),
         "drags": len(drags),
         "drags_adding": len(adds),
+        "drags_painted_in_time": len([d for d in adds if _painted_in_time(d)]),
         "drags_carrying": len([d for d in adds if _carries(d)]),
         "drops_in_view": len([d for d in adds if d.get("drop_in_view") is True]),
+        "first_paint_after_start_s": [d.get("first_paint_after_start_s") for d in drags],
+        "end_distance_css": [d.get("end_distance_css") for d in drags],
+        "share_of_way": [d.get("share_of_way") for d in drags],
+        "trip_pace": [{key: p.get(key) for key in ("label", "distinct_per_second", "longest_still_ms",
+                                                    "longest_still_from_s", "longest_still_to_s", "longest_still_in")}
+                      for p in result.get("trip_pace") or []],
         "each_drag": drags,
         "reduced_motion_at_open": result.get("reduced_motion_at_open"),
         "reduced_motion": result.get("reduced_motion"),
