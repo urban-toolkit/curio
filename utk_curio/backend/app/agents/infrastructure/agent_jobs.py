@@ -110,13 +110,14 @@ _REGISTRY = JobRegistry(
     max_active_per_user=MAX_ACTIVE_JOBS_PER_USER,
     finished_ttl_seconds=FINISHED_TTL_SECONDS,
     max_events=MAX_EVENTS_PER_JOB,
-    busy_message="a job is already running for this attachment",
+    busy_message="this agent's Solve is already running in the background; wait for it to end",
     cap_message=(
         f"at most {MAX_ACTIVE_JOBS_PER_USER} of your Solves in the background may run at once; "
         "wait for one to end"
     ),
     shared=True,
     bounds=_bounds,
+    failure_words="the Solve stopped on an error",
 )
 
 
@@ -130,6 +131,7 @@ _TURNS = JobRegistry(
     max_events=MAX_EVENTS_PER_JOB,
     busy_message="a turn is already running for this attachment",
     cap_message="",
+    failure_words="the turn stopped on an error",
 )
 
 #: The resets of the test rig begun in this process (:func:`a_reset_begins`).

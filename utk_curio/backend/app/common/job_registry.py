@@ -209,7 +209,8 @@ class JobRegistry:
     None for a registry that caps no user. *bounds*, when given, names the
     bounds a job of a user counts in instead (:meth:`bounds_of`). A *shared*
     registry counts them in every backend process of a start that runs
-    several.
+    several. *failure_words* begin what a job whose events raise ends with,
+    before what it raised.
     """
 
     def __init__(
@@ -224,6 +225,7 @@ class JobRegistry:
         cap_message: str,
         shared: bool = False,
         bounds: Callable[[str], Iterable[Bound]] | None = None,
+        failure_words: str = "job failed",
     ):
         self.name = name
         self.kinds = tuple(kinds)
@@ -232,6 +234,7 @@ class JobRegistry:
         self.max_events = max_events
         self.busy_message = busy_message
         self.cap_message = cap_message
+        self.failure_words = failure_words
         self._bounds = bounds
         counts = max_active_per_user is not None or bounds is not None
         self._places = shared_budgets.Places(f"{name}-jobs") if shared and counts else None
@@ -481,7 +484,7 @@ class JobRegistry:
         except Exception as exc:  # the generator's failure is an event, not a lost job
             log.error("%s job %s (%s) failed:\n%s", self.name, job.job_id, job.kind,
                       logged_text(traceback.format_exc(), job.redact_values))
-            self.publish(job, ("error", f"job failed: {failure_text(exc, job.redact_values)}"))
+            self.publish(job, ("error", f"{self.failure_words}: {failure_text(exc, job.redact_values)}"))
             status = "error"
         finally:
             try:

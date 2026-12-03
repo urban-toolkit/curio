@@ -549,4 +549,17 @@ describe("dev/115 — per-node Solve and background-job re-attach streams", () =
     );
     expect(await agentsApi.attachJobStream("p1", "att-1", () => undefined)).toBeNull();
   });
+
+  it("attachJobStream says in plain words that the Solve stopped when its error event holds no text", async () => {
+    // Step 5.48: the words the page shows, with no "job" in them.
+    global.fetch = jest.fn().mockResolvedValue(
+      streamResponse([
+        'event: job\ndata: {"executionId": "e3", "kind": "solve-batch", "status": "running"}\n\n',
+        "event: error\ndata: {}\n\n",
+      ]),
+    );
+    await expect(agentsApi.attachJobStream("p1", "att-1", () => undefined)).rejects.toThrow(
+      new Error("the Solve in the background stopped on an error"),
+    );
+  });
 });

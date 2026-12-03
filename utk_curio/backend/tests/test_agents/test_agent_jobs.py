@@ -977,4 +977,20 @@ class TestRedaction:
         )
         job.thread.join(timeout=5)
         kind, message = list(agent_jobs.subscribe(job))[-1]
-        assert (kind, message) == ("error", "job failed: none of the nodes could run")
+        assert (kind, message) == ("error", "the Solve stopped on an error: none of the nodes could run")
+
+    def test_a_chat_turn_that_raises_says_in_plain_words_that_it_stopped_on_an_error(self):
+        """Step 5.48: a chat turn whose events raise ends with an error that
+        says, in plain words, that the turn stopped on an error, then what
+        it raised."""
+
+        def _events():
+            yield ("started", {})
+            raise RuntimeError("the model answered nothing")
+
+        job = agent_jobs.start_turn(
+            user_key="u-turn", project_id="p", attachment_id="a-turn", job_id="t-turn", events=_events(),
+        )
+        job.thread.join(timeout=5)
+        kind, message = list(agent_jobs.subscribe(job))[-1]
+        assert (kind, message) == ("error", "the turn stopped on an error: the model answered nothing")

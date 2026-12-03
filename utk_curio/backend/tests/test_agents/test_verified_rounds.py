@@ -2356,6 +2356,37 @@ class TestDetachedSolveJobs(TestVerifiedSolve):
         r = client.get(f"/api/agents/projects/{ctx['pid']}/attachments/{ctx['att']}/jobs/stream",
                        headers=_auth(token))
         assert r.status_code == 404
+        # Step 5.48: said in plain words.
+        assert (r.get_json() or {}).get("error") == "this agent has no Solve in the background to follow", r.get_json()
+
+    def test_a_solve_whose_job_is_refused_as_it_starts_answers_the_refusal_and_keeps_no_stop(
+            self, client, user_and_token, tmp_curio, monkeypatch):
+        """Step 5.48: a Solve of the whole plan whose job is refused as it
+        starts (``agent_jobs.run_job``), as a reset of the test rig refuses a
+        start, answers that refusal in its words, 503, and keeps no stop of
+        an execution that never runs (``session._SOLVE_CANCEL_EVENTS``)."""
+        from utk_curio.backend.app.agents.application.solve import session as solve_session
+        from utk_curio.backend.app.agents.infrastructure import agent_jobs
+
+        user, token = user_and_token
+        ctx = self._setup(client, user, token, monkeypatch, dl_replies=[self.LOADER], with_stats=False)
+
+        def _refused(job, events, app_context=None):
+            agent_jobs.fail_job(job, agent_jobs.RESET_REFUSAL)
+            raise agent_jobs.JobRefused(agent_jobs.RESET_REFUSAL, 503)
+
+        monkeypatch.setattr(agent_jobs, "run_job", _refused)
+        before = set(solve_session._SOLVE_CANCEL_EVENTS)
+        try:
+            r = client.post(f"/api/agents/projects/{ctx['pid']}/attachments/{ctx['att']}/solve/stream",
+                            json={}, headers=_auth(token))
+            answered = (r.status_code, (r.get_json(silent=True) or {}).get("error"))
+        except Exception as exc:  # noqa: BLE001 - what a start with no answer to the refusal raises
+            answered = (type(exc).__name__, str(exc))
+        left = set(solve_session._SOLVE_CANCEL_EVENTS) - before
+        assert answered == (503, agent_jobs.RESET_REFUSAL), answered
+        assert not left, "a stop of a Solve that never runs is kept"
+        assert agent_jobs.live_job(ctx["ukey"], ctx["pid"], ctx["att"]) is None
 
     def test_dead_process_session_is_reconciled_and_retry_is_linked(self, client, user_and_token, tmp_curio, monkeypatch):
         user, token = user_and_token
@@ -2472,6 +2503,28 @@ class TestSolveNode:
                         json={"nodeId": node_id}, headers=_auth(token))
         assert r.status_code == 200, r.get_json()
         return routes_solve.TestStreamedSolve()._sse_events(r)
+
+    def test_a_solve_whose_job_is_refused_as_it_starts_answers_the_refusal(
+            self, client, user_and_token, tmp_curio, monkeypatch):
+        """Step 5.48: Solve this node whose job is refused as it starts
+        (``agent_jobs.run_job``), as a reset of the test rig refuses a start,
+        answers that refusal in its words, 503, and leaves its agent free to
+        start again."""
+        from utk_curio.backend.app.agents.infrastructure import agent_jobs
+
+        user, token = user_and_token
+        ctx = self._setup(client, user, token, monkeypatch, content=self.LOADER)
+
+        def _refused(job, events, app_context=None):
+            agent_jobs.fail_job(job, agent_jobs.RESET_REFUSAL)
+            raise agent_jobs.JobRefused(agent_jobs.RESET_REFUSAL, 503)
+
+        monkeypatch.setattr(agent_jobs, "run_job", _refused)
+        r = client.post(f"/api/agents/projects/{ctx['pid']}/attachments/{ctx['att']}/solve-node",
+                        json={"nodeId": "n1"}, headers=_auth(token))
+        answered = (r.status_code, (r.get_json(silent=True) or {}).get("error"))
+        assert answered == (503, agent_jobs.RESET_REFUSAL), answered
+        assert agent_jobs.live_job(ctx["ukey"], ctx["pid"], ctx["att"]) is None
 
     def _content(self, ctx):
         spec = projects_storage.read_spec(ctx["ukey"], ctx["pid"])

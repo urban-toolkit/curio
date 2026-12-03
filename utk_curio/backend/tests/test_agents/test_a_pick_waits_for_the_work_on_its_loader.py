@@ -586,6 +586,44 @@ def test_the_builds_of_two_dataflows_loaders_of_one_id_both_wait_for_a_place(tmp
     assert sorted(ran) == ["dataflow-a", "dataflow-b"], ran
 
 
+def test_a_look_for_a_place_that_fails_once_the_waits_are_set_leaves_them_to_start_the_build(
+        tmp_curio, monkeypatch, caplog):
+    """Step 5.48, a guard, green on main: the loader's build is refused a
+    place while the user's jobs hold every one, and its look for a place
+    once its waits are set fails, as reading the places' file can on a full
+    disk. The failure is logged, the build waits all the same, and it starts
+    once one of those jobs ends."""
+    import logging
+
+    from utk_curio.backend.app.agents.application import dataset_selection
+
+    jobs = [
+        agent_jobs.register_job(user_key="u", project_id="p", attachment_id=f"a{n}", kind="solve-node",
+                                job_id=f"held-{n}")
+        for n in range(agent_jobs.MAX_ACTIVE_JOBS_PER_USER)
+    ]
+    looks: list = []
+    no_place = dataset_selection._no_place
+
+    def _the_second_look_fails(user_key, project_id, room):
+        looks.append(room)
+        if len(looks) == 2:
+            raise OSError(28, "No space left on device")
+        return no_place(user_key, project_id, room)
+
+    monkeypatch.setattr(dataset_selection, "_no_place", _the_second_look_fails)
+    caplog.set_level(logging.WARNING)
+    started = threading.Event()
+    said: list = []
+    waits = dataset_selection._waits_for_a_place("u", "p", "the-loader", started.set, said.append)
+    assert waits is True, (waits, said)
+    assert len(looks) == 2, looks
+    assert "its waits stand" in caplog.text, caplog.text
+    assert not started.is_set(), "the build started though no place was free"
+    agent_jobs.release_job(jobs[0])
+    assert started.wait(10), "the build never started once a place was free"
+
+
 def test_a_hosted_guests_build_that_waits_for_the_guests_bound_says_so(tmp_curio, monkeypatch):
     """Item 7: hosted guests share one account. A hosted guest's build of a
     loader is refused a place while other visitors' jobs fill the bound every

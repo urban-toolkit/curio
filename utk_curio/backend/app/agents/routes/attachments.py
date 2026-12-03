@@ -219,7 +219,7 @@ def attach_job_stream(project_id: str, attachment_id: str):
         return _svc_error(exc)
     job = agents_agent_jobs.latest_job(flow.key, flow.project_id, attachment_id)
     if job is None or job.project_id != flow.project_id:
-        return _error("no background job for this attachment", 404)
+        return _error("this agent has no Solve in the background to follow", 404)
     events = agents_agent_jobs.subscribe(job)
 
     def _sse():

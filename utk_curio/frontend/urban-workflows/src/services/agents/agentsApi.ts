@@ -660,7 +660,7 @@ export const agentsApi = {
       (event, payload) => {
         if (event === "done") result = payload;
         else if (event === "error")
-          throw new Error((payload as { error?: string }).error || "the background job failed");
+          throw new Error((payload as { error?: string }).error || "the Solve in the background stopped on an error");
         else onEvent(event, payload);
       },
       signal,

@@ -383,12 +383,17 @@ def solve_attachment_stream(
     except Exception as exc:
         # Nothing will run it. A session it named stays solving until its next
         # read reconciles it to interrupted, as a gone process's would.
+        _SOLVE_CANCEL_EVENTS.pop(solve_execution_id, None)
         agent_jobs.fail_job(job, f"the Solve did not start: {exc}")
         raise
     # dev/115 (DEC-021, single-process slice): the batch runs as a detached
     # job — the request only SUBSCRIBES (replay + tail); a disconnect no
     # longer ends the Solve, and a reload re-attaches through the jobs stream.
-    agent_jobs.run_job(job, events)
+    try:
+        agent_jobs.run_job(job, events)
+    except agent_jobs.JobRefused as exc:  # ended unrun, as a reset of the test rig ends a start
+        _SOLVE_CANCEL_EVENTS.pop(solve_execution_id, None)
+        raise AgentServiceError(str(exc), exc.status)
     return agent_jobs.subscribe(job)
 
 
