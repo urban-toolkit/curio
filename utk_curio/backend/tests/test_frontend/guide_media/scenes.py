@@ -1091,7 +1091,7 @@ class Lineage(Scene):
         d.click(T(f'{DATASET_CARD} button[aria-label^="View {DATASET_TITLE} ("]', f"{DATASET_TITLE}'s details"),
                 name="open the dataset's details", wait="details_open", hold=HOLD_OPENED)
         d.click(T('nav[aria-label="Dataset detail sections"] button:has-text("Lineage")', "Lineage"),
-                name="its Lineage tab", wait="lineage_shown", hold=2.5)
+                name="its Lineage tab", wait="lineage_shown", hold=HOLD_OPENED)
         d.wait("no_toast", name="the toasts gone")
 
     def check_details_open(self, page, args):
