@@ -9,21 +9,18 @@ imports scenes.py and driver.py, never the registry.
 * Run 5: linkedviews, dashboard, interaction.
 * Run 6: quickstart.
 
-STAND-INs, each named so in its step's name, so the dry run exercises what
-comes after them:
+Every input on camera is the driver's real input, on the page and past it
+(desktop.py):
 
 * File dialogs (jupyter's Import Jupyter notebook, saveload's Load dataflow):
-  Playwright answers the page's file chooser (answer_file_dialogs), so no
-  native dialog shows. The native follow-up reads GTK's dialog with
-  probe_dialog.py's new_window, read_dialog and wait_gone.
-* The CSV drop (quickstart): letters.csv arrives as a page drop event on the
-  canvas (DROP_FILE_JS, as test_data_loading_drop_e2e.py drops a file), not
-  carried from a file window. The native follow-up carries it from PCManFM as
-  probe_file_window.py does (file_manager_env, changed_part); the file is
-  already that probe's CSV_NAME and CSV_TEXT.
-* Open dashboard in the same tab (dashboard): the Share menu's link opens a
-  new tab, which a take cannot follow (its Driver holds one page), so an init
-  script takes the link's target off as it is clicked (scenes.SAME_TAB_SCRIPT).
+  Chrome's own file dialog, its folder, the file and its Open button
+  clicked where each is read off the screen (Driver.choose_file), the file
+  put alone in the home's folder off camera first.
+* The CSV drop (quickstart): letters.csv carried from a file window,
+  PCManFM, onto the canvas (Driver.drag_file); the window opened off camera
+  on the home's Documents, shown on camera just before the drag.
+* Open dashboard (dashboard): the Share menu's link opens its new tab, which
+  the driver follows (Driver.follow).
 
 Every top-bar menu item is found with scenes.menu_item(label), read when the
 step is made.
@@ -36,12 +33,12 @@ import time
 from pathlib import Path
 
 from . import scenes as base
-from .driver import BARE, HOLD_OPENED, HOLD_RESULT, REST, NotYet, TakeFailed
+from .driver import BARE, DIALOG_LIMIT, HOLD_OPENED, HOLD_RESULT, REST, NotYet, TakeFailed
 from .driver import target as T
 from .scenes import (BUTTONS_JS, EDGES_JS, HANDLES_JS, LOADER_TYPE, MENU, MENU_JS, MODAL, NEW_DATAFLOW, NODES_JS,
-                     OPEN_MENUS_JS, PANE, PLAY, PROJECT_CARDS, SAME_TAB_SCRIPT, SCREEN_CSS, SHOWN_JS, STATUS_JS,
-                     TRIGGER, Scene, account, frame, menu, node, node_box, open_dataflow, project_id, run_all,
-                     saved_versions, steady_count, warm_sandbox)
+                     OPEN_MENUS_JS, PANE, PLAY, PROJECT_CARDS, SCREEN_CSS, SHOWN_JS, STATUS_JS, TRIGGER, Scene,
+                     account, frame, menu, node, node_box, open_dataflow, project_id, run_all, saved_versions,
+                     steady_count, warm_sandbox)
 
 VEGA_TYPE = "curio.builtin/vis-vega"
 VEGA_TILE = "#tile-vis-vega"
@@ -161,28 +158,6 @@ TITLE_FIELD_JS = r"""(sel) => {
     return {value: el.value, width, start, inner, align: cs.textAlign, scroll: el.scrollLeft,
             box: [r.x, r.y, r.width, r.height], selection: [el.selectionStart, el.selectionEnd],
             focus: document.activeElement === el};
-}"""
-
-#: ``({selector, name, text, type, at}) => "taken" | "refused" | why``: a file
-#: named *name* holding *text* dropped on *selector* at *at* from its top-left,
-#: with dragenter, dragover and drop, as a drop from the desktop arrives
-#: (test_data_loading_drop_e2e.py's _DROP_FILE_JS). The CSV drop's STAND-IN.
-DROP_FILE_JS = r"""({ selector, name, text, type, at }) => {
-    const target = document.querySelector(selector);
-    if (!target) return `no element ${selector}`;
-    const box = target.getBoundingClientRect();
-    const transfer = new DataTransfer();
-    transfer.items.add(new File([text], name, { type }));
-    const [x, y] = at || [box.width / 2, box.height / 2];
-    const init = {
-        bubbles: true, cancelable: true, composed: true, dataTransfer: transfer,
-        clientX: box.x + x, clientY: box.y + y,
-    };
-    target.dispatchEvent(new DragEvent("dragenter", init));
-    const over = new DragEvent("dragover", init);
-    target.dispatchEvent(over);
-    target.dispatchEvent(new DragEvent("drop", init));
-    return over.defaultPrevented ? "taken" : "refused";
 }"""
 
 #: ``(nodeId) => {state, text} | null``: the node's Data box: empty or set,
@@ -358,37 +333,22 @@ def projects_page(page, ctx) -> None:
     ctx.notes["cards"] = steady_count(page, PROJECT_CARDS)
 
 
-def answer_file_dialogs(page, scene, choose) -> None:
-    """STAND-IN for the native file dialog: Playwright answers every file
-    chooser the page opens with the file *choose()* names, and notes it. With
-    a listener on, Chrome shows no dialog of its own."""
-
-    def answered(chooser):
-        path = str(choose())
-        seen = {"path": path, "multiple": chooser.is_multiple()}
-        try:
-            chooser.set_files(path)
-        except Exception as exc:  # noted; the step's wait then says what did not come
-            seen["error"] = repr(exc)[:300]
-        scene.notes.setdefault("file_dialogs", []).append(seen)
-
-    page.on("filechooser", answered)
-
-
 def keep_downloads(page, scene) -> None:
     """Every download the page starts, kept for check_downloaded."""
     page.on("download", lambda download: scene.state.setdefault("downloads", []).append(download))
 
 
 def accept_dialogs(page, scene) -> None:
-    """A browser dialog (a question before leaving) noted and accepted, so
-    it never holds a take; a take that meets one says so in its notes."""
+    """A browser dialog (a question before leaving) noted and accepted, on
+    the page and on every tab it opens, so it never holds a take; a take
+    that meets one says so in its notes."""
 
     def accepted(dialog):
         scene.notes.setdefault("browser_dialogs", []).append({"type": dialog.type, "message": dialog.message[:200]})
         dialog.accept()
 
     page.on("dialog", accepted)
+    page.context.on("page", lambda tab: tab.on("dialog", accepted))
 
 
 class Common(Scene):
@@ -609,9 +569,10 @@ class Projects(Common):
 
 
 class Jupyter(Common):
-    """Import Jupyter notebook (STAND-IN for the file dialog: Playwright
-    answers it with test_notebook.ipynb); the new card selected; Open
-    dataflow, a Python Computation node per cell; File > Export as notebook."""
+    """Import Jupyter notebook, which opens Chrome's file dialog on the
+    home: Documents, test_notebook.ipynb (alone there, put off camera) and
+    Open clicked; the new card selected; Open dataflow, a Python Computation
+    node per cell; File > Export as notebook."""
 
     name = "jupyter"
     take_seconds = 420.0
@@ -622,15 +583,20 @@ class Jupyter(Common):
         from ..utils import REPO_ROOT
 
         notebook = Path(REPO_ROOT) / "docs" / "examples" / "dataflows" / f"{self.NOTEBOOK}.ipynb"
-        answer_file_dialogs(page, self, lambda: notebook)
+        # Off camera: the notebook alone in the home's Documents, where the
+        # dialog finds it.
+        ctx.desktop.put_in_home("Documents", {notebook.name: notebook.read_bytes()})
         keep_downloads(page, self)
         projects_page(page, ctx)
         self.state["api"] = (ctx.backend, ctx.token)
 
     def record(self, d) -> None:
         d.click(T(MAIN_BUTTON.format("Import Jupyter notebook"), "Import Jupyter notebook"),
-                name="STAND-IN file dialog: Import Jupyter notebook, test_notebook.ipynb chosen",
-                wait={"check": "notebook_imported", "args": {"name": self.NOTEBOOK}, "limit": 180}, hold=HOLD_RESULT)
+                name="Import Jupyter notebook", wait={"check": "dialog_open", "args": {}, "limit": DIALOG_LIMIT},
+                hold=HOLD_OPENED)
+        d.choose_file("Documents", f"{self.NOTEBOOK}.ipynb", name="the notebook imported",
+                      wait={"check": "notebook_imported", "args": {"name": self.NOTEBOOK}, "limit": 180},
+                      hold=HOLD_RESULT)
         d.click(T(f'{PROJECTS_SCROLL} [data-project-id="%%notebook%%"]', f"{self.NOTEBOOK}'s card"),
                 name=f"select {self.NOTEBOOK}'s card", at=(0.5, 0.3), wait=("card_selected", {"role": "notebook"}),
                 hold=HOLD_OPENED)
@@ -833,25 +799,26 @@ class NodeCatalog(Common):
 
 
 class SaveLoad(Common):
-    """Example 01: File > Save dataflow as (a file downloaded); File > New
-    dataflow; File > Load dataflow (STAND-IN for the file dialog: Playwright
-    answers it with the file just saved), the example back on the canvas."""
+    """Example 01: File > Save dataflow as (a file downloaded, kept where
+    Chrome keeps a download, the home's Downloads); File > New dataflow;
+    File > Load dataflow, which opens Chrome's file dialog on the home:
+    Downloads, the saved file (alone there) and Open clicked; the example
+    back on the canvas."""
 
     name = "saveload"
     take_seconds = 360.0
     windows = (("projects-and-files/saveload", 22.0),)
-    LOAD = "STAND-IN file dialog: File > Load dataflow, the saved file chosen"
+    LOAD = "File > Load dataflow"
 
     def setup(self, page, ctx) -> None:
-        from ..utils import REPO_ROOT, dismiss_toasts
+        from ..utils import dismiss_toasts
         from . import chrome
 
-        # The saved file goes where the native dialog will find it, the home's
-        # Downloads; the shipped example when no download came.
+        # The saved file goes where Chrome keeps a download, the home's
+        # Downloads, emptied off camera, where the dialog finds it alone.
         self.state["folder"] = chrome.HOME / "Downloads"
-        shipped = Path(REPO_ROOT) / "docs" / "examples" / "01-vega-lite-chained-transforms.json"
+        ctx.desktop.put_in_home("Downloads", {})
         keep_downloads(page, self)
-        answer_file_dialogs(page, self, lambda: self.state.get("saved_file") or shipped)
         accept_dialogs(page, self)
         account(page, ctx)
         project = project_id(ctx, CHAINED)
@@ -865,7 +832,10 @@ class SaveLoad(Common):
         menu(d, "File", "New dataflow", name="File > New dataflow",
              wait={"check": "new_dataflow_open", "args": {}, "limit": 60}, hold=HOLD_OPENED)
         menu(d, "File", "Load dataflow", name=self.LOAD,
-             wait={"check": "file_loaded", "args": {"nodes": list(CHAINED_NODES)}, "limit": 90}, hold=HOLD_OPENED)
+             wait={"check": "dialog_open", "args": {}, "limit": DIALOG_LIMIT}, hold=HOLD_OPENED)
+        d.choose_file("Downloads", "the saved file", name="the saved file loaded",
+                      wait={"check": "file_loaded", "args": {"nodes": list(CHAINED_NODES)}, "limit": 90},
+                      hold=HOLD_OPENED)
         d.wait("no_toast", name="the toasts gone")
 
     def check_new_dataflow_open(self, page, args):
@@ -959,18 +929,18 @@ class LinkedViews(Common):
 
 class Dashboard(Common):
     """Example 03, run off camera: both charts pinned; File > Save dataflow;
-    Share (a still, Invite editors in it) > Open dashboard (STAND-IN: in the
-    same tab); both charts drawn there; Open dataflow."""
+    Share (a still, Invite editors in it) > Open dashboard, whose link opens
+    the dashboard in a new tab, which the driver follows; both charts drawn
+    there; its Open dataflow, in that tab."""
 
     name = "dashboard"
     take_seconds = 540.0
     windows = (("dashboards/dashboard", 20.0),)
-    OPEN = "STAND-IN same tab: Share > Open dashboard"
+    OPEN = "Share > Open dashboard"
 
     def setup(self, page, ctx) -> None:
         from ..utils import dismiss_toasts
 
-        page.add_init_script(script=SAME_TAB_SCRIPT)
         accept_dialogs(page, self)
         account(page, ctx)
         project = project_id(ctx, LINKED)
@@ -993,9 +963,10 @@ class Dashboard(Common):
         d.click(T(MENU.format("Share"), "Share menu"), name="open the Share menu", wait="share_menu_ready", hold=REST)
         d.still("dashboards/share-menu", {"menu": SHARE_PANEL}, name="still of the Share menu, Invite editors in it",
                 wait="no_toast", hold=HOLD_RESULT)
-        d.click(T(base.menu_item("Open dashboard"), "Open dashboard"), name=self.OPEN,
-                wait={"check": "dashboard_drawn", "args": {"charts": list(LINKED_CHARTS)}, "limit": 180},
-                hold=HOLD_OPENED)
+        d.click(T(base.menu_item("Open dashboard"), "Open dashboard"), name=self.OPEN, hold=0.0)
+        d.follow("/dashboard/", name="the dashboard's new tab")
+        d.wait("dashboard_drawn", name="both charts drawn on the dashboard", args={"charts": list(LINKED_CHARTS)},
+               limit=180, hold=HOLD_OPENED)
         d.click(T(OPEN_DATAFLOW_LINK, "Open dataflow"), name="Open dataflow",
                 wait={"check": "dataflow_back", "args": {"nodes": list(LINKED_NODES)}, "limit": 120}, hold=HOLD_RESULT)
         d.wait("no_toast", name="the toasts gone")
@@ -1106,17 +1077,18 @@ class Interaction(Common):
 
 
 class Quickstart(Common):
-    """A new dataflow, renamed with a drag and real keys; letters.csv dropped
-    on the canvas (STAND-IN: a page drop event), a Data Loading node holding
-    it on its Data box (a still); Play; its Code tab; a Vega-Lite tile dragged
-    beside it, its spec typed as one line; a wire; Play draws a bar per
-    letter. The spec is typed before the wire, which would fill an empty
+    """A new dataflow, renamed with a drag and real keys; letters.csv
+    carried from a file window onto the canvas (the window opened off camera
+    on the home's Documents, shown for the drag), a Data Loading node holding
+    it on its Data box (a still); Play; its Code tab; a Vega-Lite tile
+    dragged beside it, its spec typed as one line; a wire; Play draws a bar
+    per letter. The spec is typed before the wire, which would fill an empty
     spec with the starter the chart offers its data."""
 
     name = "quickstart"
     take_seconds = 540.0
     NAME = "My first dataflow"
-    DROP = "STAND-IN drop: letters.csv dropped on the canvas by a page event, not carried from a file window"
+    DROP = "drag letters.csv from the file window onto the canvas"
     PLAY_LOADER = "play the Data Loading node"
     windows = (("quick-start/file-drop", 17.0, None, DROP), ("quick-start/quickstart-chart", 18.0, PLAY_LOADER, None))
     SPEC = {"mark": "bar", "encoding": {"x": {"field": "letter", "type": "nominal"},
@@ -1130,14 +1102,22 @@ class Quickstart(Common):
     GAP = (48.0, 120.0)
 
     def setup(self, page, ctx) -> None:
+        from .probe_file_window import CSV_NAME, CSV_TEXT
+
         projects_page(page, ctx)
         ctx.notes["warm_up"] = warm_sandbox(ctx)
+        # Off camera: the file window on the home's Documents, letters.csv in
+        # it, under the page until the drag shows it.
+        ctx.notes["file_icons"] = ctx.desktop.open_files("Documents", {CSV_NAME: CSV_TEXT})["icons"]
 
     def record(self, d) -> None:
+        from .probe_file_window import CSV_NAME
+
         d.click(T(NEW_DATAFLOW, "+ New Dataflow"), name="+ New Dataflow", wait="canvas_ready", hold=HOLD_OPENED)
         self.rename(d)
         at, expect = self.drop_point(d.page)
-        d.wait("csv_dropped", name=self.DROP, args={"at": at, "expect": expect}, limit=90, hold=HOLD_OPENED)
+        d.drag_file(CSV_NAME, T(CANVAS_DROP_TARGET, "the canvas"), name=self.DROP, drop_at=(0, 0, at[0], at[1]),
+                    wait={"check": "csv_dropped", "args": {"expect": expect}, "limit": 90}, hold=HOLD_OPENED)
         d.still("quick-start/data-loading", {"node": DATA_NODE}, name="still of the Data Loading node holding letters.csv",
                 wait="no_toast")
         d.click(T(node("loader", PLAY), "the Data Loading node's Play"), name=self.PLAY_LOADER,
@@ -1180,8 +1160,9 @@ class Quickstart(Common):
                 hold=HOLD_RESULT)
 
     def drop_point(self, page):
-        """Where the file is dropped, in the drop target's own pixels, and
-        where that is on the page: right of the rail, under the title."""
+        """Where the file is let go, in the drop target's own pixels, and
+        where that is on the page: right of the rail, under the title, clear
+        of the file window over the canvas's right."""
         rail, title = page.evaluate(base.BOX_OF_JS, "#tools-menu"), page.evaluate(base.BOX_OF_JS, TITLE)
         target = page.evaluate(base.BOX_OF_JS, CANVAS_DROP_TARGET)
         if not (rail and title and target):
@@ -1257,18 +1238,9 @@ class Quickstart(Common):
         return {"title": got["title"]}
 
     def check_csv_dropped(self, page, args):
-        """STAND-IN: letters.csv dropped once, as a page event, at *at* on the
-        drop target; then the one Data Loading node it makes, its Data box
-        holding Letters, still."""
-        from .probe_file_window import CSV_NAME, CSV_TEXT
-
-        if not self.state.get("dropped"):
-            said = page.evaluate(DROP_FILE_JS, {"selector": CANVAS_DROP_TARGET, "name": CSV_NAME, "text": CSV_TEXT,
-                                                "type": "text/csv", "at": args["at"]})
-            self.state["dropped"] = said
-            self.notes["stand_in_drop"] = said
-            if said != "taken":
-                raise TakeFailed(f"the canvas did not take the drop of {CSV_NAME}: {said}")
+        """The one Data Loading node the drop of letters.csv made, its Data
+        box holding Letters, still; where it landed noted beside where the
+        file was let go (*expect*)."""
         got = page.evaluate(NODES_JS, LOADER_TYPE) or {}
         nodes = got.get("nodes") or []
         if len(nodes) != 1 or not nodes[0]["box"]:

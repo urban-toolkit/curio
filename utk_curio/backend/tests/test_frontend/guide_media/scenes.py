@@ -519,17 +519,6 @@ def frame(page, ids, box, *, max_zoom: float = 1.0) -> dict:
     return framed
 
 
-#: STAND-IN: Share > Open dashboard followed in this tab. The menu's link
-#: opens a new tab (target="_blank"), and a take's Driver holds one page, so
-#: a listener in the capture phase takes the target off as the link is
-#: clicked, before the browser follows it. An init script, so every page the
-#: take opens has it.
-SAME_TAB_SCRIPT = r"""document.addEventListener('click', (event) => {
-    const link = event.target && event.target.closest
-        ? event.target.closest('a[data-testid="open-dashboard-link"]') : null;
-    if (link) link.removeAttribute('target');
-}, true);"""
-
 DEV = "https://dev.urbantk.org"
 #: The take points every page of its browser at the job's backend
 #: (``window.__CURIO_BACKEND_URL__``, which the page reads first); dev's own

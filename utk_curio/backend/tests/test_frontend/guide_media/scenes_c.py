@@ -27,15 +27,18 @@ nodefromfunction (New node from a Python function).
 
 Run 13, the Crown Heights build (1280x752, scripted agents), each a
 walkthroughs/crown_heights.py clip done with real events: its first version
-(Dataflow Builder's plan, solved), its two scenarios by hand (with the most
-STAND-INs), the Map Editor's tower (Node Builder), the plot and the added
-map (a second plan), and the dashboard's two seasons.
+(Dataflow Builder's plan, solved), its two scenarios by hand (a Shift-drag,
+triple clicks, the Delete key and a color GAP), the Map Editor's tower (Node
+Builder), the plot and the added map (a second plan), and the dashboard's
+two seasons.
 
 Each scene's docstring says its steps, its clip windows and stills, and what
-the draft is unsure of: the dry run's questions. A step whose name starts
-with STAND-IN does in its check, off camera, what the driver cannot do with
-real events yet (a key held through a drag, a key pressed, a color picked):
-each is a capability the driver lacks, named in the scene's docstring.
+the draft is unsure of: the dry run's questions. Every step on camera is the
+driver's real input. A step whose name starts with GAP needs what Chrome
+draws outside the page (its color picker), which the driver does not reach
+yet: a wait on the driver's gap check, which names what is missing and the
+real way to make it. A stills scene's setup steps, which no camera sees, may
+set a field with Playwright (nodefromfunction's).
 
 The scene names are the plan's raw videos'. A take's account is named after
 its scene (takes.py: ``guide<scene><take>``), which a name with hyphens
@@ -50,8 +53,8 @@ import time
 from . import scenes as base
 from .driver import HOLD_OPENED, HOLD_RESULT, REST, NotYet, TakeFailed
 from .driver import target as T
-from .scenes import (MENU, OPEN_MENUS_JS, SAME_TAB_SCRIPT, SAVE_STATE_JS, SHOWN_JS, Scene, frame, menu, node_box,
-                     open_dataflow, project_id, safe_username, saved_versions, sign_in)
+from .scenes import (MENU, OPEN_MENUS_JS, SAVE_STATE_JS, SHOWN_JS, Scene, frame, menu, node_box, open_dataflow,
+                     project_id, safe_username, saved_versions, sign_in)
 
 
 def api(scene):
@@ -166,13 +169,22 @@ class Common(Scene):
         return self.settled(f"typed {args['sel']}", got, held=args.get("held", 0.0))
 
     def check_cleared(self, page, args):
-        """STAND-IN: the field *sel* emptied, as the walkthroughs' fill("")
-        empties it: the driver selects no text to type over (no Ctrl+A, no
-        triple click)."""
+        """Setup of a stills scene, which no camera sees: the field *sel*
+        emptied with Playwright's fill(""), as the walkthroughs empty it. A
+        scene on camera selects a field's text with a triple click and types
+        over it (all_selected)."""
         field = page.locator(base.fill(args["sel"], self.ids))
         if field.input_value():
             field.fill("")
         return field.input_value() == "" or NotYet(f"{args['sel']} still holds {field.input_value()!r}")
+
+    def check_all_selected(self, page, args):
+        """The field *sel* has the keyboard and its whole text selected, so
+        what is typed next replaces it."""
+        got = page.evaluate(FIELD_SELECTION_JS, base.fill(args["sel"], self.ids))
+        if not got or not got["focus"] or got["selection"] != [0, len(got["value"])]:
+            return NotYet(f"{args['sel']} reads {got}")
+        return got
 
     def check_saved(self, page, args):
         """File > Save done: the menus closed, the save icon reads saved, and
@@ -1313,37 +1325,33 @@ class CrownHeightsDashboard(CrownHeights):
     Share > Open dashboard: the winter tiles, then the summer Day radio and
     the redraw (its wait cut).
 
-    Setup: Open dashboard's link made to open in this tab (an init script,
-    batch A's same stand-in); a fresh account's copy of the whole example,
-    opened, Run All, the winter solstice drawn on the canvas, File > Save
-    (off camera: a save keeps the outputs the tiles read), every node
-    framed.
+    Setup: a fresh account's copy of the whole example, opened, Run All, the
+    winter solstice drawn on the canvas, File > Save (off camera: a save
+    keeps the outputs the tiles read), every node framed.
 
-    Steps: Share menu; STAND-IN same tab: Open dashboard; cut while the
-    dashboard draws the winter tiles, then held on them; each map's drawing
-    kept and the winter plot read, off camera, so the redraw is told; the
-    Day radio's Summer solstice; cut while the maps and the plot redraw;
-    held.
+    Steps: Share menu; Open dashboard, whose link opens the dashboard in a
+    new tab, which the driver follows; cut while the dashboard draws the
+    winter tiles, then held on them; each map's drawing kept and the winter
+    plot read, off camera, so the redraw is told; the Day radio's Summer
+    solstice; cut while the maps and the plot redraw; held.
 
     Windows: crown-heights/crown-heights-build-dashboard (~30 s, the whole
     take; its clip name a guess). Stills: none.
 
-    Open questions: the new tab's stand-in is batch A's dashboard scene's
-    (scenes.SAME_TAB_SCRIPT, one copy since the merge); the Day radio is
-    MUI's, its input over its dot, which the click aims at.
+    Open questions: the Day radio is MUI's, its input over its dot, which
+    the click aims at.
     """
 
     name = "crown-heights-build-dashboard"
     take_seconds = 600.0
     windows = (("crown-heights/crown-heights-build-dashboard", 30.0),)
-    OPEN = "STAND-IN same tab: Share > Open dashboard"
+    OPEN = "Share > Open dashboard"
 
     def setup(self, page, ctx) -> None:
         from ..test_crown_heights_dashboard_e2e import _colors, _ids, _shows_winter
         from ..utils import dismiss_toasts, require_webgpu, run_all_and_wait, save_dataflow
 
         ch = crown()
-        page.add_init_script(script=SAME_TAB_SCRIPT)
         project = crown_heights(page, ctx, self)
         ids = _ids()
         self.ids.update(steps=ids["steps"])
@@ -1360,7 +1368,8 @@ class CrownHeightsDashboard(CrownHeights):
 
         d.click(T(SHARE_MENU, "Share menu"), name="open the Share menu", wait=("menu_open", {"label": "Share"}),
                 hold=HOLD_OPENED)
-        d.click(T(base.menu_item("Open dashboard"), "Open dashboard"), name=self.OPEN, hold=REST)
+        d.click(T(base.menu_item("Open dashboard"), "Open dashboard"), name=self.OPEN, hold=0.0)
+        d.follow("/dashboard/", name="the dashboard's new tab")
         d.cut("dashboard_winter", name="cut while the dashboard draws", limit=180, hold=HOLD_OPENED)
         d.wait("redraw_watched", name="the maps' drawings kept, off camera")
         d.click(T(f'{base.node("steps")} input[type="radio"][value="{SUMMER["Day"]}"]', SUMMER["Day"]),
@@ -1422,8 +1431,12 @@ class CrownHeightsDashboard(CrownHeights):
 #: (CatalogDrawerShell.module.css), which the opening framing keeps clear.
 DEFINE_W = 520
 SCENARIO_NAME = f'{DEFINE} [data-testid="scenario-define-name"]'
-SCENARIO_COLOR = f'{DEFINE} [data-testid="scenario-define-color"]'
 SET_NAME = f'{DEFINE} [data-testid="scenario-define-set-name"]'
+#: A color GAP's note of the real way, for the owner's plan.
+COLOR_PICKER_WAY = ("click the color field; find the picker Chrome opens outside the page, a window of its own on "
+                    "the X display (a new window, as desktop.py finds the file dialog, or an override-redirect "
+                    "popup WindowWatch logs); read its hex field and its button off a grab without the cursor; "
+                    "triple-click the field, type the color and click the button, all by XTest")
 DEFINE_SAVE = f'{DEFINE} [data-testid="scenario-define-save"]'
 EDIT_FEATURES_TILE = "#tile-edit-features"
 EDIT_FEATURES_TYPE = "curio.builtin/edit-features"
@@ -1435,6 +1448,14 @@ DEFINE_LIST_JS = r"""({root, part}) => [...document.querySelectorAll(
 
 #: ``() => [ids]``: the canvas's selected nodes.
 SELECTED_JS = "() => window.__curio_reactFlow.getNodes().filter((n) => n.selected).map((n) => n.id)"
+
+#: ``(sel) => {value, selection, focus} | null``: the field *sel* (CSS): its
+#: text, its selection and whether it has the keyboard.
+FIELD_SELECTION_JS = r"""(sel) => {
+    const el = document.querySelector(sel);
+    return el ? {value: el.value, selection: [el.selectionStart, el.selectionEnd],
+                 focus: document.activeElement === el} : null;
+}"""
 
 #: ``() => {original: copy}``: the nodes Duplicate scenario made, by the
 #: node each copies (crown_heights' read of copiedFrom).
@@ -1459,38 +1480,41 @@ class CrownHeightsScenarios(CrownHeights):
     column right, the check table beside the grid), opened; the open ground,
     the chain and the table framed left of where Define scenario opens.
 
-    Steps: STAND-IN Shift-drag: the chain selected by a box with Shift held
-    (Playwright's own pointer, as the walkthrough's); View > Define
-    scenario (its nodes list the chain); Next: shared context & outcomes
-    (the context Curio finds, no outcome); Next: name & set; STAND-IN
-    clear, then the name clicked and typed; STAND-IN color; STAND-IN clear,
-    then the new set's name clicked and typed; Save scenario. The Scenario
-    Catalog's In project tab; Duplicate scenario on the one card; cut, as
-    the walkthrough cuts it: STAND-IN name, color and Save of the copy
-    (the copies' ids, the two scenarios' and the copy's two connections'
-    kept by role). Cut while Define scenario's toast fades; the fit control
-    (every node, the copies below the chain); each of the copy's two
-    connections clicked, then STAND-IN key: Delete; the Built-in palette,
-    the Map Editor tile dragged a column left of the copy, the palette
-    closed; three wires drawn (buildings to the Map Editor, the Map Editor
-    to the copy's first circle, the open ground to its second); the Map
-    Editor selected by its header strip; In project again, Edit scenario on
-    the second card (its nodes list the copies); + Add selected node; Next;
-    Save; the table's Delete node (its tooltip); the fit control; held.
+    Steps: a box dragged around the chain on the empty canvas, Shift held
+    through the drag (the walkthrough's _shift_drag_around, from below
+    right of the chain to above left of it), the chain selected; View >
+    Define scenario (its nodes list the chain); Next: shared context &
+    outcomes (the context Curio finds, no outcome); Next: name & set; the
+    name's field triple-clicked, which selects its text, and the name typed
+    over it; GAP: the color; the new set's name triple-clicked and typed;
+    Save scenario. The Scenario Catalog's In project tab; Duplicate scenario
+    on the one card; the copy's name triple-clicked and typed; GAP: its
+    color; Save (the copies' ids, the two scenarios' and the copy's two
+    connections' then kept by role, off camera). Cut while Define
+    scenario's toast fades; the fit control (every node, the copies below
+    the chain); each of the copy's two connections clicked, then the Delete
+    key; the Built-in palette, the Map Editor tile dragged a column left of
+    the copy, the palette closed; three wires drawn (buildings to the Map
+    Editor, the Map Editor to the copy's first circle, the open ground to
+    its second); the Map Editor selected by its header strip; In project
+    again, Edit scenario on the second card (its nodes list the copies); +
+    Add selected node; Next; Save; the table's Delete node (its tooltip);
+    the fit control; held.
 
     Windows: crown-heights/crown-heights-build-scenarios (planned ~30 s;
     this take runs far longer: the whole of the walkthrough's clip, with
     its one cut). Stills: none.
 
-    Open questions: five kinds of STAND-IN (a key held through a drag, a
-    key pressed, a color picked, a field's text selected to type over, and
-    the copy's naming in a cut); the walkthrough reframes before nearly
-    every step, which on camera only the fit control may do, so the steps
-    after the duplicate run at fit-all's zoom (small handles for the
-    wires); the Map Editor is selected before Edit scenario opens, not
-    after, since the panel may cover it on the canvas; the drop and the
-    Shift-drag's corner are checked on the empty canvas and fail the take
-    when the palette or a node is there.
+    Open questions: the two colors are GAPs (a scenario's color is an input
+    of type color, which only Chrome's own picker sets, outside the page),
+    so a take stops at the first and a dry take notes both; the Delete key
+    is the one way the canvas takes a connection out (no button does); the
+    walkthrough reframes before nearly every step, which on camera only the
+    fit control may do, so the steps after the duplicate run at fit-all's
+    zoom (small handles for the wires); the Map Editor is selected before
+    Edit scenario opens, not after, since the panel may cover it on the
+    canvas; the drop and the Shift-drag's corners are checked on the empty
+    canvas and fail the take when the palette or a node is there.
     """
 
     name = "crown-heights-build-scenarios"
@@ -1517,7 +1541,13 @@ class CrownHeightsScenarios(CrownHeights):
     def record(self, d) -> None:
         st = self.state
         without, with_ = st["without"], st["with_"]
-        d.wait("chain_selected", name="STAND-IN Shift-drag: a box around the chain, Shift held", limit=30)
+        corners = self.chain_corners(d.page)
+        pane = d.page.locator(base.PANE).bounding_box()
+        d.drag(T(base.PANE, "the empty canvas"), T(base.PANE, "the empty canvas"),
+               name="a box around the chain, Shift held", how="pointer", keys=("Shift_L",),
+               at=(0, 0, corners["right"] - pane["x"], corners["bottom"] - pane["y"]),
+               drop_at=(0, 0, corners["left"] - pane["x"], corners["top"] - pane["y"]),
+               wait={"check": "chain_selected", "args": {}, "limit": 10}, hold=HOLD_RESULT)
         menu(d, "View", "Define scenario", name="View > Define scenario",
              wait=("define_lists", {"step": "Scenario-specific nodes", "part": "nodes", "ids": st["chain"]}),
              hold=HOLD_OPENED)
@@ -1527,23 +1557,20 @@ class CrownHeightsScenarios(CrownHeights):
                                        "none": "outcomes"}), hold=HOLD_OPENED)
         d.click(T(f'{DEFINE} button:text-is("Next: name & set")', "Next: name & set"), name="Next: name & set",
                 wait=("define_at", {"step": "Name & set"}), hold=HOLD_RESULT)
-        d.wait("cleared", name="STAND-IN clear: the scenario's name", args={"sel": SCENARIO_NAME})
-        d.click(T(SCENARIO_NAME, "Scenario name"), name="click into the scenario's name", hold=REST)
-        d.type(without["name"], name=f"type {without['name']}",
-               wait=("typed", {"sel": SCENARIO_NAME, "text": without["name"], "held": 0.2}))
-        d.wait("color_set", name=f"STAND-IN color: {without['color']}", args={"color": without["color"]})
-        d.wait("cleared", name="STAND-IN clear: the new set's name", args={"sel": SET_NAME})
-        d.click(T(SET_NAME, "New scenario set name"), name="click into the new set's name", hold=REST)
-        d.type(st["set_name"], name=f"type {st['set_name']}",
-               wait=("typed", {"sel": SET_NAME, "text": st["set_name"], "held": 0.2}))
+        self.type_over(d, SCENARIO_NAME, "the scenario's name", without["name"])
+        self.color_gap(d, "the scenario's color", without["color"])
+        self.type_over(d, SET_NAME, "the new set's name", st["set_name"])
         d.click(T(DEFINE_SAVE, "Save scenario"), name="Save scenario", wait="define_closed", hold=HOLD_RESULT)
 
         self.open_in_project(d, 1)
         d.click(T(f'{OPEN_SCENARIO_DRAWER} [data-testid^="scenario-card-"] button:text-is("Duplicate scenario")',
                   "Duplicate scenario"), name="Duplicate scenario on its card",
                 wait=("define_at", {"step": "Name & set"}), hold=HOLD_OPENED)
-        d.cut("copy_named", name="STAND-IN, cut as the walkthrough cuts it: the copy named, its color, saved",
-              args={"name": with_["name"], "color": with_["color"], "first": without["name"]}, limit=60)
+        self.type_over(d, SCENARIO_NAME, "the copy's name", with_["name"])
+        self.color_gap(d, "the copy's color", with_["color"])
+        d.click(T(DEFINE_SAVE, "Save scenario"), name=f"save {with_['name']}", wait="define_closed", hold=HOLD_RESULT)
+        d.wait("copy_named", name="the copies and their connections, read off camera",
+               args={"name": with_["name"], "first": without["name"]}, limit=60)
         d.cut("no_toast", name="cut while Define scenario's toast fades", limit=30)
         d.click(T(FIT_VIEW, "Fit view"), name="fit the canvas to every node", wait="fitted", hold=HOLD_RESULT)
 
@@ -1558,7 +1585,8 @@ class CrownHeightsScenarios(CrownHeights):
             d.click(T(edge, f"the connection from the {source} to the copy"), at=at,
                     name=f"click the connection from the {source} to the copy",
                     wait=("edge_selected", {"role": f"{source}_edge"}), hold=REST)
-            d.wait("edge_deleted", name="STAND-IN key: Delete", args={"role": f"{source}_edge"}, hold=HOLD_RESULT)
+            d.key("Delete", name=f"Delete: the connection from the {source} out",
+                  wait=("edge_deleted", {"role": f"{source}_edge"}), hold=HOLD_RESULT)
 
         builtin = T(base.TRIGGER.format("builtin"), "Built-in palette")
         d.click(builtin, name="open the Built-in palette",
@@ -1610,36 +1638,45 @@ class CrownHeightsScenarios(CrownHeights):
         keeps them), one for each node of the chain."""
         return [f"copy_{i}" for i in range(len(self.state["chain"]))]
 
+    def chain_corners(self, page) -> dict:
+        """Off camera: the box a Shift-drag draws around the chain, 12 px
+        out from its nodes, as crown_heights._shift_drag_around draws it;
+        both its corners checked on the empty canvas, where the drag starts
+        and where it ends."""
+        boxes = [page.locator(node_box(n)).bounding_box() for n in self.state["chain"]]
+        if not all(boxes):
+            raise TakeFailed(f"a node of the chain shows no box: {boxes}")
+        corners = {"left": min(b["x"] for b in boxes) - 12, "top": min(b["y"] for b in boxes) - 12,
+                   "right": max(b["x"] + b["width"] for b in boxes) + 12,
+                   "bottom": max(b["y"] + b["height"] for b in boxes) + 12}
+        for x, y in ((corners["right"], corners["bottom"]), (corners["left"], corners["top"])):
+            if not page.evaluate(crown()._ON_PANE_JS, [x, y]):
+                raise TakeFailed(f"the Shift-drag's corner ({x:.0f}, {y:.0f}) is not on the empty canvas")
+        self.notes["chain_box"] = corners
+        return corners
+
+    def type_over(self, d, sel: str, what: str, text: str) -> None:
+        """The field *sel* triple-clicked, which selects its whole text, and
+        *text* typed over it."""
+        d.click(T(sel, what), clicks=3, name=f"select {what} with a triple click",
+                wait=("all_selected", {"sel": sel}), hold=REST)
+        d.type(text, name=f"type {text}", wait=("typed", {"sel": sel, "text": text, "held": 0.2}))
+
+    def color_gap(self, d, what: str, color: str) -> None:
+        """GAP: *what*, a color field (an input of type color), which only
+        Chrome's own color picker sets: a popup of Chrome's outside the page."""
+        d.wait("gap", name=f"GAP: {what}, {color}, in Chrome's color picker",
+               args={"what": f"{what} ({color}) is picked in Chrome's own color picker, which Chrome draws "
+                             f"outside the page", "real_way": COLOR_PICKER_WAY})
+
     def check_chain_selected(self, page, args):
-        """STAND-IN: the chain selected as crown_heights._shift_drag_around
-        selects it, Shift held through a box dragged from below right of the
-        chain to above left of it on the empty canvas: Playwright's own
-        pointer and keys, as the driver holds no key."""
+        """The chain selected by the Shift-drag's box, and nothing else, the
+        same on reads 0.3 s apart."""
         chain = self.state["chain"]
         selected = page.evaluate(SELECTED_JS)
-        if sorted(selected) == sorted(chain):
-            return self.settled("selection", sorted(selected), held=0.3)
-        dragged = self.state.get("shift_dragged")
-        if dragged:
-            if time.monotonic() - dragged > 2.0:
-                raise TakeFailed(f"the Shift-drag selected {selected}, not the chain {chain}")
-            return NotYet(f"the selection reads {selected}")
-        boxes = [page.locator(node_box(n)).bounding_box() for n in chain]
-        if not all(boxes):
-            return NotYet("a node of the chain shows no box")
-        left, top = min(b["x"] for b in boxes) - 12, min(b["y"] for b in boxes) - 12
-        right = max(b["x"] + b["width"] for b in boxes) + 12
-        bottom = max(b["y"] + b["height"] for b in boxes) + 12
-        if not page.evaluate(crown()._ON_PANE_JS, [right, bottom]):
-            raise TakeFailed(f"the Shift-drag's corner ({right:.0f}, {bottom:.0f}) is not on the empty canvas")
-        page.mouse.move(right, bottom)
-        page.keyboard.down("Shift")
-        page.mouse.down()
-        page.mouse.move(left, top, steps=20)
-        page.mouse.up()
-        page.keyboard.up("Shift")
-        self.state["shift_dragged"] = time.monotonic()
-        return NotYet("the Shift-drag is done; the selection is read next")
+        if sorted(selected) != sorted(chain):
+            return NotYet(f"the selection reads {selected}, not the chain {chain}")
+        return self.settled("selection", sorted(selected), held=0.3)
 
     def check_define_lists(self, page, args):
         """Define scenario at *step*, its list *part* holding the nodes *ids*
@@ -1655,29 +1692,13 @@ class CrownHeightsScenarios(CrownHeights):
             return NotYet(f"Define scenario's {args['none']} is not empty")
         return at
 
-    def check_color_set(self, page, args):
-        """STAND-IN: the scenario's color, which only the system's color
-        picker sets (the driver opens none), filled in as the walkthrough's
-        _name_and_set fills it."""
-        field = page.locator(SCENARIO_COLOR)
-        if field.input_value().lower() != args["color"].lower():
-            field.fill(args["color"])
-        got = field.input_value().lower()
-        return got == args["color"].lower() or NotYet(f"the color reads {got}")
-
     def check_copy_named(self, page, args):
-        """STAND-IN, in a cut as the walkthrough's: the copy named and its
-        color set as _name_and_set does, then Save; once Define scenario has
-        closed, the copies kept by role (copy_0 for the chain's first node,
-        tower_copy for its buildings for the GPU), the two scenarios' ids
-        (first, second) and the copy's connections from the open ground and
-        the buildings (ground_edge, buildings_edge)."""
+        """The copy saved as *name*: once Define scenario has closed, the
+        copies kept by role (copy_0 for the chain's first node, tower_copy
+        for its buildings for the GPU), the two scenarios' ids (first,
+        second) and the copy's connections from the open ground and the
+        buildings (ground_edge, buildings_edge)."""
         if page.evaluate(SHOWN_JS, DEFINE):
-            if not self.state.get("copy_saved"):
-                page.locator(SCENARIO_NAME).fill(args["name"])
-                page.locator(SCENARIO_COLOR).fill(args["color"])
-                page.locator(DEFINE_SAVE).click()
-                self.state["copy_saved"] = True
             return NotYet("Define scenario's panel still shows")
         chain = self.state["chain"]
         copies = page.evaluate(COPIES_JS)
@@ -1700,15 +1721,11 @@ class CrownHeightsScenarios(CrownHeights):
         return page.locator(sel).count() == 1 or NotYet(f"the connection {self.ids[args['role']]} is not selected")
 
     def check_edge_deleted(self, page, args):
-        """STAND-IN: Delete pressed (Playwright's key: the driver presses
-        none) with the connection *role* selected; true once it is gone."""
+        """The connection *role* gone from the canvas."""
         edge_id = self.ids[args["role"]]
-        if not any(e["id"] == edge_id for e in page.evaluate(base.EDGES_JS)):
-            return True
-        if not self.state.get(f"pressed {edge_id}"):
-            page.keyboard.press("Delete")
-            self.state[f"pressed {edge_id}"] = True
-        return NotYet(f"the connection {edge_id} is still there")
+        if any(e["id"] == edge_id for e in page.evaluate(base.EDGES_JS)):
+            return NotYet(f"the connection {edge_id} is still there")
+        return True
 
     def check_editor_dropped(self, page, args):
         """The one Map Editor node, still where it landed; its id kept as
@@ -2174,21 +2191,20 @@ class NodeFromFunction(Stills):
 
     Setup: a fresh account's empty dataflow named Shadow functions, opened.
 
-    Steps: the Node Catalog button; New node from a Python function;
-    STAND-IN select: the function (a native select); STAND-IN select: the
-    season given by a widget; Edit widget; STAND-IN clear: the Widget
-    default, when it holds anything (a new widget's is empty); the field
+    Steps (a still, so no camera sees any of them): the Node Catalog
+    button; New node from a Python function; setup: the function picked in
+    its native select by Playwright; setup: the season given by a widget,
+    picked the same way; Edit widget; setup: the Widget default emptied by
+    Playwright, when it holds anything (a new widget's is empty); the field
     clicked and winter typed; Save widget (its row says Text, starting at
-    winter); STAND-IN clear: the new package's name, which picking the
-    function set to Season factor package; the field clicked and Shadow
-    functions typed; when the dialog's body has scrolled, the wheel back up
-    to the Function list; the pointer on the page's bare spot; still
+    winter); setup: the new package's name, which picking the function set
+    to Season factor package, emptied by Playwright; the field clicked and
+    Shadow functions typed; when the dialog's body has scrolled, the wheel
+    back up to the Function list; the pointer on the page's bare spot; still
     node-from-function (the dialog).
 
-    Open questions: the driver opens no native select and selects no text
-    to type over, so the two choices and the two clears are stand-ins;
-    whether the dialog's body scrolls at 1920x1200 (the 1x tour sized its
-    still to show it whole).
+    Open questions: whether the dialog's body scrolls at 1920x1200 (the 1x
+    tour sized its still to show it whole).
     """
 
     name = "nodefromfunction"
@@ -2209,19 +2225,20 @@ class NodeFromFunction(Stills):
                 wait=("visible", {"sel": new, "held": 0.3}), hold=HOLD_OPENED)
         d.click(T(new, "New node from a Python function"), name="New node from a Python function",
                 wait=("visible", {"sel": FROM_FUNCTION, "held": 0.3}), hold=HOLD_OPENED)
-        d.wait("pick_function", name="STAND-IN select: SCOUT Shadow's season_factor", limit=60)
-        d.wait("season_by_widget", name="STAND-IN select: the season given by a widget", limit=30)
+        d.wait("pick_function", name="setup: SCOUT Shadow's season_factor picked by Playwright", limit=60)
+        d.wait("season_by_widget", name="setup: the season given by a widget, picked by Playwright", limit=30)
         d.click(T(f'{SEASON} button:text-is("Edit widget")', "Edit widget"), name="Edit widget",
                 wait=("visible", {"sel": f"{SEASON} [data-widget-form]", "held": 0.3}), hold=HOLD_RESULT)
         widget_default = f'{SEASON} [data-widget-form] [aria-label="Widget default"]'
-        d.wait("cleared", name="STAND-IN clear: the widget's default, if it holds any", args={"sel": widget_default})
+        d.wait("cleared", name="setup: the widget's default emptied by Playwright, if it holds any",
+               args={"sel": widget_default})
         d.click(T(widget_default, "Widget default"), name="click into Widget default", hold=REST)
         d.type("winter", name="type winter")
         d.click(T(f'{SEASON} [data-widget-form] button:text-is("Save widget")', "Save widget"), name="Save widget",
                 wait=("visible", {"sel": SEASON, "says": "Text, starting at winter"}), hold=HOLD_RESULT)
         # Picking the function named the new package after it ("Season factor
         # package", NodeFromFunctionModal's pick).
-        d.wait("cleared", name="STAND-IN clear: the new package's name", args={"sel": PACKAGE_NAME})
+        d.wait("cleared", name="setup: the new package's name emptied by Playwright", args={"sel": PACKAGE_NAME})
         d.click(T(PACKAGE_NAME, "New package name"), name="click into the new package's name", hold=REST)
         d.type("Shadow functions", name="type Shadow functions",
                wait=("typed", {"sel": PACKAGE_NAME, "text": "Shadow functions", "held": 0.2}))
@@ -2234,8 +2251,9 @@ class NodeFromFunction(Stills):
         d.still("authoring-nodes/node-from-function", {"dialog": FROM_FUNCTION}, name="still of the dialog")
 
     def check_pick_function(self, page, args):
-        """STAND-IN: season_factor picked in the dialog's native select, and
-        its season's row shown."""
+        """Setup of a still, which no camera sees: season_factor picked in
+        the dialog's native select by Playwright, and its season's row
+        shown."""
         choice = page.locator(f"{FROM_FUNCTION} #node-from-function-choice")
         if choice.locator(f'option[value="{FUNCTION_CHOICE}"]').count() == 0:
             return NotYet("the function list holds no season_factor yet")
@@ -2244,8 +2262,9 @@ class NodeFromFunction(Stills):
         return self.check_visible(page, {"sel": SEASON})
 
     def check_season_by_widget(self, page, args):
-        """STAND-IN: the season given by a widget, in its row's native
-        select; its Edit widget shown."""
+        """Setup of a still, which no camera sees: the season given by a
+        widget, picked in its row's native select by Playwright; its Edit
+        widget shown."""
         use = page.locator(SEASON).get_by_label("What season is given")
         if use.input_value() != "widget":
             use.select_option("widget")

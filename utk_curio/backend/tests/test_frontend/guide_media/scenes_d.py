@@ -682,6 +682,11 @@ IDOT_CHARTS = ("idot-zone-occupancy-chart", "idot-per-hour-chart", "idot-confide
                "idot-agreement-chart")
 IDOT_TILES = (IDOT_SETTINGS, IDOT_FRAMES, IDOT_GROUND, *IDOT_CHARTS)
 W065 = "W065 \N{MIDDLE DOT} Aug 17, 2025"
+#: The Frames from GAP's note of the real way, for the owner's plan.
+SELECT_WAY = ("click the select, find the list Chrome opens outside the page (an override-redirect window "
+              "WindowWatch logs), read its rows off a grab without the cursor and click the half hour's row, "
+              "all by XTest; or give the select the keyboard with Tab, which opens no list, and type the "
+              "option's first letters, which Chrome's closed select follows")
 #: ``(id) => [[line]]``: each Frames card's caption, a line per column.
 CAPTIONS_JS = r"""(id) => [...document.querySelectorAll('[id^="imageBox_content_' + id + '_"]')].map(
     (card) => [...card.querySelectorAll('span')].map((line) => (line.textContent || '').trim()))"""
@@ -693,14 +698,14 @@ class IdotCrossings(Flows):
     Setup: as sideseeingobjects, then example 32's canvas, as its card's
     Open dataflow navigates.
 
-    Steps: Share; Open dashboard, a link to a new tab (record() moves the
-    driver to it: a play take cannot, a recorder gap); the tiles' first run
-    cut; the eight tiles held; the camera set to W065; Frames from clicked,
-    whose list Chrome draws outside the page, so no half hour is picked (a
-    recorder gap: the wait says so after 10 s); the tiles that choice
-    reaches run again (cut, their Frames captions changed); the Frames
-    tile's snapshots held; after the window, the still of the Ground map's
-    confidence cells and zones.
+    Steps: Share; Open dashboard, whose link opens the dashboard in a new
+    tab, which the driver follows; the tiles' first run cut; the eight tiles
+    held; the camera set to W065; GAP: a half hour picked in Frames from, a
+    native select whose list Chrome draws outside the page (the step fails
+    at once, naming the real way); the tiles that choice reaches run again
+    (cut, their Frames captions changed; with Frames from still at Busiest
+    the take stops there); the Frames tile's snapshots held; after the
+    window, the still of the Ground map's confidence cells and zones.
 
     Window video-examples/rail-crossings, from Share to the Frames tile.
     Still video-examples/idot-cells.
@@ -720,54 +725,38 @@ class IdotCrossings(Flows):
         settings = node_box(IDOT_SETTINGS)
         d.click(T(MENU.format("Share"), "Share menu"), name=self.SHARE, wait=("menu_open", {"label": "Share"}),
                 hold=HOLD_OPENED)
-        d.click(T(base.menu_item("Open dashboard"), "Open dashboard"), name="Share > Open dashboard",
-                wait={"check": "dashboard_tab", "args": {}, "limit": 60}, hold=REST)
-        if d.mode == "record" and self.state.get("tab") is not None:
-            d.page = self.state["tab"]
+        d.click(T(base.menu_item("Open dashboard"), "Open dashboard"), name="Share > Open dashboard", hold=0.0)
+        d.follow("/dashboard/", name="the dashboard's new tab")
         d.cut("dashboard_ready", args={}, name="the dashboard's tiles fill (cut)", limit=RUN_LIMIT)
         d.move(BARE, name="the eight tiles", hold=2.5)
         d.click(T(f'{settings} label:has(input[type="radio"][value="{W065}"])', "W065"), name="the camera set to W065",
                 wait=("radio_checked", {"value": W065}), hold=HOLD_RESULT)
-        d.click(T(f'{settings} select[aria-label="Frames from"]', "Frames from"), name="open Frames from",
-                wait={"check": "frames_from_changed", "args": {"was": "Busiest"}, "limit": 10}, hold=HOLD_RESULT)
-        d.cut("tiles_rerun", args={}, name="the tiles it reaches run again (cut)", limit=RUN_LIMIT)
+        d.wait("gap", name="GAP: a half hour picked in Frames from, in Chrome's own list",
+               args={"what": "Frames from is a native select, whose list Chrome draws outside the page",
+                     "real_way": SELECT_WAY})
+        d.cut("tiles_rerun", args={"was": "Busiest"}, name="the tiles it reaches run again (cut)", limit=RUN_LIMIT)
         d.move(T(node_box(IDOT_FRAMES), "the Frames tile"), at=(0.5, 0.15), name=self.FRAMES, hold=3.0)
         d.move(BARE, name="rest before the Ground map's still", hold=REST)
         d.wait("no_tooltip", name="no tooltip before the cells' still")
         d.still("video-examples/idot-cells", {"map": node_box(IDOT_GROUND)}, name="still of the confidence cells")
 
-    def tab(self, page):
-        return self.state.get("tab") or page
-
-    def check_dashboard_tab(self, page, args):
-        """The tab Open dashboard opened, on the dashboard's page and loaded."""
-        tabs = [p for p in page.context.pages if "/dashboard/" in (p.url or "")]
-        if not tabs:
-            return NotYet(f"no tab on a dashboard: {[p.url for p in page.context.pages]}")
-        tab = tabs[-1]
-        if tab.evaluate("() => document.readyState") != "complete":
-            return NotYet("the dashboard's tab is loading")
-        self.state["tab"] = tab
-        return {"url": tab.url, "tabs": len(page.context.pages)}
-
     def tiles(self, page):
         """The eight tiles there, the seven views drawn and none running,
         else a NotYet; their Frames captions."""
-        tab = self.tab(page)
-        missing = [tile for tile in IDOT_TILES if not tab.locator(node_box(tile)).count()]
+        missing = [tile for tile in IDOT_TILES if not page.locator(node_box(tile)).count()]
         if missing:
             return NotYet(f"no tile for {missing}")
-        statuses = tab.evaluate(STATUSES_JS) or {}
+        statuses = page.evaluate(STATUSES_JS) or {}
         failed = {n: s[1] for n, s in statuses.items() if s and s[0] == "error"}
         if failed:
             raise TakeFailed(f"tiles failed: {failed}")
         running = sorted(n for n, s in statuses.items() if s and s[0] == "running")
         if running:
             return NotYet(f"tiles running: {running}")
-        views = self.views_drawn(tab, [tile for tile in IDOT_TILES if tile != IDOT_SETTINGS])
+        views = self.views_drawn(page, [tile for tile in IDOT_TILES if tile != IDOT_SETTINGS])
         if not isinstance(views, dict):
             return views
-        captions = tab.evaluate(CAPTIONS_JS, IDOT_FRAMES)
+        captions = page.evaluate(CAPTIONS_JS, IDOT_FRAMES)
         if not captions:
             return NotYet("the Frames tile shows no card")
         return {"views": views, "captions": captions}
@@ -779,17 +768,16 @@ class IdotCrossings(Flows):
         return got
 
     def check_radio_checked(self, page, args):
-        checked = self.tab(page).evaluate(RADIO_JS, [node_box(IDOT_SETTINGS), args["value"]])
+        checked = page.evaluate(RADIO_JS, [node_box(IDOT_SETTINGS), args["value"]])
         return checked is True or NotYet(f"the {args['value']} radio reads checked {checked}")
 
-    def check_frames_from_changed(self, page, args):
-        value = self.tab(page).evaluate(VALUE_JS, f'{node_box(IDOT_SETTINGS)} select[aria-label="Frames from"]')
-        if value is None or value == args["was"]:
-            return NotYet(f"Frames from reads {value!r}: Chrome draws a native select's list outside the page, "
-                          f"where the driver cannot aim, and a take presses no Enter (a recorder gap)")
-        return {"frames_from": value}
-
     def check_tiles_rerun(self, page, args):
+        """The tiles the Frames from choice reaches ran again, their Frames
+        captions changed. Frames from still at *was* means no half hour was
+        picked (the GAP before), and no tile will run: the take stops."""
+        value = page.evaluate(VALUE_JS, f'{node_box(IDOT_SETTINGS)} select[aria-label="Frames from"]')
+        if value == args["was"]:
+            raise TakeFailed(f"Frames from still reads {value!r}: no half hour was picked, so no tile runs again")
         got = self.tiles(page)
         if not isinstance(got, dict):
             return got
