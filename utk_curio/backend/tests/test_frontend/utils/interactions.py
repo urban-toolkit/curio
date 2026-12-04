@@ -420,6 +420,92 @@ def lit_labels(page: Page, selector: str, field: str = "label") -> list[str] | N
     return None if labels is None else sorted(labels)
 
 
+# The bars of an Autark plot, left to right, each with whether it shows a
+# selection as autk-plot 5 draws one, and what was read of it. A selection
+# the plot makes itself, a click or a brush on it, fills its bars with the
+# highlight. A selection that reaches an aggregated plot from another view, a
+# map's pick over an interaction edge or a link, leaves every bar grey and
+# draws over each a copy of it in the highlight (class autkPartial, its
+# data-autk-units "selected/total"), scaled to the share of the bar's rows
+# selected: a bar none of whose rows are selected gets a copy scaled to
+# nothing, or none. A copy lies over the bar its middle lies across. A bar is
+# lit when its own fill is the highlight, or a copy over it shows: in the
+# highlight, with some of its units selected, a size both ways, and neither
+# hidden nor transparent.
+_AUTK_BARS_JS = """({ selector, highlight }) => {
+    const el = document.querySelector(selector);
+    if (!el) return null;
+    const read = (node) => {
+        const style = getComputedStyle(node);
+        const box = node.getBoundingClientRect();
+        return { cls: node.getAttribute('class'), fill: style.fill, opacity: style.opacity,
+                 fillOpacity: style.fillOpacity, display: style.display, visibility: style.visibility,
+                 left: box.left, right: box.right, width: box.width, height: box.height };
+    };
+    const shows = (r) => r.display !== 'none' && r.visibility !== 'hidden'
+        && Number(r.opacity) > 0 && Number(r.fillOpacity) > 0 && r.width > 0.5 && r.height > 0.5;
+    const bars = [...el.querySelectorAll('.autkMark')]
+        .map((mark) => ({ ...read(mark), partials: [] }))
+        .sort((a, b) => a.left - b.left);
+    for (const copy of el.querySelectorAll('.autkPartial')) {
+        const r = read(copy);
+        const units = copy.getAttribute('data-autk-units');
+        const [selected, total] = String(units ?? '').split('/').map(Number);
+        const middle = (r.left + r.right) / 2;
+        const bar = bars.find((b) => b.left <= middle && middle <= b.right);
+        if (bar) bar.partials.push({ ...r, units, selected, total });
+    }
+    return bars.map((bar) => ({
+        ...bar,
+        lit: bar.fill === highlight
+            || bar.partials.some((p) => p.fill === highlight && p.selected > 0 && shows(p)),
+    }));
+}"""
+
+
+def autark_bars(page: Page, selector: str) -> list[dict] | None:
+    """The bars of the Autark plot in *selector*, left to right, as autk-plot 5
+    shows a selection on them: each with ``lit``, and what was read of it, its
+    class, fill, opacity and box, and the highlight copies over it
+    (``partials``). None when nothing matches *selector*."""
+    return page.evaluate(_AUTK_BARS_JS, {"selector": selector, "highlight": AUTK_PLOT_HIGHLIGHT})
+
+
+def bars_read(bars: list[dict] | None) -> str:
+    """What was read of each bar of :func:`autark_bars`, a line each, for a
+    failure's message: its class, fill and opacity, and each copy over it."""
+    if bars is None:
+        return "no plot matched"
+    if not bars:
+        return "no bars"
+
+    def one(node: dict) -> str:
+        hidden = "" if node["display"] != "none" and node["visibility"] != "hidden" else ", hidden"
+        return (f"{node['cls']}, fill {node['fill']}, opacity {node['opacity']}, fill-opacity "
+                f"{node['fillOpacity']}, {node['width']:.1f} x {node['height']:.1f} px{hidden}")
+
+    lines = []
+    for at, bar in enumerate(bars, start=1):
+        copies = "; ".join(f"{one(p)}, units {p['units']}" for p in bar["partials"]) or "none"
+        lines.append(f"bar {at}: {one(bar)}; copies over it: {copies}")
+    return "\n".join(lines)
+
+
+def wait_for_bars_lit(
+    page: Page, selector: str, wanted: list[bool], *, timeout_s: float = 30.0,
+) -> tuple[list[bool] | None, str]:
+    """Which bars of the Autark plot in *selector* are lit, left to right
+    (:func:`autark_bars`), asked until they read *wanted*, for up to
+    *timeout_s*; with :func:`bars_read` of the last reading."""
+    deadline = time.monotonic() + timeout_s
+    while True:
+        bars = autark_bars(page, selector)
+        lit = None if bars is None else [bar["lit"] for bar in bars]
+        if lit == wanted or time.monotonic() >= deadline:
+            return lit, bars_read(bars)
+        page.wait_for_timeout(250)
+
+
 def changed_pixels(before, after, threshold: int = 40) -> int:
     """Pixels that differ by more than *threshold* in some channel."""
     return _compare_images(after, before, threshold).mismatched
