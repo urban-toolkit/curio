@@ -11,10 +11,12 @@ which the package names in ``dependencies.packages``).
 
 Its SAM 3 is Transformers' video model with two corrections
 (:class:`Sam3VideoModel`): it cleans its masks as SAM 3 does, on any device
-and with no library more, where Transformers cleans them only with the
-kernels library, which an isolated run cannot fetch and which has no build
-for this torch; and on a frame where SAM 3 drops an object that showed up for
-a moment, each other object keeps its own mask and score.
+and with no library more, and never asks the Hugging Face Hub for code nor
+runs code fetched from there, where Transformers cleans them only with the
+kernels library's cv-utils, compiled code it fetches from the Hub, which an
+isolated run or a stack without internet access cannot fetch and which has
+no build for this torch; and on a frame where SAM 3 drops an object that
+showed up for a moment, each other object keeps its own mask and score.
 """
 
 import colorsys
@@ -22,6 +24,7 @@ import contextlib
 import datetime
 import math
 import sys
+import threading
 from dataclasses import dataclass
 from fractions import Fraction
 
@@ -296,8 +299,9 @@ class Sam3VideoModel(TransformersSam3VideoModel):
     Face Hub, which has no build for the image's torch and none for a CPU,
     and an isolated run cannot fetch it; without it, it kept every detection
     and every hole and speck. Here it is done in torch, as cv-utils does it,
-    and while SAM 3 runs Transformers does not look for the library
-    (:func:`_without_the_kernels_library`).
+    and while SAM 3 works through a frame Transformers neither asks the Hub
+    for the library's code nor runs any it fetched before
+    (:func:`_setting_aside_the_kernels_library`).
 
     SAM 3's tracker gives each frame a mask and a score for each object it
     follows as the frame starts, in order. Transformers drops the objects the
@@ -360,15 +364,115 @@ class Sam3VideoModel(TransformersSam3VideoModel):
         """SAM 3 through one frame, each of its masks and scores paired with
         its own object; then the objects SAM 3 no longer follows are dropped,
         as Transformers drops them before it pairs them, and left out of the
-        frame's masks."""
-        masks, scores, metadata, tracker_scores = super()._det_track_one_frame(
-            inference_session=inference_session, frame_idx=frame_idx, reverse=reverse, streaming=streaming,
-        )
+        frame's masks. Transformers works through the frame as if it had found
+        no kernels library, whatever it found before
+        (:func:`_setting_aside_the_kernels_library`)."""
+        with _setting_aside_the_kernels_library():
+            masks, scores, metadata, tracker_scores = super()._det_track_one_frame(
+                inference_session=inference_session, frame_idx=frame_idx, reverse=reverse, streaming=streaming,
+            )
         following = set(metadata["obj_ids"])
         for object_id in [object_id for object_id in inference_session.obj_ids if object_id not in following]:
             inference_session.remove_object(object_id, strict=False)
             masks.pop(object_id, None)
         return masks, scores, metadata, tracker_scores
+
+
+#: What :class:`_KernelsFlag` keeps where Transformers' module has no flag of
+#: the kernels library.
+_NO_FLAG = object()
+#: The attribute of Transformers' SAM 3 video module that holds the process's
+#: one :class:`_KernelsFlag`, beside the flag it guards. It is Curio's, which
+#: Transformers neither sets nor reads; every copy of this module takes the
+#: one the first copy made, with that copy's methods.
+_KERNELS_FLAG_ATTRIBUTE = "_curio_sam3_tracking_kernels_flag"
+
+
+class _KernelsFlag:
+    """Transformers' flag of the kernels library, ``cv_utils_kernel`` of its
+    SAM 3 video module, as this module's guards hold it set aside
+    (:func:`_without_the_kernels_library` around a run,
+    :func:`_setting_aside_the_kernels_library` around a frame), on as many
+    threads at once as node code runs SAM 3 on.
+
+    The process has one, kept on Transformers' module beside the flag
+    (:func:`_kernels_flag`), which the guards of every copy of this module
+    share. Each run of a node imports a copy of its own and drops it at its
+    end, while the flag stays the one of Transformers' module: a thread that
+    a node's code leaves running may hold a guard of its run's copy while the
+    next run's copy holds its own.
+
+    Under one lock, the first guard in keeps what the flag holds and sets it
+    to False, "looked and found none", and the last guard out puts back what
+    it held, or takes the flag away again where Transformers' module had
+    none. A guard that comes out while another is still in changes nothing:
+    had it put back what it found, a frame still running on another thread
+    would find the flag at None, on which Transformers asks the Hugging Face
+    Hub for cv-utils, or holding a cv-utils fetched from there, which it
+    runs.
+
+    Another thread may store a value in the flag while the guards hold it: a
+    lookup of Transformers' own SAM 3 that began before the first guard went
+    in stores the cv-utils it fetched. A guard that goes in then finds the
+    flag no longer False: it sets it to False again, and keeps what it found
+    as what the last guard out puts back. What no module can close: a frame
+    already in reads a value another thread stores until the next guard goes
+    in. A value stored after the last guard went in is not kept: the last
+    guard out puts back what the flag held before. And Transformers' own
+    SAM 3, run on another thread while any of these guards holds, skips its
+    clean-up, as it finds the flag at False."""
+
+    def __init__(self, transformers_module):
+        self._module = transformers_module
+        self._lock = threading.Lock()
+        self._holders = 0
+        self._held = None
+
+    def hold(self, unless_looked=False):
+        """Go in, and say whether the guard did: the flag reads False until
+        the last guard comes out. With *unless_looked*, a guard goes in only
+        where Transformers had not looked for the library yet: as the flag
+        was before the first guard went in, or as another thread's lookup
+        stored it since."""
+        with self._lock:
+            found = vars(self._module).get("cv_utils_kernel", _NO_FLAG)
+            if self._holders and found is not False:
+                # Another thread stored it while the guards held the flag.
+                self._held = found
+                self._module.cv_utils_kernel = False
+            held = self._held if self._holders else found
+            if unless_looked and held is not None:
+                return False
+            if not self._holders:
+                self._held = held
+                self._module.cv_utils_kernel = False
+            self._holders += 1
+            return True
+
+    def let_go(self):
+        """Come out; the last guard out puts back what the flag held."""
+        with self._lock:
+            self._holders -= 1
+            if self._holders:
+                return
+            held, self._held = self._held, None
+            if held is _NO_FLAG:
+                vars(self._module).pop("cv_utils_kernel", None)
+            else:
+                self._module.cv_utils_kernel = held
+
+
+def _kernels_flag():
+    """The process's one :class:`_KernelsFlag`, on Transformers' SAM 3 video
+    module beside the flag it guards, which the guards of every copy of this
+    module share. The first guard in makes it: ``setdefault`` keeps the first
+    one made, should two copies each make one at once."""
+    transformers_module = sys.modules[TransformersSam3VideoModel.__module__]
+    shared = vars(transformers_module)
+    flag = shared.get(_KERNELS_FLAG_ATTRIBUTE)
+    if flag is None:
+        flag = shared.setdefault(_KERNELS_FLAG_ATTRIBUTE, _KernelsFlag(transformers_module))
+    return flag
 
 
 @contextlib.contextmanager
@@ -380,20 +484,48 @@ def _without_the_kernels_library():
     frame, then say on each run that the clean-up is skipped.
 
     Transformers keeps what it found in a flag of its module, which the block
-    sets only when Transformers has not looked yet, and puts back once it
-    ends, whether it returns or raises. A node runs in a process the nodes
-    after it may share, as the sandbox's without isolation, and a later run of
-    Transformers' own SAM 3 there looks for the library as in a fresh
-    process."""
-    transformers_module = sys.modules[TransformersSam3VideoModel.__module__]
-    not_looked_yet = getattr(transformers_module, "cv_utils_kernel", False) is None
-    if not_looked_yet:
-        transformers_module.cv_utils_kernel = False
+    holds set aside only when Transformers has not looked yet, as the flag
+    was before any of the guards of this module's copies went in, or as
+    another thread's lookup stored it since, and lets go of once it ends,
+    whether it returns or raises (:class:`_KernelsFlag`). A node runs in a
+    process the nodes after it may share, as the sandbox's without isolation,
+    and a later run of Transformers' own SAM 3 there looks for the library as
+    in a fresh process."""
+    flag = _kernels_flag()
+    holding = flag.hold(unless_looked=True)
     try:
         yield
     finally:
-        if not_looked_yet:
-            transformers_module.cv_utils_kernel = None
+        if holding:
+            flag.let_go()
+
+
+@contextlib.contextmanager
+def _setting_aside_the_kernels_library():
+    """While the block runs, have Transformers' SAM 3 go on as if it had
+    looked for the kernels library and found none, whatever it found before:
+    :class:`Sam3VideoModel` holds the block around each frame's work
+    (:meth:`Sam3VideoModel._det_track_one_frame`), where all of SAM 3's
+    clean-up runs, so it never asks the Hugging Face Hub for the library's
+    cv-utils, nor runs a cv-utils fetched from there, wherever it is run from.
+
+    Transformers 5.25 and later require the library, and Transformers' SAM 3
+    asks the Hub for cv-utils at its first clean-up unless its flag says it
+    looked already. Neither ``USE_HUB_KERNELS`` nor ``HF_HUB_OFFLINE`` stops
+    that: the one does not reach this lookup, and with the other the library
+    loads whatever cv-utils its cache holds. And a node runs in a process the
+    nodes after it may share, as the sandbox's without isolation, where a run
+    of Transformers' own SAM 3 may have fetched cv-utils already. So the block
+    holds the flag set aside whatever it held, and lets go of it once it
+    ends, whether it returns or raises: the flag is as it was again once the
+    last of the guards of this module's copies, on any thread, comes out
+    (:class:`_KernelsFlag`)."""
+    flag = _kernels_flag()
+    flag.hold()
+    try:
+        yield
+    finally:
+        flag.let_go()
 
 
 def _kept_by_nms(scores, masks, iou_threshold):
