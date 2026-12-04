@@ -558,7 +558,8 @@ class AgentScene(Scene):
             return NotYet(f"the chat does not say {args['says']!r} yet")
         if page.evaluate(SHOWN_JS, f"{CHAT} [data-agent-turn-stop]"):
             return NotYet("the turn goes on: its Stop shows")
-        label = page.evaluate(f"() => (document.querySelector('{CHAT}') || {{}}).ariaLabel || ''")
+        label = page.evaluate("(sel) => { const el = document.querySelector(sel);"
+                              " return el ? el.getAttribute('aria-label') || '' : ''; }", CHAT)
         if args.get("title") and args["title"] not in (label or ""):
             return NotYet(f"the chat is labelled {label!r}, not titled {args['title']!r}")
         return self.steady(page, "chat", CHAT, held=0.3)
@@ -768,5 +769,276 @@ class AgentNodeBuilder(AgentScene):
         d.still("ai-agents/agent-entry", {"drawer": f"{PROVENANCE} aside"}, name="still of the node's provenance")
 
 
+LOOP_BUILDINGS = "data.scout.loop-buildings"
+GREEN_ROOFS = "data.cityofchicago.green-roofs"
+LOADER_TYPE = "curio.builtin/data-loading"
+PYTHON_TYPE = "curio.builtin/python-computation"
+VEGA_TYPE = "curio.builtin/vis-vega"
+#: The Dataflow Builder's plan of the tallest buildings: each node's intent
+#: starts differently in its first 48 characters, by which Solve's call for
+#: it is answered (``by_intent``); the loader's names the dataset it reads.
+TALLEST_PLAN = {
+    "goal": "A bar chart of the ten tallest buildings of the Chicago Loop.",
+    "nodes": [
+        {"ref": "load", "nodeType": LOADER_TYPE, "title": "Loop buildings",
+         "intent": f"Load SCOUT's Chicago Loop buildings, with their heights in metres. It reads {LOOP_BUILDINGS}."},
+        {"ref": "tallest", "nodeType": PYTHON_TYPE, "title": "Ten tallest",
+         "intent": "Keep the ten tallest buildings, with their ids and heights."},
+        {"ref": "chart", "nodeType": VEGA_TYPE, "title": "Tallest buildings",
+         "intent": "Draw a bar chart of the ten tallest buildings by height."},
+    ],
+    "edges": [{"from": "load", "to": "tallest", "toHandle": "in"}, {"from": "tallest", "to": "chart", "toHandle": "in"}],
+}
+TALLEST_CONTENT = {
+    "load": f'gdf = curio_load_data("{LOOP_BUILDINGS}")\nreturn gdf',
+    "tallest": ('# The ten tallest buildings of the Loop, with their heights in metres.\n'
+                'df = input_0[["building_id", "height"]].copy()\n'
+                'df["building_id"] = df["building_id"].astype(str)\n'
+                'return df.nlargest(10, "height")'),
+    "chart": json.dumps({
+        "$schema": "https://vega.github.io/schema/vega-lite/v6.json",
+        "mark": "bar",
+        "encoding": {"x": {"field": "height", "type": "quantitative", "title": "Height (m)"},
+                     "y": {"field": "building_id", "type": "nominal", "sort": "-x", "title": "Building"}},
+    }, indent=2),
+}
+TALLEST_PROMPT = "Chart the ten tallest buildings of the Chicago Loop."
+TALLEST_TEXT = ("Three nodes: a loader of SCOUT's Loop buildings, a Python node that keeps the ten tallest, and a "
+                "Vega-Lite bar chart of them.")
+TALLEST_TITLE = "Tallest buildings of the Loop"
+
+
+def by_intent(plan: dict, content: dict) -> dict:
+    """What Solve's call for each planned node is answered, by the start of
+    the node's intent, as crown_heights scripts it."""
+    return {node["intent"][:48]: content[node["ref"]] for node in plan["nodes"]}
+
+
+#: ``(type) => [ids]``: the canvas's nodes of *type*, unversioned.
+IDS_OF_TYPE_JS = r"""(type) => (window.__curio_reactFlow ? window.__curio_reactFlow.getNodes() : [])
+    .filter((n) => String((n.data && n.data.nodeType) || '').replace(/@\d+$/, '') === type).map((n) => n.id)"""
+
+
+class PlanScene(AgentScene):
+    """What the Dataflow Builder's scenes share: the plan's nodes found by
+    type, its rows' ticks, a node's run done."""
+
+    #: The role of each node a plan lands, by its type.
+    ROLES = ((LOADER_TYPE, "loader"), (PYTHON_TYPE, "python"), (VEGA_TYPE, "chart"))
+
+    def find_roles(self, page) -> None:
+        for node_type, role in self.ROLES:
+            ids = page.evaluate(IDS_OF_TYPE_JS, node_type) or []
+            if ids and role not in self.ids:
+                self.ids[role] = ids[-1]
+
+    def check_counts(self, page, args):
+        got = super().check_counts(page, args)
+        if got:
+            self.find_roles(page)
+        return got
+
+    def check_rows_ticked(self, page, args):
+        """Each of the plan's *rows* rows ticked and none building."""
+        self.said_only_what_was_scripted(page)
+        rows = page.locator(PLAN_ROWS).count()
+        ticks = page.locator(f'{PLAN_ROWS} span[role="img"]').count()
+        building = page.locator(f'{PLAN_ROWS}[data-curio-row-view="building"]').count()
+        if rows < args["rows"] or ticks < args["rows"] or building:
+            return NotYet(f"{rows} rows, {ticks} ticked, {building} building")
+        return self.steady(page, "plan card", PLAN_CARD)
+
+    def check_node_done(self, page, args):
+        """The node of *role* done, its box still."""
+        self.find_roles(page)
+        node_id = self.ids.get(args["role"])
+        got = page.evaluate(_scenes.STATUS_JS, node_id) if node_id else None
+        if (got or {}).get("status") == "error":
+            raise TakeFailed(f"the {args['role']} node's run ended in an error: {(got.get('error') or '')[:600]}")
+        if (got or {}).get("status") != "done":
+            return NotYet(f"the {args['role']} node ({node_id}) reads {got}")
+        return self.steady(page, f"node {args['role']}", node_box(node_id))
+
+    def check_enabled(self, page, args):
+        loc = page.locator(fill(args["sel"], self.ids))
+        return (loc.count() > 0 and loc.first.is_enabled()) or NotYet(f"{args['sel']} is not enabled")
+
+
+class AgentDataflowBuilder(PlanScene):
+    """The Dataflow Builder plans and builds a dataflow on a new canvas.
+
+    Setup: a fresh account's saved empty dataflow, SCOUT's Loop buildings in
+    its Data Catalog, the scripted model, the Dataflow Builder attached to
+    the canvas; its replies scripted (the plan, the title) and Solve's
+    calls answered by intent; the plan's drop area (plans._plan_positions)
+    framed left of where the chat opens; the sandbox warmed.
+
+    Steps: the Builder's badge in the dock opens its empty chat with its
+    planning templates; the prompt typed and sent; the plan lands, its three
+    nodes dragged in one after another, then the connections (each a wait
+    of its own, so none is cut unless it runs past 3 s); the card "Plan: 3
+    nodes, 2 connections" and the Goal it filled; the plan line "Planned · 3
+    nodes" rested on; Solve, its wait cut, until each row ticks; the card
+    rested on; Run workflow draws the bar chart; the chart rested on.
+
+    Windows: ai-agents/agent-dataflow-builder (~32 s, the whole take).
+    Stills: none.
+
+    Open questions: whether the drags of three nodes each come within 3 s
+    (a longer one is cut out of the clip); whether a plan's Solve answers
+    the loader without the Dataset Finder when its intent names the dataset
+    (crown_heights relies on it); the chart's node is found by its type.
+    """
+
+    name = "agentdataflowbuilder"
+    windows = (("ai-agents/agent-dataflow-builder", 32.0),)
+
+    def setup(self, page, ctx) -> None:
+        from ..utils import api_json, dismiss_toasts, script_agent_replies, use_scripted_llm
+        from .probe_agent import plan_area
+        from .scenes import warm_sandbox
+
+        project = account(page, ctx, dataflow="Tallest buildings")
+        api_json(f"{ctx.backend}/api/dataflows/{project}/datasets/install", ctx.token, method="POST",
+                 payload={"datasetId": LOOP_BUILDINGS}, timeout=120)
+        use_scripted_llm(ctx.backend, ctx.token)
+        attach(ctx, project, DATAFLOW_BUILDER, {"kind": "canvas"})
+        script_agent_replies(ctx.backend, plan_reply(TALLEST_TEXT, TALLEST_PLAN), TALLEST_TITLE,
+                             by_intent=by_intent(TALLEST_PLAN, TALLEST_CONTENT), dataflow=project)
+        open_dataflow(page, ctx, project, [])
+        ctx.notes["warm"] = warm_sandbox(ctx)
+        area = plan_area(TALLEST_PLAN, [])
+        ctx.notes["plan_area"] = area
+        ctx.notes["frame"] = frame_left_of_chat(page, area=area["area"])
+        dismiss_toasts(page)
+
+    def record(self, d) -> None:
+        name = DATAFLOW_BUILDER[1]
+        self.open_chat(d, DATAFLOW_BUILDER, says="Ask for a dataflow")
+        self.ask(d, DATAFLOW_BUILDER, TALLEST_PROMPT, wait=("counts", {"nodes": 1}))
+        d.wait("counts", args={"nodes": 2}, name="the second node dragged in")
+        d.wait("counts", args={"nodes": 3}, name="the third node dragged in")
+        d.wait("counts", args={"nodes": 3, "edges": 2}, name="the connections drawn")
+        d.wait("reply_done", args={"says": TALLEST_TEXT[-30:], "title": TALLEST_TITLE}, name="the turn over")
+        d.move(T(PLAN_CARD, "the plan's card"), name="rest on the plan's card", at=(0.5, 0.2),
+               wait=("shown", {"sel": PLAN_CARD, "says": "3 nodes"}), hold=HOLD_OPENED)
+        d.move(T(PLAN_WORDS, "the plan line"), name="rest on the plan line",
+               wait=("shown", {"sel": PLAN_WORDS, "says": "Planned · 3 nodes"}), hold=HOLD_OPENED)
+        d.click(T(f'{strip(name)} button:text-is("Solve")', "Solve"), name="Solve", hold=REST)
+        d.cut("rows_ticked", args={"rows": 3}, name="Solve fills the code", limit=480)
+        d.move(T(PLAN_CARD, "the plan's card"), name="rest on the ticked rows", at=(0.5, 0.6), hold=HOLD_OPENED)
+        d.click(T(f'{strip(name)} button:text-is("Run workflow")', "Run workflow"), name="Run workflow",
+                wait={"check": "node_done", "args": {"role": "chart"}, "limit": 240}, hold=HOLD_RESULT)
+        d.move(T(node_box("%%chart%%"), "the bar chart"), name="rest on the bar chart", hold=HOLD_OPENED)
+
+
+PICK_LOADER_TITLE = "Green roofs"
+PICK_PLAN = {
+    "goal": "Map Chicago's green roofs.",
+    "nodes": [{"ref": "load", "nodeType": LOADER_TYPE, "title": PICK_LOADER_TITLE,
+               "intent": "load Chicago's green roofs, with each roof's planted area"}],
+    "edges": [],
+}
+PICK_PROMPT = "Load Chicago's green roofs."
+PICK_PLAN_TEXT = "One loader for the green roofs."
+PICK_TITLE = "Chicago's green roofs"
+#: The loader's builder, asked before any source is picked: a one-line answer
+#: that names what is missing, which ends its attempts and asks the Finder
+#: (test_handoff_in_the_builders_chat_e2e's order of calls).
+PICK_DECLINE = "No source names the green roofs yet: a dataset of them must be picked first"
+PICK_CANDIDATES = json.dumps({"datasetCandidates": {"lanes": {"external": [], "catalog": [{
+    "name": "Chicago Green Roofs", "sourceType": "catalog", "datasetId": GREEN_ROOFS,
+    "fit": {"score": 95, "rationale": "the city's inventory of green roofs, with each roof's planted square feet"},
+}]}}})
+PICK_LOADER = f'import pandas as pd\nreturn pd.read_csv(curio_data_path("{GREEN_ROOFS}"))'
+SOURCES_CARD = f'{CHAT} [role="group"][aria-label="Sources for {PICK_LOADER_TITLE}"]'
+
+
+class AgentSourcePick(PlanScene):
+    """A plan's loader waits for its source, picked from its Dataset
+    Finder's candidates.
+
+    Setup: a fresh account's saved empty dataflow, Chicago Green Roofs in
+    its Data Catalog, the scripted model, the Dataflow Builder on the
+    canvas; every call scripted in order (the plan, the title, the loader's
+    builder declining, the Finder's candidates, the loader once picked); then,
+    off camera through the page as the e2e test does: the chat opened, the
+    prompt sent, the plan landed, Build & validate plan from the plan line's
+    menu, until the card "Sources for Green roofs" shows and the plan line
+    reads Paused; the loader framed left of the chat.
+
+    Steps: the plan line "Paused · Green roofs needs a source" rested on;
+    the Dataset Finder's badge, with its waiting dot, rested on; Show its
+    sources; the card "Pick a source for" the loader rested on (the
+    candidate and why it fits); its checkbox; Use this source; the card
+    reads Recorded; the Builder builds the loader (the wait is cut) until the
+    plan line reads "Ready · 1 node built"; the plan line rested on.
+
+    Windows: ai-agents/agent-source-pick (~25 s, the whole take). Stills:
+    none.
+
+    Open questions: one candidate only (the e2e test's path); the clip
+    opens on the paused chat rather than showing the pause arrive, since
+    Build & validate runs off camera; whether Show its sources scrolls the
+    chat when the card is already in view.
+    """
+
+    name = "agentsourcepick"
+    windows = (("ai-agents/agent-source-pick", 25.0),)
+
+    def setup(self, page, ctx) -> None:
+        import re
+
+        from ..utils import api_json, dismiss_toasts, script_agent_replies, use_scripted_llm
+        from ..utils.dialogs import open_plan_actions
+
+        project = account(page, ctx, dataflow="Green roofs")
+        api_json(f"{ctx.backend}/api/dataflows/{project}/datasets/install", ctx.token, method="POST",
+                 payload={"datasetId": GREEN_ROOFS}, timeout=120)
+        use_scripted_llm(ctx.backend, ctx.token)
+        attach(ctx, project, DATAFLOW_BUILDER, {"kind": "canvas"})
+        script_agent_replies(ctx.backend, plan_reply(PICK_PLAN_TEXT, PICK_PLAN), PICK_TITLE, PICK_DECLINE,
+                             PICK_CANDIDATES, PICK_LOADER, dataflow=project)
+        open_dataflow(page, ctx, project, [])
+        name = DATAFLOW_BUILDER[1]
+        page.locator(badge(name)).first.click()
+        panel = page.get_by_role("dialog", name=re.compile(rf"^Chat with {re.escape(name)}"))
+        panel.wait_for(state="visible", timeout=20000)
+        panel.get_by_role("textbox", name=re.compile(r"^Message ")).fill(PICK_PROMPT)
+        panel.get_by_role("button", name="Send", exact=True).click()
+        page.locator(PLAN_CARD).first.wait_for(state="visible", timeout=90000)
+        # The title is the turn's last call: the build's calls come after it.
+        page.wait_for_function("([sel, t]) => { const el = document.querySelector(sel);"
+                               " return !!el && (el.getAttribute('aria-label') || '').includes(t); }",
+                               arg=[CHAT, PICK_TITLE], timeout=30000)
+        open_plan_actions(panel).get_by_role("menuitem", name=re.compile(r"^Build & validate plan")).click()
+        page.locator(SOURCES_CARD).wait_for(state="visible", timeout=240000)
+        page.wait_for_function("(sel) => ((document.querySelector(sel) || {}).innerText || '').startsWith('Paused')",
+                               arg=PLAN_WORDS, timeout=60000)
+        self.find_roles(page)
+        ctx.notes["ids"] = dict(self.ids)
+        ctx.notes["frame"] = frame_left_of_chat(page, ids=[self.ids["loader"]])
+        dismiss_toasts(page)
+
+    def record(self, d) -> None:
+        name = DATAFLOW_BUILDER[1]
+        d.move(T(PLAN_WORDS, "the plan line"), name="rest on the plan line: Paused",
+               wait=("shown", {"sel": PLAN_WORDS, "says": f"{PICK_LOADER_TITLE} needs a source"}), hold=HOLD_OPENED)
+        d.move(T(badge("Dataset Finder"), "the Dataset Finder's badge"), name="rest on the Finder's waiting badge",
+               hold=HOLD_OPENED)
+        d.click(T(f'{strip(name)} button:text-is("Show its sources")', "Show its sources"), name="Show its sources",
+                wait=("shown", {"sel": SOURCES_CARD}), hold=HOLD_RESULT)
+        d.move(T(SOURCES_CARD, "the card of its sources"), name="rest on the candidates and why each fits",
+               at=(0.5, 0.35), hold=HOLD_OPENED)
+        d.click(T(f'{SOURCES_CARD} [aria-label="Select Chicago Green Roofs"]', "Select Chicago Green Roofs"),
+                name="pick Chicago Green Roofs",
+                wait=("enabled", {"sel": f'{SOURCES_CARD} button:text-is("Use this source")'}), hold=REST)
+        d.click(T(f'{SOURCES_CARD} button:text-is("Use this source")', "Use this source"), name="Use this source",
+                wait=("shown", {"sel": f'{SOURCES_CARD} [role="status"]', "says": "Recorded"}), hold=HOLD_OPENED)
+        d.cut("shown", args={"sel": PLAN_WORDS, "says": "Ready · 1 node built"}, name="the Builder builds the loader",
+              limit=240)
+        d.move(T(PLAN_WORDS, "the plan line"), name="rest on the plan line: Ready", hold=HOLD_OPENED)
+
+
 SCENES.update({scene.name: scene for scene in (ApiSettings, Discovery, ModelCatalog, Monitor, AgentResearcher,
-                                               AgentNodeBuilder)})
+                                               AgentNodeBuilder, AgentDataflowBuilder, AgentSourcePick)})
