@@ -29,8 +29,8 @@ SCENES = ("canvas", "autark", "shadows", "datacatalog", "build", "lineage", "age
 #: Runs 10, 11 and 13 (guide_media/scenes_c.py).
 SCENES += ("provenance-graph-navigation", "provenance-reverting-to-a-previous-version", "provenancestills",
            "heat", "catalogs", "scenarios", "scenariocatalog", "scenariodrawer", "selectiontag", "nodefromfunction",
-           "crown-heights-build-first-version", "crown-heights-build-map-editor", "crown-heights-build-plot-and-map",
-           "crown-heights-build-dashboard")
+           "crown-heights-build-first-version", "crown-heights-build-scenarios", "crown-heights-build-map-editor",
+           "crown-heights-build-plot-and-map", "crown-heights-build-dashboard")
 #: How long the scenes of one run may take in all: the job stops the
 #: container 30 minutes in, and a take needs time after its last step to
 #: score and encode.

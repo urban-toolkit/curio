@@ -27,9 +27,9 @@ nodefromfunction (New node from a Python function).
 
 Run 13, the Crown Heights build (1280x752, scripted agents), each a
 walkthroughs/crown_heights.py clip done with real events: its first version
-(Dataflow Builder's plan, solved), the Map Editor's tower (Node Builder),
-the plot and the added map (a second plan), and the dashboard's two
-seasons.
+(Dataflow Builder's plan, solved), its two scenarios by hand (with the most
+STAND-INs), the Map Editor's tower (Node Builder), the plot and the added
+map (a second plan), and the dashboard's two seasons.
 
 Each scene's docstring says its steps, its clip windows and stills, and what
 the draft is unsure of: the dry run's questions. A step whose name starts
@@ -174,6 +174,34 @@ class Common(Scene):
         if cards < args.get("cards", 1):
             return NotYet(f"the Scenario Catalog drawer lists {cards} scenario cards")
         return self.steady(page, "scenario drawer", f"{OPEN_SCENARIO_DRAWER} aside")
+
+    def check_in_project(self, page, args):
+        """The Scenario Catalog drawer on its In project tab, listing *cards*
+        of the open dataflow's scenarios, its panel still."""
+        tab = page.locator(f'{OPEN_SCENARIO_DRAWER} button:has-text("In project")')
+        if not tab.count() or tab.first.get_attribute("aria-pressed") != "true":
+            return NotYet("the In project tab is not the one shown")
+        cards = page.locator(f'{OPEN_SCENARIO_DRAWER} [data-testid^="scenario-card-"]').count()
+        if cards != args["cards"]:
+            return NotYet(f"the In project tab lists {cards} scenarios, not {args['cards']}")
+        return self.steady(page, "scenario drawer", f"{OPEN_SCENARIO_DRAWER} aside", held=0.2)
+
+    def check_typed(self, page, args):
+        """The field *sel* holds *text*, typed in full (React keeps no value
+        attribute to select by), the same on reads a poll apart."""
+        got = page.locator(base.fill(args["sel"], self.ids)).input_value()
+        if got != args["text"]:
+            return NotYet(f"{args['sel']} holds {got!r}, not {args['text']!r}")
+        return self.settled(f"typed {args['sel']}", got, held=args.get("held", 0.0))
+
+    def check_cleared(self, page, args):
+        """STAND-IN: the field *sel* emptied, as the walkthroughs' fill("")
+        empties it: the driver selects no text to type over (no Ctrl+A, no
+        triple click)."""
+        field = page.locator(base.fill(args["sel"], self.ids))
+        if field.input_value():
+            field.fill("")
+        return field.input_value() == "" or NotYet(f"{args['sel']} still holds {field.input_value()!r}")
 
     def check_saved(self, page, args):
         """File > Save done: the menus closed, the save icon reads saved, and
@@ -1018,17 +1046,27 @@ class CrownHeights(Common):
     def check_define_closed(self, page, args):
         return not page.evaluate(SHOWN_JS, DEFINE) or NotYet("Define scenario's panel still shows")
 
+    def open_in_project(self, d, cards: int) -> None:
+        """The Scenario Catalog drawer from the top bar, on its In project
+        tab (a click on the tab when the drawer opens on Browse all), which
+        lists *cards* scenarios. Browse all may list none yet: it reads the
+        saved projects, and an account the stub login made has no examples
+        until its first listing."""
+        d.click(T(base.CATALOGS.format("Scenario Catalog"), "Scenario Catalog"), name="open the Scenario Catalog",
+                wait=("scenario_drawer_open", {"cards": 0}), hold=HOLD_OPENED)
+        tab = f'{OPEN_SCENARIO_DRAWER} button:has-text("In project")'
+        if d.page.locator(tab).count() and d.page.locator(tab).first.get_attribute("aria-pressed") != "true":
+            d.click(T(tab, "In project"), name="the In project tab", wait=("in_project", {"cards": cards}),
+                    hold=HOLD_RESULT)
+        else:
+            d.wait("in_project", name=f"the In project tab lists {cards}", args={"cards": cards})
+
     def edit_as_curio_finds(self, d, scenario_id: str, name: str) -> None:
         """Edit scenario on *scenario_id*'s card (In project tab of the
         Scenario Catalog drawer), its shared context and outcomes found
         again by Curio from its own nodes, and saved, as
         crown_heights._as_curio_finds does."""
-        d.click(T(base.CATALOGS.format("Scenario Catalog"), "Scenario Catalog"), name="open the Scenario Catalog",
-                wait=("scenario_drawer_open", {"cards": 2}), hold=HOLD_OPENED)
-        tab = f'{OPEN_SCENARIO_DRAWER} button:has-text("In project")'
-        if d.page.locator(tab).count() and d.page.locator(tab).first.get_attribute("aria-pressed") != "true":
-            d.click(T(tab, "In project"), name="the In project tab", wait=("scenario_drawer_open", {"cards": 2}),
-                    hold=HOLD_RESULT)
+        self.open_in_project(d, 2)
         card = f'{OPEN_SCENARIO_DRAWER} [data-testid="scenario-card-{scenario_id}"]'
         d.click(T(f'{card} button:text-is("Edit scenario")', f"{name}'s Edit scenario"),
                 name=f"Edit scenario on {name}'s card", wait=("define_at", {"step": "Scenario-specific nodes"}),
@@ -1419,6 +1457,328 @@ SAME_TAB_SCRIPT = r"""document.addEventListener('click', (event) => {
         ? event.target.closest('a[data-testid="open-dashboard-link"]') : null;
     if (link) link.removeAttribute('target');
 }, true);"""
+
+
+#: Define scenario's room on the window's right: the narrow drawer's width
+#: (CatalogDrawerShell.module.css), which the opening framing keeps clear.
+DEFINE_W = 520
+SCENARIO_NAME = f'{DEFINE} [data-testid="scenario-define-name"]'
+SCENARIO_COLOR = f'{DEFINE} [data-testid="scenario-define-color"]'
+SET_NAME = f'{DEFINE} [data-testid="scenario-define-set-name"]'
+DEFINE_SAVE = f'{DEFINE} [data-testid="scenario-define-save"]'
+EDIT_FEATURES_TILE = "#tile-edit-features"
+EDIT_FEATURES_TYPE = "curio.builtin/edit-features"
+
+#: ``({root, part}) => [ids]``: the nodes Define scenario's list *part*
+#: holds (nodes, context or outcomes).
+DEFINE_LIST_JS = r"""({root, part}) => [...document.querySelectorAll(
+    `${root} [data-testid="scenario-define-${part}"] [data-node]`)].map((el) => el.getAttribute('data-node'))"""
+
+#: ``() => [ids]``: the canvas's selected nodes.
+SELECTED_JS = "() => window.__curio_reactFlow.getNodes().filter((n) => n.selected).map((n) => n.id)"
+
+#: ``() => {original: copy}``: the nodes Duplicate scenario made, by the
+#: node each copies (crown_heights' read of copiedFrom).
+COPIES_JS = r"""() => Object.fromEntries(window.__curio_reactFlow.getNodes()
+    .filter((n) => n.data && Array.isArray(n.data.copiedFrom) && n.data.copiedFrom.length)
+    .map((n) => [n.data.copiedFrom[n.data.copiedFrom.length - 1], n.id]))"""
+
+#: ``() => {name: id}``: the scenarios framed on the canvas, by the name
+#: their header's chip shows.
+SCENARIO_HEADERS_JS = r"""() => Object.fromEntries([...document.querySelectorAll('[data-scenario-header]')]
+    .map((h) => [((h.querySelector('span') || {}).textContent || '').trim(), h.getAttribute('data-scenario-header')]))"""
+
+
+class CrownHeightsScenarios(CrownHeights):
+    """Two scenarios by hand, as walkthroughs/crown_heights.py's
+    crown_heights_scenarios builds them: the first version's GPU chain
+    defined as a scenario in a set of its own, with the shared context Curio
+    finds; duplicated as a second; a Map Editor node put into the second
+    between the buildings and its chain; the agent's check table taken out.
+
+    Setup: a fresh account and the walkthrough's first version (the chain a
+    column right, the check table beside the grid), opened; the open ground,
+    the chain and the table framed left of where Define scenario opens.
+
+    Steps: STAND-IN Shift-drag: the chain selected by a box with Shift held
+    (Playwright's own pointer, as the walkthrough's); View > Define
+    scenario (its nodes list the chain); Next: shared context & outcomes
+    (the context Curio finds, no outcome); Next: name & set; STAND-IN
+    clear, then the name clicked and typed; STAND-IN color; STAND-IN clear,
+    then the new set's name clicked and typed; Save scenario. The Scenario
+    Catalog's In project tab; Duplicate scenario on the one card; cut, as
+    the walkthrough cuts it: STAND-IN name, color and Save of the copy
+    (the copies' ids, the two scenarios' and the copy's two connections'
+    kept by role). Cut while Define scenario's toast fades; the fit control
+    (every node, the copies below the chain); each of the copy's two
+    connections clicked, then STAND-IN key: Delete; the Built-in palette,
+    the Map Editor tile dragged a column left of the copy, the palette
+    closed; three wires drawn (buildings to the Map Editor, the Map Editor
+    to the copy's first circle, the open ground to its second); the Map
+    Editor selected by its header strip; In project again, Edit scenario on
+    the second card (its nodes list the copies); + Add selected node; Next;
+    Save; the table's Delete node (its tooltip); the fit control; held.
+
+    Windows: crown-heights/crown-heights-build-scenarios (planned ~30 s;
+    this take runs far longer: the whole of the walkthrough's clip, with
+    its one cut). Stills: none.
+
+    Open questions: five kinds of STAND-IN (a key held through a drag, a
+    key pressed, a color picked, a field's text selected to type over, and
+    the copy's naming in a cut); the walkthrough reframes before nearly
+    every step, which on camera only the fit control may do, so the steps
+    after the duplicate run at fit-all's zoom (small handles for the
+    wires); the Map Editor is selected before Edit scenario opens, not
+    after, since the panel may cover it on the canvas; the drop and the
+    Shift-drag's corner are checked on the empty canvas and fail the take
+    when the palette or a node is there.
+    """
+
+    name = "crown-heights-build-scenarios"
+    take_seconds = 600.0
+    windows = (("crown-heights/crown-heights-build-scenarios", 30.0),)
+
+    def setup(self, page, ctx) -> None:
+        from ..utils import dismiss_toasts
+
+        ch = crown()
+        project = crown_heights(page, ctx, self, ch._first_version)
+        example = ch._example()["dataflow"]
+        without, with_ = example["scenarios"]
+        [scenario_set] = example["scenarioSets"]
+        chain = [ch.nid(key) for key in ch.TO_THE_GPU]
+        reads = ch._reads(ch._first_version(ch._example())["dataflow"], chain, set(chain))
+        self.state.update(chain=chain, found=[n for n in without["context"] if n in reads], without=without,
+                          with_=with_, set_name=scenario_set["name"])
+        self.ids.update(ground=ch.nid("ground"), buildings=ch.nid("buildings"), table=ch.TABLE)
+        open_dataflow(page, ctx, project, [*chain, ch.TABLE])
+        frame_beside(page, [ch.nid("ground"), *chain, ch.TABLE], chat=DEFINE_W)
+        dismiss_toasts(page)
+
+    def record(self, d) -> None:
+        st = self.state
+        without, with_ = st["without"], st["with_"]
+        d.wait("chain_selected", name="STAND-IN Shift-drag: a box around the chain, Shift held", limit=30)
+        menu(d, "View", "Define scenario", name="View > Define scenario",
+             wait=("define_lists", {"step": "Scenario-specific nodes", "part": "nodes", "ids": st["chain"]}),
+             hold=HOLD_OPENED)
+        d.click(T(f'{DEFINE} button:text-is("Next: shared context & outcomes")', "Next: shared context & outcomes"),
+                name="Next: shared context & outcomes",
+                wait=("define_lists", {"step": "Shared context & outcomes", "part": "context", "ids": st["found"],
+                                       "none": "outcomes"}), hold=HOLD_OPENED)
+        d.click(T(f'{DEFINE} button:text-is("Next: name & set")', "Next: name & set"), name="Next: name & set",
+                wait=("define_at", {"step": "Name & set"}), hold=HOLD_RESULT)
+        d.wait("cleared", name="STAND-IN clear: the scenario's name", args={"sel": SCENARIO_NAME})
+        d.click(T(SCENARIO_NAME, "Scenario name"), name="click into the scenario's name", hold=REST)
+        d.type(without["name"], name=f"type {without['name']}",
+               wait=("typed", {"sel": SCENARIO_NAME, "text": without["name"], "held": 0.2}))
+        d.wait("color_set", name=f"STAND-IN color: {without['color']}", args={"color": without["color"]})
+        d.wait("cleared", name="STAND-IN clear: the new set's name", args={"sel": SET_NAME})
+        d.click(T(SET_NAME, "New scenario set name"), name="click into the new set's name", hold=REST)
+        d.type(st["set_name"], name=f"type {st['set_name']}",
+               wait=("typed", {"sel": SET_NAME, "text": st["set_name"], "held": 0.2}))
+        d.click(T(DEFINE_SAVE, "Save scenario"), name="Save scenario", wait="define_closed", hold=HOLD_RESULT)
+
+        self.open_in_project(d, 1)
+        d.click(T(f'{OPEN_SCENARIO_DRAWER} [data-testid^="scenario-card-"] button:text-is("Duplicate scenario")',
+                  "Duplicate scenario"), name="Duplicate scenario on its card",
+                wait=("define_at", {"step": "Name & set"}), hold=HOLD_OPENED)
+        d.cut("copy_named", name="STAND-IN, cut as the walkthrough cuts it: the copy named, its color, saved",
+              args={"name": with_["name"], "color": with_["color"], "first": without["name"]}, limit=60)
+        d.cut("no_toast", name="cut while Define scenario's toast fades", limit=30)
+        d.click(T(FIT_VIEW, "Fit view"), name="fit the canvas to every node", wait="fitted", hold=HOLD_RESULT)
+
+        for source in ("ground", "buildings"):
+            edge = f'.react-flow__edge[data-testid="rf__edge-%%{source}_edge%%"]'
+            point = d.page.evaluate(crown()._EDGE_POINT_JS, self.ids[f"{source}_edge"])
+            box = d.page.locator(base.fill(edge, self.ids)).bounding_box()
+            if not point or not box:
+                raise TakeFailed(f"no point of the connection from the {source} to the copy is in view: {point}, {box}")
+            at = ((point[0] - box["x"]) / box["width"], (point[1] - box["y"]) / box["height"])
+            self.notes[f"{source}_edge_at"] = at
+            d.click(T(edge, f"the connection from the {source} to the copy"), at=at,
+                    name=f"click the connection from the {source} to the copy",
+                    wait=("edge_selected", {"role": f"{source}_edge"}), hold=REST)
+            d.wait("edge_deleted", name="STAND-IN key: Delete", args={"role": f"{source}_edge"}, hold=HOLD_RESULT)
+
+        builtin = T(base.TRIGGER.format("builtin"), "Built-in palette")
+        d.click(builtin, name="open the Built-in palette",
+                wait=("region_open", {"region": "Built-in palette", "has": EDIT_FEATURES_TILE}), hold=HOLD_OPENED)
+        zoom = d.page.evaluate("() => window.__curio_reactFlow.getViewport().zoom")
+        tower = d.page.locator(base.fill(base.node("tower_copy"), self.ids)).bounding_box()
+        pane = d.page.locator(base.PANE).bounding_box()
+        drop = (tower["x"] - crown().CHAIN_SHIFT * zoom, tower["y"])
+        self.notes["editor_drop"] = drop
+        if not d.page.evaluate(crown()._ON_PANE_JS, list(drop)):
+            raise TakeFailed(f"the Map Editor's drop point {drop} is not on the empty canvas (the palette's panel?)")
+        d.drag(T(EDIT_FEATURES_TILE, "the Map Editor tile"), T(base.PANE, "the canvas"),
+               name="drag a Map Editor a column left of the copy",
+               drop_at=(0, 0, drop[0] - pane["x"], drop[1] - pane["y"]), how="dnd",
+               wait={"check": "editor_dropped", "limit": 30})
+        d.click(builtin, name="close the Built-in palette", wait=("region_closed", {"region": "Built-in palette"}),
+                hold=HOLD_RESULT)
+        for source, target, handle in (("buildings", "editor", "in"), ("editor", "tower_copy", "in"),
+                                       ("ground", "tower_copy", "in_1")):
+            d.drag(T(base.node(source, '.react-flow__handle[data-handleid="out"]'), f"the {source}'s output"),
+                   T(base.node(target, f'.react-flow__handle[data-handleid="{handle}"]'), f"the {target}'s {handle}"),
+                   name=f"a wire from the {source} to the {target}'s {handle}", how="pointer",
+                   wait=("wire_made", {"source": source, "target": target, "handle": handle}), hold=HOLD_RESULT)
+
+        zoom = d.page.evaluate("() => window.__curio_reactFlow.getViewport().zoom")
+        d.click(T(base.node("editor"), "the Map Editor's header"), at=(0, 0, 300 * zoom, max(4.0, 8 * zoom)),
+                name="select the Map Editor by its header", wait=("node_selected", {"role": "editor"}), hold=REST)
+        self.open_in_project(d, 2)
+        d.click(T(f'{OPEN_SCENARIO_DRAWER} [data-testid="scenario-card-%%second%%"] button:text-is("Edit scenario")',
+                  f"{with_['name']}'s Edit scenario"), name=f"Edit scenario on {with_['name']}'s card",
+                wait=("define_lists", {"step": "Scenario-specific nodes", "part": "nodes", "roles": self.copy_roles()}),
+                hold=HOLD_OPENED)
+        d.click(T(f'{DEFINE} [data-testid="scenario-define-nodes"] button:text-is("+ Add selected node")',
+                  "+ Add selected node"), name="+ Add selected node",
+                wait=("define_lists", {"step": "Scenario-specific nodes", "part": "nodes",
+                                       "roles": ["editor", *self.copy_roles()]}), hold=HOLD_RESULT)
+        d.click(T(f'{DEFINE} button:text-is("Next: shared context & outcomes")', "Next: shared context & outcomes"),
+                name="Next: shared context & outcomes",
+                wait=("define_lists", {"step": "Shared context & outcomes", "part": "context", "ids": st["found"],
+                                       "none": "outcomes"}), hold=HOLD_OPENED)
+        d.click(T(DEFINE_SAVE, "Save"), name=f"save {with_['name']}", wait="define_closed", hold=HOLD_RESULT)
+        d.click(T(base.node("table", 'button[aria-label="Delete node"]'), "the table's Delete node"),
+                name="take the check table out", wait=("node_gone", {"role": "table"}), hold=HOLD_RESULT)
+        d.click(T(FIT_VIEW, "Fit view"), name="fit the canvas to every node", wait="fitted", hold=HOLD_RESULT)
+        d.hold(1.5)
+
+    def copy_roles(self) -> list:
+        """The roles of the copies Duplicate scenario made (check_copy_named
+        keeps them), one for each node of the chain."""
+        return [f"copy_{i}" for i in range(len(self.state["chain"]))]
+
+    def check_chain_selected(self, page, args):
+        """STAND-IN: the chain selected as crown_heights._shift_drag_around
+        selects it, Shift held through a box dragged from below right of the
+        chain to above left of it on the empty canvas: Playwright's own
+        pointer and keys, as the driver holds no key."""
+        chain = self.state["chain"]
+        selected = page.evaluate(SELECTED_JS)
+        if sorted(selected) == sorted(chain):
+            return self.settled("selection", sorted(selected), held=0.3)
+        dragged = self.state.get("shift_dragged")
+        if dragged:
+            if time.monotonic() - dragged > 2.0:
+                raise TakeFailed(f"the Shift-drag selected {selected}, not the chain {chain}")
+            return NotYet(f"the selection reads {selected}")
+        boxes = [page.locator(node_box(n)).bounding_box() for n in chain]
+        if not all(boxes):
+            return NotYet("a node of the chain shows no box")
+        left, top = min(b["x"] for b in boxes) - 12, min(b["y"] for b in boxes) - 12
+        right = max(b["x"] + b["width"] for b in boxes) + 12
+        bottom = max(b["y"] + b["height"] for b in boxes) + 12
+        if not page.evaluate(crown()._ON_PANE_JS, [right, bottom]):
+            raise TakeFailed(f"the Shift-drag's corner ({right:.0f}, {bottom:.0f}) is not on the empty canvas")
+        page.mouse.move(right, bottom)
+        page.keyboard.down("Shift")
+        page.mouse.down()
+        page.mouse.move(left, top, steps=20)
+        page.mouse.up()
+        page.keyboard.up("Shift")
+        self.state["shift_dragged"] = time.monotonic()
+        return NotYet("the Shift-drag is done; the selection is read next")
+
+    def check_define_lists(self, page, args):
+        """Define scenario at *step*, its list *part* holding the nodes *ids*
+        (or those of *roles*), and the list *none*, when named, empty."""
+        at = self.check_define_at(page, args)
+        if not at:
+            return at
+        want = sorted(args.get("ids") or [self.ids[role] for role in args.get("roles", [])])
+        listed = sorted(page.evaluate(DEFINE_LIST_JS, {"root": DEFINE, "part": args["part"]}))
+        if listed != want:
+            return NotYet(f"Define scenario's {args['part']} lists {listed}, not {want}")
+        if args.get("none") and page.evaluate(DEFINE_LIST_JS, {"root": DEFINE, "part": args["none"]}):
+            return NotYet(f"Define scenario's {args['none']} is not empty")
+        return at
+
+    def check_color_set(self, page, args):
+        """STAND-IN: the scenario's color, which only the system's color
+        picker sets (the driver opens none), filled in as the walkthrough's
+        _name_and_set fills it."""
+        field = page.locator(SCENARIO_COLOR)
+        if field.input_value().lower() != args["color"].lower():
+            field.fill(args["color"])
+        got = field.input_value().lower()
+        return got == args["color"].lower() or NotYet(f"the color reads {got}")
+
+    def check_copy_named(self, page, args):
+        """STAND-IN, in a cut as the walkthrough's: the copy named and its
+        color set as _name_and_set does, then Save; once Define scenario has
+        closed, the copies kept by role (copy_0 for the chain's first node,
+        tower_copy for its buildings for the GPU), the two scenarios' ids
+        (first, second) and the copy's connections from the open ground and
+        the buildings (ground_edge, buildings_edge)."""
+        if page.evaluate(SHOWN_JS, DEFINE):
+            if not self.state.get("copy_saved"):
+                page.locator(SCENARIO_NAME).fill(args["name"])
+                page.locator(SCENARIO_COLOR).fill(args["color"])
+                page.locator(DEFINE_SAVE).click()
+                self.state["copy_saved"] = True
+            return NotYet("Define scenario's panel still shows")
+        chain = self.state["chain"]
+        copies = page.evaluate(COPIES_JS)
+        if sorted(copies) != sorted(chain):
+            return NotYet(f"the copies name {sorted(copies)} as their originals, not the chain")
+        headers = page.evaluate(SCENARIO_HEADERS_JS)
+        if args["name"] not in headers or args["first"] not in headers:
+            return NotYet(f"the canvas frames the scenarios {sorted(headers)}")
+        tower = copies[crown().nid("base-tower")]
+        edges = {e["source"]: e["id"] for e in page.evaluate(base.EDGES_JS) if e["target"] == tower}
+        if self.ids["ground"] not in edges or self.ids["buildings"] not in edges:
+            return NotYet(f"the copy's connections come from {sorted(edges)}")
+        self.ids.update({role: copies[original] for role, original in zip(self.copy_roles(), chain)})
+        self.ids.update(tower_copy=tower, first=headers[args["first"]], second=headers[args["name"]],
+                        ground_edge=edges[self.ids["ground"]], buildings_edge=edges[self.ids["buildings"]])
+        return copies
+
+    def check_edge_selected(self, page, args):
+        sel = f'.react-flow__edge.selected[data-testid="rf__edge-{self.ids[args["role"]]}"]'
+        return page.locator(sel).count() == 1 or NotYet(f"the connection {self.ids[args['role']]} is not selected")
+
+    def check_edge_deleted(self, page, args):
+        """STAND-IN: Delete pressed (Playwright's key: the driver presses
+        none) with the connection *role* selected; true once it is gone."""
+        edge_id = self.ids[args["role"]]
+        if not any(e["id"] == edge_id for e in page.evaluate(base.EDGES_JS)):
+            return True
+        if not self.state.get(f"pressed {edge_id}"):
+            page.keyboard.press("Delete")
+            self.state[f"pressed {edge_id}"] = True
+        return NotYet(f"the connection {edge_id} is still there")
+
+    def check_editor_dropped(self, page, args):
+        """The one Map Editor node, still where it landed; its id kept as
+        editor's."""
+        nodes = (page.evaluate(base.NODES_JS, EDIT_FEATURES_TYPE) or {}).get("nodes") or []
+        if len(nodes) != 1 or not nodes[0]["box"]:
+            return NotYet(f"Map Editor nodes: {nodes}")
+        self.ids["editor"] = nodes[0]["id"]
+        return self.steady(page, "editor", base.node("editor"), held=0.3)
+
+    def check_wire_made(self, page, args):
+        """A connection from the node *source* to *target*'s *handle*."""
+        source, target = self.ids[args["source"]], self.ids[args["target"]]
+        made = [e for e in page.evaluate(base.EDGES_JS) if e["source"] == source and e["target"] == target
+                and (e["targetHandle"] or "in") == args["handle"]]
+        return made[0] if len(made) == 1 else NotYet(f"connections from {source} to {target}'s {args['handle']}: {made}")
+
+    def check_node_selected(self, page, args):
+        sel = f'.react-flow__node.selected[data-id="{self.ids[args["role"]]}"]'
+        if page.locator(sel).count() != 1:
+            return NotYet(f"node {self.ids[args['role']]} is not selected")
+        if page.locator(f'{sel} input[aria-label="Node title"]').count():
+            raise TakeFailed("the click on the Map Editor's header opened its title for editing")
+        return True
+
+    def check_node_gone(self, page, args):
+        node_id = self.ids[args["role"]]
+        return not page.evaluate("(id) => window.__curio_reactFlow.getNodes().some((n) => n.id === id)",
+                                 node_id) or NotYet(f"node {node_id} is still on the canvas")
 
 
 # --- run 11: home, SCOUT and scenario stills (1920x1200 CSS) ---------------------------
@@ -1925,17 +2285,10 @@ class NodeFromFunction(Stills):
             use.select_option("widget")
         return self.check_visible(page, {"sel": f'{SEASON} button:text-is("Edit widget")'})
 
-    def check_typed(self, page, args):
-        """The field *sel* holds *text*, typed in full (React keeps no value
-        attribute to select by), the same on reads a poll apart."""
-        got = page.locator(args["sel"]).input_value()
-        if got != args["text"]:
-            return NotYet(f"{args['sel']} holds {got!r}, not {args['text']!r}")
-        return self.settled(f"typed {args['sel']}", got, held=args.get("held", 0.0))
 
 
 SCENES.update({scene.name: scene for scene in (ProvenanceGraphNavigation, ProvenanceRevert, ProvenanceStills,
-                                               CrownHeightsFirstVersion, CrownHeightsMapEditor,
+                                               CrownHeightsFirstVersion, CrownHeightsScenarios, CrownHeightsMapEditor,
                                                CrownHeightsPlotAndMap, CrownHeightsDashboard,
                                                Heat, CatalogsStill, ScenariosStills, ScenarioCatalogStills,
                                                ScenarioDrawerStill, SelectionTag, NodeFromFunction)})
