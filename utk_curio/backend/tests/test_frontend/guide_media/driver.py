@@ -8,11 +8,14 @@ where the page sees the real pointer. Nothing is drawn on the page, no input
 goes through Playwright, and no key on camera is Escape or Enter.
 
 A scene's code calls the Driver's step methods (move, click, drag, type,
-scroll, wait, cut, still, fit). Each call is one step: done at once, paced by
-the defaults below, and written down as it was done, so the scene's action
-file (tour_actions/<scene>.json) plays it again: each target found anew by
-its selector, the same path relative to its box, the same timing, and each
-wait's named check run again.
+scroll, reveal, wait, cut, still, fit). Each call is one step: done at once,
+paced by the defaults below, and written down as it was done, so the scene's
+action file (tour_actions/<scene>.json) plays it again: each target found
+anew by its selector, the same path relative to its box, the same timing,
+and each wait's named check run again. In a recording, a move, click or drag
+whose target's point lies outside the visible part of the list it scrolls in
+is first given a reveal step of its own: the wheel turned over that list,
+about SCROLL_SECONDS_PER_SCREEN a screen, until the point is on the target.
 
 The action file::
 
@@ -23,8 +26,8 @@ The action file::
 
 A step holds:
 
-* ``kind``: move, click, type, drag, scroll, wait, cut, still or fit;
-  ``name``: what it does, in plain words.
+* ``kind``: move, click, type, drag, scroll, reveal, wait, cut, still or
+  fit; ``name``: what it does, in plain words.
 * ``target``: ``{"selector", "name"}``, a Playwright selector and a plain
   name (a CSS selector when the step waits for a tooltip), or
   ``{"spot": "bare"}``, the quietest point of the page. A selector may name
@@ -49,6 +52,14 @@ A step holds:
   the text with no indentation after a line break, which Monaco adds
   itself, and the one kind of step whose keys may hold Return;
   scrolling's ``ticks``, ``direction`` and ``seconds``.
+* A reveal's ``target`` and ``at`` (the point it brings into view, to the
+  middle of its list's visible part, or as near as the list scrolls),
+  ``rest_at`` (where the pointer rests while it wheels, on the list itself:
+  CSS pixels from the top-left of the list's visible part), ``ticks``,
+  ``direction``, ``seconds`` and ``px_per_tick`` (the wheel's step its
+  ticks were counted with, measured from the page's first wheel event);
+  its wait is ``in_reach``: the point in the list's view, on the target,
+  the list at rest.
 * A camera move's ``fit`` (``{"center": node id, "zoom": z}``,
   ``{"nodes": [ids], "padding": p}`` or ``{"all": true, "padding": p}``) and
   ``seconds``: the app's own animated fit, which only a step with no camera
@@ -104,6 +115,16 @@ DRAG_SETTLE = 0.15
 #: Scrolling: about 0.8 s a screen, a wheel notch about this many CSS pixels.
 SCROLL_SECONDS_PER_SCREEN = 0.8
 WHEEL_NOTCH_CSS = 53.0
+#: A reveal: how long its first tick's wheel event is waited for (its deltaY
+#: is the wheel's step, else WHEEL_NOTCH_CSS), the bounds of the time between
+#: two ticks, how long the list may take to come to rest with the target in
+#: reach, the gap between the two reads that find it at rest, and how long
+#: its result holds.
+WHEEL_SEEN_LIMIT = 0.5
+TICK_SECONDS = (0.03, 0.25)
+REVEAL_LIMIT = 10.0
+REACH_GAP_MS = 120
+HOLD_REVEAL = 0.6
 #: A camera move: the app's animated fit.
 FIT_SECONDS = 0.6
 #: A wait longer than this is a cut.
@@ -121,7 +142,7 @@ POLL = 0.05
 #: Two takes' step times must agree within this, outside cuts.
 AGREE_WITHIN = 0.1
 
-KINDS = ("move", "click", "type", "drag", "scroll", "wait", "cut", "still", "fit")
+KINDS = ("move", "click", "type", "drag", "scroll", "reveal", "wait", "cut", "still", "fit")
 #: The times of a step that two takes compare.
 COMPARED = ("start", "acted", "released", "passed", "end")
 
@@ -166,6 +187,114 @@ HOVERED_JS = r"""(el) => {
         + (typeof e.className === 'string' && e.className.trim() ? '.' + e.className.trim().split(/\s+/).join('.') : '')).slice(0, 160);
     return {hovered: el.matches(':hover'), there: name(last)};
 }"""
+
+#: ``(el, {fx, fy, dx, dy, scan, loud, probe}) => {...}``: the element's
+#: point (fx, fy of its box plus dx, dy) against the list it scrolls in, the
+#: nearest ancestor whose overflow-y scrolls and that holds more than it
+#: shows: the list's visible part (its client box, clipped by the ancestors
+#: that clip it and by the window), whether the point is in it (``out``:
+#: beside it, above or below), what is at the point and whether that is the
+#: element (``hits``: a menu that escapes the list's clip is shown where it
+#: is, outside the list's view), and the scroll that
+#: would bring the point to the visible part's middle, as far as the list
+#: scrolls (``delta``, ``clamped``). With *probe* ({x, y}), what is at that
+#: point and whether a wheel there scrolls the list. With *scan*, where the
+#: pointer rests while the list is wheeled: the middle row of the column
+#: nearest the point that is the list itself all the way down (its padding),
+#: else, on the row nearest the middle that has one, the point nearest it
+#: that is on the list, scrolls it and is in nothing *loud* (which names
+#: tooltips); none, and what was sampled, when no point is.
+REACH_JS = r"""(el, {fx, fy, dx, dy, scan, loud, probe}) => {
+    const name = (e) => !e ? null : (e.tagName.toLowerCase() + (e.id ? '#' + e.id : '')
+        + (typeof e.className === 'string' && e.className.trim() ? '.' + e.className.trim().split(/\s+/).join('.') : '')).slice(0, 160);
+    const scrolls = (e) => /(auto|scroll|overlay)/.test(getComputedStyle(e).overflowY) && e.scrollHeight > e.clientHeight + 1;
+    const scroller = (e) => { while (e && !scrolls(e)) e = e.parentElement; return e; };
+    const r = el.getBoundingClientRect();
+    const x = r.left + fx * r.width + dx, y = r.top + fy * r.height + dy;
+    const list = scroller(el.parentElement);
+    if (!list) return {list: null, x, y};
+    const b = list.getBoundingClientRect();
+    let left = b.left + list.clientLeft, top = b.top + list.clientTop;
+    let right = left + list.clientWidth, bottom = top + list.clientHeight;
+    for (let e = list; e.parentElement && e !== document.body; e = e.parentElement) {
+        if (getComputedStyle(e).position === 'fixed') break;
+        const s = getComputedStyle(e.parentElement);
+        if (s.overflowX === 'visible' && s.overflowY === 'visible') continue;
+        const u = e.parentElement.getBoundingClientRect();
+        left = Math.max(left, u.left); top = Math.max(top, u.top);
+        right = Math.min(right, u.right); bottom = Math.min(bottom, u.bottom);
+    }
+    left = Math.max(left, 0); top = Math.max(top, 0);
+    right = Math.min(right, innerWidth); bottom = Math.min(bottom, innerHeight);
+    const view = {x: left, y: top, w: Math.max(right - left, 0), h: Math.max(bottom - top, 0)};
+    const across = x >= left && x <= right, down = y >= top && y <= bottom;
+    const hit = x >= 0 && y >= 0 && x < innerWidth && y < innerHeight ? document.elementFromPoint(x, y) : null;
+    const range = list.scrollHeight - list.clientHeight;
+    const want = list.scrollTop + (y - (top + view.h / 2));
+    const goal = Math.min(Math.max(want, 0), range);
+    const out = {list: name(list), view, x, y, inside: across && down, out: across && !down,
+                 hits: !!hit && (hit === el || el.contains(hit)), there: name(hit), top: list.scrollTop, range,
+                 delta: goal - list.scrollTop, clamped: Math.abs(goal - want) > 0.5};
+    if (probe) {
+        const e = document.elementFromPoint(probe.x, probe.y);
+        out.probe = {on: name(e), onList: !!e && list.contains(e) && scroller(e) === list};
+    }
+    if (!scan) return out;
+    const middle = top + view.h / 2;
+    const ys = [];
+    for (let yy = top + 4; yy <= bottom - 4; yy += 8) ys.push(yy);
+    const runs = [];
+    let run = null;
+    for (let xx = Math.ceil(left) + 1; xx <= right - 1; xx += 2) {
+        if (!ys.length || !ys.every((yy) => document.elementFromPoint(xx, yy) === list)) { run = null; continue; }
+        if (run) run[1] = xx; else runs.push(run = [xx, xx]);
+    }
+    const away = (span) => (x < span[0] ? span[0] - x : (x > span[1] ? x - span[1] : 0));
+    runs.sort((p, q) => away(p) - away(q) || (q[1] - q[0]) - (p[1] - p[0]));
+    if (runs.length) {
+        out.rest = {x: (runs[0][0] + runs[0][1]) / 2, y: middle, column: runs[0]};
+        return out;
+    }
+    let best = null;
+    const sampled = {};
+    for (const share of [0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8]) {
+        const row = top + view.h * share;
+        for (let xx = Math.ceil(left) + 4; xx <= right - 4; xx += 8) {
+            const e = document.elementFromPoint(xx, row);
+            const own = e && loud ? e.closest(loud) : null;
+            if (!e || !list.contains(e) || scroller(e) !== list || (own && own !== list && list.contains(own))) {
+                const key = name(own || e) || 'nothing';
+                sampled[key] = (sampled[key] || 0) + 1;
+                continue;
+            }
+            if (!best || Math.abs(xx - x) < Math.abs(best.x - x)) best = {x: xx, y: row, column: null, on: name(e)};
+        }
+        if (best) break;
+    }
+    out.rest = best;
+    if (!best) out.sampled = sampled;
+    return out;
+}"""
+
+#: ``(el, {..., gap}) => {a, b}``: REACH_JS read twice, *gap* ms apart.
+IN_REACH_JS = ("async (el, args) => {\n    const look = " + REACH_JS + ";\n    const a = look(el, args);\n"
+               "    await new Promise((done) => setTimeout(done, args.gap));\n    return {a, b: look(el, args)};\n}")
+
+#: ``() => true``: the wheel events the page gets from now on, in a list of
+#: their own.
+WHEEL_WATCH_JS = r"""() => {
+    if (!window.__guideWheelWatch) {
+        window.__guideWheelWatch = true;
+        addEventListener('wheel', (e) => {
+            (window.__guideWheel = window.__guideWheel || []).push({dy: e.deltaY, mode: e.deltaMode});
+        }, {capture: true, passive: true});
+    }
+    window.__guideWheel = [];
+    return true;
+}"""
+
+#: ``() => [{dy, mode}]``: the wheel events since WHEEL_WATCH_JS.
+WHEEL_SEEN_JS = r"""() => window.__guideWheel || []"""
 
 #: ``(opts) => {x, y, clearance} | null``: of the points on a grid over the
 #: canvas's empty pane, the one farthest from every node, control, panel and
@@ -313,6 +442,12 @@ def target(selector: str, name: str, **extra) -> dict:
     return {"selector": selector, "name": name, **extra}
 
 
+def aim_of(at) -> dict:
+    """A step's ``at`` as REACH_JS reads it: fx, fy of the box, dx, dy."""
+    fx, fy, dx, dy = (list(at or (0.5, 0.5)) + [0.0, 0.0])[:4]
+    return {"fx": fx, "fy": fy, "dx": dx, "dy": dy}
+
+
 def tooltip_spec(tooltip) -> dict | None:
     """A step's tooltip from what a scene names: none (False), the target's
     data-tooltip (True) or text the tooltip holds (a string)."""
@@ -401,6 +536,9 @@ class Driver:
         self.finished: float | None = None
         self.last_hold: list[float] | None = None
         self.shots: dict[str, dict] = {}
+        #: The page's scroll for one wheel notch, in CSS pixels, once a
+        #: reveal has measured it.
+        self.wheel_px: float | None = None
 
     # --- where things are -----------------------------------------------------
 
@@ -608,14 +746,16 @@ class Driver:
             return BUILTIN_CHECKS[name](self.page, args)
         return self.scene.check(name, self.page, args)
 
-    def _wait(self, step: dict, rec: dict) -> float:
+    def _wait(self, step: dict, rec: dict, read=None) -> float:
         """The step's named check, read until it holds; returns when the
         result starts to hold: no sooner than planned, except after a cut. A
         check that raises TakeFailed has seen what cannot change, such as a
         node's run ended in an error, and ends the take at once; any other
         exception is a state not reached yet. A wait that runs out says the
         check's last answer (a NotYet says what it saw) and its last
-        exception, each with the read it came from."""
+        exception, each with the read it came from. *read*: the driver's own
+        check of the step (a reveal's in_reach), read in place of the named
+        one, by the same rules."""
         spec = step.get("wait")
         if not spec:
             return now()
@@ -625,7 +765,7 @@ class Driver:
         while True:
             reads += 1
             try:
-                got = self._check(spec["check"], spec.get("args") or {})
+                got = read() if read is not None else self._check(spec["check"], spec.get("args") or {})
             except TakeFailed as exc:
                 raise TakeFailed(f"{step.get('name')}: {spec['check']}: {exc}") from None
             except Exception as exc:  # a read that fails is a state not yet reached
@@ -784,6 +924,154 @@ class Driver:
         sleep_until(t0 + seconds)
         self._close(step, rec, self._wait(step, rec))
 
+    def _do_reveal(self, step, rec):
+        """The target's point brought into its list's view: the pointer
+        glides onto the list itself (rest_at), rests, and the wheel turns
+        *ticks* times over *seconds*, every tick on its beat from the first;
+        then in_reach. A recording counts the ticks: the scroll that brings
+        the point to the middle of the list's visible part (as far as the
+        list scrolls: then enough to reach its end), over the wheel's step,
+        measured from the first tick's wheel event."""
+        from . import curio_page
+
+        tgt = step.get("target") or {}
+        loc = self.locator(tgt)
+        try:
+            loc.wait_for(state="attached", timeout=RESOLVE_LIMIT_MS)
+        except Exception as exc:
+            raise TakeFailed(f"{tgt.get('name')} ({tgt.get('selector')}) is not on the page: {exc!r}"[:600]) from None
+        args = {**aim_of(step.get("at")), "scan": self.mode == "record", "loud": curio_page.loud_selector(),
+                "probe": None}
+        reach = loc.evaluate(REACH_JS, args)
+        if not reach.get("list"):
+            raise TakeFailed(f"{step.get('name')}: {tgt.get('name')} is in no list that scrolls: {reach}")
+        view = reach["view"]
+        if self.mode == "record":
+            if abs(reach["delta"]) < 0.5:
+                raise TakeFailed(f"{step.get('name')}: its list {reach['list']} scrolls no farther, its point "
+                                 f"({reach['x']:.0f}, {reach['y']:.0f}) outside its view {view}")
+            if not reach.get("rest"):
+                raise TakeFailed(f"{step.get('name')}: no point of its list {reach['list']} rests the pointer on the "
+                                 f"list, out of anything loud; sampled {reach.get('sampled')}")
+            step["rest_at"] = [round(reach["rest"]["x"] - view["x"], 1), round(reach["rest"]["y"] - view["y"], 1)]
+        point = {"x": view["x"] + float(step["rest_at"][0]), "y": view["y"] + float(step["rest_at"][1])}
+        scrolled = rec["scrolled"] = {"list": reach["list"], "view": view, "range": reach["range"],
+                                      "point": [round(reach["x"], 1), round(reach["y"], 1)],
+                                      "rest": reach.get("rest") or point}
+        self.page.evaluate(WHEEL_WATCH_JS)
+        self._open(rec)
+        if self.mode == "record":
+            step["glide"] = glide_seconds(self._distance_css(point))
+            step.setdefault("rest", REST)
+        self._glide_to(point, float(step["glide"]), rec)
+        rec["start"] = rec["marks"]["glide"][0]
+        sleep_until(rec["marks"]["glide"][1] + float(step.get("rest", REST)))
+        # Off camera, before the first tick: the pointer is on the list, so
+        # the wheel scrolls it.
+        look = loc.evaluate(REACH_JS, {**args, "scan": False, "probe": point})
+        probe = look.get("probe") or {}
+        if not probe.get("onList"):
+            raise TakeFailed(f"{step.get('name')}: the pointer rests on {probe.get('on')} at ({point['x']:.0f}, "
+                             f"{point['y']:.0f}), where the wheel does not scroll its list {reach['list']}")
+        scrolled.update(before=look["top"], delta=round(look["delta"], 1), clamped=look["clamped"])
+        if self.mode == "record":
+            step["direction"] = "down" if look["delta"] >= 0 else "up"
+        button = 4 if step.get("direction") == "up" else 5
+        t0 = self._tick(button)
+        if self.mode == "record":
+            px, how = self._wheel_step()
+            distance = abs(look["delta"])
+            count = math.ceil(distance / px - 1e-9) if look["clamped"] else round(distance / px)
+            step["ticks"] = max(1, int(count))
+            beat = min(max(SCROLL_SECONDS_PER_SCREEN * px / max(view["h"], 1.0), TICK_SECONDS[0]), TICK_SECONDS[1])
+            step["seconds"] = round(beat * step["ticks"], 3)
+            step["px_per_tick"] = round(px, 2)
+            scrolled["wheel_step"] = {"px": round(px, 2), "how": how}
+        ticks, seconds = int(step["ticks"]), float(step["seconds"])
+        for k in range(1, ticks):
+            sleep_until(t0 + k * seconds / ticks)
+            self._tick(button)
+        rec["acted"] = t0
+        rec["marks"]["scroll"] = [t0, now()]
+        scrolled["ticks"] = ticks
+        sleep_until(t0 + seconds)
+        try:
+            done = self._wait(step, rec, read=lambda: self._in_reach(step, point, scrolled))
+        finally:
+            scrolled["wheel"] = self._wheel_seen()
+        self._close(step, rec, done)
+
+    def _tick(self, button: int) -> float:
+        """One wheel notch (X button 4 up, 5 down); when it was pressed."""
+        t = self.pointer.press(button)
+        self.pointer.release(button)
+        return t
+
+    def _wheel_step(self) -> tuple[float, str]:
+        """The page's scroll for one wheel notch, in CSS pixels: the deltaY
+        of the first wheel event a reveal's first tick made, measured once a
+        take; WHEEL_NOTCH_CSS when no wheel event in pixels came."""
+        if self.wheel_px is not None:
+            return self.wheel_px, "measured by an earlier reveal"
+        deadline = now() + WHEEL_SEEN_LIMIT
+        seen = self.page.evaluate(WHEEL_SEEN_JS)
+        while not seen and now() < deadline:
+            time.sleep(0.01)
+            seen = self.page.evaluate(WHEEL_SEEN_JS)
+        first = seen[0] if seen else None
+        if first and first.get("mode") == 0 and abs(first.get("dy") or 0.0) > 0.5:
+            self.wheel_px = abs(float(first["dy"]))
+            return self.wheel_px, "measured"
+        return WHEEL_NOTCH_CSS, f"WHEEL_NOTCH_CSS, the first wheel event being {first}"
+
+    def _wheel_seen(self) -> dict:
+        """The wheel events since WHEEL_WATCH_JS, for the take's record."""
+        try:
+            seen = self.page.evaluate(WHEEL_SEEN_JS) or []
+        except Exception as exc:  # the record notes it; the step's outcome stands
+            return {"error": repr(exc)[:200]}
+        return {"events": len(seen), "dy_sum": round(sum(float(e.get("dy") or 0.0) for e in seen), 1),
+                "first": seen[:3]}
+
+    def _in_reach(self, step: dict, point: dict, scrolled: dict):
+        """A reveal's check: the target's point in its list's visible part
+        and on the target, the list at rest (two reads REACH_GAP_MS apart
+        agree); else what keeps it, with the pointer's place."""
+        got = self.locator(step["target"]).evaluate(
+            IN_REACH_JS, {**aim_of(step.get("at")), "scan": False, "loud": "", "probe": point, "gap": REACH_GAP_MS},
+            timeout=2000)
+        a, b = got["a"], got["b"]
+        if not b.get("list"):
+            return NotYet(f"its point ({b['x']:.0f}, {b['y']:.0f}) is in no list that scrolls")
+        scrolled["after"] = b["top"]
+        view = b["view"]
+        where = (f"its point ({b['x']:.0f}, {b['y']:.0f}), the list's view y {view['y']:.0f} to "
+                 f"{view['y'] + view['h']:.0f}, on {b['there']}; scrollTop {b['top']:.0f}, "
+                 f"{scrolled.get('before')} before the wheel; the pointer on {(b.get('probe') or {}).get('on')}")
+        if abs(a["top"] - b["top"]) > 0.5 or abs(a["y"] - b["y"]) > 0.5:
+            return NotYet(f"the list still moves (scrollTop {a['top']:.0f}, then {b['top']:.0f}): {where}")
+        if not b["inside"]:
+            return NotYet(f"its point is outside the list's view: {where}")
+        if not b["hits"]:
+            return NotYet(f"its point is not on it: {where}")
+        return {"top": b["top"], "point": [round(b["x"], 1), round(b["y"], 1)], "view": view}
+
+    def _reveal_first(self, tgt: dict, at) -> None:
+        """In a recording, a target whose point lies beside its list's
+        visible part (above or below it), and so not on the target, is
+        brought into view first, by a reveal of its own, which a play does
+        again as recorded. A target its point is on stays as it is."""
+        if self.mode != "record" or not tgt or "spot" in tgt:
+            return
+        loc = self.locator(tgt)
+        try:
+            loc.wait_for(state="attached", timeout=RESOLVE_LIMIT_MS)
+            reach = loc.evaluate(REACH_JS, {**aim_of(at), "scan": False, "loud": "", "probe": None})
+        except Exception:  # the step's own resolve says what is wrong with its target
+            return
+        if reach.get("list") and reach.get("out") and not reach.get("hits"):
+            self.reveal(tgt, at=at)
+
     def _do_wait(self, step, rec):
         rec["start"] = self._open(rec)
         self._close(step, rec, self._wait(step, rec))
@@ -841,18 +1129,21 @@ class Driver:
              wait=None, hold: float = HOLD_RESULT) -> dict:
         """*tooltip*: wait for Curio's tooltip on the target, saying its
         data-tooltip (True) or text that holds *tooltip* (a string)."""
+        self._reveal_first(tgt, at)
         return self.perform({"kind": "move", "name": name or f"rest on {tgt['name']}", "target": tgt,
                              "at": list(at), "tooltip": tooltip_spec(tooltip), "wait": wait_spec(wait),
                              "hold": hold})
 
     def click(self, tgt: dict, *, name: str | None = None, at=(0.5, 0.5), tooltip: bool | str = False,
               wait=None, hold: float = HOLD_RESULT) -> dict:
+        self._reveal_first(tgt, at)
         return self.perform({"kind": "click", "name": name or f"click {tgt['name']}", "target": tgt,
                              "at": list(at), "tooltip": tooltip_spec(tooltip), "press": CLICK_PRESS,
                              "wait": wait_spec(wait), "hold": hold})
 
     def drag(self, source: dict, drop: dict, *, name: str | None = None, at=(0.5, 0.5), drop_at=(0.5, 0.5),
              how: str = "pointer", tooltip: bool | str = False, wait=None, hold: float = HOLD_RESULT) -> dict:
+        self._reveal_first(source, at)
         return self.perform({"kind": "drag", "name": name or f"drag {source['name']} to {drop['name']}",
                              "target": source, "at": list(at), "drop": drop, "drop_at": list(drop_at),
                              "how": how, "tooltip": tooltip_spec(tooltip), "wait": wait_spec(wait),
@@ -881,6 +1172,14 @@ class Driver:
         return self.perform({"kind": "scroll", "name": name or f"scroll {tgt['name']} {direction}",
                              "target": tgt, "at": list(at), "ticks": int(ticks), "direction": direction,
                              "wait": wait_spec(wait), "hold": hold})
+
+    def reveal(self, tgt: dict, *, at=(0.5, 0.5), name: str | None = None, hold: float = HOLD_REVEAL) -> dict:
+        """*tgt*'s point (*at*) brought into view: the wheel turned over the
+        list it scrolls in, the pointer resting on the list itself, until the
+        point is on the target in the list's visible part (_do_reveal)."""
+        return self.perform({"kind": "reveal", "name": name or f"bring {tgt['name']} into view", "target": tgt,
+                             "at": list(at), "wait": {"check": "in_reach", "args": {}, "limit": REVEAL_LIMIT},
+                             "hold": hold})
 
     def wait(self, check: str, *, name: str | None = None, args: dict | None = None, hold: float = 0.0,
              limit: float = WAIT_LIMIT) -> dict:

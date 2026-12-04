@@ -46,7 +46,7 @@ import time
 from io import BytesIO
 from types import SimpleNamespace
 
-from .driver import BARE, HOLD_OPENED, HOLD_RESULT, REST, ROLE, TOASTS_JS, WHEEL_NOTCH_CSS, NotYet, TakeFailed, said
+from .driver import BARE, HOLD_OPENED, HOLD_RESULT, REST, ROLE, TOASTS_JS, NotYet, TakeFailed, said
 from .driver import target as T
 
 SCREEN_CSS = (1280, 752)
@@ -1251,7 +1251,9 @@ class Lineage(Scene):
 class AgentCatalog(Scene):
     """The Agent Catalog drawer on a new dataflow lists, under In project,
     the four agents already in it; one agent's details show its tools and
-    skills; Remove from project, then Add to project brings it back."""
+    skills; Remove from project, then Add to project brings it back. A card
+    below the drawer's fold, and the details' skills, are wheeled into view
+    first (the driver's reveal)."""
 
     name = "agentcatalog"
     take_seconds = 300.0
@@ -1285,14 +1287,14 @@ class AgentCatalog(Scene):
                 wait=("agents_listed", {"scope": "In project", "count": 4}), hold=HOLD_OPENED)
         d.click(T(f'{card} button[aria-label="View {name} details"]', f"{name}'s details"),
                 name=f"open {name}'s details", wait="agent_details_open", hold=HOLD_OPENED)
-        # Down to its skills, past its tools, when they are below the fold.
+        # Down to its skills, past its tools, when they are below the fold:
+        # the details wheeled until the top of the Skills section is in view.
         got = d.page.evaluate(SKILLS_JS)
         self.notes["details"] = got
-        reach = got["skills"]["y"] - (got["modal"]["y"] + got["modal"]["h"] * 0.3) if got else 0
         if got and got["skills"]["y"] + 60 > got["modal"]["y"] + got["modal"]["h"]:
-            ticks = min(15, max(1, -(-int(reach) // int(WHEEL_NOTCH_CSS))))
-            d.scroll(T(f'{MODAL}:has([data-curio-agent-skills="true"])', f"{name}'s details"), ticks, at=(0.5, 0.7),
-                     name="scroll down to its skills", wait="skills_in_view", hold=HOLD_OPENED)
+            d.reveal(T(f'{MODAL} [data-curio-agent-skills="true"]', f"{name}'s skills"), at=(0.5, 0, 0, 16),
+                     name="scroll down to its skills")
+            d.wait("skills_in_view", name="its skills in view", hold=HOLD_OPENED)
         d.click(T(f'{MODAL} > button[aria-label="Close"]', "close the details"), name="close the details",
                 wait="agent_details_closed", hold=HOLD_RESULT)
         d.click(T(f'{card} button:has-text("Remove from project")', "Remove from project"),
