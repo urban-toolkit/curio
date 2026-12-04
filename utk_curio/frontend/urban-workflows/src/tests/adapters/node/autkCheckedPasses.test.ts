@@ -4,9 +4,9 @@
  * `wrapComputeAdapter` (autk-grammar 5.6.0), as it hands it the raster loader
  * and its own database as its `wrapDataAdapter`. These tests pin that
  * autk-grammar's build wraps its compute adapter so and hands the check each
- * pass of a run: the run's passes go through the check, in error scopes on
- * autk-compute's device, and one the GPU refuses fails the run, named by the
- * table it writes.
+ * pass of a run: the run's passes go through the check, each run by
+ * autk-compute in error scopes on its device, and one the GPU refuses fails
+ * the run, named by the table it writes.
  *
  * The grammar is the build the app bundles, as CommonJS. jsdom has neither
  * DuckDB nor WebGPU: the database is a stand-in that holds the tables a data
@@ -149,8 +149,8 @@ describe("autk-grammar's run hands each pass to the compute adapter a map node c
 });
 
 // autk-grammar 5.4.0's windows and clusters passes run on the CPU, through
-// autk-core: the check runs them as they are, without asking for the GPU's
-// device or opening its error scopes.
+// autk-core: the check runs them as they are, and no error scope is opened on
+// the GPU's device for them.
 describe("a map node runs windows and clusters passes on the CPU, outside the device's error scopes", () => {
     const WINDOWS = { type: "windows", dataRef: "towers", floors: 3, outputTableName: "windows" };
     const CLUSTERS = { type: "clusters", dataRef: "towers", outputColumnName: "block", outputTableName: "blocks" };

@@ -1641,8 +1641,9 @@ export const useAutkGrammarBehavior = (
                         wrapDataAdapter: (adapter) => database.handedTo(drawsRasters
                             ? withRasterSources(adapter, autkUsesWorkspaces(spec) ? enterWorkspace : undefined, rasterTurn)
                             : adapter),
-                        // Each pass the run computes is checked on the GPU's
-                        // device, as a compute step's is (autkComputeScopes). It
+                        // Each pass the run computes is checked, as a compute
+                        // step's is (autkComputeScopes): one the GPU refuses
+                        // fails the run, named by the table it writes. It
                         // runs on the run's database, and reads a fromFeature
                         // table as the GeoJSON the node handed the run, from the
                         // cache of the grammar's own data adapter, which the

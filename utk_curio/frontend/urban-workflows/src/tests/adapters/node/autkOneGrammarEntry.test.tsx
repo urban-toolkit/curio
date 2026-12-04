@@ -31,8 +31,6 @@ jest.mock(
   () => require('../../_support/autkNodeMocks').autkGrammarModule,
   { virtual: true },
 );
-// autk-compute's device, on which each pass runs in error scopes.
-jest.mock('@urban-toolkit/autk-compute', () => require('../../_support/autkComputeStandIns').autkComputeModule, { virtual: true });
 
 import fs from 'fs';
 import path from 'path';
