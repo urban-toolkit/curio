@@ -74,6 +74,65 @@ def test_the_export_writes_the_index_of_a_saved_table(tmp_path, monkeypatch):
     assert payload.decode("utf-8") == "borough,n\nBronx,4\nQueens,2\n"
 
 
+def test_the_export_of_a_saved_pivot_table_has_one_header_row(tmp_path, monkeypatch):
+    """The labels of a ``pivot_table`` read back as a ``MultiIndex``, and
+    pandas writes a header row for each level of it: the catalog's download
+    gave ``pd.read_csv`` three rows for one. The CSV names each column as
+    the preview shows it."""
+    from utk_curio.backend.app.datasets.application.listing import (
+        _serialize_parquet_for_export,
+    )
+    from utk_curio.sandbox.util.tabular_preview import preview_parquet_file
+
+    monkeypatch.setattr(parsers, "_shared_data_dir", lambda: tmp_path)
+    trips = pd.DataFrame({"borough": ["Bronx", "Bronx"], "year": [2023, 2024], "value": [1, 2]})
+    pivot = trips.pivot_table(index="borough", columns="year", values=["value"], aggfunc="sum")
+    path = tmp_path / parsers.save_dataset_parquet(pivot, "dataframe")
+
+    payload, _ext, _mime = _serialize_parquet_for_export(path)
+    _rows, _total, parsed = preview_parquet_file(path, row_limit=10)
+
+    assert payload.decode("utf-8") == 'borough,"(\'value\', 2023)","(\'value\', 2024)"\nBronx,1,2\n'
+    assert parsed["columns"] == ["borough", "('value', 2023)", "('value', 2024)"]
+
+
+def test_the_first_rows_that_a_fresh_process_samples_show_periods_and_intervals(tmp_path, monkeypatch):
+    """The agents sample a dataset's first rows with pyarrow alone
+    (``DatasetPreviewService.first_rows``). A fresh backend process had not
+    registered pandas' types for periods and intervals, so it sampled
+    January 2024 as ``648`` and ``(0, 2]`` as ``{"left": 0, "right": 2}``,
+    where the catalog's preview shows their text. A new process samples the
+    file that this process wrote."""
+    import json
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    monkeypatch.setattr(parsers, "_shared_data_dir", lambda: tmp_path)
+    frame = pd.DataFrame({
+        "month": pd.PeriodIndex(["2024-01", None], freq="M"),
+        "bin": pd.arrays.IntervalArray.from_breaks([0, 2, 5]),
+    })
+    path = tmp_path / parsers.save_dataset_parquet(frame, "dataframe")
+    sampler = (
+        "import json, sys\n"
+        "from utk_curio.backend.app.datasets.application.preview import DatasetPreviewService\n"
+        "print(json.dumps(DatasetPreviewService().first_rows(sys.argv[1], 'parquet', limit=2)))\n"
+    )
+    root = Path(__file__).resolve().parents[4]
+
+    run = subprocess.run(
+        [sys.executable, "-c", sampler, str(path)], capture_output=True, text=True,
+        cwd=root, env={**os.environ, "PYTHONPATH": str(root)}, timeout=120,
+    )
+
+    assert run.returncode == 0, run.stderr
+    assert json.loads(run.stdout.strip().splitlines()[-1]) == [
+        {"month": "2024-01", "bin": "(0, 2]"}, {"month": None, "bin": "(2, 5]"},
+    ]
+
+
 def _installed(frame):
     """The data file of the dataset that a node's run installs for *frame*:
     the stored artifact, linked into the Data Catalog with its decode
@@ -113,6 +172,24 @@ def test_an_installed_table_keeps_its_index(app):
     labels = pd.Index([1, "1"], dtype=object, name="m")
     path = _installed(pd.DataFrame({"n": [1, 2]}, index=labels))
     pd.testing.assert_index_equal(read_dataset(str(path), "parquet").index, labels)
+
+
+def test_an_installed_table_keeps_its_labels(app):
+    """A node's output with the label ``0``, and with ``status`` beside
+    ``Status``, each a column of objects, installed in the Data Catalog as
+    a run installs it. ``curio_load_data`` gives each column back under its
+    label with its objects, and the preview shows each under its name in
+    the file."""
+    from utk_curio.sandbox.util.catalog_helpers import read_dataset
+    from utk_curio.sandbox.util.tabular_preview import preview_parquet_file
+
+    frame = pd.DataFrame([[{"k": 1}, {"k": 2}, {"k": 3}]], columns=[0, "Status", "status"])
+    path = _installed(frame)
+
+    pd.testing.assert_frame_equal(read_dataset(str(path), "parquet"), frame)
+    rows, _total, parsed = preview_parquet_file(path, row_limit=10)
+    assert parsed["columns"] == ["0", "Status", "status_1"]
+    assert rows == [{"0": {"k": 1}, "Status": {"k": 2}, "status_1": {"k": 3}}]
 
 
 def test_the_preview_of_a_geo_table_shows_no_index(tmp_path, monkeypatch):

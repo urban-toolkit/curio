@@ -82,6 +82,21 @@ describe("tableToEnvelope", () => {
         expect(envelope.data.tags).toEqual([{ a: 1 }, { b: 2 }]);
     });
 
+    it("reads the encoded columns as a JSON list, a name with a comma among them", () => {
+        const table = roundTrip({
+            "Income, median": ['{"a":1}'],
+            Income: ['{"b":2}'],
+        });
+
+        const envelope = tableToEnvelope(table, {
+            ...HEADERS,
+            "X-Curio-Encoded-Object-Columns": '["Income, median"]',
+        });
+
+        expect(envelope.data["Income, median"]).toEqual([{ a: 1 }]);
+        expect(envelope.data.Income).toEqual(['{"b":2}']);
+    });
+
     it("leaves an encoded column alone when its value is not JSON", () => {
         const table = roundTrip({ tags: ["not json"] });
 

@@ -128,6 +128,20 @@ def test_an_index_with_no_name_is_a_column_named_as_the_page_names_it(tmp_path):
     assert path.read_text(encoding="utf-8") == "tree,level_1,height\noak,5,10\nelm,9,12\n"
 
 
+def test_a_pivot_table_is_written_with_one_header_row(tmp_path):
+    """pandas writes a header row for each level of a ``MultiIndex`` of
+    labels and one for the name of the labels, which a CSV reader takes as
+    data. The CSV names each column as the page shows it."""
+    trips = pd.DataFrame({"borough": ["Bronx", "Bronx"], "year": [2023, 2024], "value": [1, 2]})
+    pivot = trips.pivot_table(index="borough", columns="year", values=["value"], aggfunc="sum")
+
+    path = _exported(tmp_path, pivot, "by_year")
+
+    assert path.read_text(encoding="utf-8") == (
+        'borough,"(\'value\', 2023)","(\'value\', 2024)"\nBronx,1,2\n'
+    )
+
+
 def test_a_geodataframe_is_written_as_geojson_in_its_own_crs(tmp_path):
     import geopandas as gpd
     from shapely.geometry import Point
