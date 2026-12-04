@@ -64,6 +64,7 @@ import {
     type HandOnTable, type StoredHandOn,
 } from './autkHandOn';
 import { executionInputRef } from '../../utils/flowOutputRef';
+import { attachMapInteractionZoomFix } from './autkMapZoom';
 import { attachMapPressGuard } from './autkMapPressGuard';
 import {
     countedItem, describeAutkRun, emptyStateWords, featureCount, hasFeatures, totalCount,
@@ -283,7 +284,7 @@ export const useAutkGrammarBehavior = (
     // held a selection.
     const heldSelectsRef = useRef<Map<string, AutkSelect>>(new Map());
     // Disposer for the map canvas's window-bound pointer listeners (the
-    // press guard), cleared and re-populated on
+    // interaction zoom fix and the press guard), cleared and re-populated on
     // each applyGrammar run with a map, and on unmount.
     const pickFixCleanupRef = useRef<(() => void) | null>(null);
     // Destroys the last run's maps (adapters/node/autkMapDrawing) and ends its
@@ -952,7 +953,10 @@ export const useAutkGrammarBehavior = (
                 laidOut = layOutPanes(wrapper, nodeId, arrangement);
                 // A drag that only passes over a map, begun on a handle, a
                 // node or the pane, leaves the map's view (autkMapPressGuard).
-                const disposers = laidOut.canvases.map((canvas) => attachMapPressGuard(canvas));
+                const disposers = laidOut.canvases.flatMap((canvas) => [
+                    attachMapInteractionZoomFix(canvas),
+                    attachMapPressGuard(canvas),
+                ]);
                 if (disposers.length > 0) pickFixCleanupRef.current = () => disposers.forEach((dispose) => dispose());
             }
         }
