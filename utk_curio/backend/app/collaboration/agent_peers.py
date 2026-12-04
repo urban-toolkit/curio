@@ -26,8 +26,10 @@ everyone's. Its fields:
 * ``pointer``: ``{x, y, t}`` in flow coordinates, during a drag only: its drop
   point, set as the drag starts, ``None`` as it ends.
 * ``carrying``: during a drag only, what it drags: ``{id, kind, from, onto,
-  node: {type, label}, ms}``. ``kind`` is ``add``, ``move`` or ``onto``, and
-  ``from`` a palette's item (``{palette, item}``) or a node's place.
+  node: {type, label, id}, ms}``. ``kind`` is ``add``, ``move`` or ``onto``,
+  ``from`` a palette's item (``{palette, item}``) or a node's place, and
+  ``node.id``, when the drag names one, the node an add brings: a tab puts the
+  agent's copy on that node as soon as its canvas holds it.
 
 :func:`at_work` puts the agent of an attachment in the room for a run: one peer
 per attachment and dataflow, which nested runs share, joining at the first
@@ -487,8 +489,9 @@ class Action:
     holds: tuple = ()
     writes: Optional[str] = None
     #: The canvas drag it plays before the write: ``kind``, ``from``,
-    #: ``onto``, ``node`` (``type``, ``label``) and ``to``, its drop point
-    #: (``x``, ``y``, in flow coordinates).
+    #: ``onto``, ``node`` (``type``, ``label`` and, for an add, ``id``, the
+    #: node it brings) and ``to``, its drop point (``x``, ``y``, in flow
+    #: coordinates).
     drag: Optional[dict] = None
     #: The nodes the dataflow must still hold when it writes.
     targets: tuple = ()
@@ -685,6 +688,9 @@ def _dragged(drag: dict) -> dict:
     if not all(isinstance(value, (int, float)) and not isinstance(value, bool) for value in (x, y)):
         raise ValueError(f"a drag drops at a point of the dataflow, not {to!r}")
     node = drag.get("node") or {}
+    carried = {"type": node.get("type"), "label": node.get("label")}
+    if isinstance(node.get("id"), str) and node["id"]:
+        carried["id"] = node["id"]
     return {
         "pointer": {"x": x, "y": y, "t": int(time.time() * 1000)},
         "carrying": {
@@ -692,7 +698,7 @@ def _dragged(drag: dict) -> dict:
             "kind": kind,
             "from": copy.deepcopy(drag.get("from")),
             "onto": drag.get("onto"),
-            "node": {"type": node.get("type"), "label": node.get("label")},
+            "node": carried,
             "ms": DRAG_MS,
         },
     }

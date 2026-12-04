@@ -146,14 +146,16 @@ def drag_in(node_type: str, at: dict, label: Optional[str]) -> dict:
     """The drag that adds a node of *node_type*, as a person drags it in:
     from its template's tile (the Built-in palette's for the base package's
     templates, else the Packages palette's), dropped where the node's
-    top-left lands, *at* (``x``, ``y``). *label* names what it carries."""
+    top-left lands. *at* is the node it adds: its ``x`` and ``y``, and its
+    ``id``, which the drag names, so a tab puts the agent's copy on the node
+    as soon as its canvas holds it. *label* names what it carries."""
     node_type = str(node_type)
     palette = "builtin" if node_type.startswith(f"{BUILTIN_PACKAGE_ID}/") else "packages"
     return {
         "kind": "add",
         "from": {"palette": palette, "item": node_type},
         "onto": None,
-        "node": {"type": node_type, "label": label or node_type},
+        "node": {"type": node_type, "label": label or node_type, "id": at.get("id")},
         "to": {"x": at["x"], "y": at["y"]},
     }
 

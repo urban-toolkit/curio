@@ -7,8 +7,9 @@
  * The drags are drawn on the pan-and-zoom plane the pointers are drawn on, in a
  * layer of their own over the tool rail and the catalog drawers, since a drag
  * starts in them. Mounted by `CanvasCursors`, a child of React Flow, which it
- * reads the view and the nodes from. On a canvas no doc binds, the drags are
- * those a run's change events play (`changeDragStates`).
+ * reads the view and the nodes from, the node an add brings among them. On a
+ * canvas no doc binds, the drags are those a run's change events play
+ * (`changeDragStates`).
  */
 import React, { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
@@ -18,12 +19,14 @@ import type { Awareness } from "y-protocols/awareness";
 import {
     AGENT_DRAGS_ATTR,
     DragTracker,
+    FRAME_WAIT_MS,
     changeDragStates,
     dragPoint,
     dragStart,
     motionEndsAt,
     sameDrags,
     subscribeChangeDrags,
+    type Carrying,
     type DragGhost,
     type PlayedDrag,
     type StartPage,
@@ -50,6 +53,13 @@ function prefersReducedMotion(): boolean {
  * this tab reads the room's next message. A tab busy while an agent's drag and
  * its drop both arrive reads the two back to back: drawn in a later task, as a
  * state update is, the drag would come after its drop and never show.
+ *
+ * React Flow's store tells it when the canvas takes the node a drag on its way
+ * adds: the drag lands at its drop point in the drawing that adds the node.
+ * A drag at its drop point before its motion ends waits there until a frame
+ * has drawn it: what is on the page when a frame's callbacks run is drawn by
+ * the time a task set then runs. A tab in the background draws no frame, so it
+ * waits FRAME_WAIT_MS at most.
  */
 function usePlayedDrags(awareness: Awareness | null): PlayedDrag[] {
     const store = useStoreApi();
@@ -64,20 +74,53 @@ function usePlayedDrags(awareness: Awareness | null): PlayedDrag[] {
                 return { x: at.x, y: at.y, width: node.width ?? 0, height: node.height ?? 0 };
             },
         };
+        const arrived = (carrying: Carrying) =>
+            carrying.node.id !== null && store.getState().nodeInternals.has(carrying.node.id);
         const subscribe = (changed: () => void) => {
-            const tracker = new DragTracker((carrying) => dragStart(carrying, page), prefersReducedMotion);
-            const read = () => {
+            const tracker = new DragTracker((carrying) => dragStart(carrying, page), prefersReducedMotion, arrived);
+            let waiting = false;
+            let frame = 0;
+            let painted: ReturnType<typeof setTimeout> | undefined;
+            let cap: ReturnType<typeof setTimeout> | undefined;
+            function stopWaiting() {
+                waiting = false;
+                cancelAnimationFrame(frame);
+                clearTimeout(painted);
+                clearTimeout(cap);
+            }
+            function read() {
                 const next = tracker.read([...othersOf(awareness), ...changeDragStates()], Date.now());
-                if (sameDrags(drags, next)) return;
-                drags = next.length ? next : NONE;
-                changed();
-            };
+                if (!sameDrags(drags, next)) {
+                    drags = next.length ? next : NONE;
+                    changed();
+                }
+                awaitFrame();
+            }
+            function drawn(keys: readonly string[]) {
+                stopWaiting();
+                tracker.drawn(keys);
+                read();
+            }
+            function awaitFrame() {
+                if (waiting || tracker.awaitingFrame().length === 0) return;
+                waiting = true;
+                frame = requestAnimationFrame(() => {
+                    const keys = tracker.awaitingFrame();
+                    painted = setTimeout(() => drawn(keys), 0);
+                });
+                cap = setTimeout(() => drawn(tracker.awaitingFrame()), FRAME_WAIT_MS);
+            }
             read();
             awareness?.on("change", read);
             const unsubscribe = subscribeChangeDrags(read);
+            const unsubscribeNodes = store.subscribe((state, before) => {
+                if (state.nodeInternals !== before.nodeInternals && tracker.waitsForNode()) read();
+            });
             return () => {
                 awareness?.off("change", read);
                 unsubscribe();
+                unsubscribeNodes();
+                stopWaiting();
             };
         };
         return { subscribe, snapshot: () => drags };
