@@ -264,6 +264,9 @@ RADIO_JS = r"""([sel, value]) => {
 #: ``(sel) => value | null``: a select's value.
 VALUE_JS = r"""(sel) => { const el = document.querySelector(sel); return el ? el.value : null; }"""
 
+#: ``(sel) => value | null``: the first element *sel* finds's aria-expanded.
+EXPANDED_JS = r"""(sel) => { const el = document.querySelector(sel); return el ? el.getAttribute('aria-expanded') : null; }"""
+
 
 def picture(page, selector: str):
     """*selector*'s first element as Chrome draws it, or None off screen."""
@@ -494,16 +497,28 @@ class Flows(Scene):
         """The running catalog's items of *kind*, each {id, title, line}."""
         raise NotImplementedError
 
+    def shipped(self, kind: str) -> list[str] | None:
+        """The ids of *kind* the checkout ships, read from its files in
+        setup, when the scene knows them."""
+        return self.state.get(f"shipped:{kind}")
+
     def check_catalog_is(self, page, args):
         """The running catalog lists the items take 1 read (*items*), no more
-        and no fewer; their titles and lines, for take.json."""
+        and no fewer; their titles and lines, for take.json, and how the list
+        differs from what the checkout ships."""
         live = self.live_items(page, args["kind"])
         ids = [item["id"] for item in live]
         new = sorted(set(ids) - set(args["items"]))
         gone = sorted(set(args["items"]) - set(ids))
         if new or gone:
             raise TakeFailed(f"the {args['kind']} catalog changed since take 1: new {new}, gone {gone}")
-        return {"items": live}
+        got = {"items": live, "count": len(live)}
+        shipped = self.shipped(args["kind"])
+        if shipped is not None:
+            got["unlike_the_checkout"] = {"not_shipped": sorted(set(ids) - set(shipped)),
+                                          "not_listed": sorted(set(shipped) - set(ids))}
+            self.notes[f"{args['kind']} unlike the checkout"] = got["unlike_the_checkout"]
+        return got
 
     def write_items(self, d, folder: str, items: list[dict]) -> None:
         """catalogs/<folder>/items.json beside the stills: take 1's (a play
@@ -538,17 +553,24 @@ class Flows(Scene):
             d.click(T(base.confirm("Discard and continue"), "Discard and continue"),
                     name=f"Discard and continue ({name})", wait="projects_page", hold=HOLD_OPENED)
 
-    def frame_still(self, d, still: str, nodes: list[str], *, boxes: dict | None = None, maxzoom: float = 1.0) -> None:
-        """Stills only: *nodes* framed by the app's animated fit, the
-        pointer off them, then the 2x still with each node's box."""
+    def frame(self, d, still: str, nodes: list[str], *, maxzoom: float = 1.0) -> None:
+        """Stills only: *nodes* framed by the app's animated fit (one node
+        centred at *maxzoom*), each drawn where it then shows."""
         spec = {"center": nodes[0], "zoom": maxzoom} if len(nodes) == 1 else {"nodes": nodes, "maxZoom": maxzoom}
         d.fit(spec, name=f"frame {still}", hold=0.8)
         for node in nodes:
-            d.wait("view_drawn", args={"node": node}, name=f"{node} drawn in the frame", limit=60)
-        d.move(BARE, name=f"rest off the nodes ({still})", hold=REST)
+            d.wait("view_drawn", args={"node": node}, name=f"{node} drawn in the frame ({still})", limit=60)
+
+    def take_still(self, d, still: str, boxes: dict) -> None:
+        """The pointer on a bare spot, no tooltip or toast, the 2x still."""
+        d.move(BARE, name=f"rest on a bare spot ({still})", hold=REST)
         d.wait("no_tooltip", name=f"no tooltip ({still})")
         d.wait("no_toast", name=f"no toast ({still})", limit=30)
-        d.still(still, boxes or {f"node{k}": node_box(n) for k, n in enumerate(nodes)}, name=f"still {still}")
+        d.still(still, boxes, name=f"still {still}")
+
+    def frame_still(self, d, still: str, nodes: list[str], *, maxzoom: float = 1.0) -> None:
+        self.frame(d, still, nodes, maxzoom=maxzoom)
+        self.take_still(d, still, {f"node{k}": node_box(n) for k, n in enumerate(nodes)})
 
 
 # --- run 15: video and camera examples, on dev ---------------------------------
@@ -881,5 +903,204 @@ class ExamplesAutark(ExampleStills):
                  "problem-heatmap"))
 
 
+# --- run 17: what the catalogs ship ---------------------------------------------
+
+
+def seed_dataflow(ctx, spec: dict) -> str:
+    """Off camera, on the job's stack: a test dataflow of docs/examples/
+    dataflows/ as the account's project of its name (the testing route's
+    stub project with its spec), the packages it declares installed as a
+    load's auto-install installs them, its datasets added to it."""
+    from ..utils import api_json
+
+    name = spec["dataflow"]["name"]
+    made = api_json(f"{ctx.backend}/api/testing/stub-project", ctx.token, method="POST",
+                    payload={"username": ctx.username, "name": name, "spec": spec}, timeout=120)
+    project = made["id"]
+    seeded = {"id": project, "installed": [], "dataset_errors": []}
+    packages = list(spec["dataflow"].get("packages") or [])
+    if packages:
+        need = api_json(f"{ctx.backend}/api/packages/workflow-deps/check", ctx.token, method="POST",
+                        payload={"packages": packages}, timeout=120) or {}
+        wanted = [p if isinstance(p, str) else (p or {}).get("dirName")
+                  for p in list(need.get("packages") or []) + list(need.get("broken") or [])]
+        seeded["installed"] = [p for p in wanted if p]
+        if seeded["installed"]:
+            api_json(f"{ctx.backend}/api/packages/workflow-deps/install", ctx.token, method="POST",
+                     payload={"packages": seeded["installed"]}, timeout=900)
+    for ref in spec["dataflow"].get("datasets") or []:
+        try:
+            api_json(f"{ctx.backend}/api/dataflows/{project}/datasets/install", ctx.token, method="POST",
+                     payload={"datasetId": ref["datasetId"]}, timeout=180, dataflow=project)
+        except Exception as exc:  # one already in it answers too; the run says whether it reads
+            seeded["dataset_errors"].append(f"{ref.get('datasetId')}: {exc!r}"[:240])
+    ctx.notes.setdefault("seeded", {})[name] = seeded
+    return project
+
+
+#: ``(ids) => [{id, type}]``: the node type of each of *ids* on the canvas.
+TYPES_JS = r"""(ids) => {
+    const nodes = window.__curio_reactFlow ? window.__curio_reactFlow.getNodes() : [];
+    return ids.map((id) => {
+        const n = nodes.find((m) => m.id === id);
+        return {id, type: n && n.data ? n.data.nodeType || null : null};
+    });
+}"""
+
+
+def scenario_sets(spec: dict) -> dict:
+    """The checkout's scenario sets of *spec*: set id to its scenarios'
+    names and outcomes, in their order."""
+    sets: dict = {}
+    for s in (spec.get("dataflow") or {}).get("scenarios") or []:
+        if not isinstance(s, dict) or not s.get("set"):
+            continue
+        item = sets.setdefault(s["set"], {"scenarios": [], "outcomes": []})
+        item["scenarios"].append(s.get("name"))
+        item["outcomes"] += [o for o in s.get("outcomes") or [] if o not in item["outcomes"]]
+    return sets
+
+
+class ScenarioStills(Flows):
+    """Run 17's Scenario Catalog stills: each scenario set of FLOWS's
+    dataflows as the running catalog lists it, its outcome chart (else map)
+    framed after its project's run, its Scenarios chips open.
+
+    Setup: a fresh account; each test dataflow of FLOWS seeded off camera
+    (seed_dataflow); each checked to need nothing of a stand-in's; the
+    checkout's sets kept, which the catalog's are compared with; the
+    projects page.
+
+    Steps: the catalog's sets (catalog_is, items.json); for each dataflow,
+    its card and Open dataflow, Run all (cut); for each of its sets, its
+    outcome framed at zoom 1, its Scenarios category clicked when the node
+    shows one, the still with the node's box (and the set's outline); File >
+    Go to projects for the next dataflow."""
+
+    css = STILL_CSS
+    video = False
+    take_seconds = 1500.0
+    #: (file under docs/examples/, seeded off camera), in the order taken.
+    FLOWS: tuple = ()
+    KIND = "scenario sets"
+
+    def setup(self, page, ctx) -> None:
+        base.sign_in(page, ctx)
+        base.listing(ctx)
+        flows, shipped = [], []
+        for file, seeded in self.FLOWS:
+            spec = example_spec(file)
+            lacks = site_of(spec)
+            if lacks:
+                raise TakeFailed(f"{file} runs on a stand-in in CI ({lacks}): its sets are to be taken on dev")
+            name = spec["dataflow"]["name"]
+            if seeded:
+                seed_dataflow(ctx, spec)
+            sets = scenario_sets(spec)
+            flows.append({"name": name, "nodes": node_ids(spec), "sets": sets})
+            shipped += [f"{slug(name)}--{set_id}" for set_id in sets]
+        listed = {p.get("name") for p in base.listing(ctx, need=flows[-1]["name"])}
+        missing = [f["name"] for f in flows if f["name"] not in listed]
+        if missing:
+            raise TakeFailed(f"the account's dataflows lack {missing}")
+        on_projects_page(page, ctx)
+        self.state["flows"] = flows
+        self.state[f"shipped:{self.KIND}"] = shipped
+
+    def live_items(self, page, kind):
+        flows = {f["name"]: f for f in self.state["flows"]}
+        rows = (page_get(page, "/api/scenarios/catalog") or {}).get("items") or []
+        sets: dict = {}
+        for row in rows:
+            project = (row.get("project") or {}).get("name")
+            if project not in flows or not row.get("set"):
+                continue
+            key = f"{slug(project)}--{row['set']['id']}"
+            item = sets.setdefault(key, {"id": key, "title": row["set"].get("name"), "project": project,
+                                         "set": row["set"]["id"], "scenarios": [], "outcomes": []})
+            item["scenarios"].append(row.get("name"))
+            marks = (row.get("marks") or {}).get("outcomes")
+            if marks is None:
+                marks = (flows[project]["sets"].get(row["set"]["id"]) or {}).get("outcomes") or []
+            item["outcomes"] += [o for o in marks if o not in item["outcomes"]]
+        for item in sets.values():
+            item["line"] = f"{item['project']}: {', '.join(str(s) for s in item['scenarios'])}"
+        return sorted(sets.values(), key=lambda i: i["id"])
+
+    def record(self, d) -> None:
+        items = self.live_items(d.page, self.KIND)
+        d.wait("catalog_is", args={"kind": self.KIND, "items": [i["id"] for i in items]},
+               name="the Scenario Catalog's sets")
+        self.write_items(d, "scenario-sets", [{"id": i["id"], "title": i["title"], "line": i["line"],
+                                               "still": f"catalogs/scenario-sets/{i['id']}"} for i in items])
+        flows = [f for f in self.state["flows"] if any(i["project"] == f["name"] for i in items)]
+        for k, flow in enumerate(flows):
+            mine = [i for i in items if i["project"] == flow["name"]]
+            self.open_from_projects(d, flow["name"], flow["nodes"])
+            picked = {i["id"]: self.outcome_of(d.page, i) for i in mine}
+            self.notes.setdefault("outcomes", {}).update(picked)
+            self.run_all(d, sorted({p for p in picked.values() if p}), name=flow["name"])
+            for item in mine:
+                still = f"catalogs/scenario-sets/{item['id']}"
+                outcome = picked[item["id"]]
+                if not outcome:
+                    self.notes.setdefault("no outcome", []).append(item["id"])
+                    continue
+                self.frame(d, still, [outcome])
+                chips = f'{node_box(outcome)} [data-widget-strip] [data-strip-category="scenarios"]'
+                if d.page.locator(chips).count() and d.page.locator(chips).first.is_visible():
+                    if d.page.evaluate(EXPANDED_JS, chips) != "true":
+                        d.click(T(chips, "its Scenarios chips"), name=f"open its Scenarios chips ({item['id']})",
+                                wait=("chips_open", {"sel": chips}), hold=HOLD_RESULT)
+                else:
+                    self.notes.setdefault("no Scenarios chips shown", []).append(item["id"])
+                boxes = {"outcome": node_box(outcome)}
+                outline = f'[data-scenario-set-outline="{item["set"]}"]'
+                if d.page.locator(outline).count():
+                    boxes["set"] = outline
+                self.take_still(d, still, boxes)
+            if k + 1 < len(flows):
+                self.back_to_projects(d, flow["name"])
+
+    def outcome_of(self, page, item) -> str | None:
+        """The set's outcome to show: its first chart, else its first map,
+        else its first outcome on the canvas."""
+        typed = [t for t in page.evaluate(TYPES_JS, item["outcomes"]) if t["type"]]
+        for want in ("vega", "autk-grammar"):
+            for t in typed:
+                if want in t["type"]:
+                    return t["id"]
+        return typed[0]["id"] if typed else None
+
+    def check_chips_open(self, page, args):
+        expanded = page.evaluate(EXPANDED_JS, args["sel"])
+        if expanded != "true":
+            return NotYet(f"the Scenarios category reads aria-expanded {expanded}")
+        return self.steady(page, "chips", args["sel"], held=0.3)
+
+
+class CatalogScenarios(ScenarioStills):
+    """Example 06's set, Crown Heights', the comparison charts' eight and
+    Building heights: 11 of the 15."""
+
+    name = "catalogscenarios"
+    FLOWS = (("06-back-bay-road-sunlight.json", False),
+             ("dataflows/crown-heights-1550-bedford-shadow.json", True),
+             ("dataflows/scenario-comparison-charts.json", True),
+             ("dataflows/scenarios.json", True))
+
+
+class CatalogScenariosScout(ScenarioStills):
+    """SCOUT's four dataflows' sets (they declare SCOUT's models or the
+    rasterization package, and run longest): 4 of the 15."""
+
+    name = "catalogscenariosscout"
+    take_seconds = 1600.0
+    FLOWS = (("dataflows/chicago-loop-shadow-towers.json", True),
+             ("dataflows/chicago-rain-wind-routing.json", True),
+             ("dataflows/lower-manhattan-park-shade.json", True),
+             ("dataflows/quad-cities-flood-vulnerability.json", True))
+
+
 SCENES_D = {scene.name: scene for scene in (SideSeeingObjects, SideSeeingBlocks, IdotCrossings, ExamplesStorage,
-                                            ExamplesPytorch, ExamplesAutark)}
+                                            ExamplesPytorch, ExamplesAutark, CatalogScenarios, CatalogScenariosScout)}
