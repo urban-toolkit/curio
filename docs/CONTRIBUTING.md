@@ -283,9 +283,14 @@ If you hit it, the fix is almost always to inject a fake transport -- most
 network-touching code in this repo already takes one (`egress.fetch`'s
 `request_fn` and `resolver`, `RegistryFetcher`, `DiscoveryTransport`).
 
-No mark, flag or option lets a test through, and no test downloads anything
-from an outside site. What a test needs is made or recorded before the run,
-outside any test. A missing recording fails the test; it never skips.
+No mark lets a test through the guard. Beyond loopback, it lets through only
+the hosts `CURIO_E2E_HOST` and `CURIO_TEST_NET_ALLOW` name; CI sets the first
+to `localhost` and never sets the second.
+
+No test that CI runs downloads anything from an outside site. Only the feature
+and stress tours and the live-model evaluation do, each opt-in, and CI runs
+none of them. What a test needs is made or recorded before the run, outside
+any test. A missing recording fails the test; it never skips.
 
 - **A site's answers** are recorded by `scripts/record_discovery_fixtures.py`
   into `utk_curio/backend/tests/test_discovery/fixtures/`, which tests read

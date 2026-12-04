@@ -975,7 +975,10 @@ and is not one.
 real-install test of `test_missing_module_install_e2e.py` **really run pip**, on
 a local wheelhouse and no index (`offline_libraries`), so nothing is downloaded.
 Each installs a library of its own, a wheel built for it whose module holds
-`MESSAGE`, and the node's output must carry that message.
+`MESSAGE`. In the first two, the node's output must carry that message. The
+real-install test's node only imports the library and returns `[1]`: after the
+install, its run's reply must hold an output path and a `missingModule` of
+`None`.
 
 - **JS library install does not exist.** `POST /api/packages/libraries` with
   `kind: "js"` returns 501, as does the DELETE. There is no npm runner; JS nodes
