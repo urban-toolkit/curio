@@ -2020,3 +2020,87 @@ def test_a_run_no_longer_says_that_sam3s_clean_up_is_skipped(weights, catalog_co
     assert handed_back == [0, 1], handed_back
     skipped = [message for message in said if "skipped" in message or "kernels" in message]
     assert not skipped, f"the run said: {skipped}"
+
+
+# ---------------------------------------------------------------------------
+# SAM 3 and the Hugging Face Hub
+# ---------------------------------------------------------------------------
+
+class _Hub:
+    """The kernels library's ``get_kernel``, as Transformers' SAM 3 calls it
+    for cv-utils: it notes the kernel asked for, then fails as the suite's
+    network guard failed the library in CI, when it reached for
+    huggingface.co to ask the Hub whether the kernel's publisher is trusted,
+    with no socket opened. The guard's error is no ``Exception``, so
+    Transformers' SAM 3, which goes on without the kernel when fetching it
+    raises one, does not absorb it."""
+
+    def __init__(self):
+        self.asked = []
+
+    def get_kernel(self, repo_id, *args, **kwargs):
+        from utk_curio.backend.tests.netguard import NetworkAccessDenied
+
+        self.asked.append(repo_id)
+        raise NetworkAccessDenied(f"SAM 3 asked the Hugging Face Hub at huggingface.co for the kernel {repo_id}")
+
+
+def test_sam3_never_asks_the_hugging_face_hub_for_a_kernel(weights, catalog_copy, few_threads, tmp_path, monkeypatch):
+    """Transformers 5.25 and later require the kernels library, and with it
+    Transformers' SAM 3 asks the Hugging Face Hub for the library's cv-utils,
+    compiled code it cleans masks with, at its first clean-up: in CI's image
+    with Transformers 5.26 the frames test above did so through a session
+    holding the whole video, and the network guard refused it. Track Objects'
+    SAM 3 cleans its masks itself and never asks, wherever it runs. Here
+    Transformers' SAM 3 finds the library and has looked for nothing yet, as
+    in a fresh process: SAM 3 runs through a clip as Track Objects runs it,
+    then through a session holding a whole clip, and asks the Hub for nothing
+    (:class:`_Hub`); and Transformers has still looked for nothing after."""
+    import torch
+    from PIL import Image
+
+    rows, helpers = _collection(tmp_path)
+    model = _loaded(catalog_copy, weights)(MODEL_ID)
+    frames = [Image.fromarray(tiny_sam3.street(index)) for index in range(4)]
+    hub = _Hub()
+    with _staged(tmp_path) as module:
+        transformers_module = sys.modules[module.TransformersSam3VideoModel.__module__]
+        monkeypatch.setattr(transformers_module, "is_kernels_available", lambda *args, **kwargs: True)
+        monkeypatch.setattr(transformers_module, "get_kernel", hub.get_kernel, raising=False)
+        monkeypatch.setattr(transformers_module, "cv_utils_kernel", None)
+        out = module.track_objects(rows, model, helpers["curio_derived_file"], labels=TWO_LABELS)
+        processor = module.Sam3VideoProcessor.from_pretrained(model.path, local_files_only=True)
+        sam3 = module.Sam3VideoModel.from_pretrained(model.path, local_files_only=True).eval()
+        with torch.inference_mode():
+            whole = processor.init_video_session(video=frames, inference_device="cpu", dtype=torch.float32)
+            processor.add_text_prompt(whole, TWO_LABELS)
+            seen = [output.frame_idx for output in sam3.propagate_in_video_iterator(inference_session=whole)]
+        looked = transformers_module.cv_utils_kernel
+
+    assert len(out["videos"]) == 1, out["videos"]
+    assert seen == list(range(len(frames))), seen
+    assert hub.asked == [], f"SAM 3 asked the Hugging Face Hub for {hub.asked}"
+    assert looked is None, f"Transformers' SAM 3 was left holding {looked!r} for the kernels library, not nothing"
+
+
+def test_sam3_never_runs_a_kernel_fetched_from_the_hub(weights, catalog_copy, few_threads, tmp_path, monkeypatch):
+    """A process the nodes share, as the sandbox's without isolation, may hold
+    the cv-utils Transformers fetched from the Hugging Face Hub for a node that
+    ran Transformers' own SAM 3 there. Track Objects' SAM 3 never runs it:
+    here Transformers holds a cv-utils (:class:`_CvUtils`, which counts what
+    it is asked), and through a clip Track Objects asks it nothing; and
+    Transformers still holds it after, for its own SAM 3."""
+    rows, helpers = _collection(tmp_path)
+    model = _loaded(catalog_copy, weights)(MODEL_ID)
+    fetched = _CvUtils()
+    with _staged(tmp_path) as module:
+        transformers_module = sys.modules[module.TransformersSam3VideoModel.__module__]
+        monkeypatch.setattr(transformers_module, "cv_utils_kernel", fetched)
+        out = module.track_objects(rows, model, helpers["curio_derived_file"], labels=TWO_LABELS)
+        held = transformers_module.cv_utils_kernel
+
+    assert len(out["videos"]) == 1, out["videos"]
+    asked = {name: count for name, count in fetched.calls.items() if count}
+    assert not asked and not fetched.errors, (
+        f"Track Objects ran the cv-utils fetched from the Hub: {asked}, {fetched.errors}")
+    assert held is fetched, f"Transformers' SAM 3 was left holding {held!r}, not the cv-utils it had fetched"
