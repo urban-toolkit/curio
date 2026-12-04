@@ -41,6 +41,7 @@ Run All); every on-camera action goes through the driver.
 
 from __future__ import annotations
 
+import math
 import time
 from io import BytesIO
 from types import SimpleNamespace
@@ -164,9 +165,59 @@ NODES_JS = r"""(type) => {
             })};
 }"""
 
-#: ``() => [{id, source, target}]``: the canvas's connections.
+#: ``() => [{id, source, target, sourceHandle, targetHandle}]``: the
+#: canvas's connections.
 EDGES_JS = r"""() => (window.__curio_reactFlow ? window.__curio_reactFlow.getEdges() : [])
-    .map((e) => ({id: e.id, source: e.source, target: e.target}))"""
+    .map((e) => ({id: e.id, source: e.source, target: e.target,
+                  sourceHandle: e.sourceHandle || null, targetHandle: e.targetHandle || null}))"""
+
+#: The wide, unseen path React Flow draws along connection *id*
+#: (``.react-flow__edge-interaction``, BaseEdge in @reactflow/core 11), the
+#: one a drop on the connection lands on (pickEdgeAtPoint).
+WIRE_PATH = '.react-flow__edge[data-testid="rf__edge-{id}"] .react-flow__edge-interaction'
+
+#: ``({id, path}) => {...} | {error}``: connection *id* as drawn, in CSS
+#: pixels, read off its own *path* (WIRE_PATH): its two ends, its middle by length,
+#: the midpoint of its ends, the centre of its box, the centres of the two
+#: handles it joins, and the node whose box holds that centre, as a drop
+#: tests a node before a connection (pickNodeAtPoint, in flow coordinates).
+#: A bezier between a right and a left handle is symmetric about its middle,
+#: so the four middles are one point.
+WIRE_JS = r"""({id, path: selector}) => {
+    const rf = window.__curio_reactFlow;
+    const path = document.querySelector(selector);
+    if (!rf || !path) return {error: 'no path', canvas: !!rf, selector};
+    const total = path.getTotalLength(), ctm = path.getScreenCTM();
+    if (!total || !ctm) return {error: 'an empty path', total};
+    const k = (v) => Math.round(v * 10) / 10;
+    const at = (length) => {
+        const p = path.getPointAtLength(length);
+        const s = new DOMPoint(p.x, p.y).matrixTransform(ctm);
+        return {x: k(s.x), y: k(s.y)};
+    };
+    const start = at(0), end = at(total), middle = at(total / 2);
+    const b = path.getBoundingClientRect();
+    const centre = {x: k(b.x + b.width / 2), y: k(b.y + b.height / 2)};
+    const flow = rf.screenToFlowPosition(centre);
+    const holder = [...rf.getNodes()].reverse().find((n) => {
+        const o = n.positionAbsolute ?? n.position;
+        return o && flow.x >= o.x && flow.x <= o.x + (n.width ?? 0) && flow.y >= o.y && flow.y <= o.y + (n.height ?? 0);
+    });
+    const e = rf.getEdges().find((one) => one.id === id) || {};
+    const handle = (node, handleId) => {
+        const el = document.querySelector(`.react-flow__node[data-id="${node}"] .react-flow__handle[data-handleid="${handleId}"]`);
+        if (!el) return null;
+        const r = el.getBoundingClientRect();
+        return {id: handleId, x: k(r.x + r.width / 2), y: k(r.y + r.height / 2)};
+    };
+    return {start, end, middle, endsMiddle: {x: k((start.x + end.x) / 2), y: k((start.y + end.y) / 2)},
+            centre, box: [k(b.x), k(b.y), k(b.width), k(b.height)], inNode: holder ? holder.id : null,
+            handles: {out: handle(e.source, e.sourceHandle || 'out'), in: handle(e.target, e.targetHandle || 'in')}};
+}"""
+
+#: How far apart, in CSS pixels, the centre of a connection's box and its
+#: middle by length may be: one point, but for rounding.
+WIRE_MIDDLE_WITHIN = 2.0
 
 #: ``({nodeId, name}) => value``: what the node's dataset widget *name* holds.
 WIDGET_JS = r"""({nodeId, name}) => {
@@ -1317,22 +1368,28 @@ class AgentAttach(Scene):
                 hold=HOLD_OPENED)
         # Where each drop goes, read off camera: on the node, a point that
         # takes no drop of its own (its code editor would); on the wire, its
-        # middle, between the two handles on one row.
+        # middle, read off the wire's own path, which the drop aims at anew
+        # (the centre of the path's box) when it starts.
         quiet = d.page.evaluate(QUIET_POINT_JS, self.ids["python"])
-        handles = d.page.evaluate(HANDLES_JS, {"source": self.ids["loader"], "target": self.ids["python"]})
-        self.notes.update(node_point=quiet, handles=handles)
+        wire = d.page.evaluate(WIRE_JS, {"id": self.ids["edge"], "path": WIRE_PATH.format(id=self.ids["edge"])})
+        self.notes.update(node_point=quiet, wire=wire)
         if not quiet or quiet.get("dx") is None:
             raise TakeFailed(f"the Python node shows no point that would hand a drop to the canvas: {quiet}")
-        if not handles["out"] or not handles["in"] or abs(handles["out"]["y"] - handles["in"]["y"]) > 6:
-            raise TakeFailed(f"the wire's two ends are not on one row: {handles}")
-        middle = {"x": (handles["out"]["x"] + handles["in"]["x"]) / 2, "y": handles["in"]["y"]}
-        there = d.page.evaluate(EDGE_AT_JS, middle)
-        self.notes["wire_point"] = {**middle, "there": there}
-        if not (there or "").startswith("rf__edge-"):
-            raise TakeFailed(f"the wire's middle {middle} is under {there}, not the wire")
+        if not wire or wire.get("error"):
+            raise TakeFailed(f"the wire {self.ids['edge']} shows no path to aim at: {wire}")
+        centre, middle = wire["centre"], wire["middle"]
+        apart = math.hypot(centre["x"] - middle["x"], centre["y"] - middle["y"])
+        if apart > WIRE_MIDDLE_WITHIN:
+            raise TakeFailed(f"the centre of the wire's box {centre} is {apart:.1f} px from its middle {middle}, "
+                             f"not on it: {wire}")
+        if wire.get("inNode"):
+            raise TakeFailed(f"the wire's middle {centre} is inside node {wire['inNode']}, which takes the drop first")
+        there = d.page.evaluate(EDGE_AT_JS, centre)
+        self.notes["wire_there"] = there
+        if there != f"rf__edge-{self.ids['edge']}":
+            raise TakeFailed(f"the wire's middle {centre} is under {there}, not the wire rf__edge-{self.ids['edge']}")
         drops = {"node": (T(node("python"), "the Python node"), (0, 0, quiet["dx"], quiet["dy"])),
-                 "connection": (T(node("python", '.react-flow__handle[data-handleid="in"]'), "the wire"),
-                                (0.5, 0.5, middle["x"] - handles["in"]["x"], 0)),
+                 "connection": (T(WIRE_PATH.format(id="%%edge%%"), "the wire"), (0.5, 0.5)),
                  "canvas": (BARE, (0.5, 0.5))}
         for agent in self.state["plan"]:
             drop, drop_at = drops[agent["kind"]]
