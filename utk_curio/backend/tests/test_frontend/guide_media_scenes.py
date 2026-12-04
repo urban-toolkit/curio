@@ -38,6 +38,10 @@ SCENES = ("canvas", "autark", "shadows", "datacatalog", "build", "lineage", "age
 # Batch A's drafts, runs 2 to 6 (guide_media/scenes_a.py).
 SCENES += ("signup", "projects", "jupyter", "notebook", "nodecatalog", "saveload", "libraries", "linkedviews",
            "dashboard", "interaction", "quickstart")
+#: Runs 7 to 9 (guide_media/scenes_b.py).
+SCENES += ("apisettings", "discovery", "modelcatalog", "monitor", "agentresearcher", "agentnodebuilder",
+           "agentdataflowbuilder", "agentsourcepick", "agentskills", "userskills", "agentbuildstogether",
+           "collaboration", "collaborationremove")
 #: The first word of a dry run's guide_media.
 DRY = "dry"
 #: How long the scenes of one run may take in all: the job stops the
