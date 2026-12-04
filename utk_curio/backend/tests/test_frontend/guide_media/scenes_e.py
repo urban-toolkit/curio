@@ -1631,5 +1631,31 @@ class ScoutFlood(RunStills):
              ("scout/flood-period", PERIOD, "chart", "the depth by period chart"))
 
 
+# --- scoutrouting ------------------------------------------------------------------
+
+
+class ScoutRouting(RunStills):
+    """scout/routes-map and scout/routing-duration. Setup: a fresh account,
+    the rain and wind routing's copy opened and run off camera. On camera,
+    each framed at zoom 1, drawn, let go of, a still: the Autark map of both
+    routes over the roads of SCOUT's box, and the Bars chart of their
+    durations.
+
+    routing-duration replaces main-03343c5's routing-duration, a 526x350 crop
+    of the close-up scout-routing-duration of
+    test_two_routing_scenarios_are_mapped_and_charted. routes-map has no
+    clips.json entry yet (its WebP came with the guide's commit 052651c):
+    this still is its first, the counterpart of that test's close-up
+    scout-routing-routes-map."""
+
+    name = "scoutrouting"
+    take_seconds = 420.0
+    EXAMPLE = "Routing around rain and wind in downtown Chicago"
+    ROUTES_MAP, DURATION = "6c0e8a4d-3b9f-4d21-a7e5-9f2b6d1c8e40", "1f8b6d2c-4e9a-4b53-9c7f-2a5e8d0b3f16"
+    SETTLE = ((ROUTES_MAP, MAP_TYPE), (DURATION, "curio.vega-lite/bars"))
+    SHOTS = (("scout/routes-map", ROUTES_MAP, "map", "the routes map"),
+             ("scout/routing-duration", DURATION, "chart", "the duration chart"))
+
+
 SCENES_E = {scene.name: scene for scene in (NodeSettings, SimpleView, Widgets, Chips, Functions, MapEdits,
-                                            ComparisonCharts, ScoutShadow, ParkShade, ScoutFlood)}
+                                            ComparisonCharts, ScoutShadow, ParkShade, ScoutFlood, ScoutRouting)}
