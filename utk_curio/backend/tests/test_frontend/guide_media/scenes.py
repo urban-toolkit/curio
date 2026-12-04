@@ -145,16 +145,23 @@ SHOWN_JS = r"""(sel) => {
     return r.width > 0 && r.height > 0;
 }"""
 
-#: ``(type) => [{id, box}]``: the canvas's nodes of *type*, each with its box
-#: on screen.
+#: ``(type) => {nodes: [{id, box}], types}``: the canvas's nodes of *type*,
+#: each with its box on screen, and the type of every node on the canvas.
+#: Types are compared without their ``@<major>``, as the app's
+#: ``unversionedNodeType`` compares them: a node dropped from a palette tile
+#: carries it (``curio.builtin/python-computation@1``), one a dataset drop
+#: makes does not.
 NODES_JS = r"""(type) => {
     const rf = window.__curio_reactFlow;
     if (!rf) return null;
-    return rf.getNodes().filter((n) => (n.data && n.data.nodeType) === type).map((n) => {
-        const el = document.querySelector(`.react-flow__node[data-id="${n.id}"]`);
-        const r = el ? el.getBoundingClientRect() : null;
-        return {id: n.id, box: r && r.width ? [r.x, r.y, r.width, r.height] : null};
-    });
+    const bare = (t) => String(t || '').replace(/@\d+$/, '');
+    const all = rf.getNodes();
+    return {types: all.map((n) => (n.data && n.data.nodeType) || null),
+            nodes: all.filter((n) => bare(n.data && n.data.nodeType) === bare(type)).map((n) => {
+                const el = document.querySelector(`.react-flow__node[data-id="${n.id}"]`);
+                const r = el ? el.getBoundingClientRect() : null;
+                return {id: n.id, box: r && r.width ? [r.x, r.y, r.width, r.height] : null};
+            })};
 }"""
 
 #: ``() => [{id, source, target}]``: the canvas's connections.
@@ -1001,24 +1008,27 @@ class Build(Scene):
         d.wait("no_toast", name="the toasts gone")
 
     def check_node_dropped(self, page, args):
-        """The one node of *type*, still, at the point it was let go (within
-        DROP_SLACK), its id kept as *role*'s; a loader's widget holding
-        *dataset*; *ready* shown in it."""
-        nodes = page.evaluate(NODES_JS, args["type"]) or []
+        """The one node of *type* (either form, NODES_JS), still, at the
+        point it was let go (within DROP_SLACK), its id kept as *role*'s; a
+        loader's widget holding *dataset*; *ready* shown in it."""
+        got = page.evaluate(NODES_JS, args["type"]) or {}
+        nodes = got.get("nodes") or []
         if len(nodes) != 1 or not nodes[0]["box"]:
-            return None
+            return NotYet(f"nodes of type {args['type']}: {nodes}; the canvas's node types: {got.get('types')}")
         found = nodes[0]
         self.ids[args["role"]] = found["id"]
         x, y = found["box"][0], found["box"][1]
         if abs(x - args["at"][0]) > DROP_SLACK or abs(y - args["at"][1]) > DROP_SLACK:
             raise AssertionError(f"the node landed at ({x:.0f}, {y:.0f}), not where it was let go, "
                                  f"({args['at'][0]:.0f}, {args['at'][1]:.0f})")
-        if args.get("dataset") and page.evaluate(WIDGET_JS, {"nodeId": found["id"], "name": "data"}) != args["dataset"]:
-            return None
+        if args.get("dataset"):
+            held = page.evaluate(WIDGET_JS, {"nodeId": found["id"], "name": "data"})
+            if held != args["dataset"]:
+                return NotYet(f"its data widget holds {held!r}")
         if args.get("ready") and not page.evaluate(SHOWN_JS, fill(args["ready"], self.ids)):
-            return None
+            return NotYet(f"{args['ready']} shows no box")
         box = self.steady(page, args["role"], node(args["role"]), held=0.3)
-        return {"id": found["id"], "box": box} if box else None
+        return {"id": found["id"], "box": box} if box else box
 
     def check_wired(self, page, args):
         """The wire from the loader to the Python node, and the Python node's
