@@ -642,4 +642,757 @@ class ProvenanceStills(Common):
         d.still("provenance/branch", {"drawer": PROVENANCE_PANEL}, name="still of the branch open")
 
 
-SCENES.update({scene.name: scene for scene in (ProvenanceGraphNavigation, ProvenanceRevert, ProvenanceStills)})
+# --- run 13: the Crown Heights walkthroughs -----------------------------------------
+
+def crown():
+    """The Crown Heights walkthrough's module, whose example, scripted
+    replies and helpers the drafts reuse, imported when a take needs it."""
+    from ..walkthroughs import crown_heights
+
+    return crown_heights
+
+
+CHAT = '[role="dialog"][aria-label^="Chat with"]'
+SEND = f'{CHAT} button[aria-label="Send"]'
+CLOSE_CHAT = f'{CHAT} button[aria-label="Close chat"]'
+CHANGE_CARD = f'{CHAT} [role="group"][aria-label^="Change: "]'
+PLAN_CARD = f'{CHAT} [role="group"][aria-label^="Change: Plan"]'
+AGENTS_TRIGGER = base.TRIGGER.format("agents")
+AGENT_ROWS = "#agents-palette [data-agent-coord]"
+SCENARIO_DRAWER = '[data-curio-scenario-catalog-drawer="true"]'
+OPEN_SCENARIO_DRAWER = f'{SCENARIO_DRAWER}[aria-hidden="false"]'
+DEFINE = '[data-testid="scenario-define-panel"]'
+SHARE_MENU = MENU.format("Share")
+#: The room the chat panel keeps on the window's right (probe_agent's), and
+#: the margin a framing leaves.
+CHAT_W, PAD = 560, 24
+#: What the person and the agents say, beyond what the walkthrough names: the
+#: Dataflow Builder's goal and words for the first version, the Node
+#: Builder's for the tower, the Dataflow Builder's for the plot and the map
+#: (crown_heights.py's scene bodies, word for word).
+FIRST_GOAL = ("Compare the shade on Block 1259 without and with the tower proposed at 1550 Bedford "
+              "Avenue: first the data, the sun's steps, the open ground and one scenario's GPU steps.")
+FIRST_TEXT = ("Here is a first version. Three loaders read the buildings, Block 1259 and the "
+              "streets from the Crown Heights dataset. Two nodes list the sun's steps, on the "
+              "day you pick and on every day of 2027. The open ground is cut into 3 m cells, "
+              "and the buildings are drawn into a heights grid that three GPU steps march the "
+              "sun's rays across. A table shows the grid's cells, to check them.")
+TOWER_TEXT = ("I add the proposed building on the vacant lot in two parts: its base to 135 ft "
+              "(41.1 m), 30 ft back from Eastern Parkway, and its upper floors to 185 ft "
+              "(56.4 m), set back above the base.")
+TOWER_FOLLOW_UP = "The two parts are in the Map Editor."
+PLOT_GOAL = "Plot the block's share in shadow through the day and map the shade the tower adds."
+PLOT_TEXT = ("A Vega-Lite plot draws the share of Block 1259's open ground in shadow at each "
+             "step of the day, a line per scenario in its color, over the day's window. An "
+             "Autark map draws the shade the tower adds, over the buildings, the block and "
+             "the streets.")
+
+
+def badge(name: str, inside: str = "") -> str:
+    """The badge that opens *name*'s chat: on the node *inside* names, or in
+    the dock."""
+    return f'{inside} button[aria-label^="Open chat with {name}"]'.strip()
+
+
+def composer(name: str) -> str:
+    return f'{CHAT} textarea[aria-label="Message {name}"]'
+
+
+def plan_line(name: str) -> str:
+    """*name*'s plan line in its chat (AgentBuilderStrip), where Solve is."""
+    return f'{CHAT} [role="group"][aria-label="{name}"]'
+
+
+def agent_handle(coord: str) -> str:
+    return f'#agents-palette [data-agent-coord="{coord}"] > div[draggable="true"]'
+
+
+def role_of(key: str) -> str:
+    """A builder key as a role a selector can name (``%%role%%``)."""
+    return key.replace("-", "_")
+
+
+#: ``({sel, text}) => bool``: an element *sel* finds holds *text*.
+TEXT_JS = r"""({sel, text}) => [...document.querySelectorAll(sel)].some((el) => (el.innerText || '').includes(text))"""
+
+#: ``() => {nodes, edges} | null``: how many the canvas holds.
+COUNTS_JS = r"""() => {
+    const rf = window.__curio_reactFlow;
+    return rf ? {nodes: rf.getNodes().length, edges: rf.getEdges().length} : null;
+}"""
+
+#: ``(id) => code | null``: the code or spec the canvas's node *id* holds,
+#: as crown_heights._wait_for_code reads it.
+NODE_CODE_JS = r"""(id) => {
+    const n = window.__curio_reactFlow ? window.__curio_reactFlow.getNodes().find((x) => x.id === id) : null;
+    const held = n && n.data ? (n.data.code ?? n.data.defaultCode) : null;
+    return typeof held === 'string' ? held : null;
+}"""
+
+#: ``() => [ids]``: the canvas's nodes.
+NODE_IDS_JS = "() => window.__curio_reactFlow ? window.__curio_reactFlow.getNodes().map((n) => n.id) : []"
+
+#: ``({chat, pad}) => [left, top, right, bottom]``: the canvas between the
+#: tool rail and *chat* pixels from the window's right, under the top bar
+#: and the dataflow's title, *pad* in from each side.
+CHAT_AREA_JS = r"""({chat, pad}) => {
+    const pane = document.querySelector('.react-flow').getBoundingClientRect();
+    const rail = document.getElementById('tools-palette-dock');
+    const tops = [...document.querySelectorAll('[data-curio-menu-bar], [data-curio-canvas-title]')]
+        .map((el) => el.getBoundingClientRect().bottom);
+    return [(rail ? rail.getBoundingClientRect().right : pane.left) + pad, Math.max(pane.top, ...tops) + pad,
+            Math.min(pane.right, window.innerWidth - chat) - pad, pane.bottom - pad];
+}"""
+
+#: ``(root) => step | null``: the step Define scenario's panel is at.
+DEFINE_STEP_JS = r"""(root) => {
+    const step = document.querySelector(`${root} li[aria-current="step"]`);
+    return step ? (step.innerText || '').replace(/\s+/g, ' ').trim() : null;
+}"""
+
+
+def frame_beside(page, ids, *, chat: int = CHAT_W, max_zoom: float = 1.0) -> dict:
+    """Off camera: *ids* framed between the tool rail and where the chat
+    opens (*chat* pixels kept on the right), under the top bar."""
+    box = page.evaluate(CHAT_AREA_JS, {"chat": chat, "pad": PAD})
+    return frame(page, ids, box, max_zoom=max_zoom)
+
+
+def crown_heights(page, ctx, scene, start=None) -> str:
+    """A fresh account and the Crown Heights example as a dataflow of its
+    own, cut back by *start* (one of the walkthrough's), not opened yet; the
+    scripted model the stack's LLM; its id."""
+    from ..utils import stub_db_login, use_scripted_llm
+
+    ch = crown()
+    safe_username(ctx)
+    spec = ch._example()
+    login = stub_db_login(page, ctx.frontend, ctx.backend, username=ctx.username, name="Ada Urbanist",
+                          project_name=ch.NAME, project_spec=start(spec) if start else spec)
+    ctx.token = login["token"]
+    project = login["project"]["id"]
+    use_scripted_llm(ctx.backend, ctx.token)
+    scene.state["api"] = (ctx.backend, ctx.token, project)
+    ctx.notes["project"] = project
+    return project
+
+
+class CrownHeights(Common):
+    """What the Crown Heights drafts share: the agent's drop, its chat, its
+    plan or change landing, Solve, the nodes' runs and draws. A check fails
+    the take at once when the chat shows the scripted model's fallback
+    reply (a call no reply was scripted for). The draws are read by the
+    walkthrough's own waits, which block: each is a cut's."""
+
+    take_seconds = 600.0
+
+    def scripted_only(self, page) -> None:
+        from utk_curio.backend.app.agents.infrastructure.testing_provider import FALLBACK_REPLY
+
+        if page.evaluate(TEXT_JS, {"sel": CHAT, "text": FALLBACK_REPLY}):
+            raise TakeFailed(f"the chat shows the scripted model's fallback reply ({FALLBACK_REPLY!r}): a call came "
+                             "that no reply was scripted for")
+
+    def open_palette(self, d) -> None:
+        d.click(T(AGENTS_TRIGGER, "Agents palette"), name="open the Agents palette",
+                wait=("region_open", {"region": "Agent palette", "has": AGENT_ROWS}), hold=HOLD_OPENED)
+
+    def close_palette(self, d) -> None:
+        d.click(T(AGENTS_TRIGGER, "Agents palette"), name="close the Agents palette",
+                wait=("region_closed", {"region": "Agent palette"}), hold=REST)
+
+    def open_chat(self, d, name: str, inside: str = "") -> None:
+        """*name*'s chat, from its badge, unless the drop opened it."""
+        if d.page.evaluate(SHOWN_JS, f'{CHAT} textarea[aria-label^="Message "]'):
+            return
+        d.click(T(badge(name, inside), f"{name}'s badge"), name=f"open {name}'s chat from its badge",
+                wait=("chat_open", {"agent": name}), hold=HOLD_OPENED)
+
+    def ask(self, d, name: str, text: str, *, wait) -> None:
+        d.click(T(composer(name), f"Message {name}"), name=f"click into Message {name}", hold=REST)
+        d.prompt(text, T(SEND, "Send"), name="send it", wait=wait)
+
+    def check_attached(self, page, args):
+        """The agent *coord* attached where it was let go: Curio's toast says
+        so, and the dataflow's attachments hold it on the canvas, or on the
+        node of role *role*."""
+        from ..utils import api_json
+
+        want = self.ids.get(args["role"]) if args.get("role") else None
+        where = "the node" if want else "the canvas"
+        if not page.evaluate(base.TOAST_SAYS_JS, f"Agent attached to {where}."):
+            return NotYet(f"no toast says 'Agent attached to {where}.'")
+        backend, token, project = api(self)
+        listed = (api_json(f"{backend}/api/agents/projects/{project}/attachments", token) or {}).get("attachments") or []
+        for a in listed:
+            target = a.get("target") or {}
+            if (a.get("coord") == args["coord"] and target.get("kind") == ("node" if want else "canvas")
+                    and (want is None or target.get("targetId") == want)):
+                return {"attachment": a.get("id"), "target": target}
+        return NotYet(f"the attachments hold {[(a.get('coord'), a.get('target')) for a in listed]}")
+
+    def check_chat_open(self, page, args):
+        sel = f'[role="dialog"][aria-label^="Chat with {args["agent"]}"]'
+        if not page.evaluate(SHOWN_JS, f'{sel} textarea[aria-label^="Message "]'):
+            return NotYet(f"no chat with {args['agent']} and its composer shows")
+        return self.steady(page, "chat", sel)
+
+    def check_chat_closed(self, page, args):
+        return not page.evaluate(SHOWN_JS, CHAT) or NotYet("the chat still shows")
+
+    def check_counts(self, page, args):
+        """The canvas holds at least *nodes* nodes and *edges* connections."""
+        self.scripted_only(page)
+        got = page.evaluate(COUNTS_JS) or {}
+        if got.get("nodes", 0) < args.get("nodes", 0) or got.get("edges", 0) < args.get("edges", 0):
+            return NotYet(f"the canvas holds {got}")
+        return got
+
+    def check_plan_landed(self, page, args):
+        """The plan's card says its *nodes* nodes, with its Undo, still."""
+        self.scripted_only(page)
+        if not page.evaluate(TEXT_JS, {"sel": PLAN_CARD, "text": f"{args['nodes']} nodes"}):
+            return NotYet(f"no plan card says {args['nodes']} nodes")
+        if page.locator(f'{PLAN_CARD} button:text-is("Undo")').count() == 0:
+            return NotYet("the plan card shows no Undo")
+        return self.steady(page, "plan card", PLAN_CARD, held=0.3)
+
+    def check_change_landed(self, page, args):
+        """The agent's change card with its Undo, and the node of role
+        *role* holding what setup expects it to."""
+        self.scripted_only(page)
+        cards = page.locator(CHANGE_CARD)
+        if cards.count() == 0 or cards.last.locator('button:text-is("Undo")').count() == 0:
+            return NotYet("no change card with its Undo")
+        held = page.evaluate(NODE_CODE_JS, self.ids[args["role"]]) or ""
+        if held.strip() != self.state["contents"][args["role"]].strip():
+            return NotYet(f"the node holds {held[:200]!r}")
+        return self.steady(page, "change", CHANGE_CARD, held=0.3)
+
+    def check_reply_done(self, page, args):
+        """The turn over: the chat says *says*, shows no Stop, and is titled
+        *title*."""
+        self.scripted_only(page)
+        if not page.evaluate(TEXT_JS, {"sel": CHAT, "text": args["says"]}):
+            return NotYet(f"the chat does not say {args['says']!r} yet")
+        if page.evaluate(SHOWN_JS, f"{CHAT} [data-agent-turn-stop]"):
+            return NotYet("the turn goes on: its Stop shows")
+        label = page.evaluate("(sel) => (document.querySelector(sel) || {getAttribute: () => ''})"
+                              ".getAttribute('aria-label') || ''", CHAT)
+        if args.get("title") and args["title"] not in label:
+            return NotYet(f"the chat is labelled {label!r}, not titled {args['title']!r}")
+        return self.steady(page, "chat", CHAT, held=0.3)
+
+    def check_solved(self, page, args):
+        """Solve over, each planned node (state's planned: role, title)
+        solved and holding its content in the saved dataflow, read over the
+        API once a second at most; each node's id kept by its role, and its
+        content. A Solve that ended with a node not solved fails the take."""
+        from ..utils import api_json
+
+        t = time.monotonic()
+        if t - self.state.get("solve_read", 0.0) < 1.0:
+            return NotYet(self.state.get("solve_said", "Solve not read yet"))
+        self.state["solve_read"] = t
+        backend, token, project = api(self)
+        cards = (api_json(f"{backend}/api/agents/projects/{project}/attachments", token) or {}).get("attachments") or []
+        session = next((c.get("builderSession") or {} for c in cards if c.get("coord") == self.state["builder"]), {})
+        runs = session.get("nodeRuns") or {}
+        saved = api_json(f"{backend}/api/projects/{project}", token)["spec"]["dataflow"]
+        found = {}
+        for role, title in self.state["planned"].items():
+            nodes = [n for n in saved["nodes"] if n.get("title") == title]
+            if len(nodes) != 1:
+                self.state["solve_said"] = f"{len(nodes)} saved nodes are titled {title!r}"
+                return NotYet(self.state["solve_said"])
+            found[role] = nodes[0]
+        outcomes = {role: runs.get(n["id"]) for role, n in found.items()}
+        empty = sorted(role for role, n in found.items() if not (n.get("content") or "").strip())
+        ended = session.get("phase") != "solving" and not session.get("solveExecutionId")
+        if ended and all(outcome == "solved" for outcome in outcomes.values()) and not empty:
+            self.ids.update({role: n["id"] for role, n in found.items()})
+            self.state["contents"] = {role: n.get("content") or "" for role, n in found.items()}
+            return {"outcomes": outcomes}
+        if ended and any(outcome not in (None, "solved") for outcome in outcomes.values()):
+            raise TakeFailed(f"Solve ended with the outcomes {outcomes}, and {empty or 'no node'} empty")
+        self.state["solve_said"] = f"Solve's phase {session.get('phase')!r}, outcomes {outcomes}, empty {empty}"
+        return NotYet(self.state["solve_said"])
+
+    def check_canvas_code(self, page, args):
+        """The canvas's node of role *role* holds the content kept for it."""
+        held = page.evaluate(NODE_CODE_JS, self.ids[args["role"]])
+        want = self.state["contents"][args["role"]]
+        if held is None or held.strip() != want.strip():
+            return NotYet(f"the node holds {(held or '')[:120]!r}")
+        return True
+
+    def check_node_ran(self, page, args):
+        """The node of role *role* ran again after the click: it left done,
+        or reads done 4 s on (a run too quick to see leave it)."""
+        node_id = self.ids[args["role"]]
+        began = self.state.setdefault(f"ran:{node_id}", time.monotonic())
+        got = page.evaluate(base.STATUS_JS, node_id) or {}
+        if got.get("status") == "error":
+            raise TakeFailed(f"node {node_id}'s run ended in an error: {(got.get('error') or '')[:600]}")
+        if got.get("status") != "done":
+            self.state[f"left:{node_id}"] = True
+            return NotYet(f"node {node_id} reads {got}")
+        if not self.state.get(f"left:{node_id}") and time.monotonic() - began < 4.0:
+            return NotYet(f"node {node_id} still reads the run before's done")
+        return True
+
+    def check_map_drawn(self, page, args):
+        """The Autark map of role *role* drawn once its node ran (blocking:
+        the walkthrough's wait)."""
+        from ..test_map_edits_e2e import _wait_for_map_drawn
+
+        ran = self.check_node_ran(page, args)
+        if not ran:
+            return ran
+        try:
+            _wait_for_map_drawn(page, self.ids[args["role"]], args.get("what", "it ran"))
+        except AssertionError as exc:
+            return NotYet(str(exc)[:300])
+        return True
+
+    def check_plot_drew(self, page, args):
+        """The day's plot of role *role* drew both scenarios' lines (blocking:
+        the walkthrough's wait)."""
+        from ..test_crown_heights_dashboard_e2e import _colors, _plot_drew
+
+        ran = self.check_node_ran(page, args)
+        if not ran:
+            return ran
+        try:
+            _plot_drew(page, self.ids[args["role"]], _colors())
+        except AssertionError as exc:
+            return NotYet(str(exc)[:300])
+        return True
+
+    def check_scenario_drawer_open(self, page, args):
+        """The Scenario Catalog drawer open on its In project tab, the
+        scenario cards listed, its panel still."""
+        cards = page.locator(f'{OPEN_SCENARIO_DRAWER} [data-testid^="scenario-card-"]').count()
+        if cards < args.get("cards", 1):
+            return NotYet(f"the Scenario Catalog drawer lists {cards} scenario cards")
+        return self.steady(page, "scenario drawer", f"{OPEN_SCENARIO_DRAWER} aside")
+
+    def check_define_at(self, page, args):
+        """Define scenario's panel at its step *step*, the Scenario Catalog
+        drawer gone, the panel still."""
+        step = page.evaluate(DEFINE_STEP_JS, DEFINE)
+        if not step or args["step"] not in step:
+            return NotYet(f"Define scenario is at {step!r}, not {args['step']!r}")
+        if page.locator(OPEN_SCENARIO_DRAWER).count():
+            return NotYet("the Scenario Catalog drawer still shows")
+        return self.steady(page, "define", DEFINE, held=0.2)
+
+    def check_define_closed(self, page, args):
+        return not page.evaluate(SHOWN_JS, DEFINE) or NotYet("Define scenario's panel still shows")
+
+    def edit_as_curio_finds(self, d, scenario_id: str, name: str) -> None:
+        """Edit scenario on *scenario_id*'s card (In project tab of the
+        Scenario Catalog drawer), its shared context and outcomes found
+        again by Curio from its own nodes, and saved, as
+        crown_heights._as_curio_finds does."""
+        d.click(T(base.CATALOGS.format("Scenario Catalog"), "Scenario Catalog"), name="open the Scenario Catalog",
+                wait=("scenario_drawer_open", {"cards": 2}), hold=HOLD_OPENED)
+        tab = f'{OPEN_SCENARIO_DRAWER} button:has-text("In project")'
+        if d.page.locator(tab).count() and d.page.locator(tab).first.get_attribute("aria-pressed") != "true":
+            d.click(T(tab, "In project"), name="the In project tab", wait=("scenario_drawer_open", {"cards": 2}),
+                    hold=HOLD_RESULT)
+        card = f'{OPEN_SCENARIO_DRAWER} [data-testid="scenario-card-{scenario_id}"]'
+        d.click(T(f'{card} button:text-is("Edit scenario")', f"{name}'s Edit scenario"),
+                name=f"Edit scenario on {name}'s card", wait=("define_at", {"step": "Scenario-specific nodes"}),
+                hold=HOLD_OPENED)
+        d.click(T(f'{DEFINE} button:text-is("Next: shared context & outcomes")', "Next: shared context & outcomes"),
+                name="Next: shared context & outcomes", wait=("define_at", {"step": "Shared context & outcomes"}),
+                hold=HOLD_RESULT)
+        d.click(T(f'{DEFINE} button:text-is("Start again from what Curio found")', "Start again from what Curio found"),
+                name="Start again from what Curio found", wait=("shown", {"sel": DEFINE, "held": 0.3}), hold=HOLD_RESULT)
+        d.click(T(f'{DEFINE} [data-testid="scenario-define-save"]', "Save"), name=f"save {name}",
+                wait="define_closed", hold=HOLD_RESULT)
+
+
+class CrownHeightsFirstVersion(CrownHeights):
+    """The Dataflow Builder, dropped on the empty canvas, plans the first
+    version from a short prompt; the plan lands as the agent drags its nodes
+    in, with its card and plan line; Solve on the plan line writes their
+    code (the wait is cut).
+
+    Setup: a fresh account's dataflow named after the example and empty
+    (crown_heights._empty), the Crown Heights dataset added, the Dataflow
+    Builder in it; the scripted model answers the plan (the first version
+    and the check table), the chat's title and each Solve call with the
+    example's code (crown_heights.py's own replies).
+
+    Steps: Agents palette; the Dataflow Builder's handle dragged onto the
+    empty canvas (attached to the canvas); the palette closed; its chat from
+    its badge, unless the drop opened it; the prompt typed in full and sent;
+    the canvas's nodes counted in as the agent drags each one (a wait a
+    node, so none is cut); the plan's card with its 12 nodes and Undo;
+    Solve on the plan line; cut while Solve writes; the tower's GPU step
+    holds its code on the canvas; Close chat; the fit control.
+
+    Windows: crown-heights/crown-heights-build-first-version (~30 s, the
+    whole take; its clip name a guess). Stills: none.
+
+    Open questions: the prompt typed in full takes about 10 s at the typing
+    rate (the walkthrough typed it too); the take runs about 40 s, Solve's
+    wait cut; whether the drop opens the chat by itself; whether the dock's
+    badge is the one badge of that name.
+    """
+
+    name = "crown-heights-build-first-version"
+    take_seconds = 600.0
+    windows = (("crown-heights/crown-heights-build-first-version", 30.0),)
+
+    def setup(self, page, ctx) -> None:
+        from ..utils import api_json, dismiss_toasts, script_agent_replies
+
+        ch = crown()
+        project = crown_heights(page, ctx, self, ch._empty)
+        api_json(f"{ctx.backend}/api/dataflows/{project}/datasets/install", ctx.token, method="POST",
+                 payload={"datasetId": ch.DATASET}, timeout=120)
+        builder = ch._agent("agent.curio.dataflow-builder")
+        ch._install(ctx, ctx.token, project, builder)
+        spec = ch._example()
+        refs = {key: ch.nid(key) for key in ch.FIRST_VERSION}
+        table = ({"ref": "check-table", "nodeType": ch.TABLE_TYPE, "title": ch.TABLE_TITLE, "intent": ch.TABLE_GOAL},
+                 [{"from": "ground", "to": "check-table", "toHandle": "in"}])
+        plan = ch._plan(spec, refs, FIRST_GOAL, extra=(table,))
+        script_agent_replies(ctx.backend, ch._plan_reply(FIRST_TEXT, plan), ch.FIRST_TITLE,
+                             by_intent=ch._solve_replies(spec, refs), dataflow=project)
+        nodes = ch._nodes(spec)
+        self.state.update(builder=builder.dir_name, builder_name=builder.name, nodes=len(plan["nodes"]),
+                          planned={role_of(key): nodes[node_id]["title"] for key, node_id in refs.items()})
+        open_dataflow(page, ctx, project, [])
+        dismiss_toasts(page)
+
+    def record(self, d) -> None:
+        ch = crown()
+        coord, name, count = self.state["builder"], self.state["builder_name"], self.state["nodes"]
+        self.open_palette(d)
+        d.drag(T(agent_handle(coord), f"{name}'s handle"), base.BARE, name=f"drag {name} onto the empty canvas",
+               how="dnd", wait={"check": "attached", "args": {"coord": coord}, "limit": 30})
+        self.close_palette(d)
+        self.open_chat(d, name)
+        self.ask(d, name, ch.FIRST_PROMPT, wait={"check": "counts", "args": {"nodes": 1}, "limit": 90})
+        for k in range(2, count + 1):
+            d.wait("counts", name=f"the agent drags node {k} in", args={"nodes": k}, limit=30)
+        d.wait("plan_landed", name="the plan's card", args={"nodes": count}, hold=HOLD_OPENED, limit=30)
+        d.click(T(f'{plan_line(name)} button:text-is("Solve")', "Solve"), name="Solve on the plan line", hold=REST)
+        d.cut("solved", name="cut while Solve writes the code", limit=ch.SOLVE_S)
+        d.wait("canvas_code", name="the GPU tower step holds its code", args={"role": "base_tower"}, limit=60)
+        d.click(T(CLOSE_CHAT, "Close chat"), name="close the chat", wait="chat_closed", hold=REST)
+        d.click(T(FIT_VIEW, "fit view"), name="fit the canvas", wait="fitted", hold=HOLD_RESULT)
+        d.hold(HOLD_RESULT)
+
+
+class CrownHeightsMapEditor(CrownHeights):
+    """The Node Builder, dropped on the Map Editor, adds the tower proposed at
+    1550 Bedford Avenue in two parts; its change lands with its reply, the
+    node played, both parts on the map with the proposed building (its
+    redraw cut).
+
+    Setup: a fresh account's copy of the example, its Map Editor holding no
+    edit (crown_heights._without_edits), the Node Builder in it, the
+    scripted model answering its write of the example's two edits, its
+    follow-up and the chat's title; opened, Run All, the Map Editor and the
+    map with the proposed building framed left of where the chat opens, the
+    map drawn and its drawing kept, so its redraw is told.
+
+    Steps: Agents palette; the Node Builder's handle dragged onto a quiet
+    point of the Map Editor (attached to the node); the palette closed; its
+    chat from the node's badge, unless the drop opened it; the prompt typed
+    in full and sent; the change card with its Undo and the edits in the
+    node; the follow-up said, the chat titled; Close chat; the Map Editor's
+    Run; cut while the steps below it run again and the map redraws; held.
+
+    Windows: crown-heights/crown-heights-build-map-editor (~30 s, the whole
+    take; its clip name a guess). Stills: none.
+
+    Open questions: the prompt typed in full takes about 14 s at the typing
+    rate (the walkthrough showed 48 characters and cut to the whole); the
+    map is framed beside the editor from the start, where the walkthrough
+    moved the camera between them; Autark 5's basemap may let a drawn check
+    pass before the layers draw.
+    """
+
+    name = "crown-heights-build-map-editor"
+    take_seconds = 600.0
+    windows = (("crown-heights/crown-heights-build-map-editor", 30.0),)
+
+    def setup(self, page, ctx) -> None:
+        from ..test_map_edits_e2e import _wait_for_map_drawn
+        from ..utils import dismiss_toasts, keep_drawing, require_webgpu, run_all_and_wait, script_agent_replies
+
+        ch = crown()
+        project = crown_heights(page, ctx, self, ch._without_edits)
+        builder = ch._agent("agent.curio.node-builder")
+        editor, with_map = ch.nid("add-building"), ch.nid("shadow-map")
+        edits = ch._nodes(ch._example())[editor]["content"]
+        ch._install(ctx, ctx.token, project, builder)
+        script_agent_replies(ctx.backend, ch._write_reply(TOWER_TEXT, editor, edits), TOWER_FOLLOW_UP, ch.TOWER_TITLE,
+                             dataflow=project)
+        self.ids.update(editor=editor, map=with_map)
+        self.state.update(builder=builder.dir_name, builder_name=builder.name, contents={"editor": edits})
+        open_dataflow(page, ctx, project, [editor, with_map])
+        require_webgpu(page)
+        run_all_and_wait(page, timeout_ms=ch.RUN_ALL_MS)
+        frame_beside(page, [editor, with_map])
+        _wait_for_map_drawn(page, with_map, "the Run All before the tower")
+        keep_drawing(page, f"#autk-grammar-map-{with_map}")
+        dismiss_toasts(page)
+
+    def record(self, d) -> None:
+        ch = crown()
+        coord, name = self.state["builder"], self.state["builder_name"]
+        self.open_palette(d)
+        quiet = d.page.evaluate(base.QUIET_POINT_JS, self.ids["editor"])
+        self.notes["editor_point"] = quiet
+        if not quiet or quiet.get("dx") is None:
+            raise TakeFailed(f"the Map Editor shows no point that would hand a drop to the canvas: {quiet}")
+        d.drag(T(agent_handle(coord), f"{name}'s handle"), T(base.node("editor"), "the Map Editor"),
+               name=f"drag {name} onto the Map Editor", drop_at=(0, 0, quiet["dx"], quiet["dy"]), how="dnd",
+               wait={"check": "attached", "args": {"coord": coord, "role": "editor"}, "limit": 30})
+        self.close_palette(d)
+        self.open_chat(d, name, base.node("editor"))
+        self.ask(d, name, ch.TOWER_PROMPT, wait={"check": "change_landed", "args": {"role": "editor"}, "limit": 60})
+        d.wait("reply_done", name="the follow-up said", args={"says": TOWER_FOLLOW_UP, "title": ch.TOWER_TITLE},
+               hold=HOLD_RESULT, limit=60)
+        d.click(T(CLOSE_CHAT, "Close chat"), name="close the chat", wait="chat_closed", hold=REST)
+        d.click(T(base.node("editor", base.PLAY), "the Map Editor's Run"), name="play the Map Editor", hold=REST)
+        d.cut("tower_drawn", name="cut while the map redraws with the tower", limit=ch.RUN_ALL_MS / 1000)
+        d.hold(HOLD_RESULT)
+
+    def check_tower_drawn(self, page, args):
+        """Played, the Map Editor done with its two edits listed, and the map
+        drew again with them once the steps below ran (blocking: the
+        walkthrough's waits)."""
+        from ..test_map_edits_e2e import _wait_for_map_drawn, _wait_for_redraw
+        from ..utils.capture_waits import _wait_for_no_node_running
+
+        ran = self.check_node_ran(page, {"role": "editor"})
+        if not ran:
+            return ran
+        adds = page.locator(f'{base.fill(base.node("editor"), self.ids)} li[data-edit-op="add"]').count()
+        if adds != 2:
+            return NotYet(f"the Map Editor lists {adds} added features, not 2")
+        try:
+            _wait_for_redraw(page, self.ids["map"], "the tower was added")
+            _wait_for_no_node_running(page, timeout_ms=crown().RUN_ALL_MS)
+            _wait_for_map_drawn(page, self.ids["map"], "the steps below the Map Editor ran again")
+        except AssertionError as exc:
+            return NotYet(str(exc)[:300])
+        return True
+
+
+class CrownHeightsPlotAndMap(CrownHeights):
+    """In the Dataflow Builder's chat, a two node plan lands (the day's plot
+    and the map of the shade the tower adds); Solve on its plan line writes
+    their specs (cut); Edit scenario on both cards takes them among each
+    scenario's shared outcomes; the plot and the map play (their draws
+    cut).
+
+    Setup: a fresh account's copy of the example without the plot and the
+    map (crown_heights._without_plot_and_map), the Dataflow Builder attached
+    to the canvas, the scripted model answering the plan, the chat's title
+    and each Solve call; opened, Run All, every node framed left of where
+    the chat opens.
+
+    Steps: the chat from the dock's badge; the prompt typed in full and
+    sent; the two nodes counted in; the plan's card with its 2 nodes and
+    Undo; Solve on the plan line; cut while Solve writes; both nodes hold
+    their specs; Close chat; for each scenario, the Scenario Catalog button,
+    the In project tab when it is not the one shown, Edit scenario on its
+    card, Next: shared context & outcomes, Start again from what Curio
+    found, Save; the fit control; the plot's Run, its draw cut; the map's
+    Run, its draw cut; held.
+
+    Windows: crown-heights/crown-heights-build-plot-and-map (~30 s, the
+    whole take; its clip name a guess). Stills: none.
+
+    Open questions: the take runs past a minute with two scenario edits on
+    camera (the walkthrough cut them); after the app's fit the plot and the
+    map play small among 33 nodes, where the walkthrough moved the camera
+    to them; the prompt typed in full takes about 9 s.
+    """
+
+    name = "crown-heights-build-plot-and-map"
+    take_seconds = 780.0
+    windows = (("crown-heights/crown-heights-build-plot-and-map", 30.0),)
+
+    def setup(self, page, ctx) -> None:
+        from ..utils import dismiss_toasts, require_webgpu, run_all_and_wait, script_agent_replies
+
+        ch = crown()
+        project = crown_heights(page, ctx, self, ch._without_plot_and_map)
+        builder = ch._agent("agent.curio.dataflow-builder")
+        spec = ch._example()
+        refs = {key: ch.nid(key) for key in ch.PLOT_AND_MAP}
+        plan = ch._plan(spec, refs, PLOT_GOAL)
+        ch._install(ctx, ctx.token, project, builder, target={"kind": "canvas"})
+        script_agent_replies(ctx.backend, ch._plan_reply(PLOT_TEXT, plan), ch.PLOT_AND_MAP_TITLE,
+                             by_intent=ch._solve_replies(spec, refs), dataflow=project)
+        nodes = ch._nodes(spec)
+        self.state.update(builder=builder.dir_name, builder_name=builder.name,
+                          planned={role_of(key): nodes[node_id]["title"] for key, node_id in refs.items()},
+                          scenarios=[(s["id"], s["name"]) for s in spec["dataflow"]["scenarios"]])
+        open_dataflow(page, ctx, project, [ch.nid("shadow-map")])
+        require_webgpu(page)
+        run_all_and_wait(page, timeout_ms=ch.RUN_ALL_MS)
+        ids = page.evaluate(NODE_IDS_JS)
+        self.state["before"] = len(ids)
+        frame_beside(page, ids)
+        dismiss_toasts(page)
+
+    def record(self, d) -> None:
+        ch = crown()
+        name, before = self.state["builder_name"], self.state["before"]
+        self.open_chat(d, name)
+        self.ask(d, name, ch.PLOT_AND_MAP_PROMPT, wait={"check": "counts", "args": {"nodes": before + 1}, "limit": 90})
+        d.wait("counts", name="the agent drags the second node in", args={"nodes": before + 2}, limit=30)
+        d.wait("plan_landed", name="the plan's card", args={"nodes": 2}, hold=HOLD_OPENED, limit=30)
+        d.click(T(f'{plan_line(name)} button:text-is("Solve")', "Solve"), name="Solve on the plan line", hold=REST)
+        d.cut("solved", name="cut while Solve writes the specs", limit=ch.SOLVE_S)
+        for role in ("plot", "added_map"):
+            d.wait("canvas_code", name=f"the {role} holds its spec", args={"role": role}, limit=60)
+        d.click(T(CLOSE_CHAT, "Close chat"), name="close the chat", wait="chat_closed", hold=REST)
+        for scenario_id, scenario in self.state["scenarios"]:
+            self.edit_as_curio_finds(d, scenario_id, scenario)
+        d.click(T(FIT_VIEW, "fit view"), name="fit the canvas", wait="fitted", hold=HOLD_RESULT)
+        d.click(T(base.node("plot", base.PLAY), "the plot's Run"), name="play the day's plot", hold=REST)
+        d.cut("plot_drew", name="cut while the plot draws", args={"role": "plot"}, limit=120)
+        d.click(T(base.node("added_map", base.PLAY), "the map's Run"), name="play the map of the added shade",
+                hold=REST)
+        d.cut("map_drawn", name="cut while the map draws", args={"role": "added_map", "what": "Solve wrote its spec"},
+              limit=120)
+        d.hold(HOLD_RESULT)
+
+
+class CrownHeightsDashboard(CrownHeights):
+    """Run and saved, the Crown Heights study opens as its dashboard from
+    Share > Open dashboard: the winter tiles, then the summer Day radio and
+    the redraw (its wait cut).
+
+    Setup: Open dashboard's link made to open in this tab (an init script,
+    batch A's same stand-in); a fresh account's copy of the whole example,
+    opened, Run All, the winter solstice drawn on the canvas, File > Save
+    (off camera: a save keeps the outputs the tiles read), every node
+    framed.
+
+    Steps: Share menu; STAND-IN same tab: Open dashboard; cut while the
+    dashboard draws the winter tiles, then held on them; each map's drawing
+    kept and the winter plot read, off camera, so the redraw is told; the
+    Day radio's Summer solstice; cut while the maps and the plot redraw;
+    held.
+
+    Windows: crown-heights/crown-heights-build-dashboard (~30 s, the whole
+    take; its clip name a guess). Stills: none.
+
+    Open questions: the new tab's stand-in duplicates batch A's dashboard
+    scene's (one to keep at merge); the Day radio is MUI's, its input over
+    its dot, which the click aims at.
+    """
+
+    name = "crown-heights-build-dashboard"
+    take_seconds = 600.0
+    windows = (("crown-heights/crown-heights-build-dashboard", 30.0),)
+    OPEN = "STAND-IN same tab: Share > Open dashboard"
+
+    def setup(self, page, ctx) -> None:
+        from ..test_crown_heights_dashboard_e2e import _colors, _ids, _shows_winter
+        from ..utils import dismiss_toasts, require_webgpu, run_all_and_wait, save_dataflow
+
+        ch = crown()
+        page.add_init_script(script=SAME_TAB_SCRIPT)
+        project = crown_heights(page, ctx, self)
+        ids = _ids()
+        self.ids.update(steps=ids["steps"])
+        open_dataflow(page, ctx, project, [ids["steps"]])
+        require_webgpu(page)
+        run_all_and_wait(page, timeout_ms=ch.RUN_ALL_MS)
+        _shows_winter(page, ids, _colors(), "the owner's Run All", on_canvas=True)
+        save_dataflow(page)
+        frame_beside(page, page.evaluate(NODE_IDS_JS), chat=0)
+        dismiss_toasts(page)
+
+    def record(self, d) -> None:
+        from utk_curio.backend.tests._support.crown_heights import SUMMER
+
+        d.click(T(SHARE_MENU, "Share menu"), name="open the Share menu", wait=("menu_open", {"label": "Share"}),
+                hold=HOLD_OPENED)
+        d.click(T(base.menu_item("Open dashboard"), "Open dashboard"), name=self.OPEN, hold=REST)
+        d.cut("dashboard_winter", name="cut while the dashboard draws", limit=180, hold=HOLD_OPENED)
+        d.wait("redraw_watched", name="the maps' drawings kept, off camera")
+        d.click(T(f'{base.node("steps")} input[type="radio"][value="{SUMMER["Day"]}"]', SUMMER["Day"]),
+                name=f"pick the {SUMMER['Day']}", hold=REST)
+        d.cut("dashboard_summer", name="cut while the maps and the plot redraw", limit=180, hold=HOLD_OPENED)
+
+    def check_dashboard_winter(self, page, args):
+        """The dashboard's page, the winter solstice drawn on every tile and
+        its radio checked (blocking: the walkthrough's waits)."""
+        from utk_curio.backend.tests._support.crown_heights import WINTER
+
+        from ..test_crown_heights_dashboard_e2e import _colors, _ids, _shows_winter
+
+        path = page.evaluate("() => location.pathname")
+        if not path.startswith("/dashboard/"):
+            return NotYet(f"the page is {path}")
+        winter = f'{base.fill(base.node("steps"), self.ids)} input[type="radio"][value="{WINTER["Day"]}"]'
+        if not page.locator(winter).count() or not page.locator(winter).is_checked():
+            return NotYet(f"the {WINTER['Day']} is not checked")
+        try:
+            _shows_winter(page, _ids(), _colors(), "the dashboard opened")
+        except AssertionError as exc:
+            return NotYet(str(exc)[:300])
+        return True
+
+    def check_redraw_watched(self, page, args):
+        """Each map's drawing kept and the winter plot read, so their redraws
+        are told; the summer radio ready."""
+        from utk_curio.backend.tests._support.crown_heights import SUMMER
+
+        from ..test_crown_heights_dashboard_e2e import _PLOT_PIXELS_JS, _ids, _keep_drawing_maps
+
+        summer = f'{base.fill(base.node("steps"), self.ids)} input[type="radio"][value="{SUMMER["Day"]}"]'
+        if not page.locator(summer).count() or page.locator(summer).is_disabled():
+            return NotYet(f"the {SUMMER['Day']} is not ready")
+        ids = _ids()
+        self.state["winter_plot"] = page.evaluate(_PLOT_PIXELS_JS, ids["plot"])
+        _keep_drawing_maps(page, ids)
+        return True
+
+    def check_dashboard_summer(self, page, args):
+        """The maps and the day's plot drew again for the summer solstice,
+        its radio checked (blocking: the walkthrough's waits)."""
+        from utk_curio.backend.tests._support.crown_heights import SUMMER
+
+        from ..test_crown_heights_dashboard_e2e import _ids, _maps_redrew, _plot_redrew
+
+        ids = _ids()
+        try:
+            _maps_redrew(page, ids, "the summer solstice was picked")
+            _plot_redrew(page, ids["plot"], self.state["winter_plot"])
+        except AssertionError as exc:
+            return NotYet(str(exc)[:300])
+        summer = f'{base.fill(base.node("steps"), self.ids)} input[type="radio"][value="{SUMMER["Day"]}"]'
+        return page.locator(summer).is_checked() or NotYet(f"the {SUMMER['Day']} is not checked")
+
+
+#: STAND-IN: Share > Open dashboard followed in this tab, as batch A's
+#: dashboard scene does it (its words): the menu's link opens a new tab
+#: (target="_blank"), and a take's Driver holds one page, so a listener in
+#: the capture phase takes the target off as the link is clicked. An init
+#: script, so every page the take opens has it.
+SAME_TAB_SCRIPT = r"""document.addEventListener('click', (event) => {
+    const link = event.target && event.target.closest
+        ? event.target.closest('a[data-testid="open-dashboard-link"]') : null;
+    if (link) link.removeAttribute('target');
+}, true);"""
+
+
+SCENES.update({scene.name: scene for scene in (ProvenanceGraphNavigation, ProvenanceRevert, ProvenanceStills,
+                                               CrownHeightsFirstVersion, CrownHeightsMapEditor,
+                                               CrownHeightsPlotAndMap, CrownHeightsDashboard)})
