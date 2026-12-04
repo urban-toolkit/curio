@@ -8,7 +8,8 @@ where the page sees the real pointer. Nothing is drawn on the page, no input
 goes through Playwright, and no key on camera is Escape or Enter.
 
 A scene's code calls the Driver's step methods (move, click, drag, type,
-scroll, reveal, wait, cut, still, fit). Each call is one step: done at once,
+key, scroll, reveal, wait, cut, still, fit, follow, and choose_file and
+drag_file, which reach past the page). Each call is one step: done at once,
 paced by the defaults below, and written down as it was done, so the scene's
 action file (tour_actions/<scene>.json) plays it again: each target found
 anew by its selector, the same path relative to its box, the same timing,
@@ -26,14 +27,18 @@ The action file::
 
 A step holds:
 
-* ``kind``: move, click, type, drag, scroll, reveal, wait, cut, still or
-  fit; ``name``: what it does, in plain words.
+* ``kind``: move, click, type, key, drag, scroll, reveal, wait, cut, still,
+  fit or follow; ``name``: what it does, in plain words.
 * ``target``: ``{"selector", "name"}``, a Playwright selector and a plain
   name (a CSS selector when the step waits for a tooltip), or
   ``{"spot": "bare"}``, the quietest point of the page. A selector may name
   a node made on camera or in setup by its role, ``%%loader%%``: each take
   fills in the id its own checks found for that role (``scene.ids``), so
-  the action file plays again on a take whose nodes have other ids.
+  the action file plays again on a take whose nodes have other ids. Past
+  the page (desktop.Desktop): ``{"dialog": "place", "place": folder}``,
+  ``{"dialog": "row", "row": k}`` or ``{"dialog": "open"}``, a part of
+  Chrome's own file dialog, read off the screen by the wait of the step
+  before; ``{"file": name}``, a file's icon in the file window.
 * ``at``: where on the target the pointer goes, ``[fx, fy]`` of its box or
   ``[fx, fy, dx, dy]`` with an offset in CSS pixels; ``glide``: the seconds
   it takes to get there on an eased path; ``rest``: the seconds it rests
@@ -42,16 +47,25 @@ A step holds:
   target, waited for after the rest. A recording waits for it on every
   icon-only control (no text of its own, a ``data-tooltip``), a drag's
   source among them, whether the scene asked or not.
-* ``press``: how long a click holds the button down.
+* ``press``: how long a click holds the button down; ``clicks``: how many
+  times it clicks, MULTI_CLICK_GAP apart (3 selects a field's whole text).
 * A drag's ``drop`` and ``drop_at`` (where it goes), ``press_hold`` (the
   button held still before it moves), ``drag_glide`` (the glide to the
-  drop), ``settle`` (the rest before the release) and ``how``: ``pointer``
-  for the app's own pointer handling, ``dnd`` for Chrome's drag and drop and
-  its drag image.
+  drop), ``settle`` (the rest before the release), ``keys`` (X keysyms held
+  from KEY_LEAD before the press to the release, Shift_L for a selection
+  box) and ``how``: ``pointer`` for the app's own pointer handling, ``dnd``
+  for Chrome's drag and drop and its drag image, ``file`` for a file
+  carried from the file window to the page (``shown``: how long the window
+  shows before the glide to the file; ``grab``: the planned time of the
+  reference grab before the press).
 * Typing's ``text`` and ``rate``; code's ``keys`` too (``code``: true),
   the text with no indentation after a line break, which Monaco adds
-  itself, and the one kind of step whose keys may hold Return;
-  scrolling's ``ticks``, ``direction`` and ``seconds``.
+  itself, and the one kind of step whose keys may hold Return; a key
+  step's ``keys``, X keysyms pressed together (Delete), never Return,
+  KP_Enter or Escape; scrolling's ``ticks``, ``direction`` and
+  ``seconds``.
+* A follow's ``path``: the tab a link opened, at that path, the driver's
+  page from then on, once it shows in the window the page showed in.
 * A reveal's ``target`` and ``at`` (the point it brings into view, to the
   middle of its list's visible part, or as near as the list scrolls),
   ``rest_at`` (where the pointer rests while it wheels, on the list itself:
@@ -81,6 +95,10 @@ A dry take's driver (``problems``, problems.Problems) records the same steps,
 but a step that fails is a problem and the scene's next step runs; its soft
 checks read each target the pointer rests on, each step that passes and each
 reveal the driver adds.
+
+A step the recorder cannot make yet with real input is a wait on the check
+``gap``, named ``GAP: ...``: it fails at once, saying what is missing, so a
+dry take notes it and goes on, and a take stops there.
 """
 
 from __future__ import annotations
@@ -91,6 +109,7 @@ import math
 import re
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
 
 FORMAT = "curio-guide-actions/1"
 
@@ -146,8 +165,33 @@ RESOLVE_LIMIT_MS = 15000
 POLL = 0.05
 #: Two takes' step times must agree within this, outside cuts.
 AGREE_WITHIN = 0.1
+#: The time from one click's release to the next press of the same step (a
+#: triple click, which selects a field's whole text, well within a double
+#: click's time).
+MULTI_CLICK_GAP = 0.1
+#: Keys held through a drag go down this long before its press.
+KEY_LEAD = 0.15
+#: Keys a key step never presses: Enter and Escape are keys, and a take
+#: clicks instead.
+REFUSED_KEYS = ("Return", "KP_Enter", "Escape")
+#: A file carried from the file window (probe_file_window.py's own drag):
+#: how long the window shows before the glide to the file; the moves past
+#: GTK's drag threshold, each THRESHOLD_STEP screen pixels, THRESHOLD_SECONDS
+#: apart; the glide to the drop; the rest before the release; how long the
+#: drag's image is watched after it; how near the drop may come to the
+#: window, in screen pixels.
+FILES_SHOWN = 0.8
+THRESHOLD_MOVES, THRESHOLD_STEP, THRESHOLD_SECONDS = 10, (-3.0, 1.5), 0.025
+FILE_DRAG_SECONDS = 1.8
+FILE_SETTLE = 0.4
+FILE_WATCHED_AFTER = 0.8
+FILE_DROP_CLEAR_PX = 120
+#: How long a tab a link opens may take to show and load, and Chrome's file
+#: dialog to open, show a folder, select a row or close.
+FOLLOW_LIMIT = 30.0
+DIALOG_LIMIT = 20.0
 
-KINDS = ("move", "click", "type", "drag", "scroll", "reveal", "wait", "cut", "still", "fit")
+KINDS = ("move", "click", "type", "key", "drag", "scroll", "reveal", "wait", "cut", "still", "fit", "follow")
 #: The times of a step that two takes compare.
 COMPARED = ("start", "acted", "released", "passed", "end")
 
@@ -367,6 +411,13 @@ BOXES_JS = r"""(selectors) => Object.fromEntries(Object.entries(selectors).map((
     return [key, {x: b.x, y: b.y, w: b.width, h: b.height}];
 }))"""
 
+#: ``() => {...}``: the page's window as the page reads it, and whether it
+#: is the tab shown.
+WINDOW_JS = r"""() => ({innerWidth, innerHeight, devicePixelRatio, screenX, screenY,
+                     visibility: document.visibilityState, ready: document.readyState})"""
+#: What of WINDOW_JS a followed tab shares with the page it came from.
+SAME_WINDOW = ("innerWidth", "innerHeight", "devicePixelRatio", "screenX", "screenY")
+
 #: ``() => true``: where the page sees the real pointer, from now on.
 LISTEN_JS = r"""() => {
     if (!window.__guidePointerWatch) {
@@ -524,14 +575,19 @@ class Driver:
     screen; *video* is whether a camera is on (a scripted camera move is
     refused then); stills go to *stills*. With *problems*, a dry take's
     (problems.Problems), a step that fails is a problem and the next one
-    runs."""
+    runs. *desktop* (desktop.Desktop) is what the hand reaches past the page
+    on the same screen: Chrome's file dialog and the file window."""
 
     def __init__(self, page, pointer, keyboard, *, scene, mode: str, origin, scale: float,
-                 css_size, video: bool, stills: Path, work: Path, problems=None):
+                 css_size, video: bool, stills: Path, work: Path, problems=None, desktop=None):
         assert mode in ("record", "play"), mode
         self.page, self.pointer, self.keyboard = page, pointer, keyboard
         self.scene, self.mode = scene, mode
         self.problems = problems
+        self.desktop = desktop
+        #: Each file drag's watch of the screen, by its step's index, which
+        #: take_scores reads the drag's image from.
+        self.file_drags: dict[int, dict] = {}
         self.origin, self.scale = (float(origin[0]), float(origin[1])), float(scale)
         self.css_size, self.video = tuple(css_size), video
         self.stills, self.work = stills, work
@@ -552,6 +608,17 @@ class Driver:
 
     def screen(self, x: float, y: float) -> tuple[float, float]:
         return self.origin[0] + x * self.scale, self.origin[1] + y * self.scale
+
+    def css_of(self, sx: float, sy: float) -> dict:
+        """A screen point in the page's CSS pixels, as resolve gives a point
+        (one off the page lies outside the window's)."""
+        return {"x": (sx - self.origin[0]) / self.scale, "y": (sy - self.origin[1]) / self.scale}
+
+    def on_desktop(self, what: str):
+        """The take's desktop.Desktop, for *what*, which lies past the page."""
+        if self.desktop is None:
+            raise TakeFailed(f"{what} lies past the page, and this take has no desktop")
+        return self.desktop
 
     def selector_of(self, tgt: dict) -> str:
         """*tgt*'s selector, each ``%%role%%`` in it the id this take's
@@ -585,12 +652,17 @@ class Driver:
 
     def resolve(self, tgt: dict | None, at=None) -> dict:
         """Where the pointer goes on *tgt*, in CSS pixels, read off camera. A
-        target that shows no box fails the take."""
+        target that shows no box fails the take. A part of Chrome's file
+        dialog or a file in the file window is where the desktop last read
+        it off the screen (desktop.Desktop.point)."""
         if not tgt:
             raise TakeFailed("a step with no target")
         if "spot" in tgt:
             found = self.spot(tgt["spot"])
             return {"x": found["x"], "y": found["y"], "box": None, "inside": False, "spot": found}
+        if "dialog" in tgt or "file" in tgt:
+            sx, sy = self.on_desktop(tgt.get("name") or "a target").point(tgt)
+            return {**self.css_of(sx, sy), "box": None, "screen": [sx, sy]}
         loc = self.locator(tgt)
         try:
             loc.wait_for(state="visible", timeout=RESOLVE_LIMIT_MS)
@@ -689,9 +761,11 @@ class Driver:
         return point
 
     def _on_target(self, step: dict, point: dict) -> None:
-        """The real pointer is on the target, not on something over it."""
+        """The real pointer is on the target, not on something over it. A
+        target off the page has no element to read; the step's wait reads
+        what its click did."""
         tgt = step.get("target") or {}
-        if "spot" in tgt or not point.get("inside"):
+        if "selector" not in tgt or not point.get("inside"):
             return
         seen = self.locator(tgt).evaluate(HOVERED_JS)
         if not seen["hovered"]:
@@ -711,7 +785,7 @@ class Driver:
         asked. Its selector must then be CSS that finds it first, which is
         how the tooltip's target is read."""
         tgt = step.get("target") or {}
-        if self.mode != "record" or step.get("tooltip") is not None or "spot" in tgt:
+        if self.mode != "record" or step.get("tooltip") is not None or "selector" not in tgt:
             return
         label = self.locator(tgt).evaluate(LABEL_JS)
         if not (label.get("tooltip") or "").strip() or label.get("text"):
@@ -757,7 +831,7 @@ class Driver:
 
     def _check(self, name: str, args: dict):
         if name in BUILTIN_CHECKS:
-            return BUILTIN_CHECKS[name](self.page, args)
+            return BUILTIN_CHECKS[name](self.page, args, self)
         return self.scene.check(name, self.page, args)
 
     def _wait(self, step: dict, rec: dict, read=None) -> float:
@@ -820,11 +894,15 @@ class Driver:
         # Off camera, the instant before the press: the real pointer is on the
         # target, so the click lands where it is meant to.
         self._on_target(step, point)
-        t = self.pointer.press(1)
-        sleep_until(t + float(step.get("press", CLICK_PRESS)))
-        r = self.pointer.release(1)
-        rec["marks"]["press"] = [t, r]
-        rec["acted"] = t
+        presses: list[tuple[float, float]] = []
+        for _ in range(max(int(step.get("clicks") or 1), 1)):
+            if presses:
+                sleep_until(presses[-1][1] + MULTI_CLICK_GAP)
+            t = self.pointer.press(1)
+            sleep_until(t + float(step.get("press", CLICK_PRESS)))
+            presses.append((t, self.pointer.release(1)))
+        rec["marks"]["press"] = [presses[0][0], presses[-1][1]]
+        rec["acted"] = presses[0][0]
 
     # --- the steps ---------------------------------------------------------------
 
@@ -876,6 +954,9 @@ class Driver:
 
     def _do_drag(self, step, rec):
         how = step.get("how", "pointer")
+        if how == "file":
+            self._file_drag(step, rec)
+            return
         point = self.resolve(step.get("target"), step.get("at"))
         drop = self.resolve(step.get("drop"), step.get("drop_at"))
         template = None
@@ -903,13 +984,25 @@ class Driver:
         ex, ey = self.screen(drop["x"], drop["y"])
         if self.mode == "record":
             step["drag_glide"] = glide_seconds(math.hypot(ex - sx, ey - sy) / self.scale, DRAG_SECONDS)
-        t_press = self.pointer.press(1)
-        rec["acted"] = t_press
-        sleep_until(t_press + float(step.get("press_hold", PRESS_HOLD)))
-        t0, t1 = self.pointer.glide(eased_line((sx, sy), (ex, ey)), float(step["drag_glide"]))
-        rec["marks"]["drag_glide"] = [t0, t1]
-        sleep_until(t1 + float(step.get("settle", DRAG_SETTLE)))
-        t_release = self.pointer.release(1)
+        # Keys held through the drag (Shift for a selection box) go down
+        # before the press and up after the release, whatever happens between.
+        keys = [str(name) for name in step.get("keys") or []]
+        held = None
+        try:
+            if keys:
+                held = self.keyboard.down(*keys)
+                rec["marks"]["keys"] = [held, held]
+                sleep_until(held + KEY_LEAD)
+            t_press = self.pointer.press(1)
+            rec["acted"] = t_press
+            sleep_until(t_press + float(step.get("press_hold", PRESS_HOLD)))
+            t0, t1 = self.pointer.glide(eased_line((sx, sy), (ex, ey)), float(step["drag_glide"]))
+            rec["marks"]["drag_glide"] = [t0, t1]
+            sleep_until(t1 + float(step.get("settle", DRAG_SETTLE)))
+            t_release = self.pointer.release(1)
+        finally:
+            if held is not None:
+                rec["marks"]["keys"] = [held, self.keyboard.up(*keys)]
         rec["released"] = t_release
         rec["marks"]["drag"] = [t_press, t_release]
         box = point.get("box") or {}
@@ -919,6 +1012,129 @@ class Driver:
                                      box.get("width", 0) * self.scale, box.get("height", 0) * self.scale],
                        "template": str(template) if template else None}
         self._close(step, rec, self._wait(step, rec))
+
+    def _file_drag(self, step, rec):
+        """A file carried from the file window onto the page, as
+        probe_file_window.py carries it: the window shown over the page, as
+        a window manager raises a window; the pointer to the file's icon; the
+        screen grabbed there without the cursor (what the drag's image is
+        read against); the press, the moves past GTK's drag threshold, the
+        glide to the drop, the release. A second connection to the display
+        logs the drag image's window, the pointer and the cursor from before
+        the window shows to FILE_WATCHED_AFTER past the release
+        (xsession.WindowWatch), which take_scores reads (file_drags). Then
+        the window goes back under the page, as a window manager puts it when
+        the page is clicked, and the keyboard back to Chrome."""
+        desk = self.on_desktop("the file window")
+        tgt = step.get("target") or {}
+        drop = self.resolve(step.get("drop"), step.get("drop_at"))
+        ex, ey = self.screen(drop["x"], drop["y"])
+        wx, wy, ww, wh = desk.files_rect()
+        clear = FILE_DROP_CLEAR_PX
+        if wx - clear <= ex <= wx + ww + clear and wy - clear <= ey <= wy + wh + clear:
+            raise TakeFailed(f"{step.get('name')}: the drop ({ex:.0f}, {ey:.0f}) is within {clear} px of the file "
+                             f"window {[wx, wy, ww, wh]}")
+        self._open(rec)
+        if self.mode == "record":
+            step.setdefault("shown", FILES_SHOWN)
+            step.setdefault("rest", REST)
+            step.setdefault("drag_glide", FILE_DRAG_SECONDS)
+            step.setdefault("settle", FILE_SETTLE)
+        result: dict = {"item": {"box": desk.file_box(tgt.get("file"))}}
+        watch, done = None, False
+        try:
+            watch = desk.watch()
+            shown = desk.show_files()
+            rec["start"] = shown
+            rec["marks"]["shown"] = [shown, shown]
+            sleep_until(shown + float(step["shown"]))
+            sx, sy = desk.point(tgt)
+            point = self.css_of(sx, sy)
+            if self.mode == "record":
+                step["glide"] = glide_seconds(self._distance_css(point))
+            self._glide_to(point, float(step["glide"]), rec)
+            sleep_until(rec["marks"]["glide"][1] + float(step["rest"]))
+            grabbed = now()
+            result["reference_png"] = str(desk.grab(self.work / f"drag-{rec['index']}-reference.png"))
+            if self.mode == "record":
+                step["grab"] = planned(now() - grabbed, WAIT_MARGIN)
+            sleep_until(grabbed + float(step.get("grab") or 0.0))
+            t_press = self.pointer.press(1)
+            result["press"] = rec["acted"] = t_press
+            # Past GTK's drag threshold, as a hand starts a drag.
+            for k in range(1, THRESHOLD_MOVES + 1):
+                sleep_until(t_press + k * THRESHOLD_SECONDS)
+                self.pointer.move(sx + THRESHOLD_STEP[0] * k, sy + THRESHOLD_STEP[1] * k)
+            lifted = (sx + THRESHOLD_STEP[0] * THRESHOLD_MOVES, sy + THRESHOLD_STEP[1] * THRESHOLD_MOVES)
+            t0, t1 = self.pointer.glide(eased_line(lifted, (ex, ey)), float(step["drag_glide"]))
+            rec["marks"]["drag_glide"] = [t0, t1]
+            sleep_until(t1 + float(step["settle"]))
+            t_release = self.pointer.release(1)
+            result["release"] = rec["released"] = t_release
+            rec["marks"]["drag"] = [t_press, t_release]
+            sleep_until(t_release + FILE_WATCHED_AFTER)
+            done = True
+        finally:
+            if watch is not None:
+                watch.stop()
+                result.update(window_log=watch.log, watch_pointer=watch.pointer, watch_cursor=watch.cursor,
+                              watch_error=watch.error, watch_cursor_error=watch.cursor_error)
+            try:
+                hidden = desk.hide_files()
+                rec["marks"]["hidden"] = [hidden, hidden]
+            except Exception as exc:
+                if done:
+                    raise TakeFailed(f"{step.get('name')}: the file window stays over the page: {exc!r}") from None
+                # The drag's own failure is what the step says; this is kept beside it.
+                rec["hide_error"] = repr(exc)[:300]
+        self.file_drags[rec["index"]] = {"result": result, "watch": watch}
+        rec["drag"] = {"how": "file", "from": [sx, sy], "to": [ex, ey], "source_px": result["item"]["box"],
+                       "template": None}
+        self._close(step, rec, self._wait(step, rec))
+
+    def _do_key(self, step, rec):
+        """X keysyms pressed together and released where the keyboard is
+        (Delete, with a connection selected): never Enter or Escape."""
+        names = [str(name) for name in step.get("keys") or []]
+        if not names:
+            raise TakeFailed(f"{step.get('name')}: a key step names no key")
+        if any(name in REFUSED_KEYS for name in names):
+            raise TakeFailed(f"{step.get('name')}: Enter and Escape are keys, and a take clicks instead")
+        self._open(rec)
+        t0 = now()
+        t1 = self.keyboard.chord(*names)
+        rec["start"], rec["acted"] = t0, t0
+        rec["marks"]["key"] = [t0, t1]
+        self._close(step, rec, self._wait(step, rec))
+
+    def _do_follow(self, step, rec):
+        """The tab the step before's click opened (a link to a new tab)
+        becomes the driver's page, by the step's own wait (_followed): no
+        input of its own."""
+        was = self.page.evaluate(WINDOW_JS)
+        rec["start"] = self._open(rec)
+        done = self._wait(step, rec, read=lambda: self._followed(step, was))
+        rec["followed"] = rec.get("checked")
+        self._close(step, rec, done)
+
+    def _followed(self, step: dict, was: dict):
+        """A follow's check: the newest tab besides the page whose path
+        starts with the step's *path*, loaded and shown (Chrome's kiosk
+        window shows its newest tab) in the window the page showed in; the
+        driver's page from then on. Else what keeps it."""
+        path = step["path"]
+        pages = self.page.context.pages
+        tabs = [p for p in pages if p is not self.page and urlsplit(p.url or "").path.startswith(path)]
+        if not tabs:
+            return NotYet(f"no tab at {path}: {[p.url for p in pages]}")
+        seen = tabs[-1].evaluate(WINDOW_JS)
+        if seen.get("ready") != "complete" or seen.get("visibility") != "visible":
+            return NotYet(f"the tab at {path} reads {seen}")
+        moved = {key: [was.get(key), seen.get(key)] for key in SAME_WINDOW if was.get(key) != seen.get(key)}
+        if moved:
+            raise TakeFailed(f"the tab at {path} shows elsewhere than the page did: {moved}")
+        self.page = tabs[-1]
+        return {"url": tabs[-1].url, "window": seen}
 
     def _do_type(self, step, rec):
         keys = step.get("keys", step.get("text") or "")
@@ -1087,8 +1303,9 @@ class Driver:
         """In a recording, a target whose point lies beside its list's
         visible part (above or below it), and so not on the target, is
         brought into view first, by a reveal of its own, which a play does
-        again as recorded. A target its point is on stays as it is."""
-        if self.mode != "record" or not tgt or "spot" in tgt:
+        again as recorded. A target its point is on stays as it is, and so
+        does one off the page."""
+        if self.mode != "record" or not tgt or "selector" not in tgt:
             return
         loc = self.locator(tgt)
         try:
@@ -1164,18 +1381,65 @@ class Driver:
                              "hold": hold})
 
     def click(self, tgt: dict, *, name: str | None = None, at=(0.5, 0.5), tooltip: bool | str = False,
-              wait=None, hold: float = HOLD_RESULT) -> dict:
+              clicks: int = 1, wait=None, hold: float = HOLD_RESULT) -> dict:
+        """*clicks*: 3 selects the whole text of the field clicked, which
+        what is typed next replaces."""
         self._reveal_first(tgt, at)
-        return self.perform({"kind": "click", "name": name or f"click {tgt['name']}", "target": tgt,
-                             "at": list(at), "tooltip": tooltip_spec(tooltip), "press": CLICK_PRESS,
-                             "wait": wait_spec(wait), "hold": hold})
+        step = {"kind": "click", "name": name or f"click {tgt['name']}", "target": tgt, "at": list(at),
+                "tooltip": tooltip_spec(tooltip), "press": CLICK_PRESS, "wait": wait_spec(wait), "hold": hold}
+        if clicks != 1:
+            step["clicks"] = int(clicks)
+        return self.perform(step)
 
     def drag(self, source: dict, drop: dict, *, name: str | None = None, at=(0.5, 0.5), drop_at=(0.5, 0.5),
-             how: str = "pointer", tooltip: bool | str = False, wait=None, hold: float = HOLD_RESULT) -> dict:
+             how: str = "pointer", keys=(), tooltip: bool | str = False, wait=None,
+             hold: float = HOLD_RESULT) -> dict:
+        """*keys*: X keysyms held from before the press to after the
+        release (Shift_L, for the canvas's selection box)."""
         self._reveal_first(source, at)
-        return self.perform({"kind": "drag", "name": name or f"drag {source['name']} to {drop['name']}",
-                             "target": source, "at": list(at), "drop": drop, "drop_at": list(drop_at),
-                             "how": how, "tooltip": tooltip_spec(tooltip), "wait": wait_spec(wait),
+        step = {"kind": "drag", "name": name or f"drag {source['name']} to {drop['name']}", "target": source,
+                "at": list(at), "drop": drop, "drop_at": list(drop_at), "how": how,
+                "tooltip": tooltip_spec(tooltip), "wait": wait_spec(wait), "hold": hold}
+        if keys:
+            step["keys"] = list(keys)
+        return self.perform(step)
+
+    def drag_file(self, file_name: str, drop: dict, *, name: str | None = None, drop_at=(0.5, 0.5), wait=None,
+                  hold: float = HOLD_RESULT) -> dict:
+        """The file *file_name* carried from the file window the scene's
+        setup opened (desktop.Desktop.open_files) onto *drop* (_file_drag)."""
+        return self.perform({"kind": "drag", "how": "file",
+                             "name": name or f"drag {file_name} from the file window to {drop['name']}",
+                             "target": {"file": file_name, "name": f"{file_name} in the file window"},
+                             "drop": drop, "drop_at": list(drop_at), "wait": wait_spec(wait), "hold": hold})
+
+    def choose_file(self, place: str, file_name: str, *, name: str | None = None, wait=None,
+                    hold: float = HOLD_RESULT) -> dict:
+        """In Chrome's file dialog, which the step before opened and waited
+        for (the builtin check dialog_open), the folder *place* clicked in
+        its places, then the one file it lists, *file_name*, then Open, each
+        read off the screen by the wait before it; then the page's own check
+        *wait* (its name *name*)."""
+        self.click({"dialog": "place", "place": place, "name": f"{place} in the file dialog's places"},
+                   name=f"open {place} in the file dialog",
+                   wait={"check": "dialog_in", "args": {"place": place, "rows": 1}, "limit": DIALOG_LIMIT})
+        self.click({"dialog": "row", "row": 0, "name": f"{file_name} in {place}"}, name=f"choose {file_name}",
+                   wait={"check": "dialog_row_selected", "args": {"row": 0}, "limit": DIALOG_LIMIT})
+        self.click({"dialog": "open", "name": "the file dialog's Open"}, name="Open",
+                   wait={"check": "dialog_closed", "args": {}, "limit": DIALOG_LIMIT}, hold=0.0)
+        return self.perform({"kind": "wait", "name": name or f"{file_name} opened", "wait": wait_spec(wait),
+                             "hold": hold})
+
+    def key(self, *keys: str, name: str | None = None, wait=None, hold: float = HOLD_RESULT) -> dict:
+        """X keysyms *keys* pressed together and released (Delete)."""
+        return self.perform({"kind": "key", "name": name or f"press {'+'.join(keys)}", "keys": list(keys),
+                             "wait": wait_spec(wait), "hold": hold})
+
+    def follow(self, path: str, *, name: str | None = None, hold: float = 0.0) -> dict:
+        """The tab a link opened, at *path* (its start), the driver's page
+        from now on (_do_follow)."""
+        return self.perform({"kind": "follow", "name": name or f"the tab at {path}", "path": path,
+                             "wait": {"check": "followed", "args": {"path": path}, "limit": FOLLOW_LIMIT},
                              "hold": hold})
 
     def type(self, text: str, *, name: str | None = None, rate: float = TYPE_RATE, code: bool = False,
@@ -1241,33 +1505,63 @@ class Driver:
         self.records[-1]["ready"] = self.ready_at
 
 
-def _viewport_settled(page, args: dict):
+def _viewport_settled(page, args: dict, d=None):
     from ..utils.capture_waits import settled_viewport
 
     return settled_viewport(page, timeout_ms=int(args.get("timeout_ms", 15000))) or True
 
 
-def _no_tooltip(page, args: dict):
+def _no_tooltip(page, args: dict, d=None):
     from ..utils import tooltips_on_screen
 
     tips = tooltips_on_screen(page)
     return True if tips == [] else NotYet(f"tooltips on screen: {[tip.get('text') for tip in tips]}")
 
 
-def _no_toast(page, args: dict):
+def _no_toast(page, args: dict, d=None):
     """No toast on screen: a scene ends on this, since a toast that leaves
     during the last hold would be all its last frame differs by."""
     toasts = page.evaluate(TOASTS_JS)
     return True if not toasts else NotYet(f"toasts on screen: {toasts}")
 
 
-def _nothing(page, args: dict):
+def _nothing(page, args: dict, d=None):
     return True
+
+
+def _gap(page, args: dict, d=None):
+    """A step the recorder cannot make with real input yet (Chrome draws
+    the popup it needs outside the page): it fails at once, saying what is
+    missing (*what*) and the real way to make it (*real_way*), so a dry take
+    notes it and goes on and a take stops there."""
+    raise TakeFailed(f"GAP: {args.get('what')}; the real way: {args.get('real_way')}")
+
+
+def _dialog_open(page, args: dict, d=None):
+    """Chrome's file dialog open on the home and still, its places, its list
+    and its Open button read off the screen (desktop.Desktop.dialog_open)."""
+    return d.on_desktop("Chrome's file dialog").dialog_open()
+
+
+def _dialog_in(page, args: dict, d=None):
+    """The file dialog in the folder *place*, its list holding *rows* rows."""
+    return d.on_desktop("Chrome's file dialog").dialog_in(args["place"], int(args["rows"]))
+
+
+def _dialog_row_selected(page, args: dict, d=None):
+    """The file dialog's row *row* selected, and its Open button whole."""
+    return d.on_desktop("Chrome's file dialog").dialog_row_selected(int(args["row"]))
+
+
+def _dialog_closed(page, args: dict, d=None):
+    """Chrome's file dialog gone from the screen."""
+    return d.on_desktop("Chrome's file dialog").dialog_closed()
 
 
 #: Checks every scene has.
 BUILTIN_CHECKS = {"viewport_settled": _viewport_settled, "no_tooltip": _no_tooltip, "no_toast": _no_toast,
-                  "nothing": _nothing}
+                  "nothing": _nothing, "gap": _gap, "dialog_open": _dialog_open, "dialog_in": _dialog_in,
+                  "dialog_row_selected": _dialog_row_selected, "dialog_closed": _dialog_closed}
 
 
 # --- action files and the times of a take ------------------------------------------

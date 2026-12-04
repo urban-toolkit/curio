@@ -154,6 +154,7 @@ def run_take(cls, k: int, actions: dict | None, xs, pw, out: Path, work: Path, f
     it keeps no action file."""
     from . import check, chrome, take_scores
     from . import frames as fr
+    from .desktop import Desktop
     from .xsession import Keyboard, Pointer, Recorder, grab_frame
 
     scene = cls()
@@ -174,7 +175,11 @@ def run_take(cls, k: int, actions: dict | None, xs, pw, out: Path, work: Path, f
     if problems is not None:
         problems.grab = lambda path: grab_frame(xs, path)
     pointer.move(xs.size[0] - 8, xs.size[1] - 8)
-    ctx = SimpleNamespace(frontend=frontend, backend=backend, username=f"guide{cls.name}{k}", token=None, notes={})
+    # Chrome's file dialog and the file window, which a setup fills off
+    # camera and the driver reaches with real input.
+    desktop = Desktop(xs, take_work, logs)
+    ctx = SimpleNamespace(frontend=frontend, backend=backend, username=f"guide{cls.name}{k}", token=None, notes={},
+                          desktop=desktop)
     info["notes"] = ctx.notes
     mkv = take_work / "raw.mkv"
     recorder = context = page = d = None
@@ -186,12 +191,14 @@ def run_take(cls, k: int, actions: dict | None, xs, pw, out: Path, work: Path, f
         context.add_init_script(f"window.__CURIO_BACKEND_URL__ = {json.dumps(backend)};")
         page = context.pages[0] if context.pages else context.new_page()
         check.watch_console(page, info["console"])
+        # A tab a link opens on camera (driver.Driver.follow) is watched too.
+        context.on("page", lambda tab: check.watch_console(tab, info["console"]))
         info["window_placed"] = chrome.fill_screen(xs).get("placed")
         t0 = time.monotonic()
         scene.setup(page, ctx)
         info["setup_seconds"] = round(time.monotonic() - t0, 1)
         info["window_placed_after_setup"] = chrome.fill_screen(xs).get("placed")
-        window = page.evaluate("() => ({innerWidth, innerHeight, devicePixelRatio, screenX, screenY})")
+        window = page.evaluate(drv.WINDOW_JS)
         info["window"] = window
         if (window["innerWidth"], window["innerHeight"], window["devicePixelRatio"]) != (cls.css[0], cls.css[1], SCALE):
             raise drv.TakeFailed(f"the page is {window['innerWidth']}x{window['innerHeight']} at "
@@ -200,7 +207,7 @@ def run_take(cls, k: int, actions: dict | None, xs, pw, out: Path, work: Path, f
         info["calibration"] = cal
         d = drv.Driver(page, pointer, keyboard, scene=scene, mode=mode, origin=cal["origin"], scale=SCALE,
                        css_size=cls.css, video=cls.video, stills=take_out / "stills", work=take_work,
-                       problems=problems)
+                       problems=problems, desktop=desktop)
         start = (actions or {}).get("start") or cls.start
         point = d.resolve(start)
         sx, sy = d.screen(point["x"], point["y"])
@@ -233,12 +240,15 @@ def run_take(cls, k: int, actions: dict | None, xs, pw, out: Path, work: Path, f
         _error(info, "take", exc)
         if isinstance(exc, KeyboardInterrupt):
             interrupted = exc
+        # The page the take was on: a tab a follow moved the driver to, else
+        # the first.
+        shown = d.page if d is not None else page
         if problems is not None:
-            problems.take_stopped(exc, page, d)
-        elif page is not None:
+            problems.take_stopped(exc, shown, d)
+        elif shown is not None:
             name = f"failed-{cls.name}.png" if k == 1 else f"failed-{cls.name}-take-{k}.png"
             try:
-                page.screenshot(path=str(out / name), scale="device", caret="initial")
+                shown.screenshot(path=str(out / name), scale="device", caret="initial")
                 info["failed_screenshot"] = name
             except Exception as shot_exc:
                 _error(info, "failed screenshot", shot_exc)
@@ -254,6 +264,10 @@ def run_take(cls, k: int, actions: dict | None, xs, pw, out: Path, work: Path, f
                 context.close()
             except Exception as exc:
                 _error(info, "close", exc)
+        try:
+            info["desktop"] = desktop.close()
+        except Exception as exc:
+            _error(info, "desktop close", exc)
         info["scene_notes"] = scene.notes
         info["console"] = info["console"][-CONSOLE_KEPT:]
         if d is not None and mode == "record" and problems is None:
@@ -273,7 +287,7 @@ def run_take(cls, k: int, actions: dict | None, xs, pw, out: Path, work: Path, f
                     info["scores"] = take_scores.score_take(
                         mkv, info.get("recorder"), logs, size=xs.size, began=d.began,
                         finished=d.finished or ended, records=d.records, shots=d.shots, origin=d.origin,
-                        pointer_log=pointer.log, **dry)
+                        pointer_log=pointer.log, file_drags=d.file_drags, **dry)
             except Exception as exc:
                 _error(info, "scores", exc)
             try:

@@ -676,12 +676,24 @@ class DragImageCheck:
         )
 
 
-def lines(result: dict) -> dict[str, bool]:
-    """The probe's pass lines."""
-    image = result.get("drag_image") or {}
+def drag_image_shown(image: dict) -> bool:
+    """Whether DragImageCheck's read of a drag (its ``drag_image``) shows
+    the drag's image from lift to drop: its window found and logged with no
+    gap over IMAGE_GAP_MAX_S until the release, never farther than
+    NEAR_POINTER_PX from the pointer, and every one of at least
+    FRAMES_AWAY_MIN readable frames off the file's icon showing it. The
+    probe's line and a take's drag score (take_scores) both read it."""
     gap = image.get("longest_unlogged_s")
     last = image.get("last_logged_after_release_s")
     far = image.get("farthest_from_the_pointer_px")
+    return (bool(image.get("window")) and (image.get("frames_away_readable") or 0) >= FRAMES_AWAY_MIN
+            and image.get("misses_away") == 0 and gap is not None and gap <= IMAGE_GAP_MAX_S
+            and last is not None and last >= -0.05 and far is not None and far <= NEAR_POINTER_PX)
+
+
+def lines(result: dict) -> dict[str, bool]:
+    """The probe's pass lines."""
+    image = result.get("drag_image") or {}
     size = image.get("size") or [0, 0]
     cursor = result.get("cursor_over_file_window") or {}
     return {
@@ -692,10 +704,7 @@ def lines(result: dict) -> dict[str, bool]:
         and (result.get("toolkit") or {}).get("toolkit") == "gtk3" and min(size) >= DRAG_WINDOW_MIN,
         "cursor_is_the_theme_arrow_over_the_file_window": cursor.get("over_the_window") is True
         and cursor.get("same") is True,
-        "drag_image_lift_to_drop": bool(image.get("window"))
-        and (image.get("frames_away_readable") or 0) >= FRAMES_AWAY_MIN
-        and image.get("misses_away") == 0 and gap is not None and gap <= IMAGE_GAP_MAX_S
-        and last is not None and last >= -0.05 and far is not None and far <= NEAR_POINTER_PX,
+        "drag_image_lift_to_drop": drag_image_shown(image),
         "drop_lands": bool(result.get("landed")),
     }
 

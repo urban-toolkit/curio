@@ -255,9 +255,10 @@ class Problems:
         """The pointer rests on the step's target, its tooltip waited for,
         before the press: a tooltip card or another element over the target
         is soft, and so is an icon-only control under the cursor that no
-        Curio tooltip names."""
+        Curio tooltip names. A target off the page (a spot, a part of
+        Chrome's file dialog, a file in the file window) has none of these."""
         tgt = step.get("target") or {}
-        if not tgt or "spot" in tgt:
+        if "selector" not in tgt:
             return
         found = []
         try:
@@ -530,7 +531,7 @@ class Problems:
         if d is not None and step:
             for key in ("target", "drop"):
                 tgt = step.get(key)
-                if tgt and "spot" not in tgt:
+                if tgt and "selector" in tgt:
                     read(key, lambda tgt=tgt: self._box(d, tgt))
         if kind == "error" and pictures and self.grab is not None:
             read("screen_grab", lambda: self._grab(stem))

@@ -13,6 +13,9 @@ before the file is deleted.
   picture under the cursor, at least DND_ALPHA_MIN opaque, with the ring
   around it read as scores.py reads it, both against the frame before its
   glide (the press has hidden the tooltip that named the source by then);
+  a file carried from the file window carries GTK's drag image, read where
+  its window was logged, against the screen grabbed before the press, as
+  probe_file_window.DragImageCheck reads it (drag_image_shown);
 * page only: at the first and the last hold, the frame equals Chrome's 2x
   screenshot away from the cursor, so nothing but the page is on screen.
 
@@ -173,13 +176,34 @@ class DragImageUnderCursor:
         return {"alpha": round(alpha, 3), "shown": alpha >= DND_ALPHA_MIN, "ring": ring, "ring_box": where}
 
 
+def file_drag_entry(rec: dict, reader, image: dict) -> dict:
+    """A file drag's score, in the keys every drag's has, from its
+    DragImageCheck (*reader*, None when the take kept no watch of it) and
+    what it read (*image*)."""
+    from .probe_file_window import drag_image_shown
+
+    landed = rec.get("passed") is not None
+    return {"step": rec["index"], "name": rec.get("name"), "how": "file",
+            "frames_read": image.get("frames_away_readable") or 0, "misses": image.get("misses_away"),
+            "missed_frames": [m["frame"] for m in image.get("missed_at") or []][:12],
+            "base_found": reader is not None and reader.base is not None,
+            "least": image.get("fewest_pixels_away"), "ring_most_pixels": image.get("most_ring_changed_away"),
+            "landed": landed, "drag_image": image, "passes": drag_image_shown(image) and landed}
+
+
 def score_take(mkv: Path, recorder: dict | None, logs: Path, *, size, began: float, finished: float,
                records: list[dict], shots: dict, origin, pointer_log: list, detail: bool = False,
-               excluded=()) -> dict:
+               excluded=(), file_drags: dict | None = None) -> dict:
     """Every score of one take, from its lossless recording *mkv*. A dry
     take's asks for the *detail* (every gap over GAP_MS_MAX, each glide's
     pace) and names the windows its captures took (*excluded*, [t0, t1] on
-    the frames' clock), which the gaps leave out as they leave out cuts."""
+    the frames' clock), which the gaps leave out as they leave out cuts.
+    *file_drags*: each file drag's watch of the screen, by its step's index
+    (driver.Driver.file_drags)."""
+    from types import SimpleNamespace
+
+    from .probe_file_window import DragImageCheck
+
     times, clock = check.recording_times(mkv, recorder, logs)
     got = frame_size(mkv)
     out: dict = {"clock": clock["clock"], "frames": len(times),
@@ -193,11 +217,20 @@ def score_take(mkv: Path, recorder: dict | None, logs: Path, *, size, began: flo
 
     shot_frames = {label: last_before(times, info["at"][0]) for label, info in shots.items()}
     plans = []
+    file_checks = []
     for rec in records:
         if not rec.get("drag") or "drag" not in rec["marks"]:
             continue
         t_press, t_release = rec["marks"]["drag"]
         info = rec["drag"]
+        if info["how"] == "file":
+            # GTK's drag image, read as probe_file_window reads it.
+            kept = (file_drags or {}).get(rec["index"])
+            reader = None
+            if kept is not None:
+                reader = DragImageCheck(SimpleNamespace(result=kept["result"], watch=kept["watch"]))
+            file_checks.append({"rec": rec, "reader": reader, "result": (kept or {}).get("result") or {}})
+            continue
         # The page the drag starts from: the frame before the press, or for a
         # drag and drop the frame before its glide, the button held still,
         # where the tooltip that named an icon-only source is gone (the
@@ -240,9 +273,17 @@ def score_take(mkv: Path, recorder: dict | None, logs: Path, *, size, began: flo
                     row = plan["scorer"].row(frame, plan["base_frame"], (entry[1], entry[2]))
                     if row is not None:
                         plan["rows"].append({**row, "frame": i, "t": round(times[i] - plan["rec"]["marks"]["drag"][0], 3)})
+        for item in file_checks:
+            if item["reader"] is not None:
+                item["reader"].see(i, times[i], frame)
 
     out["glide_pace"] = glide_pace(times, crcs, glides, detail=detail)
     drags = []
+    for item in file_checks:
+        if item["reader"] is not None:
+            item["reader"].finish(times, crcs)
+        image = item["result"].get("drag_image") or {"window": None, "why": "the take kept no watch of this drag"}
+        drags.append(file_drag_entry(item["rec"], item["reader"], image))
     for plan in plans:
         rows = plan["rows"]
         misses = [r["frame"] for r in rows if not r.get("shown")]
@@ -254,7 +295,7 @@ def score_take(mkv: Path, recorder: dict | None, logs: Path, *, size, began: flo
                       "ring_most_pixels": max(rings) if rings else None,
                       "landed": plan["rec"].get("passed") is not None,
                       "passes": bool(rows) and len(rows) >= 3 and not misses and plan["rec"].get("passed") is not None})
-    out["drags"] = drags
+    out["drags"] = sorted(drags, key=lambda entry: entry["step"])
     for label in shots:
         page_only.setdefault(label, {"error": "no frame before the screenshot"})
     out["page_only"] = {**page_only, "max": PAGE_ONLY_SHARE_MAX,

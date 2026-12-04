@@ -603,6 +603,14 @@ class XServer:
         win.configure(x=x, y=y, width=width, height=height, border_width=0, stack_mode=X.Above)
         self.display.sync()
 
+    def lower(self, window_id: int) -> None:
+        """What a window manager does when another window is raised over
+        *window_id*: it goes below every other window, where Chrome's, over
+        the whole screen, hides it. It stays mapped where it is."""
+        win = self.display.create_resource_object("window", window_id)
+        win.configure(stack_mode=X.Below)
+        self.display.sync()
+
     def toplevel(self, window_id: int) -> int:
         """The top-level window, a child of the root, that holds *window_id*."""
         root = self.display.screen().root.id
@@ -847,6 +855,29 @@ class Keyboard:
             time.sleep(0.02)
         t = time.monotonic()
         self.log.append([t, "+".join(names)])
+        return t
+
+    def down(self, *names: str) -> float:
+        """Press the keys of the X keysyms *names* in order and hold them, as
+        a hand holds Shift through a drag, until up(). Logged as the names
+        joined by + and " down". Returns when the X server has them."""
+        codes = [self.code_for(name) for name in names]
+        for code in codes:
+            xtest.fake_input(self.d, X.KeyPress, code)
+            self.d.sync()
+        t = time.monotonic()
+        self.log.append([t, "+".join(names) + " down"])
+        return t
+
+    def up(self, *names: str) -> float:
+        """Release the keys of the X keysyms *names*, the other way round from
+        down(). Logged as the names joined by + and " up"."""
+        codes = [self.code_for(name) for name in names]
+        for code in reversed(codes):
+            xtest.fake_input(self.d, X.KeyRelease, code)
+            self.d.sync()
+        t = time.monotonic()
+        self.log.append([t, "+".join(names) + " up"])
         return t
 
     def key_for(self, ch: str) -> tuple[int, bool]:
