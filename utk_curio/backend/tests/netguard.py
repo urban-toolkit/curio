@@ -46,14 +46,14 @@ the backend health polls, and the Playwright stack all talk to 127.0.0.1.
 - **The browser.** Playwright's Chromium is its own process and still reaches
   whatever a page asks for.
 
-Opting out, by marker:
-
-- ``@pytest.mark.externalapi`` - may reach the network; **deselected by
-  default**, needs ``--longrun``. The marker predates this module (it was wired
-  into ``pytest_configure`` and applied to nothing); this gives it teeth.
-- ``@pytest.mark.contract`` - reaches a real third party on purpose and **runs
-  in CI**, because it is written so that unreachability is a skip and only a
-  changed response shape is a failure.
+**There is no way out.** No mark, flag or option lifts the guard for a test,
+because no test downloads anything from an outside site: what a test needs is
+made or recorded before the run. A test that needs a site's answer injects a
+fake transport, or reads an answer recorded with
+``scripts/record_discovery_fixtures.py`` (``test_discovery/fixtures/``), and a
+missing recording fails the test. The ``contract`` and ``externalapi`` marks
+stay registered and lift nothing. Beyond loopback, the guard lets through only
+the hosts an operator declares to be this machine (``_extra_allowed_hosts``).
 """
 
 from __future__ import annotations
@@ -68,12 +68,6 @@ _LOCAL_NAMES = frozenset(
     {"", "localhost", "localhost.localdomain", "ip6-localhost", "ip6-loopback"}
 )
 
-_MARKERS = ("externalapi", "contract")
-
-# Flipped per test by the autouse fixture. Module-level rather than passed
-# around because the patch sites are socket's own functions, which any thread
-# in the process may call - the backend serves threaded under test.
-_allowed = False
 _installed = False
 _originals: dict = {}
 
@@ -88,8 +82,8 @@ def _extra_allowed_hosts() -> frozenset[str]:
     ``CURIO_E2E_HOST`` is read because the e2e harness parameterises the stack's
     hostname (``shards.py`` defaults it to ``localhost``, but a container run
     may set it to something else, and that target is still this machine).
-    ``CURIO_TEST_NET_ALLOW`` is the escape hatch, so a deployment quirk never
-    needs a code change here.
+    ``CURIO_TEST_NET_ALLOW`` lists any other names this machine goes by, so a
+    deployment quirk never needs a code change here. No CI job sets it.
     """
     hosts = {h.strip().lower() for h in os.environ.get("CURIO_TEST_NET_ALLOW", "").split(",")}
     e2e_host = (os.environ.get("CURIO_E2E_HOST") or "").strip().lower()
@@ -133,15 +127,15 @@ def _is_local(host) -> bool:
 
 def _deny(host, what: str) -> "NetworkAccessDenied":
     return NetworkAccessDenied(
-        f"{what} to {host!r} was blocked: tests must not reach the network. "
-        f"Inject a fake transport (see utk_curio/backend/tests/netguard.py), or "
-        f"mark the test @pytest.mark.contract (runs in CI, skips when "
-        f"unreachable) or @pytest.mark.externalapi (needs --longrun)."
+        f"{what} to {host!r} was blocked: tests must not reach the network, and "
+        f"nothing lets one. Inject a fake transport, or read a recorded answer: "
+        f"scripts/record_discovery_fixtures.py records a site's answers before "
+        f"the run. See utk_curio/backend/tests/netguard.py."
     )
 
 
 def _check(host, what: str) -> None:
-    if _allowed or _is_local(host):
+    if _is_local(host):
         return
     raise _deny(host, what)
 
@@ -181,13 +175,3 @@ def install() -> None:
     socket.create_connection = create_connection
     socket.getaddrinfo = getaddrinfo
     _installed = True
-
-
-def set_allowed(value: bool) -> None:
-    global _allowed
-    _allowed = value
-
-
-def allowed_by(node) -> bool:
-    """True when *node* carries a marker that opts out of the guard."""
-    return any(node.get_closest_marker(name) is not None for name in _MARKERS)
