@@ -2047,12 +2047,12 @@ describe('Behavior hooks — NodeBehaviorHook contract conformance', () => {
           resampleMethod: 'nearest',
         });
         // The database the raster went into is the one the grammar's map reads,
-        // and the map gets the raster at its own extent, outlined so autk-map
-        // can place a map that starts with it.
+        // and the map gets the raster as it is, at its own extent, by which
+        // autk-map places a map that starts with it (autkRasters.test.ts).
         expect(resolved[0]?.loadGeoTiff).toBeDefined();
         expect(mapLayer.bbox).toEqual([-9785700, 5106000, -9781700, 5110000]);
+        expect(mapLayer.features).toHaveLength(1);
         expect(mapLayer.features[0].geometry).toBeNull();
-        expect(mapLayer.features[1].geometry.type).toBe('Polygon');
         expect(setOutput.mock.calls.map((c: any[]) => c[0]?.code)).toContain('success');
       });
 
@@ -2146,7 +2146,7 @@ describe('Behavior hooks — NodeBehaviorHook contract conformance', () => {
         }
       }
 
-      test('a heatmap the data section builds is drawn as every raster is: framed, its cells opaque, its band named as it was made', () => drawingHeatmaps('density', async (drawn) => {
+      test('a heatmap the data section builds is drawn as every raster is: at its own extent, its cells opaque, its band named as it was made', () => drawingHeatmaps('density', async (drawn) => {
         const interpretCode = jest.fn(
           (_unresolved, _code, _input, _inputTypes, cb) =>
             cb({ stdout: [], stderr: '', output: { path: 'art-heat', dataType: 'list' } }),
@@ -2182,11 +2182,11 @@ describe('Behavior hooks — NodeBehaviorHook contract conformance', () => {
         expect(drawn.spec.map.layerRefs).toEqual([
           { dataRef: 'density', getFnv: 'count.readings', transferFunction: { opacityMin: 1, opacityMax: 1 } },
         ]);
-        // The map reads it at its own extent, outlined, its band labelled as
+        // The map reads it as it is, at its own extent, its band labelled as
         // the heatmap made it, which `count.readings` names.
         expect(drawn.raster.bbox).toEqual(HEAT_BBOX);
+        expect(drawn.raster.features).toHaveLength(1);
         expect(drawn.raster.features[0].geometry).toBeNull();
-        expect(drawn.raster.features[1].geometry.type).toBe('Polygon');
         expect(drawn.raster.features[0].properties.bands).toEqual([{ id: 'band_1', label: 'count_readings' }]);
         expect(setOutput.mock.calls.map((c: any[]) => c[0]?.code)).toContain('success');
       }));
@@ -2208,7 +2208,7 @@ describe('Behavior hooks — NodeBehaviorHook contract conformance', () => {
           outputTableName: 'density', sourceCrs: 'EPSG:3395', maxRasterCells: 6,
         }));
         expect(drawn.raster.features[0].properties.bands).toEqual([{ id: 'band_1', label: 'count_readings' }]);
-        expect(drawn.raster.features[1].geometry.type).toBe('Polygon');
+        expect(drawn.raster.features).toHaveLength(1);
       }));
 
       test('a raster too large to load is not drawn, and the node says to crop it', async () => {
@@ -2303,7 +2303,7 @@ describe('Behavior hooks — NodeBehaviorHook contract conformance', () => {
       // (compileDataSpecToAutkDbJs): in its envelope, the list's one item in
       // the `dict` envelope /get answers it in. 4 columns by 3 rows of 5.5 by
       // 5 km over Niterói, rows from south to north, two of its bands.
-      test('a GeoTIFF the data section loads is drawn as every raster is: framed, its cells opaque, its bands named as they were read', async () => {
+      test('a GeoTIFF the data section loads is drawn as every raster is: at its own extent, its cells opaque, its bands named as they were read', async () => {
         const bbox = [-4802000, -2604000, -4780000, -2589000];
         const bands = [{ id: 'band_1', label: 'band_1' }, { id: 'band_2', label: 'band_2' }];
         const wire = (values: number[]) => ({ float32le: Buffer.from(Float32Array.from(values).buffer).toString('base64') });
@@ -2400,11 +2400,11 @@ describe('Behavior hooks — NodeBehaviorHook contract conformance', () => {
             dataRef: 'lst', getFnv: 'band_2', colorMapInterpolator: 'interpolateYlOrRd',
             transferFunction: { opacityMin: 1, opacityMax: 1 },
           }]);
-          // The map reads it at its own extent, outlined so a map that starts
-          // with it is placed, its bands named as they were read.
+          // The map reads it as it is, at its own extent, by which a map that
+          // starts with it is placed, its bands named as they were read.
           expect(drawn.raster.bbox).toEqual(bbox);
+          expect(drawn.raster.features).toHaveLength(1);
           expect(drawn.raster.features[0].geometry).toBeNull();
-          expect(drawn.raster.features[1].geometry.type).toBe('Polygon');
           expect(drawn.raster.features[0].properties.bands).toEqual(bands);
           expect(setOutput.mock.calls.map((c: any[]) => c[0]?.code)).toContain('success');
         } finally {
