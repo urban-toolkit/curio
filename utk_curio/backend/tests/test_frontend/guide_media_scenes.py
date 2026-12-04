@@ -28,7 +28,7 @@ from .utils import REPO_ROOT
 SCENES = ("canvas", "autark", "shadows", "datacatalog", "build", "lineage", "agentcatalog", "agentattach")
 #: Runs 7 to 9 (guide_media/scenes_b.py).
 SCENES += ("apisettings", "discovery", "modelcatalog", "monitor", "agentresearcher", "agentnodebuilder",
-           "agentdataflowbuilder", "agentsourcepick")
+           "agentdataflowbuilder", "agentsourcepick", "agentskills", "userskills", "agentbuildstogether")
 #: How long the scenes of one run may take in all: the job stops the
 #: container 30 minutes in, and a take needs time after its last step to
 #: score and encode.

@@ -37,6 +37,11 @@ from .scenes import (DRAWER_JS, SCENES, SHOWN_JS, Scene, account, fill, node_box
 MENU_BAR = '[data-curio-menu-bar="true"]'
 
 
+def section_link(path: str) -> str:
+    """A section page's top-bar link to *path* (its Main sections)."""
+    return f'nav[aria-label="Main sections"] a[href="{path}"]'
+
+
 def menu_item(label: str) -> dict:
     """The top bar's menu item *label*, as scenes.menu_item names it: called
     at record time, so this module imports before that helper is merged."""
@@ -223,7 +228,7 @@ class CatalogPage(Scene):
         _wait_for_webfont(page)
 
     def open_page(self, d) -> None:
-        d.click(T(f'{MENU_BAR} a[href="{self.LINK}"]', self.LINK_NAME), name=f"open the {self.LINK_NAME}",
+        d.click(T(section_link(self.LINK), self.LINK_NAME), name=f"open the {self.LINK_NAME}",
                 wait="cards_listed", hold=HOLD_OPENED)
 
     def check_cards_listed(self, page, args):
@@ -1040,5 +1045,393 @@ class AgentSourcePick(PlanScene):
         d.move(T(PLAN_WORDS, "the plan line"), name="rest on the plan line: Ready", hold=HOLD_OPENED)
 
 
+MODAL = '[data-curio-modal-shell="true"]'
+SKILL_DETAILS = f'{MODAL}[aria-label="Skill details"]'
+BROWSE_DRAWER = '[data-curio-browse-drawer="true"]'
+AGENT_DRAWER = '[data-curio-agent-catalog-drawer="true"]'
+SKILL_CARDS = "article[data-skill-name]"
+SKILLS_RAIL = 'aside[aria-label="Filter skills"]'
+#: What agentskills adds to the Dataset Finder and takes out of it.
+ADDED_SKILL = "research-notes"
+REMOVED_SKILL = "data-sources"
+SKILL_LIST = f'{CHAT} [role="listbox"][aria-label="Skills"]'
+REPLY_SKILLS = f"{CHAT} [data-curio-reply-skills]"
+
+
+class AgentSkills(AgentScene):
+    """Skills: the Skill Catalog, an agent's skills changed in its details,
+    and a chat's skills.
+
+    Setup: a fresh account, the scripted model, the Researcher attached to
+    example 17's first map, its replies scripted (an answer, a title); the
+    Projects page.
+
+    Steps: the top bar's Skill Catalog link (still skill-catalog/skills-rail);
+    map-edits' card, its drawer's Used by rested on; its View details (still
+    skill-catalog/skill-details), closed; the logo back to Projects,
+    example 17's card, Open dataflow; the Agent Catalog, the Dataset
+    Finder's details wheeled down to its skills; Add skill, research-notes
+    (still ai-agents/agent-skills-added); Remove data-sources; Restore; the
+    name catalogs opens its details over the agent's, closed; the details
+    and the drawer closed; the Researcher's chat from its badge on the map;
+    "/" typed lists its skills (still ai-agents/slash-list); the first
+    picked; the question typed after it and sent; the reply in; More > Show
+    run details; the reply's skills line (still ai-agents/reply-skills).
+
+    Windows: ai-agents/agent-skills (planned ~25 s; the take as drafted runs
+    longer, so the coordinator picks its span). Stills: the five above.
+
+    Open questions: the chat is the Researcher's, since the Dataset Finder
+    attaches to no node of example 17 here; the plan names the Finder's
+    chat. Restore puts back the Finder's list, research-notes included, so
+    the slash list shows the Researcher's own skills. Example 17 is opened
+    through Projects and not run on camera, so its maps show unrun. The
+    stacked skill details close with their own button (no tooltip).
+    """
+
+    name = "agentskills"
+    take_seconds = 720.0
+    windows = (("ai-agents/agent-skills", 25.0),)
+
+    def setup(self, page, ctx) -> None:
+        from ..utils import script_agent_replies, wait_for_projects_page
+        from ..utils.capture_waits import _wait_for_webfont
+
+        project = example_17(page, ctx, self, [(RESEARCHER, {"kind": "node", "targetId": E17_MAP})], run=False)
+        script_agent_replies(ctx.backend, RESEARCHER_ANSWER, RESEARCHER_TITLE, dataflow=project)
+        self.ids["project"] = project
+        page.goto(f"{ctx.frontend}/projects", wait_until="load")
+        wait_for_projects_page(page, timeout=60000)
+        _wait_for_webfont(page)
+
+    def record(self, d) -> None:
+        finder, finder_coord = DATASET_FINDER[1], DATASET_FINDER[0]
+        details = f'{MODAL}:has([data-curio-agent-skills="true"])'
+        skills = f'{details} [data-curio-agent-skills="true"]'
+        # The Skill Catalog page.
+        d.click(T(section_link("/catalog/skills"), "Skill Catalog"), name="open the Skill Catalog",
+                wait=("cards", {"sel": SKILL_CARDS, "least": 10}), hold=HOLD_OPENED)
+        d.move(BARE, name="rest on a bare spot", hold=REST)
+        d.wait("no_tooltip", name="no tooltip on screen")
+        d.still("skill-catalog/skills-rail", {"rail": SKILLS_RAIL}, name="still of the Skill Catalog and its rail")
+        card = 'article[data-skill-name="map-edits"]'
+        d.click(T(card, "map-edits' card"), name="select map-edits", at=(0.5, 0.3),
+                wait=("shown", {"sel": BROWSE_DRAWER, "says": "Used by"}), hold=HOLD_OPENED)
+        d.move(T(f"{BROWSE_DRAWER} :text-is('Used by')", "Used by"), name="rest on the agents that use it",
+               hold=HOLD_OPENED)
+        d.click(T(f'{card} button:text-is("View details")', "map-edits' View details"), name="map-edits' details",
+                wait=("shown", {"sel": SKILL_DETAILS}), hold=HOLD_OPENED)
+        d.still("skill-catalog/skill-details", {"modal": SKILL_DETAILS}, name="still of map-edits' details")
+        d.click(T(f'{SKILL_DETAILS} > button[aria-label="Close"]', "close the details"), name="close the details",
+                wait=("gone", {"sel": SKILL_DETAILS}), hold=HOLD_RESULT)
+        # Back to Projects, and example 17 opened from its card.
+        d.click(T(f'{MENU_BAR} a[href="/projects"]:has(img[alt="Curio"])', "the Curio logo"), name="back to Projects",
+                wait=("cards", {"sel": f'[data-project-id="{self.ids["project"]}"]', "least": 1}), hold=HOLD_RESULT)
+        d.click(T(f'[data-curio-projects-scroll="true"] [data-project-id="{self.ids["project"]}"]', "example 17's card"),
+                name="select example 17", hold=REST)
+        d.click(T('button:text-is("Open dataflow")', "Open dataflow"), name="Open dataflow",
+                wait=("shown", {"sel": badge(RESEARCHER[1])}), hold=HOLD_OPENED)
+        # The Dataset Finder's skills, in the Agent Catalog.
+        d.click(T(_scenes.CATALOGS.format("Agent Catalog"), "Agent Catalog"), name="open the Agent Catalog",
+                wait=("drawer_open", {"root": AGENT_DRAWER}), hold=HOLD_OPENED)
+        d.click(T(f'{AGENT_DRAWER} article[data-agent-coord="{finder_coord}"] button[aria-label="View {finder} details"]',
+                  f"{finder}'s details"), name=f"open the {finder}'s details", wait=("shown", {"sel": skills}),
+                hold=HOLD_OPENED)
+        d.reveal(T(skills, f"the {finder}'s skills"), at=(0.5, 0, 0, 16), name="wheel down to its skills")
+        d.click(T(f'{skills} button:text-is("Add skill")', "Add skill"), name="Add skill",
+                wait=("shown", {"sel": f'{skills} ul[aria-label="Skills to add to {finder}"]'}), hold=HOLD_RESULT)
+        d.click(T(f'{skills} ul[aria-label="Skills to add to {finder}"] button:has-text("{ADDED_SKILL}")', ADDED_SKILL),
+                name=f"add {ADDED_SKILL}", wait=("shown", {"sel": f'{skills} [data-curio-skill-row="{ADDED_SKILL}"]',
+                                                           "gone": f'{skills} ul[aria-label^="Skills to add"]'}),
+                hold=HOLD_OPENED)
+        d.move(T(f'{skills} [data-curio-skill-row="{ADDED_SKILL}"]', f"{ADDED_SKILL}'s row"),
+               name=f"rest on {ADDED_SKILL}'s row", at=(0.8, 0.5), hold=REST)
+        d.still("ai-agents/agent-skills-added", {"skills": skills}, name="still of the skill added")
+        d.click(T(f'{skills} button[aria-label="Remove {REMOVED_SKILL} from {finder}"]', f"Remove {REMOVED_SKILL}"),
+                name=f"remove {REMOVED_SKILL}", wait=("gone", {"sel": f'{skills} [data-curio-skill-row="{REMOVED_SKILL}"]'}),
+                hold=HOLD_RESULT)
+        d.click(T(f'{skills} button:text-is("Restore")', "Restore"), name="Restore",
+                wait=("shown", {"sel": f'{skills} [data-curio-skill-row="{REMOVED_SKILL}"]',
+                                "gone": f'{skills} [data-curio-skill-row="{ADDED_SKILL}"]'}), hold=HOLD_OPENED)
+        d.click(T(f'{skills} [data-curio-skill-row="catalogs"] button[aria-haspopup="dialog"]', "catalogs"),
+                name="open catalogs' details from its name", wait=("shown", {"sel": SKILL_DETAILS}), hold=HOLD_OPENED)
+        d.click(T(f'{SKILL_DETAILS} > button[aria-label="Close"]', "close catalogs' details"),
+                name="close catalogs' details", wait=("gone", {"sel": SKILL_DETAILS}), hold=HOLD_RESULT)
+        d.click(T(f'{details} > button[aria-label="Close"]', f"close the {finder}'s details"),
+                name=f"close the {finder}'s details", wait=("gone", {"sel": details}), hold=HOLD_RESULT)
+        d.click(T(f'{AGENT_DRAWER} button[aria-label="Close Agent Catalog drawer"]', "close the Agent Catalog"),
+                name="close the Agent Catalog", wait=("drawer_closed", {"root": AGENT_DRAWER}), hold=HOLD_RESULT)
+        # A chat's skills.
+        self.open_chat(d, RESEARCHER)
+        d.click(T(composer(RESEARCHER[1]), "Message Researcher"), name="click into Message Researcher", hold=REST)
+        d.type("/", name="type /", wait=("shown", {"sel": f'{SKILL_LIST} [role="option"]'}), hold=HOLD_OPENED)
+        d.still("ai-agents/slash-list", {"chat": CHAT, "list": SKILL_LIST}, name="still of the skills a / lists")
+        d.click(T(f'{SKILL_LIST} [role="option"]', "the first skill", nth=0), name="pick the first skill",
+                wait=("gone", {"sel": SKILL_LIST}), hold=REST)
+        d.prompt(RESEARCHER_QUESTION, T(SEND, "Send"), name="send it",
+                 wait=("reply_done", {"says": RESEARCHER_ANSWER[-40:], "title": RESEARCHER_TITLE}))
+        self.run_details_on(d)
+        d.move(T(REPLY_SKILLS, "the reply's skills"), name="rest on the reply's skills",
+               wait=("shown", {"sel": REPLY_SKILLS}), hold=HOLD_OPENED)
+        d.still("ai-agents/reply-skills", {"chat": CHAT, "skills": REPLY_SKILLS}, name="still of the reply's skills")
+
+    def check_cards(self, page, args):
+        """At least *least* of *sel*, as many as the read before."""
+        count = page.locator(args["sel"]).count()
+        last, self.state[f"cards:{args['sel']}"] = self.state.get(f"cards:{args['sel']}"), count
+        if count < args["least"] or last != count:
+            return NotYet(f"{count} of {args['sel']}, {last} the read before")
+        return self.steady(page, args["sel"], args["sel"])
+
+    def check_gone(self, page, args):
+        return not page.evaluate(SHOWN_JS, fill(args["sel"], self.ids)) or NotYet(f"{args['sel']} still shows")
+
+
+STREET_TREES = "street-trees"
+#: The worked example's frontmatter as another client might write it
+#: (test_user_skills_e2e): a colon in a plain value and an author field the
+#: format does not define, which the review names as warnings.
+STREET_TREES_FRONTMATTER = (
+    "---\n"
+    f"name: {STREET_TREES}\n"
+    "description: Use this skill when: a dataflow counts or maps the city's street trees\n"
+    "author: parks-team\n"
+    "---\n"
+)
+SKILL_REVIEW = f'{MODAL} [data-curio-skill-review="true"]'
+
+
+def street_trees_zip() -> bytes:
+    """docs/examples/skills/street-trees, zipped as street-trees.zip, its
+    SKILL.md under STREET_TREES_FRONTMATTER (the e2e test's zip)."""
+    import io
+    import zipfile
+    from pathlib import Path
+
+    from ..utils import REPO_ROOT
+
+    folder = Path(REPO_ROOT, "docs", "examples", "skills", STREET_TREES)
+    body = (folder / "SKILL.md").read_text(encoding="utf-8").split("\n---\n", 1)[1]
+    sink = io.BytesIO()
+    with zipfile.ZipFile(sink, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr(f"{STREET_TREES}/SKILL.md", STREET_TREES_FRONTMATTER + body)
+        for path in sorted(folder.rglob("*")):
+            if path.is_file() and path.name != "SKILL.md":
+                archive.writestr(f"{STREET_TREES}/{path.relative_to(folder).as_posix()}", path.read_text(encoding="utf-8"))
+    return sink.getvalue()
+
+
+class UserSkills(AgentScene):
+    """A skill of one's own imported on the Skill Catalog page, stills only.
+
+    Setup: a fresh account on the Skill Catalog page; Import skill opened
+    and street-trees.zip (docs/examples/skills/street-trees, zipped in
+    memory with the e2e test's frontmatter) given to its Files or a zip
+    field, until the review shows: its format warnings, its files and the
+    agents that use it, each ticked.
+
+    Steps: the Researcher unticked, as the e2e test does; still
+    skills-and-agents/skill-import-review; Import; the skill in the grid and
+    in its drawer; its card wheeled into view; still
+    skill-catalog/own-skill-drawer; its View details, resting on Export
+    (not pressed: a download would show Chrome's download bubble).
+
+    Windows: none. Stills: skills-and-agents/skill-import-review (box
+    ``modal``), skill-catalog/own-skill-drawer (boxes ``drawer`` and
+    ``card``).
+
+    Open questions: the file is given off camera (set_input_files), since a
+    real file dialog would be a window of its own; whether the guide wants
+    the Researcher unticked.
+    """
+
+    name = "userskills"
+    video = False
+    take_seconds = 300.0
+
+    def setup(self, page, ctx) -> None:
+        account(page, ctx)
+        page.goto(f"{ctx.frontend}/catalog/skills", wait_until="load")
+        page.locator(SKILL_CARDS).first.wait_for(state="visible", timeout=60000)
+        page.get_by_role("button", name="Import skill").click()
+        page.locator(f'{MODAL} input[aria-label="Skill files"]').set_input_files(
+            files=[{"name": f"{STREET_TREES}.zip", "mimeType": "application/zip", "buffer": street_trees_zip()}])
+        page.locator(SKILL_REVIEW).wait_for(state="visible", timeout=30000)
+
+    def record(self, d) -> None:
+        researcher = f'{SKILL_REVIEW} label:has-text("Researcher") input[type="checkbox"]'
+        d.wait("shown", args={"sel": SKILL_REVIEW, "says": "not in the format"}, name="the review in")
+        d.click(T(researcher, "the Researcher's box"), name="untick the Researcher",
+                wait=("unchecked", {"sel": researcher}), hold=REST)
+        d.move(T("#skill-import-title", "the dialog's title"), name="rest on the dialog's title", hold=REST)
+        d.wait("no_tooltip", name="no tooltip on screen")
+        d.still("skills-and-agents/skill-import-review", {"modal": MODAL}, name="still of the import's review")
+        d.click(T(f'{MODAL} button:text-is("Import")', "Import"), name="Import",
+                wait=("shown", {"sel": BROWSE_DRAWER, "says": "You imported it", "gone": MODAL}), hold=HOLD_RESULT)
+        card = f'article[data-skill-name="{STREET_TREES}"]'
+        d.reveal(T(card, "street-trees' card"), name="wheel to street-trees' card")
+        d.move(BARE, name="rest on a bare spot", hold=REST)
+        d.wait("no_tooltip", name="no tooltip on screen")
+        d.still("skill-catalog/own-skill-drawer", {"drawer": BROWSE_DRAWER, "card": card},
+                name="still of the skill's own drawer")
+        d.click(T(f'{card} button:text-is("View details")', "View details"), name="street-trees' details",
+                wait=("shown", {"sel": SKILL_DETAILS}), hold=HOLD_RESULT)
+        d.move(T(f'{SKILL_DETAILS} button:text-is("Export")', "Export"), name="rest on Export", tooltip=True,
+               hold=HOLD_RESULT)
+
+    def check_unchecked(self, page, args):
+        loc = page.locator(args["sel"])
+        return (loc.count() == 1 and not loc.first.is_checked()) or NotYet(f"{args['sel']} is still ticked")
+
+
+TOGETHER_PROMPT = "Keep the roofs with more than 10,000 sq ft planted and chart how much each plants."
+TOGETHER_TEXT = ("Two nodes after your loader: a Python node that keeps the larger green roofs, and a Vega-Lite "
+                 "histogram of their planted area.")
+TOGETHER_TITLE = "Larger green roofs"
+TOGETHER_RENAME = ", city inventory"
+
+
+def together_plan(loader: str) -> dict:
+    """The Builder's plan after the owner's loader *loader*: a filter, then a
+    chart, wired from the loader by its id."""
+    return {
+        "goal": "Chart how much Chicago's larger green roofs plant.",
+        "nodes": [
+            {"ref": "filter", "nodeType": PYTHON_TYPE, "title": "Larger green roofs",
+             "intent": "Keep the green roofs with more than 10,000 square feet planted."},
+            {"ref": "chart", "nodeType": VEGA_TYPE, "title": "Planted area",
+             "intent": "Draw a histogram of the planted square feet of those roofs."},
+        ],
+        "edges": [{"from": loader, "to": "filter", "toHandle": "in"},
+                  {"from": "filter", "to": "chart", "toHandle": "in"}],
+    }
+
+
+TOGETHER_CONTENT = {
+    "filter": ("# The green roofs with more than 10,000 square feet planted.\n"
+               'df = input_0\nreturn df[df["VEGETATED_SQFT"] > 10000]'),
+    "chart": json.dumps({
+        "$schema": "https://vega.github.io/schema/vega-lite/v6.json",
+        "mark": "bar",
+        "encoding": {"x": {"field": "VEGETATED_SQFT", "type": "quantitative", "bin": {"maxbins": 20},
+                           "title": "Planted area (sq ft)"},
+                     "y": {"aggregate": "count", "type": "quantitative", "title": "Roofs"}},
+    }, indent=2),
+}
+GREEN_ROOFS_GRIP = f'#datasets-palette [data-dataset-id="{GREEN_ROOFS}"] > div[draggable="true"]'
+#: ``() => {dx, dy}``: where the dataflow's origin is on the canvas's pane.
+ORIGIN_ON_PANE_JS = r"""() => {
+    const rf = window.__curio_reactFlow;
+    const s = rf.flowToScreenPosition({x: 0, y: 0});
+    const r = document.querySelector('.react-flow__pane').getBoundingClientRect();
+    return {dx: Math.round(s.x - r.left), dy: Math.round(s.y - r.top)};
+}"""
+
+
+class AgentBuildsTogether(PlanScene):
+    """The owner and the Dataflow Builder build one dataflow at once.
+
+    Setup: a fresh account's saved empty dataflow, Chicago Green Roofs in
+    its Data Catalog, the scripted model, the Dataflow Builder on the
+    canvas; the area the loader and the plan land in framed left of where
+    the chat opens (the plan laid out by plans._plan_positions beside a
+    loader at the dataflow's origin); the sandbox warmed.
+
+    Steps: the Data Catalog palette; Chicago Green Roofs dragged to the
+    dataflow's origin, a Data Loading node (its check scripts the Builder's
+    replies then: the plan, wired from that loader's id, and the title, with
+    Solve's calls answered by intent); the palette closed; the Builder's
+    chat from its badge; the ask sent; its cursor drags a Python node, then
+    a Vega-Lite node, and wires them (a wait each); the plan line "Planned ·
+    2 nodes"; Solve; while it builds, the owner clicks the loader's title
+    and types after it, then clicks the canvas; the rows tick (cut when
+    long); Run workflow draws the chart; View > Provenance lists "Dataflow
+    Builder, asked by" the owner and the owner's own changes.
+
+    Windows: ai-agents/agent-builds-with-you (~35 s, the whole take).
+    Stills: none.
+
+    Open questions: Solve on the scripted model may end before the rename,
+    so the rename may not overlap the build; the title is typed after the
+    old one, since no key on camera selects it; "set its widget" is not
+    drafted: a dropped loader holds no widget to set that the draft could
+    name. The loader's own code is the palette's.
+    """
+
+    name = "agentbuildstogether"
+    take_seconds = 720.0
+    windows = (("ai-agents/agent-builds-with-you", 35.0),)
+
+    def setup(self, page, ctx) -> None:
+        from ..utils import api_json, dismiss_toasts, use_scripted_llm
+        from .probe_agent import plan_area
+        from .scenes import warm_sandbox
+
+        project = account(page, ctx, dataflow="Green roofs together")
+        api_json(f"{ctx.backend}/api/dataflows/{project}/datasets/install", ctx.token, method="POST",
+                 payload={"datasetId": GREEN_ROOFS}, timeout=120)
+        use_scripted_llm(ctx.backend, ctx.token)
+        attach(ctx, project, DATAFLOW_BUILDER, {"kind": "canvas"})
+        self.state["api"] = (ctx.backend, ctx.token, project)
+        open_dataflow(page, ctx, project, [])
+        ctx.notes["warm"] = warm_sandbox(ctx)
+        laid = plan_area(together_plan("loader"), [{"id": "loader", "x": 0, "y": 0}])
+        x0, y0, x1, y1 = laid["area"]
+        area = [min(x0, 0), min(y0, 0), max(x1, 525), max(y1, 350)]
+        ctx.notes["frame"] = frame_left_of_chat(page, area=area)
+        self.state["drop"] = ctx.notes["drop"] = page.evaluate(ORIGIN_ON_PANE_JS)
+        dismiss_toasts(page)
+
+    def record(self, d) -> None:
+        name = DATAFLOW_BUILDER[1]
+        drop = self.state["drop"]
+        d.click(T(_scenes.TRIGGER.format("datasets"), "Data Catalog palette"), name="open the Data Catalog palette",
+                wait=("region_open", {"region": "Dataset palette", "has": GREEN_ROOFS_GRIP}), hold=HOLD_OPENED)
+        d.drag(T(GREEN_ROOFS_GRIP, "Chicago Green Roofs' handle"), T(_scenes.PANE, "the canvas"),
+               name="drag Chicago Green Roofs onto the canvas", drop_at=(0, 0, drop["dx"], drop["dy"]), how="dnd",
+               wait={"check": "loader_dropped", "limit": 30})
+        d.click(T(_scenes.TRIGGER.format("datasets"), "Data Catalog palette"), name="close the Data Catalog palette",
+                wait=("region_closed", {"region": "Dataset palette"}), hold=HOLD_RESULT)
+        self.open_chat(d, DATAFLOW_BUILDER)
+        self.ask(d, DATAFLOW_BUILDER, TOGETHER_PROMPT, wait=("counts", {"nodes": 2}))
+        d.wait("counts", args={"nodes": 3}, name="the Vega-Lite node dragged in")
+        d.wait("counts", args={"nodes": 3, "edges": 2}, name="the connections drawn")
+        d.wait("reply_done", args={"says": TOGETHER_TEXT[-30:], "title": TOGETHER_TITLE}, name="the turn over")
+        d.move(T(PLAN_WORDS, "the plan line"), name="rest on the plan line",
+               wait=("shown", {"sel": PLAN_WORDS, "says": "Planned · 2 nodes"}), hold=HOLD_OPENED)
+        d.click(T(f'{strip(name)} button:text-is("Solve")', "Solve"), name="Solve", hold=REST)
+        d.click(T(node_box("%%loader%%") + ' button[data-curio-node-title="true"]', "the loader's title"),
+                name="click the loader's title", wait=("shown", {"sel": node_box("%%loader%%") +
+                                                                 ' input[aria-label="Node title"]'}), hold=REST)
+        d.type(TOGETHER_RENAME, name="type after the loader's title", hold=REST)
+        d.click(BARE, name="click the canvas, which keeps the title", hold=HOLD_RESULT)
+        d.wait("rows_ticked", args={"rows": 2}, name="the rows ticked", limit=480)
+        d.click(T(f'{strip(name)} button:text-is("Run workflow")', "Run workflow"), name="Run workflow",
+                wait={"check": "node_done", "args": {"role": "chart"}, "limit": 240}, hold=HOLD_RESULT)
+        d.click(T(VIEW_MENU, "View menu"), name="open the View menu", wait=("menu_open", {"label": "View"}),
+                hold=HOLD_RESULT)
+        d.click(menu_item("Provenance"), name="View > Provenance",
+                wait=("provenance_lists", {"says": "Dataflow Builder, asked by"}), hold=HOLD_OPENED)
+        d.move(T(f'{PROVENANCE} [data-provenance-item]:has-text("Dataflow Builder, asked by")',
+                 "the Builder's version", nth=0), name="rest on the Builder's version", hold=HOLD_OPENED)
+
+    def check_loader_dropped(self, page, args):
+        """The dataset's Data Loading node on the canvas; at the first read
+        that finds it, the Builder's replies are scripted, wired from it."""
+        from ..utils import script_agent_replies
+
+        ids = page.evaluate(IDS_OF_TYPE_JS, LOADER_TYPE) or []
+        if len(ids) != 1:
+            return NotYet(f"the canvas holds {len(ids)} Data Loading nodes")
+        if self.ids.get("loader") != ids[0]:
+            self.ids["loader"] = ids[0]
+            backend, _token, project = self.state["api"]
+            plan = together_plan(ids[0])
+            script_agent_replies(backend, plan_reply(TOGETHER_TEXT, plan), TOGETHER_TITLE,
+                                 by_intent=by_intent(plan, TOGETHER_CONTENT), dataflow=project)
+        return self.steady(page, "loader", node_box(ids[0]))
+
+
 SCENES.update({scene.name: scene for scene in (ApiSettings, Discovery, ModelCatalog, Monitor, AgentResearcher,
-                                               AgentNodeBuilder, AgentDataflowBuilder, AgentSourcePick)})
+                                               AgentNodeBuilder, AgentDataflowBuilder, AgentSourcePick, AgentSkills,
+                                               UserSkills, AgentBuildsTogether)})
