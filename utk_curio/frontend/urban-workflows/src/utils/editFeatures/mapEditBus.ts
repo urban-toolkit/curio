@@ -85,6 +85,9 @@ export interface MapEditSession {
 /** Each map's sessions, by the Map Editor node that published each, the latest last. */
 const sessions = new Map<string, Map<string, MapEditSession>>();
 const maps = new Map<string, any>();
+// What each map registered held when it was registered: where it draws its
+// layers from, and its layers (`editMapOrigin`, `editMapLayer`).
+const drawn = new WeakMap<object, { origin: [number, number] | null; layers: any[] }>();
 const layerIds = new Map<string, (table: string) => string>();
 const featurePositions = new Map<string, (table: string, key: string, id: SelectionId) => Promise<number[]>>();
 const listeners = new Map<string, Set<() => void>>();
@@ -133,6 +136,11 @@ export function registerEditMap(
 ): void {
   if (map) maps.set(mapId, map);
   else maps.delete(mapId);
+  if (map && typeof map === "object") {
+    const origin = originNow(map);
+    // A map registered again once a draw replaced it keeps what it held.
+    if (origin || !drawn.has(map)) drawn.set(map, { origin, layers: layersNow(map) });
+  }
   if (map && layerIdOf) layerIds.set(mapId, layerIdOf);
   else layerIds.delete(mapId);
   if (map && positionsOf) featurePositions.set(mapId, positionsOf);
@@ -142,6 +150,55 @@ export function registerEditMap(
 
 export function editMap(mapId: string): any {
   return maps.get(mapId);
+}
+
+/** The origin *map*'s layer manager holds now, or null when it holds none. */
+function originNow(map: any): [number, number] | null {
+  try {
+    const manager = map?.layerManager;
+    if (!manager || manager.hasOrigin === false) return null;
+    const origin = manager.origin;
+    return origin ? [Number(origin[0]), Number(origin[1])] : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The layers *map*'s layer manager holds now. */
+function layersNow(map: any): any[] {
+  try {
+    const layers = map?.layerManager?.layers;
+    return Array.isArray(layers) ? [...layers] : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * What *map* held when it was registered, once a draw replaced it: its canvas
+ * left the page. autk-map 5's destroy clears the map's layer manager, its
+ * origin and its layers, and the overlay works on the map a draw replaced
+ * until the next draw registers its own, so a click meanwhile still lands.
+ */
+function heldWhenReplaced(map: any): { origin: [number, number] | null; layers: any[] } | undefined {
+  if (!map || typeof map !== "object" || map.canvas?.isConnected !== false) return undefined;
+  return drawn.get(map);
+}
+
+/** Where *map* draws its layers from: its layer manager's origin, or the one it had if a draw replaced it. */
+export function editMapOrigin(map: any): [number, number] | null {
+  return originNow(map) ?? heldWhenReplaced(map)?.origin ?? null;
+}
+
+/** *map*'s layer whose id is *id*, as its layer manager finds it, or as it was if a draw replaced the map. */
+export function editMapLayer(map: any, id: string): any {
+  let layer: any;
+  try {
+    layer = map?.layerManager?.searchByLayerId?.(id);
+  } catch {
+    layer = undefined;
+  }
+  return layer ?? heldWhenReplaced(map)?.layers.find((one) => one?.layerInfo?.id === id) ?? null;
 }
 
 /** The id *mapId*'s map gives the layer that draws *table* (a titled layer goes by its title). */

@@ -528,7 +528,9 @@ function layOutCanvases(): () => void {
  * A map as autk-map draws it, on the canvas its run made, looking straight
  * down on World Mercator metres: its origin at the canvas's bottom left
  * corner, a kilometre to a pixel. Destroyed, it keeps its camera, and its
- * renderer the canvas's size as it was laid out, as autk-map's map does.
+ * renderer the canvas's size as it was laid out, while its layer manager
+ * lets its layers and its origin go, and reading the origin then throws, as
+ * autk-map 5's map does.
  *
  * A layer loaded from a collection is added last to its layers, with its id,
  * type and features, and a layer removed leaves them; the positions skipped
@@ -540,11 +542,13 @@ function layOutCanvases(): () => void {
  */
 function projectingMap() {
   const span = SIZE * 1000;
-  const layers: any[] = [{ position: new Float32Array([0, 0, 100, 50]), _dimension: 2 }];
+  let layers: any[] = [{ position: new Float32Array([0, 0, 100, 50]), _dimension: 2 }];
+  let origin: number[] | undefined = [0, 0];
+  let destroyed = false;
   const skipped: Record<string, number[]> = {};
   // The document's layers, each as autk-map 5's vector layer hides features, made as they are first found.
   const documentLayers = new Map<string, any>();
-  const searchByLayerId = (id: string) => layers.find((layer) => layer.layerInfo?.id === id) ?? (
+  const searchByLayerId = (id: string) => destroyed ? undefined : layers.find((layer) => layer.layerInfo?.id === id) ?? (
     documentLayers.get(id) ?? documentLayers.set(id, {
       layerInfo: { id },
       get skippedIds() {
@@ -579,7 +583,19 @@ function projectingMap() {
     camera,
     canvas: document.getElementById(`autk-grammar-map-${MAP}`),
     renderer: { pixelWidth: SIZE, pixelHeight: SIZE, cssWidth: SIZE, cssHeight: SIZE },
-    layerManager: { layers, hasOrigin: true, origin: [0, 0], searchByLayerId },
+    layerManager: {
+      get layers() {
+        return layers;
+      },
+      get hasOrigin() {
+        return origin !== undefined;
+      },
+      get origin() {
+        if (!origin) throw new Error("Layer origin has not been initialized");
+        return origin;
+      },
+      searchByLayerId,
+    },
     // autk-map's highlight, #5dade2.
     style: { getHighlightColor: () => ({ r: 93, g: 173, b: 226 }) },
     loadCollection: jest.fn((id: string, { collection, type }: { collection: { features: any[] }; type?: string }) => {
@@ -594,7 +610,13 @@ function projectingMap() {
     resetCamera: jest.fn(),
     requestRender: jest.fn(),
     updateRenderInfo: jest.fn(),
-    destroy: jest.fn(),
+    // autk-map 5's destroy: the layer manager's clear, a new empty list of
+    // layers and no origin.
+    destroy: jest.fn(() => {
+      destroyed = true;
+      layers = [];
+      origin = undefined;
+    }),
   };
 }
 

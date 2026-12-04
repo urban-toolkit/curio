@@ -8,7 +8,7 @@
  */
 import type { Geometry } from "./editFeatures";
 import { kindOf, type EditedFeature } from "./layerModel";
-import { fromMercator, toMercator } from "./mapEditBus";
+import { editMapLayer, editMapOrigin, fromMercator, toMercator } from "./mapEditBus";
 import { toRings, type Handle } from "./geometryRings";
 
 export type XY = [number, number];
@@ -28,9 +28,11 @@ export interface Projection {
  * Each draw of a map is a new map on a canvas of its own, and the map an edit
  * draws again keeps its view. While the next one draws, the map it replaces
  * has left the page with its canvas, which measures nothing, but keeps its
- * camera, and its renderer keeps the canvas's size as it was laid out: it
- * shows each feature where it showed it, where the next one shows it again,
- * so a click on the map then still finds the feature under it.
+ * camera, its renderer keeps the canvas's size as it was laid out, and the
+ * origin its layer manager forgot when it was destroyed is the one it had
+ * when it was registered (`editMapOrigin`): it shows each feature where it
+ * showed it, where the next one shows it again, so a click on the map then
+ * still finds the feature under it.
  */
 export function projectionOf(map: any, geographic: boolean): Projection | null {
   const camera = map?.camera;
@@ -40,12 +42,12 @@ export function projectionOf(map: any, geographic: boolean): Projection | null {
   const width = replaced ? Number(map.renderer?.cssWidth) : canvas.offsetWidth;
   const height = replaced ? Number(map.renderer?.cssHeight) : canvas.offsetHeight;
   if (!(width > 0 && height > 0)) return null;
-  let origin: number[] = [0, 0];
+  const origin = editMapOrigin(map);
+  if (!origin) return null;
   let m: ArrayLike<number>;
   let eye: number[];
   // Read while the overlay renders, where a throw would take the node down.
   try {
-    origin = map.layerManager?.origin ?? origin;
     m = camera.getViewProjectionMatrix() as ArrayLike<number>;
     eye = camera.getEye() as number[];
   } catch {
@@ -234,12 +236,8 @@ export interface DrawnSize {
 
 /** Autark's sizes for the layer *table*: its pointSize and polylinesWidth, or its defaults (64, 12). */
 export function drawnSize(map: any, table: string | undefined): DrawnSize {
-  let info: any;
-  try {
-    info = table ? map?.layerManager?.searchByLayerId?.(table)?.layerRenderInfo : undefined;
-  } catch {
-    info = undefined;
-  }
+  // The map a draw replaced has its layers as they were when it was registered.
+  const info: any = table ? editMapLayer(map, table)?.layerRenderInfo : undefined;
   const positive = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v > 0;
   const byRoad = info?.polylinesWidthByComponent as ArrayLike<number> | undefined;
   const widest = byRoad && byRoad.length > 0 ? Math.max(...Array.from(byRoad).filter(positive)) : NaN;
