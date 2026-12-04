@@ -35,6 +35,9 @@ from .utils import REPO_ROOT
 
 #: The scenes, in the order a dispatch that names several records them.
 SCENES = ("canvas", "autark", "shadows", "datacatalog", "build", "lineage", "agentcatalog", "agentattach")
+# Batch A's drafts, runs 2 to 6 (guide_media/scenes_a.py).
+SCENES += ("signup", "projects", "jupyter", "notebook", "nodecatalog", "saveload", "libraries", "linkedviews",
+           "dashboard", "interaction", "quickstart")
 #: The first word of a dry run's guide_media.
 DRY = "dry"
 #: How long the scenes of one run may take in all: the job stops the
