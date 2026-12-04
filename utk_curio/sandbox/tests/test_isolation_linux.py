@@ -1114,7 +1114,8 @@ def test_the_zygote_starts_with_the_budgets_arena_cap():
 
     16 arenas at the default 4096 MB, a quarter of the budget at 64 MiB each;
     an operator's lower ``MALLOC_ARENA_MAX`` stands, and with no memory cap
-    the environment is left as it is.
+    the allocators are left as they are. Transformers' kernels from the
+    Hugging Face Hub are off either way (``test_no_hub_kernels.py``).
     """
     from utk_curio.sandbox.isolation import lifecycle
 
@@ -1122,10 +1123,12 @@ def test_the_zygote_starts_with_the_budgets_arena_cap():
     assert lifecycle.zygote_environment({"memory_mb": 256}, {})["MALLOC_ARENA_MAX"] == "2"
     many = {"MALLOC_ARENA_MAX": str(MANY_CORE_ARENA_MAX), "PATH": "/bin"}
     env = lifecycle.zygote_environment({"memory_mb": 4096}, many)
-    assert env == {"MALLOC_ARENA_MAX": "16", "ARROW_DEFAULT_MEMORY_POOL": "system", "PATH": "/bin"}
+    assert env == {"MALLOC_ARENA_MAX": "16", "ARROW_DEFAULT_MEMORY_POOL": "system", "PATH": "/bin",
+                   "USE_HUB_KERNELS": "NO"}
     lower = lifecycle.zygote_environment({"memory_mb": 4096}, {"MALLOC_ARENA_MAX": "4"})
     assert lower["MALLOC_ARENA_MAX"] == "4"
-    assert lifecycle.zygote_environment({"memory_mb": None}, {"PATH": "/bin"}) == {"PATH": "/bin"}
+    assert lifecycle.zygote_environment({"memory_mb": None}, {"PATH": "/bin"}) == {
+        "PATH": "/bin", "USE_HUB_KERNELS": "NO"}
 
 
 def test_a_capped_zygote_gives_arrow_the_system_allocator():
@@ -1135,7 +1138,7 @@ def test_a_capped_zygote_gives_arrow_the_system_allocator():
     space on a child's first Arrow allocation, and RLIMIT_AS counts all of it.
     Arrow reads the pool's name once, when it is loaded, so the name goes into
     the zygote's environment and an inherited one does not stand. With no cap
-    the environment is left as it is.
+    the pool is left as it is.
     """
     from utk_curio.sandbox.isolation import lifecycle
 
@@ -1145,7 +1148,8 @@ def test_a_capped_zygote_gives_arrow_the_system_allocator():
     inherited = {"ARROW_DEFAULT_MEMORY_POOL": "mimalloc"}
     env = lifecycle.zygote_environment({"memory_mb": 1024}, inherited)
     assert env["ARROW_DEFAULT_MEMORY_POOL"] == "system"
-    assert lifecycle.zygote_environment({"memory_mb": None}, inherited) == inherited
+    assert lifecycle.zygote_environment({"memory_mb": None}, inherited) == {
+        **inherited, "USE_HUB_KERNELS": "NO"}
 
 
 @pytest.mark.address_space
@@ -1165,6 +1169,36 @@ def test_arrow_allocates_through_glibc_in_a_capped_child(isolated):
     )
     assert result["stderr"] == "", result["stderr"]
     assert load_from_duckdb(result["output"]["path"]) == "system"
+
+
+@pytest.fixture
+def hub_kernels_on_in_the_sandbox(monkeypatch):
+    """The sandbox's own environment with Transformers' switch for kernels
+    from the Hugging Face Hub turned on, before its zygote starts from it."""
+    monkeypatch.setenv("USE_HUB_KERNELS", "YES")
+
+
+def test_an_isolated_node_runs_with_no_kernels_from_the_hub(hub_kernels_on_in_the_sandbox, isolated):
+    """An isolated node finds Transformers' switch for kernels from the
+    Hugging Face Hub off, though the sandbox's environment held it on.
+
+    Read inside the child, where Transformers reads it as it loads a model
+    (``test_no_hub_kernels.py``): the zygote starts with it off, and every
+    child inherits the zygote's environment.
+    """
+    from utk_curio.sandbox.util.parsers import load_from_duckdb
+
+    result = run_isolated(
+        isolated,
+        "    import os\n"
+        "    return os.environ.get('USE_HUB_KERNELS', 'unset')\n",
+    )
+    assert result["stderr"] == "", result["stderr"]
+    seen = load_from_duckdb(result["output"]["path"])
+    assert seen == "NO", (
+        f"an isolated node runs with USE_HUB_KERNELS={seen!r}, which leaves Transformers' kernels "
+        "from the Hugging Face Hub on"
+    )
 
 
 @pytest.fixture

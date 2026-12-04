@@ -4,7 +4,7 @@
  * awareness states, React Flow's own store, and the real Built-in palette and
  * drawer cards. An agent peer's state is the one the step 14 plan names: `user`
  * with its `agent` and category, and during a drag `pointer` at the drop point
- * and `carrying`, `{id, kind, from, onto, node: {type, label}, ms}`.
+ * and `carrying`, `{id, kind, from, onto, node: {type, label, id}, ms}`.
  *
  * - The agent's cursor, in its category's tint with its name, carries a ghost
  *   of what it drags from this tab's own start to the drop point in `ms`.
@@ -17,6 +17,14 @@
  * - A drag is on the page before this tab reads the room's next message, so a
  *   drag whose drop comes right behind it, as both reach a busy tab at once,
  *   is still drawn.
+ * - A drag still on its way when its change lands is on the node it adds as
+ *   this tab's canvas takes the node, never a few pixels short of it; one
+ *   whose drop ends on its way goes to its drop point. Either stays there
+ *   until a frame has drawn it there, and its agent's next drag waits for
+ *   that. One its agent's next drag replaces, or whose agent leaves, goes at
+ *   once. In a tab that draws no frame, an agent's drags never pile up: one
+ *   waits at its drop point at a time, and one whose drop ends behind it
+ *   never shows.
  */
 import fs from "fs";
 import path from "path";
@@ -59,6 +67,11 @@ const VIEW: View = [100, 50, 2];
 const MS = 500;
 /** Past the drag's length by more than a frame. */
 const PAST_MS = MS + 50;
+/** Long enough for a frame to draw what is on the page: the fake clock calls a
+ *  requestAnimationFrame back at its next 16 ms frame, up to 31 ms away while
+ *  its time is set before the real time it counts its frames from, and a
+ *  timeout set in that callback 1 ms later. */
+const FRAME = 32;
 /** Where the Built-in palette's root, as tall as its button, sits in the rail. */
 const RAIL = { left: 50, top: 150, width: 112, height: 50 };
 /** The rail's edge at that button, on the page. */
@@ -122,7 +135,12 @@ function renderCanvas(page: React.ReactNode = null, view: View = VIEW, nodes?: M
             {page}
         </DataflowDocContext.Provider>,
     );
-    return { ...rendered, view: (next: View) => act(() => into.store!.setState({ transform: next })) };
+    return {
+        ...rendered,
+        view: (next: View) => act(() => into.store!.setState({ transform: next })),
+        /** The nodes this tab's canvas holds from now on, as a change that lands gives React Flow them. */
+        nodes: (next: Map<string, unknown>) => act(() => into.store!.setState({ nodeInternals: next as never })),
+    };
 }
 
 /** What the server relays of *peer*: its state, as this tab's awareness takes it. */
@@ -161,11 +179,21 @@ const nodeBuilderIs = (drag: Drag | null) => peerIs(nodeBuilder, agentAt("Node B
 
 const DATA_LOADING = { type: "curio.builtin/data-loading@1", label: "Data Loading" };
 
-/** Adding a node from *from*, a palette's item, dropped at *drop*. */
-const adding = (from: Record<string, unknown>, id = "drag-1", drop = DROP, node = DATA_LOADING): Drag => ({
+/** Adding a node from *from*, a palette's item, dropped at *drop*: *node* is
+ *  what it carries, and its `id`, when it has one, the node it brings. */
+const adding = (
+    from: Record<string, unknown>,
+    id = "drag-1",
+    drop = DROP,
+    node: { type: string; label: string; id?: string } = DATA_LOADING,
+): Drag => ({
     carrying: { id, kind: "add", from, onto: null, node, ms: MS },
     drop,
 });
+
+/** The node an add brings, as React Flow holds it once its change lands: its
+ *  top-left at *drop*, not measured yet. */
+const landedAt = (id: string, drop = DROP) => [id, { id, position: drop, positionAbsolute: drop, data: {} }] as const;
 
 const BUILTIN_DATA_LOADING = { palette: "builtin", item: "curio.builtin/data-loading@1" };
 
@@ -287,7 +315,10 @@ describe("an agent's drag starts from this tab's own page", () => {
         expect(ghost.textContent).toContain("Bike Routes");
         expect(ghost.querySelector("[data-dataset-id]")).toBeNull();
         expect(document.querySelectorAll('[data-dataset-id="imported.bikes"]')).toHaveLength(1);
+        // Its drop ends on its way: it goes once a frame has drawn it at its
+        // drop point, and the agent's next drag waits for that.
         builderIs(null);
+        advance(FRAME);
 
         // The drawer closes: its card is hidden as it goes, and the row is next.
         getByTestId("drawer").setAttribute("aria-hidden", "true");
@@ -296,6 +327,7 @@ describe("an agent's drag starts from this tab's own page", () => {
         expect(drag!.getAttribute("data-drag-start")).toBe("tile");
         expect(at(drag)).toEqual(flowOf(180, 300));
         builderIs(null);
+        advance(FRAME);
 
         // The palette closes too: the rail's edge at its button.
         boxed(getByTestId("row"), 0, 0, 0, 0);
@@ -571,6 +603,180 @@ describe("on its way to the drop", () => {
             expect(dragOf(builder)).toBeNull();
         } finally {
             window.matchMedia = matchMedia;
+        }
+    });
+});
+
+describe("a drag whose change lands before it reaches its drop", () => {
+    // The server sends a drag, waits its ms, writes its change, then ends the
+    // drop. This tab plays the drag from when its message arrived, so a
+    // message that came late, or that this tab read late, leaves the cursor
+    // on its way when the change lands: the guide recorder saw the node
+    // appear while the cursor carrying its copy was still a few pixels short
+    // of it.
+    test("is on the node it adds as this tab's canvas takes the node, and is drawn there before it goes", () => {
+        const { nodes } = renderCanvas(builtinPalette(false));
+        placeBuiltinPalette();
+        builderIs(adding(BUILTIN_DATA_LOADING, "drag-1", DROP, { ...DATA_LOADING, id: "loader" }));
+        advance(MS * 0.9);
+        // On its way, a few pixels short of its drop point on the screen.
+        const [x, y] = at(dragOf(builder));
+        const short = Math.hypot(DROP.x - x, DROP.y - y) * VIEW[2];
+        expect(short).toBeGreaterThan(0);
+        expect(short).toBeLessThan(10);
+
+        // Its node lands on this tab's canvas: the cursor and the copy it
+        // carries are on the node's top-left, in the drawing that adds the node.
+        nodes(new Map([landedAt("loader")]));
+        expect(at(dragOf(builder))).toEqual([DROP.x, DROP.y]);
+
+        // The drop ends right behind the change: the cursor stays on the node
+        // until a frame has drawn it there, then goes.
+        builderIs(null);
+        expect(dragOf(builder)).not.toBeNull();
+        expect(at(dragOf(builder))).toEqual([DROP.x, DROP.y]);
+        advance(FRAME);
+        expect(dragOf(builder)).toBeNull();
+    });
+
+    test("whose drop ends on its way, naming no node it adds, goes to its drop point and is drawn there before it goes", () => {
+        renderCanvas(builtinPalette(false));
+        placeBuiltinPalette();
+        builderIs(adding(BUILTIN_DATA_LOADING));
+        advance(MS * 0.9);
+        expect(at(dragOf(builder))).not.toEqual([DROP.x, DROP.y]);
+
+        builderIs(null);
+        expect(dragOf(builder)).not.toBeNull();
+        expect(at(dragOf(builder))).toEqual([DROP.x, DROP.y]);
+        advance(FRAME);
+        expect(dragOf(builder)).toBeNull();
+    });
+
+    test("its agent's next drag waits until a frame has drawn it on its node, so the agent has one cursor", () => {
+        const { nodes } = renderCanvas(builtinPalette(false));
+        placeBuiltinPalette();
+        const cursors = () => document.querySelectorAll(`[data-agent-cursor="${builder.clientID}"]`);
+        builderIs(adding(BUILTIN_DATA_LOADING, "drag-1", DROP, { ...DATA_LOADING, id: "loader" }));
+        advance(MS * 0.9);
+        nodes(new Map([landedAt("loader")]));
+        builderIs(null);
+        // The agent's next action, right behind: its next drag.
+        const next = { x: 640, y: 420 };
+        builderIs(adding(BUILTIN_DATA_LOADING, "drag-2", next, { ...DATA_LOADING, id: "second" }));
+        expect(cursors()).toHaveLength(1);
+        expect(at(dragOf(builder))).toEqual([DROP.x, DROP.y]);
+
+        // A frame has drawn the first on its node: the next plays from its own start.
+        advance(FRAME);
+        expect(cursors()).toHaveLength(1);
+        expect(dragOf(builder)!.getAttribute("data-drag-start")).toBe("rail");
+        expect(at(dragOf(builder))).not.toEqual([next.x, next.y]);
+        advance(PAST_MS);
+        expect(at(dragOf(builder))).toEqual([next.x, next.y]);
+    });
+
+    test("one its agent's next drag replaces, or whose agent leaves, goes at once", () => {
+        renderCanvas(builtinPalette(false));
+        placeBuiltinPalette();
+        builderIs(adding(BUILTIN_DATA_LOADING, "drag-1"));
+        advance(MS / 2);
+        // The agent's next drag with no drop between: the first goes, and the
+        // next plays from its own start.
+        const next = { x: 640, y: 420 };
+        builderIs(adding(BUILTIN_DATA_LOADING, "drag-2", next));
+        expect(document.querySelectorAll(`[data-agent-cursor="${builder.clientID}"]`)).toHaveLength(1);
+        expect(at(dragOf(builder))).toEqual(flowOf(RAIL_EDGE.x, RAIL_EDGE.y));
+
+        // The agent leaves on its way: its drag goes with it.
+        advance(MS / 2);
+        peerIs(builder, null);
+        expect(dragOf(builder)).toBeNull();
+    });
+
+    test("in a tab that draws no frame, as one in the background, goes within a second", () => {
+        const frames = jest.spyOn(window, "requestAnimationFrame").mockImplementation(() => 0);
+        try {
+            renderCanvas(builtinPalette(false));
+            placeBuiltinPalette();
+            builderIs(adding(BUILTIN_DATA_LOADING));
+            builderIs(null);
+            advance(FRAME);
+            expect(dragOf(builder)).not.toBeNull();
+            advance(1_000);
+            expect(dragOf(builder)).toBeNull();
+        } finally {
+            frames.mockRestore();
+        }
+    });
+
+    test("in a tab that draws no frame, as its agent's adds land back to back, never piles up: one waits at its drop point at a time, and the newest shows within a second", () => {
+        // A tab in the background draws no frame, so a drag that lands waits
+        // at its drop point up to a second, while the agent's adds come one
+        // every MS. The page shows one drag of an agent's at a time: had a
+        // second waited at its drop point behind the first, it would show as
+        // the first went, at its old drop point, ahead of the agent's live
+        // drag. So a drag whose drop ended while the page showed another of
+        // the agent's never shows.
+        const frames = jest.spyOn(window, "requestAnimationFrame").mockImplementation(() => 0);
+        try {
+            const { nodes } = renderCanvas(builtinPalette(false));
+            placeBuiltinPalette();
+            const canvasNodes = new Map<string, unknown>();
+            const endedBehind = new Set<string>();
+            /** The agent's drag the page shows, by what its ghost carries. */
+            const shown = () => {
+                expect(document.querySelectorAll(`[data-agent-cursor="${builder.clientID}"]`).length).toBeLessThanOrEqual(1);
+                const drag = dragOf(builder);
+                return drag ? ghostOf(drag).textContent : null;
+            };
+            const oneWaitsAtATime = () => {
+                const label = shown();
+                expect({ shows: label, endedBehindAnother: label !== null && endedBehind.has(label) }).toEqual({
+                    shows: label,
+                    endedBehindAnother: false,
+                });
+            };
+            /** The agent's add *n* begins its drag, carrying "Load n", the node it brings `node-n`. */
+            const begin = (n: number) => {
+                const drop = { x: 100 + 80 * n, y: 60 + 50 * n };
+                builderIs(
+                    adding(BUILTIN_DATA_LOADING, `drag-${n}`, drop, { ...DATA_LOADING, label: `Load ${n}`, id: `node-${n}` }),
+                );
+                return drop;
+            };
+            /** Its change lands: this tab's canvas holds its node, and every node before it. */
+            const land = (n: number, drop: { x: number; y: number }) => {
+                const [id, node] = landedAt(`node-${n}`, drop);
+                canvasNodes.set(id, node);
+                nodes(new Map(canvasNodes));
+            };
+
+            // Six adds back to back, as a plan lands them: each drag, its ms,
+            // its change, then its drop.
+            for (let n = 1; n <= 6; n++) {
+                const drop = begin(n);
+                oneWaitsAtATime();
+                advance(MS);
+                oneWaitsAtATime();
+                land(n, drop);
+                oneWaitsAtATime();
+                if (shown() !== `Load ${n}`) endedBehind.add(`Load ${n}`);
+                builderIs(null);
+                oneWaitsAtATime();
+            }
+
+            // Its newest drag, whose change is slow to land, shows within a second.
+            const newest = begin(7);
+            advance(1_000);
+            expect(shown()).toBe("Load 7");
+            // It lands and its drop ends: within a second, nothing of the agent's is left.
+            land(7, newest);
+            builderIs(null);
+            advance(1_000);
+            expect(shown()).toBeNull();
+        } finally {
+            frames.mockRestore();
         }
     });
 });
