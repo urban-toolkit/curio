@@ -27,7 +27,8 @@ from .utils import REPO_ROOT
 #: The scenes, in the order a dispatch that names several records them.
 SCENES = ("canvas", "autark", "shadows", "datacatalog", "build", "lineage", "agentcatalog", "agentattach")
 # Batch D's drafts, runs 15 to 17 (guide_media/scenes_d.py).
-SCENES += ("sideseeingobjects", "sideseeingblocks", "idotcrossings")
+SCENES += ("sideseeingobjects", "sideseeingblocks", "idotcrossings", "examplesstorage", "examplespytorch",
+           "examplesautark")
 #: How long the scenes of one run may take in all: the job stops the
 #: container 30 minutes in, and a take needs time after its last step to
 #: score and encode.

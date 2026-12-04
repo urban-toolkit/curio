@@ -65,7 +65,7 @@ from pathlib import Path
 from . import scenes as base
 from .driver import BARE, HOLD_OPENED, HOLD_RESULT, REST, NotYet, TakeFailed
 from .driver import target as T
-from .scenes import MENU, PROJECT_CARDS, Scene, node_box, steady_count
+from .scenes import MENU, PROJECT_CARDS, STILL_CSS, Scene, node_box, steady_count
 
 DEV = "https://dev.urbantk.org"
 #: The take points every page of its browser at the job's backend
@@ -784,4 +784,102 @@ class IdotCrossings(Flows):
         return got
 
 
-SCENES_D = {scene.name: scene for scene in (SideSeeingObjects, SideSeeingBlocks, IdotCrossings)}
+# --- run 16: more examples, stills on the job's stack ---------------------------
+
+
+def on_projects_page(page, ctx) -> None:
+    """Off camera: the projects page, its cards listed."""
+    from ..utils import wait_for_projects_page
+    from ..utils.capture_waits import _wait_for_webfont
+
+    page.goto(f"{ctx.frontend}/projects", wait_until="load")
+    wait_for_projects_page(page, timeout=60000)
+    _wait_for_webfont(page)
+    page.locator(PROJECT_CARDS).first.wait_for(state="visible", timeout=60000)
+    ctx.notes["cards"] = steady_count(page, PROJECT_CARDS)
+
+
+class ExampleStills(Flows):
+    """Run 16's stills: each example of EXAMPLES opened from the projects
+    page (its card, Open dataflow), Run all (cut), its main view framed by
+    the app's animated fit at zoom 1, a 2x still with the node's box, and
+    File > Go to projects for the next.
+
+    Setup: a fresh account, its examples seeded; each example checked to run
+    in CI on nothing of a stand-in's (utils/stand_ins.py; one that does is
+    dev's, and fails the take naming it); the projects page."""
+
+    css = STILL_CSS
+    video = False
+    take_seconds = 1200.0
+    #: (still, example file, main view), in the order the stills are taken.
+    EXAMPLES: tuple = ()
+
+    def setup(self, page, ctx) -> None:
+        plan = []
+        for still, file, main in self.EXAMPLES:
+            spec = example_spec(file)
+            lacks = site_of(spec)
+            if lacks:
+                raise TakeFailed(f"{file} runs on a stand-in in CI ({lacks}): {still} is to be taken on dev")
+            if main not in node_ids(spec):
+                raise TakeFailed(f"{file} has no node {main}")
+            plan.append({"still": still, "name": spec["dataflow"]["name"], "nodes": node_ids(spec), "main": main})
+        base.sign_in(page, ctx)
+        listed = {p.get("name") for p in base.listing(ctx)}
+        missing = [item["name"] for item in plan if item["name"] not in listed]
+        if missing:
+            raise TakeFailed(f"the account's examples lack {missing}")
+        on_projects_page(page, ctx)
+        self.state["plan"] = plan
+
+    def record(self, d) -> None:
+        plan = self.state["plan"]
+        for k, item in enumerate(plan):
+            self.open_from_projects(d, item["name"], item["nodes"])
+            self.run_all(d, [item["main"]], name=item["name"])
+            self.frame_still(d, item["still"], [item["main"]])
+            if k + 1 < len(plan):
+                self.back_to_projects(d, item["name"])
+
+
+class ExamplesStorage(ExampleStills):
+    """Examples 18 to 23, for data-catalog/: each one's main view, picked
+    from its views (the guide may prefer another)."""
+
+    name = "examplesstorage"
+    EXAMPLES = (("data-catalog/orthorectified-imagery", "18-storage-orthorectified-imagery.json", "orthos-view"),
+                ("data-catalog/video-frames", "19-storage-video-frames.json", "dashcam-frames"),
+                ("data-catalog/csv-folder", "20-storage-folder-of-csv-files.json", "aq-line"),
+                ("data-catalog/photos-and-videos", "21-storage-photos-and-videos.json", "survey-gallery"),
+                ("data-catalog/audio-recordings", "22-storage-audio-recordings.json", "noise-cards"),
+                ("data-catalog/mixed-folder", "23-storage-folder-of-different-files.json", "city-map"))
+
+
+class ExamplesPytorch(ExampleStills):
+    """Examples 27 to 30, for model-catalog/. Example 28 trains on the GPU:
+    the job's stack must reach one."""
+
+    name = "examplespytorch"
+    EXAMPLES = (("model-catalog/shape-classifier", "27-pytorch-shape-classifier.json", "shape-cards"),
+                ("model-catalog/training-on-the-gpu", "28-pytorch-training-on-the-gpu.json", "training-curves"),
+                ("model-catalog/street-photos", "29-pytorch-street-photos.json", "photo-cards"),
+                ("model-catalog/sidewalk-clusters", "30-pytorch-sidewalk-clusters.json", "cluster-map"))
+
+
+class ExamplesAutark(ExampleStills):
+    """Examples 34 to 39, for visualization/: each one's map, drawn on the
+    runner's GPU and read off the screen (map_drawn)."""
+
+    name = "examplesautark"
+    EXAMPLES = (("visualization/park-access-heatmap", "34-autark-park-access-heatmap.json", "park-access-map"),
+                ("visualization/sky-from-the-street", "35-autark-sky-seen-from-the-street.json", "sky-map"),
+                ("visualization/green-share-summer-heat", "36-autark-green-share-summer-heat.json", "green-heat-map"),
+                ("visualization/park-area-summer-heat", "37-autark-park-area-summer-heat.json", "park-area-map"),
+                ("visualization/solstice-sun-two-cities", "38-autark-solstice-sun-two-cities.json", "two-cities-sun"),
+                ("visualization/sidewalk-problems-heatmap", "39-autark-sidewalk-problems-heatmap.json",
+                 "problem-heatmap"))
+
+
+SCENES_D = {scene.name: scene for scene in (SideSeeingObjects, SideSeeingBlocks, IdotCrossings, ExamplesStorage,
+                                            ExamplesPytorch, ExamplesAutark)}
