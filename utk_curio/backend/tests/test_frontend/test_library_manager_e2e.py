@@ -14,20 +14,23 @@ the in-flight state, the table row, and the fact that the UI's install reaches
 the same interpreter. When both fail, the browser-free one says whether the
 process boundary or the front end is at fault.
 
-``titlecase`` is the subject because it is pure Python, has no dependencies, and
+The subject is a test library, ``curio-wheelhouse-library-manager``: a wheel of
+a few hundred bytes built for this test, whose one module holds ``MESSAGE``. It
 is absent from the sandbox's ``_globals_cache`` - anything in that cache
-(``pandas``, ``geopandas``, …) is already in ``sys.modules`` for the sandbox's
+(``pandas``, ``geopandas``, ...) is already in ``sys.modules`` for the sandbox's
 lifetime and could never demonstrate a fresh import. It is deliberately a
-different library from the sibling test's ``inflection`` so the two cannot
-poison each other's negative control.
+different library from the sibling test's ``curio-wheelhouse-library-install``
+so the two cannot poison each other's negative control.
+
+The install is real: the modal's form and the real pip, reading a local
+wheelhouse (``/api/testing/wheelhouse``) and no index, so nothing is
+downloaded. The name exists only in that wheelhouse, and pip is put back
+afterwards whatever happens.
 
 NOT repeat-safe within one server session: teardown pip-uninstalls the library,
-but ``sys.modules['titlecase']`` stays warm in the still-running sandbox, so the
-negative control cannot be re-armed. The test skips (rather than fails) when it
-finds the library already importable. Restart the servers to re-run it.
-
-Really runs pip, so it needs PyPI access, and skips when the index is
-unreachable.
+but its module stays warm in ``sys.modules`` of the still-running sandbox, so
+the negative control cannot be re-armed. The test fails when it finds the
+library already importable. Restart the servers to re-run it.
 
 Run::
 
@@ -55,12 +58,16 @@ from .utils import (
     stub_login_and_enter_workflow,
     wait_for_node_done,
     wait_for_node_settled,
+    offline_libraries,
+    wheelhouse_library,
 )
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
 
-LIB = "titlecase"
+#: The library the test installs, which exists only in the test's wheelhouse.
+LIBRARY = wheelhouse_library("curio-wheelhouse-library-manager", "1.0.0")
+LIB = LIBRARY.dist
 ANALYSIS_TILE = "#tile-python-computation"
 ANALYSIS_TYPE = "curio.builtin/python-computation"
 
@@ -72,20 +79,13 @@ POS_NODE = (150, 150)
 
 # ``worker.py`` refuses code that reads ``input_0`` when no input is wired,
 # which would make both runs fail the same way and quietly void the test.
-MARKER = "CURIO_E2E_TITLE"
+MARKER = "CURIO_E2E_LIBRARY"
 NODE_CODE = (
-    f"from {LIB} import {LIB}\n"
-    f'result = {LIB}("this is a test")\n'
-    f'print("{MARKER}", result)\n'
-    "return [result]\n"
+    f"from {LIBRARY.module} import MESSAGE\n"
+    f'print("{MARKER}", MESSAGE)\n'
+    "return [MESSAGE]\n"
 )
 assert "input_0" not in NODE_CODE, "worker.py refuses code that reads input_0 with no input"
-
-_NET_FAIL_RE = re.compile(
-    r"Could not find a version|Temporary failure in name resolution|ProxyError|"
-    r"Network is unreachable|Read timed out|SSLError|No matching distribution",
-    re.I,
-)
 
 
 @pytest.fixture
@@ -119,6 +119,15 @@ def library_teardown(current_server):
     # for the pip uninstall above.
 
 
+@pytest.fixture
+def wheelhouse(current_server):
+    """The library only in a local wheelhouse, which the backend's pip reads
+    instead of an index. pip's settings are put back afterwards whatever
+    happens, after ``library_teardown`` ran."""
+    with offline_libraries(current_server, [LIBRARY]):
+        yield LIBRARY
+
+
 def _open_library_modal(page):
     page.get_by_role("button", name="File menu", exact=True).click(force=True)
     page.get_by_role("button", name="Installed libraries", exact=True).click()
@@ -131,6 +140,7 @@ def test_install_library_from_ui_then_use_it(
     app_frontend: "FrontendPage",
     current_server: str,
     page,
+    wheelhouse,
     library_teardown,
 ):
     require_project_page()
@@ -157,14 +167,13 @@ def test_install_library_from_ui_then_use_it(
     play_node(page, node_id)
     status = wait_for_node_settled(page, node_id, node_type=ANALYSIS_TYPE)
     failure_text = read_node_output_text(page, node_id)
-    if status == "done":
-        pytest.skip(
-            f"{LIB} is already importable in the running sandbox, so the "
-            f"negative control cannot be armed. Restart the servers (its "
-            f"sys.modules entry stays warm after an uninstall) and re-run."
-        )
+    assert status != "done", (
+        f"{LIBRARY.module} is already importable in the running sandbox, so the "
+        f"negative control cannot be armed. Restart the servers (its "
+        f"sys.modules entry stays warm after an uninstall) and re-run."
+    )
     assert "ModuleNotFoundError" in failure_text, failure_text
-    assert LIB in failure_text, failure_text
+    assert LIBRARY.module in failure_text, failure_text
 
     # 2. Install it from the modal, without leaving the canvas.
     _open_library_modal(page)
@@ -178,7 +187,7 @@ def test_install_library_from_ui_then_use_it(
         with page.expect_response(
             lambda r: r.url.endswith("/api/packages/libraries")
             and r.request.method == "POST",
-            # A real pip run against PyPI; the route's own budget is 300 s.
+            # A real pip run, from the test's wheelhouse; the route's own budget is 300 s.
             timeout=300000,
         ) as install:
             add_btn.click()
@@ -186,8 +195,6 @@ def test_install_library_from_ui_then_use_it(
         raise AssertionError(f"the install request never completed: {exc}") from None
 
     response = install.value
-    if response.status == 502 and _NET_FAIL_RE.search(response.text()):
-        pytest.skip(f"no PyPI access from the backend: {response.text()[:200]}")
     assert response.ok, f"install failed ({response.status}): {response.text()[:800]}"
 
     report = response.json()
@@ -211,8 +218,9 @@ def test_install_library_from_ui_then_use_it(
     play_node(page, node_id)
     wait_for_node_done(page, node_id, node_type=ANALYSIS_TYPE)
     output = read_node_output_text(page, node_id)
-    # And it computed *with* the library rather than merely importing it.
-    assert f"{MARKER} This Is a Test" in output, output
+    # And it computed *with* the library rather than merely importing it: only
+    # the wheel this test built holds its MESSAGE.
+    assert f"{MARKER} {LIBRARY.message}" in output, output
 
     # 4. Server-side truth: the standalone list is its own durable record.
     listing = api_json(f"{current_server}/api/packages/libraries", token)
