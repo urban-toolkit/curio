@@ -198,13 +198,6 @@
   color: #b71c1c;
 }
 
-/* An Autark plot's axis titles: autk-plot draws each inside its axis's group,
-   which d3 fills with none, and leaves the title's fill to the page. They take
-   the text color, as the tick labels do. */
-[id^="autk-grammar-plot-"] .axis-label {
-  fill: currentColor;
-}
-
 /* A user's chart keeps the font it draws in rather than Curio's (as a
    Vega-Lite chart's text names sans-serif and an Autark map's controls
    system-ui): the text a chart names no font for takes the system font it
