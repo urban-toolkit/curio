@@ -193,11 +193,11 @@ def test_a_known_test_or_a_runtime_skip_is_excused(tmp_path):
     _job(inputs, "e2e-desktop-1",
          _case("tests.test_frontend.test_no_project_menu",
                "test_file_menu_has_no_orphan_divider_in_no_project_mode[chromium]", skipped="CURIO_NO_PROJECT"),
-         _case("tests.test_frontend.test_portal", "test_search[chromium]", skipped="the portal is unreachable"),
-         _case("tests.test_frontend.test_portal", "test_list[chromium]"))
-    listed = {"test-gpu": [], "e2e-desktop-1": [known, "tests.test_frontend.test_portal::test_search[chromium]",
-                                                "tests.test_frontend.test_portal::test_list[chromium]"]}
-    errors, _ = selected.check(inputs, listed, [], remint_filter="test_portal or no_project")
+         _case("tests.test_frontend.test_webgpu_view", "test_draw[chromium]", skipped="no WebGPU adapter"),
+         _case("tests.test_frontend.test_webgpu_view", "test_list[chromium]"))
+    listed = {"test-gpu": [], "e2e-desktop-1": [known, "tests.test_frontend.test_webgpu_view::test_draw[chromium]",
+                                                "tests.test_frontend.test_webgpu_view::test_list[chromium]"]}
+    errors, _ = selected.check(inputs, listed, [], remint_filter="test_webgpu_view or no_project")
     assert errors == []
 
 
