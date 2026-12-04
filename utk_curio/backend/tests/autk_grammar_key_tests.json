@@ -71,14 +71,6 @@
     ],
     "compute[gpgpu].attributeMatrices": [
       {
-        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[06-back-bay-road-sunlight.json]",
-        "document": "docs/examples/06-back-bay-road-sunlight.json"
-      },
-      {
-        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[07-autark-gpu-shader.json]",
-        "document": "docs/examples/07-autark-gpu-shader.json"
-      },
-      {
         "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a compute step hands autk-compute every key of its passes::GPGPU passes: attributes and their arrays and matrices, uniforms of every form, and the columns and table they write",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
       },
@@ -89,14 +81,6 @@
     ],
     "compute[gpgpu].attributeMatrices.*.cols": [
       {
-        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[06-back-bay-road-sunlight.json]",
-        "document": "docs/examples/06-back-bay-road-sunlight.json"
-      },
-      {
-        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[07-autark-gpu-shader.json]",
-        "document": "docs/examples/07-autark-gpu-shader.json"
-      },
-      {
         "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a compute step hands autk-compute every key of its passes::GPGPU passes: attributes and their arrays and matrices, uniforms of every form, and the columns and table they write",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
       },
@@ -106,14 +90,6 @@
       }
     ],
     "compute[gpgpu].attributeMatrices.*.rows": [
-      {
-        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[06-back-bay-road-sunlight.json]",
-        "document": "docs/examples/06-back-bay-road-sunlight.json"
-      },
-      {
-        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[07-autark-gpu-shader.json]",
-        "document": "docs/examples/07-autark-gpu-shader.json"
-      },
       {
         "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a compute step hands autk-compute every key of its passes::GPGPU passes: attributes and their arrays and matrices, uniforms of every form, and the columns and table they write",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"

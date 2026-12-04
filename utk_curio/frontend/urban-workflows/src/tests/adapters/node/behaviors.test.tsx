@@ -3839,8 +3839,7 @@ describe('Behavior hooks — NodeBehaviorHook contract conformance', () => {
       };
       const SHADOW_PASS = {
         dataRef: 'city_roads',
-        attributes: { seg: 'geometry.coordinates' },
-        attributeMatrices: { seg: { rows: 'auto', cols: 2 } },
+        attributes: { seg: 'geometry' },
         uniforms: {
           bld_height: { fromFeature: { layer: 'city_buildings', iterate: 'batched', path: 'properties.height', required: true } },
         },
@@ -3971,8 +3970,7 @@ describe('Behavior hooks — NodeBehaviorHook contract conformance', () => {
               }],
               compute: [{
                 dataRef: 'city_roads',
-                attributes: { seg: 'geometry.coordinates' },
-                attributeMatrices: { seg: { rows: 'auto', cols: 2 } },
+                attributes: { seg: 'geometry' },
                 uniforms: {
                   bld_height: { fromFeature: { layer: 'city_buildings', iterate: 'batched', path: 'properties.height', required: true } },
                 },
