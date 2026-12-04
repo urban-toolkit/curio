@@ -106,16 +106,14 @@ def _read_parquet(path: str):
         with open(sidecar, encoding="utf-8") as handle:
             meta = json.load(handle)
         encoded = meta.get("encoded_object_columns", [])
-        for column in encoded:
-            if column in frame.columns:
-                frame[column] = frame[column].apply(
-                    lambda value: json.loads(value) if isinstance(value, str) and value else value
-                )
         if encoded:
-            # An index level of such objects too, by its column's name.
-            from utk_curio.sandbox.util.codec import _decode_index_levels
+            # Each by the name of its column in the file, an index level of
+            # such objects among them, as every reader of a stored table
+            # decodes them: a label need not be text, and two labels can
+            # share one.
+            from utk_curio.sandbox.util.codec import _restore_frame_from_parquet, active_geometry_name
 
-            frame = _decode_index_levels(frame, encoded)
+            frame = _restore_frame_from_parquet(frame, encoded, geometry_col=active_geometry_name(frame))
         if isinstance(meta.get("frame_metadata"), dict):
             # In ``__dict__``: an attribute set on a table names a column.
             frame.__dict__["metadata"] = dict(meta["frame_metadata"])

@@ -735,13 +735,15 @@ def _to_js_value(obj):
     counts of a unit (``parsers.temporal_columns_for_json``): ``json.dumps``
     and ``to_json()`` refuse a Timestamp, a Timedelta and a date. A table's
     index levels go as its first columns, as the page shows them
-    (``codec.index_as_columns``): a row dict has no index.
+    (``codec.index_as_columns``): a row dict has no index. A period or an
+    interval goes as its text, and a missing one as None, as both routes
+    send it (``codec.periods_and_intervals_as_text``).
     """
     import json
     import pandas as pd
     import geopandas as gpd
 
-    from utk_curio.sandbox.util.codec import index_as_columns
+    from utk_curio.sandbox.util.codec import index_as_columns, periods_and_intervals_as_text
     from utk_curio.sandbox.util.parsers import temporal_columns_for_json
 
     if obj is None:
@@ -751,7 +753,7 @@ def _to_js_value(obj):
     if isinstance(obj, (int, float, str)):
         return obj
     if isinstance(obj, gpd.GeoDataFrame):
-        fc = json.loads(temporal_columns_for_json(obj).to_json())
+        fc = json.loads(temporal_columns_for_json(periods_and_intervals_as_text(obj)).to_json())
         # A frame's layer name rides as the FeatureCollection's own `name`, so
         # a layer chip finds it (curio_layer in util/js_wrapper.mjs), and so do
         # the workspace its table is in and its layer type, as a layer record
@@ -765,7 +767,8 @@ def _to_js_value(obj):
                     fc[key] = meta[key]
         return fc
     if isinstance(obj, pd.DataFrame):
-        return temporal_columns_for_json(index_as_columns(obj)).to_dict(orient='records')
+        table = periods_and_intervals_as_text(index_as_columns(obj))
+        return temporal_columns_for_json(table).to_dict(orient='records')
     if isinstance(obj, (list, tuple)):
         return [_to_js_value(item) for item in obj]
     if isinstance(obj, dict):
@@ -775,15 +778,20 @@ def _to_js_value(obj):
 
 def _js_cell(value):
     """A cell that ``json.dumps`` refuses, as the JSON route sends it: bytes
-    as their UTF-8 text (``codec._make_serializable``), a ``Decimal`` as its
-    text. A JavaScript node's input goes through ``json.dumps``, and a table
-    of either type stopped the node before Node started."""
+    as their UTF-8 text (``codec._make_serializable``), a ``Decimal``, a
+    period or an interval as its text, and a missing period as None. A
+    JavaScript node's input goes through ``json.dumps``, and a table of
+    such a type stopped the node before Node started."""
     import decimal
+
+    import pandas as pd
 
     if isinstance(value, (bytes, bytearray)):
         return bytes(value).decode("utf-8", errors="replace")
-    if isinstance(value, decimal.Decimal):
+    if isinstance(value, (decimal.Decimal, pd.Period, pd.Interval)):
         return str(value)
+    if value is pd.NaT:
+        return None
     raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
 
 

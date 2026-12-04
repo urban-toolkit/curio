@@ -45,6 +45,8 @@ def holds_duckdb(view):
 from utk_curio.sandbox.util.codec import PARQUET_ROW_GROUP_ROWS
 from utk_curio.sandbox.util.parsers import (
     arrow_frame_schema,
+    arrow_page_batch,
+    arrow_page_schema,
     describe_session_artifacts,
     forget_session_artifacts,
     load_artifact,
@@ -382,7 +384,9 @@ ARROW_STREAM_BATCH_ROWS = PARQUET_ROW_GROUP_ROWS
 
 
 def _arrow_ipc_stream(parquet_file, schema, rows):
-    """Yield an Arrow IPC stream of the first ``rows`` rows, a batch at a time."""
+    """Yield an Arrow IPC stream of the first ``rows`` rows, a batch at a
+    time, under *schema* (``parsers.arrow_page_schema``): a period or an
+    interval as its text (``parsers.arrow_page_batch``)."""
     import io
 
     import pyarrow as pa
@@ -403,7 +407,7 @@ def _arrow_ipc_stream(parquet_file, schema, rows):
                 break
             if batch.num_rows > remaining:
                 batch = batch.slice(0, remaining)
-            writer.write_batch(batch)
+            writer.write_batch(arrow_page_batch(batch, schema))
             remaining -= batch.num_rows
             yield drain()
     # Closing the writer wrote the end-of-stream marker.
@@ -413,9 +417,11 @@ def _arrow_ipc_stream(parquet_file, schema, rows):
 def _get_artifact_arrow(art_id, session_id, max_rows_param, *, allow_geometry=False):
     """Serve a tabular artifact as an Arrow IPC stream.
 
-    Streamed from the stored parquet a batch at a time (no pandas, and never
-    the whole table in memory). Non-tabular kinds -> 415 so clients can fall
-    back to the JSON path.
+    Streamed from the stored parquet a batch at a time, never the whole
+    table in memory. A column of periods or of intervals goes as its text,
+    one batch at a time (``parsers.arrow_page_batch``), on a plain table and
+    on a GeoDataFrame. Non-tabular kinds -> 415 so clients can fall back to
+    the JSON path.
     """
     import traceback as _tb
     try:
@@ -470,12 +476,17 @@ def _get_artifact_arrow(art_id, session_id, max_rows_param, *, allow_geometry=Fa
         headers['X-Curio-Preview-Rows'] = str(rows)
         headers['X-Curio-Total-Rows'] = str(total_rows)
     if encoded_object_columns:
-        headers['X-Curio-Encoded-Object-Columns'] = ','.join(encoded_object_columns)
+        # A JSON list of the names of the columns in the file: a name can
+        # hold a comma, and a label that is not text was named by itself
+        # before the file kept the labels (codec._restore_frame_from_parquet).
+        headers['X-Curio-Encoded-Object-Columns'] = json.dumps(
+            [str(name) for name in encoded_object_columns]
+        )
     if kind == 'geodataframe' and frame_metadata:
         headers['X-Curio-Frame-Metadata'] = json.dumps(frame_metadata)
 
     return Response(
-        _arrow_ipc_stream(parquet_file, table_schema, rows),
+        _arrow_ipc_stream(parquet_file, arrow_page_schema(table_schema), rows),
         mimetype=ARROW_IPC_MIME, headers=headers,
     )
 

@@ -130,11 +130,20 @@ def write_csv(frame, path=None):
     *path* is None. The CSV has no column for a ``RangeIndex``, which says
     nothing about a row but its position. Any other index is its first
     columns, under the names that the page shows
-    (``codec.index_column_names``)."""
-    from utk_curio.sandbox.util.codec import index_column_names
+    (``codec.index_column_names``).
+
+    The CSV has one header row, with each column under the name that the
+    page shows (``codec._stored_column_names``). pandas writes a row for
+    each level of a ``MultiIndex`` of labels, such as a ``pivot_table``
+    gives, and a row for the name of the labels, such as ``year``: a CSV
+    reader takes those rows as data."""
+    import pandas as pd
+
+    from utk_curio.sandbox.util.codec import _stored_column_names, index_column_names
 
     names = index_column_names(frame)
-    return frame.to_csv(path, index=bool(names), index_label=names or None)
+    flat = frame.set_axis(pd.Index(_stored_column_names(frame.columns), dtype=object), axis=1)
+    return flat.to_csv(path, index=bool(names), index_label=names or None)
 
 
 def write(data, path: str) -> None:
