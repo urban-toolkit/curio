@@ -763,7 +763,7 @@ class Notebook(Common):
     def check_canvas_shown(self, page, args):
         if page.evaluate(SHOWN_JS, NOTEBOOK_SCROLLER):
             return NotYet("the canvas is still in the Notebook view")
-        settled = self.settled("nodes", page.evaluate(NODE_BOXES_JS, list(CHAINED_NODES)), held=0.8)
+        settled = self.settled("canvas", page.evaluate(NODE_BOXES_JS, list(CHAINED_NODES)), held=0.8)
         return {"nodes": len(CHAINED_NODES)} if settled else settled
 
 
