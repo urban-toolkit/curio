@@ -122,7 +122,7 @@ def take_json(scene, info: dict, d, first_frame: float | None) -> dict:
             "cut": bool(rec.get("cut")),
             "phases": {key: [at(a), at(b)] for key, (a, b) in rec["marks"].items()},
             "tooltip": rec.get("tooltip"), "checked": rec.get("checked"), "still": rec.get("still"),
-            "error": rec.get("error"),
+            "error": rec.get("error"), "last_reads": rec.get("last_reads"),
         })
     return {
         "scene": scene.name, "take": info["take"], "mode": info["mode"],

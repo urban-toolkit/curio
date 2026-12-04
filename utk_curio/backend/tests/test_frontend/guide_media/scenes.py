@@ -45,7 +45,7 @@ import time
 from io import BytesIO
 from types import SimpleNamespace
 
-from .driver import BARE, HOLD_OPENED, HOLD_RESULT, REST, ROLE, WHEEL_NOTCH_CSS, TakeFailed
+from .driver import BARE, HOLD_OPENED, HOLD_RESULT, REST, ROLE, TOASTS_JS, WHEEL_NOTCH_CSS, NotYet, TakeFailed, said
 from .driver import target as T
 
 SCREEN_CSS = (1280, 752)
@@ -584,15 +584,27 @@ class Scene:
 
     def steady(self, page, key: str, selector: str, *, held: float = 0.0):
         """*selector*'s box once reads a poll apart have agreed for *held*
-        seconds (two reads at least), else None: a drawer that slides in or
-        a node that grows is not aimed at yet."""
+        seconds (two reads at least), else a NotYet saying how it stands: a
+        drawer that slides in or a node that grows is not aimed at yet."""
         box = page.evaluate(BOX_OF_JS, fill(selector, self.ids))
         t = time.monotonic()
         last = self.state.get(f"box:{key}")
         same = last is not None and box is not None and last[0] == box and t - last[2] < 0.3
         since = last[1] if same else t
         self.state[f"box:{key}"] = (box, since, t)
-        return box if same and t - since >= held else None
+        if same and t - since >= held:
+            return box
+        if box is None:
+            why = "shows no box"
+        elif last is None:
+            why = f"box {box} at its first read"
+        elif last[0] != box:
+            why = f"box {box}, {last[0]} at the read {t - last[2]:.2f} s before"
+        elif not same:
+            why = f"box {box}, its read before {t - last[2]:.2f} s ago"
+        else:
+            why = f"box {box} held {t - since:.2f} s of {held:g}"
+        return NotYet(f"{key} ({selector}): {why}")
 
     def setup(self, page, ctx) -> None:
         raise NotImplementedError
@@ -603,51 +615,59 @@ class Scene:
     def check(self, name: str, page, args: dict):
         fn = getattr(self, f"check_{name}", None)
         if fn is None:
-            raise KeyError(f"the {self.name} scene has no check {name!r}")
+            raise TakeFailed(f"the {self.name} scene has no check {name!r}")
         return fn(page, args or {})
 
-    # Checks the scenes share, each truthy once its state holds and is still.
+    # Checks the scenes share, each truthy once its state holds and is still,
+    # else a NotYet saying what it saw.
 
     def check_region_open(self, page, args):
         """The tool palette *region* shows, still, with *has* in it."""
         if args.get("has") and not page.evaluate(SHOWN_JS, fill(args["has"], self.ids)):
-            return None
+            return NotYet(f"{args['has']} shows no box")
         return self.steady(page, f"region {args['region']}", f'[role="region"][aria-label="{args["region"]}"]')
 
     def check_region_closed(self, page, args):
-        return not page.evaluate(SHOWN_JS, f'[role="region"][aria-label="{args["region"]}"]')
+        return not page.evaluate(SHOWN_JS, f'[role="region"][aria-label="{args["region"]}"]') or NotYet(
+            f"the {args['region']} still shows")
 
     def check_drawer_open(self, page, args):
         """The catalog drawer *root* presented, its panel still, listing at
         least *cards* cards."""
         got = page.evaluate(DRAWER_JS, args["root"])
         if not got or got["hidden"] or not got["presented"] or got["cards"] < args.get("cards", 1):
-            return None
+            return NotYet(f"the drawer reads {got}, not presented with {args.get('cards', 1)} cards or more")
         last, self.state["drawer"] = self.state.get("drawer"), (got["box"], time.monotonic())
-        return got if last and last[0] == got["box"] and time.monotonic() - last[1] < 0.3 else None
+        if last and last[0] == got["box"] and time.monotonic() - last[1] < 0.3:
+            return got
+        return NotYet(f"the drawer's panel at {got['box']}, {last and last[0]} the read before")
 
     def check_drawer_closed(self, page, args):
         """The catalog drawer *root* gone, its panel still where it went, and
         *then* still on screen."""
         got = page.evaluate(DRAWER_JS, args["root"])
         if got and (not got["hidden"] or got["presented"]):
-            return None
+            return NotYet(f"the drawer reads {got}, not hidden")
         if got and got["box"]:
             last, self.state["drawer"] = self.state.get("drawer"), (got["box"], time.monotonic())
             if not (last and last[0] == got["box"] and time.monotonic() - last[1] < 0.3):
-                return None
+                return NotYet(f"the drawer's panel at {got['box']}, {last and last[0]} the read before")
         return self.steady(page, "then", args["then"]) if args.get("then") else True
 
     def check_confirm_open(self, page, args):
         """The dialog that asks to confirm with *label*, still and ready."""
         got = page.evaluate(CONFIRM_JS, args["label"])
         if not got or got["disabled"]:
-            return None
+            return NotYet(f"no dialog with a ready {args['label']!r} button: {got}")
         last, self.state["confirm"] = self.state.get("confirm"), (got["box"], time.monotonic())
-        return got if last and last[0] == got["box"] and time.monotonic() - last[1] < 0.3 else None
+        if last and last[0] == got["box"] and time.monotonic() - last[1] < 0.3:
+            return got
+        return NotYet(f"the dialog at {got['box']}, {last and last[0]} the read before")
 
     def check_menu_open(self, page, args):
-        return page.evaluate(MENU_JS, args["label"]) and page.evaluate(OPEN_MENUS_JS) == [f"{args['label']} menu"]
+        opened = page.evaluate(OPEN_MENUS_JS)
+        return (page.evaluate(MENU_JS, args["label"]) and opened == [f"{args['label']} menu"]) or NotYet(
+            f"the {args['label']} menu's panel not shown alone; open: {opened}")
 
     def check_card_listed(self, page, args):
         """The card *card* listed and still in the drawer *root*, which lists
@@ -656,7 +676,11 @@ class Scene:
         count = got["cards"] if got else -1
         last, self.state["cards"] = self.state.get("cards"), count
         box = self.steady(page, "card", args["card"])
-        return {"box": box, "cards": count} if box and last == count else None
+        if not box:
+            return NotYet(f"{said(box)}; the drawer lists {count} cards")
+        if last != count:
+            return NotYet(f"the drawer lists {count} cards, {last} the read before")
+        return {"box": box, "cards": count}
 
 
 class Canvas(Scene):
@@ -719,22 +743,21 @@ class Canvas(Scene):
         got = page.evaluate(CANVAS_JS)
         ready = (got["path"].startswith("/dataflow/") and got["rail"] and got["flow"] and got["builtin"] > 0
                  and got["agents"] >= 4)
-        return got if ready else None
+        return got if ready else NotYet(f"the canvas reads {got}")
 
     def check_palette_open(self, page, args):
         got = page.evaluate(PALETTE_JS, args["region"])
         if got and got["tiles"] >= args.get("tiles", 0) and got["agents"] >= args.get("agents", 0):
             return got
-        return None
+        return NotYet(f"the {args['region']} reads {got}")
 
     def check_palette_closed(self, page, args):
-        return page.evaluate(PALETTE_JS, args["region"]) is None
-
-    def check_menu_open(self, page, args):
-        return page.evaluate(MENU_JS, args["label"]) and page.evaluate(OPEN_MENUS_JS) == [f"{args['label']} menu"]
+        got = page.evaluate(PALETTE_JS, args["region"])
+        return got is None or NotYet(f"the {args['region']} still shows: {got}")
 
     def check_menus_closed(self, page, args):
-        return page.evaluate(OPEN_MENUS_JS) == []
+        opened = page.evaluate(OPEN_MENUS_JS)
+        return opened == [] or NotYet(f"menus open: {opened}")
 
 
 class Autark(Scene):
@@ -802,13 +825,13 @@ class Autark(Scene):
 
         wrong = brush_mismatches(page, self.PLOT_VIEW, timeout_ms=0)
         if wrong is None or wrong:
-            return None
+            return NotYet(f"the brush and the bars disagree: {wrong}")
         lit = lit_marks(page, self.PLOT_VIEW, at_least=0.01, timeout_ms=0)
         if not (lit and lit["total"] and lit["lit"] and lit["lit"] >= 0.01 * lit["total"]):
-            return None
+            return NotYet(f"the bars lit: {lit}")
         changed = changed_pixels(self.state["map_before"], self.map_picture(page))
         if changed <= INTERACTION_MIN_CHANGED_PIXELS:
-            return None
+            return NotYet(f"the map changed {changed} pixels, not over {INTERACTION_MIN_CHANGED_PIXELS}")
         return {"bars": lit, "map_pixels_changed": changed}
 
 
@@ -901,8 +924,9 @@ class DataCatalog(Scene):
     def check_dataset_added(self, page, args):
         """ACS Neighborhood Profile in the project: its card offers Remove
         from project, and the dialog is gone."""
-        if page.evaluate(MODALS_JS) or "Remove from project" not in (page.evaluate(BUTTONS_JS, DATASET_CARD) or []):
-            return None
+        modals, buttons = page.evaluate(MODALS_JS), page.evaluate(BUTTONS_JS, DATASET_CARD) or []
+        if modals or "Remove from project" not in buttons:
+            return NotYet(f"{modals} dialogs open; the card's buttons: {buttons}")
         return self.steady(page, "card", DATASET_CARD)
 
 
@@ -1002,27 +1026,31 @@ class Build(Scene):
         edges = [e for e in page.evaluate(EDGES_JS)
                  if e["source"] == self.ids.get("loader") and e["target"] == self.ids.get("python")]
         if len(edges) != 1:
-            return None
+            return NotYet(f"wires from the loader to the Python node: {edges}")
         self.ids["edge"] = edges[0]["id"]
         strip = node("python", '[data-widget-strip] [data-strip-category="functions"]')
-        if page.evaluate(SHOWN_JS, fill(strip, self.ids)) and not self.steady(page, "strip", strip, held=0.6):
-            return None
+        if page.evaluate(SHOWN_JS, fill(strip, self.ids)):
+            still = self.steady(page, "strip", strip, held=0.6)
+            if not still:
+                return still
         return edges[0]
 
     def check_tab_active(self, page, args):
         tab = page.evaluate(CODE_TAB_JS, self.ids[args["role"]])
-        return bool(tab and tab["active"]) and self.steady(page, "editor", node(args["role"], ".monaco-editor"))
+        if not (tab and tab["active"]):
+            return NotYet(f"its Code tab reads {tab}")
+        return self.steady(page, "editor", node(args["role"], ".monaco-editor"))
 
     def check_strip_open(self, page, args):
         """The node's chips of *category* shown, and its code editor still
         below them."""
         if not page.evaluate(SHOWN_JS, fill(node(args["role"], f'[data-strip-chips="{args["category"]}"]'), self.ids)):
-            return None
+            return NotYet(f"its {args['category']} chips show no box")
         return self.steady(page, "editor", node(args["role"], ".monaco-editor .view-lines"), held=0.3)
 
     def check_editor_focused(self, page, args):
         got = page.evaluate(EDITOR_JS, self.ids[args["role"]])
-        return got if got and got["focus"] and got["value"] == "" else None
+        return got if got and got["focus"] and got["value"] == "" else NotYet(f"its editor reads {got}")
 
     def check_code_is(self, page, args):
         got = page.evaluate(EDITOR_JS, self.ids[args["role"]]) or {}
@@ -1031,7 +1059,7 @@ class Build(Scene):
             return {"lines": value.count("\n") + 1}
         if value is not None and not args["code"].startswith(value):
             raise AssertionError(f"the editor holds {value!r}")
-        return None
+        return NotYet(f"the editor holds {value!r}")
 
     def check_node_done(self, page, args):
         """The node's run done, its output still."""
@@ -1039,7 +1067,7 @@ class Build(Scene):
         if got.get("status") == "error":
             raise TakeFailed(f"the {args['role']} node's run ended in an error: {(got.get('error') or '')[:600]}")
         if got.get("status") != "done":
-            return None
+            return NotYet(f"the {args['role']} node's status reads {got}")
         output = node(args["role"], '[data-curio-node-output="true"]')
         shown = output if page.evaluate(SHOWN_JS, fill(output, self.ids)) else node(args["role"])
         return self.steady(page, f"output {args['role']}", shown)
@@ -1047,11 +1075,14 @@ class Build(Scene):
     def check_saved_version(self, page, args):
         """A version saved: the history holds one saved version more, the
         save icon reads saved, and the File menu is closed."""
-        if page.evaluate(OPEN_MENUS_JS) or page.evaluate(SAVE_STATE_JS) != "saved":
-            return None
+        opened, state = page.evaluate(OPEN_MENUS_JS), page.evaluate(SAVE_STATE_JS)
+        if opened or state != "saved":
+            return NotYet(f"menus open: {opened}; the save icon reads {state!r}")
         backend, token, project = self.state["api"]
         count = saved_versions(backend, token, project)
-        return {"saved_versions": count} if count > self.state["saved_before"] else None
+        if count > self.state["saved_before"]:
+            return {"saved_versions": count}
+        return NotYet(f"the history holds {count} saved versions, {self.state['saved_before']} before")
 
 
 class Lineage(Scene):
@@ -1097,7 +1128,7 @@ class Lineage(Scene):
 
     def check_details_open(self, page, args):
         if not page.evaluate(SHOWN_JS, 'nav[aria-label="Dataset detail sections"]'):
-            return None
+            return NotYet("the dataset's detail sections show no box")
         return self.steady(page, "details", 'section[aria-label="Dataset content"]')
 
     def check_lineage_shown(self, page, args):
@@ -1105,9 +1136,10 @@ class Lineage(Scene):
         the boxes of what shows a path go to the clip's blur."""
         got = page.evaluate(LINEAGE_JS)
         if not got or "Consumed by (1)" not in got["text"] or not any("Python Computation" in c for c in got["consumers"]):
-            return None
-        if not self.steady(page, "lineage", 'section[aria-label="Dataset content"]'):
-            return None
+            return NotYet(f"the tab's text {got and got['text'][:300]!r}; its articles {got and got['consumers']}")
+        still = self.steady(page, "lineage", 'section[aria-label="Dataset content"]')
+        if not still:
+            return still
         return {"consumers": got["consumers"], "blur": got["paths"]}
 
 
@@ -1177,42 +1209,50 @@ class AgentCatalog(Scene):
         *without*), the same ones as the read before, the list still."""
         got = page.evaluate(AGENT_CARDS_JS, AGENT_DRAWER)
         if not got or got["scope"] != args["scope"] or len(got["coords"]) != args["count"]:
-            return None
-        if args.get("without") in got["coords"] or page.evaluate(MODALS_JS):
-            return None
+            return NotYet(f"the drawer reads {got}, not {args['count']} agents under {args['scope']}")
+        modals = page.evaluate(MODALS_JS)
+        if args.get("without") in got["coords"] or modals:
+            return NotYet(f"{modals} dialogs open; it lists {got['coords']}")
         last, self.state["coords"] = self.state.get("coords"), got["coords"]
-        return got if last == got["coords"] and self.steady(page, "list", f"{AGENT_DRAWER} aside") else None
+        if last != got["coords"]:
+            return NotYet(f"it lists {got['coords']}, {last} the read before")
+        still = self.steady(page, "list", f"{AGENT_DRAWER} aside")
+        return got if still else still
 
     def check_agent_details_open(self, page, args):
         if not page.evaluate(SKILLS_JS):
-            return None
+            return NotYet("no dialog shows an agent's Skills section")
         return self.steady(page, "details", f'{MODAL}:has([data-curio-agent-skills="true"])')
 
     def check_skills_in_view(self, page, args):
         got = page.evaluate(SKILLS_JS)
         if not got or not (got["modal"]["y"] <= got["skills"]["y"] <= got["modal"]["y"] + got["modal"]["h"] - 60):
-            return None
+            return NotYet(f"the details and their skills at {got}")
         return self.steady(page, "skills", f'{MODAL} [data-curio-agent-skills="true"]')
 
     def check_agent_details_closed(self, page, args):
-        return not page.evaluate(MODALS_JS)
+        modals = page.evaluate(MODALS_JS)
+        return not modals or NotYet(f"{modals} dialogs open")
 
     def check_agent_offers_add(self, page, args):
         got = page.evaluate(AGENT_CARDS_JS, AGENT_DRAWER)
         card = f'{AGENT_DRAWER} article[data-agent-coord="{args["coord"]}"]'
         if not got or got["scope"] != "Browse all":
-            return None
-        if not any(text.startswith("Add to project") for text in page.evaluate(BUTTONS_JS, card) or []):
-            return None
+            return NotYet(f"the drawer reads {got}, not its Browse all tab")
+        buttons = page.evaluate(BUTTONS_JS, card)
+        if not any(text.startswith("Add to project") for text in buttons or []):
+            return NotYet(f"{args['coord']}'s card shows the buttons {buttons}")
         return self.steady(page, "card", card)
 
     def check_agent_in_project(self, page, args):
         card = f'{AGENT_DRAWER} article[data-agent-coord="{args["coord"]}"]'
-        if page.evaluate(MODALS_JS) or "Remove from project" not in (page.evaluate(BUTTONS_JS, card) or []):
-            return None
+        modals, buttons = page.evaluate(MODALS_JS), page.evaluate(BUTTONS_JS, card) or []
+        if modals or "Remove from project" not in buttons:
+            return NotYet(f"{modals} dialogs open; {args['coord']}'s card shows the buttons {buttons}")
         backend, token, project = self.state["api"]
-        if args["coord"] not in agents_in(SimpleNamespace(backend=backend, token=token), project):
-            return None
+        inside = agents_in(SimpleNamespace(backend=backend, token=token), project)
+        if args["coord"] not in inside:
+            return NotYet(f"the dataflow holds {inside}")
         return self.steady(page, "card", card)
 
 
@@ -1290,7 +1330,7 @@ class AgentAttach(Scene):
 
         where = {"node": "the node", "connection": "the connection", "canvas": "the canvas"}[args["kind"]]
         if not page.evaluate(TOAST_SAYS_JS, f"Agent attached to {where}."):
-            return None
+            return NotYet(f"no toast says 'Agent attached to {where}.'; toasts: {page.evaluate(TOASTS_JS)}")
         backend, token, project = self.state["api"]
         want = {"node": self.ids.get("python"), "connection": self.ids.get("edge")}.get(args["kind"])
         listed = (api_json(f"{backend}/api/agents/projects/{project}/attachments", token) or {}).get("attachments") or []
@@ -1300,8 +1340,12 @@ class AgentAttach(Scene):
             if target.get("kind") == args["kind"] and (want is None or target.get("targetId") == want):
                 return {"attachment": a.get("id"), "target": target}
         if mine:
-            raise AssertionError(f"{args['coord']} attached to {[a.get('target') for a in mine]}, not the {args['kind']}")
-        return None
+            # Each agent of the plan is attached once, so its attachment is
+            # this drop's: one on another target stays there.
+            raise TakeFailed(f"{args['coord']} attached to {[a.get('target') for a in mine]}, not the {args['kind']} "
+                             f"{want or ''}")
+        return NotYet(f"the dataflow's attachments hold no {args['coord']}: "
+                      f"{[(a.get('coord'), a.get('target')) for a in listed]}")
 
 
 SCENES = {scene.name: scene for scene in (Canvas, Autark, Shadows, DataCatalog, Build, Lineage, AgentCatalog,

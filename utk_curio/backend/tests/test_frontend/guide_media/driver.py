@@ -137,9 +137,9 @@ LABEL_JS = r"""(el) => ({tooltip: el.getAttribute('data-tooltip'), text: (el.inn
 #: is not CSS (a Playwright selector).
 CSS_COUNT_JS = r"""(sel) => { try { return document.querySelectorAll(sel).length; } catch (e) { return -1; } }"""
 
-#: ``() => n``: the toasts on screen.
+#: ``() => [text]``: the toasts on screen, each by its text.
 TOASTS_JS = r"""() => [...document.querySelectorAll('[aria-label="Notifications"] .toast')]
-    .filter((el) => el.getClientRects().length > 0).length"""
+    .filter((el) => el.getClientRects().length > 0).map((el) => (el.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 120))"""
 
 #: ``(el, {fx, fy, dx, dy}) => {...}``: the element's box, the point at
 #: (fx, fy) of it plus (dx, dy), whether the point is inside the box and the
@@ -249,6 +249,32 @@ LISTEN_JS = r"""() => {
 class TakeFailed(AssertionError):
     """The take cannot go on: a target with no box, something else under the
     pointer, a tooltip or a check that never came."""
+
+
+class NotYet:
+    """A check's answer while its state has not come: falsy, and saying what
+    the check saw instead. A wait that runs out puts the last one in its
+    failure, so a failed take says why in one round."""
+
+    __slots__ = ("why",)
+
+    def __init__(self, why):
+        self.why = why
+
+    def __bool__(self) -> bool:
+        return False
+
+    def __repr__(self) -> str:
+        return f"NotYet({self.why!r})"
+
+
+def said(got) -> str:
+    """What a check's falsy answer says, for a failure's text."""
+    return str(got.why) if isinstance(got, NotYet) else f"{got!r}"
+
+
+#: How much of a wait's last answer and last exception its failure keeps.
+SAID_KEPT, RAISED_KEPT = 500, 300
 
 
 def now() -> float:
@@ -586,25 +612,37 @@ class Driver:
         """The step's named check, read until it holds; returns when the
         result starts to hold: no sooner than planned, except after a cut. A
         check that raises TakeFailed has seen what cannot change, such as a
-        node's run ended in an error, and ends the take at once."""
+        node's run ended in an error, and ends the take at once; any other
+        exception is a state not reached yet. A wait that runs out says the
+        check's last answer (a NotYet says what it saw) and its last
+        exception, each with the read it came from."""
         spec = step.get("wait")
         if not spec:
             return now()
         limit = float(spec.get("limit") or WAIT_LIMIT)
         t0 = now()
-        problem = None
+        reads, answer, problem = 0, None, None
         while True:
+            reads += 1
             try:
                 got = self._check(spec["check"], spec.get("args") or {})
             except TakeFailed as exc:
                 raise TakeFailed(f"{step.get('name')}: {spec['check']}: {exc}") from None
             except Exception as exc:  # a read that fails is a state not yet reached
-                got, problem = None, repr(exc)[:400]
+                got, problem = None, (reads, exc)
+            else:
+                answer = (reads, got)
             if got:
                 break
             if now() - t0 > limit:
+                why = []
+                if answer is not None:
+                    why.append(f"read {answer[0]} said {said(answer[1])[:SAID_KEPT]}")
+                if problem is not None:
+                    why.append(f"read {problem[0]} raised {problem[1]!r}"[:RAISED_KEPT])
+                rec["last_reads"] = why
                 raise TakeFailed(f"{step.get('name')}: {spec['check']} {spec.get('args') or ''} did not hold "
-                                 f"within {limit:.0f} s" + (f" ({problem})" if problem else ""))
+                                 f"within {limit:.0f} s, {reads} reads" + (f"; {'; '.join(why)}" if why else ""))
             time.sleep(POLL)
         passed = now()
         rec["marks"]["wait"] = [t0, passed]
@@ -649,7 +687,7 @@ class Driver:
         try:
             getattr(self, f"_do_{kind}")(step, rec)
         except Exception as exc:
-            rec["error"] = repr(exc)[:1000]
+            rec["error"] = repr(exc)[:2000]
             raise
         return rec
 
@@ -884,13 +922,15 @@ def _viewport_settled(page, args: dict):
 def _no_tooltip(page, args: dict):
     from ..utils import tooltips_on_screen
 
-    return tooltips_on_screen(page) == []
+    tips = tooltips_on_screen(page)
+    return True if tips == [] else NotYet(f"tooltips on screen: {[tip.get('text') for tip in tips]}")
 
 
 def _no_toast(page, args: dict):
     """No toast on screen: a scene ends on this, since a toast that leaves
     during the last hold would be all its last frame differs by."""
-    return page.evaluate(TOASTS_JS) == 0
+    toasts = page.evaluate(TOASTS_JS)
+    return True if not toasts else NotYet(f"toasts on screen: {toasts}")
 
 
 def _nothing(page, args: dict):
