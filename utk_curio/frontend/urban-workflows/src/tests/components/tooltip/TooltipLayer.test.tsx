@@ -10,8 +10,8 @@
  *   so the pointer can move onto it; and at once on a press on the target
  *   (then it stays off until the pointer leaves), a wheel, a scroll, a drag,
  *   Escape, or the window losing focus. A press inside it keeps it;
- * - focus from the keyboard shows it at once, until blur or Escape; focus from
- *   a click shows nothing;
+ * - focus from the keyboard shows it at once, until blur, Escape or its target
+ *   leaving the page; focus from a click shows nothing;
  * - a touch held 500 ms shows it, and the next touch anywhere hides it; a tap
  *   works as before;
  * - an open tooltip follows its target's `data-tooltip` as it changes (Vega
@@ -452,6 +452,32 @@ describe("the one Curio tooltip", () => {
       await advance(FRAME);
       expect(said()).toBe("Unsaved changes");
       act(() => button.removeAttribute("data-tooltip"));
+      await advance(0);
+      expect(shown()).toHaveLength(0);
+    });
+
+    test("one the keyboard opened goes with its target: a dialog a key closed took its X", async () => {
+      function Dialog() {
+        const [open, setOpen] = React.useState(true);
+        return open ? (
+          <div role="dialog" aria-label="Example">
+            <button aria-label="Close" data-tooltip="Close" onClick={() => setOpen(false)}>
+              x
+            </button>
+          </div>
+        ) : null;
+      }
+      setup(<Dialog />);
+      const close = screen.getByRole("button", { name: "Close" });
+      tabTo(close);
+      await advance(FRAME);
+      expect(said()).toBe("Close");
+      // Enter clicks the focused X, with no press of a pointer, and the dialog
+      // goes. jsdom sends no blur for a focused element taken off the page, so
+      // the removal alone has to take the tooltip.
+      fireEvent.keyDown(close, { key: "Enter", code: "Enter" });
+      fireEvent.click(close);
+      expect(close.isConnected).toBe(false);
       await advance(0);
       expect(shown()).toHaveLength(0);
     });

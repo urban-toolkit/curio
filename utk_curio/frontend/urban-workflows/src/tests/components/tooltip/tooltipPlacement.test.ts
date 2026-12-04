@@ -3,7 +3,8 @@
  * screen, the tooltip's size and the window's: above the target, centered on
  * it, 6 px away; below it when there is no room above; shifted to stay 8 px
  * inside the window. The tool rail's buttons and its palette rows open it to
- * the right, and a chart's data tooltip goes where the pointer is, by the same
+ * the right, a drawer's close X below it, above only when there is no room
+ * below, and a chart's data tooltip goes where the pointer is, by the same
  * rules.
  *
  * Its size caps are pure too: plain text is at most 320 px wide, a preview at
@@ -83,6 +84,36 @@ describe("to the right, for the tool rail's buttons and its palette rows", () =>
       left: 246,
       top: 752,
       placement: "right",
+    });
+  });
+});
+
+describe("below the target, for a drawer's close X", () => {
+  test("centered on it, 6 px below it", () => {
+    // Its top 6 px under the target's bottom, 300 + 20.
+    expect(placeTooltip({ target: box(400, 300, 40, 20), size: SIZE, viewport: WINDOW, side: "bottom" })).toEqual({
+      left: 360,
+      top: 326,
+      placement: "bottom",
+    });
+  });
+
+  test("below it where there is room above too: an X under the top bar", () => {
+    // Above, its top would be 83 - 6 - 40 = 37, over the bar. Centered on
+    // x = 966 it would end at 1026; it ends at 1000 - 8 instead.
+    expect(placeTooltip({ target: box(952, 83, 28, 28), size: SIZE, viewport: WINDOW, side: "bottom" })).toEqual({
+      left: 872,
+      top: 117,
+      placement: "bottom",
+    });
+  });
+
+  test("above it, 6 px away, when there is no room below", () => {
+    // Below, it would end at 770 + 20 + 6 + 40 = 836, past 800 - 8.
+    expect(placeTooltip({ target: box(400, 770, 40, 20), size: SIZE, viewport: WINDOW, side: "bottom" })).toEqual({
+      left: 360,
+      top: 724,
+      placement: "top",
     });
   });
 });
