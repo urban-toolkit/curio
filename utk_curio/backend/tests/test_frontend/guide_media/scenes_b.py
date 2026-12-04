@@ -17,6 +17,25 @@ Run 7, settings and catalog pages (stills only, 1280x752 at 2x):
   signed out; stills of its Status tab and its Usage tab. It reads nothing
   of the job's stack.
 
+Run 8, the agents on scripted answers (Curio's scripted model, each reply
+queued off camera for its attachment), most on a fresh copy of example 17
+run off camera and framed left of the chat:
+
+* agentresearcher, agentnodebuilder, agentdataflowbuilder, agentsourcepick,
+  agentskills (with the Skill Catalog's stills), userskills (an own skill
+  imported from a zip; stills only), agentbuildstogether.
+
+Run 9, collaboration: two people on one dataflow, only the owner's screen
+recorded, the editor's browser a headless Chrome of the scene's own, driven
+from the checks (SecondBrowser):
+
+* collaboration: Share > Invite editors, the editor joins, points and types
+  in the node the owner types in; stills of the people in the dock and of
+  the two typing together.
+* collaborationremove (stills only): the question the owner is asked before
+  removing the node the editor types in, and the owner told the editor
+  removed the node the owner was typing in.
+
 Each scene's docstring says its steps, its clip windows and stills, and what
 the draft is unsure of: the dry run's questions.
 """
@@ -28,7 +47,7 @@ import time
 import weakref
 
 from . import scenes as _scenes
-from .driver import BARE, HOLD_OPENED, HOLD_RESULT, REST, NotYet, TakeFailed
+from .driver import BARE, HOLD_OPENED, HOLD_RESULT, REST, TOASTS_JS, NotYet, TakeFailed
 from .driver import target as T
 from .scenes import (DRAWER_JS, SCENES, SHOWN_JS, Scene, account, fill, node_box, open_dataflow, project_id, run_all,
                      sign_in)
@@ -484,18 +503,20 @@ COUNTS_JS = r"""() => {
 }"""
 
 
-def frame_left_of_chat(page, *, ids=None, area=None, max_zoom: float = 1.0) -> dict:
+def frame_left_of_chat(page, *, ids=None, area=None, max_zoom: float = 1.0, chat: float | None = None) -> dict:
     """Off camera: the canvas framed so *ids* (or the dataflow's *area*) fill
     the part of it left of an open chat, clear of the tool rail and the top
-    bar, as the agent probe frames a plan (probe_agent.FRAME_JS)."""
+    bar, as the agent probe frames a plan (probe_agent.FRAME_JS). *chat*: the
+    width kept clear on the right, the chat panel's unless given (0 for a
+    scene with no chat)."""
     from ..utils import settled_viewport
     from .probe_agent import CHAT_PANEL_CSS, FRAME_JS, FRAME_PAD_CSS, MIN_ZOOM, STRIP_CSS
 
     if area is None:
         area = page.evaluate(AREA_JS, list(ids))
         assert area, f"the canvas does not hold all of {ids}"
-    got = page.evaluate(FRAME_JS, {"area": list(area), "chat": CHAT_PANEL_CSS, "strip": STRIP_CSS,
-                                   "pad": FRAME_PAD_CSS, "minZoom": MIN_ZOOM, "maxZoom": max_zoom})
+    got = page.evaluate(FRAME_JS, {"area": list(area), "chat": CHAT_PANEL_CSS if chat is None else chat,
+                                   "strip": STRIP_CSS, "pad": FRAME_PAD_CSS, "minZoom": MIN_ZOOM, "maxZoom": max_zoom})
     assert not got.get("error"), f"the canvas could not be framed: {got}"
     got["viewport"] = settled_viewport(page)
     return got
@@ -1432,6 +1453,431 @@ class AgentBuildsTogether(PlanScene):
         return self.steady(page, "loader", node_box(ids[0]))
 
 
+# --- run 9: collaboration, two people, the owner's screen recorded -----------
+
+#: The editor the owner invites: an account of its own, the same in every
+#: take (stub-login re-uses it), whose username starts with the initials of
+#: its name, so the letters of the node's lock chip (a username's first two)
+#: and of its chip in the dock agree.
+EDITOR_USERNAME = "bpatel"
+EDITOR_NAME = "Ben Patel"
+INVITE = '[data-testid="invite-editors-dialog"]'
+PEOPLE = '[role="group"][aria-label="People here"]'
+EDITOR_CHIP = f'{PEOPLE} button[data-collab-participant][aria-label*="{EDITOR_NAME}"]'
+SHARE_MENU = _scenes.MENU.format("Share")
+PYTHON_LINES = f"{node_box(E17_PYTHON)} .monaco-editor .view-lines"
+TOAST = '[aria-label="Notifications"] .toast'
+#: Example 17's Python node holds four lines: its import, an empty line, a
+#: comment and its return. The editor types on the empty line and the owner
+#: after the return, at the same time; neither needs a Return.
+EDITOR_LINE, EDITOR_TYPES = 2, "# Ben checked the shapes"
+OWNER_LINE, OWNER_TYPES = 4, "  # one row per ZIP"
+#: What the owner's tab says once the editor removed the node the owner was in.
+REMOVED_SAYS = f"{EDITOR_NAME} removed this node while you were editing it."
+#: The page's canvas bound to the dataflow's doc: it then colors everyone
+#: else's caret (test_collaboration_doc_e2e's open).
+BOUND_JS = "() => !!document.querySelector('style#curio-remote-cursors')"
+ATTACHED_JS = "(sel) => !!document.querySelector(sel)"
+
+#: ``({nodeId, line}) => {dx, dy, k} | {...}``: a point just past the end of
+#: *line* in the node's code, from the top-left of its ``.view-lines``, in
+#: CSS pixels at the canvas's zoom (*k*); without dx, what is wrong.
+LINE_END_JS = r"""({nodeId, line}) => {
+    const nodeEl = document.querySelector(`.react-flow__node[data-id="${nodeId}"]`);
+    const el = nodeEl && nodeEl.querySelector('.monaco-editor');
+    const lines = el && el.querySelector('.view-lines');
+    const editors = (window.monaco && window.monaco.editor && window.monaco.editor.getEditors()) || [];
+    const editor = el && editors.find((e) => el.contains(e.getDomNode()));
+    if (!editor || !lines) return {editor: !!editor, lines: !!lines};
+    const model = editor.getModel();
+    if (!model || model.getLineCount() < line) return {lineCount: model ? model.getLineCount() : 0};
+    const at = editor.getScrolledVisiblePosition({lineNumber: line, column: model.getLineMaxColumn(line)});
+    if (!at) return {hidden: line};
+    const dom = editor.getDomNode().getBoundingClientRect(), box = lines.getBoundingClientRect();
+    const k = dom.width / ((editor.getLayoutInfo() || {}).width || dom.width);
+    const x = Math.min(dom.left + (at.left + 16) * k, box.right - 4), y = dom.top + (at.top + at.height / 2) * k;
+    return {dx: Math.round(x - box.left), dy: Math.round(y - box.top), k};
+}"""
+
+
+class SecondBrowser:
+    """The editor's own browser: the system Chrome, headless, in a thread of
+    its own with its own Playwright (a Playwright belongs to its thread, and
+    the take's is on this one), at the owner's window size. Its page is
+    driven by jobs, each a callable of the page, run in order; the take never
+    records it.
+
+    The scenes have no teardown, so whoever starts one keeps a finalizer that
+    stops it when the take's scene is let go."""
+
+    def __init__(self, backend: str, *, size=_scenes.SCREEN_CSS, limit: float = 120.0):
+        import queue
+        import threading
+
+        self.jobs: queue.Queue = queue.Queue()
+        self.started = threading.Event()
+        self.error = None
+        self.launched = None
+        self.thread = threading.Thread(target=self._run, args=(backend, size), daemon=True,
+                                       name="guide-second-browser")
+        self.thread.start()
+        if not self.started.wait(limit) or self.error:
+            raise TakeFailed(f"the editor's browser did not start: {self.error or f'nothing in {limit:.0f} s'}")
+
+    def _run(self, backend: str, size) -> None:
+        from playwright.sync_api import sync_playwright
+
+        from .chrome import find_chrome
+
+        try:
+            with sync_playwright() as pw:
+                try:
+                    browser = pw.chromium.launch(executable_path=find_chrome(), headless=True, timeout=90000)
+                    self.launched = "the system Chrome, headless"
+                except Exception as exc:  # Playwright's own Chromium, where that Chrome does not start
+                    browser = pw.chromium.launch(headless=True, timeout=90000)
+                    self.launched = f"Playwright's Chromium; the system Chrome: {exc!r}"[:400]
+                context = browser.new_context(viewport={"width": size[0], "height": size[1]}, device_scale_factor=2)
+                context.add_init_script(f"window.__CURIO_BACKEND_URL__ = {json.dumps(backend)};")
+                page = context.new_page()
+                self.started.set()
+                while True:
+                    job = self.jobs.get()
+                    if job is None:
+                        break
+                    fn, done = job
+                    try:
+                        done["value"] = fn(page)
+                    except Exception as exc:  # handed to whoever waits on the job
+                        done["error"] = exc
+                    finally:
+                        done["event"].set()
+                context.close()
+                browser.close()
+        except Exception as exc:  # said by the constructor, or by the next job's wait
+            self.error = repr(exc)[:500]
+            self.started.set()
+
+    def submit(self, fn) -> dict:
+        """*fn* queued; its record, whose ``event`` is set once it ran."""
+        import threading
+
+        done = {"event": threading.Event()}
+        self.jobs.put((fn, done))
+        return done
+
+    def call(self, fn, limit: float = 120.0):
+        done = self.submit(fn)
+        if not done["event"].wait(limit):
+            raise TakeFailed(f"a job of the editor's browser did not end in {limit:.0f} s")
+        if "error" in done:
+            raise done["error"]
+        return done.get("value")
+
+    def stop(self) -> None:
+        self.jobs.put(None)
+        self.thread.join(timeout=30)
+
+
+def show_code(page, node_id: str) -> None:
+    """Off camera, in either person's page: the node on its Code tab, if it
+    has tabs, and its code editor shown."""
+    tab = page.locator(f'{node_box(node_id)} .nav-link[data-rr-ui-event-key="code"]')
+    if tab.count() and "active" not in (tab.first.get_attribute("class") or ""):
+        tab.first.dispatch_event("click")
+    page.locator(f"{node_box(node_id)} .monaco-editor .view-lines").first.wait_for(state="visible", timeout=30000)
+
+
+def editor_opens(frontend: str, token: str, project: str):
+    """The editor's job: signed in, the dataflow's page open, its Python
+    node's code shown and the canvas bound to the dataflow's doc."""
+
+    def job(page):
+        from ..utils import install_session_cookie
+
+        install_session_cookie(page, frontend, token)
+        page.goto(f"{frontend}/dataflow/{project}", wait_until="load", timeout=120000)
+        page.wait_for_function("() => !!window.__curio_reactFlow", timeout=60000)
+        page.locator(node_box(E17_PYTHON)).wait_for(state="attached", timeout=60000)
+        show_code(page, E17_PYTHON)
+        page.wait_for_function(BOUND_JS, timeout=60000)
+        return True
+
+    return job
+
+
+def editor_points(page) -> bool:
+    """The editor's job: its pointer glides over the Python node, toward its
+    code, in a dozen moves."""
+    box = page.locator(node_box(E17_PYTHON)).bounding_box()
+    if not box:
+        raise AssertionError("the editor's page shows no Python node")
+    for k in range(12):
+        f = k / 11
+        page.mouse.move(box["x"] + box["width"] * (0.2 + 0.4 * f), box["y"] + box["height"] * (0.15 + 0.35 * f))
+        time.sleep(0.12)
+    return True
+
+
+def editor_types(line: int, text: str, delay_ms: int = 90):
+    """The editor's job: *text* typed at the end of *line* of the Python
+    node's code, a key at a time, as test_collaboration_doc_e2e types (a
+    click on the code, then keys to the line)."""
+
+    def job(page):
+        page.locator(PYTHON_LINES).first.click()
+        page.keyboard.press("Control+Home")
+        for _ in range(line - 1):
+            page.keyboard.press("ArrowDown")
+        page.keyboard.press("End")
+        page.keyboard.type(text, delay=delay_ms)
+        return True
+
+    return job
+
+
+def editor_removes(page) -> str:
+    """The editor's job: the Python node removed with its Delete node tool,
+    and Remove answered when its tab asks first (someone else is in it)."""
+    node = page.locator(node_box(E17_PYTHON))
+    node.locator('[data-curio-node-title="true"]').first.hover()
+    node.locator('button[aria-label="Delete node"]').first.click()
+    ask = page.locator(_scenes.confirm("Remove"))
+    try:
+        ask.wait_for(state="visible", timeout=8000)
+    except Exception:  # this tab saw nobody else in the node, so it removed it at once
+        return "removed with no question"
+    ask.click()
+    return "asked, then removed"
+
+
+class Collaboration(Scene):
+    """Two people on one dataflow; only the owner's screen is recorded.
+
+    Setup: the editor's account (``bpatel``, Ben Patel) made over HTTP; a
+    fresh owner's copy of example 17 opened (not run: the scene is about its
+    Python node's code), the node on its Code tab, framed alone at zoom 1,
+    the canvas bound to the dataflow's doc; the editor's own headless Chrome
+    started (SecondBrowser), which a finalizer stops.
+
+    Steps (owner): Share > Invite editors; a click into Username, the
+    editor's username typed; Add, the editor listed; Done. The editor opens
+    the dataflow in its browser (a check starts it; the wait is cut): its
+    chip joins the people in the dock, rested on until its tooltip names it
+    (still collaboration/people-in-dock). The owner's pointer goes to the
+    canvas; the editor's pointer glides over the Python node, named. The
+    owner clicks just past the end of the node's return line; the editor
+    starts typing on the node's empty line, and the owner types after the
+    return at once, each with the other's named caret in view (still
+    collaboration/typing-together, once both edits are in and the editor's
+    caret shows). A click on the editor's chip centers the view on the
+    editor's pointer.
+
+    Windows: collaboration/collaboration (~30 s, the whole take). Stills:
+    collaboration/people-in-dock (box ``people``),
+    collaboration/typing-together (box ``node``).
+
+    Open questions: the editor's pointer and keys come over the network, so
+    the waits on them (planned, with the driver's margin) may differ between
+    the takes by more than 0.1 s; a second Chrome, headless, runs beside the
+    recorded one and may cost the recording frames; the people chip's
+    tooltip is on its wrapper, so the rest waits for one saying the editor's
+    name rather than reading the button's data-tooltip; the last click keeps
+    the zoom, so the view may barely move when the editor's pointer is near
+    the middle already.
+    """
+
+    name = "collaboration"
+    take_seconds = 600.0
+    windows = (("collaboration/collaboration", 30.0),)
+
+    def setup(self, page, ctx) -> None:
+        from ..utils import dismiss_toasts, stub_db_user
+
+        editor = stub_db_user(ctx.backend, username=EDITOR_USERNAME, name=EDITOR_NAME)
+        sign_in(page, ctx)
+        project = project_id(ctx, EXAMPLE_17)
+        self.state["editor"] = (ctx.frontend, editor["token"], project)
+        open_dataflow(page, ctx, project, [E17_PYTHON])
+        show_code(page, E17_PYTHON)
+        page.wait_for_function(BOUND_JS, timeout=60000)
+        ctx.notes["frame"] = frame_left_of_chat(page, ids=[E17_PYTHON], chat=0)
+        self.browser = SecondBrowser(ctx.backend)
+        weakref.finalize(self, self.browser.stop)
+        self.notes["editor_browser"] = self.browser.launched
+        dismiss_toasts(page)
+
+    def record(self, d) -> None:
+        d.click(T(SHARE_MENU, "Share menu"), name="open the Share menu", wait=("menu_open", {"label": "Share"}),
+                hold=HOLD_RESULT)
+        d.click(menu_item("Invite editors"), name="Share > Invite editors", wait=("shown", {"sel": INVITE}),
+                hold=HOLD_OPENED)
+        d.click(T(f"{INVITE} input", "the Username field"), name="click into Username", hold=REST)
+        d.type(EDITOR_USERNAME, name="type the editor's username", hold=REST)
+        d.click(T(f'{INVITE} button:text-is("Add")', "Add"), name="Add",
+                wait=("shown", {"sel": f'{INVITE} li[data-editor="{EDITOR_USERNAME}"]'}), hold=HOLD_RESULT)
+        d.click(T(f'{INVITE} button:text-is("Done")', "Done"), name="Done", wait=("gone", {"sel": INVITE}),
+                hold=HOLD_RESULT)
+        d.cut("editor_joined", name="the editor opens the dataflow", limit=180)
+        d.move(T(EDITOR_CHIP, f"{EDITOR_NAME}'s chip"), name=f"rest on {EDITOR_NAME}'s chip", tooltip=EDITOR_NAME,
+               hold=HOLD_OPENED)
+        d.still("collaboration/people-in-dock", {"people": PEOPLE}, name="still of the people in the dock")
+        d.move(BARE, name="rest on the canvas", hold=REST)
+        d.wait("no_tooltip", name="no tooltip on screen")
+        d.wait("editor_pointing", name="the editor's pointer over the node", limit=30, hold=HOLD_RESULT)
+        end = d.page.evaluate(LINE_END_JS, {"nodeId": E17_PYTHON, "line": OWNER_LINE}) or {}
+        self.notes["line_end"] = end
+        if "dx" not in end:
+            raise TakeFailed(f"no end of line {OWNER_LINE} of the Python node's code to click past: {end}")
+        d.click(T(PYTHON_LINES, "the Python node's code"), name="click past the end of its return line",
+                at=(0, 0, end["dx"], end["dy"]), wait="owner_caret", hold=REST)
+        d.wait("editor_typing", name="the editor starts typing", limit=30)
+        d.type(OWNER_TYPES, name="type in the same node", hold=REST)
+        d.wait("both_typed", name="both edits in the node", limit=60, hold=HOLD_RESULT)
+        d.wait("no_tooltip", name="no tooltip on screen")
+        d.still("collaboration/typing-together", {"node": node_box(E17_PYTHON)}, name="still of typing together")
+        d.click(T(EDITOR_CHIP, f"{EDITOR_NAME}'s chip"), name="go to the editor from its chip",
+                wait="viewport_settled", hold=HOLD_OPENED)
+
+    def check_shown(self, page, args):
+        sel = fill(args["sel"], self.ids)
+        if not page.evaluate(SHOWN_JS, sel):
+            return NotYet(f"{sel} shows nothing")
+        if args.get("says") and not text_shown(page, sel, args["says"]):
+            return NotYet(f"{sel} does not say {args['says']!r}")
+        return self.steady(page, args["sel"], args["sel"])
+
+    def check_gone(self, page, args):
+        return not page.evaluate(SHOWN_JS, fill(args["sel"], self.ids)) or NotYet(f"{args['sel']} still shows")
+
+    def job(self, key: str, fn) -> dict:
+        """The editor's job *key*, queued at the first read that asks for it."""
+        if key not in self.state:
+            self.state[key] = self.browser.submit(fn)
+        done = self.state[key]
+        if done["event"].is_set() and "error" in done:
+            raise TakeFailed(f"the editor's {key}: {done['error']!r}"[:600])
+        return done
+
+    def check_editor_joined(self, page, args):
+        """The editor's page open on the dataflow, and the editor's chip
+        among the owner's people."""
+        done = self.job("join", editor_opens(*self.state["editor"]))
+        if not done["event"].is_set():
+            return NotYet("the editor's page is still opening")
+        if not page.evaluate(SHOWN_JS, EDITOR_CHIP):
+            return NotYet(f"no chip of {EDITOR_NAME} among the people here")
+        return self.steady(page, "people", PEOPLE)
+
+    def check_editor_pointing(self, page, args):
+        """The editor's glide done, and someone else's pointer on the
+        owner's canvas."""
+        done = self.job("point", editor_points)
+        if not page.evaluate(SHOWN_JS, "[data-canvas-cursor] svg"):
+            return NotYet("no one else's pointer drawn on the canvas")
+        return done["event"].is_set() or NotYet("the editor's pointer still moving")
+
+    def check_owner_caret(self, page, args):
+        got = page.evaluate(_scenes.EDITOR_JS, E17_PYTHON) or {}
+        return got.get("focus") or NotYet(f"the node's code editor reads {got}")
+
+    def check_editor_typing(self, page, args):
+        """The editor's typing begun (queued at the first read) and its first
+        keys in the owner's tab."""
+        self.job("type", editor_types(EDITOR_LINE, EDITOR_TYPES))
+        value = (page.evaluate(_scenes.EDITOR_JS, E17_PYTHON) or {}).get("value") or ""
+        return EDITOR_TYPES[:6] in value or NotYet("none of the editor's keys has come yet")
+
+    def check_both_typed(self, page, args):
+        """Both edits in the owner's tab, the editor's typing over, its
+        caret in the node, and the node still."""
+        done = self.job("type", editor_types(EDITOR_LINE, EDITOR_TYPES))
+        value = (page.evaluate(_scenes.EDITOR_JS, E17_PYTHON) or {}).get("value") or ""
+        if OWNER_TYPES not in value or EDITOR_TYPES not in value or not done["event"].is_set():
+            return NotYet(f"the node holds {value!r}"[:300])
+        if not page.evaluate(ATTACHED_JS, f"{node_box(E17_PYTHON)} .yRemoteSelectionHead"):
+            return NotYet("no caret of the editor's in the node's code")
+        return self.steady(page, "node", node_box(E17_PYTHON))
+
+
+class CollaborationRemove(Collaboration):
+    """Removing a node someone else is in, both ways, stills only.
+
+    Setup: as collaboration, the editor invited over HTTP; the editor's
+    browser opens the dataflow and types on the Python node's empty line, so
+    the owner's tab shows the node's lock chip.
+
+    Steps (owner): the pointer on the node's title (its header tools show);
+    Delete node, named by its tooltip; the question "Ben Patel is editing
+    this node. Remove it anyway?", the pointer on its title (still
+    collaboration/removal-question); Keep. Then the owner clicks past the end
+    of the node's return line, so the owner is in it; the editor removes the
+    node in its browser (its Delete node, and Remove when its tab asks; the
+    wait is cut), and the owner's tab says "Ben Patel removed this node while
+    you were editing it." with Put it back (still
+    collaboration/removed-while-editing).
+
+    Windows: none. Stills: collaboration/removal-question (box ``dialog``),
+    collaboration/removed-while-editing (box ``toast``).
+
+    Open questions: the removal the owner is told of is the editor's, so the
+    still shows the owner as the one removed from (the 1x frame, from
+    test_collaboration_doc_e2e, was the editor's screen); the toast names
+    the remover only when the remover's note comes within a second, else it
+    says Someone and the check never passes.
+    """
+
+    name = "collaborationremove"
+    video = False
+    take_seconds = 480.0
+    windows = ()
+
+    def setup(self, page, ctx) -> None:
+        from ..utils import api_json
+
+        super().setup(page, ctx)
+        frontend, token, project = self.state["editor"]
+        api_json(f"{ctx.backend}/api/projects/{project}/editors", ctx.token, method="POST",
+                 payload={"username": EDITOR_USERNAME})
+        self.browser.call(editor_opens(frontend, token, project))
+        self.browser.call(editor_types(EDITOR_LINE, EDITOR_TYPES))
+        page.locator(f"{node_box(E17_PYTHON)} .collab-lock-chip").wait_for(state="visible", timeout=30000)
+
+    def record(self, d) -> None:
+        d.move(T(f'{node_box(E17_PYTHON)} [data-curio-node-title="true"]', "the Python node's title", nth=0),
+               name="rest on the node's title", hold=REST)
+        d.click(T(f'{node_box(E17_PYTHON)} button[aria-label="Delete node"]', "Delete node"),
+                name="Delete node", wait=("confirm_open", {"label": "Remove"}), hold=HOLD_OPENED)
+        d.move(T(f"{_scenes.MODAL} h2", "the question's title"), name="rest on the question's title", hold=REST)
+        d.wait("no_tooltip", name="no tooltip on screen")
+        d.still("collaboration/removal-question", {"dialog": _scenes.MODAL}, name="still of the removal question")
+        d.click(T(_scenes.confirm("Keep"), "the dialog's Keep"), name="Keep",
+                wait=("gone", {"sel": _scenes.MODAL}), hold=HOLD_RESULT)
+        end = d.page.evaluate(LINE_END_JS, {"nodeId": E17_PYTHON, "line": OWNER_LINE}) or {}
+        self.notes["line_end"] = end
+        if "dx" not in end:
+            raise TakeFailed(f"no end of line {OWNER_LINE} of the Python node's code to click past: {end}")
+        d.click(T(PYTHON_LINES, "the Python node's code"), name="click past the end of its return line",
+                at=(0, 0, end["dx"], end["dy"]), wait="owner_caret", hold=REST)
+        d.cut("editor_removed", name="the editor removes the node", limit=60)
+        d.still("collaboration/removed-while-editing", {"toast": TOAST}, name="still of the node removed")
+
+    def check_editor_removed(self, page, args):
+        """The editor's removal (queued at the first read) done, the node off
+        the owner's canvas, and the one toast on screen naming the editor,
+        still."""
+        done = self.job("remove", editor_removes)
+        if page.evaluate(SHOWN_JS, node_box(E17_PYTHON)):
+            return NotYet("the Python node is still on the owner's canvas")
+        toasts = page.evaluate(TOASTS_JS) or []
+        if len(toasts) != 1 or REMOVED_SAYS not in toasts[0]:
+            return NotYet(f"the owner's toasts: {toasts}")
+        if not done["event"].is_set():
+            return NotYet("the editor's removal still running")
+        self.notes["editor_removed"] = done.get("value")
+        return self.steady(page, "toast", TOAST)
+
+
 SCENES.update({scene.name: scene for scene in (ApiSettings, Discovery, ModelCatalog, Monitor, AgentResearcher,
                                                AgentNodeBuilder, AgentDataflowBuilder, AgentSourcePick, AgentSkills,
-                                               UserSkills, AgentBuildsTogether)})
+                                               UserSkills, AgentBuildsTogether, Collaboration, CollaborationRemove)})
