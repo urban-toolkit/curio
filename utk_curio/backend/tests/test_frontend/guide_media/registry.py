@@ -1,24 +1,24 @@
 """Every scene the recorder can record, by name (SCENES), in the order a
 dispatch that names several records them: scenes.py's own eight, then batch
-A's, B's, C's and D's, each in its module's order, and last each scene that
-resets the stack's database, every account (Scene.resets_stack: signup), so
-that it runs after every other scene of its run.
+A's, B's, C's, D's and E's, each in its module's order, and last each scene
+that resets the stack's database, every account (Scene.resets_stack:
+signup), so that it runs after every other scene of its run.
 
 This module imports scenes.py and the batch modules (scenes_a.py to
-scenes_d.py); none of them imports it, and scenes.py imports no batch
+scenes_e.py); none of them imports it, and scenes.py imports no batch
 module, so no import goes round in a circle. Like them, it imports only the
 standard library at its top, so a dry run's collection reads it without the
 recorder's image.
 
 Each module hands over its scenes as a tuple of classes (OWN_SCENES,
-SCENES_A to SCENES_D). A scene name two classes hold, or a class with no
+SCENES_A to SCENES_E). A scene name two classes hold, or a class with no
 name, is refused here, naming the module and class of each: a scene never
 replaces another silently.
 """
 
 from __future__ import annotations
 
-from . import scenes, scenes_a, scenes_b, scenes_c, scenes_d
+from . import scenes, scenes_a, scenes_b, scenes_c, scenes_d, scenes_e
 
 
 def where(scene) -> str:
@@ -44,4 +44,5 @@ def registered(*groups) -> dict:
     return {scene.name: scene for scene in sorted(found.values(), key=lambda scene: bool(scene.resets_stack))}
 
 
-SCENES = registered(scenes.OWN_SCENES, scenes_a.SCENES_A, scenes_b.SCENES_B, scenes_c.SCENES_C, scenes_d.SCENES_D)
+SCENES = registered(scenes.OWN_SCENES, scenes_a.SCENES_A, scenes_b.SCENES_B, scenes_c.SCENES_C, scenes_d.SCENES_D,
+                    scenes_e.SCENES_E)

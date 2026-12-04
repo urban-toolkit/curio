@@ -4,7 +4,7 @@ event, the scores its frames must pass (guide_media_gate.py), the probes of
 what it can capture (probe_*.py, guide_media_probe.py), and the guide's
 scenes, each in two takes or in one dry take that collects every problem it
 meets (guide_media_scenes.py): the hand on camera (driver.py), the scenes
-(scenes.py, with what the batch modules scenes_a.py to scenes_d.py share,
+(scenes.py, with what the batch modules scenes_a.py to scenes_e.py share,
 and those modules), the registry of every scene (registry.py), their takes
 (takes.py), the scores of a take's frames (take_scores.py) and a dry take's
 problems (problems.py).

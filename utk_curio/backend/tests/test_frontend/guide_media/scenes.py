@@ -38,7 +38,7 @@ What main's scenes did to open each example is kept (test_feature_tour_video.py:
 the account's copy found through /api/projects, the dataflow's page opened,
 Run All); every on-camera action goes through the driver.
 
-The batch modules (scenes_a.py to scenes_d.py) import what they share from
+The batch modules (scenes_a.py to scenes_e.py) import what they share from
 here: the helpers, ``T``, menu_item and Scene. This module imports none of
 them; registry.py registers every scene, these eight (OWN_SCENES) first.
 """
