@@ -76,6 +76,11 @@ target is found while that result holds. A wait runs at least as long as it
 was planned (the first take's measure, with a margin), so two takes keep one
 pace; a take that runs late shows it in its times, which take.json keeps as
 measured, never as planned.
+
+A dry take's driver (``problems``, problems.Problems) records the same steps,
+but a step that fails is a problem and the scene's next step runs; its soft
+checks read each target the pointer rests on, each step that passes and each
+reveal the driver adds.
 """
 
 from __future__ import annotations
@@ -517,13 +522,16 @@ class Driver:
     *scene* answers the named checks (``scene.check(name, page, args)``,
     truthy once the state holds); *origin* and *scale* map CSS pixels to the
     screen; *video* is whether a camera is on (a scripted camera move is
-    refused then); stills go to *stills*."""
+    refused then); stills go to *stills*. With *problems*, a dry take's
+    (problems.Problems), a step that fails is a problem and the next one
+    runs."""
 
     def __init__(self, page, pointer, keyboard, *, scene, mode: str, origin, scale: float,
-                 css_size, video: bool, stills: Path, work: Path):
+                 css_size, video: bool, stills: Path, work: Path, problems=None):
         assert mode in ("record", "play"), mode
         self.page, self.pointer, self.keyboard = page, pointer, keyboard
         self.scene, self.mode = scene, mode
+        self.problems = problems
         self.origin, self.scale = (float(origin[0]), float(origin[1])), float(scale)
         self.css_size, self.video = tuple(css_size), video
         self.stills, self.work = stills, work
@@ -690,6 +698,12 @@ class Driver:
             raise TakeFailed(f"{step.get('name')}: the pointer is on {seen['there']}, not on {tgt['name']} "
                              f"({tgt['selector']})")
 
+    def _arrived(self, step: dict, rec: dict, point: dict) -> None:
+        """In a dry take, the soft checks of the target the pointer rests on,
+        its tooltip waited for, before the press (problems.Problems.arrived)."""
+        if self.problems is not None:
+            self.problems.arrived(self, step, rec, point)
+
     def _icon_only(self, step: dict) -> None:
         """In a recording, a target with no text of its own and a
         data-tooltip (an icon-only control) is named by Curio's tooltip
@@ -816,10 +830,15 @@ class Driver:
 
     def perform(self, step: dict) -> dict:
         """Do one step; in a recording, *step* is filled in with what was
-        measured and kept as the action file's."""
+        measured and kept as the action file's. In a dry take, a step that
+        fails is a problem and returns, so the scene's next step runs
+        (problems.Problems.failed, which ends the scene at the third failed
+        step in a row); one that passes gets the soft checks."""
         kind = step.get("kind")
         if kind not in KINDS:
             raise TakeFailed(f"no step kind {kind!r}")
+        if self.problems is not None:
+            self.problems.before(self, step)
         rec = {"index": len(self.records), "kind": kind, "name": step.get("name"), "marks": {}}
         self.records.append(rec)
         if self.mode == "record":
@@ -828,7 +847,12 @@ class Driver:
             getattr(self, f"_do_{kind}")(step, rec)
         except Exception as exc:
             rec["error"] = repr(exc)[:2000]
-            raise
+            if self.problems is None:
+                raise
+            self.problems.failed(self, step, rec, exc)
+            return rec
+        if self.problems is not None:
+            self.problems.passed(self, step, rec)
         return rec
 
     def play(self, steps: list[dict]) -> None:
@@ -836,15 +860,17 @@ class Driver:
             self.perform(copy.deepcopy(step))
 
     def _do_move(self, step, rec):
-        self._approach(step, rec)
+        point = self._approach(step, rec)
         self._icon_only(step)
         self._tooltip(step, rec)
+        self._arrived(step, rec, point)
         self._close(step, rec, self._wait(step, rec))
 
     def _do_click(self, step, rec):
         point = self._approach(step, rec)
         self._icon_only(step)
         self._tooltip(step, rec)
+        self._arrived(step, rec, point)
         self._press(step, rec, point)
         self._close(step, rec, self._wait(step, rec))
 
@@ -871,6 +897,7 @@ class Driver:
         # which hides it.
         self._icon_only(step)
         self._tooltip(step, rec)
+        self._arrived(step, rec, point)
         self._on_target(step, point)
         sx, sy = self.screen(point["x"], point["y"])
         ex, ey = self.screen(drop["x"], drop["y"])
@@ -1070,7 +1097,9 @@ class Driver:
         except Exception:  # the step's own resolve says what is wrong with its target
             return
         if reach.get("list") and reach.get("out") and not reach.get("hits"):
-            self.reveal(tgt, at=at)
+            rec = self.reveal(tgt, at=at)
+            if self.problems is not None:
+                self.problems.reveal_added(self, rec, tgt)
 
     def _do_wait(self, step, rec):
         rec["start"] = self._open(rec)

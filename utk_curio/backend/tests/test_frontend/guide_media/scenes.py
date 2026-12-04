@@ -55,6 +55,8 @@ STILL_CSS = (1920, 1200)
 NEW_DATAFLOW = 'button:has-text("+ New Dataflow")'
 TRIGGER = '#{}-palette button[aria-haspopup="true"]'
 MENU = 'button[aria-label="{} menu"]'
+#: The top bar's open menu's panel, which follows its button (HeaderMenu).
+OPEN_MENU = 'button[aria-label$=" menu"][aria-expanded="true"] + div'
 PROJECT_CARDS = '[data-curio-projects-scroll="true"] [data-project-id]'
 
 #: ``() => [{id, label}]``: the Built-in palette's tiles a pointer can reach,
@@ -526,8 +528,19 @@ def node(role: str, inside: str = "") -> str:
 
 
 def confirm(label: str) -> str:
-    """The open dialog's button *label*."""
+    """The open dialog's button *label*: ConfirmDialog's buttons hold their
+    label as their own text, which ``:text-is`` reads."""
     return f'{MODAL} button:text-is("{label}")'
+
+
+def menu_item(label: str) -> str:
+    """The open top-bar menu's item (File, View, Share) whose accessible name
+    is *label* exactly, as ``page.get_by_role("button", name=label,
+    exact=True)`` finds it. An item holds its label in a span beside its
+    icon, so ``button:text-is``, which reads an element's own text, misses
+    it."""
+    name = label.replace("\\", "\\\\").replace('"', '\\"')
+    return f'{OPEN_MENU} >> internal:role=button[name="{name}"s]'
 
 
 def account(page, ctx, *, dataflow: str | None = None, dataset: bool = False) -> str | None:
@@ -1082,7 +1095,7 @@ class Build(Scene):
                 wait={"check": "node_done", "args": {"role": "python"}, "limit": 180}, hold=HOLD_OPENED)
         d.click(T(MENU.format("File"), "File menu"), name="open the File menu", wait=("menu_open", {"label": "File"}),
                 hold=HOLD_OPENED)
-        d.click(T('button:text-is("Save dataflow")', "Save dataflow"), name="File > Save dataflow",
+        d.click(T(menu_item("Save dataflow"), "Save dataflow"), name="File > Save dataflow",
                 wait={"check": "saved_version", "args": {}, "limit": 60}, hold=HOLD_RESULT)
         d.wait("no_toast", name="the toasts gone")
 

@@ -15,6 +15,10 @@ before the file is deleted.
   glide (the press has hidden the tooltip that named the source by then);
 * page only: at the first and the last hold, the frame equals Chrome's 2x
   screenshot away from the cursor, so nothing but the page is on screen.
+
+A dry take (problems.py) asks for the detail too: every gap over GAP_MS_MAX
+and each glide's pace, which its problems name by step; and it leaves the
+windows of its captures out of the gaps, as cuts are.
 """
 
 from __future__ import annotations
@@ -65,22 +69,31 @@ def last_before(times: list[float], t: float) -> int | None:
     return found
 
 
-def gaps(times: list[float], on: tuple[float, float], cuts: list) -> dict:
+def gaps(times: list[float], on: tuple[float, float], cuts: list, *, detail: bool = False) -> dict:
     """The largest gap between two frames on camera, leaving out a pair that
-    spans a cut."""
+    spans a cut. With *detail*, every gap over GAP_MS_MAX too (``over``: the
+    time of the frame before it, on the frames' clock, and its length)."""
     inside = [t for t in times if on[0] <= t <= on[1]]
     largest, at = 0.0, None
+    over = []
     for a, b in zip(inside, inside[1:]):
         if any(a < c1 and b > c0 for c0, c1 in cuts):
             continue
         if b - a > largest:
             largest, at = b - a, a
+        if detail and round((b - a) * 1000, 1) > GAP_MS_MAX:
+            over.append({"t": a, "ms": round((b - a) * 1000, 1)})
     ms = round(largest * 1000, 1)
-    return {"frames": len(inside), "largest_ms": ms, "at_s": None if at is None else round(at - on[0], 3),
-            "max_ms": GAP_MS_MAX, "passes": len(inside) > 1 and ms <= GAP_MS_MAX}
+    out = {"frames": len(inside), "largest_ms": ms, "at_s": None if at is None else round(at - on[0], 3),
+           "max_ms": GAP_MS_MAX, "passes": len(inside) > 1 and ms <= GAP_MS_MAX}
+    if detail:
+        out["over"] = over
+    return out
 
 
-def glide_pace(times: list[float], crcs: list[int], glides: list) -> dict:
+def glide_pace(times: list[float], crcs: list[int], glides: list, *, detail: bool = False) -> dict:
+    """Distinct frames a second over every glide of the take together. With
+    *detail*, each glide's own pace too (``each``, by the time it began)."""
     rows = []
     for t0, t1 in glides:
         if t1 - t0 >= 0.1:
@@ -89,11 +102,15 @@ def glide_pace(times: list[float], crcs: list[int], glides: list) -> dict:
     distinct = sum(r["distinct_frames"] for r in rows)
     per_second = round(distinct / seconds, 2) if seconds else None
     slowest = min(rows, key=lambda r: r["distinct_per_second"]) if rows else None
-    return {"glides": len(rows), "seconds": round(seconds, 2), "distinct_frames": distinct,
-            "distinct_per_second": per_second, "min": DISTINCT_PER_SECOND_MIN,
-            "slowest_glide": None if slowest is None else {k: slowest[k] for k in (
-                "seconds", "frames", "distinct_per_second", "longest_still_ms")},
-            "passes": per_second is not None and per_second >= DISTINCT_PER_SECOND_MIN}
+    out = {"glides": len(rows), "seconds": round(seconds, 2), "distinct_frames": distinct,
+           "distinct_per_second": per_second, "min": DISTINCT_PER_SECOND_MIN,
+           "slowest_glide": None if slowest is None else {k: slowest[k] for k in (
+               "seconds", "frames", "distinct_per_second", "longest_still_ms")},
+           "passes": per_second is not None and per_second >= DISTINCT_PER_SECOND_MIN}
+    if detail:
+        out["each"] = [{key: r[key] for key in ("t0", "seconds", "frames", "distinct_frames", "distinct_per_second",
+                                                "longest_still_ms")} for r in rows]
+    return out
 
 
 class SelectionUnderCursor:
@@ -157,15 +174,20 @@ class DragImageUnderCursor:
 
 
 def score_take(mkv: Path, recorder: dict | None, logs: Path, *, size, began: float, finished: float,
-               records: list[dict], shots: dict, origin, pointer_log: list) -> dict:
-    """Every score of one take, from its lossless recording *mkv*."""
+               records: list[dict], shots: dict, origin, pointer_log: list, detail: bool = False,
+               excluded=()) -> dict:
+    """Every score of one take, from its lossless recording *mkv*. A dry
+    take's asks for the *detail* (every gap over GAP_MS_MAX, each glide's
+    pace) and names the windows its captures took (*excluded*, [t0, t1] on
+    the frames' clock), which the gaps leave out as they leave out cuts."""
     times, clock = check.recording_times(mkv, recorder, logs)
     got = frame_size(mkv)
     out: dict = {"clock": clock["clock"], "frames": len(times),
                  "frame_size": {"value": got, "expected": list(size), "passes": got == list(size)}}
     on = (began, finished)
     cuts = [rec["marks"]["wait"] for rec in records if rec.get("cut") and "wait" in rec["marks"]]
-    out["gaps"] = gaps(times, on, cuts)
+    cuts += [list(window) for window in excluded]
+    out["gaps"] = gaps(times, on, cuts, detail=detail)
     glides = [rec["marks"][key] for rec in records for key in ("glide", "drag_glide")
               if key in rec["marks"] and on[0] <= rec["marks"][key][0] <= on[1]]
 
@@ -219,7 +241,7 @@ def score_take(mkv: Path, recorder: dict | None, logs: Path, *, size, began: flo
                     if row is not None:
                         plan["rows"].append({**row, "frame": i, "t": round(times[i] - plan["rec"]["marks"]["drag"][0], 3)})
 
-    out["glide_pace"] = glide_pace(times, crcs, glides)
+    out["glide_pace"] = glide_pace(times, crcs, glides, detail=detail)
     drags = []
     for plan in plans:
         rows = plan["rows"]

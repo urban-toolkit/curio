@@ -725,6 +725,9 @@ test_frontend/
                               # X event (guide_media/driver.py); run the same way on a dispatch
                               # whose guide_media names them (scenes canvas autark shadows, or
                               # run 1's datacatalog build lineage agentcatalog agentattach);
+                              # dry scenes <names> (or dry all) runs each once from its code,
+                              # past failed steps, into problems.json and problems.md
+                              # (guide_media/problems.py);
                               # scripts/record_guide_media.py dispatches one and fetches its files
   tour_actions/               # a scene's action file (<scene>.json): when there, take 1 plays it
 ```

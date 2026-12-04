@@ -20,6 +20,12 @@ each take take-<n>/raw.mp4, take-<n>/take.json (every step's name and times,
 the cuts, and the scene's planned clip windows as measured), take-<n>/stills/
 (2x PNGs and their boxes) and take-<n>/logs/; failed-<scene>.png
 (failed-<scene>-take-2.png for take 2) when a take fails.
+
+A dry scene (run_dry_scene, guide_media ``dry scenes <names>``) is one take
+from the scene's code that goes on past a failed step and collects every
+problem it meets (problems.py): no second take, no agreement, no action file
+played or written. Its folder holds take-1/ as above, scores.json,
+problems.json and problems/ (the problems' pictures).
 """
 
 from __future__ import annotations
@@ -141,11 +147,14 @@ def take_json(scene, info: dict, d, first_frame: float | None) -> dict:
 
 
 def run_take(cls, k: int, actions: dict | None, xs, pw, out: Path, work: Path, frontend: str, backend: str,
-             deadline: float) -> dict:
-    """One take of scene *cls*; its files in *out*/take-<k>. Returns what it did."""
+             deadline: float, problems=None) -> dict:
+    """One take of scene *cls*; its files in *out*/take-<k>. Returns what it
+    did. With *problems* (problems.Problems) it is a dry take: the scene's
+    code records it, each step that fails is a problem and the next runs, and
+    it keeps no action file."""
     from . import check, chrome, take_scores
     from . import frames as fr
-    from .xsession import Keyboard, Pointer, Recorder
+    from .xsession import Keyboard, Pointer, Recorder, grab_frame
 
     scene = cls()
     take_out, take_work = out / f"take-{k}", work / f"take-{k}"
@@ -153,13 +162,17 @@ def run_take(cls, k: int, actions: dict | None, xs, pw, out: Path, work: Path, f
     for folder in (take_out, take_work, logs):
         folder.mkdir(parents=True, exist_ok=True)
     mode = "play" if actions else "record"
-    info: dict = {"take": k, "mode": mode, "errors": [], "console": []}
+    info: dict = {"take": k, "mode": mode if problems is None else "dry", "errors": [], "console": []}
     started = time.monotonic()
     if deadline - started < cls.take_seconds:
         info["errors"].append({"phase": "time", "error": f"{deadline - started:.0f} s left of the run's time, and a "
                                                          f"{cls.name} take needs {cls.take_seconds:.0f} s"})
+        if problems is not None:
+            problems.not_run = info["errors"][-1]["error"]
         return info
     pointer, keyboard = Pointer(xs), Keyboard(xs)
+    if problems is not None:
+        problems.grab = lambda path: grab_frame(xs, path)
     pointer.move(xs.size[0] - 8, xs.size[1] - 8)
     ctx = SimpleNamespace(frontend=frontend, backend=backend, username=f"guide{cls.name}{k}", token=None, notes={})
     info["notes"] = ctx.notes
@@ -186,7 +199,8 @@ def run_take(cls, k: int, actions: dict | None, xs, pw, out: Path, work: Path, f
         cal = drv.calibrate(page, pointer, xs.size, SCALE)
         info["calibration"] = cal
         d = drv.Driver(page, pointer, keyboard, scene=scene, mode=mode, origin=cal["origin"], scale=SCALE,
-                       css_size=cls.css, video=cls.video, stills=take_out / "stills", work=take_work)
+                       css_size=cls.css, video=cls.video, stills=take_out / "stills", work=take_work,
+                       problems=problems)
         start = (actions or {}).get("start") or cls.start
         point = d.resolve(start)
         sx, sy = d.screen(point["x"], point["y"])
@@ -207,7 +221,10 @@ def run_take(cls, k: int, actions: dict | None, xs, pw, out: Path, work: Path, f
 
         d.begin(drv.HOLD_FIRST)
         shoot("first")
-        if mode == "record":
+        if problems is not None:
+            problems.record(scene, d)
+            problems.at_end(d)
+        elif mode == "record":
             scene.record(d)
         else:
             d.play(actions["steps"])
@@ -216,7 +233,9 @@ def run_take(cls, k: int, actions: dict | None, xs, pw, out: Path, work: Path, f
         _error(info, "take", exc)
         if isinstance(exc, KeyboardInterrupt):
             interrupted = exc
-        if page is not None:
+        if problems is not None:
+            problems.take_stopped(exc, page, d)
+        elif page is not None:
             name = f"failed-{cls.name}.png" if k == 1 else f"failed-{cls.name}-take-{k}.png"
             try:
                 page.screenshot(path=str(out / name), scale="device", caret="initial")
@@ -237,10 +256,11 @@ def run_take(cls, k: int, actions: dict | None, xs, pw, out: Path, work: Path, f
                 _error(info, "close", exc)
         info["scene_notes"] = scene.notes
         info["console"] = info["console"][-CONSOLE_KEPT:]
-        if d is not None and mode == "record":
+        if d is not None and mode == "record" and problems is None:
             info["actions"] = drv.action_file(cls.name, cls.css, SCALE, (actions or {}).get("start") or cls.start,
                                               d.steps)
         first_frame = None
+        times: list[float] = []
         if mkv.exists():
             try:
                 times, _ = check.recording_times(mkv, info.get("recorder"), logs)
@@ -249,10 +269,11 @@ def run_take(cls, k: int, actions: dict | None, xs, pw, out: Path, work: Path, f
                 _error(info, "frame times", exc)
             try:
                 if interrupted is None and d is not None and d.began is not None:
+                    dry = {} if problems is None else {"detail": True, "excluded": problems.captures}
                     info["scores"] = take_scores.score_take(
                         mkv, info.get("recorder"), logs, size=xs.size, began=d.began,
                         finished=d.finished or ended, records=d.records, shots=d.shots, origin=d.origin,
-                        pointer_log=pointer.log)
+                        pointer_log=pointer.log, **dry)
             except Exception as exc:
                 _error(info, "scores", exc)
             try:
@@ -267,6 +288,11 @@ def run_take(cls, k: int, actions: dict | None, xs, pw, out: Path, work: Path, f
             write_json(take_out / "take.json", timing)
             info["stretches"] = timing["stretches"]
             info["steps_done"] = len(d.records)
+        if problems is not None and interrupted is None:
+            try:
+                problems.after_take(info, d, first_frame, times, take_out / "raw.mp4", cls.video)
+            except Exception as exc:
+                _error(info, "problems", exc)
         info["seconds"] = round(time.monotonic() - started, 1)
     if interrupted is not None:
         raise interrupted
@@ -345,6 +371,67 @@ def run_scene(name: str, out_root: Path, work_root: Path, frontend: str, backend
         })
         for take in takes:
             take.pop("actions", None)
+    if interrupted is not None:
+        raise interrupted
+    return result
+
+
+def run_dry_scene(name: str, out_root: Path, work_root: Path, frontend: str, backend: str, deadline: float,
+                  result: dict | None = None) -> dict:
+    """Scene *name* in one dry take from its code (problems.py); its files in
+    *out_root*/<name>, every problem it met in its problems.json. Fills and
+    returns *result*, its problems in ``problems``, kept by a caller that the
+    job's time limit interrupts."""
+    from playwright.sync_api import sync_playwright
+
+    from . import chrome
+    from .problems import Problems
+    from .xsession import Compositor, XServer
+
+    cls = SCENES[name]
+    out, work = out_root / name, work_root / name
+    logs = out / "logs"
+    for folder in (out, work, logs):
+        folder.mkdir(parents=True, exist_ok=True)
+    result = {} if result is None else result
+    result.update(scene=name, mode="dry", css=list(cls.css), video=cls.video, errors=[], takes=[],
+                  take_1_from="the scene's code")
+    started = time.monotonic()
+    problems = Problems(name, out_root, work=work, deadline=deadline)
+    interrupted = None
+    try:
+        left = deadline - started
+        if left < cls.take_seconds:
+            problems.not_run = f"{left:.0f} s left of the run's time, and a {name} take needs {cls.take_seconds:.0f} s"
+        else:
+            result["vulkan"] = chrome.choose_vulkan()
+            xs = XServer(logs, size=(cls.css[0] * SCALE, cls.css[1] * SCALE))
+            comp = None
+            try:
+                result["xserver"] = xs.start()
+                comp = Compositor(xs, logs)
+                result["compositor"] = comp.start()
+                with sync_playwright() as pw:
+                    result["takes"].append(run_take(cls, 1, None, xs, pw, out, work, frontend, backend, deadline,
+                                                    problems))
+            finally:
+                if comp is not None:
+                    result["compositor_stop"] = comp.stop()
+                xs.stop()
+    except (Exception, KeyboardInterrupt) as exc:  # the job's time limit interrupts too
+        _error(result, "scene", exc)
+        problems.scene_stopped(exc)
+        if isinstance(exc, KeyboardInterrupt):
+            interrupted = exc
+    finally:
+        result["seconds"] = round(time.monotonic() - started, 1)
+        takes = result["takes"]
+        if takes:
+            write_json(out / "scores.json", {
+                "scene": name, "mode": "dry", "take_1": takes[0].get("scores"),
+                "stills": sorted(p.name for p in (out / "take-1" / "stills").glob("*.png"))})
+        result.update(problems=problems.items, ended=problems.ended, not_run=problems.not_run)
+        write_json(out / "problems.json", problems.document(result))
     if interrupted is not None:
         raise interrupted
     return result
