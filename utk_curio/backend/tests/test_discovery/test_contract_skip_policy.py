@@ -57,13 +57,17 @@ def recordings(tmp_path, monkeypatch):
     return record
 
 
+#: Each case leaves the corpus with no answer for https://p.example.
+MISSING_RECORDINGS = [
+    pytest.param(lambda record: None, id="no-index"),
+    pytest.param(lambda record: record("https://p.example/another", "{}"), id="url-not-recorded"),
+    pytest.param(lambda record: record("https://p.example", error="timeout"), id="recorded-as-no-answer"),
+    pytest.param(lambda record: record("https://p.example", error="too-large"), id="recorded-as-too-large"),
+]
+
+
 class TestABadRecordingFails:
-    @pytest.mark.parametrize("recorded", [
-        pytest.param(lambda record: None, id="no-index"),
-        pytest.param(lambda record: record("https://p.example/another", "{}"), id="url-not-recorded"),
-        pytest.param(lambda record: record("https://p.example", error="timeout"), id="recorded-as-no-answer"),
-        pytest.param(lambda record: record("https://p.example", error="too-large"), id="recorded-as-too-large"),
-    ])
+    @pytest.mark.parametrize("recorded", MISSING_RECORDINGS)
     def test_a_missing_recording_fails_naming_the_recorder(self, recordings, recorded):
         recorded(recordings)
         with pytest.raises(pytest.fail.Exception) as failed:
