@@ -24,12 +24,14 @@ the draft is unsure of: the dry run's questions.
 from __future__ import annotations
 
 import json
+import time
 import weakref
 
 from . import scenes as _scenes
-from .driver import BARE, HOLD_OPENED, HOLD_RESULT, REST, NotYet
+from .driver import BARE, HOLD_OPENED, HOLD_RESULT, REST, NotYet, TakeFailed
 from .driver import target as T
-from .scenes import DRAWER_JS, SCENES, SHOWN_JS, Scene, account
+from .scenes import (DRAWER_JS, SCENES, SHOWN_JS, Scene, account, fill, node_box, open_dataflow, project_id, run_all,
+                     sign_in)
 
 #: The top bar every signed-in page shows (GlobalPageHeader).
 MENU_BAR = '[data-curio-menu-bar="true"]'
@@ -389,4 +391,382 @@ class Monitor(Scene):
         return self.steady(page, "page", "body", held=1.0)
 
 
-SCENES.update({scene.name: scene for scene in (ApiSettings, Discovery, ModelCatalog, Monitor)})
+# --- run 8: agents with scripted answers ---------------------------------------
+
+EXAMPLE_17 = "Autark GeoDataFrame maps"
+#: Example 17's nodes the agent scenes use: its loader of the downtown ZIP
+#: codes, the Autark map of them (shapes that can be picked), the Python node
+#: that makes them a plain DataFrame, and that node's Autark map and Vega-Lite
+#: chart.
+E17_LOADER = "b4bf489f-0c68-5c14-9461-ba8bfa2bb5c0"
+E17_MAP = "eb39411d-d742-52c8-93aa-1424997ead25"
+E17_PYTHON = "7651188c-d864-5de0-acde-54376c0be3a0"
+E17_MAP2 = "82f3f32b-33f8-5ead-abdf-d3fc43edd0cc"
+E17_CHART = "b5bf05fa-42ff-577f-9b2e-ca62a0e625cc"
+#: What Run All waits for on example 17, as scenes.run_all settles it.
+E17_SETTLE = ((E17_MAP, "autk-grammar"), (E17_MAP2, "autk-grammar"), (E17_CHART, "vis-vega"))
+RESEARCHER = ("agent.curio.researcher@1", "Researcher")
+NODE_BUILDER = ("agent.curio.node-builder@1", "Node Builder")
+DATAFLOW_BUILDER = ("agent.curio.dataflow-builder@1", "Dataflow Builder")
+DATASET_FINDER = ("agent.curio.dataset-finder@1", "Dataset Finder")
+CHAT = '[role="dialog"][aria-label^="Chat with"]'
+SEND = f'{CHAT} button[aria-label="Send"]'
+MORE = f'{CHAT} button[aria-label^="More: "]'
+CHAT_MENU = f'{CHAT} [role="menu"][aria-label="Chat menu"]'
+RUN_DETAILS = f"{CHAT} [data-curio-run-details]"
+CHANGE_CARD = f'{CHAT} [role="group"][aria-label^="Change: "]'
+PLAN_CARD = f'{CHAT} [role="group"][aria-label^="Change: Plan"]'
+PLAN_WORDS = f"{CHAT} [data-curio-plan-words]"
+PLAN_ROWS = f"{CHAT} li[data-curio-plan-row]"
+PROVENANCE = '[data-curio-provenance-drawer="true"]'
+VIEW_MENU = 'button[aria-label="View menu"]'
+
+
+def badge(name: str) -> str:
+    """The badge that opens *name*'s chat, on its node or in the dock."""
+    return f'button[aria-label^="Open chat with {name}"]'
+
+
+def composer(name: str) -> str:
+    return f'{CHAT} textarea[aria-label="Message {name}"]'
+
+
+def strip(name: str) -> str:
+    """*name*'s plan line, in its chat (AgentBuilderStrip)."""
+    return f'{CHAT} [role="group"][aria-label="{name}"]'
+
+
+def plan_reply(text: str, plan: dict) -> str:
+    """The Dataflow Builder's reply: its plan, which lands with it."""
+    return f"{text}\n```curio.v1\n{json.dumps({'dataflowPlan': plan})}\n```"
+
+
+def write_reply(text: str, node_id: str, content: str) -> str:
+    """The Node Builder's reply: the node's new content, which lands with it."""
+    request = {"toolRequest": {"tool": "node.content.write", "params": {"nodeId": node_id, "content": content}}}
+    return f"{text}\n\n```curio.v1\n{json.dumps(request)}\n```"
+
+
+def attach(ctx, project: str, agent: tuple, target: dict) -> str:
+    """*agent* added to the dataflow and attached to *target*; its
+    attachment's id."""
+    from ..utils import api_json
+
+    base = f"{ctx.backend}/api/agents/projects/{project}"
+    try:
+        api_json(f"{base}/install", ctx.token, method="POST", payload={"coord": agent[0]})
+    except Exception as exc:  # already in the dataflow
+        ctx.notes.setdefault("installs", []).append(f"{agent[0]}: {exc!r}"[:300])
+    got = api_json(f"{base}/attachments", ctx.token, method="POST", payload={"coord": agent[0], "target": target})
+    return got.get("attachmentId")
+
+
+#: ``(ids) => [x0, y0, x1, y1] | null``: the part of the dataflow *ids* fill.
+AREA_JS = r"""(ids) => {
+    const rf = window.__curio_reactFlow;
+    const nodes = rf ? rf.getNodes().filter((n) => ids.includes(n.id)) : [];
+    if (!nodes.length || nodes.length !== ids.length) return null;
+    const w = (n) => n.width || (n.measured && n.measured.width) || 525;
+    const h = (n) => n.height || (n.measured && n.measured.height) || 350;
+    return [Math.min(...nodes.map((n) => n.position.x)), Math.min(...nodes.map((n) => n.position.y)),
+            Math.max(...nodes.map((n) => n.position.x + w(n))), Math.max(...nodes.map((n) => n.position.y + h(n)))];
+}"""
+
+#: ``() => {nodes, edges}``: how many the canvas holds.
+COUNTS_JS = r"""() => {
+    const rf = window.__curio_reactFlow;
+    return rf ? {nodes: rf.getNodes().length, edges: rf.getEdges().length} : null;
+}"""
+
+
+def frame_left_of_chat(page, *, ids=None, area=None, max_zoom: float = 1.0) -> dict:
+    """Off camera: the canvas framed so *ids* (or the dataflow's *area*) fill
+    the part of it left of an open chat, clear of the tool rail and the top
+    bar, as the agent probe frames a plan (probe_agent.FRAME_JS)."""
+    from ..utils import settled_viewport
+    from .probe_agent import CHAT_PANEL_CSS, FRAME_JS, FRAME_PAD_CSS, MIN_ZOOM, STRIP_CSS
+
+    if area is None:
+        area = page.evaluate(AREA_JS, list(ids))
+        assert area, f"the canvas does not hold all of {ids}"
+    got = page.evaluate(FRAME_JS, {"area": list(area), "chat": CHAT_PANEL_CSS, "strip": STRIP_CSS,
+                                   "pad": FRAME_PAD_CSS, "minZoom": MIN_ZOOM, "maxZoom": max_zoom})
+    assert not got.get("error"), f"the canvas could not be framed: {got}"
+    got["viewport"] = settled_viewport(page)
+    return got
+
+
+def example_17(page, ctx, scene, agents=(), *, run: bool = True) -> str:
+    """A fresh account's copy of example 17, the scripted model its LLM,
+    *agents* ((agent, target)) attached, opened and, with *run*, run, off
+    camera; its id."""
+    from ..utils import use_scripted_llm
+
+    sign_in(page, ctx)
+    project = project_id(ctx, EXAMPLE_17)
+    use_scripted_llm(ctx.backend, ctx.token)
+    scene.state["api"] = (ctx.backend, ctx.token, project)
+    for agent, target in agents:
+        scene.state.setdefault("attachments", {})[agent[0]] = attach(ctx, project, agent, target)
+    open_dataflow(page, ctx, project, [node_id for node_id, _ in E17_SETTLE])
+    if run:
+        run_all(page, E17_SETTLE, timeout_ms=300000)
+    return project
+
+
+class AgentScene(Scene):
+    """What the agent scenes share: their checks of a chat, which fail the
+    take at once when the chat shows the scripted model's fallback reply (a
+    call that no reply was scripted for), never recording it."""
+
+    take_seconds = 600.0
+
+    def said_only_what_was_scripted(self, page) -> None:
+        from utk_curio.backend.app.agents.infrastructure.testing_provider import FALLBACK_REPLY
+
+        if text_shown(page, CHAT, FALLBACK_REPLY):
+            raise TakeFailed(f"the chat shows the scripted model's fallback reply ({FALLBACK_REPLY!r}): a call came "
+                             "that no reply was scripted for")
+
+    def check_shown(self, page, args):
+        """*sel* shown and still; with *says*, holding that text; with
+        *gone*, once that shows no more."""
+        self.said_only_what_was_scripted(page)
+        sel = fill(args["sel"], self.ids)
+        if args.get("gone") and page.evaluate(SHOWN_JS, fill(args["gone"], self.ids)):
+            return NotYet(f"{args['gone']} still shows")
+        if not page.evaluate(SHOWN_JS, sel):
+            return NotYet(f"{sel} shows nothing")
+        if args.get("says") and not text_shown(page, sel, args["says"]):
+            return NotYet(f"{sel} does not say {args['says']!r}")
+        return self.steady(page, args["sel"], args["sel"], held=args.get("held", 0.0))
+
+    def check_chat_open(self, page, args):
+        """*agent*'s chat open, its composer there, the panel still."""
+        sel = f'[role="dialog"][aria-label^="Chat with {args["agent"]}"]'
+        if not page.evaluate(SHOWN_JS, f'{sel} textarea[aria-label^="Message "]'):
+            return NotYet(f"no chat with {args['agent']} and its composer shows")
+        if args.get("says") and not text_shown(page, sel, args["says"]):
+            return NotYet(f"the chat does not say {args['says']!r}")
+        return self.steady(page, "chat", sel)
+
+    def check_reply_done(self, page, args):
+        """The turn over: the chat says *says*, has no Stop, and is titled
+        *title* when given."""
+        self.said_only_what_was_scripted(page)
+        if not text_shown(page, CHAT, args["says"]):
+            return NotYet(f"the chat does not say {args['says']!r} yet")
+        if page.evaluate(SHOWN_JS, f"{CHAT} [data-agent-turn-stop]"):
+            return NotYet("the turn goes on: its Stop shows")
+        label = page.evaluate(f"() => (document.querySelector('{CHAT}') || {{}}).ariaLabel || ''")
+        if args.get("title") and args["title"] not in (label or ""):
+            return NotYet(f"the chat is labelled {label!r}, not titled {args['title']!r}")
+        return self.steady(page, "chat", CHAT, held=0.3)
+
+    def check_change_landed(self, page, args):
+        """The agent's change card with its Undo; with *node* and *code*, the
+        node's editor holding *code*."""
+        self.said_only_what_was_scripted(page)
+        cards = page.locator(CHANGE_CARD)
+        if cards.count() == 0 or cards.last.locator('button:text-is("Undo")').count() == 0:
+            return NotYet("no change card with its Undo")
+        if args.get("node"):
+            got = page.evaluate(_scenes.EDITOR_JS, args["node"]) or {}
+            if args["code"] not in (got.get("value") or ""):
+                return NotYet(f"the node's editor holds {(got.get('value') or '')[:200]!r}")
+        return self.steady(page, "change", CHANGE_CARD, held=0.3)
+
+    def check_counts(self, page, args):
+        """The canvas holds at least *nodes* nodes and *edges* edges."""
+        self.said_only_what_was_scripted(page)
+        got = page.evaluate(COUNTS_JS) or {}
+        if got.get("nodes", 0) < args.get("nodes", 0) or got.get("edges", 0) < args.get("edges", 0):
+            return NotYet(f"the canvas holds {got}")
+        return got
+
+    def check_rerun_done(self, page, args):
+        """Each node of *nodes* (ids or roles) done again: it left done after
+        the click, or it reads done 4 s after the wait began (a run too quick
+        to be seen leaving it)."""
+        began = self.state.setdefault(f"rerun:{args['key']}", time.monotonic())
+        for node_id in args["nodes"]:
+            node_id = self.ids.get(node_id, node_id)
+            got = page.evaluate(_scenes.STATUS_JS, node_id) or {}
+            if got.get("status") == "error":
+                raise TakeFailed(f"node {node_id}'s run ended in an error: {(got.get('error') or '')[:600]}")
+            if got.get("status") != "done":
+                self.state[f"left:{node_id}"] = True
+                return NotYet(f"node {node_id} reads {got}")
+            if not self.state.get(f"left:{node_id}") and time.monotonic() - began < 4.0:
+                return NotYet(f"node {node_id} still reads the run before's done")
+        return self.steady(page, f"rerun {args['key']}", node_box(self.ids.get(args["nodes"][-1], args["nodes"][-1])))
+
+    def check_provenance_lists(self, page, args):
+        """The provenance drawer presented, saying *says*, its panel still."""
+        got = page.evaluate(DRAWER_JS, PROVENANCE)
+        if not got or got["hidden"] or not got["presented"]:
+            return NotYet(f"the provenance drawer reads {got}")
+        if not text_shown(page, f"{PROVENANCE} aside", args["says"]):
+            return NotYet(f"the provenance drawer does not say {args['says']!r}")
+        return self.steady(page, "provenance", f"{PROVENANCE} aside")
+
+    def check_provenance_closed(self, page, args):
+        got = page.evaluate(DRAWER_JS, PROVENANCE)
+        return (not got or got["hidden"]) or NotYet(f"the provenance drawer reads {got}")
+
+    def check_chat_menu_open(self, page, args):
+        return self.steady(page, "chat menu", CHAT_MENU)
+
+    def open_chat(self, d, agent: tuple, *, says: str | None = None) -> None:
+        d.click(T(badge(agent[1]), f"{agent[1]}'s badge"), name=f"open {agent[1]}'s chat from its badge",
+                wait=("chat_open", {"agent": agent[1], **({"says": says} if says else {})}), hold=HOLD_OPENED)
+
+    def ask(self, d, agent: tuple, text: str, *, wait) -> None:
+        d.click(T(composer(agent[1]), f"Message {agent[1]}"), name=f"click into Message {agent[1]}", hold=REST)
+        d.prompt(text, T(SEND, "Send"), name="send it", wait=wait)
+
+    def run_details_on(self, d) -> None:
+        d.click(T(MORE, "More"), name="open the chat's More menu", wait="chat_menu_open", hold=HOLD_RESULT)
+        d.click(T(f'{CHAT_MENU} [role="menuitemcheckbox"]:has-text("Show run details")', "Show run details"),
+                name="More > Show run details", wait=("shown", {"sel": RUN_DETAILS, "gone": CHAT_MENU}),
+                hold=HOLD_OPENED)
+
+
+RESEARCHER_QUESTION = "What does this map show?"
+RESEARCHER_ANSWER = (
+    "This map draws the ten downtown Chicago ZIP codes, the Loop and its neighbours, each coloured by its "
+    "area in square kilometres on the Viridis scale: dark purple for the smallest, yellow for the largest. "
+    "Its shapes can be picked, and a pick lights the same ZIP code in the views linked to the map.")
+RESEARCHER_TITLE = "What the ZIP code map shows"
+
+
+class AgentResearcher(AgentScene):
+    """The Researcher answers a question about example 17's first Autark map.
+
+    Setup: a fresh account's copy of example 17, the scripted model, the
+    Researcher attached to the map, Run All; the replies scripted (the
+    answer, then the conversation's title); the map framed left of where
+    the chat opens.
+
+    Steps: the Researcher's badge on the map opens its chat (agents rail,
+    Goal line); "What does this map show?" typed into Message Researcher and
+    sent with Send (named by its tooltip); the reply in, the chat titled;
+    More > Show run details adds the line under the reply (skills, time,
+    tokens); the pointer rests on it.
+
+    Windows: ai-agents/agent-researcher (~18 s, the whole take). Stills:
+    none.
+
+    Open questions: whether a Researcher turn makes only those two calls
+    (any other shows the fallback reply, which fails the take and names
+    itself); whether the reply is streamed or lands at once with the
+    scripted model; whether the badge sits on the map's node where the
+    framing leaves it in view.
+    """
+
+    name = "agentresearcher"
+    windows = (("ai-agents/agent-researcher", 18.0),)
+
+    def setup(self, page, ctx) -> None:
+        from ..utils import dismiss_toasts, script_agent_replies
+
+        project = example_17(page, ctx, self, [(RESEARCHER, {"kind": "node", "targetId": E17_MAP})])
+        script_agent_replies(ctx.backend, RESEARCHER_ANSWER, RESEARCHER_TITLE, dataflow=project)
+        ctx.notes["frame"] = frame_left_of_chat(page, ids=[E17_MAP])
+        dismiss_toasts(page)
+
+    def record(self, d) -> None:
+        self.open_chat(d, RESEARCHER)
+        self.ask(d, RESEARCHER, RESEARCHER_QUESTION,
+                 wait=("reply_done", {"says": RESEARCHER_ANSWER[-40:], "title": RESEARCHER_TITLE}))
+        self.run_details_on(d)
+        d.move(T(RUN_DETAILS, "the run details line"), name="rest on the run details line", hold=HOLD_OPENED)
+
+
+NODE_BUILDER_ASK = "Keep only the ZIP codes smaller than 2 km2."
+NODE_BUILDER_CODE = (
+    "import pandas as pd\n\n"
+    "# A plain DataFrame of the downtown ZIP codes smaller than 2 km2,\n"
+    "# still holding its column of shapely geometries.\n"
+    "df = pd.DataFrame(input_0)\n"
+    'return df[df["area_km2"] < 2]')
+NODE_BUILDER_REPLY = write_reply("I keep the ZIP codes smaller than 2 km2 and leave the rest of the node as it was.",
+                                 E17_PYTHON, NODE_BUILDER_CODE)
+NODE_BUILDER_FOLLOW_UP = "The node keeps the ZIP codes smaller than 2 km2. Run it to redraw its map and its chart."
+NODE_BUILDER_TITLE = "Fewer ZIP codes"
+PYTHON_PLAY = f'.react-flow__node[data-id="{E17_PYTHON}"] {_scenes.PLAY}'
+PYTHON_PROVENANCE_TAB = f'.react-flow__node[data-id="{E17_PYTHON}"] .nav-link[data-rr-ui-event-key="provenance"]'
+
+
+class AgentNodeBuilder(AgentScene):
+    """The Node Builder rewrites example 17's Python node, and its change is
+    in the dataflow's provenance.
+
+    Setup: example 17 as agentresearcher has it, with the Node Builder
+    attached to the Python node; the replies scripted (the write, its
+    follow-up, the title); the Python node, its map and its chart framed
+    left of where the chat opens.
+
+    Steps: the Node Builder's badge on the node opens its chat; "Keep only
+    the ZIP codes smaller than 2 km2." sent; its lock chip on the node and
+    the code written; the change's card (Replaced the code of the node, Ran
+    in the sandbox) with Undo, rested on; the node's Play; the node, its map
+    and its chart done again; View > Provenance, the version "Node Builder,
+    asked by" the owner rested on; the drawer closed. Then, for the still:
+    the node's Provenance tab (named by its tooltip) opens its Node
+    provenance, which lists Node Builder.
+
+    Windows: ai-agents/agent-node-builder (~24 s, from the first step to the
+    provenance drawer's close). Still: ai-agents/agent-entry (box
+    ``drawer``).
+
+    Open questions: the guide's caption of agent-entry names "a Python node
+    named Years, with one entry, Node Builder"; this still is example 17's
+    Python node, whose history also holds its runs, so the caption no
+    longer matches. Three nodes left of the chat show at about zoom 0.3.
+    Whether the Play reruns the map and the chart downstream or only the
+    node. ``menu_item("Provenance")`` is assumed to be the View menu's item
+    (scenes.menu_item, merged by the runs 2 to 6 draft).
+    """
+
+    name = "agentnodebuilder"
+    windows = (("ai-agents/agent-node-builder", 24.0, None, "close the provenance drawer"),)
+
+    def setup(self, page, ctx) -> None:
+        from ..utils import dismiss_toasts, script_agent_replies
+
+        project = example_17(page, ctx, self, [(NODE_BUILDER, {"kind": "node", "targetId": E17_PYTHON})])
+        script_agent_replies(ctx.backend, NODE_BUILDER_REPLY, NODE_BUILDER_FOLLOW_UP, NODE_BUILDER_TITLE,
+                             dataflow=project)
+        ctx.notes["frame"] = frame_left_of_chat(page, ids=[E17_PYTHON, E17_MAP2, E17_CHART])
+        dismiss_toasts(page)
+
+    def record(self, d) -> None:
+        self.open_chat(d, NODE_BUILDER)
+        self.ask(d, NODE_BUILDER, NODE_BUILDER_ASK,
+                 wait=("change_landed", {"node": E17_PYTHON, "code": 'df["area_km2"] < 2'}))
+        d.move(T(CHANGE_CARD, "the change's card"), name="rest on the change's card", at=(0.5, 0.3),
+               hold=HOLD_OPENED)
+        d.wait("reply_done", args={"says": NODE_BUILDER_FOLLOW_UP[-30:], "title": NODE_BUILDER_TITLE},
+               name="the turn over and titled")
+        d.click(T(PYTHON_PLAY, "the Python node's Play"), name="play the Python node",
+                wait={"check": "rerun_done", "args": {"key": "play", "nodes": [E17_PYTHON, E17_MAP2, E17_CHART]},
+                      "limit": 180}, hold=HOLD_OPENED)
+        d.click(T(VIEW_MENU, "View menu"), name="open the View menu", wait=("menu_open", {"label": "View"}),
+                hold=HOLD_RESULT)
+        d.click(menu_item("Provenance"), name="View > Provenance",
+                wait=("provenance_lists", {"says": "Node Builder, asked by"}), hold=HOLD_OPENED)
+        d.move(T(f'{PROVENANCE} [data-provenance-item]:has-text("Node Builder, asked by")',
+                 "the Node Builder's version"), name="rest on the Node Builder's version", hold=HOLD_OPENED)
+        d.click(T(f'{PROVENANCE} aside button[aria-label^="Close"]', "close the provenance drawer"),
+                name="close the provenance drawer", wait="provenance_closed", hold=HOLD_RESULT)
+        d.click(T(PYTHON_PROVENANCE_TAB, "the Python node's Provenance tab"), name="the node's Provenance tab",
+                wait=("provenance_lists", {"says": "Node Builder"}), hold=HOLD_OPENED)
+        d.move(T(f"{PROVENANCE} aside :is(h1, h2, h3)", "the drawer's title", nth=0),
+               name="rest on the drawer's title", hold=REST)
+        d.wait("no_tooltip", name="no tooltip on screen")
+        d.still("ai-agents/agent-entry", {"drawer": f"{PROVENANCE} aside"}, name="still of the node's provenance")
+
+
+SCENES.update({scene.name: scene for scene in (ApiSettings, Discovery, ModelCatalog, Monitor, AgentResearcher,
+                                               AgentNodeBuilder)})
