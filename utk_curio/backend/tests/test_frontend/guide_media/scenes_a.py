@@ -1,7 +1,7 @@
 """Batch A of the guide's 2x re-record, runs 2 to 6: first drafts of eleven
 scenes, written against today's app for the dry run, which collects every
-problem in one pass. scenes.py registers them in its last lines; nothing else
-imports this module, which imports from that one.
+problem in one pass. registry.py registers them (SCENES_A); this module
+imports scenes.py and driver.py, never the registry.
 
 * Run 2: signup, projects, jupyter.
 * Run 3: notebook.
@@ -23,7 +23,7 @@ comes after them:
   already that probe's CSV_NAME and CSV_TEXT.
 * Open dashboard in the same tab (dashboard): the Share menu's link opens a
   new tab, which a take cannot follow (its Driver holds one page), so an init
-  script takes the link's target off as it is clicked (SAME_TAB_SCRIPT).
+  script takes the link's target off as it is clicked (scenes.SAME_TAB_SCRIPT).
 
 Every top-bar menu item is found with scenes.menu_item(label), read when the
 step is made.
@@ -38,10 +38,10 @@ from pathlib import Path
 from . import scenes as base
 from .driver import BARE, HOLD_OPENED, HOLD_RESULT, REST, NotYet, TakeFailed
 from .driver import target as T
-from .scenes import (BUTTONS_JS, EDGES_JS, FRAME_JS, HANDLES_JS, LOADER_TYPE, MENU, MENU_JS, MODAL, NEW_DATAFLOW,
-                     NODES_JS, OPEN_MENUS_JS, PANE, PLAY, PROJECT_CARDS, SCREEN_CSS, SHOWN_JS, STATUS_JS, TRIGGER,
-                     Scene, account, node, node_box, open_dataflow, project_id, run_all, saved_versions, steady_count,
-                     warm_sandbox)
+from .scenes import (BUTTONS_JS, EDGES_JS, HANDLES_JS, LOADER_TYPE, MENU, MENU_JS, MODAL, NEW_DATAFLOW, NODES_JS,
+                     OPEN_MENUS_JS, PANE, PLAY, PROJECT_CARDS, SAME_TAB_SCRIPT, SCREEN_CSS, SHOWN_JS, STATUS_JS,
+                     TRIGGER, Scene, account, frame, menu, node, node_box, open_dataflow, project_id, run_all,
+                     saved_versions, steady_count, warm_sandbox)
 
 VEGA_TYPE = "curio.builtin/vis-vega"
 VEGA_TILE = "#tile-vis-vega"
@@ -344,29 +344,6 @@ SHARE_JS = r"""() => {
             box: [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)]};
 }"""
 
-#: STAND-IN: Share > Open dashboard followed in this tab. The menu's link
-#: opens a new tab (target="_blank"), and a take's Driver holds one page, so
-#: a listener in the capture phase takes the target off as the link is
-#: clicked, before the browser follows it. An init script, so every page the
-#: take opens has it.
-SAME_TAB_SCRIPT = r"""document.addEventListener('click', (event) => {
-    const link = event.target && event.target.closest
-        ? event.target.closest('a[data-testid="open-dashboard-link"]') : null;
-    if (link) link.removeAttribute('target');
-}, true);"""
-
-
-def frame(page, ctx, ids, box=FRAME_BOX, max_zoom: float = 1.0) -> None:
-    """The canvas panned and zoomed at once, off camera, so *ids* fill *box*,
-    zoomed no further than *max_zoom*."""
-    from ..utils import settled_viewport
-
-    framed = page.evaluate(FRAME_JS, {"ids": list(ids), "box": list(box), "maxZoom": max_zoom})
-    assert not framed.get("error"), f"the nodes could not be framed: {framed}"
-    ctx.notes["zoom"] = framed.get("zoom")
-    settled_viewport(page)
-
-
 def projects_page(page, ctx) -> None:
     """A fresh account on its Projects page, the cards it lists settled (as
     canvas's setup does)."""
@@ -415,8 +392,8 @@ def accept_dialogs(page, scene) -> None:
 
 
 class Common(Scene):
-    """What batch A's scenes share: a top-bar menu's item clicked through its
-    menu, and the checks more than one scene reads."""
+    """What batch A's scenes share: the checks more than one scene reads (a
+    top-bar menu's item is clicked through its menu with scenes.menu)."""
 
     # Run 1's own checks, the same code: the canvas page ready (canvas), a
     # node dropped where it was let go, a node's run done and a version saved
@@ -425,13 +402,6 @@ class Common(Scene):
     check_node_dropped = base.Build.check_node_dropped
     check_node_done = base.Build.check_node_done
     check_saved_version = base.Build.check_saved_version
-
-    def menu(self, d, label: str, item: str, *, name: str | None = None, wait=None, hold: float = HOLD_RESULT):
-        """*item* of the top bar's *label* menu, with two clicks (as build
-        opens its File menu)."""
-        d.click(T(MENU.format(label), f"{label} menu"), name=f"open the {label} menu",
-                wait=("menu_open", {"label": label}), hold=HOLD_OPENED)
-        return d.click(T(base.menu_item(item), item), name=name or f"{label} > {item}", wait=wait, hold=hold)
 
     def settled(self, key: str, value, *, held: float = 0.0):
         """True once *value* has read the same on reads a poll apart for
@@ -529,6 +499,9 @@ class Signup(Common):
     name = "signup"
     take_seconds = 360.0
     windows = (("quick-start/signup", 14.0),)
+    # Its setup resets the stack's database, every account: registry.py runs
+    # it after every other scene of its run.
+    resets_stack = True
     NAME, USERNAME, PASSWORD = "Ada Urbanist", "ada_urbanist", "curio-tour-2026"
 
     def setup(self, page, ctx) -> None:
@@ -663,8 +636,8 @@ class Jupyter(Common):
                 hold=HOLD_OPENED)
         d.click(T('button:text-is("Open dataflow")', "Open dataflow"), name="Open dataflow",
                 wait={"check": "notebook_open", "args": {}, "limit": 120}, hold=HOLD_OPENED)
-        self.menu(d, "File", "Export as notebook", name="File > Export as notebook",
-                  wait={"check": "downloaded", "args": {"suffix": ".ipynb"}, "limit": 60})
+        menu(d, "File", "Export as notebook", name="File > Export as notebook",
+             wait={"check": "downloaded", "args": {"suffix": ".ipynb"}, "limit": 60})
         d.wait("no_toast", name="the toasts gone")
 
     def check_notebook_imported(self, page, args):
@@ -721,7 +694,7 @@ class Notebook(Common):
         account(page, ctx)
         project = project_id(ctx, CHAINED)
         open_dataflow(page, ctx, project, CHAINED_NODES)
-        frame(page, ctx, CHAINED_NODES)
+        ctx.notes["zoom"] = frame(page, CHAINED_NODES, FRAME_BOX).get("zoom")
         dismiss_toasts(page)
 
     def record(self, d) -> None:
@@ -883,16 +856,16 @@ class SaveLoad(Common):
         account(page, ctx)
         project = project_id(ctx, CHAINED)
         open_dataflow(page, ctx, project, CHAINED_NODES)
-        frame(page, ctx, CHAINED_NODES)
+        ctx.notes["zoom"] = frame(page, CHAINED_NODES, FRAME_BOX).get("zoom")
         dismiss_toasts(page)
 
     def record(self, d) -> None:
-        self.menu(d, "File", "Save dataflow as", name="File > Save dataflow as, a file downloaded",
-                  wait={"check": "downloaded", "args": {"suffix": ".json"}, "limit": 60})
-        self.menu(d, "File", "New dataflow", name="File > New dataflow",
-                  wait={"check": "new_dataflow_open", "args": {}, "limit": 60}, hold=HOLD_OPENED)
-        self.menu(d, "File", "Load dataflow", name=self.LOAD,
-                  wait={"check": "file_loaded", "args": {"nodes": list(CHAINED_NODES)}, "limit": 90}, hold=HOLD_OPENED)
+        menu(d, "File", "Save dataflow as", name="File > Save dataflow as, a file downloaded",
+             wait={"check": "downloaded", "args": {"suffix": ".json"}, "limit": 60})
+        menu(d, "File", "New dataflow", name="File > New dataflow",
+             wait={"check": "new_dataflow_open", "args": {}, "limit": 60}, hold=HOLD_OPENED)
+        menu(d, "File", "Load dataflow", name=self.LOAD,
+             wait={"check": "file_loaded", "args": {"nodes": list(CHAINED_NODES)}, "limit": 90}, hold=HOLD_OPENED)
         d.wait("no_toast", name="the toasts gone")
 
     def check_new_dataflow_open(self, page, args):
@@ -940,8 +913,8 @@ class Libraries(Common):
         dismiss_toasts(page)
 
     def record(self, d) -> None:
-        self.menu(d, "File", "Installed libraries", name="File > Installed libraries",
-                  wait={"check": "libraries_listed", "args": {}, "limit": 60})
+        menu(d, "File", "Installed libraries", name="File > Installed libraries",
+             wait={"check": "libraries_listed", "args": {}, "limit": 60})
         d.still("node-catalog/libraries", {"window": MODAL}, name="still of the Installed libraries window",
                 wait="no_toast")
 
@@ -972,7 +945,7 @@ class LinkedViews(Common):
         account(page, ctx)
         project = project_id(ctx, LINKED)
         open_dataflow(page, ctx, project, LINKED_NODES)
-        frame(page, ctx, LINKED_NODES)
+        ctx.notes["zoom"] = frame(page, LINKED_NODES, FRAME_BOX).get("zoom")
         dismiss_toasts(page)
 
     def record(self, d) -> None:
@@ -1003,7 +976,7 @@ class Dashboard(Common):
         project = project_id(ctx, LINKED)
         open_dataflow(page, ctx, project, LINKED_NODES)
         run_all(page, [(chart, VEGA_TYPE) for chart in LINKED_CHARTS], timeout_ms=300000)
-        frame(page, ctx, LINKED_NODES)
+        ctx.notes["zoom"] = frame(page, LINKED_NODES, FRAME_BOX).get("zoom")
         self.state["api"] = (ctx.backend, ctx.token, project)
         self.state["saved_before"] = saved_versions(ctx.backend, ctx.token, project)
         dismiss_toasts(page)
@@ -1015,8 +988,8 @@ class Dashboard(Common):
             d.click(T(f'{node_box(chart)} button[aria-label="Pin to dashboard"]', f"chart {k}'s Pin to dashboard"),
                     name=f"pin chart {k} to the dashboard", wait=("pinned", {"node": chart}), hold=HOLD_RESULT)
         # The dashboard draws what the saved dataflow holds.
-        self.menu(d, "File", "Save dataflow", name="File > Save dataflow",
-                  wait={"check": "saved_version", "args": {}, "limit": 60})
+        menu(d, "File", "Save dataflow", name="File > Save dataflow",
+             wait={"check": "saved_version", "args": {}, "limit": 60})
         d.click(T(MENU.format("Share"), "Share menu"), name="open the Share menu", wait="share_menu_ready", hold=REST)
         d.still("dashboards/share-menu", {"menu": SHARE_PANEL}, name="still of the Share menu, Invite editors in it",
                 wait="no_toast", hold=HOLD_RESULT)
@@ -1101,7 +1074,7 @@ class Interaction(Common):
                 break
             assert time.monotonic() < deadline, f"the bar chart drew nothing within 60 s: {info}"
             time.sleep(0.5)
-        frame(page, ctx, ("pool", "vega"))
+        ctx.notes["zoom"] = frame(page, ("pool", "vega"), FRAME_BOX).get("zoom")
         dismiss_toasts(page)
 
     def record(self, d) -> None:
@@ -1342,5 +1315,6 @@ class Quickstart(Common):
         return {"bars": bars, "box": box} if box else box
 
 
-SCENES_A = {scene.name: scene for scene in (Signup, Projects, Jupyter, Notebook, NodeCatalog, SaveLoad, Libraries,
-                                            LinkedViews, Dashboard, Interaction, Quickstart)}
+#: Batch A's scenes, which registry.py registers.
+SCENES_A = (Signup, Projects, Jupyter, Notebook, NodeCatalog, SaveLoad, Libraries, LinkedViews, Dashboard, Interaction,
+            Quickstart)

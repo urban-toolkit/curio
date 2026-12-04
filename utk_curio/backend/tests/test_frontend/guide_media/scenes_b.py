@@ -1,7 +1,7 @@
 """The guide's scenes of runs 7 to 9, first drafts for a dry run: each a
 setup off camera, the steps the camera sees (driver.Driver) and the named
-checks their waits read, as scenes.py writes its own. Importing this module
-adds them to scenes.SCENES.
+checks their waits read, as scenes.py writes its own. registry.py registers
+them (SCENES_B).
 
 Run 7, settings and catalog pages (stills only, 1280x752 at 2x):
 
@@ -49,8 +49,8 @@ import weakref
 from . import scenes as _scenes
 from .driver import BARE, HOLD_OPENED, HOLD_RESULT, REST, TOASTS_JS, NotYet, TakeFailed
 from .driver import target as T
-from .scenes import (DRAWER_JS, SCENES, SHOWN_JS, Scene, account, fill, node_box, open_dataflow, project_id, run_all,
-                     sign_in)
+from .scenes import (DEV, DEV_READS_DEV, DRAWER_JS, SHOWN_JS, Scene, account, fill, menu_item, node_box, open_dataflow,
+                     project_id, run_all, sign_in)
 
 #: The top bar every signed-in page shows (GlobalPageHeader).
 MENU_BAR = '[data-curio-menu-bar="true"]'
@@ -59,12 +59,6 @@ MENU_BAR = '[data-curio-menu-bar="true"]'
 def section_link(path: str) -> str:
     """A section page's top-bar link to *path* (its Main sections)."""
     return f'nav[aria-label="Main sections"] a[href="{path}"]'
-
-
-def menu_item(label: str) -> dict:
-    """The top bar's menu item *label*, as scenes.menu_item names it: called
-    at record time, so this module imports before that helper is merged."""
-    return _scenes.menu_item(label)
 
 
 def text_shown(page, selector: str, text: str) -> bool:
@@ -342,14 +336,6 @@ class ModelCatalog(CatalogPage):
         return self.steady(page, args["sel"], args["sel"])
 
 
-DEV = "https://dev.urbantk.org"
-#: The take points every page of its browser at the job's backend
-#: (``window.__CURIO_BACKEND_URL__``, which the page reads first); dev's own
-#: page must read dev's.
-DEV_READS_DEV = """\
-if (location.hostname === 'dev.urbantk.org') {
-    try { delete window.__CURIO_BACKEND_URL__; } catch (e) { window.__CURIO_BACKEND_URL__ = undefined; }
-}"""
 #: ``() => {updated, loading, host}``: the monitor page's "Last updated"
 #: line, and every element still saying it is loading.
 MONITOR_JS = r"""() => {
@@ -753,7 +739,7 @@ class AgentNodeBuilder(AgentScene):
     longer matches. Three nodes left of the chat show at about zoom 0.3.
     Whether the Play reruns the map and the chart downstream or only the
     node. ``menu_item("Provenance")`` is assumed to be the View menu's item
-    (scenes.menu_item, merged by the runs 2 to 6 draft).
+    (scenes.menu_item).
     """
 
     name = "agentnodebuilder"
@@ -781,7 +767,7 @@ class AgentNodeBuilder(AgentScene):
                       "limit": 180}, hold=HOLD_OPENED)
         d.click(T(VIEW_MENU, "View menu"), name="open the View menu", wait=("menu_open", {"label": "View"}),
                 hold=HOLD_RESULT)
-        d.click(menu_item("Provenance"), name="View > Provenance",
+        d.click(T(menu_item("Provenance"), "Provenance"), name="View > Provenance",
                 wait=("provenance_lists", {"says": "Node Builder, asked by"}), hold=HOLD_OPENED)
         d.move(T(f'{PROVENANCE} [data-provenance-item]:has-text("Node Builder, asked by")',
                  "the Node Builder's version"), name="rest on the Node Builder's version", hold=HOLD_OPENED)
@@ -1431,7 +1417,7 @@ class AgentBuildsTogether(PlanScene):
                 wait={"check": "node_done", "args": {"role": "chart"}, "limit": 240}, hold=HOLD_RESULT)
         d.click(T(VIEW_MENU, "View menu"), name="open the View menu", wait=("menu_open", {"label": "View"}),
                 hold=HOLD_RESULT)
-        d.click(menu_item("Provenance"), name="View > Provenance",
+        d.click(T(menu_item("Provenance"), "Provenance"), name="View > Provenance",
                 wait=("provenance_lists", {"says": "Dataflow Builder, asked by"}), hold=HOLD_OPENED)
         d.move(T(f'{PROVENANCE} [data-provenance-item]:has-text("Dataflow Builder, asked by")',
                  "the Builder's version", nth=0), name="rest on the Builder's version", hold=HOLD_OPENED)
@@ -1718,8 +1704,8 @@ class Collaboration(Scene):
     def record(self, d) -> None:
         d.click(T(SHARE_MENU, "Share menu"), name="open the Share menu", wait=("menu_open", {"label": "Share"}),
                 hold=HOLD_RESULT)
-        d.click(menu_item("Invite editors"), name="Share > Invite editors", wait=("shown", {"sel": INVITE}),
-                hold=HOLD_OPENED)
+        d.click(T(menu_item("Invite editors"), "Invite editors"), name="Share > Invite editors",
+                wait=("shown", {"sel": INVITE}), hold=HOLD_OPENED)
         d.click(T(f"{INVITE} input", "the Username field"), name="click into Username", hold=REST)
         d.type(EDITOR_USERNAME, name="type the editor's username", hold=REST)
         d.click(T(f'{INVITE} button:text-is("Add")', "Add"), name="Add",
@@ -1895,6 +1881,6 @@ class CollaborationRemove(Collaboration):
         return self.steady(page, "toast", TOAST)
 
 
-SCENES.update({scene.name: scene for scene in (ApiSettings, Discovery, ModelCatalog, Monitor, AgentResearcher,
-                                               AgentNodeBuilder, AgentDataflowBuilder, AgentSourcePick, AgentSkills,
-                                               UserSkills, AgentBuildsTogether, Collaboration, CollaborationRemove)})
+#: Batch B's scenes, which registry.py registers.
+SCENES_B = (ApiSettings, Discovery, ModelCatalog, Monitor, AgentResearcher, AgentNodeBuilder, AgentDataflowBuilder,
+            AgentSourcePick, AgentSkills, UserSkills, AgentBuildsTogether, Collaboration, CollaborationRemove)

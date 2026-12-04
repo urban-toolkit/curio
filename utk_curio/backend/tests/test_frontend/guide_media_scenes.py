@@ -10,7 +10,9 @@ image beside the job's stack. Each named scene is one test case
 (guide_media/takes.py): its folder in CURIO_GUIDE_MEDIA_OUT holds its
 actions, scores, clips and stills, and summary.json its numbers, written
 pass or fail. A value that names no scene, or a scene there is not, is one
-case that fails and says so.
+case that fails and says so. Whatever order a value names its scenes in,
+they run in the order of guide_media/registry.py, which puts signup, whose
+setup resets the stack's database, after every other.
 
 A value that starts with ``dry`` (``dry scenes build lineage``, ``dry build
 lineage``, or ``dry all`` for every scene the recorder registers) is a dry
@@ -31,26 +33,12 @@ from pathlib import Path
 
 import pytest
 
+from .guide_media.registry import SCENES as REGISTERED
 from .utils import REPO_ROOT
 
-#: The scenes, in the order a dispatch that names several records them.
-SCENES = ("canvas", "autark", "shadows", "datacatalog", "build", "lineage", "agentcatalog", "agentattach")
-# Batch A's drafts, runs 2 to 6 (guide_media/scenes_a.py).
-SCENES += ("signup", "projects", "jupyter", "notebook", "nodecatalog", "saveload", "libraries", "linkedviews",
-           "dashboard", "interaction", "quickstart")
-#: Runs 7 to 9 (guide_media/scenes_b.py).
-SCENES += ("apisettings", "discovery", "modelcatalog", "monitor", "agentresearcher", "agentnodebuilder",
-           "agentdataflowbuilder", "agentsourcepick", "agentskills", "userskills", "agentbuildstogether",
-           "collaboration", "collaborationremove")
-#: Runs 10, 11 and 13 (guide_media/scenes_c.py).
-SCENES += ("provenance-graph-navigation", "provenance-reverting-to-a-previous-version", "provenancestills",
-           "heat", "catalogs", "scenarios", "scenariocatalog", "scenariodrawer", "selectiontag", "nodefromfunction",
-           "crown-heights-build-first-version", "crown-heights-build-scenarios", "crown-heights-build-map-editor",
-           "crown-heights-build-plot-and-map", "crown-heights-build-dashboard")
-# Batch D's drafts, runs 15 to 17 (guide_media/scenes_d.py).
-SCENES += ("sideseeingobjects", "sideseeingblocks", "idotcrossings", "examplesstorage", "examplespytorch",
-           "examplesautark", "catalogscenarios", "catalogscenariosscout", "catalogmodels", "catalogdatasets",
-           "catalogdev")
+#: The scenes, in the order a dispatch that names several records them: every
+#: scene the recorder registers (guide_media/registry.py), signup last.
+SCENES = tuple(REGISTERED)
 #: The first word of a dry run's guide_media.
 DRY = "dry"
 #: How long the scenes of one run may take in all: the job stops the
@@ -82,11 +70,9 @@ def _record(part: str, numbers: dict) -> None:
 
 
 def dry_scenes() -> tuple[str, ...]:
-    """The scenes a dry run may name: SCENES, in its order, then any other
-    scene the recorder registers (guide_media/scenes.py's SCENES)."""
-    from .guide_media.scenes import SCENES as REGISTERED
-
-    return SCENES + tuple(name for name in REGISTERED if name not in SCENES)
+    """The scenes a dry run may name: SCENES, every scene the recorder
+    registers, in its order."""
+    return SCENES
 
 
 def is_dry(value: str) -> bool:
@@ -95,9 +81,10 @@ def is_dry(value: str) -> bool:
 
 
 def requested(value: str) -> tuple[list[str], str | None]:
-    """The scenes *value* names, and what is wrong with it, if anything. A
-    dry run's value (``dry`` first) may name any scene dry_scenes holds, and
-    ``all`` names every one."""
+    """The scenes *value* names, in SCENES's order whatever order it names
+    them in (signup after every other), and what is wrong with it, if
+    anything. A dry run's value (``dry`` first) may name any scene
+    dry_scenes holds, and ``all`` names every one."""
     words = value.split()
     known = SCENES
     if is_dry(value):

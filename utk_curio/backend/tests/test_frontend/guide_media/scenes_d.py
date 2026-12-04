@@ -3,7 +3,7 @@
 
 Run 15, video and camera examples, on dev.urbantk.org from the runner's
 Chrome (1280x752, a hosted guest; the take's backend address script undone
-for dev's page, as batch B's monitor scene does it, DEV_READS_DEV):
+for dev's page, as batch B's monitor scene does it, scenes.DEV_READS_DEV):
 
 * sideseeingobjects: the projects page's Computer vision tag; example 31
   opened from its card and run (Track Objects' wait cut); fit view; Simple
@@ -66,16 +66,8 @@ from pathlib import Path
 from . import scenes as base
 from .driver import BARE, HOLD_OPENED, HOLD_RESULT, REST, NotYet, TakeFailed
 from .driver import target as T
-from .scenes import MENU, MODAL, PROJECT_CARDS, STILL_CSS, Scene, node_box, steady_count
+from .scenes import DEV, DEV_READS_DEV, MENU, MODAL, PROJECT_CARDS, STILL_CSS, Scene, node_box, steady_count
 
-DEV = "https://dev.urbantk.org"
-#: The take points every page of its browser at the job's backend
-#: (``window.__CURIO_BACKEND_URL__``, which the page reads first); dev's own
-#: page must read dev's. The same script as batch B's monitor scene.
-DEV_READS_DEV = """\
-if (location.hostname === 'dev.urbantk.org') {
-    try { delete window.__CURIO_BACKEND_URL__; } catch (e) { window.__CURIO_BACKEND_URL__ = undefined; }
-}"""
 GUEST = re.compile(r"continue as guest", re.I)
 #: The repository secrets a dev scene would sign in with if dev stopped
 #: offering a guest, or a guest could not run the example. The account does
@@ -89,9 +81,6 @@ OPEN_DATAFLOW = 'button:text-is("Open dataflow")'
 RAIL_TAG = 'aside[aria-label="Filter dataflows"] button[data-curio-rail-section="tags"][data-curio-rail-value="{}"]'
 RUN_ALL = '#tools-menu button[aria-label="Run all nodes"]'
 FIT_VIEW = "button.react-flow__controls-fitview"
-#: Share > Open dashboard is a link (``a``), which scenes.menu_item, a
-#: button's role, does not find.
-OPEN_DASHBOARD = 'a[data-testid="open-dashboard-link"]'
 DATA_DRAWER = '[data-curio-dataset-catalog-drawer="true"]'
 DATASETS_TRIGGER = '#datasets-palette button[aria-haspopup="true"]'
 BROWSE_DATA = '#datasets-palette button:has-text("Browse Data Catalog")'
@@ -731,7 +720,7 @@ class IdotCrossings(Flows):
         settings = node_box(IDOT_SETTINGS)
         d.click(T(MENU.format("Share"), "Share menu"), name=self.SHARE, wait=("menu_open", {"label": "Share"}),
                 hold=HOLD_OPENED)
-        d.click(T(OPEN_DASHBOARD, "Open dashboard"), name="Share > Open dashboard",
+        d.click(T(base.menu_item("Open dashboard"), "Open dashboard"), name="Share > Open dashboard",
                 wait={"check": "dashboard_tab", "args": {}, "limit": 60}, hold=REST)
         if d.mode == "record" and self.state.get("tab") is not None:
             d.page = self.state["tab"]
@@ -1428,6 +1417,6 @@ class CatalogDev(CatalogItems):
                 self.dataset_details(d, item)
 
 
-SCENES_D = {scene.name: scene for scene in (SideSeeingObjects, SideSeeingBlocks, IdotCrossings, ExamplesStorage,
-                                            ExamplesPytorch, ExamplesAutark, CatalogScenarios, CatalogScenariosScout,
-                                            CatalogModels, CatalogDatasets, CatalogDev)}
+#: Batch D's scenes, which registry.py registers.
+SCENES_D = (SideSeeingObjects, SideSeeingBlocks, IdotCrossings, ExamplesStorage, ExamplesPytorch, ExamplesAutark,
+            CatalogScenarios, CatalogScenariosScout, CatalogModels, CatalogDatasets, CatalogDev)

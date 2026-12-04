@@ -37,11 +37,17 @@ which each take fills in with the id its own checks found.
 What main's scenes did to open each example is kept (test_feature_tour_video.py:
 the account's copy found through /api/projects, the dataflow's page opened,
 Run All); every on-camera action goes through the driver.
+
+The batch modules (scenes_a.py to scenes_d.py) import what they share from
+here: the helpers, ``T``, menu_item and Scene. This module imports none of
+them; registry.py registers every scene, these eight (OWN_SCENES) first.
 """
 
 from __future__ import annotations
 
+import json
 import math
+import re
 import time
 from io import BytesIO
 from types import SimpleNamespace
@@ -487,6 +493,53 @@ def steady_count(page, selector: str, *, seconds: float = 1.5, limit: float = 30
     return count
 
 
+# --- what the batch modules share ---------------------------------------------
+
+
+def safe_username(ctx) -> None:
+    """The take's account name made one the backend takes: letters, digits
+    and underscores, 32 at most, the take's number kept last so that two
+    takes never share an account. A take's account is named after its scene
+    (takes.py: ``guide<scene><take>``), which a scene name with hyphens makes
+    too long and gives characters an account's name may not hold."""
+    name = re.sub(r"[^A-Za-z0-9_]", "", ctx.username)
+    ctx.username = name if len(name) <= 32 else name[:31] + name[-1]
+
+
+def frame(page, ids, box, *, max_zoom: float = 1.0) -> dict:
+    """Off camera: the canvas panned and zoomed at once so *ids* fill *box*
+    (left, top, right, bottom in CSS pixels), zoomed no further than
+    *max_zoom*, as autark frames its nodes. FRAME_JS's answer, its zoom in
+    ``zoom``."""
+    from ..utils import settled_viewport
+
+    framed = page.evaluate(FRAME_JS, {"ids": list(ids), "box": list(box), "maxZoom": max_zoom})
+    assert not framed.get("error"), f"the nodes could not be framed: {framed}"
+    settled_viewport(page)
+    return framed
+
+
+#: STAND-IN: Share > Open dashboard followed in this tab. The menu's link
+#: opens a new tab (target="_blank"), and a take's Driver holds one page, so
+#: a listener in the capture phase takes the target off as the link is
+#: clicked, before the browser follows it. An init script, so every page the
+#: take opens has it.
+SAME_TAB_SCRIPT = r"""document.addEventListener('click', (event) => {
+    const link = event.target && event.target.closest
+        ? event.target.closest('a[data-testid="open-dashboard-link"]') : null;
+    if (link) link.removeAttribute('target');
+}, true);"""
+
+DEV = "https://dev.urbantk.org"
+#: The take points every page of its browser at the job's backend
+#: (``window.__CURIO_BACKEND_URL__``, which the page reads first); dev's own
+#: page must read dev's. An init script for a scene that opens dev.
+DEV_READS_DEV = """\
+if (location.hostname === 'dev.urbantk.org') {
+    try { delete window.__CURIO_BACKEND_URL__; } catch (e) { window.__CURIO_BACKEND_URL__ = undefined; }
+}"""
+
+
 # --- run 1: the Data Catalog, a dataflow built, its lineage, the agents ------
 
 DATASET = "data.utk.acs-neighborhood-profile"
@@ -535,12 +588,25 @@ def confirm(label: str) -> str:
 
 def menu_item(label: str) -> str:
     """The open top-bar menu's item (File, View, Share) whose accessible name
-    is *label* exactly, as ``page.get_by_role("button", name=label,
-    exact=True)`` finds it. An item holds its label in a span beside its
-    icon, so ``button:text-is``, which reads an element's own text, misses
-    it."""
+    is *label* exactly: a button, as ``page.get_by_role("button", name=label,
+    exact=True)`` finds it, or a link, as Share > Open dashboard is. An item
+    holds its label in a span beside its icon, so ``button:text-is``, which
+    reads an element's own text, misses it. The two are joined as
+    ``Locator.or_`` joins two locators, whose second selector is read from
+    the page, so each names the open menu. A step's target is
+    ``T(menu_item(label), label)``."""
     name = label.replace("\\", "\\\\").replace('"', '\\"')
-    return f'{OPEN_MENU} >> internal:role=button[name="{name}"s]'
+    button = f'{OPEN_MENU} >> internal:role=button[name="{name}"s]'
+    link = f'{OPEN_MENU} >> internal:role=link[name="{name}"s]'
+    return f"{button} >> internal:or={json.dumps(link)}"
+
+
+def menu(d, label: str, item: str, *, name: str | None = None, wait=None, hold: float = HOLD_RESULT):
+    """*item* of the top bar's *label* menu, with two clicks, as build opens
+    its File menu: the menu, then the item menu_item finds."""
+    d.click(T(MENU.format(label), f"{label} menu"), name=f"open the {label} menu",
+            wait=("menu_open", {"label": label}), hold=HOLD_OPENED)
+    return d.click(T(menu_item(item), item), name=name or f"{label} > {item}", wait=wait, hold=hold)
 
 
 def account(page, ctx, *, dataflow: str | None = None, dataset: bool = False) -> str | None:
@@ -673,6 +739,10 @@ class Scene:
     #: seconds, the step it starts at, the step it ends with). take.json
     #: gives each as measured (takes.windows).
     windows: tuple = ()
+    #: Whether the scene's setup resets the stack's database, every account
+    #: (signup): such a scene runs after every other scene of its run
+    #: (registry.py orders it last).
+    resets_stack = False
 
     def __init__(self):
         self.state: dict = {}
@@ -1471,16 +1541,5 @@ class AgentAttach(Scene):
                       f"{[(a.get('coord'), a.get('target')) for a in listed]}")
 
 
-SCENES = {scene.name: scene for scene in (Canvas, Autark, Shadows, DataCatalog, Build, Lineage, AgentCatalog,
-                                          AgentAttach)}
-
-# Batch A's drafts (runs 2 to 6) come last: that module imports this one.
-from .scenes_a import SCENES_A  # noqa: E402
-
-SCENES.update(SCENES_A)
-from . import scenes_b  # noqa: E402,F401  runs 7 to 9 add their scenes to SCENES
-from . import scenes_c  # noqa: E402,F401  runs 10, 11 and 13 add their scenes to SCENES
-# Batch D's drafts (runs 15 to 17) come last: that module imports this one.
-from .scenes_d import SCENES_D  # noqa: E402
-
-SCENES.update(SCENES_D)
+#: This module's own scenes, which registry.py registers first.
+OWN_SCENES = (Canvas, Autark, Shadows, DataCatalog, Build, Lineage, AgentCatalog, AgentAttach)

@@ -37,7 +37,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from . import driver as drv
-from .scenes import SCENES
+from .registry import SCENES
 
 #: The checkout's action files, one per scene.
 ACTIONS_DIR = Path(__file__).resolve().parent.parent / "tour_actions"

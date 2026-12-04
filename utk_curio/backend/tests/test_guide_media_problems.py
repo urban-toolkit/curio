@@ -321,6 +321,11 @@ def test_a_dry_value_names_scenes_or_all_and_a_plain_value_reads_as_before():
 
 
 def test_menu_item_finds_the_open_menus_item_by_its_whole_name():
-    assert menu_item("Save dataflow") == (
-        'button[aria-label$=" menu"][aria-expanded="true"] + div >> internal:role=button[name="Save dataflow"s]')
-    assert menu_item('Say "hi" \\ here').endswith('[name="Say \\"hi\\" \\\\ here"s]')
+    # A button, or a link as Share > Open dashboard is, each inside the open
+    # menu, joined as Locator.or_ joins two locators.
+    menu = 'button[aria-label$=" menu"][aria-expanded="true"] + div'
+    for label, name in (("Save dataflow", "Save dataflow"), ("Open dashboard", "Open dashboard"),
+                        ('Say "hi" \\ here', 'Say \\"hi\\" \\\\ here')):
+        button = f'{menu} >> internal:role=button[name="{name}"s]'
+        link = f'{menu} >> internal:role=link[name="{name}"s]'
+        assert menu_item(label) == f"{button} >> internal:or={json.dumps(link)}"

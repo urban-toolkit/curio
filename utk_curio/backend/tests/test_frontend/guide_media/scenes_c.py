@@ -1,7 +1,7 @@
 """The guide's scenes of runs 10, 11 and 13, first drafts for a dry run: each
 a setup off camera, the steps the camera sees (driver.Driver) and the named
-checks their waits read, as scenes.py writes its own. Importing this module
-adds them to scenes.SCENES.
+checks their waits read, as scenes.py writes its own. registry.py registers
+them (SCENES_C).
 
 Run 10, provenance (1280x752, on a fresh account's copy of example 01, whose
 first open gives it twelve versions: the empty dataflow, one a node, one a
@@ -40,36 +40,18 @@ each is a capability the driver lacks, named in the scene's docstring.
 The scene names are the plan's raw videos'. A take's account is named after
 its scene (takes.py: ``guide<scene><take>``), which a name with hyphens
 makes longer than an account's name may be and with characters it may not
-hold, so each setup first makes it one (safe_username).
+hold, so each setup first makes it one (scenes.safe_username).
 """
 
 from __future__ import annotations
 
-import re
 import time
 
 from . import scenes as base
 from .driver import HOLD_OPENED, HOLD_RESULT, REST, NotYet, TakeFailed
 from .driver import target as T
-from .scenes import (FRAME_JS, MENU, OPEN_MENUS_JS, SAVE_STATE_JS, SCENES, SHOWN_JS, Scene, node_box, open_dataflow,
-                     project_id, saved_versions, sign_in)
-
-
-def safe_username(ctx) -> None:
-    """The take's account name made one the backend takes: letters, digits
-    and underscores, 32 at most, the take's number kept last so that two
-    takes never share an account."""
-    name = re.sub(r"[^A-Za-z0-9_]", "", ctx.username)
-    ctx.username = name if len(name) <= 32 else name[:31] + name[-1]
-
-
-def menu(d, label: str, choice: str, *, name: str | None = None, wait=None, hold: float = HOLD_RESULT):
-    """*choice* of the top bar's *label* menu, with two clicks, as build opens
-    its File menu. The item's selector is scenes.menu_item's, read when the
-    step is made: that helper comes with another branch."""
-    d.click(T(MENU.format(label), f"{label} menu"), name=f"open the {label} menu",
-            wait=("menu_open", {"label": label}), hold=HOLD_OPENED)
-    return d.click(T(base.menu_item(choice), choice), name=name or f"{label} > {choice}", wait=wait, hold=hold)
+from .scenes import (MENU, OPEN_MENUS_JS, SAME_TAB_SCRIPT, SAVE_STATE_JS, SHOWN_JS, Scene, frame, menu, node_box,
+                     open_dataflow, project_id, safe_username, saved_versions, sign_in)
 
 
 def api(scene):
@@ -101,17 +83,6 @@ def versions_once(backend: str, token: str, project: str, count: int, *, limit: 
             return versions
         assert time.monotonic() < deadline, f"the dataflow's history holds {len(versions)} versions, not {count}"
         time.sleep(1)
-
-
-def frame(page, ids, box, *, max_zoom: float = 1.0) -> dict:
-    """Off camera: the canvas panned and zoomed at once so *ids* fill *box*
-    (left, top, right, bottom in CSS pixels), as autark frames its nodes."""
-    from ..utils import settled_viewport
-
-    framed = page.evaluate(FRAME_JS, {"ids": list(ids), "box": list(box), "maxZoom": max_zoom})
-    assert not framed.get("error"), f"the nodes could not be framed: {framed}"
-    settled_viewport(page)
-    return framed
 
 
 class Common(Scene):
@@ -1357,9 +1328,9 @@ class CrownHeightsDashboard(CrownHeights):
     Windows: crown-heights/crown-heights-build-dashboard (~30 s, the whole
     take; its clip name a guess). Stills: none.
 
-    Open questions: the new tab's stand-in duplicates batch A's dashboard
-    scene's (one to keep at merge); the Day radio is MUI's, its input over
-    its dot, which the click aims at.
+    Open questions: the new tab's stand-in is batch A's dashboard scene's
+    (scenes.SAME_TAB_SCRIPT, one copy since the merge); the Day radio is
+    MUI's, its input over its dot, which the click aims at.
     """
 
     name = "crown-heights-build-dashboard"
@@ -1445,18 +1416,6 @@ class CrownHeightsDashboard(CrownHeights):
             return NotYet(str(exc)[:300])
         summer = f'{base.fill(base.node("steps"), self.ids)} input[type="radio"][value="{SUMMER["Day"]}"]'
         return page.locator(summer).is_checked() or NotYet(f"the {SUMMER['Day']} is not checked")
-
-
-#: STAND-IN: Share > Open dashboard followed in this tab, as batch A's
-#: dashboard scene does it (its words): the menu's link opens a new tab
-#: (target="_blank"), and a take's Driver holds one page, so a listener in
-#: the capture phase takes the target off as the link is clicked. An init
-#: script, so every page the take opens has it.
-SAME_TAB_SCRIPT = r"""document.addEventListener('click', (event) => {
-    const link = event.target && event.target.closest
-        ? event.target.closest('a[data-testid="open-dashboard-link"]') : null;
-    if (link) link.removeAttribute('target');
-}, true);"""
 
 
 #: Define scenario's room on the window's right: the narrow drawer's width
@@ -2294,8 +2253,10 @@ class NodeFromFunction(Stills):
 
 
 
-SCENES.update({scene.name: scene for scene in (ProvenanceGraphNavigation, ProvenanceRevert, ProvenanceStills,
-                                               CrownHeightsFirstVersion, CrownHeightsScenarios, CrownHeightsMapEditor,
-                                               CrownHeightsPlotAndMap, CrownHeightsDashboard,
-                                               Heat, CatalogsStill, ScenariosStills, ScenarioCatalogStills,
-                                               ScenarioDrawerStill, SelectionTag, NodeFromFunction)})
+#: Batch C's scenes, which registry.py registers, in the order of their runs:
+#: 10, 11 and 13.
+SCENES_C = (ProvenanceGraphNavigation, ProvenanceRevert, ProvenanceStills,
+            Heat, CatalogsStill, ScenariosStills, ScenarioCatalogStills, ScenarioDrawerStill, SelectionTag,
+            NodeFromFunction,
+            CrownHeightsFirstVersion, CrownHeightsScenarios, CrownHeightsMapEditor, CrownHeightsPlotAndMap,
+            CrownHeightsDashboard)
