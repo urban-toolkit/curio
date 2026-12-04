@@ -1,0 +1,308 @@
+{
+  "results" :
+    [
+      {
+        "resource" :
+          {
+            "name" : "Crimes - 2001 to Present",
+            "id" : "ijzp-q8t2",
+            "resource_name" : "crimes",
+            "parent_fxf" : [],
+            "description" : "This dataset reflects reported incidents of crime (with the exception of murders where data exists for each victim) that occurred in the City of Chicago from 2001 to present, minus the most recent seven days. Data is extracted from the Chicago Police Department's CLEAR (Citizen Law Enforcement Analysis and Reporting) system. In order to protect the privacy of crime victims, addresses are shown at the block level only and specific locations are not identified. Should you have questions about this dataset, you may contact the Data Fulfillment and Analysis Division of the Chicago Police Department at DFA@ChicagoPolice.org.  Disclaimer: These crimes may be based upon preliminary information supplied to the Police Department by the reporting parties that have not been verified. The preliminary crime classifications may be changed at a later date based upon additional investigation and there is always the possibility of mechanical or human error. Therefore, the Chicago Police Department does not guarantee (either expressed or implied) the accuracy, completeness, timeliness, or correct sequencing of the information and the information should not be used for comparison purposes over time. The Chicago Police Department will not be responsible for any error or omission, or for the use of, or the results obtained from the use of this information. All data visualizations on maps should be considered approximate and attempts to derive specific addresses are strictly prohibited. The Chicago Police Department is not responsible for the content of any off-site pages that are referenced by or that reference this web page other than an official City of Chicago or Chicago Police Department web page. The user specifically acknowledges that the Chicago Police Department is not responsible for any defamatory, offensive, misleading, or illegal conduct of other users, links, or third parties and that the risk of injury from the foregoing rests entirely with the user.  The unauthorized use of the words \"Chicago Police Department,\" \"Chicago Police,\" or any colorable imitation of these words or the unauthorized use of the Chicago Police Department logo is unlawful. This web page does not, in any way, authorize such use. Data are updated daily. To access a list of Chicago Police Department - Illinois Uniform Crime Reporting (IUCR) codes, go to http://data.cityofchicago.org/Public-Safety/Chicago-Police-Department-Illinois-Uniform-Crime-R/c7ck-438e",
+            "attribution" : "Chicago Police Department",
+            "attribution_link" : "https://www.chicagopolice.org/data-statistics/",
+            "contact_email" : null,
+            "type" : "dataset",
+            "updatedAt" : "2026-12-04T13:37:40.000Z",
+            "createdAt" : "2011-09-30T17:59:31.000Z",
+            "metadata_updated_at" : "2026-09-08T18:32:36.000Z",
+            "data_updated_at" : "2026-12-04T13:37:40.000Z",
+            "page_views" :
+              {
+                "page_views_last_week" : 5784,
+                "page_views_last_month" : 24258,
+                "page_views_total" : 1364539,
+                "page_views_last_week_log" : 12.498101243994853,
+                "page_views_last_month_log" : 14.566232460726102,
+                "page_views_total_log" : 20.379983255585778
+              },
+            "columns_name" :
+              [
+                "Historical Wards 2003-2015",
+                "Location (zip)",
+                "Location (address)",
+                "Location (state)",
+                "Arrest",
+                "Wards 2023-",
+                "Beat",
+                "Police Beats",
+                "Police Districts",
+                "Boundaries - ZIP Codes",
+                "Wards",
+                "Census Tracts",
+                "Community Areas",
+                "Zip Codes",
+                "Domestic",
+                "Ward",
+                "Latitude",
+                "Updated On",
+                "Y Coordinate",
+                "FBI Code",
+                "Case Number",
+                "Location",
+                "IUCR",
+                "Location (city)",
+                "Year",
+                "District",
+                "ID",
+                "Longitude",
+                "X Coordinate",
+                "Block",
+                "Community Area",
+                "Location Description",
+                "Date",
+                "Primary Type",
+                "Description"
+              ],
+            "columns_field_name" :
+              [
+                ":@computed_region_awaf_s7ux",
+                "location_zip",
+                "location_address",
+                "location_state",
+                "arrest",
+                ":@computed_region_8hcu_yrd4",
+                "beat",
+                ":@computed_region_d3ds_rm58",
+                ":@computed_region_d9mm_jgwp",
+                ":@computed_region_rpca_8um6",
+                ":@computed_region_43wa_7qmu",
+                ":@computed_region_bdys_3d7i",
+                ":@computed_region_vrxf_vc4k",
+                ":@computed_region_6mkv_f3dw",
+                "domestic",
+                "ward",
+                "latitude",
+                "updated_on",
+                "y_coordinate",
+                "fbi_code",
+                "case_number",
+                "location",
+                "iucr",
+                "location_city",
+                "year",
+                "district",
+                "id",
+                "longitude",
+                "x_coordinate",
+                "block",
+                "community_area",
+                "location_description",
+                "date",
+                "primary_type",
+                "description"
+              ],
+            "columns_datatype" :
+              [
+                "Number",
+                "Text",
+                "Text",
+                "Text",
+                "Checkbox",
+                "Number",
+                "Text",
+                "Number",
+                "Number",
+                "Number",
+                "Number",
+                "Number",
+                "Number",
+                "Number",
+                "Checkbox",
+                "Number",
+                "Number",
+                "Calendar date",
+                "Number",
+                "Text",
+                "Text",
+                "Point",
+                "Text",
+                "Text",
+                "Number",
+                "Text",
+                "Number",
+                "Number",
+                "Number",
+                "Text",
+                "Text",
+                "Text",
+                "Calendar date",
+                "Text",
+                "Text"
+              ],
+            "columns_description" :
+              [
+                "",
+                "",
+                "",
+                "",
+                "Indicates whether an arrest was made.",
+                "This column was automatically created in order to record in what polygon from the dataset 'Wards 2023-' (8hcu-yrd4) the point in column 'location' is located.  This enables the creation of region maps (choropleths) in the visualization canvas and data lens.",
+                "Indicates the beat where the incident occurred.  A beat is the smallest police geographic area – each beat has a dedicated police beat car.  Three to five beats make up a police sector, and three sectors make up a police district.  The Chicago Police Department has 22 police districts.  \n\nSee the beats at https://data.cityofchicago.org/d/aerh-rz74.\n",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "Indicates whether the incident was domestic-related as defined by the Illinois Domestic Violence Act.",
+                "The ward (City Council district) where the incident occurred.  See the wards at https://data.cityofchicago.org/d/sp34-6z76.",
+                "The latitude of the location where the incident occurred. This location is shifted from the actual location for partial redaction but falls on the same block.",
+                "Date and time the record was last updated.",
+                "The y coordinate of the location where the incident occurred in State Plane Illinois East NAD 1983 projection. This location is shifted from the actual location for partial redaction but falls on the same block.",
+                "Indicates the crime classification as outlined in the FBI's National Incident-Based Reporting System (NIBRS).See the Chicago Police Department listing of these classifications at https://gis.chicagopolice.org/pages/crime_details.",
+                "The Chicago Police Department RD Number (Records Division Number), which is unique to the incident. ",
+                "The location where the incident occurred in a format that allows for creation of maps and other geographic operations on this data portal. This location is shifted from the actual location for partial redaction but falls on the same block.",
+                "The Illinois Uniform Crime Reporting code. This is directly linked to the Primary Type and Description. See the list of IUCR codes at https://data.cityofchicago.org/d/c7ck-438e.",
+                "",
+                "Year the incident occurred.",
+                "Indicates the police district where the incident occurred.  See the districts at https://data.cityofchicago.org/d/fthy-xz3r.",
+                "Unique identifier for the record.",
+                "The longitude of the location where the incident occurred. This location is shifted from the actual location for partial redaction but falls on the same block.",
+                "The x coordinate of the location where the incident occurred in State Plane Illinois East NAD 1983 projection.  This location is shifted from the actual location for partial redaction but falls on the same block.",
+                "The partially redacted address where the incident occurred, placing it on the same block as the actual address. ",
+                "Indicates the community area where the incident occurred.  Chicago has 77 community areas. \n\nSee the community areas at https://data.cityofchicago.org/d/cauq-8yn6.\n",
+                "Description of the location where the incident occurred.",
+                "Date when the incident occurred. this is sometimes a best estimate. ",
+                "The primary description of the IUCR code.",
+                "The secondary description of the IUCR code, a subcategory of the primary description."
+              ],
+            "columns_format" :
+              [
+                {},
+                {},
+                {},
+                {},
+                { "align" : "center" },
+                {},
+                { "displayStyle" : "plain", "align" : "left" },
+                {},
+                {},
+                {},
+                {},
+                {},
+                {},
+                {},
+                { "align" : "center" },
+                {
+                  "precisionStyle" : "standard",
+                  "noCommas" : "false",
+                  "align" : "right"
+                },
+                {
+                  "precisionStyle" : "standard",
+                  "noCommas" : "false",
+                  "align" : "right"
+                },
+                { "view" : "date_time", "align" : "left" },
+                {
+                  "precisionStyle" : "standard",
+                  "noCommas" : "true",
+                  "align" : "right"
+                },
+                { "displayStyle" : "plain", "align" : "left" },
+                {
+                  "displayStyle" : "plain",
+                  "align" : "left",
+                  "aggregate" : "count"
+                },
+                { "view" : "coords", "align" : "left" },
+                { "displayStyle" : "plain", "align" : "left" },
+                {},
+                {
+                  "precisionStyle" : "standard",
+                  "noCommas" : "true",
+                  "align" : "right"
+                },
+                { "displayStyle" : "plain", "align" : "left" },
+                {
+                  "precisionStyle" : "standard",
+                  "noCommas" : "true",
+                  "align" : "right"
+                },
+                {
+                  "precisionStyle" : "standard",
+                  "noCommas" : "false",
+                  "align" : "right"
+                },
+                {
+                  "precisionStyle" : "standard",
+                  "noCommas" : "true",
+                  "align" : "right"
+                },
+                { "displayStyle" : "plain", "align" : "left" },
+                { "displayStyle" : "plain", "align" : "left" },
+                { "displayStyle" : "plain", "align" : "left" },
+                { "view" : "date_time", "align" : "left" },
+                { "displayStyle" : "plain", "align" : "left" },
+                { "displayStyle" : "plain", "align" : "left" }
+              ],
+            "download_count" : 933176,
+            "provenance" : "official",
+            "lens_view_type" : "tabular",
+            "lens_display_type" : "table",
+            "locked" : false,
+            "backend" : "nbe",
+            "blob_mime_type" : null,
+            "hide_from_data_json" : false,
+            "publication_date" : "2023-09-15T03:58:21.000Z"
+          },
+        "classification" :
+          {
+            "categories" : [],
+            "tags" : [],
+            "domain_category" : "Public Safety",
+            "domain_tags" : [ "crime", "police" ],
+            "domain_metadata" :
+              [
+                {
+                  "key" : "Metadata_Frequency",
+                  "value" : "Data are updated daily."
+                },
+                { "key" : "Metadata_Data-Owner", "value" : "Police" },
+                {
+                  "key" : "Metadata_Time-Period",
+                  "value" : "2001 to present, minus the most recent seven days"
+                },
+                {
+                  "key" : "Metadata_Changes-and-Other-Historical-Information-Useful-to-Understanding-This-Dataset",
+                  "value" : "https://www.google.com/search?q=site:data.cityofchicago.org/stories+\"Related+dataset+ID+s\"+\"ijzp-q8t2\""
+                }
+              ]
+          },
+        "metadata" :
+          {
+            "domain" : "data.cityofchicago.org",
+            "license" : "See Terms of Use"
+          },
+        "permalink" : "https://data.cityofchicago.org/d/ijzp-q8t2",
+        "link" : "https://data.cityofchicago.org/Public-Safety/Crimes-2001-to-Present/ijzp-q8t2",
+        "owner" :
+          {
+            "id" : "scy9-9wg4",
+            "user_type" : "interactive",
+            "display_name" : "cocadmin"
+          },
+        "creator" :
+          {
+            "id" : "scy9-9wg4",
+            "user_type" : "interactive",
+            "display_name" : "cocadmin"
+          }
+      }
+    ],
+  "resultSetSize" : 10,
+  "timings" : { "serviceMillis" : 156, "searchMillis" : [ 139, 6 ] },
+  "warnings" : []
+}
