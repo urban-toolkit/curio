@@ -539,10 +539,8 @@ def test_a_rail_tooltip_leaves_the_button_beside_it_clickable(
     under the half of its neighbor nearest it (75% down going up, 25% going
     down), then glides the real pointer there and clicks. The case going down
     is a guard: a tooltip that opened below a button would cover the one under
-    it.
+    it. On a stack without accounts or projects it fails, never skips.
     """
-    require_project_page()
-    require_user_auth()
     rest_selector, rest_says, _ = RAIL_CONTROLS[rest]
     neighbor_selector, _, palette = RAIL_CONTROLS[neighbor]
     if _going_up(rest, neighbor):
