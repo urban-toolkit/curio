@@ -60,7 +60,7 @@ export type RunDatabase = {
      * *adapter*, the grammar's data adapter, handed this database wherever
      * the run gives it none: the document's workspaces and its first source.
      * The node hands it to the grammar through autk-grammar's
-     * `wrapDataAdapter` (5.6.0).
+     * `wrapDataAdapter` (5.7.0).
      */
     handedTo<A extends DataAdapter>(adapter: A): A;
     /** The database, made by the first call that needed one; undefined before. */

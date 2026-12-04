@@ -327,7 +327,7 @@ type SourceAdapter = { resolveSource(db: any, source: any): Promise<unknown> };
  * each goes into the database the run goes on, by `loadGeoTiff`, and the map
  * is handed what `getRaster` read back. Any other source is *adapter*'s to
  * load, as before. A map node hands the grammar this adapter through
- * `wrapDataAdapter` (autk-grammar 5.6.0), inside the one that hands the run
+ * `wrapDataAdapter` (autk-grammar 5.7.0), inside the one that hands the run
  * the node's own database wherever it is given none (autkDbClose
  * `runDatabase`), so a raster that comes first goes into that database too.
  * Each raster goes into its workspace, the default one included, entered with

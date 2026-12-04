@@ -511,7 +511,7 @@ export type HandedFeature = { row: number | null; tops: Record<string, unknown> 
  * The features the map of *grammar*'s last run at *mapIndex* (its index among
  * the document's maps) was handed for the table *table*, in the order its
  * layer draws them: the collection the run handed autk-map for the layer
- * (autk-grammar's `mapLayer`, whose `collection` 5.6.0 gives), each feature
+ * (autk-grammar's `mapLayer`, whose `collection` 5.7.0 gives), each feature
  * with a geometry. Null when no layer of that map draws the table. The e2e
  * tests read it (`window.__curio_mapHanded`).
  */

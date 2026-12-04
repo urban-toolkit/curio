@@ -8,7 +8,7 @@
  * (autkComputeBlocks). A pass with `writeBack` also keeps its result in
  * autk-db, and a source after compute reads autk-db, so a step with either
  * runs on a database of its own, through the steps of a run the grammar's
- * main entry gives a host (`createComputeSteps`, autk-grammar 5.6.0), wired
+ * main entry gives a host (`createComputeSteps`, autk-grammar 5.7.0), wired
  * to one another as a map node's run wires its adapters, each pass checked as
  * a map node's is (`checkedPasses`), with no view to draw:
  *
