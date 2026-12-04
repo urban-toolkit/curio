@@ -538,6 +538,14 @@ export const useAutkGrammarBehavior = (
     const showGpuToast = (message: string) => {
         if (!dashboardOn) showToast(message, 'error');
     };
+    // What fails on a drawn map, where no run fails with it: its R key, a
+    // hidden map framed once it is shown, its camera tour, a raster's edges.
+    // The map stays as it is, so it is a warning, on the console and, but on
+    // a dashboard, in a toast, never a node error.
+    const reportMapProblem = (message: string) => {
+        console.warn('[autk-map]', message);
+        if (!dashboardOn) showToast(message, 'warning');
+    };
     // The Map Editor nodes that feed this map on data edges (#662), each with
     // the edits its code holds: the map draws each one's input with its edits,
     // before Commit edits as after (utils/editFeatures/mapEditsPreview), and
@@ -1137,6 +1145,9 @@ export const useAutkGrammarBehavior = (
         // "the spec names no tables", which must not follow an empty-render
         // verdict that already said what went wrong.
         let summaryListsItems = false;
+        // Whether the node holds this run's grammar (grammarRef): the last
+        // run's maps are gone, so a run that fails before then leaves none.
+        let wired = false;
         try {
             // ── Data section → backend sandbox ──────────────────────────────
             // The authored data sources are compiled to autk-db JavaScript and
@@ -1668,14 +1679,25 @@ export const useAutkGrammarBehavior = (
                 // The key the grammar knows each view it drew by, from the
                 // panes of the document it ran.
                 const panes = arrangeViews(spec).panes;
-                bleedRasterEdges(grammar, spec);
+                // A raster whose edges cannot be bled is drawn as autk-map drew
+                // it, and the person is told.
+                bleedRasterEdges(grammar, spec, reportMapProblem);
                 // Each map is framed on its layers, then turned by the camera
                 // its own entry writes, through the grammar's applyCamera,
                 // and plays its camera's tour from there, through the
-                // grammar's playCameraMotion (autkMapView).
+                // grammar's playCameraMotion (autkMapView). What fails later,
+                // on a map's R key or once a hidden map is shown, is told to
+                // the person (reportMapProblem).
                 attachSpecCameras(grammar, spec, applyCamera, playCameraMotion);
-                if (keepView && keptViewsRef.current) keepMapViews(grammar, keptViewsRef.current, panes);
-                else frameMaps(grammar);
+                try {
+                    if (keepView && keptViewsRef.current) keepMapViews(grammar, keptViewsRef.current, panes, reportMapProblem);
+                    else frameMaps(grammar, reportMapProblem);
+                } catch (err) {
+                    // A map that cannot be framed and turned by its camera
+                    // fails the run, saying why, and no node keeps its maps.
+                    destroyLastMaps();
+                    throw new Error(`The map could not be framed and turned by its camera: ${describeError(err)}`);
+                }
                 if (editFedRef.current) {
                     // What was set on each layer through the map's menu, the
                     // layer a Map Editor node shows alone and the layer its
@@ -1701,6 +1723,7 @@ export const useAutkGrammarBehavior = (
                 // Store for interaction effects
                 grammarRef.current = grammar;
                 specRef.current    = spec;
+                wired = true;
                 panesRef.current   = panes;
                 drawnRef.current   = {
                     grammar, db: database.db, tagged: new Set(taggedTables), features: new Map(), rows: new Map(),
@@ -2048,6 +2071,13 @@ export const useAutkGrammarBehavior = (
             setRunSummary(summary);
             emit({ code: 'success', content: summary ?? '' });
         } catch (err: any) {
+            // A run that failed before it held its grammar leaves the node no
+            // map to light or to read, as the failures above leave it: the last
+            // run's maps were destroyed when this one began.
+            if (!wired) {
+                grammarRef.current = null;
+                specRef.current = null;
+            }
             const msg = describeError(err);
             logFailure(msg);
             emit({ code: 'error', content: msg });

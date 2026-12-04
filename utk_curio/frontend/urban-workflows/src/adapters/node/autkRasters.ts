@@ -523,21 +523,30 @@ export function bleedIntoClearCells(rgba: Float32Array, width: number, height: n
  * that is not a raster is left as drawn. The cells are written in place,
  * which autk-map cannot see, so the layer is marked for the GPU
  * (`makeLayerDataDirty`) and its map, which draws on demand
- * (`autkMapDrawing`), is asked for a frame.
+ * (`autkMapDrawing`), is asked for a frame. A raster whose edges cannot be
+ * bled is drawn as autk-map drew it, and *report*, the node's, says so: the
+ * map is right without it, and autk-map 5 throws where autk-map 4 logged.
  */
-export function bleedRasterEdges(grammar: any, spec: any): void {
+export function bleedRasterEdges(grammar: any, spec: any, report?: (message: string) => void): void {
     if (typeof grammar?.mapLayers !== 'function') return;
     for (const { index, ref } of mapLayerRefs(spec)) {
         if (typeof ref?.dataRef !== 'string') continue;
         const layerId = typeof ref.title === 'string' && ref.title !== '' ? ref.title : ref.dataRef;
-        const found = (grammar.mapLayers(ref.dataRef, index) as Array<{ map: any; layerId: string }>)
-            .find((drawn) => drawn.layerId === layerId);
-        const layer = found?.map?.layerManager?.searchByLayerId?.(found.layerId);
-        if (layer?.layerInfo?.typeLayer !== 'raster') continue;
-        const rgba = layer.rasterData;
-        if (!(rgba instanceof Float32Array) || !(layer.rasterResX > 0) || !(layer.rasterResY > 0)) continue;
-        bleedIntoClearCells(rgba, layer.rasterResX, layer.rasterResY);
-        layer.makeLayerDataDirty?.();
-        found!.map.requestRender?.();
+        try {
+            const found = (grammar.mapLayers(ref.dataRef, index) as Array<{ map: any; layerId: string }>)
+                .find((drawn) => drawn.layerId === layerId);
+            const layer = found?.map?.layerManager?.searchByLayerId?.(found.layerId);
+            if (layer?.layerInfo?.typeLayer !== 'raster') continue;
+            const rgba = layer.rasterData;
+            if (!(rgba instanceof Float32Array) || !(layer.rasterResX > 0) || !(layer.rasterResY > 0)) continue;
+            bleedIntoClearCells(rgba, layer.rasterResX, layer.rasterResY);
+            layer.makeLayerDataDirty?.();
+            found!.map.requestRender?.();
+        } catch (error) {
+            const message = `The raster "${layerId}" is drawn with dark lines between its cells with no value and the others, `
+                + `as autk-map drew it: ${error instanceof Error ? error.message : String(error)}`;
+            if (report) report(message);
+            else console.warn('[autk-map]', message);
+        }
     }
 }

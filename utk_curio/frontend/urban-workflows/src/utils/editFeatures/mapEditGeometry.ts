@@ -41,13 +41,16 @@ export function projectionOf(map: any, geographic: boolean): Projection | null {
   const height = replaced ? Number(map.renderer?.cssHeight) : canvas.offsetHeight;
   if (!(width > 0 && height > 0)) return null;
   let origin: number[] = [0, 0];
+  let m: ArrayLike<number>;
+  let eye: number[];
+  // Read while the overlay renders, where a throw would take the node down.
   try {
     origin = map.layerManager?.origin ?? origin;
+    m = camera.getViewProjectionMatrix() as ArrayLike<number>;
+    eye = camera.getEye() as number[];
   } catch {
     return null;
   }
-  const m = camera.getViewProjectionMatrix() as ArrayLike<number>;
-  const eye = camera.getEye() as number[];
   const onScreen = ([mx, my]: XY): XY => {
     const x = mx - origin[0];
     const y = my - origin[1];
@@ -82,18 +85,35 @@ export interface CameraView {
   eye: number[];
 }
 
+/** What *map*'s camera shows, or null when it has no camera or cannot say. */
 export function cameraView(map: any): CameraView | null {
   const camera = map?.camera;
   if (!camera?.getEye) return null;
-  return { up: [...camera.getUp()], lookAt: [...camera.getLookAt()], eye: [...camera.getEye()] };
+  try {
+    return { up: [...camera.getUp()], lookAt: [...camera.getLookAt()], eye: [...camera.getEye()] };
+  } catch {
+    return null;
+  }
 }
 
-export function showView(map: any, view: CameraView): void {
+/**
+ * Show *view* on *map*; false when its camera cannot take it. The overlay
+ * moves the camera from its effects and its animation frames, where a throw
+ * would stop the tools or the node: autk-map 5 throws where autk-map 4 logged,
+ * so a map that cannot move keeps the view it has.
+ */
+export function showView(map: any, view: CameraView): boolean {
   const camera = map?.camera;
-  if (!camera?.resetCamera) return;
-  camera.resetCamera(view.up, view.lookAt, view.eye);
-  if (map.renderer) camera.resize(map.renderer.pixelWidth, map.renderer.pixelHeight);
-  map.requestRender?.();
+  if (!camera?.resetCamera) return false;
+  try {
+    camera.resetCamera(view.up, view.lookAt, view.eye);
+    if (map.renderer) camera.resize(map.renderer.pixelWidth, map.renderer.pixelHeight);
+    map.requestRender?.();
+    return true;
+  } catch (error) {
+    console.warn("[map edits] the map could not be shown from above for the drawing tools, or tilted back:", error);
+    return false;
+  }
 }
 
 /**
@@ -163,10 +183,19 @@ export function setBuildingsFlat(map: any, flat: boolean): void {
       SAVED_HEIGHTS.delete(position);
     } else continue;
     layer._normalsAreDirty = true;
-    layer.makeLayerDataDirty?.();
+    try {
+      layer.makeLayerDataDirty?.();
+    } catch (error) {
+      console.warn("[map edits] the buildings could not be drawn flat, or raised again:", error);
+    }
     changed = true;
   }
-  if (changed) map.requestRender?.();
+  if (!changed) return;
+  try {
+    map.requestRender?.();
+  } catch (error) {
+    console.warn("[map edits] the map could not draw its buildings flat, or raised again:", error);
+  }
 }
 
 /** A key for what the camera shows, so the overlay draws again only when it moved. */
