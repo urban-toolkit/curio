@@ -381,13 +381,26 @@ class Sam3VideoModel(TransformersSam3VideoModel):
 #: What :class:`_KernelsFlag` keeps where Transformers' module has no flag of
 #: the kernels library.
 _NO_FLAG = object()
+#: The attribute of Transformers' SAM 3 video module that holds the process's
+#: one :class:`_KernelsFlag`, beside the flag it guards. It is Curio's, which
+#: Transformers neither sets nor reads; every copy of this module takes the
+#: one the first copy made, with that copy's methods.
+_KERNELS_FLAG_ATTRIBUTE = "_curio_sam3_tracking_kernels_flag"
 
 
 class _KernelsFlag:
-    """Transformers' flag of the kernels library, as this module's guards
-    hold it set aside (:func:`_without_the_kernels_library` around a run,
+    """Transformers' flag of the kernels library, ``cv_utils_kernel`` of its
+    SAM 3 video module, as this module's guards hold it set aside
+    (:func:`_without_the_kernels_library` around a run,
     :func:`_setting_aside_the_kernels_library` around a frame), on as many
     threads at once as node code runs SAM 3 on.
+
+    The process has one, kept on Transformers' module beside the flag
+    (:func:`_kernels_flag`), which the guards of every copy of this module
+    share. Each run of a node imports a copy of its own and drops it at its
+    end, while the flag stays the one of Transformers' module: a thread that
+    a node's code leaves running may hold a guard of its run's copy while the
+    next run's copy holds its own.
 
     Under one lock, the first guard in keeps what the flag holds and sets it
     to False, "looked and found none", and the last guard out puts back what
@@ -396,9 +409,21 @@ class _KernelsFlag:
     had it put back what it found, a frame still running on another thread
     would find the flag at None, on which Transformers asks the Hugging Face
     Hub for cv-utils, or holding a cv-utils fetched from there, which it
-    runs."""
+    runs.
 
-    def __init__(self):
+    Another thread may store a value in the flag while the guards hold it: a
+    lookup of Transformers' own SAM 3 that began before the first guard went
+    in stores the cv-utils it fetched. A guard that goes in then finds the
+    flag no longer False: it sets it to False again, and keeps what it found
+    as what the last guard out puts back. What no module can close: a frame
+    already in reads a value another thread stores until the next guard goes
+    in. A value stored after the last guard went in is not kept: the last
+    guard out puts back what the flag held before. And Transformers' own
+    SAM 3, run on another thread while any of these guards holds, skips its
+    clean-up, as it finds the flag at False."""
+
+    def __init__(self, transformers_module):
+        self._module = transformers_module
         self._lock = threading.Lock()
         self._holders = 0
         self._held = None
@@ -406,34 +431,48 @@ class _KernelsFlag:
     def hold(self, unless_looked=False):
         """Go in, and say whether the guard did: the flag reads False until
         the last guard comes out. With *unless_looked*, a guard goes in only
-        where Transformers had not looked for the library yet, as the flag
-        was before the first guard went in."""
-        transformers_module = sys.modules[TransformersSam3VideoModel.__module__]
+        where Transformers had not looked for the library yet: as the flag
+        was before the first guard went in, or as another thread's lookup
+        stored it since."""
         with self._lock:
-            held = self._held if self._holders else getattr(transformers_module, "cv_utils_kernel", _NO_FLAG)
+            found = vars(self._module).get("cv_utils_kernel", _NO_FLAG)
+            if self._holders and found is not False:
+                # Another thread stored it while the guards held the flag.
+                self._held = found
+                self._module.cv_utils_kernel = False
+            held = self._held if self._holders else found
             if unless_looked and held is not None:
                 return False
             if not self._holders:
                 self._held = held
-                transformers_module.cv_utils_kernel = False
+                self._module.cv_utils_kernel = False
             self._holders += 1
             return True
 
     def let_go(self):
         """Come out; the last guard out puts back what the flag held."""
-        transformers_module = sys.modules[TransformersSam3VideoModel.__module__]
         with self._lock:
             self._holders -= 1
             if self._holders:
                 return
             held, self._held = self._held, None
             if held is _NO_FLAG:
-                vars(transformers_module).pop("cv_utils_kernel", None)
+                vars(self._module).pop("cv_utils_kernel", None)
             else:
-                transformers_module.cv_utils_kernel = held
+                self._module.cv_utils_kernel = held
 
 
-_KERNELS_FLAG = _KernelsFlag()
+def _kernels_flag():
+    """The process's one :class:`_KernelsFlag`, on Transformers' SAM 3 video
+    module beside the flag it guards, which the guards of every copy of this
+    module share. The first guard in makes it: ``setdefault`` keeps the first
+    one made, should two copies each make one at once."""
+    transformers_module = sys.modules[TransformersSam3VideoModel.__module__]
+    shared = vars(transformers_module)
+    flag = shared.get(_KERNELS_FLAG_ATTRIBUTE)
+    if flag is None:
+        flag = shared.setdefault(_KERNELS_FLAG_ATTRIBUTE, _KernelsFlag(transformers_module))
+    return flag
 
 
 @contextlib.contextmanager
@@ -446,17 +485,19 @@ def _without_the_kernels_library():
 
     Transformers keeps what it found in a flag of its module, which the block
     holds set aside only when Transformers has not looked yet, as the flag
-    was before any of this module's guards went in, and lets go of once it
-    ends, whether it returns or raises (:class:`_KernelsFlag`). A node runs in
-    a process the nodes after it may share, as the sandbox's without
-    isolation, and a later run of Transformers' own SAM 3 there looks for the
-    library as in a fresh process."""
-    holding = _KERNELS_FLAG.hold(unless_looked=True)
+    was before any of the guards of this module's copies went in, or as
+    another thread's lookup stored it since, and lets go of once it ends,
+    whether it returns or raises (:class:`_KernelsFlag`). A node runs in a
+    process the nodes after it may share, as the sandbox's without isolation,
+    and a later run of Transformers' own SAM 3 there looks for the library as
+    in a fresh process."""
+    flag = _kernels_flag()
+    holding = flag.hold(unless_looked=True)
     try:
         yield
     finally:
         if holding:
-            _KERNELS_FLAG.let_go()
+            flag.let_go()
 
 
 @contextlib.contextmanager
@@ -477,13 +518,14 @@ def _setting_aside_the_kernels_library():
     of Transformers' own SAM 3 may have fetched cv-utils already. So the block
     holds the flag set aside whatever it held, and lets go of it once it
     ends, whether it returns or raises: the flag is as it was again once the
-    last of this module's guards, on any thread, comes out
+    last of the guards of this module's copies, on any thread, comes out
     (:class:`_KernelsFlag`)."""
-    _KERNELS_FLAG.hold()
+    flag = _kernels_flag()
+    flag.hold()
     try:
         yield
     finally:
-        _KERNELS_FLAG.let_go()
+        flag.let_go()
 
 
 def _kept_by_nms(scores, masks, iou_threshold):
