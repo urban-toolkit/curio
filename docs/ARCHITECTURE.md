@@ -1532,6 +1532,22 @@ The sandbox runs as a separate Flask process. It:
   the backend with the same settings, but with its arenas capped at 16 whatever
   the budget, since it runs no node code
   (`sandbox/isolation/lifecycle.py::backend_server_environment`).
+- Starts with `USE_HUB_KERNELS=NO`, as its zygote, and so every isolated child,
+  and each JavaScript run's Node do, whatever the launcher's environment held
+  (`common/llm_endpoint.py::NODE_CODE_ENVIRONMENT`, which
+  `cli/services.py::start_sandbox` and `for_node_code` apply). Transformers 5.25
+  and later kernelize a model as they load it unless that says not to: for a
+  model on a GPU they fetch compiled kernels from the Hugging Face Hub and run
+  them. With it off Transformers fetches no kernel for a model's layers as it
+  loads it, nor one it looks up by name, and the model keeps Transformers' own
+  layers. A few lookups do not ask it: SAM 3's video model's for cv-utils,
+  which Track Objects sets aside itself, those of some quantization methods
+  and model classes, and a flash attention kernel a node asks for. Node code
+  that wants the Hub's kernels sets it to `YES` before it loads a model. With
+  isolation off the sandbox puts the variable back after the run, though a
+  kernel Transformers looked up by name meanwhile stays loaded for the nodes
+  after it in that process; an isolated child, which has no network, cannot
+  fetch one.
 
 > [!WARNING]
 > **By default this is a network boundary, not an execution boundary.** Unless

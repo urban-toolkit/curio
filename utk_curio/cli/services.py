@@ -29,7 +29,7 @@ from utk_curio.cli.logs import (
     logger,
 )
 from utk_curio.common import backend_processes
-from utk_curio.common.llm_endpoint import without_backend_only
+from utk_curio.common.llm_endpoint import NODE_CODE_ENVIRONMENT, without_backend_only
 from utk_curio.sandbox.isolation.lifecycle import backend_server_environment, server_environment
 
 
@@ -367,6 +367,10 @@ def start_sandbox(host, port):
     # Node code runs in this process and in its children, so the deployment's
     # LLM key and URL, and the file that holds them, stay with the backend.
     env = without_backend_only(env)
+    # And it loads models with no kernels fetched from the Hugging Face Hub,
+    # whatever the launcher's environment held, as in the zygote and Node
+    # (common/llm_endpoint.NODE_CODE_ENVIRONMENT).
+    env.update(NODE_CODE_ENVIRONMENT)
 
     process = subprocess.Popen(
         [sys.executable, "-u", "-m", "sandbox.server"],
