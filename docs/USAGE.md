@@ -435,6 +435,16 @@ A node's table, such as a Data Pool's, shows a duration column (`timedelta64`)
 in days, hours, minutes and seconds, such as `25 min 30 s`, and hovering a cell
 shows the count it holds and its unit, such as `1530000000 microseconds`, which
 is what charts and the next node read.
+A node's table shows its index as its first columns, under the index's name,
+such as `borough` for a table from `groupby('borough')`. An index with no name
+shows as `index`, or `level_0`, `level_1`, ... when it has several levels, as
+`reset_index` names them. A level whose name a column has shows as
+`level_<n>`, for level n. A `RangeIndex` (0, 1, 2, ...) does not show. The
+next Python node gets the index as the index, and a CSV export writes it as
+the table shows it. A level of periods, intervals, complex numbers or
+geometries reads back as the text of each value, such as `2024-01`, `(0, 2]`
+or `POINT (0 0)`. A level of integers with a missing value reads back as
+floats, as a column of such integers does.
 In the code or spec, **Ctrl+Z** (Cmd+Z on a Mac) undoes your own typing in that
 node, and **Ctrl+Shift+Z** or **Ctrl+Y** redoes it. When others have the
 dataflow open, their typing shows as they type, with each person's cursor in
@@ -906,7 +916,8 @@ in edge order.
 In JavaScript, a table's dates and timestamps read as ISO text, such as
 `"2024-05-01"` and `"2024-05-01T08:30:00"`, and its durations as counts of
 their unit, such as microseconds for a `timedelta64[us]` column; a missing
-timestamp reads as `"NaT"`, and a missing date or duration as `null`.
+timestamp reads as `"NaT"`, and a missing date or duration as `null`. A
+table's index reads as its first columns, as the node's table shows them.
 
 [Example 26](examples/26-several-inputs.md) wires several inputs into each of
 these node kinds, with a tuple on one of them.

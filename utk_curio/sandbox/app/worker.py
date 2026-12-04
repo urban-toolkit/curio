@@ -733,12 +733,15 @@ def _to_js_value(obj):
     matching what the old JS loadFromDuckdb returned to user code. A frame's
     times, dates and durations go as the JSON route sends them, ISO text and
     counts of a unit (``parsers.temporal_columns_for_json``): ``json.dumps``
-    and ``to_json()`` refuse a Timestamp, a Timedelta and a date.
+    and ``to_json()`` refuse a Timestamp, a Timedelta and a date. A table's
+    index levels go as its first columns, as the page shows them
+    (``codec.index_as_columns``): a row dict has no index.
     """
     import json
     import pandas as pd
     import geopandas as gpd
 
+    from utk_curio.sandbox.util.codec import index_as_columns
     from utk_curio.sandbox.util.parsers import temporal_columns_for_json
 
     if obj is None:
@@ -762,7 +765,7 @@ def _to_js_value(obj):
                     fc[key] = meta[key]
         return fc
     if isinstance(obj, pd.DataFrame):
-        return temporal_columns_for_json(obj).to_dict(orient='records')
+        return temporal_columns_for_json(index_as_columns(obj)).to_dict(orient='records')
     if isinstance(obj, (list, tuple)):
         return [_to_js_value(item) for item in obj]
     if isinstance(obj, dict):

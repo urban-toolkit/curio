@@ -43,6 +43,7 @@ from utk_curio.sandbox.util.codec import (
     cannot_hand_on,
     is_geospatial_frame,
     detect_kind,
+    index_as_columns,
     kept_table_metadata,
     make_json_safe,
     restore_table_metadata,
@@ -363,11 +364,14 @@ def parseOutput(output):
         )
         json_output['dataType'] = type(output).__name__
     elif isinstance(output, pd.DataFrame) and not is_geospatial_frame(output):
-        clean_df = normalize_dataframe_for_json(output)
+        # Its index levels as its first columns, as the Arrow route reads
+        # them from the stored file (codec.index_as_columns).
+        table = index_as_columns(output)
+        clean_df = normalize_dataframe_for_json(table)
         json_output['data'] = clean_df.to_dict(orient='list')
         json_output['dataType'] = 'dataframe'
-        json_output['schema'] = _frame_schema(output)
-        json_output['columns'] = _frame_columns(output)
+        json_output['schema'] = _frame_schema(table)
+        json_output['columns'] = _frame_columns(table)
         # The label of the bundle part it was read from, which a plain table
         # keeps alone (codec.kept_table_metadata), beside its rows: Data
         # Export's Part dropdown names the part by it.
@@ -792,8 +796,9 @@ def load_from_duckdb(art_id, session_id=None):
 # same word on both sides, so it passes through.
 #
 # Needed because the two writers disagree: a GeoDataFrame goes through pandas
-# ``to_parquet`` and carries ``b'pandas'`` metadata, while a DataFrame is
-# written by DuckDB's ``COPY TO PARQUET``, which carries none. Rather than
+# ``to_parquet`` and carries ``b'pandas'`` metadata with every dtype, while a
+# DataFrame is written by DuckDB's ``COPY TO PARQUET``, whose ``b'pandas'``
+# key, when it has one, names its index alone. Rather than
 # make the client guess from Arrow types -- where a mistake is silent and
 # per-column -- the translation lives here, next to ``_frame_schema``, with a
 # test comparing both kinds against what the JSON path actually sends.
@@ -835,14 +840,16 @@ def arrow_frame_schema(table):
     Two sources, because the two writers differ: a GeoDataFrame reaches
     parquet through pandas ``to_parquet`` and carries ``b'pandas'`` metadata,
     which is authoritative; a DataFrame is written by DuckDB's ``COPY TO
-    PARQUET``, which carries none, so its dtypes are derived from the Arrow
-    types instead.
+    PARQUET``, so its dtypes are derived from the Arrow types instead, its
+    index levels' among them. Its ``b'pandas'`` key names its index levels
+    alone, and gives them no dtype (``codec._index_as_stored``).
     """
     # A pyarrow Schema or anything carrying one (a Table): the streamed route
     # has only the parquet file's schema, and reads no rows to answer this.
     schema = getattr(table, "schema", table)
     named = {}
-    raw = (schema.metadata or {}).get(b"pandas")
+    metadata = schema.metadata or {}
+    raw = metadata.get(b"pandas") if b"geo" in metadata else None
     if raw:
         try:
             named = {

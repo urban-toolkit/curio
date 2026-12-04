@@ -21,6 +21,7 @@ import datetime
 import json
 import math
 import os
+import re
 import sys
 
 import duckdb
@@ -202,7 +203,9 @@ def _prepare_frame_for_parquet(frame, geometry_col=None):
       intervals, periods or mixed values (:func:`_duckdb_refuses_category`):
       such a column is written as its plain values, as a category of text
       reads back as text, and those values are encoded as a plain column's
-      are.
+      are. Each index level is made storable too
+      (:func:`_prepare_index_for_parquet`), and the name of the file's column
+      that holds a level as JSON text is among the encoded columns.
     """
     prepared = frame
     encoded_object_columns = []
@@ -229,6 +232,10 @@ def _prepare_frame_for_parquet(frame, geometry_col=None):
                 prepared = frame.copy(deep=False)
             prepared[col] = prepared[col].apply(_encode_object_cell_for_parquet)
             encoded_object_columns.append(col)
+
+    if geometry_col is None and not isinstance(prepared.index, pd.RangeIndex):
+        prepared, encoded_levels = _prepare_index_for_parquet(prepared)
+        encoded_object_columns.extend(encoded_levels)
 
     return prepared, encoded_object_columns
 
@@ -289,6 +296,8 @@ def _restore_frame_from_parquet(frame, encoded_object_columns, geometry_col=None
         for col in encoded_object_columns:
             if col in frame.columns:
                 frame[col] = frame[col].apply(_decode_object_cell_from_parquet)
+        if geometry_col is None:
+            frame = _decode_index_levels(frame, encoded_object_columns)
         return frame
 
     for col in frame.columns:
@@ -467,11 +476,321 @@ def _duration_positions(frame):
     ]
 
 
+#: The names pyarrow gives the index levels it stores with no name. pyarrow
+#: reads a level stored under such a name back with no name.
+_GENERATED_INDEX_NAME = re.compile(r"^__index_level_\d+__$")
+
+
+def _index_names_shown(level_names, column_names):
+    """The names of index levels called *level_names* beside columns called
+    *column_names* (text): what the page shows the levels as, and the names
+    of their columns in the stored file.
+
+    A level with a name is shown under the text of that name. A level with
+    no name, an empty name or a name that pyarrow keeps for itself
+    (``__index_level_0__``) is ``index``, or ``level_<n>`` in a
+    ``MultiIndex``, as ``reset_index`` names it. When a column, or a level
+    before it, holds that name (DuckDB reads names with no case), the level
+    is ``level_<n>``, with ``_1``, ``_2``, ... added until the name is free.
+    So no level takes the name of a column, and DuckDB renames no column.
+    """
+    taken = {name.casefold() for name in column_names}
+    shown_names = []
+    for position, name in enumerate(level_names):
+        shown = "" if name is None else str(name)
+        if not shown or _GENERATED_INDEX_NAME.match(shown):
+            shown = "index" if len(level_names) == 1 else f"level_{position}"
+        if shown.casefold() in taken:
+            base = shown = f"level_{position}"
+            count = 0
+            while shown.casefold() in taken:
+                count += 1
+                shown = f"{base}_{count}"
+        taken.add(shown.casefold())
+        shown_names.append(shown)
+    return shown_names
+
+
+def index_column_names(frame):
+    """The names of *frame*'s index levels as columns: what the page shows
+    them as, and what a CSV export writes them as. ``[]`` for a
+    ``RangeIndex``, which says nothing about a row but its position.
+
+    The names come from :func:`_index_names_shown`, beside the text of
+    *frame*'s column labels. A table read back from its file has the column
+    names that DuckDB gave it, so its levels get the names of their columns
+    in the file.
+    """
+    if isinstance(frame.index, pd.RangeIndex):
+        return []
+    return _index_names_shown(list(frame.index.names), [str(column) for column in frame.columns])
+
+
+def _level_values(index, position):
+    """The values of level *position* of *index*, one for each row, as an
+    array. A ``MultiIndex`` level of integers or booleans with a missing
+    entry gives pandas' nullable type of the level, with ``<NA>`` for that
+    entry. ``get_level_values`` gives such a level as floats, and a float
+    changes an integer above 2**53."""
+    if not isinstance(index, pd.MultiIndex):
+        return index.array
+    level = index.levels[position]
+    codes = index.codes[position]
+    dtype = level.dtype
+    if isinstance(dtype, np.dtype) and dtype.kind in "iub" and (codes == -1).any():
+        if dtype.kind == "b":
+            nullable = "boolean"
+        else:
+            nullable = f"{'UInt' if dtype.kind == 'u' else 'Int'}{dtype.itemsize * 8}"
+        return level.astype(nullable).array.take(codes, allow_fill=True)
+    return index.get_level_values(position).array
+
+
+def _with_levels_as_columns(frame, level_names, column_names):
+    """*frame* with its index levels as its first columns, called
+    *level_names*, then its own columns, called *column_names*, and a
+    ``RangeIndex``. The frame is put together by position, so a label that
+    two columns share, or a label that is not text, is no matter."""
+    width = len(level_names)
+    flat = frame.set_axis(range(width, width + frame.shape[1]), axis=1).reset_index(drop=True)
+    for position in reversed(range(width)):
+        flat.insert(0, position, _level_values(frame.index, position))
+    flat.columns = pd.Index([*level_names, *column_names], tupleize_cols=False)
+    return flat
+
+
+def index_as_columns(frame):
+    """*frame* with its index levels as its first columns, named by
+    :func:`index_column_names`, and a ``RangeIndex`` in place of its index:
+    what the page shows of a table, on the JSON route as on the Arrow route,
+    and what a JavaScript node gets of it. *frame* itself when its index is
+    a ``RangeIndex``.
+
+    The other columns keep their labels and their order.
+    """
+    names = index_column_names(frame)
+    if not names:
+        return frame
+    return _with_levels_as_columns(frame, names, list(frame.columns))
+
+
+def _stored_column_names(frame, connection=None):
+    """The names that DuckDB gives *frame*'s columns in the stored file:
+    each label as text, an empty label as ``C<n>``, and a name that a column
+    before it holds (with no case) with ``_1``, ``_2``, ... added.
+
+    DuckDB itself gives the names, from *frame* with no index, as it names
+    the columns of a table with a ``RangeIndex``. So an index changes no
+    column name in the file. *connection* is a DuckDB connection to ask, or
+    None to open one.
+    """
+    if frame.shape[1] == 0:
+        return []
+    own = connection is None
+    if own:
+        connection = duckdb.connect(database=":memory:", config=_writer_config())
+    try:
+        connection.register("curio_columns", frame)
+        return list(connection.table("curio_columns").columns)
+    finally:
+        with contextlib.suppress(Exception):
+            connection.unregister("curio_columns")
+        if own:
+            connection.close()
+
+
+def _as_label(value):
+    """*value*, decoded from JSON, as an index label: a list as a tuple.
+    A dict raises ``TypeError``, because an index label must be hashable."""
+    if isinstance(value, list):
+        return tuple(_as_label(item) for item in value)
+    if isinstance(value, dict):
+        raise TypeError("a dict is not an index label")
+    return value
+
+
+def _index_level_for_parquet(level):
+    """``(level, encoded)``: *level*, an index level as a Series, as DuckDB
+    can store it, and whether the stored values are JSON text that the
+    readers decode (:func:`_restore_frame_from_parquet`).
+
+    * A category that DuckDB cannot register
+      (:func:`_duckdb_refuses_category`) goes as its plain values.
+    * A sparse level goes as its dense values.
+    * A level of periods, intervals or complex numbers goes as the text of
+      each value, such as ``2024-01``, ``(0, 2]`` and ``(1+2j)``. A level of
+      geometries goes as the WKT of each value, as the Data Catalog's
+      preview shows a geometry. DuckDB refuses these types, and no two
+      distinct values have the same text.
+    * A level of objects that a column holds as JSON
+      (:func:`_object_column_needs_json_encoding`) goes as JSON text, as
+      such a column does. JSON keeps the labels ``1`` and ``"1"`` apart.
+    * Any other level goes as it is, as a column of its values does.
+
+    A missing value goes as None.
+    """
+    if _duckdb_refuses_category(level.dtype):
+        level = _plain_values(level)
+    if isinstance(level.dtype, pd.SparseDtype):
+        level = level.sparse.to_dense()
+    dtype = level.dtype
+    if str(dtype) == "geometry":
+        return pd.Series(gpd.GeoSeries(level).to_wkt(), dtype=object), False
+    if (
+        isinstance(dtype, (pd.PeriodDtype, pd.IntervalDtype))
+        or (isinstance(dtype, np.dtype) and dtype.kind not in "biufmMOSU")
+        or (dtype == object and pd.api.types.infer_dtype(level, skipna=True) in ("period", "interval", "complex"))
+    ):
+        values = level.astype(object)
+        return values.map(lambda value: None if _is_missing_value(value) else str(value)).astype(object), False
+    if dtype == object and _object_column_needs_json_encoding(level):
+        return pd.Series(level.map(_encode_object_cell_for_parquet), dtype=object), True
+    return level, False
+
+
+def _prepare_index_for_parquet(frame):
+    """``(frame, encoded)``: *frame* with each index level as DuckDB can
+    store it (:func:`_index_level_for_parquet`), and the names of the file's
+    columns that hold a level as JSON text. The readers find those levels
+    by these names (:func:`_decode_index_levels`). *frame* itself, and no
+    names, when DuckDB can store each level as it is."""
+    index = frame.index
+    arrays = []
+    encoded_positions = []
+    changed = False
+    for position in range(index.nlevels):
+        values = pd.Series(_level_values(index, position))
+        stored, encoded = _index_level_for_parquet(values)
+        changed = changed or stored is not values
+        arrays.append(stored)
+        if encoded:
+            encoded_positions.append(position)
+    if not changed:
+        return frame, []
+    if isinstance(index, pd.MultiIndex):
+        stored_index = pd.MultiIndex.from_arrays(arrays, names=index.names)
+    else:
+        stored_index = pd.Index(arrays[0], name=index.name, tupleize_cols=False)
+    frame = frame.set_axis(stored_index, axis=0)
+    if not encoded_positions:
+        return frame, []
+    names = _index_names_shown(list(index.names), _stored_column_names(frame))
+    return frame, [names[position] for position in encoded_positions]
+
+
+def _decode_index_levels(frame, encoded_object_columns):
+    """*frame*, a table read back from its file, with each index level that
+    the file holds as JSON text (:func:`_prepare_index_for_parquet`) as its
+    values again: the name of the level's column in the file
+    (:func:`index_column_names`) is in *encoded_object_columns*. A list
+    comes back as a tuple. A level that holds a dict stays as its JSON
+    text, because an index label must be hashable."""
+    names = index_column_names(frame)
+    positions = [
+        position for position, name in enumerate(names)
+        if name in encoded_object_columns and name not in frame.columns
+    ]
+    if not positions:
+        return frame
+    index = frame.index
+    arrays = [_level_values(index, position) for position in range(index.nlevels)]
+    for position in positions:
+        try:
+            arrays[position] = [
+                _as_label(_decode_object_cell_from_parquet(value)) for value in arrays[position]
+            ]
+        except TypeError:
+            pass
+    if isinstance(index, pd.MultiIndex):
+        restored = pd.MultiIndex.from_arrays(arrays, names=index.names)
+    else:
+        restored = pd.Index(arrays[0], dtype=object, name=index.name, tupleize_cols=False)
+    return frame.set_axis(restored, axis=0)
+
+
+def _index_as_stored(frame, connection=None):
+    """``(frame, pandas_key)``: *frame* as the writer hands it to DuckDB,
+    and the ``pandas`` key that makes pyarrow read its index back. ``(frame,
+    None)`` for a ``RangeIndex`` from 0 by 1 with no name, which is what
+    pyarrow gives a file with no key.
+
+    pandas' ``to_parquet`` stores an index the same way. A ``RangeIndex``
+    is its start, stop, step and name in the key, and no column. Any other
+    index is its levels as the first columns of the file, under the names
+    that the page shows (:func:`_index_names_shown`), and the key names
+    those columns as the index, under the levels' own names. The other
+    columns keep the names that DuckDB gives them with no index
+    (:func:`_stored_column_names`). *connection* is the writer's DuckDB
+    connection.
+
+    The key describes the index alone. A column that it does not name keeps
+    the name and the type that the parquet file gives it, as with no key;
+    so does each index level, whose entry asks pyarrow to restore no type.
+    An index level then reads back as a column of its values does.
+    """
+    index = frame.index
+    if isinstance(index, pd.RangeIndex):
+        if index.start == 0 and index.step == 1 and index.name is None:
+            return frame, None
+        descriptor = {
+            "kind": "range", "name": _index_name(index.name),
+            "start": index.start, "stop": index.stop, "step": index.step,
+        }
+        return frame, json.dumps({"index_columns": [descriptor], "column_indexes": [], "columns": []})
+    column_names = _stored_column_names(frame, connection)
+    names = _index_names_shown(list(index.names), column_names)
+    flat = _with_levels_as_columns(frame, names, column_names)
+    for position in range(len(names)):
+        stored, _encoded = _index_level_for_parquet(flat.iloc[:, position])
+        flat.isetitem(position, stored)
+    columns = [
+        {"name": _index_name(name), "field_name": shown,
+         "pandas_type": "object", "numpy_type": "object", "metadata": None}
+        for name, shown in zip(index.names, names)
+    ]
+    return flat, json.dumps({"index_columns": names, "column_indexes": [], "columns": columns})
+
+
+def _index_name(name):
+    """An index level's *name* as the ``pandas`` key holds it: None, text, a
+    number or a boolean as it is, as pandas' ``to_parquet`` writes it, and
+    any other name as its text."""
+    if isinstance(name, np.generic):
+        name = name.item()
+    if name is None or isinstance(name, (str, int, float, bool)):
+        return name
+    return str(name)
+
+
+def _parquet_key_values(frame, connection=None):
+    """``(frame, key_values)``: *frame* as the writer hands it to DuckDB,
+    and the key-value metadata the parquet file holds beside it, ``{}``
+    when the file needs none. pyarrow reads the file back by these keys:
+
+    * ``pandas`` makes the index read back as the index
+      (:func:`_index_as_stored`).
+    * ``ARROW:schema`` makes a duration column read back as durations
+      (:func:`_durations_as_ticks`). When the file has this key, pyarrow
+      takes the schema's metadata from it and not from the file, so the
+      schema holds the ``pandas`` key too, as pandas' ``to_parquet`` writes
+      it.
+    """
+    frame, pandas_key = _index_as_stored(frame, connection)
+    frame, arrow_schema = _durations_as_ticks(frame)
+    key_values = {}
+    if pandas_key:
+        key_values["pandas"] = pandas_key
+    if arrow_schema is not None:
+        schema = arrow_schema.with_metadata(key_values) if key_values else arrow_schema
+        key_values["ARROW:schema"] = base64.b64encode(schema.serialize().to_pybytes()).decode("ascii")
+    return frame, key_values
+
+
 def _durations_as_ticks(frame):
     """``(frame, arrow_schema)``: *frame* with each duration column as int64
-    counts of its own unit, and the base64 ``ARROW:schema`` that makes
-    pyarrow read those columns back as durations. ``(frame, None)`` when
-    *frame* has no duration column.
+    counts of its own unit, and the pyarrow schema whose ``ARROW:schema``
+    key makes pyarrow read those columns back as durations. ``(frame,
+    None)`` when *frame* has no duration column.
 
     A duration column is numpy's, pyarrow's (``pd.ArrowDtype``), a category
     of either, or one of ``Timedelta`` cells (:func:`_is_duration_column`):
@@ -496,17 +815,22 @@ def _durations_as_ticks(frame):
         unit = np.datetime_data(column.dtype)[0]
         fields[position] = fields[position].with_type(pa.duration(unit))
         frame.isetitem(position, _duration_ticks(column))
-    schema = pa.schema(fields).serialize().to_pybytes()
-    return frame, base64.b64encode(schema).decode("ascii")
+    return frame, pa.schema(fields)
+
+
+def _sql_text(text):
+    """*text* as a DuckDB string literal."""
+    return "'" + text.replace("'", "''") + "'"
 
 
 def _write_dataframe_parquet(frame, parquet_path):
-    frame, arrow_schema = _durations_as_ticks(frame)
-    options = f"FORMAT PARQUET, ROW_GROUP_SIZE {PARQUET_ROW_GROUP_ROWS}"
-    if arrow_schema:
-        options += f", KV_METADATA {{'ARROW:schema': '{arrow_schema}'}}"
     writer = duckdb.connect(database=":memory:", config=_writer_config())
     try:
+        frame, key_values = _parquet_key_values(frame, writer)
+        options = f"FORMAT PARQUET, ROW_GROUP_SIZE {PARQUET_ROW_GROUP_ROWS}"
+        if key_values:
+            pairs = ", ".join(f"{_sql_text(key)}: {_sql_text(value)}" for key, value in key_values.items())
+            options += f", KV_METADATA {{{pairs}}}"
         writer.register("curio_frame", frame)
         escaped_path = str(parquet_path).replace("'", "''")
         writer.execute(f"COPY curio_frame TO '{escaped_path}' ({options})")

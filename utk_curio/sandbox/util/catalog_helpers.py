@@ -105,11 +105,17 @@ def _read_parquet(path: str):
     if os.path.exists(sidecar):
         with open(sidecar, encoding="utf-8") as handle:
             meta = json.load(handle)
-        for column in meta.get("encoded_object_columns", []):
+        encoded = meta.get("encoded_object_columns", [])
+        for column in encoded:
             if column in frame.columns:
                 frame[column] = frame[column].apply(
                     lambda value: json.loads(value) if isinstance(value, str) and value else value
                 )
+        if encoded:
+            # An index level of such objects too, by its column's name.
+            from utk_curio.sandbox.util.codec import _decode_index_levels
+
+            frame = _decode_index_levels(frame, encoded)
         if isinstance(meta.get("frame_metadata"), dict):
             # In ``__dict__``: an attribute set on a table names a column.
             frame.__dict__["metadata"] = dict(meta["frame_metadata"])
