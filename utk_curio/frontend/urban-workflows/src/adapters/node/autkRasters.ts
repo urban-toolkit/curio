@@ -24,8 +24,7 @@
  * (`withLayersOverRasters`), and once the map is
  * drawn, keeps linear sampling from drawing dark seams at the edges of the
  * cells with no data (`bleedRasterEdges`). Nothing in Autark is changed; the
- * grammar's data adapter, and that database's `getRaster` and `getLayer`, are
- * wrapped.
+ * grammar's data adapter, and that database's `getRaster`, are wrapped.
  *
  * A raster comes as GeoTIFF bytes: a Python node's rasterio dataset is asked
  * of the sandbox by its artifact (`/raster`; a standalone dashboard carries
@@ -181,66 +180,44 @@ export const RASTER_EXPORT_MISSING =
     'Autark cannot draw this raster: this autk-db build has no getRaster, '
     + "and Curio's raster loader (adapters/node/autkRasters.ts) has to follow it.";
 
-/** The rasters Curio loaded into a database, and the database's own reads it wraps. */
-const SERVED_RASTERS = Symbol.for('curio.autk.servedRasters');
+/** The labels of the bands of each raster Curio loaded into a database, by its key. */
+const BAND_LABELS = Symbol.for('curio.autk.bandLabels');
 
 /** The workspace *db* works in, when it says and it is not the default one. */
 function workspaceOfDb(db: any): string | undefined {
     return typeof db?.getCurrentWorkspace === 'function' ? autkWorkspaceOf({ workspace: db.getCurrentWorkspace() }) : undefined;
 }
 
-type ServedRasters = {
-    /** Each raster Curio loaded, by its key: its workspace and its table (`autkTableKey`). */
-    rasters: Map<string, any>;
-    /** The database's own `getRaster`, which reads a raster from its store. */
-    getRaster: ((name: string, ...rest: any[]) => Promise<any>) | null;
-};
-
 /**
- * A raster as the database itself reads it: by its own `getRaster`, never an
- * answer `serveRaster` gives for it.
+ * Name the bands of the raster *table* Curio loaded into *db* as they were
+ * made (*bands*, `withBandLabels`) wherever the grammar reads it: the
+ * database's `getRaster`, which the grammar's map reads a raster table with,
+ * and through which autk-db's `getLayer` answers one, labels the bands of what
+ * it reads. The raster read is the database's own, at its own extent; only the
+ * labels are Curio's, and every other table's read is the database's as it
+ * is. The labels are found by the workspace the database works in when it
+ * reads and the table, so two workspaces can hold rasters of one name. A
+ * raster loaded with no labels keeps those autk-db gives it.
  */
-function readRaster(db: any, table: string): Promise<any> {
-    const served: ServedRasters | undefined = db[SERVED_RASTERS];
-    if (served?.getRaster) return served.getRaster(table);
-    return db.getRaster(table);
-}
-
-/**
- * Answer the grammar's reads of a raster Curio loaded, `getRaster` (how its
- * map reads a raster table) and `getLayer`, with the raster's own collection,
- * as it was read right after loading. autk-db's `getLayer` gives a
- * raster the workspace's extent once any layer with geometry has set one,
- * which stretches the raster over that layer's extent instead. Every other
- * table is the database's to answer, as before. A raster is found in the
- * workspace it was loaded into, the one the database works in when it is
- * read, so two workspaces can hold rasters of one name.
- */
-function serveRaster(db: any, table: string, collection: any, workspace?: string): void {
-    let served: ServedRasters | undefined = db[SERVED_RASTERS];
-    if (!served) {
-        const rasters = new Map<string, any>();
-        const getLayer = typeof db.getLayer === 'function' ? db.getLayer.bind(db) : null;
-        const getRaster = typeof db.getRaster === 'function' ? db.getRaster.bind(db) : null;
-        const servedAs = (name: string) => autkTableKey(workspaceOfDb(db), name);
-        db.getLayer = async (name: string, ...rest: any[]) => {
-            if (!rasters.has(servedAs(name))) {
-                if (!getLayer) throw new Error(`Table ${name} not found.`);
-                return getLayer(name, ...rest);
-            }
-            return rasters.get(servedAs(name));
-        };
-        db.getRaster = async (name: string, ...rest: any[]) => {
-            if (!rasters.has(servedAs(name))) {
-                if (!getRaster) throw new Error(`Table ${name} not found.`);
-                return getRaster(name, ...rest);
-            }
-            return rasters.get(servedAs(name));
-        };
-        served = { rasters, getRaster };
-        db[SERVED_RASTERS] = served;
+function labelBandsOnRead(db: any, table: string, bands: RasterBand[] | undefined, workspace?: string): void {
+    const key = autkTableKey(autkWorkspaceOf({ workspace }), table);
+    let labels: Map<string, RasterBand[]> | undefined = db[BAND_LABELS];
+    if (!Array.isArray(bands) || bands.length === 0) {
+        labels?.delete(key);
+        return;
     }
-    served.rasters.set(autkTableKey(autkWorkspaceOf({ workspace }), table), collection);
+    if (!labels) {
+        const known = new Map<string, RasterBand[]>();
+        const getRaster = db.getRaster.bind(db);
+        db.getRaster = async (name: string, ...rest: any[]) => {
+            const collection = await getRaster(name, ...rest);
+            const made = known.get(autkTableKey(workspaceOfDb(db), name));
+            return made ? withBandLabels(collection, made) : collection;
+        };
+        db[BAND_LABELS] = known;
+        labels = known;
+    }
+    labels.set(key, bands);
 }
 
 /** A data adapter of autk-grammar's, as far as it loads a source into the database it is handed. */
@@ -248,19 +225,19 @@ type SourceAdapter = { resolveSource(db: any, source: any): Promise<unknown> };
 
 /**
  * *adapter*, autk-grammar's data adapter, loading `curio-raster` sources too:
- * each goes into the database the run goes on, by `loadGeoTiff`, and the map
- * is handed what `getRaster` read back. Any other source is *adapter*'s to
- * load, as before. A map node hands the grammar this adapter through
- * `wrapDataAdapter` (autk-grammar 5.7.0), inside the one that hands the run
- * the node's own database wherever it is given none (autkDbClose
- * `runDatabase`), so a raster that comes first goes into that database too.
- * Each raster goes into its workspace, the default one included, entered with
- * *enterWorkspace* (autk-grammar's, which the node passes) as the grammar's
- * data adapter enters a source's: the source before it can have left the
- * database in another. autk-db keeps a raster's cells in a store of the
- * database that loaded it, keyed by workspace and table, so two nodes that
- * load a raster of one name at once, each into its own database, each draw
- * their own, and neither waits for the other.
+ * each goes into the database the run goes on, by `loadGeoTiff`, where the
+ * map reads it, its bands named as they were made (`labelBandsOnRead`). Any
+ * other source is *adapter*'s to load, as before. A map node hands the
+ * grammar this adapter through `wrapDataAdapter` (autk-grammar 5.7.0), inside
+ * the one that hands the run the node's own database wherever it is given
+ * none (autkDbClose `runDatabase`), so a raster that comes first goes into
+ * that database too. Each raster goes into its workspace, the default one
+ * included, entered with *enterWorkspace* (autk-grammar's, which the node
+ * passes) as the grammar's data adapter enters a source's: the source before
+ * it can have left the database in another. autk-db keeps a raster's cells in
+ * a store of the database that loaded it, keyed by workspace and table, so two
+ * nodes that load a raster of one name at once, each into its own database,
+ * each draw their own, and neither waits for the other.
  */
 export function withRasterSources<A extends SourceAdapter>(
     adapter: A,
@@ -273,8 +250,7 @@ export function withRasterSources<A extends SourceAdapter>(
             if (typeof db?.getRaster !== 'function') throw new Error(RASTER_EXPORT_MISSING);
             if (enterWorkspace) await enterWorkspace(db, source.workspace);
             await db.loadGeoTiff(loadGeoTiffParams(source));
-            const collection = await readRaster(db, source.outputTableName);
-            serveRaster(db, source.outputTableName, withBandLabels(collection, source.bands), source.workspace);
+            labelBandsOnRead(db, source.outputTableName, source.bands, source.workspace);
             return db;
         },
     };

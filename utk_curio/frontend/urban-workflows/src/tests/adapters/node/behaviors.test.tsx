@@ -134,21 +134,31 @@ const mockAutkDbGetRaster = jest.fn((..._a: unknown[]) => Promise.resolve({
   features: [{ type: 'Feature', geometry: null, properties: { rasterResX: 40, rasterResY: 30 } }],
 }));
 jest.mock('@urban-toolkit/autk-db', () => ({
-  AutkDb: jest.fn().mockImplementation(() => ({
-    init: jest.fn().mockResolvedValue(undefined),
-    // The default workspace, which autk-grammar's data adapter enters.
-    getCurrentWorkspace: () => 'autk',
-    setWorkspace: jest.fn().mockResolvedValue(undefined),
-    loadGeoTiff: (...a: any[]) => mockAutkDbLoadGeoTiff(...a),
-    getRaster: (...a: any[]) => mockAutkDbGetRaster(...a),
-    loadOsm: (...a: any[]) => mockAutkDbLoadOsm(...a),
-    loadGeojson: jest.fn().mockResolvedValue(undefined),
-    loadCsv: jest.fn().mockResolvedValue(undefined),
-    loadJson: jest.fn().mockResolvedValue(undefined),
-    spatialQuery: (...a: any[]) => mockAutkDbSpatialQuery(...a),
-    getLayersMetadata: (...a: any[]) => mockAutkDbGetLayersMetadata(...a),
-    getLayer: (...a: any[]) => mockAutkDbGetLayer(...a),
-  })),
+  AutkDb: jest.fn().mockImplementation(() => {
+    // The raster tables loadGeoTiff made, which autk-db 5's getLayer answers
+    // with the database's own getRaster.
+    const rasters = new Set<string>();
+    return {
+      init: jest.fn().mockResolvedValue(undefined),
+      // The default workspace, which autk-grammar's data adapter enters.
+      getCurrentWorkspace: () => 'autk',
+      setWorkspace: jest.fn().mockResolvedValue(undefined),
+      loadGeoTiff: (...a: any[]) => {
+        rasters.add(a[0]?.outputTableName);
+        return mockAutkDbLoadGeoTiff(...a);
+      },
+      getRaster: (...a: any[]) => mockAutkDbGetRaster(...a),
+      loadOsm: (...a: any[]) => mockAutkDbLoadOsm(...a),
+      loadGeojson: jest.fn().mockResolvedValue(undefined),
+      loadCsv: jest.fn().mockResolvedValue(undefined),
+      loadJson: jest.fn().mockResolvedValue(undefined),
+      spatialQuery: (...a: any[]) => mockAutkDbSpatialQuery(...a),
+      getLayersMetadata: (...a: any[]) => mockAutkDbGetLayersMetadata(...a),
+      getLayer(...a: any[]): Promise<any> {
+        return rasters.has(a[0]) ? this.getRaster(a[0]) : mockAutkDbGetLayer(...a);
+      },
+    };
+  }),
   DEFAULT_WORKSPACE_CRS: 'EPSG:3395',
   DEFAULT_WORKSPACE_NAME: 'autk',
 }), { virtual: true });
