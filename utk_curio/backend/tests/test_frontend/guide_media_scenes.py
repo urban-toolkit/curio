@@ -42,6 +42,11 @@ SCENES += ("signup", "projects", "jupyter", "notebook", "nodecatalog", "saveload
 SCENES += ("apisettings", "discovery", "modelcatalog", "monitor", "agentresearcher", "agentnodebuilder",
            "agentdataflowbuilder", "agentsourcepick", "agentskills", "userskills", "agentbuildstogether",
            "collaboration", "collaborationremove")
+#: Runs 10, 11 and 13 (guide_media/scenes_c.py).
+SCENES += ("provenance-graph-navigation", "provenance-reverting-to-a-previous-version", "provenancestills",
+           "heat", "catalogs", "scenarios", "scenariocatalog", "scenariodrawer", "selectiontag", "nodefromfunction",
+           "crown-heights-build-first-version", "crown-heights-build-scenarios", "crown-heights-build-map-editor",
+           "crown-heights-build-plot-and-map", "crown-heights-build-dashboard")
 #: The first word of a dry run's guide_media.
 DRY = "dry"
 #: How long the scenes of one run may take in all: the job stops the

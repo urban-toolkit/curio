@@ -1479,3 +1479,4 @@ from .scenes_a import SCENES_A  # noqa: E402
 
 SCENES.update(SCENES_A)
 from . import scenes_b  # noqa: E402,F401  runs 7 to 9 add their scenes to SCENES
+from . import scenes_c  # noqa: E402,F401  runs 10, 11 and 13 add their scenes to SCENES
