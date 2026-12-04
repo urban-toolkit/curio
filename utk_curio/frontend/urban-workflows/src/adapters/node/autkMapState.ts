@@ -554,7 +554,7 @@ export function showForEdits(
     // One picking layer at a time: setting it takes picking off the others.
     const pick = (id: string) => {
         try {
-            map.updateRenderInfo(id, { isPick: true });
+            map.updateRenderInfo(id, { isClick: true });
         } catch {
             // A layer that cannot pick stays as it is.
         }
@@ -563,7 +563,7 @@ export function showForEdits(
     if (now.solo !== null) soloMapLayer(map, now.solo, null, colorMapped);
     else if (was?.solo) soloMapLayer(map, null, before);
     else if (now.picking === null) {
-        const picked = Object.keys(before ?? {}).find((id) => before?.[id]?.isPick === true);
+        const picked = Object.keys(before ?? {}).find((id) => before?.[id]?.isClick === true);
         if (picked) pick(picked);
         return;
     }
