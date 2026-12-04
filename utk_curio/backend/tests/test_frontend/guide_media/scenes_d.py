@@ -1,0 +1,787 @@
+"""Batch D's drafts: runs 15 to 17 of the guide's 2x re-record (status row
+6.2), first drafts for the dry run, which collects every problem in one pass.
+
+Run 15, video and camera examples, on dev.urbantk.org from the runner's
+Chrome (1280x752, a hosted guest; the take's backend address script undone
+for dev's page, as batch B's monitor scene does it, DEV_READS_DEV):
+
+* sideseeingobjects: the projects page's Computer vision tag; example 31
+  opened from its card and run (Track Objects' wait cut); fit view; Simple
+  View plays the walk, the swimlane and the map following it. Window
+  video-examples/objects-along-a-walk; still video-examples/walk-dataflow
+  after it.
+* sideseeingblocks: example 33, opened off camera, run (the wait cut); fit
+  view; a block plays in Simple View, the map following it. Window
+  video-examples/frames-and-blocks.
+* idotcrossings: example 32's canvas, opened off camera; Share > Open
+  dashboard; its eight tiles (their first run cut); the camera set to W065;
+  Frames from clicked (a recorder gap, below); the tiles it reaches run again
+  (cut); the Frames tile. Window video-examples/rail-crossings; still
+  video-examples/idot-cells after it.
+
+Run 16, more examples, stills only (1920x1200, the job's stack): each example
+opened from the projects page (its card, Open dataflow), Run all, framed on
+its main view by the app's animated fit, a 2x still, File > Go to projects.
+
+* examplesstorage: examples 18 to 23, data-catalog/.
+* examplespytorch: examples 27 to 30, model-catalog/.
+* examplesautark: examples 34 to 39, visualization/.
+
+Run 17, what the catalogs ship, stills only (1920x1200). Each loop's list is
+read from the running catalog in record() and written into its first wait's
+args; that wait reads the catalog again in every take and fails naming any
+item new or gone since. record() writes catalogs/<kind>/items.json beside the
+stills, each item's title and one line as the catalog gives them; the same
+list lands in take.json under the wait's ``checked`` in both takes.
+
+* catalogscenarios: the scenario sets of example 06, Crown Heights, the
+  comparison charts and Building heights (the test dataflows seeded off
+  camera), each project opened and run once, each set's outcome chart or
+  map framed with its Scenarios chips open.
+* catalogscenariosscout: the same for SCOUT's four dataflows.
+* catalogmodels: DDRNet23-Slim, Deep Umbra and the weather GNN at work (their
+  example or dataflow run, the model's node and its view framed); a model no
+  example runs, its details; then the Urban Heat Vulnerability Index's
+  details from the Node Catalog.
+* catalogdatasets: each dataset the Data Catalog drawer lists, but the
+  bucket collections, its details with the preview it shows.
+* catalogdev, on dev as a guest: SAM 3 at work on example 31, and the
+  bucket collections' details.
+
+Recorder gaps these drafts name rather than fake: Share > Open dashboard
+opens a tab, which a play take does not follow (record() moves the driver to
+it); Frames from is a native select, whose list Chrome draws outside the
+page; a play take has no handle on its stills folder, so items.json is
+take 1's.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from io import BytesIO
+from pathlib import Path
+
+from . import scenes as base
+from .driver import BARE, HOLD_OPENED, HOLD_RESULT, REST, NotYet, TakeFailed
+from .driver import target as T
+from .scenes import MENU, PROJECT_CARDS, Scene, node_box, steady_count
+
+DEV = "https://dev.urbantk.org"
+#: The take points every page of its browser at the job's backend
+#: (``window.__CURIO_BACKEND_URL__``, which the page reads first); dev's own
+#: page must read dev's. The same script as batch B's monitor scene.
+DEV_READS_DEV = """\
+if (location.hostname === 'dev.urbantk.org') {
+    try { delete window.__CURIO_BACKEND_URL__; } catch (e) { window.__CURIO_BACKEND_URL__ = undefined; }
+}"""
+GUEST = re.compile(r"continue as guest", re.I)
+#: The repository secrets a dev scene would sign in with if dev stopped
+#: offering a guest, or a guest could not run the example. The account does
+#: not exist: no scene reads them yet.
+ACCOUNT_SECRETS = ("CURIO_GUIDE_DEV_USERNAME", "CURIO_GUIDE_DEV_PASSWORD")
+
+PROJECTS_SCROLL = '[data-curio-projects-scroll="true"]'
+#: The project card a check found by its title, under the role ``card``.
+CARD = f'{PROJECTS_SCROLL} [data-project-id="%%card%%"]'
+OPEN_DATAFLOW = 'button:text-is("Open dataflow")'
+RAIL_TAG = 'aside[aria-label="Filter dataflows"] button[data-curio-rail-section="tags"][data-curio-rail-value="{}"]'
+RUN_ALL = '#tools-menu button[aria-label="Run all nodes"]'
+FIT_VIEW = "button.react-flow__controls-fitview"
+#: Share > Open dashboard is a link (``a``), which scenes.menu_item, a
+#: button's role, does not find.
+OPEN_DASHBOARD = 'a[data-testid="open-dashboard-link"]'
+DATA_DRAWER = '[data-curio-dataset-catalog-drawer="true"]'
+DATASETS_TRIGGER = '#datasets-palette button[aria-haspopup="true"]'
+BROWSE_DATA = '#datasets-palette button:has-text("Browse Data Catalog")'
+#: The page behind an open dialog, a point above it: a click there closes
+#: it, as the dialog's backdrop does (ModalShell has no close button).
+ABOVE_DIALOG = (0.5, 0.0, 0.0, -24.0)
+#: How long a Run All of a shipped example may take, off camera or cut.
+RUN_LIMIT = 900.0
+
+
+def play_button(node_id: str, card: int = 0) -> str:
+    """Simple View's Play on card *card* of node *node_id* (ImageCardGrid)."""
+    return f'#imageBox_content_{node_id}_{card} button'
+
+
+def slug(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", str(text).lower()).strip("-")
+
+
+def one_line(text) -> str:
+    """The first line of *text*, as the catalog gives it."""
+    lines = [line.strip() for line in str(text or "").strip().splitlines() if line.strip()]
+    return lines[0] if lines else ""
+
+
+def repo_root() -> Path:
+    from ..utils import REPO_ROOT
+
+    return Path(REPO_ROOT)
+
+
+def example_spec(file: str) -> dict:
+    """A shipped dataflow, by its path under docs/examples/."""
+    return json.loads((repo_root() / "docs" / "examples" / file).read_text(encoding="utf-8"))
+
+
+def node_ids(spec: dict) -> list[str]:
+    return [n["id"] for n in (spec.get("dataflow") or {}).get("nodes") or []]
+
+
+def site_of(spec: dict) -> list[str]:
+    """What of *spec* CI runs on a stand-in (utils/stand_ins.py): a scene on
+    the job's stack refuses such a dataflow, which is taken on dev."""
+    from ..utils.stand_ins import declared_bucket_collections, declared_stand_ins
+
+    return declared_stand_ins(spec) + declared_bucket_collections(spec)
+
+
+#: ``(path) => {status, body}``: a GET of the backend the page talks to, with
+#: the page's own sign-in, off camera.
+PAGE_GET_JS = r"""async (path) => {
+    const injected = window.__CURIO_BACKEND_URL__;
+    const meta = document.querySelector('meta[name="curio-backend-url"]');
+    const base = (typeof injected === 'string' && injected) || (meta && meta.getAttribute('content')) || '';
+    const found = document.cookie.match(/(?:^|;\s*)session_token[^=]*=([^;]*)/);
+    const headers = found ? {Authorization: 'Bearer ' + decodeURIComponent(found[1])} : {};
+    const answer = await fetch(base.replace(/\/+$/, '') + path, {headers});
+    const text = await answer.text();
+    let body = null;
+    try { body = JSON.parse(text); } catch (e) { body = text.slice(0, 400); }
+    return {status: answer.status, body};
+}"""
+
+
+def page_get(page, path: str):
+    got = page.evaluate(PAGE_GET_JS, path)
+    if got["status"] != 200:
+        raise TakeFailed(f"GET {path} answered {got['status']}: {str(got['body'])[:300]}")
+    return got["body"]
+
+
+#: ``(name) => [id]``: the project cards whose title is *name*.
+CARD_IDS_JS = r"""(name) => [...document.querySelectorAll('[data-curio-projects-scroll="true"] [data-project-id]')]
+    .filter((card) => [...card.querySelectorAll('span')].some((s) => (s.textContent || '').trim() === name))
+    .map((card) => card.getAttribute('data-project-id'))"""
+
+#: ``() => [title]``: the titles of the project cards listed, in order.
+CARD_TITLES_JS = r"""() => [...document.querySelectorAll('[data-curio-projects-scroll="true"] [data-project-id]')]
+    .map((card) => {
+        const body = card.children[1];
+        const first = body ? body.querySelector('span') : null;
+        return first ? (first.textContent || '').trim() : '';
+    })"""
+
+#: ``(ids) => {...}``: what the canvas shows of the dataflow it opens.
+CANVAS_OPEN_JS = r"""(ids) => {
+    const title = document.querySelector('[data-curio-canvas-title] h1');
+    const text = title ? (title.textContent || '').trim() : null;
+    return {path: location.pathname, rail: !!document.querySelector('#tools-menu'), flow: !!window.__curio_reactFlow,
+            title: text, opening: !text || /^Opening dataflow/.test(text),
+            nodes: ids.filter((id) => document.querySelector(`.react-flow__node[data-id="${id}"]`)).length,
+            want: ids.length, runAll: !!document.querySelector('#tools-menu button[aria-label="Run all nodes"]')};
+}"""
+
+#: ``() => true``: Run All's guard watched from now on (utils/run_all.py's
+#: watch, which reads the button's ``data-run-active``): a run that started
+#: and ended between two reads is still seen.
+RUN_WATCH_JS = r"""() => {
+    const root = document.querySelector('#tools-menu');
+    if (!root) return false;
+    if (window.__guideRunWatch) window.__guideRunWatch.observer.disconnect();
+    const watch = {started: 0, ended: 0};
+    watch.observer = new MutationObserver((records) => {
+        for (const record of records) {
+            if (record.attributeName !== 'data-run-active') continue;
+            if (record.oldValue === 'true') watch.ended += 1;
+            else watch.started += 1;
+        }
+    });
+    watch.observer.observe(root, {subtree: true, attributes: true, attributeFilter: ['data-run-active'],
+                                  attributeOldValue: true});
+    window.__guideRunWatch = watch;
+    return true;
+}"""
+
+#: ``() => {started, ended, active, watched}``: Run All's guard.
+RUN_READ_JS = r"""() => {
+    const b = document.querySelector('#tools-menu button[aria-label="Run all nodes"], #tools-menu button[aria-label="Cancel run"]');
+    const w = window.__guideRunWatch;
+    return {started: w ? w.started : 0, ended: w ? w.ended : 0, watched: !!w,
+            active: !!b && b.getAttribute('data-run-active') === 'true'};
+}"""
+
+#: ``() => {id: [status, error] | null}``: each node's run status.
+STATUSES_JS = r"""() => Object.fromEntries([...document.querySelectorAll('.react-flow__node')].map((el) => {
+    const s = el.querySelector('[data-curio-node-status]');
+    return [el.getAttribute('data-id'),
+            s ? [s.getAttribute('data-curio-node-status'), (s.getAttribute('data-curio-node-error') || '').slice(0, 300)] : null];
+}))"""
+
+#: ``(ids) => [{...}]``: what each node shows: its status, its drawn charts,
+#: its images loaded and not yet, Simple View's cards and text, and whether
+#: it holds an Autark view (read off the screen, map_drawn).
+VIEWS_JS = r"""(ids) => ids.map((id) => {
+    const el = document.querySelector(`.react-flow__node[data-id="${id}"]`);
+    if (!el) return {id, there: false};
+    const s = el.querySelector('[data-curio-node-status]');
+    const sized = (e) => { const r = e.getBoundingClientRect(); return r.width > 4 && r.height > 4; };
+    const imgs = [...el.querySelectorAll('img')];
+    const text = el.querySelector('[data-curio-node-text="true"]');
+    return {id, there: true, status: s ? s.getAttribute('data-curio-node-status') : null,
+            charts: [...el.querySelectorAll('canvas, svg.marks')].filter(sized).length,
+            images: imgs.filter((i) => i.complete && i.naturalWidth > 0).length,
+            pending: imgs.filter((i) => !(i.complete && i.naturalWidth > 0)).length,
+            cards: el.querySelectorAll('[id^="imageBox_content_"]').length,
+            text: text ? (text.textContent || '').trim().length : 0,
+            autk: !!el.querySelector('[id^="autk-grammar-map-"], [id^="autk-grammar-plot-"]')};
+})"""
+
+#: ``(id) => {...} | null``: the first player in node *id*.
+VIDEO_JS = r"""(id) => {
+    const v = document.querySelector(`.react-flow__node[data-id="${id}"] video`);
+    return v ? {paused: v.paused, at: v.currentTime, ready: v.readyState, error: v.error ? v.error.code : null,
+                ended: v.ended} : null;
+}"""
+
+#: ``(label) => bool``: a dialog asks to confirm with *label*.
+ASKS_JS = r"""(label) => [...document.querySelectorAll('[data-curio-modal-shell="true"] button')]
+    .some((b) => (b.innerText || '').trim() === label && !b.disabled)"""
+
+#: ``(sel) => value | null``: the first element *sel* finds's aria-pressed.
+PRESSED_JS = r"""(sel) => { const el = document.querySelector(sel); return el ? el.getAttribute('aria-pressed') : null; }"""
+
+#: ``([sel, value]) => bool | null``: whether the radio of *value* inside
+#: *sel* is checked.
+RADIO_JS = r"""([sel, value]) => {
+    const radio = [...document.querySelectorAll(sel + ' input[type="radio"]')].find((i) => i.value === value);
+    return radio ? radio.checked : null;
+}"""
+
+#: ``(sel) => value | null``: a select's value.
+VALUE_JS = r"""(sel) => { const el = document.querySelector(sel); return el ? el.value : null; }"""
+
+
+def picture(page, selector: str):
+    """*selector*'s first element as Chrome draws it, or None off screen."""
+    from PIL import Image
+
+    box = page.locator(selector).first.bounding_box()
+    if not box or box["width"] < 8 or box["height"] < 8:
+        return None
+    width, height = page.evaluate("() => [innerWidth, innerHeight]")
+    if box["x"] < 0 or box["y"] < 0 or box["x"] + box["width"] > width or box["y"] + box["height"] > height:
+        return None
+    return Image.open(BytesIO(page.screenshot(clip=box, scale="css", caret="initial"))).convert("RGB")
+
+
+def map_drawn(page, node_id: str):
+    """Whether node *node_id*'s Autark map shows drawn, read off the screen
+    as scenes.Autark.map_drawn reads it (a read of the WebGPU canvas comes
+    back empty in headed Chrome): True with no map in the node (a plot, or a
+    node that only computes), None while the map is off screen."""
+    sel = f'.react-flow__node[data-id="{node_id}"] [id^="autk-grammar-map-"]'
+    if page.locator(sel).count() == 0:
+        return True
+    seen = picture(page, sel)
+    if seen is None:
+        return None
+    width, height = seen.size
+    middle = seen.crop((int(width * 0.3), int(height * 0.25), int(width * 0.7), int(height * 0.6)))
+    colours = middle.getcolors(maxcolors=4096)
+    return colours is None or len(colours) > 24
+
+
+def dev_guest(page, ctx) -> None:
+    """Off camera: dev's page reading dev's backend, Continue as Guest (on
+    dev's first page, else on its sign-in page), and the projects page with
+    its cards. A dev with no guest fails the take naming the secrets a
+    recording account would read (ACCOUNT_SECRETS)."""
+    from ..utils.capture_waits import _wait_for_webfont
+
+    page.context.add_init_script(DEV_READS_DEV)
+    page.goto(DEV, wait_until="load", timeout=120000)
+    guest = page.get_by_role("button", name=GUEST)
+
+    def offered() -> bool:
+        try:
+            guest.first.wait_for(state="visible", timeout=15000)
+            return True
+        except Exception:
+            return False
+
+    if not offered():
+        page.goto(f"{DEV}/auth/signin", wait_until="load", timeout=120000)
+        if not offered():
+            raise TakeFailed(f"dev offers no Continue as Guest ({page.url}); a recording account would sign in with "
+                             f"the repository secrets {' and '.join(ACCOUNT_SECRETS)}, which do not exist yet")
+    guest.first.click()
+    page.wait_for_url(re.compile(r"/projects"), timeout=60000)
+    page.get_by_role("link", name="Projects", exact=True).wait_for(timeout=60000)
+    page.locator(PROJECT_CARDS).first.wait_for(state="visible", timeout=60000)
+    _wait_for_webfont(page)
+    ctx.notes["dev"] = {"url": page.url, "cards": steady_count(page, PROJECT_CARDS)}
+
+
+def open_dev_example(page, ctx, name: str, nodes: list[str]) -> str:
+    """Off camera, on dev's projects page: the example *name*'s canvas, as its
+    card's Open dataflow navigates (``/dataflow/<id>``), its nodes there."""
+    from ..utils.capture_waits import _wait_for_webfont, wait_for_dataflow_open
+
+    found = page.evaluate(CARD_IDS_JS, name)
+    if len(found) != 1:
+        raise TakeFailed(f"dev's projects page lists {len(found)} cards titled {name!r}")
+    page.goto(f"{DEV}/dataflow/{found[0]}", wait_until="load", timeout=120000)
+    page.locator("#tools-menu").wait_for(state="visible", timeout=60000)
+    page.wait_for_function("() => !!window.__curio_reactFlow", timeout=60000)
+    for node_id in nodes:
+        page.locator(node_box(node_id)).wait_for(state="attached", timeout=60000)
+    wait_for_dataflow_open(page)
+    _wait_for_webfont(page)
+    page.evaluate(RUN_WATCH_JS)
+    ctx.notes["example"] = {"name": name, "id": found[0], "url": page.url}
+    return found[0]
+
+
+class Flows(Scene):
+    """What the batch's scenes share: the projects page, a canvas opened, Run
+    All and its end, players, catalogs and their items. Not a scene."""
+
+    # --- the projects page and the canvas ------------------------------------
+
+    def check_card_found(self, page, args):
+        """On the projects page, the one card titled *name*, its id kept as
+        *role*'s, the cards listed as many as the read before."""
+        if not page.url.rstrip("/").endswith("/projects"):
+            return NotYet(f"not on the projects page: {page.url}")
+        count = page.locator(PROJECT_CARDS).count()
+        last, self.state["cards"] = self.state.get("cards"), count
+        found = page.evaluate(CARD_IDS_JS, args["name"])
+        if len(found) != 1:
+            return NotYet(f"{len(found)} cards titled {args['name']!r} of {count}")
+        if last != count:
+            return NotYet(f"{count} cards, {last} the read before")
+        self.ids[args.get("role", "card")] = found[0]
+        return {"id": found[0], "cards": count}
+
+    def check_selected(self, page, args):
+        """The card of *role* pressed, and the details drawer's Open dataflow
+        ready."""
+        card = f'{PROJECTS_SCROLL} [data-project-id="{self.ids.get(args.get("role", "card"))}"]'
+        if page.evaluate(PRESSED_JS, card) != "true":
+            return NotYet(f"{args.get('name')}'s card is not pressed")
+        return self.steady(page, "open", OPEN_DATAFLOW, held=0.3)
+
+    def check_canvas_open(self, page, args):
+        """The canvas of the dataflow just opened: its title read, its nodes
+        *nodes* there, Run all shown, the canvas still; Run All's guard
+        watched from then on (run_started, run_ended)."""
+        got = page.evaluate(CANVAS_OPEN_JS, list(args.get("nodes") or []))
+        if not (got["path"].startswith("/dataflow/") and got["rail"] and got["flow"] and not got["opening"]
+                and got["nodes"] == got["want"] and got["runAll"]):
+            return NotYet(f"the canvas reads {got}")
+        box = self.steady(page, "canvas", ".react-flow", held=0.5)
+        if not box:
+            return box
+        page.evaluate(RUN_WATCH_JS)
+        return got
+
+    def check_run_started(self, page, args):
+        got = page.evaluate(RUN_READ_JS)
+        if not got["watched"]:
+            page.evaluate(RUN_WATCH_JS)
+        return got if (got["started"] > 0 or got["active"]) else NotYet(f"Run All has not started: {got}")
+
+    def check_run_ended(self, page, args):
+        """The run over: Run All's guard released after it started, no node
+        running, none failed (a failure ends the take), and each of *views*
+        done and drawn (VIEWS_JS; an Autark map off the screen, map_drawn)."""
+        guard = page.evaluate(RUN_READ_JS)
+        statuses = page.evaluate(STATUSES_JS) or {}
+        failed = {node: s[1] for node, s in statuses.items() if s and s[0] == "error"}
+        if failed:
+            raise TakeFailed(f"nodes failed: {failed}")
+        running = sorted(node for node, s in statuses.items() if s and s[0] == "running")
+        if guard["active"] or running or (guard["started"] and guard["ended"] < guard["started"]):
+            return NotYet(f"the run is on: guard {guard}, running {running[:6]}")
+        views = self.views_drawn(page, args.get("views") or [])
+        if not isinstance(views, dict):
+            return views
+        return {"guard": guard, "views": views,
+                "statuses": {status: sum(1 for s in statuses.values() if s and s[0] == status)
+                             for status in ("idle", "done")}}
+
+    def views_drawn(self, page, ids):
+        """Each of *ids* done and drawn, else a NotYet saying which is not."""
+        out = {}
+        for view in page.evaluate(VIEWS_JS, list(ids)):
+            if not view["there"]:
+                return NotYet(f"no node {view['id']}")
+            if view["status"] not in (None, "done"):
+                return NotYet(f"{view['id']} is {view['status']}")
+            if view["pending"]:
+                return NotYet(f"{view['id']} has {view['pending']} images loading")
+            drawn = map_drawn(page, view["id"]) if view["autk"] else True
+            if drawn is False:
+                return NotYet(f"{view['id']}'s map shows nothing drawn in its middle")
+            if not (view["autk"] or view["charts"] or view["images"] or view["cards"] or view["text"]):
+                return NotYet(f"{view['id']} shows nothing yet: {view}")
+            out[view["id"]] = {"charts": view["charts"], "images": view["images"], "cards": view["cards"],
+                               "map": drawn}
+        return out
+
+    def check_view_drawn(self, page, args):
+        """After a fit: node *node* drawn where it now shows, and still."""
+        views = self.views_drawn(page, [args["node"]])
+        if not isinstance(views, dict):
+            return views
+        if views[args["node"]]["map"] is None:
+            return NotYet(f"{args['node']}'s map is off the screen")
+        box = self.steady(page, f"view {args['node']}", node_box(args["node"]), held=0.5)
+        return views if box else box
+
+    def check_left_canvas(self, page, args):
+        """After File > Go to projects: the projects page, or the question
+        about unsaved changes."""
+        if page.evaluate(ASKS_JS, "Discard and continue"):
+            return {"question": True}
+        return self.check_projects_page(page, args)
+
+    def check_projects_page(self, page, args):
+        if not page.url.rstrip("/").endswith("/projects") or not page.locator(PROJECT_CARDS).count():
+            return NotYet(f"not on the projects page with its cards: {page.url}")
+        box = self.steady(page, "projects", PROJECTS_SCROLL, held=0.5)
+        return {"projects": True} if box else box
+
+    # --- players -----------------------------------------------------------
+
+    def check_video_playing(self, page, args):
+        """Node *node*'s player plays: not paused, past its first frames; the
+        pictures of *follow* (selectors) kept, for followed."""
+        got = page.evaluate(VIDEO_JS, args["node"])
+        if not got:
+            return NotYet(f"no player in {args['node']}")
+        if got["error"] is not None:
+            raise TakeFailed(f"{args['node']}'s player failed: {got}")
+        if got["paused"] or got["at"] < 0.3:
+            return NotYet(f"{args['node']}'s player stands at {got['at']:.2f} s, paused {got['paused']} (a "
+                          f"start the browser refused stays paused)")
+        self.state["before"] = {sel: picture(page, sel) for sel in args.get("follow") or []}
+        return got
+
+    def check_followed(self, page, args):
+        """Each picture kept by video_playing changed while the player played."""
+        from ..utils import changed_pixels
+        from ..utils.interactions import INTERACTION_MIN_CHANGED_PIXELS
+
+        out = {}
+        for sel, before in (self.state.get("before") or {}).items():
+            now = picture(page, sel)
+            if before is None or now is None or before.size != now.size:
+                return NotYet(f"{sel} was or is off the screen, or moved")
+            changed = changed_pixels(before, now)
+            if changed <= INTERACTION_MIN_CHANGED_PIXELS:
+                return NotYet(f"{sel} changed {changed} pixels while the video played")
+            out[sel] = changed
+        return out or NotYet("nothing kept to compare")
+
+    # --- catalogs ----------------------------------------------------------
+
+    def live_items(self, page, kind: str) -> list[dict]:
+        """The running catalog's items of *kind*, each {id, title, line}."""
+        raise NotImplementedError
+
+    def check_catalog_is(self, page, args):
+        """The running catalog lists the items take 1 read (*items*), no more
+        and no fewer; their titles and lines, for take.json."""
+        live = self.live_items(page, args["kind"])
+        ids = [item["id"] for item in live]
+        new = sorted(set(ids) - set(args["items"]))
+        gone = sorted(set(args["items"]) - set(ids))
+        if new or gone:
+            raise TakeFailed(f"the {args['kind']} catalog changed since take 1: new {new}, gone {gone}")
+        return {"items": live}
+
+    def write_items(self, d, folder: str, items: list[dict]) -> None:
+        """catalogs/<folder>/items.json beside the stills: take 1's (a play
+        take has no handle on its stills folder)."""
+        path = d.stills / "catalogs" / folder / "items.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"items": items}, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+    # --- steps the scenes share --------------------------------------------
+
+    def open_from_projects(self, d, name: str, nodes: list[str], *, limit: float = 120.0) -> None:
+        """On the projects page: *name*'s card, then Open dataflow."""
+        d.wait("card_found", args={"name": name, "role": "card"}, name=f"{name}'s card listed")
+        d.click(T(CARD, f"{name}'s card"), at=(0.5, 0.3), name=f"select {name}",
+                wait=("selected", {"name": name, "role": "card"}), hold=HOLD_RESULT)
+        d.click(T(OPEN_DATAFLOW, "Open dataflow"), name=f"open {name}",
+                wait={"check": "canvas_open", "args": {"nodes": nodes}, "limit": limit}, hold=HOLD_OPENED)
+
+    def run_all(self, d, views: list[str], *, name: str, limit: float = RUN_LIMIT) -> None:
+        d.click(T(RUN_ALL, "Run all nodes"), name=f"Run all ({name})",
+                wait={"check": "run_started", "args": {}, "limit": 30}, hold=REST)
+        d.cut("run_ended", args={"views": views}, name=f"{name} runs (cut)", limit=limit)
+
+    def back_to_projects(self, d, name: str) -> None:
+        """File > Go to projects, and Discard and continue when the canvas
+        asks (read in the recording: a play take replays what it met)."""
+        d.click(T(MENU.format("File"), "File menu"), name=f"open the File menu ({name})",
+                wait=("menu_open", {"label": "File"}), hold=HOLD_OPENED)
+        rec = d.click(T(base.menu_item("Go to projects"), "Go to projects"), name=f"File > Go to projects ({name})",
+                      wait="left_canvas", hold=HOLD_RESULT)
+        if (rec.get("checked") or {}).get("question"):
+            d.click(T(base.confirm("Discard and continue"), "Discard and continue"),
+                    name=f"Discard and continue ({name})", wait="projects_page", hold=HOLD_OPENED)
+
+    def frame_still(self, d, still: str, nodes: list[str], *, boxes: dict | None = None, maxzoom: float = 1.0) -> None:
+        """Stills only: *nodes* framed by the app's animated fit, the
+        pointer off them, then the 2x still with each node's box."""
+        spec = {"center": nodes[0], "zoom": maxzoom} if len(nodes) == 1 else {"nodes": nodes, "maxZoom": maxzoom}
+        d.fit(spec, name=f"frame {still}", hold=0.8)
+        for node in nodes:
+            d.wait("view_drawn", args={"node": node}, name=f"{node} drawn in the frame", limit=60)
+        d.move(BARE, name=f"rest off the nodes ({still})", hold=REST)
+        d.wait("no_tooltip", name=f"no tooltip ({still})")
+        d.wait("no_toast", name=f"no toast ({still})", limit=30)
+        d.still(still, boxes or {f"node{k}": node_box(n) for k, n in enumerate(nodes)}, name=f"still {still}")
+
+
+# --- run 15: video and camera examples, on dev ---------------------------------
+
+EX31 = "SideSeeing: objects tracked along a walk"
+EX31_FILE = "31-sideseeing-objects-along-a-walk.json"
+EX31_OVERLAY, EX31_SWIMLANE, EX31_MAP = "walk-overlay", "walk-swimlane", "walk-map"
+EX31_TRACKING = "walk-tracking"
+EX32 = "SAGE-IDOT rail crossings"
+EX32_FILE = "32-sage-idot-rail-crossings.json"
+EX33 = "SideSeeing: frames, segments and blocks"
+EX33_FILE = "33-sideseeing-frames-segments-blocks.json"
+CV_TAG = "Computer vision"
+
+
+class SideSeeingObjects(Flows):
+    """Example 31 on dev, as a guest.
+
+    Setup: dev's page reading dev's backend; Continue as Guest; the
+    projects page.
+
+    Steps: the Computer vision tag (the cards it lists kept, the plan says
+    31 and 33); example 31's card; Open dataflow; Run all; Track Objects'
+    wait cut; fit view; Play on the walk's overlay; the pointer off it while
+    the walk plays 12 s; the swimlane's and the map's pictures changed;
+    after the window, the still of the canvas; then SAM 3 at work is
+    catalogdev's.
+
+    Window video-examples/objects-along-a-walk, from the tag to the walk
+    playing. Still video-examples/walk-dataflow.
+    """
+
+    name = "sideseeingobjects"
+    take_seconds = 900.0
+    FILTER = "filter by Computer vision"
+    PLAYS = "the walk plays"
+    windows = (("video-examples/objects-along-a-walk", 25.0, FILTER, PLAYS),)
+
+    def setup(self, page, ctx) -> None:
+        dev_guest(page, ctx)
+        self.state["nodes"] = node_ids(example_spec(EX31_FILE))
+
+    def record(self, d) -> None:
+        nodes = self.state["nodes"]
+        d.click(T(RAIL_TAG.format(CV_TAG), "the Computer vision tag"), name=self.FILTER,
+                wait=("tag_lists", {"tag": CV_TAG, "want": [EX31, EX33], "pick": EX31, "role": "card"}),
+                hold=HOLD_OPENED)
+        d.click(T(CARD, f"{EX31}'s card"), at=(0.5, 0.3), name="select example 31",
+                wait=("selected", {"name": EX31, "role": "card"}), hold=HOLD_RESULT)
+        d.click(T(OPEN_DATAFLOW, "Open dataflow"), name="open example 31",
+                wait={"check": "canvas_open", "args": {"nodes": nodes}, "limit": 120}, hold=HOLD_OPENED)
+        self.run_all(d, [EX31_OVERLAY, EX31_SWIMLANE, EX31_MAP], name="example 31")
+        d.click(T(FIT_VIEW, "fit view"), name="fit the view", wait="viewport_settled", hold=HOLD_RESULT)
+        d.click(T(play_button(EX31_OVERLAY), "the walk's Play"), name="play the walk",
+                wait=("video_playing", {"node": EX31_OVERLAY, "follow": [node_box(EX31_SWIMLANE), node_box(EX31_MAP)]}),
+                hold=REST)
+        # Off the player, whose controls show while it is hovered.
+        d.move(BARE, name=self.PLAYS, hold=12.0)
+        d.wait("followed", name="the swimlane and the map followed the walk", limit=20)
+        d.wait("no_tooltip", name="no tooltip before the dataflow's still")
+        d.still("video-examples/walk-dataflow", {"canvas": ".react-flow"}, name="still of the walk's dataflow")
+
+    def check_tag_lists(self, page, args):
+        """The tag pressed and the cards it lists still; *pick*'s card's id
+        kept as *role*'s; the titles listed, beside the plan's *want*."""
+        pressed = page.evaluate(PRESSED_JS, RAIL_TAG.format(args["tag"]))
+        if pressed != "true":
+            return NotYet(f"the {args['tag']} tag reads aria-pressed {pressed}")
+        titles = page.evaluate(CARD_TITLES_JS)
+        last, self.state["titles"] = self.state.get("titles"), titles
+        if titles != last:
+            return NotYet(f"the cards listed: {titles}, {last} the read before")
+        found = page.evaluate(CARD_IDS_JS, args["pick"])
+        if len(found) != 1:
+            return NotYet(f"{len(found)} cards titled {args['pick']!r}: {titles}")
+        self.ids[args["role"]] = found[0]
+        return {"listed": titles, "want": args["want"], "as_planned": sorted(titles) == sorted(args["want"])}
+
+
+class SideSeeingBlocks(Flows):
+    """Example 33 on dev, as a guest.
+
+    Setup: as sideseeingobjects, then example 33's canvas, as its card's
+    Open dataflow navigates.
+
+    Steps: Run all; the wait cut; fit view, held on the frames beside their
+    overlays, the chart of each label's share and the frames on the map;
+    Play on the first block; the pointer off it while the block plays 10 s;
+    the map's picture changed.
+
+    Window video-examples/frames-and-blocks, from Run all to the block
+    playing.
+    """
+
+    name = "sideseeingblocks"
+    take_seconds = 900.0
+    VIEWS = ("frame-cards", "label-shares", "frames-map", "block-cards", "block-chart")
+    RUN = "Run all (example 33)"
+    PLAYS = "the block plays, the map following"
+    windows = (("video-examples/frames-and-blocks", 25.0, RUN, PLAYS),)
+
+    def setup(self, page, ctx) -> None:
+        dev_guest(page, ctx)
+        open_dev_example(page, ctx, EX33, node_ids(example_spec(EX33_FILE)))
+
+    def record(self, d) -> None:
+        self.run_all(d, list(self.VIEWS), name="example 33")
+        d.click(T(FIT_VIEW, "fit view"), name="fit the view", wait="viewport_settled", hold=2.5)
+        d.click(T(play_button("block-cards"), "the first block's Play"), name="play a block",
+                wait=("video_playing", {"node": "block-cards", "follow": [node_box("frames-map")]}), hold=REST)
+        d.move(BARE, name=self.PLAYS, hold=10.0)
+        d.wait("followed", name="the map followed the block", limit=20)
+
+
+IDOT_SETTINGS, IDOT_FRAMES, IDOT_GROUND = "idot-settings", "idot-frames-view", "idot-ground-map"
+IDOT_CHARTS = ("idot-zone-occupancy-chart", "idot-per-hour-chart", "idot-confidence-chart", "idot-by-model-chart",
+               "idot-agreement-chart")
+IDOT_TILES = (IDOT_SETTINGS, IDOT_FRAMES, IDOT_GROUND, *IDOT_CHARTS)
+W065 = "W065 \N{MIDDLE DOT} Aug 17, 2025"
+#: ``(id) => [[line]]``: each Frames card's caption, a line per column.
+CAPTIONS_JS = r"""(id) => [...document.querySelectorAll('[id^="imageBox_content_' + id + '_"]')].map(
+    (card) => [...card.querySelectorAll('span')].map((line) => (line.textContent || '').trim()))"""
+
+
+class IdotCrossings(Flows):
+    """Example 32's dashboard on dev, as a guest.
+
+    Setup: as sideseeingobjects, then example 32's canvas, as its card's
+    Open dataflow navigates.
+
+    Steps: Share; Open dashboard, a link to a new tab (record() moves the
+    driver to it: a play take cannot, a recorder gap); the tiles' first run
+    cut; the eight tiles held; the camera set to W065; Frames from clicked,
+    whose list Chrome draws outside the page, so no half hour is picked (a
+    recorder gap: the wait says so after 10 s); the tiles that choice
+    reaches run again (cut, their Frames captions changed); the Frames
+    tile's snapshots held; after the window, the still of the Ground map's
+    confidence cells and zones.
+
+    Window video-examples/rail-crossings, from Share to the Frames tile.
+    Still video-examples/idot-cells.
+    """
+
+    name = "idotcrossings"
+    take_seconds = 1200.0
+    SHARE = "open the Share menu"
+    FRAMES = "the Frames tile's snapshots"
+    windows = (("video-examples/rail-crossings", 25.0, SHARE, FRAMES),)
+
+    def setup(self, page, ctx) -> None:
+        dev_guest(page, ctx)
+        open_dev_example(page, ctx, EX32, node_ids(example_spec(EX32_FILE)))
+
+    def record(self, d) -> None:
+        settings = node_box(IDOT_SETTINGS)
+        d.click(T(MENU.format("Share"), "Share menu"), name=self.SHARE, wait=("menu_open", {"label": "Share"}),
+                hold=HOLD_OPENED)
+        d.click(T(OPEN_DASHBOARD, "Open dashboard"), name="Share > Open dashboard",
+                wait={"check": "dashboard_tab", "args": {}, "limit": 60}, hold=REST)
+        if d.mode == "record" and self.state.get("tab") is not None:
+            d.page = self.state["tab"]
+        d.cut("dashboard_ready", args={}, name="the dashboard's tiles fill (cut)", limit=RUN_LIMIT)
+        d.move(BARE, name="the eight tiles", hold=2.5)
+        d.click(T(f'{settings} label:has(input[type="radio"][value="{W065}"])', "W065"), name="the camera set to W065",
+                wait=("radio_checked", {"value": W065}), hold=HOLD_RESULT)
+        d.click(T(f'{settings} select[aria-label="Frames from"]', "Frames from"), name="open Frames from",
+                wait={"check": "frames_from_changed", "args": {"was": "Busiest"}, "limit": 10}, hold=HOLD_RESULT)
+        d.cut("tiles_rerun", args={}, name="the tiles it reaches run again (cut)", limit=RUN_LIMIT)
+        d.move(T(node_box(IDOT_FRAMES), "the Frames tile"), at=(0.5, 0.15), name=self.FRAMES, hold=3.0)
+        d.move(BARE, name="rest before the Ground map's still", hold=REST)
+        d.wait("no_tooltip", name="no tooltip before the cells' still")
+        d.still("video-examples/idot-cells", {"map": node_box(IDOT_GROUND)}, name="still of the confidence cells")
+
+    def tab(self, page):
+        return self.state.get("tab") or page
+
+    def check_dashboard_tab(self, page, args):
+        """The tab Open dashboard opened, on the dashboard's page and loaded."""
+        tabs = [p for p in page.context.pages if "/dashboard/" in (p.url or "")]
+        if not tabs:
+            return NotYet(f"no tab on a dashboard: {[p.url for p in page.context.pages]}")
+        tab = tabs[-1]
+        if tab.evaluate("() => document.readyState") != "complete":
+            return NotYet("the dashboard's tab is loading")
+        self.state["tab"] = tab
+        return {"url": tab.url, "tabs": len(page.context.pages)}
+
+    def tiles(self, page):
+        """The eight tiles there, the seven views drawn and none running,
+        else a NotYet; their Frames captions."""
+        tab = self.tab(page)
+        missing = [tile for tile in IDOT_TILES if not tab.locator(node_box(tile)).count()]
+        if missing:
+            return NotYet(f"no tile for {missing}")
+        statuses = tab.evaluate(STATUSES_JS) or {}
+        failed = {n: s[1] for n, s in statuses.items() if s and s[0] == "error"}
+        if failed:
+            raise TakeFailed(f"tiles failed: {failed}")
+        running = sorted(n for n, s in statuses.items() if s and s[0] == "running")
+        if running:
+            return NotYet(f"tiles running: {running}")
+        views = self.views_drawn(tab, [tile for tile in IDOT_TILES if tile != IDOT_SETTINGS])
+        if not isinstance(views, dict):
+            return views
+        captions = tab.evaluate(CAPTIONS_JS, IDOT_FRAMES)
+        if not captions:
+            return NotYet("the Frames tile shows no card")
+        return {"views": views, "captions": captions}
+
+    def check_dashboard_ready(self, page, args):
+        got = self.tiles(page)
+        if isinstance(got, dict):
+            self.state["captions"] = got["captions"]
+        return got
+
+    def check_radio_checked(self, page, args):
+        checked = self.tab(page).evaluate(RADIO_JS, [node_box(IDOT_SETTINGS), args["value"]])
+        return checked is True or NotYet(f"the {args['value']} radio reads checked {checked}")
+
+    def check_frames_from_changed(self, page, args):
+        value = self.tab(page).evaluate(VALUE_JS, f'{node_box(IDOT_SETTINGS)} select[aria-label="Frames from"]')
+        if value is None or value == args["was"]:
+            return NotYet(f"Frames from reads {value!r}: Chrome draws a native select's list outside the page, "
+                          f"where the driver cannot aim, and a take presses no Enter (a recorder gap)")
+        return {"frames_from": value}
+
+    def check_tiles_rerun(self, page, args):
+        got = self.tiles(page)
+        if not isinstance(got, dict):
+            return got
+        if got["captions"] == self.state.get("captions"):
+            return NotYet(f"the Frames captions are W042's still: {got['captions'][:2]}")
+        return got
+
+
+SCENES_D = {scene.name: scene for scene in (SideSeeingObjects, SideSeeingBlocks, IdotCrossings)}
