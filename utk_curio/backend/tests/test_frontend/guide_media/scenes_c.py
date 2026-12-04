@@ -2217,16 +2217,19 @@ class NodeFromFunction(Stills):
 
     Steps: the Node Catalog button; New node from a Python function;
     STAND-IN select: the function (a native select); STAND-IN select: the
-    season given by a widget; Edit widget; the Widget default (empty, as a
-    new widget's is) clicked and winter typed; Save widget (its row says
-    Text, starting at winter); the new package's name (empty) clicked and
-    Shadow functions typed; when the dialog's body has scrolled, the wheel
-    back up to the Function list; the pointer on the page's bare spot;
-    still node-from-function (the dialog).
+    season given by a widget; Edit widget; STAND-IN clear: the Widget
+    default, when it holds anything (a new widget's is empty); the field
+    clicked and winter typed; Save widget (its row says Text, starting at
+    winter); STAND-IN clear: the new package's name, which picking the
+    function set to Season factor package; the field clicked and Shadow
+    functions typed; when the dialog's body has scrolled, the wheel back up
+    to the Function list; the pointer on the page's bare spot; still
+    node-from-function (the dialog).
 
-    Open questions: the driver opens no native select, so the two choices
-    are stand-ins; whether the dialog's body scrolls at 1920x1200 (the 1x
-    tour sized its still to show it whole).
+    Open questions: the driver opens no native select and selects no text
+    to type over, so the two choices and the two clears are stand-ins;
+    whether the dialog's body scrolls at 1920x1200 (the 1x tour sized its
+    still to show it whole).
     """
 
     name = "nodefromfunction"
@@ -2251,11 +2254,15 @@ class NodeFromFunction(Stills):
         d.wait("season_by_widget", name="STAND-IN select: the season given by a widget", limit=30)
         d.click(T(f'{SEASON} button:text-is("Edit widget")', "Edit widget"), name="Edit widget",
                 wait=("visible", {"sel": f"{SEASON} [data-widget-form]", "held": 0.3}), hold=HOLD_RESULT)
-        d.click(T(f'{SEASON} [data-widget-form] [aria-label="Widget default"]', "Widget default"),
-                name="click into Widget default", hold=REST)
+        widget_default = f'{SEASON} [data-widget-form] [aria-label="Widget default"]'
+        d.wait("cleared", name="STAND-IN clear: the widget's default, if it holds any", args={"sel": widget_default})
+        d.click(T(widget_default, "Widget default"), name="click into Widget default", hold=REST)
         d.type("winter", name="type winter")
         d.click(T(f'{SEASON} [data-widget-form] button:text-is("Save widget")', "Save widget"), name="Save widget",
                 wait=("visible", {"sel": SEASON, "says": "Text, starting at winter"}), hold=HOLD_RESULT)
+        # Picking the function named the new package after it ("Season factor
+        # package", NodeFromFunctionModal's pick).
+        d.wait("cleared", name="STAND-IN clear: the new package's name", args={"sel": PACKAGE_NAME})
         d.click(T(PACKAGE_NAME, "New package name"), name="click into the new package's name", hold=REST)
         d.type("Shadow functions", name="type Shadow functions",
                wait=("typed", {"sel": PACKAGE_NAME, "text": "Shadow functions", "held": 0.2}))
