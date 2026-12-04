@@ -77,6 +77,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[GPGPU passes of every pass key]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_compute_tables_e2e.py::test_a_pass_reads_attribute_matrices_by_their_rows_and_cols"
       }
     ],
     "compute[gpgpu].attributeMatrices.*.cols": [
@@ -87,6 +90,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[GPGPU passes of every pass key]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_compute_tables_e2e.py::test_a_pass_reads_attribute_matrices_by_their_rows_and_cols"
       }
     ],
     "compute[gpgpu].attributeMatrices.*.rows": [
@@ -97,6 +103,9 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[GPGPU passes of every pass key]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_compute_tables_e2e.py::test_a_pass_reads_attribute_matrices_by_their_rows_and_cols"
       }
     ],
     "compute[gpgpu].attributes": [
