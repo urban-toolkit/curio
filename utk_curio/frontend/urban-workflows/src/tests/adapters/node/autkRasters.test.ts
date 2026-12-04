@@ -307,50 +307,57 @@ describe("withRasterSources", () => {
     await expect(adapter.resolveSource(db, source)).rejects.toThrow(RASTER_EXPORT_MISSING);
   });
 
-  test("two maps loading a raster of the same name at once each draw their own", async () => {
-    // autk-db keeps raster cells in one store for the page, keyed by
-    // workspace and table: both nodes' input_0 is "autk.input_0".
+  // autk-db 5 keeps raster cells in a store of each database, keyed by
+  // workspace and table (autkDbRasterStore.test.ts): both nodes' input_0 is
+  // "autk.input_0", each in its own database's store. Each node's database
+  // here keeps them so; *held* holds its load once its cells are stored.
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+  const nodeDb = (cells: string, held: Promise<void> = Promise.resolve()) => {
     const store = new Map<string, any>();
-    const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
-    const pageDb = (cells: string) => ({
-      loadGeoTiff: jest.fn(async () => { await tick(); store.set("autk.input_0", cells); await tick(); }),
+    const db = {
+      loadGeoTiff: jest.fn(async () => { await tick(); store.set("autk.input_0", cells); await held; }),
       // getRaster queries its table first, then reads the store.
-      getRaster: jest.fn(async () => { await tick(); return { ...RASTER, cells: store.get("autk.input_0") }; }),
-      getLayer: jest.fn(),
-    });
-    const heights = pageDb("heights");
-    const shadows = pageDb("shadows");
+      getRaster: jest.fn(async (_table: string) => { await tick(); return { ...RASTER, cells: store.get("autk.input_0") }; }),
+      // autk-db 5's getLayer answers a raster table with its getRaster.
+      getLayer: jest.fn(async (table: string): Promise<any> => db.getRaster(table)),
+    };
+    return db;
+  };
+  /** A gate a test opens: `shut` settles once `open` is called. */
+  const gate = () => {
+    let open: () => void = () => undefined;
+    const shut = new Promise<void>((resolve) => { open = resolve; });
+    return { shut, open };
+  };
+
+  test("two maps loading a raster of the same name at once each draw their own, and neither waits for the other", async () => {
+    const heightsLoaded = gate();
+    const heights = nodeDb("heights", heightsLoaded.shut);
+    const shadows = nodeDb("shadows");
     const first = withRasterSources(fakeAdapter().adapter);
     const second = withRasterSources(fakeAdapter().adapter);
 
-    await Promise.all([
-      first.resolveSource(heights, source),
-      second.resolveSource(shadows, source),
-    ]);
+    const loadingHeights = first.resolveSource(heights, source);
+    // The second map loads its raster while the first's load is under way.
+    await second.resolveSource(shadows, source);
+    heightsLoaded.open();
+    await loadingHeights;
 
     expect((await heights.getLayer("input_0")).cells).toBe("heights");
     expect((await shadows.getLayer("input_0")).cells).toBe("shadows");
   });
 
   test("repro: two maps loading a raster of the same name at once each read their own by getRaster too", async () => {
-    // The same page-wide store as above: a getRaster that went to it would
-    // read whichever raster loaded last.
-    const store = new Map<string, any>();
-    const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
-    const pageDb = (cells: string) => ({
-      loadGeoTiff: jest.fn(async () => { await tick(); store.set("autk.input_0", cells); await tick(); }),
-      getRaster: jest.fn(async (_table: string) => { await tick(); return { ...RASTER, cells: store.get("autk.input_0") }; }),
-      getLayer: jest.fn(),
-    });
-    const heights = pageDb("heights");
-    const shadows = pageDb("shadows");
+    const heightsLoaded = gate();
+    const heights = nodeDb("heights", heightsLoaded.shut);
+    const shadows = nodeDb("shadows");
     const first = withRasterSources(fakeAdapter().adapter);
     const second = withRasterSources(fakeAdapter().adapter);
 
-    await Promise.all([
-      first.resolveSource(heights, source),
-      second.resolveSource(shadows, source),
-    ]);
+    const loadingHeights = first.resolveSource(heights, source);
+    await second.resolveSource(shadows, source);
+    heightsLoaded.open();
+    await loadingHeights;
 
     expect((await heights.getRaster("input_0")).cells).toBe("heights");
     expect((await shadows.getRaster("input_0")).cells).toBe("shadows");

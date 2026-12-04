@@ -211,9 +211,7 @@ function readRaster(db: any, table: string): Promise<any> {
  * map reads a raster table) and `getLayer`, with the raster's own collection,
  * as it was read right after loading. autk-db's `getLayer` gives a
  * raster the workspace's extent once any layer with geometry has set one,
- * which stretches the raster over that layer's extent instead, and its
- * `getRaster` reads a store the whole page shares (see `oneRasterAtATime`),
- * which can hold another node's raster of the same name by then. Every other
+ * which stretches the raster over that layer's extent instead. Every other
  * table is the database's to answer, as before. A raster is found in the
  * workspace it was loaded into, the one the database works in when it is
  * read, so two workspaces can hold rasters of one name.
@@ -245,59 +243,6 @@ function serveRaster(db: any, table: string, collection: any, workspace?: string
     served.rasters.set(autkTableKey(autkWorkspaceOf({ workspace }), table), collection);
 }
 
-/**
- * autk-db keeps a raster's cells in one store for the whole page, keyed by
- * workspace and table (`autk.input_0`), not by database. Every Autark node's
- * database starts in the workspace `autk`, and a node's input is `input_0`,
- * so two maps that load a raster at once each drew whichever loaded last. A
- * raster is loaded and read back here one at a time, and its node keeps what
- * it read. A heatmap or a GeoTIFF a node's data section makes in the browser
- * (autkLayerMaterialize) is made and read back here too.
- */
-let rasterLoads: Promise<unknown> = Promise.resolve();
-
-export function oneRasterAtATime<T>(load: () => Promise<T>): Promise<T> {
-    const next = rasterLoads.then(load, load);
-    rasterLoads = next.catch(() => undefined);
-    return next;
-}
-
-/**
- * The page's raster turn, as one caller holds it: `held` when the caller runs
- * inside a turn it took (`runInRasterTurn`), so a raster load it makes
- * (`withRasterSources`) runs at once rather than wait for the turn its own
- * caller holds.
- */
-export type RasterTurn = { held: boolean };
-
-/**
- * Whether a run makes a raster after its passes: a source after compute
- * (*afterPasses*, autkDataCompile `sourcesAfterPasses`) of a kind that makes a
- * raster table, a heatmap or a GeoTIFF. autk-grammar makes it in its own run,
- * in autk-db's raster store, which the whole page shares (`oneRasterAtATime`),
- * and its map reads it when it draws.
- */
-export function makesRasterAfterCompute(afterPasses: readonly any[]): boolean {
-    return afterPasses.some((source) => GRAMMAR_RASTER_SOURCES.includes(source?.type));
-}
-
-/**
- * Run *grammar* on *spec*, holding the page's raster turn from the run's start
- * to its end when *turn* is held (`makesRasterAfterCompute`): another node's
- * raster load or run then waits, so no other raster of the same workspace and
- * name lands in the page's store between the run making its raster and its
- * map drawing it. Any other run takes no turn and runs as it is. *then* runs
- * as the run ends, in the same turn: a node reads back there the tables its
- * sources after compute made (autkHandOn `readBackAfterCompute`).
- */
-export function runInRasterTurn(grammar: any, spec: any, turn: RasterTurn, then?: () => Promise<void>): Promise<void> {
-    const run = async () => {
-        await grammar.run(spec);
-        if (then) await then();
-    };
-    return turn.held ? oneRasterAtATime(run) : run();
-}
-
 /** A data adapter of autk-grammar's, as far as it loads a source into the database it is handed. */
 type SourceAdapter = { resolveSource(db: any, source: any): Promise<unknown> };
 
@@ -312,15 +257,14 @@ type SourceAdapter = { resolveSource(db: any, source: any): Promise<unknown> };
  * Each raster goes into its workspace, the default one included, entered with
  * *enterWorkspace* (autk-grammar's, which the node passes) as the grammar's
  * data adapter enters a source's: the source before it can have left the
- * database in another. Each raster is loaded and read back in the page's
- * raster turn (`oneRasterAtATime`), unless *turn* says the grammar's run holds
- * it already (`runInRasterTurn`): then at once, since a load that waited for
- * that turn would wait on its own run.
+ * database in another. autk-db keeps a raster's cells in a store of the
+ * database that loaded it, keyed by workspace and table, so two nodes that
+ * load a raster of one name at once, each into its own database, each draw
+ * their own, and neither waits for the other.
  */
 export function withRasterSources<A extends SourceAdapter>(
     adapter: A,
     enterWorkspace?: (db: any, workspace?: string) => Promise<void>,
-    turn: RasterTurn = { held: false },
 ): A & SourceAdapter {
     return {
         ...adapter,
@@ -328,11 +272,8 @@ export function withRasterSources<A extends SourceAdapter>(
             if (!isCurioRasterSource(source)) return adapter.resolveSource(db, source);
             if (typeof db?.getRaster !== 'function') throw new Error(RASTER_EXPORT_MISSING);
             if (enterWorkspace) await enterWorkspace(db, source.workspace);
-            const load = async () => {
-                await db.loadGeoTiff(loadGeoTiffParams(source));
-                return readRaster(db, source.outputTableName);
-            };
-            const collection = turn.held ? await load() : await oneRasterAtATime(load);
+            await db.loadGeoTiff(loadGeoTiffParams(source));
+            const collection = await readRaster(db, source.outputTableName);
             serveRaster(db, source.outputTableName, withBandLabels(collection, source.bands), source.workspace);
             return db;
         },

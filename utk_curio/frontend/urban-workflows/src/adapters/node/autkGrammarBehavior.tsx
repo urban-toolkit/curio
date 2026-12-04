@@ -73,8 +73,8 @@ import {
     type AutkLayer,
 } from './autkLayerMaterialize';
 import {
-    bleedRasterEdges, isCurioRasterSource, makesRasterAfterCompute, rasterSourceOf, resolveRasterInputs,
-    runInRasterTurn, withLayersOverRasters, withOpaqueRasters, withRasterSources, type CurioRasterSource,
+    bleedRasterEdges, isCurioRasterSource, rasterSourceOf, resolveRasterInputs,
+    withLayersOverRasters, withOpaqueRasters, withRasterSources, type CurioRasterSource,
 } from './autkRasters';
 import { applyComputeBlocks } from './autkComputeBlocks';
 import { checkedPasses } from './autkComputeScopes';
@@ -1604,14 +1604,10 @@ export const useAutkGrammarBehavior = (
                 // state, so only a new one can succeed (#318).
                 const drawsRasters = (spec.data as any[]).some(isCurioRasterSource);
                 const computes = Array.isArray(spec.compute) && spec.compute.length > 0;
-                // A run that makes a raster after its passes holds the page's
-                // raster turn throughout, and its own raster loads are told so
-                // (autkRasters runInRasterTurn).
-                const rasterTurn = { held: makesRasterAfterCompute(afterPasses) };
                 // Each table a source after compute made, which a node that
                 // hands on what it loads and computes hands on: read back from
-                // the run's database by its key as the run ends, in that
-                // turn, before anything else reads the database or it closes.
+                // the run's database by its key as the run ends, before
+                // anything else reads the database or it closes.
                 // A read that fails is named as a compute step names it
                 // (autkHandOn `computeFailure`), and fails the run below once
                 // its maps are drawn.
@@ -1639,7 +1635,7 @@ export const useAutkGrammarBehavior = (
                         // workspace when the document keeps tables in more than
                         // the default one (autkUsesWorkspaces).
                         wrapDataAdapter: (adapter) => database.handedTo(drawsRasters
-                            ? withRasterSources(adapter, autkUsesWorkspaces(spec) ? enterWorkspace : undefined, rasterTurn)
+                            ? withRasterSources(adapter, autkUsesWorkspaces(spec) ? enterWorkspace : undefined)
                             : adapter),
                         // Each pass the run computes is checked, as a compute
                         // step's is (autkComputeScopes): one the GPU refuses
@@ -1651,9 +1647,8 @@ export const useAutkGrammarBehavior = (
                         ...(computes ? { wrapComputeAdapter: checkedPasses } : {}),
                     });
                     try {
-                        await runInRasterTurn(g, spec, rasterTurn, handsOnWhatItMakes && afterPasses.length > 0
-                            ? () => readAfterCompute(database.db)
-                            : undefined);
+                        await g.run(spec);
+                        if (handsOnWhatItMakes && afterPasses.length > 0) await readAfterCompute(database.db);
                     } catch (err) {
                         // A failed attempt ends its database, then the maps it
                         // made, which no node keeps.
