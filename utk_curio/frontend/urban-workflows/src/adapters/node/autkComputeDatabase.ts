@@ -152,7 +152,7 @@ export async function computeOnADatabase(
     spec: { workspaces?: unknown; [key: string]: unknown },
     failures: string[],
 ): Promise<Layer[]> {
-    const [grammar, { AutkDb, DEFAULT_WORKSPACE_COORDINATE_FORMAT }] = await Promise.all([
+    const [grammar, { AutkDb, DEFAULT_WORKSPACE_CRS }] = await Promise.all([
         import('@urban-toolkit/autk-grammar'),
         import('@urban-toolkit/autk-db'),
     ]);
@@ -269,8 +269,8 @@ export async function computeOnADatabase(
                 return computed ? { collection: computed.collection, layerType: computed.layerType } : undefined;
             },
             readBack: (name, workspace) => rasters.get(autkTableKey(workspace, name))
-                ?? readBackTable(db, grammar.enterWorkspace, name, workspace, crsOf, DEFAULT_WORKSPACE_COORDINATE_FORMAT),
-            crs: (collection, workspace) => workspaceCrs(collection, workspace, crsOf, DEFAULT_WORKSPACE_COORDINATE_FORMAT),
+                ?? readBackTable(db, grammar.enterWorkspace, name, workspace, crsOf, DEFAULT_WORKSPACE_CRS),
+            crs: (collection, workspace) => workspaceCrs(collection, workspace, crsOf, DEFAULT_WORKSPACE_CRS),
             heights: (table, rows, how) => unmarked(table, how === 'read back' || rows !== undefined),
         });
     } catch (e) {

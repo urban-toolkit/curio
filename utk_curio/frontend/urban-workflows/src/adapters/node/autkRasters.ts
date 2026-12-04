@@ -82,7 +82,7 @@ export function loadGeoTiffParams(source: CurioRasterSource) {
     return {
         geotiffArrayBuffer: source.geotiffArrayBuffer,
         outputTableName: source.outputTableName,
-        coordinateFormat: source.load.coordinateFormat,
+        sourceCrs: source.load.sourceCrs,
         maxRasterCells: source.load.maxRasterCells,
         resampleMethod: source.load.resampleMethod,
     };
