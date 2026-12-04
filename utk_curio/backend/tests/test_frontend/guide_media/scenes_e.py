@@ -210,7 +210,7 @@ EDITOR_JS = r"""(id) => {
     const text = (el) => el ? (el.innerText || '').replace(/\s+/g, ' ').trim() : null;
     const active = one('interaction-active-layer');
     const fields = {}, notes = {};
-    for (const el of body.querySelectorAll('[data-testid^="interaction-field-"]')) {
+    for (const el of body.querySelectorAll('[data-testid^="interaction-field-"], [data-testid^="interaction-rule-value-"]')) {
         fields[el.getAttribute('data-testid')] = {value: 'value' in el ? el.value : null, focused: el === document.activeElement};
     }
     for (const el of body.querySelectorAll('[data-testid^="interaction-mixed-"]')) notes[el.getAttribute('data-testid')] = text(el);
@@ -1231,6 +1231,20 @@ class MapEditing(CloseUps):
         settled = self.settled_picture(page, args["map"], f"lit {args['map']} {args.get('phase', '')}")
         return {"lit": lit} if settled is True else settled
 
+    def check_rule_lit(self, page, args):
+        """Map Editor node *edit*'s rule matches some features, and map *map*
+        lights as many rows on *table*, its picking layer's (one row a
+        feature, as the towers lever's test reads them)."""
+        got = page.evaluate(EDITOR_JS, args["edit"]) or {}
+        found = re.fullmatch(r"Matches (\d+) (?:area|areas) of [\d,]+", got.get("matching") or "")
+        if not found or int(found.group(1)) == 0:
+            return NotYet(f"the rule reads {got.get('matching')!r}")
+        layer = (page.evaluate(MAP_STATE_JS, args["map"]) or {}).get(args.get("table", "input_0")) or {}
+        lit = len(layer.get("lit") or []) if layer.get("pick") else 0
+        if lit != int(found.group(1)):
+            return NotYet(f"the map lights {lit} rows, the rule matches {found.group(1)}")
+        return self.held(page, f"rule {args['edit']}", node_box(args["edit"]))
+
     def check_committed(self, page, args):
         """Map Editor node *node*'s foot says its edits are committed, no node
         runs, and the node holds still."""
@@ -1437,4 +1451,137 @@ class MapEdits(MapEditing):
         self.shoot(d, self.EDITS, {"node": node_box(edit)}, node=edit)
 
 
-SCENES_E = {scene.name: scene for scene in (NodeSettings, SimpleView, Widgets, Chips, Functions, MapEdits)}
+# --- run, then stills of what it drew ---------------------------------------------
+
+
+class RunStills(CloseUps):
+    """A seeded dataflow's copy opened and run off camera (Run All, then each
+    of SETTLE done); on camera, each still's node framed at zoom 1, drawn
+    where it then shows, let go of, and a still of it. Not a scene."""
+
+    EXAMPLE = ""
+    #: What Run All must end done before the take: (node, type).
+    SETTLE: tuple = ()
+    #: Each still: its name, its node, what it draws (map or chart), a label.
+    SHOTS: tuple = ()
+
+    def setup(self, page, ctx) -> None:
+        from ..utils import dismiss_toasts
+
+        sign_in(page, ctx)
+        open_dataflow(page, ctx, project_id(ctx, self.EXAMPLE), [node for node, _type in self.SETTLE])
+        run_all(page, list(self.SETTLE), timeout_ms=RUN_MS)
+        dismiss_toasts(page)
+
+    def record(self, d) -> None:
+        for still, node, kind, label in self.SHOTS:
+            self.frame(d, node, label, drawn=kind)
+            self.shoot(d, still, {"node": node_box(node)}, node=node)
+
+
+class ComparisonCharts(RunStills):
+    """scenarios/charts-carbon. Setup: a fresh account, Nine ways to chart
+    scenario comparisons' copy opened and run off camera. On camera: the
+    stacked bars with totals of a building's carbon framed, drawn, a still.
+
+    Replaces main-4969472's charts-building-carbon, a 680x440 crop of the
+    close-up scenario-charts-<the carbon dataset> of
+    test_the_nine_charts_draw_their_scenarios_with_no_network (which refuses
+    the network; this run does not)."""
+
+    name = "comparisoncharts"
+    take_seconds = 420.0
+    EXAMPLE = "Nine ways to chart scenario comparisons"
+    CARBON = "e4752aac-78c0-59c5-b95f-2f350fdc06dc"
+    SETTLE = ((CARBON, "curio.vega-lite/stacked-bars-with-totals"),)
+    SHOTS = (("scenarios/charts-carbon", CARBON, "chart", "the carbon chart"),)
+
+
+# --- scoutshadow ------------------------------------------------------------------
+
+
+class ScoutShadow(MapEditing):
+    """scout/shadow-existing, scout/shadow-towers and scout/towers-lever.
+    Setup: a fresh account, the Chicago Loop shadow's copy opened and run off
+    camera; on the towers lever (Towers removed's Map Editor node, SCOUT's 15
+    removed buildings in its code), as test_scout_shadow_e2e begins its rule:
+    its Output tab, the Buildings layer, Remove areas, By a rule, and the
+    rule's property height and test ">", which are native selects. On camera:
+    each scenario's shadow map framed, drawn, a still; the lever framed, its
+    rule's value clicked and 200 typed, the map lighting every building the
+    rule matches; Remove; Commit edits, the lever and the nodes below it run;
+    back to every layer; a still of the lever.
+
+    Replaces main-9712294's shadow-map-existing and shadow-map-towers (526x350
+    crops of the close-ups scout-shadow-map-existing and
+    scout-shadow-map-towers-removed of
+    test_two_building_sets_are_shadowed_charted_and_mapped) and main-52c719c's
+    shadow-towers-lever (a 560x460 crop of scout-shadow-towers-lever, of
+    test_an_edit_in_the_towers_lever_reaches_the_shadow_with_commit_edits)."""
+
+    name = "scoutshadow"
+    take_seconds = 660.0
+    EXAMPLE = "Chicago Loop shadow with towers removed or edited"
+    #: Each scenario's accumulated shadow map, both "Shadow map".
+    EXISTING, TOWERS = "83fc7c29-f196-5f7d-9fe0-a412936dc4b8", "4d8f9df6-6320-538d-9d58-ec45cb2af5f4"
+    #: The towers lever ("Remove towers"), the buildings map it feeds and is
+    #: linked to, and the Bars chart of both means.
+    LEVER, LEVER_MAP = "acfa08e6-b472-5174-9ff0-8e469d04c901", "549969fc-8e6a-574d-b9dc-aa38487f51c8"
+    CHART = "d0e547ba-e7d6-52e1-9c0e-f047443b715c"
+    MAPS = (("scout/shadow-existing", EXISTING, "Existing's shadow map"),
+            ("scout/shadow-towers", TOWERS, "Towers removed's shadow map"))
+    LEVER_STILL = "scout/towers-lever"
+
+    def setup(self, page, ctx) -> None:
+        from ..utils import dismiss_toasts, frame_nodes, node_locator
+
+        sign_in(page, ctx)
+        open_dataflow(page, ctx, project_id(ctx, self.EXAMPLE),
+                      [self.EXISTING, self.TOWERS, self.LEVER, self.LEVER_MAP, self.CHART])
+        run_all(page, [(self.EXISTING, MAP_TYPE), (self.TOWERS, MAP_TYPE), (self.LEVER, EDIT_TYPE),
+                       (self.LEVER_MAP, MAP_TYPE), (self.CHART, "curio.vega-lite/bars")], timeout_ms=RUN_MS)
+        frame_nodes(page, [self.LEVER])
+        open_tab_off_camera(page, self.LEVER, "output")
+        lever = node_locator(page, self.LEVER)
+        lever.get_by_test_id("interaction-layer-input_0").click()
+        lever.get_by_test_id("interaction-action-remove").click()
+        lever.get_by_test_id("interaction-remove-by-rule").click()
+        row = lever.get_by_test_id("interaction-rule-0")
+        row.get_by_label("Property", exact=True).select_option("height")
+        row.get_by_label("Test", exact=True).select_option(">")
+        release_off_camera(page)
+        dismiss_toasts(page)
+
+    def record(self, d) -> None:
+        for still, node, label in self.MAPS:
+            self.frame(d, node, label, drawn="map")
+            self.shoot(d, still, {"node": node_box(node)}, node=node)
+
+        lever, label = self.LEVER, "the towers lever"
+        scouts = ["remove", "Remove building_id"]
+        rule = {"node": lever, "view": "action", "says": "Remove areas where"}
+        self.frame(d, lever, label)
+        d.wait("editor_reads", args={**rule, "field": ["interaction-rule-value-0", "", None], "edits": [scouts]},
+               name="the lever's rule on height, its value empty, SCOUT's removal listed", limit=30)
+        d.click(self.within_reach(d, by_test_id(lever, "interaction-rule-value-0"), "the rule's value"),
+                name="click the rule's value",
+                wait=("editor_reads", {**rule, "field": ["interaction-rule-value-0", "", True]}), hold=REST)
+        d.type("200", name="type 200",
+               wait=("editor_reads", {**rule, "field": ["interaction-rule-value-0", "200", True],
+                                      "matching": r"Matches [1-9]\d* areas? of [\d,]+"}), hold=HOLD_RESULT)
+        d.wait("rule_lit", args={"edit": lever, "map": self.LEVER_MAP},
+               name="the buildings map lights every building the rule matches")
+        removed = [scouts, ["remove", "Remove where height > 200"]]
+        d.click(self.within_reach(d, by_test_id(lever, "interaction-remove-picked"), "Remove"),
+                name="remove the buildings taller than 200 m",
+                wait=("editor_reads", {"node": lever, "edits": removed, "list": "2", "counts": r"\d+ removed, 0 changed"}),
+                hold=HOLD_RESULT)
+        self.commit(d, lever, label)
+        self.back_to_layers(d, lever, label)
+        d.wait("editor_reads", args={"node": lever, "view": "layers", "edits": removed},
+               name="the lever's layers and its two removals, committed")
+        self.shoot(d, self.LEVER_STILL, {"node": node_box(lever)}, node=lever)
+
+
+SCENES_E = {scene.name: scene for scene in (NodeSettings, SimpleView, Widgets, Chips, Functions, MapEdits,
+                                            ComparisonCharts, ScoutShadow)}
