@@ -52,7 +52,7 @@ from .utils import (
     wait_for_run_all_to_end,
     watch_run_all,
 )
-from .utils.node_drawings import _AUTK_MAP_PIXELS_IN_FRAME_JS
+from .utils.node_drawings import _AUTK_MAP_PIXELS_IN_FRAME_JS, _MAP_LEGEND_JS
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
@@ -208,11 +208,12 @@ def _distance(a, b) -> float:
     return sum((x - y) ** 2 for x, y in zip(a, b)) ** 0.5
 
 
-# The legend autk-map writes over the node's map: its title, the labels under
-# its color bar with their places, and the bar's colors, left to right.
+# The legend autk-map writes over the node's map, the one beside its canvas:
+# its title, the labels under its color bar with their places, and the bar's
+# colors, left to right.
 _LEGEND_JS = """(id) => {
-    const node = document.querySelector(`.react-flow__node[data-id="${id}"]`);
-    const legend = node && node.querySelector('#autkMapLegend');
+    """ + _MAP_LEGEND_JS + """
+    const legend = mapLegend(id);
     if (!legend) return null;
     return {
         visible: legend.style.visibility !== 'hidden',
@@ -403,8 +404,8 @@ RAMP_LARGE = RAMP.replace("= col;", "= col * 2000;")
 
 # Each legend label's box against the legend's SVG, in page pixels.
 _LEGEND_BOXES_JS = """(id) => {
-    const node = document.querySelector(`.react-flow__node[data-id="${id}"]`);
-    const svg = node && node.querySelector('#autkMapLegend svg');
+    """ + _MAP_LEGEND_JS + """
+    const svg = mapLegend(id)?.querySelector('svg');
     if (!svg) return null;
     const round = (box) => [box.left, box.right].map((v) => Math.round(v * 10) / 10);
     return {

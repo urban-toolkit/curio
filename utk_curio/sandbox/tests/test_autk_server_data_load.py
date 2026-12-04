@@ -7,10 +7,9 @@ the node's own run in the browser does. This runs that compiled JavaScript for
 the loaders of examples 06 (Back Bay), 07 (Chicago Loop), 08 (Niterói) and 11
 (Lower Manhattan), and of the test dataflow ``lower-manhattan-park-shade``
 (Lower Manhattan's parks and the buildings around them), through
-``execute_js_code`` and pins what it hands on with autk-db 4.1.1-curio.2
-(release 4.1.1 with urban-toolkit/autark#132, which changes only how a heatmap
-reads and labels its bands): each layer's name, type, feature count and CRS, its first
-feature's keys, and every OpenStreetMap feature's id in ``osm_id``.
+``execute_js_code`` and pins what it hands on with autk-db 5.0.0-rc.2: each
+layer's name, type, feature count and CRS, its first feature's keys, and every
+OpenStreetMap feature's id in ``osm_id``.
 
 No socket: the extract is served from disk by a ``fetch`` placed before the
 compiled code, which refuses every other request, at the address the sandbox
@@ -48,7 +47,7 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 EXAMPLES = REPO_ROOT / "docs" / "examples"
-AUTK_DB_VERSION = "4.1.1-curio.2"
+AUTK_DB_VERSION = "5.0.0-rc.2"
 EPSG_3395 = "urn:ogc:def:crs:EPSG::3395"
 #: A feature's keys: autk-db gives an OSM element's id, not a surface's or a
 #: building part's.
@@ -535,7 +534,7 @@ def test_a_map_editor_scales_and_offsets_the_heights_openstreetmap_writes_as_tex
         ), f"{how}: heights {before} became {after}, not twice them plus one"
 
 
-AUTK_GRAMMAR_VERSION = "5.6.0"
+AUTK_GRAMMAR_VERSION = "5.7.0"
 
 #: Four readings at the corners of a box about 1.1 km by 1.5 km in the Chicago
 #: Loop, binned twice into 3 columns by 2 rows over their extent: each cell of
@@ -578,7 +577,7 @@ def test_the_server_compiled_load_builds_a_heatmap_and_hands_it_on_as_a_raster(t
 
     code = compile_data_spec(json.dumps(HEATMAPS))
     assert code.splitlines()[:2] == [
-        "import { AutkDb, DEFAULT_WORKSPACE_COORDINATE_FORMAT } from '@urban-toolkit/autk-db';",
+        "import { AutkDb, DEFAULT_WORKSPACE_CRS } from '@urban-toolkit/autk-db';",
         "import { createDataAdapter } from '@urban-toolkit/autk-grammar/data';",
     ]
     # The sandbox loads the entry the grammar's exports give "./data", which
@@ -1126,7 +1125,7 @@ def test_the_server_compiled_load_reads_a_geotiff_of_the_repository_and_hands_it
     path = source["geotiffFileUrl"]
     code = compile_data_spec(json.dumps({"data": [source]}))
     assert code.splitlines()[:2] == [
-        "import { AutkDb, DEFAULT_WORKSPACE_COORDINATE_FORMAT } from '@urban-toolkit/autk-db';",
+        "import { AutkDb, DEFAULT_WORKSPACE_CRS } from '@urban-toolkit/autk-db';",
         "import { createDataAdapter } from '@urban-toolkit/autk-grammar/data';",
     ]
     # The file is named by its path in the repository, as an extract is, and
