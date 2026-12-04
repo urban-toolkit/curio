@@ -855,6 +855,7 @@ class Scene:
 class Canvas(Scene):
     name = "canvas"
     take_seconds = 420.0
+    windows = (("dataflows/canvas", 25.0),)
     #: The Tools panel, top to bottom.
     RAIL = ((TRIGGER.format("builtin"), "Built-in palette"),
             (TRIGGER.format("packages"), "Node package palette"),
@@ -932,6 +933,7 @@ class Canvas(Scene):
 class Autark(Scene):
     name = "autark"
     take_seconds = 540.0
+    windows = (("visualization/autark", 16.0),)
     EXAMPLE = "Autark PBF loading"
     LOAD, PLOT, MAP = "pbf-load", "pbf-plot", "pbf-map"
     PLOT_VIEW = "#autk-grammar-plot-pbf-plot"
@@ -1029,7 +1031,7 @@ class Shadows(Scene):
             d.fit({"center": node, "zoom": 1.0}, name=f"frame the {still} map", hold=0.8)
             # Without a press, a pointer over a map does not pan it.
             d.move(BARE, name=f"rest off the {still} map", hold=1.5)
-            d.still(still, {"node": node_box(node)}, name=f"still of the {still} map")
+            d.still(f"scout/{still}", {"node": node_box(node)}, name=f"still of the {still} map")
 
 
 def saved_versions(backend: str, token: str, project: str) -> int:

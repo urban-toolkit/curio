@@ -141,7 +141,6 @@ class ApiSettings(Scene):
 
     def setup(self, page, ctx) -> None:
         from ..utils import api_json, dismiss_toasts
-        from .scenes import open_dataflow
 
         project = account(page, ctx, dataflow="Street trees")
         api_json(f"{ctx.backend}/api/testing/llm-deployment", ctx.token, method="POST",
@@ -404,12 +403,10 @@ class Monitor(Scene):
 # --- run 8: agents with scripted answers ---------------------------------------
 
 EXAMPLE_17 = "Autark GeoDataFrame maps"
-#: Example 17's nodes the agent scenes use: its loader of the downtown ZIP
-#: codes, the Autark map of them (shapes that can be picked), the Python node
-#: that makes them a plain DataFrame, and that node's Autark map and Vega-Lite
-#: chart.
-E17_LOADER = "b4bf489f-0c68-5c14-9461-ba8bfa2bb5c0"
-E17_MAP = "eb39411d-d742-52c8-93aa-1424997ead25"
+#: Example 17's nodes the agent scenes use: the Autark map of its downtown
+#: ZIP codes (shapes that can be picked), the Python node that makes them a
+#: plain DataFrame, and that node's Autark map and Vega-Lite chart.
+E17_MAP ="eb39411d-d742-52c8-93aa-1424997ead25"
 E17_PYTHON = "7651188c-d864-5de0-acde-54376c0be3a0"
 E17_MAP2 = "82f3f32b-33f8-5ead-abdf-d3fc43edd0cc"
 E17_CHART = "b5bf05fa-42ff-577f-9b2e-ca62a0e625cc"

@@ -1367,8 +1367,9 @@ class MapEdits(MapEditing):
     the node, back to the layer's actions and Edit areas; building 1 clicked
     on the map again; on the node, its form for both parts (the height empty,
     both heights listed under it), the height field clicked, 99 typed, Apply
-    changes, the edit listed; back to every layer; Commit edits, the node and
-    the two below it run; a still of the node.
+    changes, the edit listed; back to the Buildings layer's actions; Commit
+    edits, the node and the two below it run; a still of the node on the
+    layer's actions.
 
     Replaces main-2dff584's map-pick-lit (a 515x343 crop of the frame
     map-pick_after_me-map-2, in
@@ -1377,7 +1378,7 @@ class MapEdits(MapEditing):
     after Commit edits, on its list of layers, in
     test_a_height_set_on_a_zoomed_map_keeps_the_view_and_commit_edits_hands_it_on).
     The guide's caption names the layer's actions, where that frame shows the
-    list of layers: the still follows the frame."""
+    list of layers: the still follows the caption."""
 
     name = "mapedits"
     take_seconds = 420.0
@@ -1445,10 +1446,15 @@ class MapEdits(MapEditing):
                 name="apply the height to both parts",
                 wait=("editor_reads", {"node": edit, "edits": set_99, "list": "1", "counts": r"0 removed, \d+ changed"}),
                 hold=HOLD_RESULT)
-        self.back_to_layers(d, edit, label)
+        # Edit areas keeps its form after an Apply: its way back leads to the
+        # layer's actions, where the still stops, as the guide's caption has it.
+        actions = {"node": edit, "view": "actions", "active": "input_0"}
+        d.click(self.within_reach(d, by_test_id(edit, "interaction-back"), "the way back to the Buildings layer"),
+                name="back to the Buildings layer's actions after the edit", wait=("editor_reads", actions),
+                hold=HOLD_RESULT)
         self.commit(d, edit, label)
-        d.wait("editor_reads", args={"node": edit, "view": "layers", "edits": set_99},
-               name="its list of layers, and the one edit committed")
+        d.wait("editor_reads", args={**actions, "edits": set_99},
+               name="the Buildings layer's actions, and the one edit committed")
         self.shoot(d, self.EDITS, {"node": node_box(edit)}, node=edit)
 
 
