@@ -1496,7 +1496,7 @@ LINE_END_JS = r"""({nodeId, line}) => {
     const dom = editor.getDomNode().getBoundingClientRect(), box = lines.getBoundingClientRect();
     const k = dom.width / ((editor.getLayoutInfo() || {}).width || dom.width);
     const x = Math.min(dom.left + (at.left + 16) * k, box.right - 4), y = dom.top + (at.top + at.height / 2) * k;
-    return {dx: Math.round(x - box.left), dy: Math.round(y - box.top), k};
+    return {dx: Math.round(x - box.left), dy: Math.round(y - box.top), k, text: model.getLineContent(line)};
 }"""
 
 
@@ -1590,7 +1590,9 @@ def show_code(page, node_id: str) -> None:
 
 def editor_opens(frontend: str, token: str, project: str):
     """The editor's job: signed in, the dataflow's page open, its Python
-    node's code shown and the canvas bound to the dataflow's doc."""
+    node's code shown, the canvas bound to the dataflow's doc, and the node
+    framed alone as the owner's is (a dataflow opens on a view that may
+    leave it below the window, where the editor's jobs could not reach it)."""
 
     def job(page):
         from ..utils import install_session_cookie
@@ -1601,7 +1603,7 @@ def editor_opens(frontend: str, token: str, project: str):
         page.locator(node_box(E17_PYTHON)).wait_for(state="attached", timeout=60000)
         show_code(page, E17_PYTHON)
         page.wait_for_function(BOUND_JS, timeout=60000)
-        return True
+        return frame_left_of_chat(page, ids=[E17_PYTHON], chat=0)
 
     return job
 
@@ -1685,6 +1687,12 @@ class Collaboration(Scene):
     name rather than reading the button's data-tooltip; the last click keeps
     the zoom, so the view may barely move when the editor's pointer is near
     the middle already.
+
+    Suspected app flaw the editor's username hides: a node's lock chip shows
+    the first two letters of the username (UniversalNode.tsx, lockingLetters)
+    while the dock's chip and COLLABORATION.md say initials, so an editor
+    "doc_editor_e2e" named Doc Editor shows DO on the node and DE in the
+    dock; ``bpatel`` (Ben Patel) gives BP on both.
     """
 
     name = "collaboration"
@@ -1725,10 +1733,7 @@ class Collaboration(Scene):
         d.move(BARE, name="rest on the canvas", hold=REST)
         d.wait("no_tooltip", name="no tooltip on screen")
         d.wait("editor_pointing", name="the editor's pointer over the node", limit=30, hold=HOLD_RESULT)
-        end = d.page.evaluate(LINE_END_JS, {"nodeId": E17_PYTHON, "line": OWNER_LINE}) or {}
-        self.notes["line_end"] = end
-        if "dx" not in end:
-            raise TakeFailed(f"no end of line {OWNER_LINE} of the Python node's code to click past: {end}")
+        end = self.return_line_end(d)
         d.click(T(PYTHON_LINES, "the Python node's code"), name="click past the end of its return line",
                 at=(0, 0, end["dx"], end["dy"]), wait="owner_caret", hold=REST)
         d.wait("editor_typing", name="the editor starts typing", limit=30)
@@ -1736,8 +1741,20 @@ class Collaboration(Scene):
         d.wait("both_typed", name="both edits in the node", limit=60, hold=HOLD_RESULT)
         d.wait("no_tooltip", name="no tooltip on screen")
         d.still("collaboration/typing-together", {"node": node_box(E17_PYTHON)}, name="still of typing together")
-        d.click(T(EDITOR_CHIP, f"{EDITOR_NAME}'s chip"), name="go to the editor from its chip",
+        # The chip's tooltip is on its wrapper and its only text hidden
+        # initials: named here, the driver never reads the button's own.
+        d.click(T(EDITOR_CHIP, f"{EDITOR_NAME}'s chip"), name="go to the editor from its chip", tooltip=EDITOR_NAME,
                 wait="viewport_settled", hold=HOLD_OPENED)
+
+    def return_line_end(self, d) -> dict:
+        """Where the owner clicks to be past the end of the Python node's
+        return line (OWNER_LINE), read off camera; a model that holds other
+        lines than the example's fails the take."""
+        end = d.page.evaluate(LINE_END_JS, {"nodeId": E17_PYTHON, "line": OWNER_LINE}) or {}
+        self.notes["line_end"] = end
+        if "dx" not in end or not str(end.get("text") or "").startswith("return"):
+            raise TakeFailed(f"line {OWNER_LINE} of the Python node's code is not its return, on screen: {end}")
+        return end
 
     def check_shown(self, page, args):
         sel = fill(args["sel"], self.ids)
@@ -1820,11 +1837,14 @@ class CollaborationRemove(Collaboration):
     Windows: none. Stills: collaboration/removal-question (box ``dialog``),
     collaboration/removed-while-editing (box ``toast``).
 
-    Open questions: the removal the owner is told of is the editor's, so the
-    still shows the owner as the one removed from (the 1x frame, from
-    test_collaboration_doc_e2e, was the editor's screen); the toast names
-    the remover only when the remover's note comes within a second, else it
-    says Someone and the check never passes.
+    Both stills are the owner's screen, as COLLABORATION.md's rows say them
+    from the viewer's side ("You remove a node someone is typing in",
+    "Someone removes a node while you type in it"); the 1x frame of the
+    second, from test_collaboration_doc_e2e, was the editor's screen.
+
+    Open questions: the toast names the remover only when the remover's note
+    comes within a second (REMOVER_WAIT_MS), else it says Someone and the
+    check never passes.
     """
 
     name = "collaborationremove"
@@ -1853,10 +1873,7 @@ class CollaborationRemove(Collaboration):
         d.still("collaboration/removal-question", {"dialog": _scenes.MODAL}, name="still of the removal question")
         d.click(T(_scenes.confirm("Keep"), "the dialog's Keep"), name="Keep",
                 wait=("gone", {"sel": _scenes.MODAL}), hold=HOLD_RESULT)
-        end = d.page.evaluate(LINE_END_JS, {"nodeId": E17_PYTHON, "line": OWNER_LINE}) or {}
-        self.notes["line_end"] = end
-        if "dx" not in end:
-            raise TakeFailed(f"no end of line {OWNER_LINE} of the Python node's code to click past: {end}")
+        end = self.return_line_end(d)
         d.click(T(PYTHON_LINES, "the Python node's code"), name="click past the end of its return line",
                 at=(0, 0, end["dx"], end["dy"]), wait="owner_caret", hold=REST)
         d.cut("editor_removed", name="the editor removes the node", limit=60)
