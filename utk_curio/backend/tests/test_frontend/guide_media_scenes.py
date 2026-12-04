@@ -26,6 +26,8 @@ from .utils import REPO_ROOT
 
 #: The scenes, in the order a dispatch that names several records them.
 SCENES = ("canvas", "autark", "shadows", "datacatalog", "build", "lineage", "agentcatalog", "agentattach")
+#: Runs 10, 11 and 13 (guide_media/scenes_c.py).
+SCENES += ("provenance-graph-navigation", "provenance-reverting-to-a-previous-version", "provenancestills")
 #: How long the scenes of one run may take in all: the job stops the
 #: container 30 minutes in, and a take needs time after its last step to
 #: score and encode.

@@ -1460,3 +1460,5 @@ class AgentAttach(Scene):
 
 SCENES = {scene.name: scene for scene in (Canvas, Autark, Shadows, DataCatalog, Build, Lineage, AgentCatalog,
                                           AgentAttach)}
+
+from . import scenes_c  # noqa: E402,F401  runs 10, 11 and 13 add their scenes to SCENES
