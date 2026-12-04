@@ -1583,5 +1583,53 @@ class ScoutShadow(MapEditing):
         self.shoot(d, self.LEVER_STILL, {"node": node_box(lever)}, node=lever)
 
 
+# --- parkshade and scoutflood --------------------------------------------------------
+
+
+class ParkShade(RunStills):
+    """scout/park-change. Setup: a fresh account, Lower Manhattan park
+    shade's copy opened and run off camera. On camera: Towers removed's map
+    of each park's change in mean shadow framed, drawn, a still.
+
+    Replaces main-9712294's park-change-towers, a 526x350 crop of the
+    close-up park-shade-park-change-map-towers-removed of
+    test_lower_manhattan_park_shade_e2e, which frames the map beside the node
+    that feeds it; this frames the map alone, at zoom 1."""
+
+    name = "parkshade"
+    take_seconds = 540.0
+    EXAMPLE = "Lower Manhattan park shade with towers removed or capped"
+    PARK_MAP = "park-shade-removed-park-change-map"
+    SETTLE = ((PARK_MAP, MAP_TYPE),)
+    SHOTS = (("scout/park-change", PARK_MAP, "map", "Towers removed's park change map"),)
+
+
+class ScoutFlood(RunStills):
+    """scout/flood-change (the scout page's card), scout/flood-median,
+    scout/flood-vulnerability and scout/flood-period. Setup: a fresh
+    account, the Quad Cities flood dataflow's copy opened and run off camera.
+    On camera, each framed at zoom 1, drawn, a still: the map of the change in
+    flood depth, the Bars chart of the median depth, the map of social
+    vulnerability, and the Grouped bars of the depth by period.
+
+    Replaces main-9712294's flood-change-map and flood-vulnerability-map and
+    main-03343c5's flood-median and flood-depth-period (526x350 crops of the
+    close-ups scout-flood-depth-change-map, scout-flood-vulnerability-map,
+    scout-flood-median-depth and scout-flood-depth-by-period of
+    test_scout_flood_e2e)."""
+
+    name = "scoutflood"
+    take_seconds = 540.0
+    EXAMPLE = "Quad Cities flood depth, nature-based solutions and vulnerability"
+    CHANGE_MAP, MEDIAN = "d4e6f8a0-3b5c-4d7e-9f1a-2b4c6d8e0f13", "9c5f1b3e-7d80-4a2c-8f6a-2b3d7c9e5f84"
+    VULNERABILITY, PERIOD = "28fa00cc-5faf-42cb-9671-afa3d95ddbb4", "bb62c9a0-42ab-47c8-b839-d173aa545017"
+    SETTLE = ((CHANGE_MAP, MAP_TYPE), (MEDIAN, "curio.vega-lite/bars"), (VULNERABILITY, MAP_TYPE),
+              (PERIOD, "curio.vega-lite/grouped-bars"))
+    SHOTS = (("scout/flood-change", CHANGE_MAP, "map", "the depth change map"),
+             ("scout/flood-median", MEDIAN, "chart", "the median depth chart"),
+             ("scout/flood-vulnerability", VULNERABILITY, "map", "the vulnerability map"),
+             ("scout/flood-period", PERIOD, "chart", "the depth by period chart"))
+
+
 SCENES_E = {scene.name: scene for scene in (NodeSettings, SimpleView, Widgets, Chips, Functions, MapEdits,
-                                            ComparisonCharts, ScoutShadow)}
+                                            ComparisonCharts, ScoutShadow, ParkShade, ScoutFlood)}
