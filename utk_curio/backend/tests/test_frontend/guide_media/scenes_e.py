@@ -5,23 +5,24 @@ event through the driver; setup, off camera, opens or seeds the dataflow,
 runs it, and sets what only a native select can set.
 
 A node's close-up is framed as save_node_closeup frames it (frame_nodes, at
-most 100%): the scripted fit centres the node at zoom 1, the pointer rests on
-the bare pane, a click there lets go of a node that a click inside it
-selected (the routing test's _release_nodes, so its header tools hide), no
-tooltip or toast shows, and the still keeps the node's box beside it.
+most 100%): the scripted fit centres the node at zoom 1 and the pointer
+rests on the bare pane; a click there lets go of a node that a click inside
+it selected (the routing test's _release_nodes, so its header tools hide);
+no tooltip or toast shows; the still keeps the node's box beside it. Each
+still is named <guide page>/<id>, the path of its WebP under media/.
 
 * nodesettings: example 01's first node's gear; the Node settings dialog
   (authoring-nodes/node-settings, the authoring-nodes page's card).
 * simpleview: Simple View images, its producer run off camera; the Simple
   View's three cards (visualization/simple-view).
-* widgets: Widget controls, seeded with two Python nodes; on the reader, the
-  Add widget form filled for a slider (widgets/add-widget); on the source,
-  its five widgets on the Widgets tab (widgets/widgets-tab, the widgets
-  page's card) and its code's chips (widgets/code-chips).
-* chips: interaction-vega run off camera; the chart's input_0 tag hovered
+* widgets: Widget controls, two Python nodes seeded as the widget tags test
+  makes them; the reader's Add widget form filled for a slider
+  (widgets/add-widget); the source's five widgets (widgets/widgets-tab, the
+  widgets page's card) and its code's chips (widgets/code-chips).
+* chips: interaction-vega run off camera; its chart's input_0 tag hovered
   (scenarios/chip-preview) and its columns opened (scenarios/input-lines);
-  then the Chicago Loop shadow's Bars chart with Scenarios open
-  (scenarios/chart-header).
+  then, from the projects page, the Chicago Loop shadow's Bars chart with
+  Scenarios open, nothing run (scenarios/chart-header).
 * functions: example 24's Accumulated Shadow with Functions open and
   season_factor hovered (scenarios/node-functions).
 * mapedits: the Map Editor test's dataflow, seeded and run off camera; a
@@ -54,10 +55,9 @@ import json
 import re
 import time
 from io import BytesIO
-from pathlib import Path
 
 from . import scenes as base
-from .driver import BARE, HOLD_OPENED, HOLD_RESULT, REST, NotYet, TakeFailed
+from .driver import BARE, HOLD_OPENED, HOLD_RESULT, REST, WHEEL_NOTCH_CSS, NotYet, TakeFailed
 from .driver import target as T
 from .scenes import (MENU, MODAL, PROJECT_CARDS, SCREEN_CSS, SHOWN_JS, Scene, fill, listing, node_box,
                      open_dataflow, project_id, run_all, sign_in)
@@ -69,13 +69,11 @@ TIP = '[role="tooltip"][data-curio-tooltip]'
 PROJECTS_SCROLL = '[data-curio-projects-scroll="true"]'
 CARD = f'{PROJECTS_SCROLL} [data-project-id="%%card%%"]'
 OPEN_DATAFLOW = 'button:text-is("Open dataflow")'
-RUN_ALL = '#tools-menu button[aria-label="Run all nodes"]'
 #: How long a Run All of a shipped dataflow may take, off camera, in ms.
 RUN_MS = 600000
-MAP_TYPE = "curio.builtin/autk-grammar"
 PYTHON_TYPE = "curio.builtin/python-computation"
-LOADER_TYPE = "curio.builtin/data-loading"
-EDIT_TYPE = "curio.builtin/edit-features"
+#: The line a header tag's preview ends with (test_chip_previews_e2e).
+TAG_HOW = "Drag into the code, or click to insert it at the cursor"
 
 
 def in_node(node_id: str, inner: str) -> str:
@@ -106,14 +104,10 @@ def chips_of(node_id: str, category: str) -> str:
     return in_pane(node_id, f'[data-widget-strip] [data-strip-chips="{category}"]')
 
 
-def by_test_id(node_id: str, name: str) -> str:
-    return in_node(node_id, f'[data-testid="{name}"]')
-
-
-#: ``({node, key}) => {active} | null``: the node's tab *key*.
-TAB_JS = r"""({node, key}) => {
+#: ``({node, key}) => bool``: whether the node's tab *key* is the open one.
+TAB_ACTIVE_JS = r"""({node, key}) => {
     const tab = document.querySelector(`.react-flow__node[data-id="${node}"] .nav-link[data-rr-ui-event-key="${key}"]`);
-    return tab ? {active: tab.classList.contains('active')} : null;
+    return !!tab && tab.classList.contains('active');
 }"""
 
 #: ``(sel) => value | null``: the first element *sel* finds's aria-expanded.
@@ -144,14 +138,14 @@ PANE_EDITOR_JS = r"""(id) => {
     return editor ? editor.getValue() : null;
 }"""
 
-#: ``(sel) => n``: how many elements *sel* finds that show a box.
-SHOWN_COUNT_JS = r"""(sel) => [...document.querySelectorAll(sel)].filter((el) => {
-    const r = el.getBoundingClientRect();
-    return r.width > 0 && r.height > 0;
-}).length"""
-
 #: ``(sel) => scrollTop | null``.
 SCROLL_TOP_JS = r"""(sel) => { const el = document.querySelector(sel); return el ? el.scrollTop : null; }"""
+
+#: ``(sel) => [{label, open}]``: the categories above a code or spec editor
+#: (*sel*, the node's open pane), each as drawn: its name and count.
+STRIP_ROW_JS = r"""(sel) => [...document.querySelectorAll(`${sel} [data-widget-strip] [data-strip-category]`)].map((b) => ({
+    label: `${(b.querySelector('[data-strip-name]') || {}).textContent || ''} ${(b.querySelector('[data-strip-count]') || {}).textContent || ''}`.trim(),
+    open: b.getAttribute('aria-expanded') === 'true'}))"""
 
 #: ``(id) => {...} | null``: what node *id* shows: its run status and error,
 #: its charts, its images loaded and not yet, Simple View's cards, and
@@ -167,7 +161,7 @@ VIEW_JS = r"""(id) => {
             charts: [...el.querySelectorAll('canvas, svg.marks')].filter(sized).length,
             images: imgs.filter((i) => i.complete && i.naturalWidth > 0).length,
             pending: imgs.filter((i) => !(i.complete && i.naturalWidth > 0)).length,
-            cards: el.querySelectorAll('[id^="imageBox_content_"]').length,
+            cards: el.querySelectorAll(`[id^="imageBox_content_${id}_"]`).length,
             map: !!el.querySelector('[id^="autk-grammar-map-"]')};
 }"""
 
@@ -180,10 +174,6 @@ TOUR_JS = r"""async (id) => {
     const late = new Promise((resolve) => setTimeout(() => resolve('touring'), 300));
     return Promise.race([Promise.resolve(ended(id)).then(() => 'still', () => 'still'), late]);
 }"""
-
-#: ``(id) => state | null``: what an Autark node's map draws and lights, per
-#: table (window.__curio_mapState: pick, lit, positions, drawn, rows).
-MAP_STATE_JS = r"""(id) => (window.__curio_mapState ? window.__curio_mapState(id) : null)"""
 
 #: ``(name) => [id]``: the project cards whose title is *name*.
 CARD_IDS_JS = r"""(name) => [...document.querySelectorAll('[data-curio-projects-scroll="true"] [data-project-id]')]
@@ -213,7 +203,7 @@ CANVAS_OPEN_JS = r"""(ids) => {
             want: ids.length, runAll: !!document.querySelector('#tools-menu button[aria-label="Run all nodes"]')};
 }"""
 
-#: ``() => {...}``: each node's run status, and how many are running.
+#: ``() => {...}``: which nodes run, and which failed.
 STATUSES_JS = r"""() => {
     const out = {running: [], failed: {}};
     for (const el of document.querySelectorAll('.react-flow__node')) {
@@ -224,17 +214,6 @@ STATUSES_JS = r"""() => {
     }
     return out;
 }"""
-
-
-def repo_root() -> Path:
-    from ..utils import REPO_ROOT
-
-    return Path(REPO_ROOT)
-
-
-def example_spec(file: str) -> dict:
-    """A shipped dataflow, by its path under docs/examples/."""
-    return json.loads((repo_root() / "docs" / "examples" / file).read_text(encoding="utf-8"))
 
 
 def seed_dataflow(ctx, spec: dict) -> str:
@@ -319,9 +298,7 @@ def open_tab_off_camera(page, node_id: str, key: str) -> None:
     tab.wait_for(state="visible", timeout=15000)
     if "active" not in (tab.get_attribute("class") or ""):
         tab.dispatch_event("click")
-    page.wait_for_function("(args) => { const el = document.querySelector(`.react-flow__node[data-id=\"${args[0]}\"] "
-                           ".nav-link[data-rr-ui-event-key=\"${args[1]}\"]`); return !!el && el.classList.contains('active'); }",
-                           arg=[node_id, key], timeout=10000)
+    page.wait_for_function(TAB_ACTIVE_JS, arg={"node": node_id, "key": key}, timeout=10000)
 
 
 def release_off_camera(page) -> None:
@@ -337,7 +314,7 @@ def release_off_camera(page) -> None:
 class CloseUps(Scene):
     """What run 12's scenes share: stills only, at 1280x752 CSS; a node
     framed as save_node_closeup frames it, its tabs and chip categories
-    opened with clicks, the projects page and Run All. Not a scene."""
+    opened with clicks, the projects page. Not a scene."""
 
     css = SCREEN_CSS
     video = False
@@ -361,14 +338,46 @@ class CloseUps(Scene):
             return NotYet(f"{key} ({selector}): box {box} held {t - since:.2f} s of {seconds:g}")
         return {"box": list(box)}
 
+    def settled_picture(self, page, node_id: str, key: str):
+        """True once two pictures of the node in a row agree, read by this
+        check (*key*) one after the other; else a NotYet."""
+        now = picture(page, node_box(node_id))
+        before = self.state.get(f"picture {key}")
+        self.state[f"picture {key}"] = now
+        if now is None:
+            return NotYet(f"{node_id} is off the window")
+        if not same_picture(before, now):
+            return NotYet(f"{node_id} still changes on the screen")
+        return True
+
+    def quiet(self, page):
+        """True once no node has run for a second; a failed node ends the
+        take."""
+        got = page.evaluate(STATUSES_JS)
+        if got["failed"]:
+            raise TakeFailed(f"nodes failed: {got['failed']}")
+        if got["running"]:
+            self.state.pop("quiet", None)
+            return NotYet(f"running: {got['running'][:6]}")
+        since = self.state.setdefault("quiet", time.monotonic())
+        if time.monotonic() - since < 1.0:
+            return NotYet("no node running, for less than a second")
+        return True
+
     # --- checks --------------------------------------------------------------
 
     def check_tab_open(self, page, args):
         """The node's tab *key* active, its pane still."""
-        tab = page.evaluate(TAB_JS, {"node": args["node"], "key": args["key"]})
-        if not (tab and tab["active"]):
-            return NotYet(f"{args['node']}'s {args['key']} tab reads {tab}")
+        if not page.evaluate(TAB_ACTIVE_JS, {"node": args["node"], "key": args["key"]}):
+            return NotYet(f"{args['node']}'s {args['key']} tab is not open")
         return self.held(page, f"pane {args['node']}", pane_of(args["node"]))
+
+    def check_category_shown(self, page, args):
+        """The node's chip category *category* in the row above its editor
+        (Functions shows once the node's functions are read)."""
+        if not page.evaluate(SHOWN_JS, category_of(args["node"], args["category"])):
+            return NotYet(f"{args['node']} shows no {args['category']} category")
+        return self.held(page, f"category {args['node']}", category_of(args["node"], args["category"]))
 
     def check_category_open(self, page, args):
         """The node's chips of *category* shown, and *has* among them."""
@@ -378,6 +387,17 @@ class CloseUps(Scene):
         if args.get("has") and not page.evaluate(SHOWN_JS, args["has"]):
             return NotYet(f"{args['has']} shows no box")
         return self.held(page, f"chips {node} {category}", chips_of(node, category), 0.4)
+
+    def check_strip_reads(self, page, args):
+        """The row above the node's editor reads *row* (each category's name
+        and count, in order), with *open* the one open category, or none."""
+        row = page.evaluate(STRIP_ROW_JS, pane_of(args["node"]))
+        labels = [item["label"] for item in row]
+        opened = [item["label"].split(" ")[0].lower() for item in row if item["open"]]
+        want = [args["open"]] if args.get("open") else []
+        if labels != args["row"] or opened != want:
+            return NotYet(f"the row reads {labels}, open {opened}")
+        return {"row": labels}
 
     def check_view_drawn(self, page, args):
         """After a fit: node *node* done, its *kind* drawn where it now shows
@@ -406,17 +426,13 @@ class CloseUps(Scene):
             return NotYet(f"{node} shows no chart yet")
         elif kind == "cards":
             want = int(args.get("cards") or 1)
-            if view["cards"] < want or view["images"] < want or view["pending"]:
+            if view["cards"] != want or view["images"] < want or view["pending"]:
                 return NotYet(f"{node} shows {view['cards']} cards, {view['images']} images, {view['pending']} loading")
         box = self.held(page, f"view {node}", node_box(node), 0.5)
         if not box:
             return box
-        now = picture(page, node_box(node))
-        before = self.state.get(f"picture {node}")
-        self.state[f"picture {node}"] = now
-        if not same_picture(before, now):
-            return NotYet(f"{node} still changes on the screen")
-        return {"view": view, **box}
+        settled = self.settled_picture(page, node, f"view {node}")
+        return {"view": view, **box} if settled is True else settled
 
     def check_tools_hidden(self, page, args):
         """The node's header tools hidden: no hover, focus or selection."""
@@ -457,7 +473,7 @@ class CloseUps(Scene):
             return NotYet(f"its editor holds {(value or '')[:160]!r}")
         return {"chars": len(value)}
 
-    # The projects page, the canvas it opens, and Run All.
+    # The projects page and the canvas it opens.
 
     def check_projects_page(self, page, args):
         if not page.url.rstrip("/").endswith("/projects") or not page.locator(PROJECT_CARDS).count():
@@ -497,43 +513,37 @@ class CloseUps(Scene):
         box = self.held(page, "canvas", ".react-flow", 0.5)
         return got if box else box
 
-    def check_run_over(self, page, args):
-        """No node running and none failed (a failure ends the take), held
-        for a second: a run that has not started yet shows the same, so the
-        step before it waits for its own sign."""
-        got = page.evaluate(STATUSES_JS)
-        if got["failed"]:
-            raise TakeFailed(f"nodes failed: {got['failed']}")
-        if got["running"]:
-            self.state.pop("run over", None)
-            return NotYet(f"running: {got['running'][:6]}")
-        since = self.state.setdefault("run over", time.monotonic())
-        if time.monotonic() - since < 1.0:
-            return NotYet("no node running, for less than a second")
-        return {"over": True}
-
     # --- steps the scenes share ------------------------------------------------
 
+    def rest(self, d, label: str) -> None:
+        """The pointer on a bare spot of the pane until no tooltip shows: a
+        tooltip card left by a click can cover the next target."""
+        d.move(BARE, name=f"rest on a bare spot ({label})", hold=REST)
+        d.wait("no_tooltip", name=f"no tooltip ({label})")
+
     def frame(self, d, node: str, label: str, *, zoom: float = 1.0, drawn: str | None = None) -> None:
-        """Stills only: *node* centred at *zoom* by the scripted animated fit;
-        with *drawn* (map, chart, cards), drawn where it then shows (cut: a
-        map or a chart can take a while to draw again)."""
+        """Stills only: *node* centred at *zoom* by the scripted animated fit,
+        the pointer then on a bare spot; with *drawn* (map, chart, cards),
+        drawn where it then shows (cut: a map or a chart can take a while to
+        draw again)."""
         d.fit({"center": node, "zoom": zoom}, name=f"frame {label}", hold=0.8)
+        d.move(BARE, name=f"rest off {label}", hold=REST)
         if drawn:
             d.cut("view_drawn", args={"node": node, "kind": drawn}, name=f"{label} drawn in the frame", limit=90)
 
     def open_tab(self, d, node: str, key: str, label: str) -> None:
         """The node's tab *key* clicked, unless it is open (read as take 1
-        records; a play does what take 1 did)."""
-        tab = d.page.evaluate(TAB_JS, {"node": node, "key": key})
-        if tab and tab.get("active"):
+        records; a play does what take 1 did), then the pointer at rest."""
+        if d.page.evaluate(TAB_ACTIVE_JS, {"node": node, "key": key}):
             return
         d.click(T(tab_of(node, key), f"{label}'s {key} tab"), name=f"open {label}'s {key} tab",
                 wait=("tab_open", {"node": node, "key": key}), hold=HOLD_RESULT)
+        self.rest(d, f"{label}'s {key} tab open")
 
     def open_category(self, d, node: str, category: str, label: str, *, has: str | None = None,
                       cut: bool = False) -> None:
-        """The node's chip category *category* clicked open, unless it is."""
+        """The node's chip category *category* clicked open, unless it is,
+        then the pointer at rest."""
         if d.page.evaluate(EXPANDED_JS, category_of(node, category)) == "true":
             return
         wait = {"check": "category_open", "args": {"node": node, "category": category, "has": has}, "limit": 45}
@@ -541,18 +551,23 @@ class CloseUps(Scene):
             wait["cut"] = True
         d.click(T(category_of(node, category), f"{label}'s {category} chips"), name=f"open {label}'s {category} chips",
                 wait=wait, hold=HOLD_OPENED)
+        self.rest(d, f"{label}'s {category} chips open")
 
-    def shoot(self, d, still: str, boxes: dict, *, node: str, release: bool = True) -> None:
+    def shoot(self, d, still: str, boxes: dict, *, node: str, release: bool = True, settle=None) -> None:
         """The pointer on a bare spot; with *release*, a click there when the
         node still shows its header tools (a click inside it selected it or
-        holds its focus, which the CI frame's dispatched clicks did not); no
-        tooltip or toast; the 2x still."""
+        holds its focus, which the CI frame's dispatched clicks did not);
+        *settle*, a wait spec, again with the pointer away; no tooltip or
+        toast; the 2x still."""
         d.move(BARE, name=f"rest on a bare spot ({still})", hold=REST)
         if release and any(opacity > 0 for opacity in d.page.evaluate(TOOLS_JS, node) or []):
             d.click(BARE, name=f"click the bare pane, so the node lets go ({still})",
                     wait=("tools_hidden", {"node": node}), hold=REST)
+        if settle is not None:
+            check, args = settle
+            d.wait(check, args=args, name=f"{node} settled with the pointer away ({still})", limit=30)
         d.wait("no_tooltip", name=f"no tooltip ({still})")
-        d.wait("no_toast", name=f"no toast ({still})", limit=30)
+        d.cut("no_toast", name=f"no toast ({still})", limit=30)
         d.still(still, boxes, name=f"still {still}")
 
     def back_to_projects(self, d, name: str) -> None:
@@ -627,7 +642,7 @@ class NodeSettings(CloseUps):
         # Off the dialog, with no click: a click outside a dialog can close it.
         d.move(BARE, name="rest off the dialog", hold=REST)
         d.wait("no_tooltip", name="no tooltip")
-        d.wait("no_toast", name="no toast", limit=30)
+        d.cut("no_toast", name="no toast", limit=30)
         d.still(self.STILL, {"dialog": MODAL, "node": node_box(self.NODE)}, name=f"still {self.STILL}")
 
     def check_settings_open(self, page, args):
@@ -669,10 +684,359 @@ class SimpleView(CloseUps):
         dismiss_toasts(page)
 
     def record(self, d) -> None:
-        d.fit({"center": self.VIEWER, "zoom": 1.1}, name="frame the Simple View", hold=0.8)
+        self.frame(d, self.VIEWER, "the Simple View", zoom=1.1, drawn=None)
         d.cut("view_drawn", args={"node": self.VIEWER, "kind": "cards", "cards": 3},
               name="its three cards drawn, each image loaded", limit=90)
         self.shoot(d, self.STILL, {"node": node_box(self.VIEWER)}, node=self.VIEWER)
 
 
-SCENES_E = {scene.name: scene for scene in (NodeSettings, SimpleView)}
+# --- widgets ------------------------------------------------------------------
+
+#: The widget tags test's reader code and its five controls' code.
+READER_CODE = "print(f'<<{input_0}>>')\nreturn input_0\n"
+CONTROLS_CODE = (
+    "rain = [!! rain !!]\n"
+    "classes = [!! classes !!]\n"
+    "season = [!! season !!]\n"
+    "when = [!! when !!]\n"
+    "origin = [!! origin !!]\n"
+    "return f\"{rain}|{'+'.join(classes)}|{season}|{when}|{origin['lat']},{origin['lon']}\"\n"
+)
+WIDGETS_PANEL = "[data-widgets-panel]"
+
+
+def slider_options(form) -> None:
+    # The type starts a slider at 0 to 100; its default stays at 0.
+    form.get_by_label("Widget maximum").fill("50")
+    form.get_by_label("Widget step").fill("0.5")
+    form.get_by_label("Widget units").fill("mm")
+
+
+def classes_options(form) -> None:
+    form.get_by_label("Widget choices").fill("water, forest, grass")
+    form.get_by_role("group", name="Widget default").get_by_label("forest").check()
+
+
+def season_options(form) -> None:
+    form.get_by_label("Widget choices").fill("summer, winter")
+    form.get_by_label("Widget display").select_option("radio")
+
+
+def when_default(form) -> None:
+    form.get_by_label("Widget default", exact=True).fill("2026-06-21T12:00")
+
+
+def origin_default(form) -> None:
+    form.get_by_label("Widget default latitude").fill("41.8781")
+    form.get_by_label("Widget default longitude").fill("-87.6298")
+
+
+#: The five widgets of test_scout_controls_reach_python_and_survive_a_reopen,
+#: in its order.
+WIDGETS = (
+    {"name": "rain", "kind": "slider", "label": "Rain", "fill": slider_options},
+    {"name": "classes", "kind": "checkbox-group", "label": "Classes", "fill": classes_options},
+    {"name": "season", "kind": "choice", "label": "Season", "fill": season_options},
+    {"name": "when", "kind": "datetime", "label": "When", "fill": when_default},
+    {"name": "origin", "kind": "location", "label": "Origin", "fill": origin_default},
+)
+#: What the Add widget form holds for the slider, by its fields' names.
+SLIDER_FORM = {"Widget name": "rain", "Widget type": "slider", "Widget label": "Rain", "Widget minimum": "0",
+               "Widget maximum": "50", "Widget step": "0.5", "Widget units": "mm"}
+
+
+def widget_form(page, node_id: str, *, name: str, kind: str, label: str, fill=None):
+    """Setup's Add widget form on *node_id*, filled with Playwright as the
+    widget tags test's _add_widget fills it, not yet added: its panel and
+    form."""
+    from ..utils import node_locator
+
+    open_tab_off_camera(page, node_id, "widgets")
+    panel = node_locator(page, node_id).locator(WIDGETS_PANEL).first
+    panel.get_by_role("button", name="Add widget").click()
+    form = panel.locator("[data-widget-form]")
+    form.get_by_label("Widget name").fill(name)
+    form.get_by_label("Widget type").select_option(kind)
+    form.get_by_label("Widget label").fill(label)
+    if fill is not None:
+        fill(form)
+    return panel, form
+
+
+def add_widget(page, node_id: str, **widget) -> None:
+    """Setup's widget, declared in the node's form and added."""
+    panel, form = widget_form(page, node_id, **widget)
+    form.get_by_role("button", name="Add widget").click()
+    panel.locator(f'[data-widget-row="{widget["name"]}"]').wait_for(state="visible", timeout=10000)
+
+
+def widgets_spec(source: str, reader: str) -> dict:
+    """Widget controls as test_scout_controls_reach_python_and_survive_a_reopen
+    builds it: two new Python nodes, the source's output into the reader,
+    which prints what it reads. Its node ids are fixed, so the stills' boxes
+    find them in every take."""
+    def node(node_id: str, x: int, content: str) -> dict:
+        return {"id": node_id, "type": PYTHON_TYPE, "x": x, "y": 0, "content": content,
+                "in": "DEFAULT", "out": "DEFAULT", "goal": "", "metadata": {"keywords": []}}
+
+    return {"dataflow": {
+        "name": "Widget controls", "task": "", "timestamp": 1789193389280, "provenance_id": "Widget controls",
+        "nodes": [node(source, 0, ""), node(reader, 700, READER_CODE)],
+        "edges": [{"id": f"e-{source}-{reader}", "source": source, "target": reader,
+                   "sourceHandle": "out", "targetHandle": "in"}],
+    }}
+
+
+#: ``(sel) => {rows, top, form} | null``: a Widgets tab's panel: its rows'
+#: names, how far it is scrolled, whether a form is open in it.
+PANEL_JS = r"""(sel) => {
+    const panel = document.querySelector(sel);
+    if (!panel) return null;
+    return {rows: [...panel.querySelectorAll('[data-widget-row]')].map((r) => r.getAttribute('data-widget-row')),
+            top: panel.scrollTop, form: !!panel.querySelector('[data-widget-form]')};
+}"""
+
+#: ``(sel) => {values, focused, buttons} | null``: the Add widget form *sel*:
+#: each field's value by its name, whether a field holds the focus, and
+#: whether its buttons show in its panel.
+WIDGET_FORM_JS = r"""(sel) => {
+    const form = document.querySelector(sel);
+    if (!form) return null;
+    const values = {};
+    for (const el of form.querySelectorAll('[aria-label^="Widget "]')) {
+        if ('value' in el) values[el.getAttribute('aria-label')] = el.value;
+    }
+    const panel = form.closest('[data-widgets-panel]');
+    const buttons = [...form.querySelectorAll('button')];
+    const last = buttons[buttons.length - 1];
+    let shown = false;
+    if (last && panel) {
+        const a = last.getBoundingClientRect(), p = panel.getBoundingClientRect();
+        shown = a.height > 0 && a.top >= p.top - 1 && a.bottom <= p.bottom + 1;
+    }
+    return {values, focused: form.contains(document.activeElement), buttons: shown};
+}"""
+
+#: ``(sel) => {chips, problems, open} | null``: the code editor in the pane
+#: *sel*: its chips, those that name no widget, and the open categories.
+CODE_CHIPS_JS = r"""(sel) => {
+    const pane = document.querySelector(sel);
+    if (!pane) return null;
+    return {chips: pane.querySelectorAll('.monaco-editor .view-line .curio-widget-ref-first').length,
+            problems: pane.querySelectorAll('.monaco-editor .view-line .curio-widget-ref-problem').length,
+            open: [...pane.querySelectorAll('[data-widget-strip] [data-strip-category][aria-expanded="true"]')]
+                .map((b) => b.getAttribute('data-strip-category'))};
+}"""
+
+
+class Widgets(CloseUps):
+    """widgets/add-widget, widgets/widgets-tab (the widgets page's card) and
+    widgets/code-chips. Setup: a fresh account; Widget controls seeded with
+    two Python nodes (the widget tags test's dragged pair, with fixed ids);
+    with Playwright, as the test does, the source's five widgets added
+    (rain, a slider of 0 to 50 mm by 0.5; classes; season, radio buttons;
+    when; origin), its panel at the top and its code set to the five chips;
+    the reader's Add widget form filled for the same slider, its focus let
+    go and its buttons in view. On camera: the reader framed, the form
+    filled, a still; the source framed, its Widgets tab clicked, the five
+    rows from the top, a still; its Code tab clicked, five chips under the
+    closed categories, a still.
+
+    Replaces main-3ca164c's add-widget and widgets-tab frames and
+    pr1054-3c08f6d's code-chips (526x350 crops of the close-ups
+    widget-controls add_widget_form, widgets_tab and code_chips). The form's
+    close-up there is the source's, taken before its first widget: here it
+    is the reader's, a Python node with no widgets as the source then was,
+    so the source keeps its rows in the test's order."""
+
+    name = "widgets"
+    take_seconds = 360.0
+    SOURCE, READER = "widget-source", "widget-reader"
+    ADD, TAB, CHIPS = "widgets/add-widget", "widgets/widgets-tab", "widgets/code-chips"
+
+    def setup(self, page, ctx) -> None:
+        from ..utils import dismiss_toasts, frame_nodes, node_locator, set_node_code
+
+        sign_in(page, ctx)
+        listing(ctx)
+        project = seed_dataflow(ctx, widgets_spec(self.SOURCE, self.READER))
+        open_dataflow(page, ctx, project, [self.SOURCE, self.READER])
+        frame_nodes(page, [self.SOURCE])
+        for widget in WIDGETS:
+            add_widget(page, self.SOURCE, **widget)
+        node_locator(page, self.SOURCE).locator(WIDGETS_PANEL).first.evaluate("el => { el.scrollTop = 0; }")
+        set_node_code(page, self.SOURCE, CONTROLS_CODE)
+        frame_nodes(page, [self.READER])
+        panel, _form = widget_form(page, self.READER, **WIDGETS[0])
+        # Its buttons in view, and no field holding the focus ring (the test's form_closeup).
+        panel.evaluate("el => { document.activeElement && document.activeElement.blur(); el.scrollTop = el.scrollHeight; }")
+        release_off_camera(page)
+        dismiss_toasts(page)
+
+    def record(self, d) -> None:
+        self.frame(d, self.READER, "the reader")
+        d.wait("form_open", args={"node": self.READER, "values": SLIDER_FORM},
+               name="the reader's Add widget form, filled for a slider", limit=30)
+        self.shoot(d, self.ADD, {"node": node_box(self.READER), "form": in_pane(self.READER, "[data-widget-form]")},
+                   node=self.READER)
+
+        self.frame(d, self.SOURCE, "the source")
+        self.open_tab(d, self.SOURCE, "widgets", "the source")
+        panel = in_pane(self.SOURCE, WIDGETS_PANEL)
+        rows = {"node": self.SOURCE, "rows": [w["name"] for w in WIDGETS]}
+        top = d.page.evaluate(SCROLL_TOP_JS, panel) or 0
+        if top > 0:
+            d.scroll(T(panel, "the source's widgets"), int(top // WHEEL_NOTCH_CSS) + 2, direction="up",
+                     name="scroll the widgets to the top", wait=("panel_listed", rows))
+        else:
+            d.wait("panel_listed", args=rows, name="the five widgets listed from the top")
+        self.shoot(d, self.TAB, {"node": node_box(self.SOURCE)}, node=self.SOURCE)
+
+        self.open_tab(d, self.SOURCE, "code", "the source")
+        d.wait("chips_drawn", args={"node": self.SOURCE, "count": len(WIDGETS)},
+               name="the five chips in the code, under closed categories", limit=30)
+        self.shoot(d, self.CHIPS, {"node": node_box(self.SOURCE)}, node=self.SOURCE)
+
+    def check_form_open(self, page, args):
+        """The node's Add widget form open, holding *values*, no field
+        focused, its buttons in view."""
+        sel = in_pane(args["node"], "[data-widget-form]")
+        got = page.evaluate(WIDGET_FORM_JS, sel)
+        if not got:
+            return NotYet(f"{args['node']} shows no Add widget form")
+        wrong = {k: got["values"].get(k) for k, v in args["values"].items() if got["values"].get(k) != v}
+        if wrong:
+            return NotYet(f"the form holds {wrong}")
+        if got["focused"] or not got["buttons"]:
+            return NotYet(f"a field holds the focus ({got['focused']}) or its buttons are out of view ({got['buttons']})")
+        return self.held(page, f"form {args['node']}", sel)
+
+    def check_panel_listed(self, page, args):
+        """The node's Widgets tab lists *rows* in order, from its top."""
+        sel = in_pane(args["node"], WIDGETS_PANEL)
+        got = page.evaluate(PANEL_JS, sel)
+        if not got or got["rows"] != args["rows"] or got["form"]:
+            return NotYet(f"the panel reads {got}")
+        if got["top"] > 0:
+            return NotYet(f"the panel is scrolled {got['top']} px down")
+        return self.held(page, f"panel {args['node']}", sel)
+
+    def check_chips_drawn(self, page, args):
+        """The node's code shows *count* chips, each naming a widget, under
+        closed categories."""
+        got = page.evaluate(CODE_CHIPS_JS, pane_of(args["node"]))
+        if not got or got["chips"] < args["count"] or got["problems"] or got["open"]:
+            return NotYet(f"the code pane reads {got}")
+        return self.held(page, f"code {args['node']}", pane_of(args["node"]))
+
+
+# --- chips ------------------------------------------------------------------
+
+#: ``({pane, slot}) => {columns, about, expanded} | null``: input *slot*'s
+#: line under Inputs in the pane *pane*: the columns its open list shows,
+#: what the line says of its input, and its expander's state.
+COLUMNS_JS = r"""({pane, slot}) => {
+    const root = document.querySelector(pane);
+    if (!root) return null;
+    const line = root.querySelector(`[data-widget-strip] [data-input-line="${slot}"]`);
+    const list = root.querySelector(`[data-widget-strip] [data-input-columns="${slot}"]`);
+    const about = line && line.querySelector('[data-input-about]');
+    const expand = line && line.querySelector(':scope > button');
+    return {columns: list ? [...list.querySelectorAll('[data-column-tag]')].map((t) => t.getAttribute('data-column-tag')) : [],
+            about: about ? (about.textContent || '').trim() : null,
+            expanded: expand ? expand.getAttribute('aria-expanded') : null};
+}"""
+
+
+class Chips(CloseUps):
+    """scenarios/chip-preview, scenarios/input-lines and
+    scenarios/chart-header. Setup: a fresh account, interaction-vega's copy
+    opened and run off camera (its pool's rows, its chart drawn). On camera:
+    the chart framed; its Grammar tab, Inputs opened; the pointer on
+    input_0's tag until its preview has read the pool (79 rows, 3 columns,
+    a GeoDataFrame in EPSG:3395), a still with the tooltip's box; input_0's
+    expander clicked, its columns listed, a still. Then File > Go to
+    projects; the Chicago Loop shadow's card, Open dataflow; its Bars chart
+    framed, not run, as the chart header test reads it; its Grammar tab, the
+    spec written in, Scenarios opened, the row reading Inputs 3, Scenarios 5,
+    Widgets 3; a still.
+
+    Replaces main-d0c26b4's chip-preview (343x296, the tooltip close-up
+    interaction-vega-input-0-tag of test_chip_previews_e2e) and
+    pr1054-3c08f6d's inputs-lines and chart-header (526x350 crops of the
+    close-ups interaction-vega-chart-header of test_input_lines_e2e and
+    chicago-loop-shadow-towers-chart-header of test_chart_header_e2e)."""
+
+    name = "chips"
+    take_seconds = 480.0
+    VEGA = "interaction-vega"
+    CHART, POOL = "node12", "3a98c743-bee9-492a-b1ce-dbc17be97f14"
+    LOOP = "Chicago Loop shadow with towers removed or edited"
+    #: The Vega-Lite package's Bars, "Mean accumulated shadow".
+    LOOP_CHART = "d0e547ba-e7d6-52e1-9c0e-f047443b715c"
+    PREVIEW, LINES, HEADER = "scenarios/chip-preview", "scenarios/input-lines", "scenarios/chart-header"
+    #: What the input_0 tag's preview says once it has read the pool.
+    SAYS = ["from Data Pool", "79 rows", "3 columns", "GeoDataFrame", "EPSG:3395", "MultiPolygon", "Adams", TAG_HOW]
+
+    def tag(self) -> str:
+        return in_pane(self.CHART, '[data-widget-strip] [data-input-tag="0"]')
+
+    def setup(self, page, ctx) -> None:
+        from ..utils import dismiss_toasts
+
+        sign_in(page, ctx)
+        open_dataflow(page, ctx, project_id(ctx, self.VEGA), [self.CHART, self.POOL])
+        run_all(page, [(self.POOL, "curio.builtin/data-pool"), (self.CHART, "curio.builtin/vis-vega")],
+                timeout_ms=180000)
+        dismiss_toasts(page)
+
+    def record(self, d) -> None:
+        chart, tag = self.CHART, self.tag()
+        # No drawn wait: the Grammar tab takes the chart's place.
+        self.frame(d, chart, "the chart")
+        self.open_tab(d, chart, "grammar", "the chart")
+        self.open_category(d, chart, "inputs", "the chart", has=tag)
+        d.move(T(tag, "input_0's tag"), name="rest on input_0's tag until its preview reads the pool",
+               wait={"check": "tooltip_reads", "args": {"target": tag, "parts": self.SAYS}, "limit": 20, "cut": True},
+               hold=REST)
+        d.cut("no_toast", name="no toast (chip preview)", limit=30)
+        d.still(self.PREVIEW, {"node": node_box(chart), "tag": tag, "tooltip": TIP}, name=f"still {self.PREVIEW}")
+
+        self.rest(d, "off input_0's tag")
+        expand = in_pane(chart, '[data-widget-strip] [data-input-line="0"] > button')
+        d.click(T(expand, "input_0's expander"), name="open input_0's columns",
+                wait=("columns_open", {"node": chart, "slot": 0, "about": r"from Data Pool: \d+ columns?",
+                                       "has": ["geometry", "accessibility", "neighborhood_name"]}),
+                hold=HOLD_OPENED)
+        d.wait("pane_holds", args={"node": chart, "text": '"neighborhood_name"'}, name="the chart's spec written in")
+        self.shoot(d, self.LINES, {"node": node_box(chart)}, node=chart)
+
+        self.back_to_projects(d, self.LOOP)
+        self.open_from_projects(d, self.LOOP, [self.LOOP_CHART])
+        loop = self.LOOP_CHART
+        self.frame(d, loop, "the Bars chart")
+        self.open_tab(d, loop, "grammar", "the Bars chart")
+        d.cut("pane_holds", args={"node": loop, "text": '"[!! inputs !!]"'}, name="the Bars chart's spec written in",
+              limit=45)
+        self.open_category(d, loop, "scenarios", "the Bars chart",
+                           has=in_pane(loop, '[data-widget-strip] [data-strip-chips="scenarios"] [data-scenario-input="1"]'))
+        d.wait("strip_reads", args={"node": loop, "row": ["Inputs 3", "Scenarios 5", "Widgets 3"], "open": "scenarios"},
+               name="the row reads Inputs 3, Scenarios 5, Widgets 3")
+        self.shoot(d, self.HEADER, {"node": node_box(loop)}, node=loop)
+
+    def check_columns_open(self, page, args):
+        """Input *slot*'s list open under its line: its columns, *has* among
+        them, the line saying *about* (a pattern)."""
+        node, slot = args["node"], args.get("slot", 0)
+        got = page.evaluate(COLUMNS_JS, {"pane": pane_of(node), "slot": str(slot)})
+        if not got or got["expanded"] != "true":
+            return NotYet(f"input_{slot}'s line reads {got}")
+        missing = [c for c in args.get("has") or [] if c not in got["columns"]]
+        if missing or not got["columns"]:
+            return NotYet(f"its list shows {got['columns']}, not {missing}")
+        if args.get("about") and not re.fullmatch(args["about"], got["about"] or ""):
+            return NotYet(f"its line says {got['about']!r}")
+        return self.held(page, f"columns {node}", in_pane(node, f'[data-widget-strip] [data-input-columns="{slot}"]'))
+
+
+SCENES_E = {scene.name: scene for scene in (NodeSettings, SimpleView, Widgets, Chips)}
