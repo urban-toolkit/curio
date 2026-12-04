@@ -17,6 +17,20 @@ connection):
   node, run 1's code put back after run 2 (provenance/node-runs), and
   version 8 put back after version 12, its branch open (provenance/branch).
 
+Run 11, stills only (1920x1200 CSS), each made in setup as the 1x tour made
+it: heat (example 09's results), catalogs (example 17 cut, its agents
+attached), scenarios (example 06's frames, change map, a collapsed box and
+the drawer's In project tab), scenariocatalog (the Scenario Catalog page and
+a scenario's details), scenariodrawer (Browse all searched for Elm Grove),
+selectiontag (a ZIP code picked through a selection tag) and
+nodefromfunction (New node from a Python function).
+
+Run 13, the Crown Heights build (1280x752, scripted agents), each a
+walkthroughs/crown_heights.py clip done with real events: its first version
+(Dataflow Builder's plan, solved), the Map Editor's tower (Node Builder),
+the plot and the added map (a second plan), and the dashboard's two
+seasons.
+
 Each scene's docstring says its steps, its clip windows and stills, and what
 the draft is unsure of: the dry run's questions. A step whose name starts
 with STAND-IN does in its check, off camera, what the driver cannot do with
@@ -138,6 +152,28 @@ class Common(Scene):
         if not page.evaluate(SHOWN_JS, sel):
             return NotYet(f"{sel} shows nothing")
         return self.steady(page, args["sel"], args["sel"], held=args.get("held", 0.0))
+
+    def check_visible(self, page, args):
+        """*sel* (any Playwright selector, ``%%role%%`` filled) visible, with
+        *says* in its words when given, its box the same on two reads."""
+        loc = page.locator(base.fill(args["sel"], self.ids)).first
+        if not loc.count() or not loc.is_visible():
+            return NotYet(f"{args['sel']} is not visible")
+        if args.get("says") and args["says"] not in (loc.inner_text() or ""):
+            return NotYet(f"{args['sel']} does not say {args['says']!r}")
+        box = loc.bounding_box()
+        settled = self.settled(f"visible {args['sel']}", box and [round(v) for v in box.values()],
+                               held=args.get("held", 0.0))
+        return box if settled else settled
+
+    def check_scenario_drawer_open(self, page, args):
+        """The Scenario Catalog drawer open, at least *cards* scenario cards
+        listed, its panel still."""
+        cards = page.locator(f'{OPEN_SCENARIO_DRAWER} [data-testid^="scenario-card-"], '
+                             f'{OPEN_SCENARIO_DRAWER} article[data-scenario-key]').count()
+        if cards < args.get("cards", 1):
+            return NotYet(f"the Scenario Catalog drawer lists {cards} scenario cards")
+        return self.steady(page, "scenario drawer", f"{OPEN_SCENARIO_DRAWER} aside")
 
     def check_saved(self, page, args):
         """File > Save done: the menus closed, the save icon reads saved, and
@@ -969,14 +1005,6 @@ class CrownHeights(Common):
             return NotYet(str(exc)[:300])
         return True
 
-    def check_scenario_drawer_open(self, page, args):
-        """The Scenario Catalog drawer open on its In project tab, the
-        scenario cards listed, its panel still."""
-        cards = page.locator(f'{OPEN_SCENARIO_DRAWER} [data-testid^="scenario-card-"]').count()
-        if cards < args.get("cards", 1):
-            return NotYet(f"the Scenario Catalog drawer lists {cards} scenario cards")
-        return self.steady(page, "scenario drawer", f"{OPEN_SCENARIO_DRAWER} aside")
-
     def check_define_at(self, page, args):
         """Define scenario's panel at its step *step*, the Scenario Catalog
         drawer gone, the panel still."""
@@ -1393,6 +1421,521 @@ SAME_TAB_SCRIPT = r"""document.addEventListener('click', (event) => {
 }, true);"""
 
 
+# --- run 11: home, SCOUT and scenario stills (1920x1200 CSS) ---------------------------
+
+EX09 = "Heterogeneous data + linked views"
+EX09_MAP = "6c4aa6a8-45eb-480e-bb3d-3fd54d13325b"
+#: Example 09's results, right of its Weather nodes: the share over 65, the
+#: map, the boxplot and the scatter.
+EX09_RESULTS = ("35bd75ce-005e-40e1-9172-7caef9ccf046", EX09_MAP, "3334485c-50ad-4adf-9574-45f8a9704860",
+                "bcded943-0536-4d5b-adeb-e51dfc28afba")
+EX17 = "Autark GeoDataFrame maps"
+EX17_FILE = "17-autark-geodataframe-maps.json"
+EX17_LOADER, EX17_TRANSFORM = "b4bf489f-0c68-5c14-9461-ba8bfa2bb5c0", "7651188c-d864-5de0-acde-54376c0be3a0"
+EX17_MAP, EX17_CHART = "82f3f32b-33f8-5ead-abdf-d3fc43edd0cc", "b5bf05fa-42ff-577f-9b2e-ca62a0e625cc"
+EX17_ZIPS_MAP = "eb39411d-d742-52c8-93aa-1424997ead25"
+#: The 1x tour's cut of example 17 for home/catalogs: four nodes where it put
+#: them, under its name, and the agents it attached.
+CATALOGS_FLOW = "Downtown Chicago ZIPs"
+CATALOGS_AT = {EX17_LOADER: (0, 260), EX17_TRANSFORM: (640, 260), EX17_MAP: (1280, 0), EX17_CHART: (1280, 520)}
+CATALOGS_AGENTS = (("agent.curio.dataset-finder@1", "node", EX17_LOADER),
+                   ("agent.curio.node-builder@1", "node", EX17_TRANSFORM),
+                   ("agent.curio.researcher@1", "node", EX17_MAP),
+                   ("agent.curio.node-builder@1", "connection", None),
+                   ("agent.curio.dataflow-builder@1", "canvas", None),
+                   ("agent.curio.researcher@1", "canvas", None))
+EX06 = "Back Bay road sunlight when buildings change"
+EX06_SCENARIOS = {"s-baseline": ("whatif-baseline-compute", "whatif-baseline-map", "whatif-baseline-roads"),
+                  "s-twice": ("whatif-modified-compute", "whatif-modified-map", "whatif-modified-roads"),
+                  "s-towers": ("whatif-towers-edit", "whatif-towers-buildings", "whatif-towers-compute",
+                               "whatif-towers-map", "whatif-towers-roads")}
+EX06_MAPS = ("whatif-baseline-map", "whatif-modified-map", "whatif-towers-map", "whatif-difference-map")
+#: The box the stills frame their nodes in, as the 1x tour framed them.
+STILL_BOX = (230, 140, 1870, 1160)
+#: The Scenario Catalog drawer's scrim, over the canvas beside it: where a
+#: pointer rests off the drawer's cards (ScenarioCatalogDrawer.tsx names it
+#: so, not Dismiss as HeaderDrawer names its own).
+SCENARIO_SCRIM = f'{OPEN_SCENARIO_DRAWER} > button[aria-label="Close scenario catalog"]'
+#: The 1x tour's dataflows for the drawer's Browse all, as
+#: test_scenario_catalog_drawer_e2e.py seeds them.
+ELM_GROVE = {"Elm Grove heat": [("Cool roofs", "#3567c7"), ("Street trees", "#2f8f4a")],
+             "Elm Grove flood": [("Levee", "#e86a3c")]}
+#: The selection tag's reader, as the 1x tour wrote it.
+PICKED_CODE = ('picked = \nzips = input_0[input_0["zip"].isin(picked)]\nprint("Picked:", ", ".join(zips["zip"]))\n'
+               "return zips\n")
+#: The reader, found in a still's box by its tag's state, the same in both
+#: takes (its id is not).
+READER = '.react-flow__node:has([data-selection-state="zips"])'
+FUNCTION_CHOICE = "model.scout.deep-umbra@1|deep_umbra|season_factor"
+FROM_FUNCTION = "[data-node-from-function]"
+SEASON = f'{FROM_FUNCTION} [data-function-parameter="season"]'
+PACKAGE_NAME = f"{FROM_FUNCTION} #node-from-function-new-package-name"
+
+
+def elm_grove_spec(name: str, scenarios: list) -> dict:
+    """test_scenario_catalog_drawer_e2e._spec: a chain of code nodes, a step
+    a scenario, each scenario holding its step, in one set named after the
+    dataflow."""
+    steps = [f"step{i}" for i in range(len(scenarios))]
+    chain = ["load", *steps]
+    node = {"type": "curio.builtin/python-computation", "y": 0, "content": "return 1", "in": "DEFAULT",
+            "out": "DEFAULT", "goal": "", "metadata": {"keywords": []}}
+    return {"dataflow": {
+        "name": name, "task": "", "timestamp": 1789193389280, "provenance_id": name,
+        "nodes": [{**node, "id": node_id, "x": 400 * i} for i, node_id in enumerate(chain)],
+        "edges": [{"id": f"e-{a}-{b}", "source": a, "target": b, "sourceHandle": "out", "targetHandle": "in"}
+                  for a, b in zip(chain, chain[1:])],
+        "scenarioSets": [{"id": "set", "name": name}],
+        "scenarios": [{"id": f"s{i}", "name": scenario, "color": color, "nodes": [steps[i]], "set": "set"}
+                      for i, (scenario, color) in enumerate(scenarios)],
+    }}
+
+
+class Stills(Common):
+    """Run 11's scenes: stills at 1920x1200 CSS, their content made in setup
+    off camera, as the 1x tour made it; their steps the clicks a still needs
+    and a pointer resting where it shows no hover."""
+
+    css = base.STILL_CSS
+    video = False
+    take_seconds = 600.0
+
+    def example(self, page, ctx, name: str, nodes) -> str:
+        """A fresh account's copy of the example *name*, opened; its id."""
+        safe_username(ctx)
+        sign_in(page, ctx)
+        project = project_id(ctx, name)
+        self.state["api"] = (ctx.backend, ctx.token, project)
+        open_dataflow(page, ctx, project, nodes)
+        return project
+
+    def run_and_draw(self, page, maps, *, timeout_ms: int = 600000) -> None:
+        """Run All, off camera, and each Autark map of *maps* drawn."""
+        from ..test_map_edits_e2e import _wait_for_map_drawn
+        from ..utils import require_webgpu
+
+        require_webgpu(page)
+        base.run_all(page, (), timeout_ms=timeout_ms)
+        for map_id in maps:
+            _wait_for_map_drawn(page, map_id, "the Run All")
+
+    def rest(self, d, tgt=None, at=(0.5, 0.5)) -> None:
+        """The pointer where it shows no hover: the page's bare spot (on a
+        canvas its empty pane), or *tgt*."""
+        d.move(tgt or base.BARE, at=at, name="the pointer where it shows no hover", hold=HOLD_RESULT)
+
+
+class Heat(Stills):
+    """Example 09 run, its results framed: the share over 65, the map, the
+    boxplot and the scatter, right of its Weather nodes (home/weather).
+
+    Setup: a fresh account's copy of example 09, opened, Run All, its map
+    drawn, the four result nodes framed in the 1x tour's box.
+
+    Steps: the pointer on the bare canvas; still home/weather (each result
+    node boxed).
+
+    Open questions: the 1x tour moved the scatter beside the map first; the
+    plan says "on its Weather nodes", which may mean the whole dataflow.
+    """
+
+    name = "heat"
+
+    def setup(self, page, ctx) -> None:
+        from ..utils import dismiss_toasts
+
+        self.example(page, ctx, EX09, EX09_RESULTS)
+        self.run_and_draw(page, (EX09_MAP,))
+        frame(page, EX09_RESULTS, STILL_BOX)
+        dismiss_toasts(page)
+
+    def record(self, d) -> None:
+        self.rest(d)
+        d.still("home/weather", {f"node{k}": node_box(n) for k, n in enumerate(EX09_RESULTS, start=1)},
+                name="still of example 09's results")
+
+
+class CatalogsStill(Stills):
+    """Example 17 cut to four nodes (the loader, the ZIP codes' sizes, their
+    map and chart), the agents attached as the 1x tour attached them: on
+    three nodes, the connection into the chart and the canvas (home/catalogs).
+
+    Setup: a fresh account with its four agents; the cut made a dataflow of
+    its own (the testing stub-project route), the agents attached over the
+    API, opened, Run All, the map drawn, the four nodes framed.
+
+    Steps: the pointer on the bare canvas; still home/catalogs (each node
+    boxed).
+
+    Open questions: the 1x tour's chart spec was its own (area by ZIP code);
+    this cut keeps example 17's.
+    """
+
+    name = "catalogs"
+
+    def setup(self, page, ctx) -> None:
+        from ..utils import api_json, dismiss_toasts
+        from ..walkthroughs.steps import load_example_spec
+
+        safe_username(ctx)
+        base.account(page, ctx)
+        spec = load_example_spec(EX17_FILE)
+        flow = spec["dataflow"]
+        flow["name"] = CATALOGS_FLOW
+        flow["nodes"] = [{**n, "x": CATALOGS_AT[n["id"]][0], "y": CATALOGS_AT[n["id"]][1]}
+                         for n in flow["nodes"] if n["id"] in CATALOGS_AT]
+        flow["edges"] = [e for e in flow["edges"] if e["source"] in CATALOGS_AT and e["target"] in CATALOGS_AT]
+        made = api_json(f"{ctx.backend}/api/testing/stub-project", ctx.token, method="POST",
+                        payload={"username": ctx.username, "name": CATALOGS_FLOW, "spec": spec})
+        project = made["id"]
+        wires = [e["id"] for e in flow["edges"] if e["source"] == EX17_TRANSFORM and e["target"] == EX17_CHART]
+        assert wires, "example 17 has no connection from its transform to its chart"
+        for coord, kind, node_id in CATALOGS_AGENTS:
+            target = {"kind": kind, **({"targetId": node_id or wires[0]} if kind != "canvas" else {})}
+            api_json(f"{ctx.backend}/api/agents/projects/{project}/attachments", ctx.token, method="POST",
+                     payload={"coord": coord, "target": target})
+        self.state["api"] = (ctx.backend, ctx.token, project)
+        open_dataflow(page, ctx, project, list(CATALOGS_AT))
+        self.run_and_draw(page, (EX17_MAP,), timeout_ms=300000)
+        frame(page, list(CATALOGS_AT), (230, 190, 1870, 1110))
+        dismiss_toasts(page)
+
+    def record(self, d) -> None:
+        self.rest(d)
+        d.still("home/catalogs", {f"node{k}": node_box(n) for k, n in enumerate(CATALOGS_AT, start=1)},
+                name="still of the cut, its agents attached")
+
+
+class ScenariosStills(Stills):
+    """Example 06 with its scenario set: its three scenarios' frames
+    (scenarios/shadow-study), the map of the sunlight change
+    (scenarios/sunlight-change), Baseline collapsed into its box
+    (scenarios/collapsed) and the Scenario Catalog drawer's In project tab
+    on Twice as tall's card (scenarios/in-project).
+
+    Setup: a fresh account's copy of example 06, opened, Run All, its four
+    maps drawn, every node framed.
+
+    Steps: the pointer on the bare canvas; still shadow-study (the three
+    frames boxed); a fit onto the change map; still sunlight-change; a fit
+    onto Baseline's nodes; Baseline's Collapse; still collapsed (its box);
+    the Scenario Catalog button; the In project tab when it is not the one
+    shown; the pointer on the drawer's scrim; still in-project (Twice as
+    tall's card).
+
+    Open questions: the collapsed box at the fit's zoom may be small for
+    its 1260x960 crop; framing every node of example 06 in the 1x tour's
+    box may draw its frames small for shadow-study.
+    """
+
+    name = "scenarios"
+    take_seconds = 900.0
+
+    def setup(self, page, ctx) -> None:
+        from ..utils import dismiss_toasts
+
+        nodes = [n for members in EX06_SCENARIOS.values() for n in members]
+        self.example(page, ctx, EX06, EX06_MAPS)
+        self.run_and_draw(page, EX06_MAPS, timeout_ms=900000)
+        frame(page, page.evaluate(NODE_IDS_JS) or nodes, STILL_BOX)
+        dismiss_toasts(page)
+
+    def record(self, d) -> None:
+        self.rest(d)
+        d.still("scenarios/shadow-study", {s: f'[data-scenario-frame="{s}"]' for s in EX06_SCENARIOS},
+                name="still of the three scenarios' frames")
+        d.fit({"nodes": ["whatif-difference-map"], "maxZoom": 1.0, "padding": 0.1}, name="frame the change map")
+        self.rest(d)
+        d.still("scenarios/sunlight-change", {"node": node_box("whatif-difference-map")},
+                name="still of the sunlight change map")
+        d.fit({"nodes": list(EX06_SCENARIOS["s-baseline"]), "maxZoom": 1.0, "padding": 0.3},
+              name="frame Baseline's nodes")
+        d.click(T('[data-testid="scenario-collapse-s-baseline"]', "Baseline's Collapse"), name="collapse Baseline",
+                wait=("shown", {"sel": '[data-testid="scenario-box-s-baseline"]', "held": 0.3}), hold=HOLD_RESULT)
+        self.rest(d)
+        d.still("scenarios/collapsed", {"box": '[data-testid="scenario-box-s-baseline"]'},
+                name="still of Baseline collapsed")
+        d.click(T(base.CATALOGS.format("Scenario Catalog"), "Scenario Catalog"), name="open the Scenario Catalog",
+                wait=("scenario_drawer_open", {"cards": 3}), hold=HOLD_OPENED)
+        tab = f'{OPEN_SCENARIO_DRAWER} button:has-text("In project")'
+        if d.page.locator(tab).count() and d.page.locator(tab).first.get_attribute("aria-pressed") != "true":
+            d.click(T(tab, "In project"), name="the In project tab", wait=("scenario_drawer_open", {"cards": 3}),
+                    hold=HOLD_RESULT)
+        self.rest(d, T(SCENARIO_SCRIM, "beside the drawer"), at=(0.05, 0.9))
+        d.still("scenarios/in-project", {"card": f'{OPEN_SCENARIO_DRAWER} [data-testid="scenario-card-s-twice"]'},
+                name="still of Twice as tall's card")
+
+
+class ScenarioCatalogStills(Stills):
+    """The Scenario Catalog page with example 06's Baseline selected
+    (scenario-catalog/browse), then its details (scenario-catalog/details).
+
+    Setup: a fresh account (its examples seeded, example 06's scenarios
+    among them); the Scenario Catalog page (/catalog/scenarios), Baseline's
+    card listed.
+
+    Steps: Baseline's card clicked; the pointer on the page's bare spot;
+    still browse (the card boxed); its View details; the pointer on the
+    bare spot; still details (the dialog).
+
+    Open questions: a selected card shows only by its CSS module's class,
+    so the click's wait reads the card shown, not selected; the page's
+    other cards are the account's examples', in the page's order.
+    """
+
+    name = "scenariocatalog"
+
+    def setup(self, page, ctx) -> None:
+        safe_username(ctx)
+        sign_in(page, ctx)
+        project = project_id(ctx, EX06)
+        self.ids["ex06"] = project
+        page.goto(f"{ctx.frontend}/catalog/scenarios", wait_until="load")
+        page.locator(f'article[data-scenario-key="{project}/s-baseline"]').wait_for(state="visible", timeout=60000)
+
+    def record(self, d) -> None:
+        card = 'article[data-scenario-key="%%ex06%%/s-baseline"]'
+        d.click(T(card, "Baseline's card"), name="select Baseline", wait=("visible", {"sel": card, "held": 0.3}),
+                hold=HOLD_RESULT)
+        self.rest(d)
+        # A still's boxes are not filled in by role, and each take's copy of
+        # example 06 has an id of its own: only example 06 has an s-baseline.
+        d.still("scenario-catalog/browse", {"card": 'article[data-scenario-key$="/s-baseline"]'},
+                name="still of the catalog, Baseline selected")
+        d.click(T(f'{card} button:text-is("View details")', "View details"), name="View details",
+                wait=("visible", {"sel": base.MODAL, "held": 0.3}), hold=HOLD_OPENED)
+        self.rest(d)
+        d.still("scenario-catalog/details", {"dialog": base.MODAL}, name="still of Baseline's details")
+
+
+class ScenarioDrawerStill(Stills):
+    """The Scenario Catalog drawer's Browse all tab, searched for Elm Grove:
+    two scenarios under Elm Grove heat and one under Elm Grove flood
+    (scenario-catalog/drawer).
+
+    Setup: a fresh account; the two Elm Grove dataflows made as
+    test_scenario_catalog_drawer_e2e.py makes them; Elm Grove heat opened.
+
+    Steps: the Scenario Catalog button; Browse all; the search field
+    clicked and Elm Grove typed (three cards); Levee's card wheeled into
+    view when it is not whole; the pointer on the drawer's scrim; still
+    drawer (the drawer's panel).
+
+    Open questions: the e2e test also sorts by name, a native select the
+    driver cannot open; grouped by dataflow, the cards need no sort.
+    """
+
+    name = "scenariodrawer"
+
+    def setup(self, page, ctx) -> None:
+        from ..utils import api_json, dismiss_toasts
+
+        safe_username(ctx)
+        sign_in(page, ctx)
+        made = {name: api_json(f"{ctx.backend}/api/projects", ctx.token, method="POST",
+                               payload={"name": name, "spec": elm_grove_spec(name, scenarios), "outputs": []})["id"]
+                for name, scenarios in ELM_GROVE.items()}
+        self.ids.update(heat=made["Elm Grove heat"], flood=made["Elm Grove flood"])
+        open_dataflow(page, ctx, made["Elm Grove heat"], ["load"])
+        dismiss_toasts(page)
+
+    def record(self, d) -> None:
+        d.click(T(base.CATALOGS.format("Scenario Catalog"), "Scenario Catalog"), name="open the Scenario Catalog",
+                wait=("scenario_drawer_open", {"cards": 1}), hold=HOLD_OPENED)
+        d.click(T(f'{OPEN_SCENARIO_DRAWER} button:text-is("Browse all")', "Browse all"), name="Browse all",
+                wait=("visible", {"sel": f'{OPEN_SCENARIO_DRAWER} button[aria-pressed="true"]:text-is("Browse all")'}),
+                hold=HOLD_RESULT)
+        d.click(T(f'{OPEN_SCENARIO_DRAWER} input[placeholder^="Search scenarios"]', "Search scenarios"),
+                name="click into the search", hold=REST)
+        d.type("Elm Grove", name="type Elm Grove", wait=("cards_listed", {"count": 3}))
+        levee = f'{OPEN_SCENARIO_DRAWER} article[data-scenario-key="%%flood%%/s0"]'
+        seen = d.page.evaluate(IN_BODY_JS, {"sel": base.fill(levee, self.ids)})
+        self.notes["levee"] = seen
+        if seen and not seen["whole"]:
+            # Aimed at its foot: a reveal of a point already in view scrolls
+            # no farther and fails.
+            d.reveal(T(levee, "Levee's card"), at=(0.5, 0.92), name="down to Levee's card")
+        self.rest(d, T(SCENARIO_SCRIM, "beside the drawer"), at=(0.05, 0.9))
+        d.still("scenario-catalog/drawer", {"drawer": f"{OPEN_SCENARIO_DRAWER} aside"},
+                name="still of Browse all, searched for Elm Grove")
+
+    def check_cards_listed(self, page, args):
+        """The drawer lists *count* cards, the same on reads a poll apart."""
+        count = page.locator(f"{OPEN_SCENARIO_DRAWER} article[data-scenario-key]").count()
+        if count != args["count"]:
+            return NotYet(f"the drawer lists {count} cards, not {args['count']}")
+        return self.steady(page, "cards", f"{OPEN_SCENARIO_DRAWER} aside", held=0.3)
+
+
+class SelectionTag(Stills):
+    """A Python node reading example 17's ZIP codes, a selection tag on its
+    map by ZIP code in its code, one ZIP code picked on the map and the node
+    run (widgets/selection-tag).
+
+    Setup, as the 1x tour made it (its own helpers): a fresh account's copy
+    of example 17, run; a Python node dropped above the map, wired from the
+    loader, holding the picking code; Add selection on its Widgets tab
+    (view, id column and tag name), the tag dragged to its code's first
+    line; the map and the node framed; a ZIP code double-clicked on the map;
+    the node run.
+
+    Steps: the pointer on the bare canvas; still widgets/selection-tag (the
+    map and the reader boxed, the reader by its tag's state).
+
+    Open questions: Autark 5's picking (isClick) may take the double-click
+    otherwise; the 1x tour's helpers come from test_feature_tour_video.py
+    and test_selection_tags_e2e.py; the 1x tour placed the node at 1280x752
+    and this setup places it at 1920x1200, by the same numbers.
+    """
+
+    name = "selectiontag"
+    take_seconds = 720.0
+
+    def setup(self, page, ctx) -> None:
+        from ..test_feature_tour_video import _fit_nodes, _frame_nodes, _maps_ignore_the_pointer, _node_positions
+        from ..test_selection_tags_e2e import _drag_selection_tag_to_line_end, _open_tab, _panel
+        from ..utils import (connect_nodes, dismiss_toasts, drag_builtin_to_canvas, frame_node, mark_point,
+                             node_locator, run_node_and_wait, set_node_code)
+
+        self.example(page, ctx, EX17, (EX17_LOADER, EX17_ZIPS_MAP))
+        self.run_and_draw(page, (EX17_ZIPS_MAP,), timeout_ms=300000)
+        at = _node_positions(page)[EX17_ZIPS_MAP]
+        page.evaluate("([x, y]) => window.__curio_reactFlow.setViewport({ x: 300 - x, y: 650 - y, zoom: 1 })",
+                      [at[0], at[1]])
+        page.wait_for_timeout(800)
+        reader = drag_builtin_to_canvas(page, "#tile-python-computation", at=(300 + 645, 650 - 415))
+        _fit_nodes(page, [EX17_LOADER, reader])
+        dismiss_toasts(page)
+        with _maps_ignore_the_pointer(page):
+            connect_nodes(page, EX17_LOADER, reader)
+        frame_node(page, reader, zoom=1.0)
+        set_node_code(page, reader, PICKED_CODE)
+        _open_tab(page, reader, "widgets")
+        panel = _panel(page, reader)
+        panel.get_by_role("button", name="Add selection", exact=True).click()
+        panel.get_by_label("Selection view").select_option(EX17_ZIPS_MAP)
+        column = panel.get_by_label("Selection id column")
+        column.wait_for(state="visible", timeout=15000)
+        column.select_option("zip")
+        panel.get_by_label("Selection tag name").fill("zips")
+        panel.get_by_role("button", name="Add selection tag").click()
+        panel.locator('[data-selection-row="zips"]').wait_for(state="visible", timeout=10000)
+        _open_tab(page, reader, "code")
+        node_locator(page, reader).locator('[data-widget-strip] [data-strip-category="selections"]').dispatch_event(
+            "click")
+        _drag_selection_tag_to_line_end(page, reader, "zips")
+        page.wait_for_function(
+            "(id) => { const el = document.querySelector(`.react-flow__node[data-id=\"${id}\"] .monaco-editor`);"
+            " const eds = (window.monaco && window.monaco.editor.getEditors()) || [];"
+            " const ed = eds.find((e) => el && el.contains(e.getDomNode()));"
+            " return !!ed && ed.getValue().includes('[!! selection zips !!]'); }",
+            arg=reader, timeout=10000)
+        _frame_nodes(page, [EX17_ZIPS_MAP, reader], STILL_BOX, max_zoom=1.0)
+        point = mark_point(page, f"#autk-grammar-map-{EX17_ZIPS_MAP}", at=(0.3, 0.7))
+        assert point, "the map drew nothing to pick"
+        page.mouse.dblclick(point["x"], point["y"])
+        page.wait_for_function(
+            "(id) => { const el = document.querySelector(`.react-flow__node[data-id=\"${id}\"] "
+            "[data-selection-state=\"zips\"]`); return !!el && /^[0-9,]+ selected$/.test(el.textContent); }",
+            arg=reader, timeout=15000)
+        run_node_and_wait(page, reader, node_type=base.PYTHON_TYPE)
+        self.ids["reader"] = reader
+        dismiss_toasts(page)
+
+    def record(self, d) -> None:
+        self.rest(d)
+        d.still("widgets/selection-tag", {"map": node_box(EX17_ZIPS_MAP), "reader": READER},
+                name="still of the selection tag, a ZIP code picked")
+
+
+class NodeFromFunction(Stills):
+    """The Node Catalog drawer's New node from a Python function, for SCOUT
+    Shadow's season_factor, its season given by a text widget starting at
+    winter, into a new package (authoring-nodes/node-from-function).
+
+    Setup: a fresh account's empty dataflow named Shadow functions, opened.
+
+    Steps: the Node Catalog button; New node from a Python function;
+    STAND-IN select: the function (a native select); STAND-IN select: the
+    season given by a widget; Edit widget; the Widget default (empty, as a
+    new widget's is) clicked and winter typed; Save widget (its row says
+    Text, starting at winter); the new package's name (empty) clicked and
+    Shadow functions typed; when the dialog's body has scrolled, the wheel
+    back up to the Function list; the pointer on the page's bare spot;
+    still node-from-function (the dialog).
+
+    Open questions: the driver opens no native select, so the two choices
+    are stand-ins; whether the dialog's body scrolls at 1920x1200 (the 1x
+    tour sized its still to show it whole).
+    """
+
+    name = "nodefromfunction"
+
+    def setup(self, page, ctx) -> None:
+        from ..utils import api_json, dismiss_toasts
+
+        safe_username(ctx)
+        sign_in(page, ctx)
+        made = api_json(f"{ctx.backend}/api/testing/stub-project", ctx.token, method="POST",
+                        payload={"username": ctx.username, "name": "Shadow functions"})
+        open_dataflow(page, ctx, made["id"], [])
+        dismiss_toasts(page)
+
+    def record(self, d) -> None:
+        new = 'button:text-is("New node from a Python function")'
+        d.click(T(base.CATALOGS.format("Node Catalog"), "Node Catalog"), name="open the Node Catalog",
+                wait=("visible", {"sel": new, "held": 0.3}), hold=HOLD_OPENED)
+        d.click(T(new, "New node from a Python function"), name="New node from a Python function",
+                wait=("visible", {"sel": FROM_FUNCTION, "held": 0.3}), hold=HOLD_OPENED)
+        d.wait("pick_function", name="STAND-IN select: SCOUT Shadow's season_factor", limit=60)
+        d.wait("season_by_widget", name="STAND-IN select: the season given by a widget", limit=30)
+        d.click(T(f'{SEASON} button:text-is("Edit widget")', "Edit widget"), name="Edit widget",
+                wait=("visible", {"sel": f"{SEASON} [data-widget-form]", "held": 0.3}), hold=HOLD_RESULT)
+        d.click(T(f'{SEASON} [data-widget-form] [aria-label="Widget default"]', "Widget default"),
+                name="click into Widget default", hold=REST)
+        d.type("winter", name="type winter")
+        d.click(T(f'{SEASON} [data-widget-form] button:text-is("Save widget")', "Save widget"), name="Save widget",
+                wait=("visible", {"sel": SEASON, "says": "Text, starting at winter"}), hold=HOLD_RESULT)
+        d.click(T(PACKAGE_NAME, "New package name"), name="click into the new package's name", hold=REST)
+        d.type("Shadow functions", name="type Shadow functions",
+               wait=("typed", {"sel": PACKAGE_NAME, "text": "Shadow functions", "held": 0.2}))
+        scrolled = d.page.locator(f"{FROM_FUNCTION} [data-node-from-function-body]").evaluate("(el) => el.scrollTop")
+        self.notes["body_scrolled"] = scrolled
+        if scrolled:
+            d.reveal(T(f"{FROM_FUNCTION} #node-from-function-choice", "the Function list"), at=(0.5, 0.1),
+                     name="back up to the Function list")
+        self.rest(d)
+        d.still("authoring-nodes/node-from-function", {"dialog": FROM_FUNCTION}, name="still of the dialog")
+
+    def check_pick_function(self, page, args):
+        """STAND-IN: season_factor picked in the dialog's native select, and
+        its season's row shown."""
+        choice = page.locator(f"{FROM_FUNCTION} #node-from-function-choice")
+        if choice.locator(f'option[value="{FUNCTION_CHOICE}"]').count() == 0:
+            return NotYet("the function list holds no season_factor yet")
+        if choice.input_value() != FUNCTION_CHOICE:
+            choice.select_option(FUNCTION_CHOICE)
+        return self.check_visible(page, {"sel": SEASON})
+
+    def check_season_by_widget(self, page, args):
+        """STAND-IN: the season given by a widget, in its row's native
+        select; its Edit widget shown."""
+        use = page.locator(SEASON).get_by_label("What season is given")
+        if use.input_value() != "widget":
+            use.select_option("widget")
+        return self.check_visible(page, {"sel": f'{SEASON} button:text-is("Edit widget")'})
+
+    def check_typed(self, page, args):
+        """The field *sel* holds *text*, typed in full (React keeps no value
+        attribute to select by), the same on reads a poll apart."""
+        got = page.locator(args["sel"]).input_value()
+        if got != args["text"]:
+            return NotYet(f"{args['sel']} holds {got!r}, not {args['text']!r}")
+        return self.settled(f"typed {args['sel']}", got, held=args.get("held", 0.0))
+
+
 SCENES.update({scene.name: scene for scene in (ProvenanceGraphNavigation, ProvenanceRevert, ProvenanceStills,
                                                CrownHeightsFirstVersion, CrownHeightsMapEditor,
-                                               CrownHeightsPlotAndMap, CrownHeightsDashboard)})
+                                               CrownHeightsPlotAndMap, CrownHeightsDashboard,
+                                               Heat, CatalogsStill, ScenariosStills, ScenarioCatalogStills,
+                                               ScenarioDrawerStill, SelectionTag, NodeFromFunction)})
