@@ -1209,8 +1209,8 @@ def run_js_script(code, inputs, *, cwd, node_type, t0=None, node_modules=None):
         return f"'{url}'" if url else quoted_source
 
     # Rewrite static `import` statements to dynamic `await import()` calls
-    # so user code runs inside a CJS IIFE (--input-type=commonjs), which
-    # lets autk-db's eval'd Worker threads use require() without errors.
+    # so user code runs inside a CJS IIFE (--input-type=commonjs), where it
+    # can also call require().
     named_re = re.compile(
         r'^import\s+(.*?)\s+from\s+([\'"][^\'"]+[\'"])\s*;?\s*$', re.MULTILINE)
     bare_re  = re.compile(
