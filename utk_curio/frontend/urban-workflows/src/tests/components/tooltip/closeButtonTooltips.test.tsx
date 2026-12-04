@@ -8,6 +8,11 @@
  *   that name when the X closes or dismisses. An X that removes or detaches
  *   something is another control. Read with the TypeScript parser, as
  *   noOtherTooltips.test.ts reads the code.
+ * - A library's X: no part of react-bootstrap draws its own X, which takes no
+ *   tooltip. A toast's header draws one unless its `closeButton` is false; a
+ *   dialog's or a side panel's header draws one when its `closeButton` is on,
+ *   an alert when it is dismissible; a `CloseButton` is one. The toast turns
+ *   its header's X off and draws its own.
  * - On screen: the X of a drawer's header and of a browse page's details
  *   drawer open their tooltips below them, since under the top bar one above
  *   would lie over the account's Sign out and take its click; a dialog's X
@@ -122,9 +127,58 @@ function xButtons(file: string, text: string): { xs: number; found: XFinding[] }
   return { xs, found };
 }
 
+/**
+ * The parts of react-bootstrap that draw an X of their own, by the names they
+ * are imported as, and the prop that turns it on, with whether the part draws
+ * it when that prop is left out. A `CloseButton` is that X on its own.
+ */
+const LIBRARY_XS = new Map<string, { prop: string; byDefault: boolean }>([
+  ["Toast.Header", { prop: "closeButton", byDefault: true }],
+  ["ToastHeader", { prop: "closeButton", byDefault: true }],
+  ["Modal.Header", { prop: "closeButton", byDefault: false }],
+  ["ModalHeader", { prop: "closeButton", byDefault: false }],
+  ["Offcanvas.Header", { prop: "closeButton", byDefault: false }],
+  ["OffcanvasHeader", { prop: "closeButton", byDefault: false }],
+  ["Alert", { prop: "dismissible", byDefault: false }],
+]);
+
+/** Whether *part*, a `CloseButton` or a part LIBRARY_XS names, draws its X. Only a literal false turns it off. */
+function drawsAnX(part: ts.JsxOpeningLikeElement, source: ts.SourceFile): boolean {
+  const switchedBy = LIBRARY_XS.get(part.tagName.getText(source));
+  // A CloseButton is the X itself.
+  if (!switchedBy) return true;
+  const prop = attribute(part, switchedBy.prop, source);
+  if (!prop) return switchedBy.byDefault;
+  const value = prop.initializer;
+  const expression = value && ts.isJsxExpression(value) ? value.expression : value;
+  return expression?.kind !== ts.SyntaxKind.FalseKeyword;
+}
+
+/** How many parts of react-bootstrap that can draw an X *text*, the file *file*, holds, and where each that does is. */
+function libraryXs(file: string, text: string): { parts: number; drawn: string[] } {
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const drawn: string[] = [];
+  let parts = 0;
+  const visit = (node: ts.Node): void => {
+    if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
+      const tag = node.tagName.getText(source);
+      if (tag === "CloseButton" || LIBRARY_XS.has(tag)) {
+        parts += 1;
+        if (drawsAnX(node, source)) {
+          drawn.push(`${relative(file)}:${source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1}`);
+        }
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return { parts, drawn };
+}
+
 describe("every X that closes or dismisses says its name on hover", () => {
   const files = tsxFiles();
   const results = files.map((file) => ({ file: relative(file), ...xButtons(file, fs.readFileSync(file, "utf8")) }));
+  const library = files.map((file) => ({ file: relative(file), ...libraryXs(file, fs.readFileSync(file, "utf8")) }));
 
   test("reads the app's code, and finds its Xs", () => {
     // A guard on the guard: if the walk stopped short, the rule below would pass.
@@ -162,6 +216,48 @@ describe("every X that closes or dismisses says its name on hover", () => {
 
   test("each X is named, and its tooltip says that name", () => {
     expect(results.flatMap((result) => result.found)).toEqual([]);
+  });
+
+  test("reads the parts of react-bootstrap that can draw an X, the toast's header among them", () => {
+    // A guard on the guard, as above: a walk that missed them would let the
+    // rule below pass.
+    expect(library.filter((result) => result.parts > 0).map((result) => result.file)).toEqual(
+      expect.arrayContaining(["providers/ToastProvider.tsx"]),
+    );
+  });
+
+  test("finds each part of react-bootstrap that draws an X, and none turned off", () => {
+    const probe = [
+      "const a = <Toast.Header><strong>Error</strong></Toast.Header>;",
+      "const b = <Toast.Header />;",
+      "const c = <Toast.Header closeButton={false}>Error</Toast.Header>;",
+      "const d = <Toast.Header closeButton>Saved</Toast.Header>;",
+      "const e = <Modal.Header closeButton>Details</Modal.Header>;",
+      "const f = <Modal.Header>Details</Modal.Header>;",
+      "const g = <Offcanvas.Header closeButton={open} />;",
+      "const h = <CloseButton onClick={close} />;",
+      'const i = <Alert variant="danger" dismissible onClose={hide}>Failed</Alert>;',
+      'const j = <Alert variant="info">Saved</Alert>;',
+      "const k = <ModalHeader closeButton={true}>Details</ModalHeader>;",
+    ].join("\n");
+    expect(libraryXs(path.join(SRC, "probe.tsx"), probe)).toEqual({
+      parts: 11,
+      drawn: [
+        "probe.tsx:1",
+        "probe.tsx:2",
+        "probe.tsx:4",
+        "probe.tsx:5",
+        "probe.tsx:7",
+        "probe.tsx:8",
+        "probe.tsx:9",
+        "probe.tsx:11",
+      ],
+    });
+  });
+
+  test("no part of react-bootstrap draws an X, which says nothing on hover", () => {
+    // Turn the part's own X off and draw one that says its name, as the toast does.
+    expect(library.flatMap((result) => result.drawn)).toEqual([]);
   });
 });
 
