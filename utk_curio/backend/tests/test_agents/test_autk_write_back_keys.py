@@ -5,15 +5,13 @@ A pass of any kind keeps its result in autk-db with ``writeBack``, and a source
 with ``after: 'compute'`` runs once the passes have run, so it reads what they
 kept there. So the ``autark`` skill gives both keys in the schema's words, the
 reply schema a provider holds a reply to keeps both, in both flavors, and the
-agents' document check takes both. What the grammar's run refuses in a
-document its schema takes, the check refuses in the grammar's words: a source
-after compute that reads a table a pass writes without ``writeBack``, and an
-``after`` other than ``'compute'``. A heatmap's ``groupBy`` entry with no
-``aggregateFn``, which the skill says every entry names and the reply schema
-requires, in both flavors, is refused by the grammar's schema since 5.7.0, so
-the check refuses it in the schema's words; the grammar's run still refuses it
-in its own. Everything is imported inside each test, so a checkout without it
-fails each test on its own.
+agents' document check takes both. What the grammar's run refuses, the check
+refuses first, in the words the node's run says: a source after compute that
+reads a table a pass writes without ``writeBack``, an ``after`` other than
+``'compute'``, and a heatmap's ``groupBy`` entry with no ``aggregateFn``, which
+the skill says every entry names, the reply schema requires, in both flavors,
+and grammar 5.7.0's schema requires too. Everything is imported inside each
+test, so a checkout without it fails each test on its own.
 """
 from __future__ import annotations
 
@@ -59,6 +57,15 @@ REFUSED = [
         'Data source 0 (join) runs after compute and reads "blocks", which compute pass 0 writes without '
         'writeBack, so autk-db holds "blocks" without that pass\'s result. Set writeBack: true on the pass.',
         id="a-source-after-compute-reading-a-table-no-pass-kept",
+    ),
+    pytest.param(
+        {"data": [{"type": "heatmap", "outputTableName": "heat", "joinDataRef": "input_0",
+                   "near": {"distance": 500}, "grid": {"rows": 2, "columns": 2},
+                   "groupBy": [{"column": "*", "aggregateFn": "count"}, {"column": "severity"}]}],
+         "map": {"layerRefs": [{"dataRef": "heat", "getFnv": "count.input_0"}]}},
+        'Heatmap "heat": the groupBy entry for column "severity" has no aggregateFn to combine the rows near a cell, '
+        "and a cell holds one value; use sum, avg, count, min, max or weighted.",
+        id="a-heatmap-entry-without-an-aggregate",
     ),
 ]
 
@@ -115,32 +122,6 @@ def test_a_source_after_compute_is_told_when_its_after_names_no_phase():
     document = {"data": [{"type": "csv", "outputTableName": "t", "csvObject": [["a"], [1]], "after": "map"}]}
     assert _grammar_refusal(document) == (
         "Data source 0 (csv): after must be 'compute', the one phase a source runs after, not \"map\"."
-    )
-
-
-def test_a_heatmap_entry_without_an_aggregate_is_refused_in_the_grammars_words():
-    """autk-grammar 5.7.0's schema requires a heatmap entry's ``aggregateFn``,
-    so the check refuses an entry without one in the schema's words, the
-    field's own description, taken from the vendored schema. The grammar's
-    run refuses it too, in its own words, which ``autk_grammar_refusal`` gives."""
-    from utk_curio.backend.app.agents.domain import contracts
-    from utk_curio.backend.app.agents.domain import document_validation as dv
-
-    document = {"data": [{"type": "heatmap", "outputTableName": "heat", "joinDataRef": "input_0",
-                          "near": {"distance": 500}, "grid": {"rows": 2, "columns": 2},
-                          "groupBy": [{"column": "*", "aggregateFn": "count"}, {"column": "severity"}]}],
-                "map": {"layerRefs": [{"dataRef": "heat", "getFnv": "count.input_0"}]}}
-    heatmap = contracts._definition(contracts.load_autk_schema(), "HeatmapSourceSpec")
-    entry = heatmap["properties"]["groupBy"]["items"]
-    assert "aggregateFn" in entry["required"], entry
-    described = entry["properties"]["aggregateFn"]["description"]
-
-    verdict = dv.validate(AUTK, json.dumps(document))
-    assert verdict["status"] == dv.STATUS_INVALID, verdict
-    assert f'data[0].groupBy[1]: missing "aggregateFn" ({described})' in verdict["detail"], verdict["detail"]
-    assert _grammar_refusal(document) == (
-        'Heatmap "heat": the groupBy entry for column "severity" has no aggregateFn to combine the rows near a cell, '
-        "and a cell holds one value; use sum, avg, count, min, max or weighted."
     )
 
 
