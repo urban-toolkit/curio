@@ -15,9 +15,9 @@
  * compute pass reads a table's features, and a raster has none of its own,
  * so a pass over a raster is refused (contracts/autkGrammar
  * `autkRasterPassProblem`). The map then reads
- * the raster by `getRaster`, at its own extent, outlined so autk-map can place
- * a map that starts with it (`framedRaster`), its bands named as they were
- * made (`withBandLabels`). The grammar colors a raster's
+ * the raster by `getRaster`, at its own extent, by which autk-map places a map
+ * that starts with it, its bands named as they were made (`withBandLabels`).
+ * The grammar colors a raster's
  * cells in its layer's scheme; Curio hands it every raster layer with every
  * cell that has a value opaque (`withOpaqueRasters`), the base-map layers a map
  * lists after a raster as plain geometry, which autk-map then draws over it
@@ -181,27 +181,6 @@ export const RASTER_EXPORT_MISSING =
     'Autark cannot draw this raster: this autk-db build has no getRaster, '
     + "and Curio's raster loader (adapters/node/autkRasters.ts) has to follow it.";
 
-/**
- * A raster collection as the grammar's map is handed it: `features[0]` is the
- * raster, untouched, and a second feature outlines its extent. autk-map places
- * a map by the geometry of the first collection it loads, and a raster has
- * none, so a map that starts with a raster would otherwise sit around (0, 0),
- * thousands of kilometres from the raster. The outline is for that alone: it
- * is never handed on to another node, and the raster layer reads `features[0]`.
- */
-export function framedRaster(collection: any): any {
-    const [minX, minY, maxX, maxY] = collection.bbox;
-    const outline = {
-        type: 'Feature',
-        geometry: {
-            type: 'Polygon',
-            coordinates: [[[minX, minY], [maxX, minY], [maxX, maxY], [minX, maxY], [minX, minY]]],
-        },
-        properties: {},
-    };
-    return { ...collection, features: [collection.features[0], outline] };
-}
-
 /** The rasters Curio loaded into a database, and the database's own reads it wraps. */
 const SERVED_RASTERS = Symbol.for('curio.autk.servedRasters');
 
@@ -211,7 +190,7 @@ function workspaceOfDb(db: any): string | undefined {
 }
 
 type ServedRasters = {
-    /** Each raster Curio loaded, framed, by its key: its workspace and its table (`autkTableKey`). */
+    /** Each raster Curio loaded, by its key: its workspace and its table (`autkTableKey`). */
     rasters: Map<string, any>;
     /** The database's own `getRaster`, which reads a raster from its store. */
     getRaster: ((name: string, ...rest: any[]) => Promise<any>) | null;
@@ -230,7 +209,7 @@ function readRaster(db: any, table: string): Promise<any> {
 /**
  * Answer the grammar's reads of a raster Curio loaded, `getRaster` (how its
  * map reads a raster table) and `getLayer`, with the raster's own collection,
- * framed, as it was read right after loading. autk-db's `getLayer` gives a
+ * as it was read right after loading. autk-db's `getLayer` gives a
  * raster the workspace's extent once any layer with geometry has set one,
  * which stretches the raster over that layer's extent instead, and its
  * `getRaster` reads a store the whole page shares (see `oneRasterAtATime`),
@@ -263,7 +242,7 @@ function serveRaster(db: any, table: string, collection: any, workspace?: string
         served = { rasters, getRaster };
         db[SERVED_RASTERS] = served;
     }
-    served.rasters.set(autkTableKey(autkWorkspaceOf({ workspace }), table), framedRaster(collection));
+    served.rasters.set(autkTableKey(autkWorkspaceOf({ workspace }), table), collection);
 }
 
 /**
