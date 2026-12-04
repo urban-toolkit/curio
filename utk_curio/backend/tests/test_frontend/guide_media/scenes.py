@@ -941,7 +941,7 @@ class Autark(Scene):
     FRAME = (180, 110, 1265, 735)
 
     def setup(self, page, ctx) -> None:
-        from ..utils import brush_area, dismiss_toasts, settled_viewport
+        from ..utils import brush_area, dismiss_toasts
 
         sign_in(page, ctx)
         project = project_id(ctx, self.EXAMPLE)
@@ -953,10 +953,7 @@ class Autark(Scene):
         while not self.map_drawn(page):
             assert time.monotonic() < deadline, "the map shows nothing drawn in its middle within 60 s"
             time.sleep(0.5)
-        framed = page.evaluate(FRAME_JS, {"ids": nodes, "box": list(self.FRAME), "maxZoom": 1.0})
-        assert not framed.get("error"), f"the nodes could not be framed: {framed}"
-        ctx.notes["zoom"] = framed.get("zoom")
-        settled_viewport(page)
+        ctx.notes["zoom"] = frame(page, nodes, self.FRAME).get("zoom")
         dismiss_toasts(page)
         self.state["map_before"] = self.map_picture(page)
 
@@ -1163,10 +1160,8 @@ class Build(Scene):
                 wait={"check": "node_done", "args": {"role": "loader"}, "limit": 180}, hold=HOLD_OPENED)
         d.click(T(node("python", PLAY), "the Python node's Play"), name="play the Python node",
                 wait={"check": "node_done", "args": {"role": "python"}, "limit": 180}, hold=HOLD_OPENED)
-        d.click(T(MENU.format("File"), "File menu"), name="open the File menu", wait=("menu_open", {"label": "File"}),
-                hold=HOLD_OPENED)
-        d.click(T(menu_item("Save dataflow"), "Save dataflow"), name="File > Save dataflow",
-                wait={"check": "saved_version", "args": {}, "limit": 60}, hold=HOLD_RESULT)
+        menu(d, "File", "Save dataflow", name="File > Save dataflow",
+             wait={"check": "saved_version", "args": {}, "limit": 60})
         d.wait("no_toast", name="the toasts gone")
 
     def check_node_dropped(self, page, args):
