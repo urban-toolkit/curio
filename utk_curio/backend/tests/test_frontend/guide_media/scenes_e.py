@@ -451,18 +451,19 @@ class CloseUps(Scene):
         return {"row": labels}
 
     def check_view_drawn(self, page, args):
-        """After a fit: node *node* done, its *kind* drawn where it now shows
-        (a map read off the screen, its camera tour over; a chart; Simple
-        View's cards with their images), and two pictures of the node in a
-        row the same."""
+        """After a fit: node *node* not running, its *kind* drawn where it
+        now shows (a map read off the screen, its camera tour over; a chart;
+        Simple View's cards with their images), and two pictures of the node
+        in a row the same. A view a run fed may read idle, never having run
+        itself: what it draws is the test."""
         node, kind = args["node"], args.get("kind", "chart")
         view = page.evaluate(VIEW_JS, node)
         if not view:
             return NotYet(f"no node {node} on the canvas")
         if view["status"] == "error":
             raise TakeFailed(f"{node} shows an error: {view['error']}")
-        if view["status"] not in (None, "done"):
-            return NotYet(f"{node} is {view['status']}")
+        if view["status"] == "running":
+            return NotYet(f"{node} is running")
         if kind == "map":
             if not view["map"]:
                 return NotYet(f"{node} shows no map canvas")
