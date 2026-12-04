@@ -372,8 +372,8 @@ def validate_autk_grammar(
     key autk-grammar 5 renamed, or a key a node does not run yet, is refused
     next, with the node's words too (``contracts.autk_key_problem``). A
     document the schema takes and the grammar's run refuses (a source after
-    compute that reads what a pass did not keep in autk-db, a heatmap entry
-    with no aggregate) is refused in the grammar's words
+    compute that reads what a pass did not keep in autk-db) is refused in the
+    grammar's words
     (``contracts.autk_grammar_refusal``). And the document must load, compute
     or draw something, and a map must list a layer (``_draws_nothing``).
     """

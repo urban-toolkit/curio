@@ -502,7 +502,8 @@ def autk_grammar_refusal(document: object) -> str | None:
     ``writeBack``, its ``outputTableName``, else its ``dataRef``, named with the
     first such pass. Then what its data adapter refuses as it builds a heatmap:
     a ``groupBy`` entry without ``aggregateFn``, which no aggregate combines
-    (autk-grammar 5.5.1). The sources in the order of ``data``."""
+    (autk-grammar 5.5.1), and which 5.7.0's schema refuses first. The sources
+    in the order of ``data``."""
     if not isinstance(document, dict):
         return None
     sources = _listed(document.get("data"))
@@ -644,10 +645,11 @@ def _drop_kind(schema: dict, node: object, key: str, value: str, seen: set[int])
         _drop_kind(schema, node["items"], key, value, seen)
 
 
-#: The keys autk-grammar's schema leaves optional where its run refuses an
+#: The keys autk-grammar's schema left optional where its run refuses an
 #: object without them, each by the definition that holds the object and the
 #: path to it there: a heatmap's ``groupBy`` entry names its ``aggregateFn``
-#: (autk-grammar 5.5.1, ``autk_grammar_refusal``).
+#: (autk-grammar 5.5.1, ``autk_grammar_refusal``), which 5.7.0's schema
+#: requires itself.
 AUTK_REQUIRED_KEYS: tuple[dict, ...] = (
     {"definition": "HeatmapSourceSpec", "path": ("groupBy", "items"), "key": "aggregateFn"},
 )
