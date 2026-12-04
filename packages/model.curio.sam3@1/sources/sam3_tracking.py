@@ -11,10 +11,12 @@ which the package names in ``dependencies.packages``).
 
 Its SAM 3 is Transformers' video model with two corrections
 (:class:`Sam3VideoModel`): it cleans its masks as SAM 3 does, on any device
-and with no library more, where Transformers cleans them only with the
-kernels library, which an isolated run cannot fetch and which has no build
-for this torch; and on a frame where SAM 3 drops an object that showed up for
-a moment, each other object keeps its own mask and score.
+and with no library more, and never asks the Hugging Face Hub for code nor
+runs code fetched from there, where Transformers cleans them only with the
+kernels library's cv-utils, compiled code it fetches from the Hub, which an
+isolated run or a stack without internet access cannot fetch and which has
+no build for this torch; and on a frame where SAM 3 drops an object that
+showed up for a moment, each other object keeps its own mask and score.
 """
 
 import colorsys
@@ -296,8 +298,9 @@ class Sam3VideoModel(TransformersSam3VideoModel):
     Face Hub, which has no build for the image's torch and none for a CPU,
     and an isolated run cannot fetch it; without it, it kept every detection
     and every hole and speck. Here it is done in torch, as cv-utils does it,
-    and while SAM 3 runs Transformers does not look for the library
-    (:func:`_without_the_kernels_library`).
+    and while SAM 3 works through a frame Transformers neither asks the Hub
+    for the library's code nor runs any it fetched before
+    (:func:`_setting_aside_the_kernels_library`).
 
     SAM 3's tracker gives each frame a mask and a score for each object it
     follows as the frame starts, in order. Transformers drops the objects the
@@ -360,10 +363,13 @@ class Sam3VideoModel(TransformersSam3VideoModel):
         """SAM 3 through one frame, each of its masks and scores paired with
         its own object; then the objects SAM 3 no longer follows are dropped,
         as Transformers drops them before it pairs them, and left out of the
-        frame's masks."""
-        masks, scores, metadata, tracker_scores = super()._det_track_one_frame(
-            inference_session=inference_session, frame_idx=frame_idx, reverse=reverse, streaming=streaming,
-        )
+        frame's masks. Transformers works through the frame as if it had found
+        no kernels library, whatever it found before
+        (:func:`_setting_aside_the_kernels_library`)."""
+        with _setting_aside_the_kernels_library():
+            masks, scores, metadata, tracker_scores = super()._det_track_one_frame(
+                inference_session=inference_session, frame_idx=frame_idx, reverse=reverse, streaming=streaming,
+            )
         following = set(metadata["obj_ids"])
         for object_id in [object_id for object_id in inference_session.obj_ids if object_id not in following]:
             inference_session.remove_object(object_id, strict=False)
@@ -394,6 +400,34 @@ def _without_the_kernels_library():
     finally:
         if not_looked_yet:
             transformers_module.cv_utils_kernel = None
+
+
+@contextlib.contextmanager
+def _setting_aside_the_kernels_library():
+    """While the block runs, have Transformers' SAM 3 go on as if it had
+    looked for the kernels library and found none, whatever it found before:
+    :class:`Sam3VideoModel` holds the block around each frame's work
+    (:meth:`Sam3VideoModel._det_track_one_frame`), where all of SAM 3's
+    clean-up runs, so it never asks the Hugging Face Hub for the library's
+    cv-utils, nor runs a cv-utils fetched from there, wherever it is run from.
+
+    Transformers 5.25 and later require the library, and Transformers' SAM 3
+    asks the Hub for cv-utils at its first clean-up unless its flag says it
+    looked already. Neither ``USE_HUB_KERNELS`` nor ``HF_HUB_OFFLINE`` stops
+    that: the one does not reach this lookup, and with the other the library
+    loads whatever cv-utils its cache holds. And a node runs in a process the
+    nodes after it may share, as the sandbox's without isolation, where a run
+    of Transformers' own SAM 3 may have fetched cv-utils already. So the block
+    sets the flag whatever it held, and puts back what it held once it ends,
+    whether it returns or raises: a process runs one node at a time, and the
+    block holds one frame's work."""
+    transformers_module = sys.modules[TransformersSam3VideoModel.__module__]
+    held = getattr(transformers_module, "cv_utils_kernel", None)
+    transformers_module.cv_utils_kernel = False
+    try:
+        yield
+    finally:
+        transformers_module.cv_utils_kernel = held
 
 
 def _kept_by_nms(scores, masks, iou_threshold):
