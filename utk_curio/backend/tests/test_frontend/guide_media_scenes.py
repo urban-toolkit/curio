@@ -47,6 +47,10 @@ SCENES += ("provenance-graph-navigation", "provenance-reverting-to-a-previous-ve
            "heat", "catalogs", "scenarios", "scenariocatalog", "scenariodrawer", "selectiontag", "nodefromfunction",
            "crown-heights-build-first-version", "crown-heights-build-scenarios", "crown-heights-build-map-editor",
            "crown-heights-build-plot-and-map", "crown-heights-build-dashboard")
+# Batch D's drafts, runs 15 to 17 (guide_media/scenes_d.py).
+SCENES += ("sideseeingobjects", "sideseeingblocks", "idotcrossings", "examplesstorage", "examplespytorch",
+           "examplesautark", "catalogscenarios", "catalogscenariosscout", "catalogmodels", "catalogdatasets",
+           "catalogdev")
 #: The first word of a dry run's guide_media.
 DRY = "dry"
 #: How long the scenes of one run may take in all: the job stops the

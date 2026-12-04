@@ -1480,3 +1480,7 @@ from .scenes_a import SCENES_A  # noqa: E402
 SCENES.update(SCENES_A)
 from . import scenes_b  # noqa: E402,F401  runs 7 to 9 add their scenes to SCENES
 from . import scenes_c  # noqa: E402,F401  runs 10, 11 and 13 add their scenes to SCENES
+# Batch D's drafts (runs 15 to 17) come last: that module imports this one.
+from .scenes_d import SCENES_D  # noqa: E402
+
+SCENES.update(SCENES_D)
