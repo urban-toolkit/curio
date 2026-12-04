@@ -236,7 +236,7 @@ export interface DrawnSize {
 
 /** Autark's sizes for the layer *table*: its pointSize and polylinesWidth, or its defaults (64, 12). */
 export function drawnSize(map: any, table: string | undefined): DrawnSize {
-  // The map a draw replaced has its layers as they were when it was registered.
+  // A map destroyed for the next draw has its layers as they were when it was registered.
   const info: any = table ? editMapLayer(map, table)?.layerRenderInfo : undefined;
   const positive = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v > 0;
   const byRoad = info?.polylinesWidthByComponent as ArrayLike<number> | undefined;

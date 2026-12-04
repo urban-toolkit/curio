@@ -175,22 +175,23 @@ function layersNow(map: any): any[] {
 }
 
 /**
- * What *map* held when it was registered, once a draw replaced it: its canvas
- * left the page. autk-map 5's destroy clears the map's layer manager, its
- * origin and its layers, and the overlay works on the map a draw replaced
- * until the next draw registers its own, so a click meanwhile still lands.
+ * What *map* held when it was registered, once its layer manager let it go.
+ * autk-map 5's destroy clears the layer manager, its origin and its layers,
+ * as the next draw starts, and the overlay works on the map that draw
+ * replaces until the draw registers its own, so a click meanwhile still
+ * lands. A map that still draws has an origin.
  */
-function heldWhenReplaced(map: any): { origin: [number, number] | null; layers: any[] } | undefined {
-  if (!map || typeof map !== "object" || map.canvas?.isConnected !== false) return undefined;
+function heldWhenCleared(map: any): { origin: [number, number] | null; layers: any[] } | undefined {
+  if (!map || typeof map !== "object" || originNow(map)) return undefined;
   return drawn.get(map);
 }
 
-/** Where *map* draws its layers from: its layer manager's origin, or the one it had if a draw replaced it. */
+/** Where *map* draws its layers from: its layer manager's origin, or the one it had before it was destroyed. */
 export function editMapOrigin(map: any): [number, number] | null {
-  return originNow(map) ?? heldWhenReplaced(map)?.origin ?? null;
+  return originNow(map) ?? heldWhenCleared(map)?.origin ?? null;
 }
 
-/** *map*'s layer whose id is *id*, as its layer manager finds it, or as it was if a draw replaced the map. */
+/** *map*'s layer whose id is *id*, as its layer manager finds it, or as it was before the map was destroyed. */
 export function editMapLayer(map: any, id: string): any {
   let layer: any;
   try {
@@ -198,7 +199,7 @@ export function editMapLayer(map: any, id: string): any {
   } catch {
     layer = undefined;
   }
-  return layer ?? heldWhenReplaced(map)?.layers.find((one) => one?.layerInfo?.id === id) ?? null;
+  return layer ?? heldWhenCleared(map)?.layers.find((one) => one?.layerInfo?.id === id) ?? null;
 }
 
 /** The id *mapId*'s map gives the layer that draws *table* (a titled layer goes by its title). */

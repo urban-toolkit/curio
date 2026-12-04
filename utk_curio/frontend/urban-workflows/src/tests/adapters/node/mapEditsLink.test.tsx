@@ -620,8 +620,15 @@ function projectingMap() {
   };
 }
 
-/** The layers loaded into *map* besides its document's: each with its id, type and features. */
-const loadedLayers = (map: any): any[] => map.layerManager.layers.filter((layer: any) => layer.layerInfo);
+/**
+ * The layers loaded into *map* besides its document's: each with its id, type
+ * and features. A map a later draw destroyed holds none, as autk-map 5's
+ * does, which would say nothing of the tools: reading one fails.
+ */
+const loadedLayers = (map: any): any[] => {
+  if (map.destroy?.mock?.calls?.length) throw new Error("a later draw destroyed this map: read the map it drew (lastMap())");
+  return map.layerManager.layers.filter((layer: any) => layer.layerInfo);
+};
 
 /** The positions of the points *map*'s loaded points layers draw. */
 const pointsOn = (map: any): number[][] =>
