@@ -13,7 +13,7 @@
 jest.mock("../../../services/api", () => ({ fetchData: (...a: any[]) => mockFetchData(...a) }));
 jest.mock("@urban-toolkit/autk-db", () => ({
   DEFAULT_WORKSPACE_NAME: "autk",
-  DEFAULT_WORKSPACE_COORDINATE_FORMAT: "EPSG:3395",
+  DEFAULT_WORKSPACE_CRS: "EPSG:3395",
   AutkDb: function AutkDb() { return new mockWorkspacesDb(); },
 }), { virtual: true });
 
@@ -96,7 +96,7 @@ async function runInSandbox(sources: any[]): Promise<any[]> {
   // in this file to a generator, whose constructor is plain Function.
   const AsyncFunction = new Function("return (async () => {}).constructor")();
   return new AsyncFunction(
-    "AutkDb", "DEFAULT_WORKSPACE_COORDINATE_FORMAT", "createDataAdapter", "enterWorkspace", "tableKey", body,
+    "AutkDb", "DEFAULT_WORKSPACE_CRS", "createDataAdapter", "enterWorkspace", "tableKey", body,
   )(mockWorkspacesDb, "EPSG:3395", createDataAdapter, enterWorkspace, tableKey);
 }
 
@@ -194,7 +194,7 @@ describe("a raster a map draws", () => {
       type: CURIO_RASTER_SOURCE,
       outputTableName: "input_0",
       geotiffArrayBuffer: new ArrayBuffer(8),
-      load: { coordinateFormat: "EPSG:3395", maxRasterCells: 1, resampleMethod: "nearest" },
+      load: { sourceCrs: "EPSG:3395", maxRasterCells: 1, resampleMethod: "nearest" },
       grid: {},
       cells: 1,
       ...(workspace ? { workspace } : {}),

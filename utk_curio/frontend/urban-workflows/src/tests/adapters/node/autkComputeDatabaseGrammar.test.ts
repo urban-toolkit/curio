@@ -19,7 +19,7 @@ jest.mock("@urban-toolkit/autk-core", () => require("../../_support/autkComputeS
 jest.mock("@urban-toolkit/autk-map", () => require("../../_support/autkComputeStandIns").autkMapModule, { virtual: true });
 jest.mock("@urban-toolkit/autk-plot", () => require("../../_support/autkComputeStandIns").autkPlotModule, { virtual: true });
 jest.mock("@urban-toolkit/autk-db", () => ({
-  DEFAULT_WORKSPACE_COORDINATE_FORMAT: "EPSG:3395",
+  DEFAULT_WORKSPACE_CRS: "EPSG:3395",
   DEFAULT_WORKSPACE_NAME: "autk",
   isVectorTable: () => true,
   isRenderableTable: () => true,
@@ -49,7 +49,7 @@ function database(layers: Record<string, any>) {
     setWorkspace: jest.fn(async (name: string) => {
       workspace = name;
     }),
-    getWorkspaceConfiguration: () => ({ coordinateFormat: "EPSG:3395" }),
+    getWorkspaceConfiguration: () => ({ crs: "EPSG:3395" }),
     getTablesMetadata: () => [...tables].map((name) => ({ name, type: "polygons", source: "geojson", columns: [] })),
     getLayer: jest.fn(async (name: string) => {
       if (!tables.has(name)) throw new Error(`Table ${name} not found.`);

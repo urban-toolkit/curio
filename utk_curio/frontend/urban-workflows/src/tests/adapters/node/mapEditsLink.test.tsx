@@ -532,25 +532,17 @@ function layOutCanvases(): () => void {
  *
  * A layer loaded from a collection is added last to its layers, with its id,
  * type and features, and a layer removed leaves them; the positions skipped
- * in each layer are kept by its id, each toggled as autk-map's vector layers
- * do, until the layer's are cleared. The layer manager finds a document's
- * layer by its id (`searchByLayerId`), and its own `setSkippedIds` and
- * `clearSkippedIds` keep them, which the map's own calls reach too, as
- * autk-map's reach a vector layer's.
+ * in each layer are kept by its id, which the layer's `setSkipped` replaces,
+ * as autk-map 5's vector layers do. The layer manager finds a document's
+ * layer by its id (`searchByLayerId`), and the map's own `setSkipped` reaches
+ * that layer's, as autk-map 5's does. Neither adds to a layer's set or
+ * toggles a position in it.
  */
 function projectingMap() {
   const span = SIZE * 1000;
   const layers: any[] = [{ position: new Float32Array([0, 0, 100, 50]), _dimension: 2 }];
   const skipped: Record<string, number[]> = {};
-  const toggle = (id: string, positions: number[]) => {
-    const now = new Set(skipped[id] ?? []);
-    for (const position of positions) {
-      if (now.has(position)) now.delete(position);
-      else now.add(position);
-    }
-    skipped[id] = [...now].sort((a, b) => a - b);
-  };
-  // The document's layers, each as autk-map's vector layer hides features, made as they are first found.
+  // The document's layers, each as autk-map 5's vector layer hides features, made as they are first found.
   const documentLayers = new Map<string, any>();
   const searchByLayerId = (id: string) => layers.find((layer) => layer.layerInfo?.id === id) ?? (
     documentLayers.get(id) ?? documentLayers.set(id, {
@@ -558,9 +550,8 @@ function projectingMap() {
       get skippedIds() {
         return [...(skipped[id] ?? [])];
       },
-      setSkippedIds: jest.fn((positions: number[]) => toggle(id, positions)),
-      clearSkippedIds: jest.fn(() => {
-        skipped[id] = [];
+      setSkipped: jest.fn((positions: number[]) => {
+        skipped[id] = [...new Set(positions)].sort((a, b) => a - b);
       }),
     }).get(id)
   );
@@ -598,8 +589,7 @@ function projectingMap() {
       const at = layers.findIndex((layer) => layer.layerInfo?.id === id);
       if (at >= 0) layers.splice(at, 1);
     }),
-    setSkippedIds: jest.fn((id: string, positions: number[]) => searchByLayerId(id)?.setSkippedIds?.(positions)),
-    clearSkippedIds: jest.fn((id: string) => searchByLayerId(id)?.clearSkippedIds?.()),
+    setSkipped: jest.fn((id: string, positions: number[]) => searchByLayerId(id)?.setSkipped?.(positions)),
     skipped,
     resetCamera: jest.fn(),
     requestRender: jest.fn(),
@@ -844,7 +834,7 @@ test("an action makes the layer it works on the layer the map picks on, with Sho
     const map = grammarRuns[grammarRuns.length - 1].maps[0];
 
     await openAction("remove");
-    await waitFor(() => expect(map.updateRenderInfo).toHaveBeenCalledWith("input_0", { isPick: true }));
+    await waitFor(() => expect(map.updateRenderInfo).toHaveBeenCalledWith("input_0", { isClick: true }));
   } finally {
     putBack();
   }

@@ -218,7 +218,7 @@ describe("fetchRaster on a standalone page", () => {
     expect(resolved.problems).toEqual([]);
     const [source] = resolved.sources;
     expect(new Uint8Array(source.geotiffArrayBuffer)).toEqual(GEOTIFF);
-    expect(source.load).toEqual({ coordinateFormat: "EPSG:32616", maxRasterCells: 1200, resampleMethod: "nearest" });
+    expect(source.load).toEqual({ sourceCrs: "EPSG:32616", maxRasterCells: 1200, resampleMethod: "nearest" });
     expect(global.fetch).not.toHaveBeenCalled();
   });
 });

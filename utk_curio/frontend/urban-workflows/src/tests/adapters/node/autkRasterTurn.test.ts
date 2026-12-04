@@ -66,7 +66,7 @@ const RASTER_SOURCE = {
   type: CURIO_RASTER_SOURCE,
   outputTableName: "input_0",
   geotiffArrayBuffer: new ArrayBuffer(4),
-  load: { coordinateFormat: "EPSG:3395", maxRasterCells: 1, resampleMethod: "nearest" },
+  load: { sourceCrs: "EPSG:3395", maxRasterCells: 1, resampleMethod: "nearest" },
   grid: { crs: "EPSG:3395", width: 1, height: 1, originX: 0, originY: 1, resX: 1, resY: -1 },
   cells: 1,
 };

@@ -28,7 +28,7 @@
  */
 jest.mock("@urban-toolkit/autk-db", () => ({
   DEFAULT_WORKSPACE_NAME: "autk",
-  DEFAULT_WORKSPACE_COORDINATE_FORMAT: "EPSG:3395",
+  DEFAULT_WORKSPACE_CRS: "EPSG:3395",
   AutkDb: function AutkDb() { return new mockDatabase(); },
   isVectorTable: (table: any) => ["points", "polylines", "polygons", "roads", "buildings", "parks", "water", "surface"]
     .includes(table?.type),
@@ -63,19 +63,22 @@ const mockReads: Array<{ table: string; options: unknown }> = [];
 
 type Table = { type?: string; source?: string; rows: any[] };
 
-/** autk-db, as far as the grammar's data adapter and the loaders ask it. */
+/**
+ * autk-db, as far as the grammar's data adapter and the loaders ask it. A
+ * workspace's configuration is autk-db 5's: its `crs` and its precision grid.
+ */
 class mockDatabase {
   private workspace = "autk";
-  private configurations = new Map<string, { coordinateFormat: string; precisionGrid: number }>();
+  private configurations = new Map<string, { crs: string; precisionGrid: number }>();
   private tables = new Map<string, Map<string, Table>>();
   async init() {}
   getCurrentWorkspace() { return this.workspace; }
-  async setWorkspace(name: string, configuration?: { coordinateFormat: string; precisionGrid: number }) {
+  async setWorkspace(name: string, configuration?: { crs: string; precisionGrid: number }) {
     if (configuration) this.configurations.set(name, configuration);
     this.workspace = name;
   }
   getWorkspaceConfiguration() {
-    return this.configurations.get(this.workspace) ?? { coordinateFormat: "EPSG:3395", precisionGrid: 0.01 };
+    return this.configurations.get(this.workspace) ?? { crs: "EPSG:3395", precisionGrid: 0.01 };
   }
   private current(): Map<string, Table> {
     if (!this.tables.has(this.workspace)) this.tables.set(this.workspace, new Map());
@@ -196,7 +199,7 @@ async function runInSandbox(sources: any[], options?: Record<string, unknown>): 
   // in this file to a generator, whose constructor is plain Function.
   const AsyncFunction = new Function("return (async () => {}).constructor")();
   return new AsyncFunction(
-    "AutkDb", "DEFAULT_WORKSPACE_COORDINATE_FORMAT", "createDataAdapter", "enterWorkspace", "tableKey", body,
+    "AutkDb", "DEFAULT_WORKSPACE_CRS", "createDataAdapter", "enterWorkspace", "tableKey", body,
   )(mockDatabase, "EPSG:3395", dataEntry.createDataAdapter, dataEntry.enterWorkspace, dataEntry.tableKey);
 }
 

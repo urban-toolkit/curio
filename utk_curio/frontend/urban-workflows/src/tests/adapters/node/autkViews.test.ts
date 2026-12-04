@@ -8,7 +8,7 @@
  * Keys are read from the panes autk-grammar's arrangeViews gives the
  * document's views (here its stand-in, _support/autkArrangeViews). These
  * tests drive the per-view helpers with a grammar that drew two maps (`grammarThatRan`,
- * whose highlights address one map as autk-grammar 5.0.0's do), and two
+ * whose highlights address one map as autk-grammar 5.7.0's do), and two
  * plots where it matters. The modules are loaded in each test, so a checkout
  * without them fails each test on its own.
  */
@@ -42,12 +42,18 @@ const mapState = () =>
     ) => { index: number; entry: any; table: string | undefined } | null;
   };
 
-/** A map as autk-map keeps it for a highlight: what each of its layers lights, by layer id. */
+/**
+ * A map as autk-map keeps it for a highlight: what each of its layers lights,
+ * by layer id. autk-map 5's `setSelection` replaces what a layer lights, and
+ * no positions light none.
+ */
 function litMap() {
   const lit: Record<string, number[]> = {};
   const map = {
-    setHighlightedIds: (layerId: string, ids: number[]) => { lit[layerId] = [...ids]; },
-    clearHighlightedIds: (layerId: string) => { delete lit[layerId]; },
+    setSelection: (layerId: string, ids: number[]) => {
+      if (ids.length > 0) lit[layerId] = [...ids];
+      else delete lit[layerId];
+    },
   };
   return { map, lit };
 }
@@ -145,7 +151,7 @@ describe("a highlight lights each map alone", () => {
 
 describe("a pick is read from the map that picked", () => {
   /** A map whose picking layer is *picking*, as autk-map keeps it. */
-  const pickingMap = (picking: string | null) => ({ activePickingLayer: picking ? { layerInfo: { id: picking } } : null });
+  const pickingMap = (picking: string | null) => ({ activeClickLayer: picking ? { layerInfo: { id: picking } } : null });
   /** Two maps whose layers share a title: each draws another table under it. */
   const spec = {
     map: [

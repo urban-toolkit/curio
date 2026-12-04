@@ -69,7 +69,7 @@ jest.mock(
         };
       }
     },
-    DEFAULT_WORKSPACE_COORDINATE_FORMAT: 'EPSG:3395',
+    DEFAULT_WORKSPACE_CRS: 'EPSG:3395',
     DEFAULT_WORKSPACE_NAME: 'autk',
   }),
   { virtual: true },

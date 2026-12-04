@@ -79,7 +79,7 @@ jest.mock(
       async loadGeoTiff() { }
       getCurrentWorkspace() { return this.workspace; }
       async setWorkspace(name: string) { this.workspace = name; }
-      getWorkspaceConfiguration() { return { coordinateFormat: 'EPSG:3395' }; }
+      getWorkspaceConfiguration() { return { crs: 'EPSG:3395' }; }
       getLayersMetadata() {
         return mockLoaded.layers.map(({ name, type }) => ({ name, type }));
       }
@@ -98,7 +98,7 @@ jest.mock(
         throw new Error(`Table ${name} is not a compact raster table.`);
       }
     },
-    DEFAULT_WORKSPACE_COORDINATE_FORMAT: 'EPSG:3395',
+    DEFAULT_WORKSPACE_CRS: 'EPSG:3395',
     DEFAULT_WORKSPACE_NAME: 'autk',
   }),
   { virtual: true },

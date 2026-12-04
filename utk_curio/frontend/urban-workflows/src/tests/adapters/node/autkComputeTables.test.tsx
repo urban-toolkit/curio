@@ -70,7 +70,7 @@ jest.mock(
       async init() { }
       async loadGeojson() { }
       async loadGeoTiff() { }
-      getWorkspaceConfiguration() { return { coordinateFormat: 'EPSG:3395' }; }
+      getWorkspaceConfiguration() { return { crs: 'EPSG:3395' }; }
       getLayersMetadata() {
         return mockLoaded.layers.map(({ name, type }) => ({ name, type }));
       }
@@ -86,7 +86,7 @@ jest.mock(
         return mockLoaded.rasters.get(name);
       }
     },
-    DEFAULT_WORKSPACE_COORDINATE_FORMAT: 'EPSG:3395',
+    DEFAULT_WORKSPACE_CRS: 'EPSG:3395',
     DEFAULT_WORKSPACE_NAME: 'autk',
   }),
   { virtual: true },
@@ -529,11 +529,14 @@ describe('a document with data and compute and no view', () => {
 // node handed it to the run, from its data adapter's cache (autk-grammar
 // 5.2.0), as a compute step's pass reads it.
 describe("a map node's pass reads its fromFeature tables as a compute step's pass reads them", () => {
-  /** A building as autk-db keeps one: a GeometryCollection of its parts, their tags in `properties.parts`. */
+  /**
+   * A building as autk-db 5 keeps one: a GeometryCollection of its parts, their
+   * tags in `properties.parts`, each part naming its geometry by `geometryIndex`.
+   */
   const asAutkDbBuilding = (feature: any) => ({
     ...feature,
     geometry: { type: 'GeometryCollection', geometries: [feature.geometry] },
-    properties: { ...feature.properties, parts: [] },
+    properties: { ...feature.properties, parts: [{ ...feature.properties, geometryIndex: 0 }] },
   });
   /** The west, south, east and north of building *i*, 10 m square, in World Mercator metres. */
   const box = (i: number) => [-9755100 + 20 * i, 5142400, -9755090 + 20 * i, 5142410];
