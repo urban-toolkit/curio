@@ -7,6 +7,8 @@
  * window. The tool rail's buttons and its palette rows open it to the right.
  * A chart's data tooltip goes where the pointer is, by the same rules, the
  * pointer standing for a target of no size.
+ * A drawer's close X opens it below, and above only when there is no room
+ * below: under the top bar, one above it lay over the bar's Sign out.
  *
  * The tooltip is drawn on document.body from these on-screen boxes, so the
  * canvas's zoom never scales it.
@@ -23,7 +25,7 @@ export const TOOLTIP_PREVIEW_MAX_WIDTH = 480;
 export const TOOLTIP_PREVIEW_MAX_HEIGHT = 360;
 
 /** Which side of its target a tooltip asks for: `data-tooltip-side`. */
-export type TooltipSide = "top" | "right" | "pointer";
+export type TooltipSide = "top" | "bottom" | "right" | "pointer";
 /** Where it went. */
 export type TooltipPlacement = "top" | "bottom" | "right";
 
@@ -69,8 +71,11 @@ export function placeTooltip({
   const anchor = side === "pointer" && pointer ? { left: pointer.x, top: pointer.y, width: 0, height: 0 } : target;
   const left = inside(anchor.left + anchor.width / 2 - size.width / 2, size.width, viewport.width);
   const above = anchor.top - TOOLTIP_GAP - size.height;
+  const below = anchor.top + anchor.height + TOOLTIP_GAP;
+  const roomBelow = below + size.height <= viewport.height - TOOLTIP_MARGIN;
+  if (side === "bottom" && (roomBelow || above < TOOLTIP_MARGIN)) return { left, top: below, placement: "bottom" };
   if (above >= TOOLTIP_MARGIN) return { left, top: above, placement: "top" };
-  return { left, top: anchor.top + anchor.height + TOOLTIP_GAP, placement: "bottom" };
+  return { left, top: below, placement: "bottom" };
 }
 
 /**

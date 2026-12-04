@@ -30,7 +30,10 @@
  *   rewrites it as the pointer crosses marks), and goes when it is cleared;
  * - an open tooltip is placed again whenever its size changes: a preview
  *   grows as its read comes back, and grown down from where it was it would
- *   cover its target and take the pointer from it.
+ *   cover its target and take the pointer from it;
+ * - an open tooltip goes when the element that asked for it leaves the page,
+ *   as a dialog's X does when a key closes the dialog: no blur and no press
+ *   need come.
  *
  * The listeners are on the way down (capture), since React Flow's pane and
  * nodes stop presses, wheels and touches from bubbling.
@@ -48,7 +51,7 @@ import {
 } from "./tooltipStore";
 
 const TARGET = "[data-tooltip], [data-tooltip-content]";
-const SIDES: readonly TooltipSide[] = ["top", "right", "pointer"];
+const SIDES: readonly TooltipSide[] = ["top", "bottom", "right", "pointer"];
 
 /** The element that holds *el*'s tooltip: the nearest one that asks for one. */
 function targetOf(el: EventTarget | null): Element | null {
@@ -362,6 +365,23 @@ export function TooltipLayer(): React.ReactElement | null {
       if (frame !== null) cancelAnimationFrame(frame);
     };
   }, [open]);
+
+  // It goes with the element that asked for it. A key that closes a dialog
+  // takes the dialog's X off the page with the focus on it, and a page need
+  // send no blur for that (jsdom sends none); nothing else would place the
+  // card again, so it would stay where the X was. The body is watched only
+  // while such a card is open.
+  const asker = shown?.request.target ?? null;
+  useLayoutEffect(() => {
+    if (!asker) return undefined;
+    const gone = () => {
+      if (!asker.isConnected) tooltipStore.refresh(asker, null);
+    };
+    const observer = new MutationObserver(gone);
+    observer.observe(document.body, { childList: true, subtree: true });
+    gone();
+    return () => observer.disconnect();
+  }, [asker]);
 
   if (!shown) return null;
   const { content } = shown;
