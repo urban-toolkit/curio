@@ -8,8 +8,9 @@ before autk-map 5.0.0-rc.2 (``autkMapZoom.ts``): with both, the scale was
 undone twice, and a pick landed off the pointer by the zoom, away from the
 canvas's top-left corner when zoomed out.
 
-The map draws three squares side by side, west to east, and frames them, so
-the middle of its canvas is the middle square's middle. At a canvas zoom of
+The map draws three squares side by side, west to east, each in the color of
+its value, as a map draws a column (``test_autark_views_e2e.py``'s squares),
+and frames them, so the middle of its canvas is the middle square's middle. At a canvas zoom of
 0.6 the test double-clicks there, as autk-map picks, and the map lights the
 middle square alone (``window.__curio_mapState``). With the scale undone
 twice, the double-click lands at about 83% of the canvas's width and height,
@@ -52,13 +53,14 @@ RUN_MS = 240000
 #: The canvas zoom the pick is made at: neither 1 nor a zoom that undoes itself.
 ZOOM = 0.6
 
-#: Three squares side by side in the Loop, west to east.
+#: Three squares side by side in the Loop, west to east, each with its value.
 ROWS = '''import geopandas as gpd
 from shapely.geometry import box
 
 squares = gpd.GeoDataFrame(
     {
         "name": ["west", "middle", "east"],
+        "value": [1, 2, 3],
         "geometry": [
             box(-87.6360, 41.8800, -87.6340, 41.8820),
             box(-87.6340, 41.8800, -87.6320, 41.8820),
@@ -71,7 +73,8 @@ squares.metadata = {"layerType": "polygons"}
 return squares
 '''
 
-LAYER = {"dataRef": "input_0", "isPick": True}
+#: The squares, pickable, each drawn in its value's color.
+LAYER = {"dataRef": "input_0", "isPick": True, "getFnv": "value", "getFnvType": "quantitative"}
 
 # What the node's map lights (window.__curio_mapState).
 _STATE_JS = "(id) => (window.__curio_mapState ? window.__curio_mapState(id) : null)"
