@@ -360,13 +360,24 @@ SKILLS_JS = r"""() => {
     return {modal: box(modal), skills: box(skills)};
 }"""
 
-#: ``() => {...} | null``: a dataset's Lineage tab: its text, the consumers
-#: it lists, its box, and the boxes of what shows a path on this machine
-#: (blurred in the clip).
+#: ``() => {...} | null``: a dataset's Lineage tab: its text, its "Consumed
+#: by (n)" label's count (read from its words as written: innerText follows
+#: the label's text-transform, uppercase) and the rows under it, each an
+#: article (DownstreamUsageCards), by its node's name, its words and the
+#: status pill it shows beside them (none while the node is current); its
+#: box, and the boxes of what shows a path on this machine (blurred in the
+#: clip).
 LINEAGE_JS = r"""() => {
     const section = document.querySelector('section[aria-label="Dataset content"]');
     if (!section) return null;
     const r = section.getBoundingClientRect();
+    const words = (el) => (el ? el.textContent || '' : '').replace(/\s+/g, ' ').trim();
+    const label = [...section.querySelectorAll('p')].find((p) => /^consumed by \(\d+\)$/i.test(words(p)));
+    const rows = [];
+    for (let el = label ? label.nextElementSibling : null; el && el.tagName === 'ARTICLE'; el = el.nextElementSibling) {
+        rows.push({name: words(el.querySelector('strong')), text: words(el),
+                   pills: [...el.querySelectorAll(':scope > span')].map(words)});
+    }
     const info = document.querySelector('aside[aria-label="Dataset info"]');
     const path = /(^|\s)(\/|~\/|[A-Za-z]:\\)\S+/;
     const shown = info ? [...info.querySelectorAll('p[data-tooltip], p, dd, span, code')].filter((el) =>
@@ -374,8 +385,8 @@ LINEAGE_JS = r"""() => {
     const paths = [...new Set(shown)].map((el) => el.getBoundingClientRect()).filter((b) => b.width > 0 && b.height > 0)
         .map((b) => ({x: Math.round(b.x), y: Math.round(b.y), w: Math.round(b.width), h: Math.round(b.height)}));
     return {text: (section.innerText || '').slice(0, 3000), box: [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)],
-            consumers: [...section.querySelectorAll('article')].map((a) => (a.innerText || '').replace(/\s+/g, ' ').trim()),
-            paths};
+            label: label ? words(label) : null, count: label ? Number(words(label).match(/\d+/)[0]) : null,
+            consumers: rows, paths};
 }"""
 
 #: ``({x, y}) => testid | element``: the connection at the point, by its
@@ -490,6 +501,8 @@ PYTHON_TYPE = "curio.builtin/python-computation"
 #: a bracket, where Monaco's word suggestions, which a Return would take, are
 #: closed.
 CODE = 'df = input_0.copy()\ndf["income_k"] = (df["median_income"] / 1000)\nreturn df.round(1)'
+#: How long a node played off camera may run: a cold sandbox's first run.
+PLAY_LIMIT_MS = 120000
 PANE = ".react-flow__pane"
 DATASET_ROW = f'#datasets-palette [data-dataset-id="{DATASET}"]'
 DATASET_GRIP = f'{DATASET_ROW} > div[draggable="true"]'
@@ -601,13 +614,17 @@ def lay_out(page) -> dict:
             "python": [round(left + NODE_W * zoom + GAP, 1), top]}
 
 
-def build_off_camera(page, scene, layout: dict) -> None:
+def build_off_camera(page, scene, layout: dict, *, played: bool = False) -> None:
     """Build's dataflow made off camera where build makes it on camera: ACS
     Neighborhood Profile's loader and a Python Computation at build's two
     places, wired, the Python node holding CODE, and saved; their ids in
-    scene.ids. Through the e2e suite's helpers, as setup may."""
+    scene.ids. *played*: the loader, then the Python node, played once it is
+    saved, so neither is stale (a code change marks a node stale, and the
+    Data Catalog's lineage, which reads the canvas, shows a Stale pill on
+    its row until it runs); after the save, so nothing the save brings back
+    marks it stale again. Through the e2e suite's helpers, as setup may."""
     from ..utils import (close_tools_palette, connect_nodes, dismiss_toasts, drag_builtin_to_canvas, drag_to_canvas,
-                         open_tools_palette, save_dataflow, set_node_code)
+                         open_tools_palette, run_node_and_wait, save_dataflow, set_node_code)
     from ..utils.canvas_authoring import CANVAS_DROP_TARGET
 
     drop = page.locator(CANVAS_DROP_TARGET).bounding_box()
@@ -624,6 +641,9 @@ def build_off_camera(page, scene, layout: dict) -> None:
     assert len(edges) == 1, f"the loader and the Python node are wired by {edges}"
     set_node_code(page, python, CODE)
     save_dataflow(page)
+    if played:
+        run_node_and_wait(page, loader, node_type=LOADER_TYPE, timeout_ms=PLAY_LIMIT_MS)
+        run_node_and_wait(page, python, node_type=PYTHON_TYPE, timeout_ms=PLAY_LIMIT_MS)
     dismiss_toasts(page)
     scene.ids.update(loader=loader, python=python, edge=edges[0]["id"])
 
@@ -1161,7 +1181,8 @@ class Build(Scene):
 class Lineage(Scene):
     """The dataset's details on its Lineage tab, from the top bar's Data
     Catalog: the saved dataflow's Python node, which reads it, listed as its
-    consumer. What shows a path on this machine is blurred in the clip."""
+    consumer, current (played off camera, so no Stale pill). What shows a
+    path on this machine is blurred in the clip."""
 
     name = "lineage"
     take_seconds = 240.0
@@ -1173,7 +1194,7 @@ class Lineage(Scene):
         project = account(page, ctx, dataflow=DATAFLOW, dataset=True)
         open_dataflow(page, ctx, project, [])
         ctx.notes["layout"] = layout = lay_out(page)
-        build_off_camera(page, self, layout)
+        build_off_camera(page, self, layout, played=True)
         ctx.notes["ids"] = dict(self.ids)
         # The server's usage of the dataset, read from the saved dataflow,
         # names the Python node, as the tab's dataflow list will.
@@ -1205,11 +1226,22 @@ class Lineage(Scene):
         return self.steady(page, "details", 'section[aria-label="Dataset content"]')
 
     def check_lineage_shown(self, page, args):
-        """The Lineage tab lists the Python node as the one consumer, still;
-        the boxes of what shows a path go to the clip's blur."""
+        """The Lineage tab's "Consumed by (1)" lists one row, the Python
+        node's, with no status pill (setup ran it, so it is current), and
+        holds still; the boxes of what shows a path go to the clip's blur.
+        Words are compared in any case: the label is set in capitals."""
         got = page.evaluate(LINEAGE_JS)
-        if not got or "Consumed by (1)" not in got["text"] or not any("Python Computation" in c for c in got["consumers"]):
-            return NotYet(f"the tab's text {got and got['text'][:300]!r}; its articles {got and got['consumers']}")
+        if not got:
+            return NotYet("no Lineage tab content shows")
+        if got["count"] is None:
+            return NotYet(f"the tab shows no 'Consumed by (n)' label; its text {got['text'][:300]!r}")
+        rows = got["consumers"]
+        if got["count"] != 1 or len(rows) != 1:
+            return NotYet(f"{got['label']!r} lists {len(rows)} rows, not the Python node alone: {rows}")
+        if "python computation" not in rows[0]["name"].casefold():
+            return NotYet(f"the one consumer is {rows[0]['name']!r}, not the Python node: {rows[0]}")
+        if rows[0]["pills"]:
+            return NotYet(f"the Python node's row shows {rows[0]['pills']}, not a current node: {rows[0]}")
         still = self.steady(page, "lineage", 'section[aria-label="Dataset content"]')
         if not still:
             return still
