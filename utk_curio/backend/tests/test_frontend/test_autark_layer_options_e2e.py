@@ -7,12 +7,14 @@ than the default line. These replace Curio's own patches over the grammar
 (``legendTitle`` and ``recolorRasters``), whose drawing they check through the
 map: each test reads what the map canvas drew, in the frame that renders it,
 and the legend autk-map writes over it, then compares each map node's
-close-up with its baseline.
+close-up with its baseline. A layer's ``colorMapCategoryColors``
+(autk-grammar 5.7.0) draws each category of its ``colorMapDomain`` in its own
+color, read the same way, and takes no close-up.
 
 The raster is a JavaScript node's envelope of 64 by 48 cells of 60 m in UTM
 zone 16N, each cell holding its column, 0 in the west to 63 in the east, so a
 map shows the scheme from left to right. The lines are three of a Python
-node's GeoDataFrame, about 2 km long near the Loop.
+node's GeoDataFrame, about 2 km long near the Loop, south to north.
 
 Two maps on one source draw twice each time the second is played: once from
 the input the first map's run hands it, outside any run, and once more for
@@ -545,3 +547,85 @@ def test_lines_drawn_with_a_width_are_wider_than_the_default_line(
     )
     save_node_closeup(page, CLOSEUP_STEM, thin, test_name="lines_default_width", sweep_toasts=True)
     save_node_closeup(page, CLOSEUP_STEM, wide, test_name="lines_wide", sweep_toasts=True)
+
+
+#: The three lines of LINES, south to north, each of a kind of its own.
+KINDED_LINES = '''import geopandas as gpd
+from shapely.geometry import LineString
+
+lines = [LineString([(-87.645, 41.875 + 0.004 * i), (-87.62, 41.875 + 0.004 * i)]) for i in range(3)]
+return gpd.GeoDataFrame({"kind": ["park", "school", "market"]}, geometry=lines, crs="EPSG:4326")
+'''
+
+#: The kinds in the layer's colorMapDomain, in another order than the lines', and the color of each.
+KIND_DOMAIN = ["market", "park", "school"]
+KIND_COLORS = ["#1b9e77", "#d95f02", "#7570b3"]
+KIND_RGB = [(27, 158, 119), (217, 95, 2), (117, 112, 179)]
+
+# The categories autk-map lists in the node's legend, each its label and its
+# swatch's color.
+_CATEGORY_LEGEND_JS = """(id) => {
+    """ + _MAP_LEGEND_JS + """
+    const legend = mapLegend(id);
+    if (!legend || legend.style.visibility === 'hidden') return null;
+    return [...legend.querySelectorAll('.autk-map-legend-categories > div')].map((row) => [
+        row.lastElementChild ? row.lastElementChild.textContent : null,
+        row.firstElementChild ? row.firstElementChild.style.backgroundColor : null,
+    ]);
+}"""
+
+
+def test_a_layers_own_category_colors_draw_its_lines_and_its_legend(
+    app_frontend: "FrontendPage", current_server: str, page,
+):
+    """``colorMapCategoryColors`` (autk-grammar 5.7.0) gives each category of
+    the layer's ``getFnv`` its own color, paired one to one with
+    ``colorMapDomain``. The domain lists the kinds in another order than the
+    lines run, so each line, south to north park, school and market, is drawn
+    in its kind's color, and the legend lists the domain's kinds in their
+    colors."""
+    lines, colored = "kinded-lines", "kind-colors-map"
+    _enter(page, app_frontend, current_server, username="autark_category_colors", spec=_flow(
+        "AutarkCategoryColors", (lines, PYTHON_TYPE, KINDED_LINES),
+        {colored: {"map": {"layerRefs": [{
+            "dataRef": "input_0", "getFnv": "kind", "width": 60,
+            "colorMapDomain": KIND_DOMAIN, "colorMapCategoryColors": KIND_COLORS,
+        }]}}},
+    ))
+    _play(page, colored)
+
+    def rows_by_color():
+        """Each kind's pixel rows, once the map has drawn every kind (30 s at most)."""
+        deadline = time.monotonic() + 30
+        while True:
+            image = _canvas(page, colored)
+            width = image.size[0]
+            rows = {kind: [] for kind in KIND_DOMAIN}
+            for index, pixel in enumerate(image.getdata()):
+                for kind, rgb in zip(KIND_DOMAIN, KIND_RGB):
+                    if _distance(pixel, rgb) < 60:
+                        rows[kind].append(index // width)
+            if all(rows.values()) or time.monotonic() >= deadline:
+                return rows
+            page.wait_for_timeout(500)
+
+    rows = rows_by_color()
+    missing = [kind for kind, found in rows.items() if not found]
+    assert not missing, f"the map drew no pixel in the color of {missing} (colorMapCategoryColors)"
+    # The framed map looks straight down, north up the canvas (test_autark_camera_e2e):
+    # the park line is the lowest, then the school's, then the market's.
+    middle = {kind: sum(found) / len(found) for kind, found in rows.items()}
+    assert middle["park"] > middle["school"] > middle["market"], (
+        f"each kind's color is drawn at rows {middle}: not park, school and market from south to north"
+    )
+
+    deadline = time.monotonic() + 30
+    legend = None
+    while time.monotonic() < deadline:
+        legend = page.evaluate(_CATEGORY_LEGEND_JS, colored)
+        if legend and len(legend) >= len(KIND_DOMAIN):
+            break
+        page.wait_for_timeout(250)
+    assert legend == [[kind, f"rgb({r}, {g}, {b})"] for kind, (r, g, b) in zip(KIND_DOMAIN, KIND_RGB)], (
+        f"the legend lists {legend!r}, not the domain's kinds in the layer's colors"
+    )
