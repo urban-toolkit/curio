@@ -521,10 +521,10 @@ class Flows(Scene):
             self.notes[f"{args['kind']} unlike the checkout"] = got["unlike_the_checkout"]
         return got
 
-    def write_items(self, d, folder: str, items: list[dict]) -> None:
-        """catalogs/<folder>/items.json beside the stills: take 1's (a play
-        take has no handle on its stills folder)."""
-        path = d.stills / "catalogs" / folder / "items.json"
+    def write_items(self, d, folder: str, items: list[dict], *, file: str = "items.json") -> None:
+        """catalogs/<folder>/items.json (or *file*) beside the stills: take
+        1's (a play take has no handle on its stills folder)."""
+        path = d.stills / "catalogs" / folder / file
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps({"items": items}, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
@@ -1195,13 +1195,13 @@ class CatalogItems(Flows):
             return sorted(items, key=lambda i: i["id"])
         raise TakeFailed(f"no catalog of {kind!r}")
 
-    def listed(self, d, kind: str, folder: str) -> list[dict]:
+    def listed(self, d, kind: str, folder: str, *, file: str = "items.json") -> list[dict]:
         """The running catalog's items of *kind*: the wait that holds the
-        list in every take, and items.json."""
+        list in every take, and items.json (or *file*)."""
         items = self.live_items(d.page, kind)
         d.wait("catalog_is", args={"kind": kind, "items": [i["id"] for i in items]}, name=f"the {kind} listed")
         self.write_items(d, folder, [{"id": i["id"], "title": i["title"], "line": i["line"],
-                                      "still": f"catalogs/{folder}/{slug(i['id'])}"} for i in items])
+                                      "still": f"catalogs/{folder}/{slug(i['id'])}"} for i in items], file=file)
         return items
 
     def at_work(self, d, item: dict, work: dict, *, folder: str = "models") -> None:
@@ -1386,7 +1386,7 @@ class CatalogDev(CatalogItems):
     projects page; the stand-ins and bucket collections of the checkout.
 
     Steps: the dev models and dev datasets listed (catalog_is, each into its
-    kind's items.json in this scene's stills); example 31 opened from the
+    kind's items.dev.json in this scene's stills); example 31 opened from the
     projects page and run (cut), Track Objects' node and its overlay
     framed, the still; on that canvas, the Data Catalog palette, Browse Data
     Catalog, and each bucket collection's details, as catalogdatasets."""
@@ -1408,8 +1408,10 @@ class CatalogDev(CatalogItems):
                               "view": sam3[3]}
 
     def record(self, d) -> None:
-        models = self.listed(d, "dev models", "models")
-        datasets = self.listed(d, "dev datasets", "datasets")
+        # items.dev.json: the job's scenes write the full items.json, which
+        # names these stills too; a merge of the folders keeps both.
+        models = self.listed(d, "dev models", "models", file="items.dev.json")
+        datasets = self.listed(d, "dev datasets", "datasets", file="items.dev.json")
         ex31 = self.state["ex31"]
         opened = False
         for item in models:
