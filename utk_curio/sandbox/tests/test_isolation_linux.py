@@ -1168,6 +1168,36 @@ def test_arrow_allocates_through_glibc_in_a_capped_child(isolated):
 
 
 @pytest.fixture
+def hub_kernels_on_in_the_sandbox(monkeypatch):
+    """The sandbox's own environment with Transformers' switch for kernels
+    from the Hugging Face Hub turned on, before its zygote starts from it."""
+    monkeypatch.setenv("USE_HUB_KERNELS", "YES")
+
+
+def test_an_isolated_node_runs_with_no_kernels_from_the_hub(hub_kernels_on_in_the_sandbox, isolated):
+    """An isolated node finds Transformers' switch for kernels from the
+    Hugging Face Hub off, though the sandbox's environment held it on.
+
+    Read inside the child, where Transformers reads it as it loads a model
+    (``test_no_hub_kernels.py``): the zygote starts with it off, and every
+    child inherits the zygote's environment.
+    """
+    from utk_curio.sandbox.util.parsers import load_from_duckdb
+
+    result = run_isolated(
+        isolated,
+        "    import os\n"
+        "    return os.environ.get('USE_HUB_KERNELS', 'unset')\n",
+    )
+    assert result["stderr"] == "", result["stderr"]
+    seen = load_from_duckdb(result["output"]["path"])
+    assert seen == "NO", (
+        f"an isolated node runs with USE_HUB_KERNELS={seen!r}, which leaves Transformers' kernels "
+        "from the Hugging Face Hub on"
+    )
+
+
+@pytest.fixture
 def isolated_deployed(request, workspace, monkeypatch):
     """A zygote at the budget and wall allowance a deployment runs with.
 
