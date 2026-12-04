@@ -46,6 +46,18 @@ test("showing a titled layer alone keeps it and hides the others", () => {
   expect(map.set["input_2"]).toMatchObject({ isSkip: true });
 });
 
+test("showing a layer alone, and the others again, leaves the map's basemap under them as it was", () => {
+  // autk-grammar 5.7.0's basemap: autk-map's tiles layer, under its title.
+  const map = fakeMap(["Social vulnerability", "input_2"]);
+  map.layerManager.layers.unshift({ layerInfo: { id: "Streets", typeLayer: "tiles" } } as any);
+  soloMapLayer(map, "input_2");
+  expect(map.set["Social vulnerability"]).toMatchObject({ isSkip: true });
+  expect(map.set["input_2"]).toMatchObject({ isSkip: false, isClick: true });
+  soloMapLayer(map, null, { "Social vulnerability": { isSkip: false }, input_2: { isSkip: false } });
+  expect(map.set["Social vulnerability"]).toMatchObject({ isSkip: false });
+  expect(map.set["Streets"]).toBeUndefined();
+});
+
 /**
  * A map as autk-map 5 keeps its layers, *picking* the one that picks (its
  * `isClick`, the map's `activeClickLayer`): each layer's render settings, and

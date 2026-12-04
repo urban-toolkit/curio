@@ -373,6 +373,9 @@ export function soloMapLayer(
     for (const layer of layersOf(map)) {
         const id = idOf(layer);
         if (!id || isMapEditToolLayer(id)) continue;
+        // A basemap's tiles (autk-grammar 5.7.0's `basemap`) are no table:
+        // they stay under the layer shown alone, as the person left them.
+        if (layer?.layerInfo?.typeLayer === 'tiles') continue;
         if (table !== null) {
             set(id, { isSkip: id !== table, isColorMap: id === table && colorMapped });
             continue;
