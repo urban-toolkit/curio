@@ -140,7 +140,8 @@ def link_duckdb_extensions(home, *, uid=None, gid=None):
 
 def node_env(base=None, node_modules=None):
     """The environment for a Node child: *base* (default ``os.environ``)
-    without what node code may not hold, the sandbox's token among it
+    without what node code may not hold, the sandbox's token among it, and
+    with what node code starts with, ``USE_HUB_KERNELS=NO``
     (``common/llm_endpoint.for_node_code``), with *node_modules* (default
     :func:`node_modules_dir`) first on ``NODE_PATH``.
 

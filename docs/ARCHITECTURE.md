@@ -863,7 +863,9 @@ canvas's viewport, so it is the same size at every zoom and no node clips it.
   `useTooltipContent(node)`, whose props, `data-tooltip-content`, go on the element.
 - `data-tooltip-side` says where it opens: `top`, the default, above the element and
   centered on it, or below when there is no room; `right`, for the tool rail's
-  buttons and its palette rows; `pointer`, for a chart's marks. `placeTooltip`
+  buttons and its palette rows, and the agent chat's rail and the rows of its
+  group's list, whose entries show none while that list is open; `pointer`, for
+  a chart's marks. `placeTooltip`
   (`tooltipPlacement.ts`) keeps it in the window, 6 px from its target. An open
   tooltip is placed again whenever its size changes (a preview growing as its read
   comes back), so it never covers its target.
@@ -1529,6 +1531,22 @@ The sandbox runs as a separate Flask process. It:
   the backend with the same settings, but with its arenas capped at 16 whatever
   the budget, since it runs no node code
   (`sandbox/isolation/lifecycle.py::backend_server_environment`).
+- Starts with `USE_HUB_KERNELS=NO`, as its zygote, and so every isolated child,
+  and each JavaScript run's Node do, whatever the launcher's environment held
+  (`common/llm_endpoint.py::NODE_CODE_ENVIRONMENT`, which
+  `cli/services.py::start_sandbox` and `for_node_code` apply). Transformers 5.25
+  and later kernelize a model as they load it unless that says not to: for a
+  model on a GPU they fetch compiled kernels from the Hugging Face Hub and run
+  them. With it off Transformers fetches no kernel for a model's layers as it
+  loads it, nor one it looks up by name, and the model keeps Transformers' own
+  layers. A few lookups do not ask it: SAM 3's video model's for cv-utils,
+  which Track Objects sets aside itself, those of some quantization methods
+  and model classes, and a flash attention kernel a node asks for. Node code
+  that wants the Hub's kernels sets it to `YES` before it loads a model. With
+  isolation off the sandbox puts the variable back after the run, though a
+  kernel Transformers looked up by name meanwhile stays loaded for the nodes
+  after it in that process; an isolated child, which has no network, cannot
+  fetch one.
 
 > [!WARNING]
 > **By default this is a network boundary, not an execution boundary.** Unless
@@ -3132,7 +3150,7 @@ An agent at work on a dataflow is in its room as a person there is: a peer of th
 | `editing` | the node it is writing, or the list of the nodes one hold writes at once (a Solve wave), from just before the write to a second after, whether it holds that node's lock or writes under its asker's; null otherwise |
 | `writes` | with `editing`, what it writes there: `code`, `spec`, `widgets` or `settings`; null otherwise. A tab's code view follows `editing` and `writes`, and its lock chip follows the lock |
 | `pointer` | `{x, y, t}` in flow coordinates, during a drag only: its drop point, set as the drag starts and null as it ends |
-| `carrying` | during a drag only: `{id, kind, from, onto, node: {type, label}, ms}`; `kind` is `add`, `move` or `onto`, and `from` a palette's item (`{palette, item}`) or a node's place |
+| `carrying` | during a drag only: `{id, kind, from, onto, node: {type, label, id}, ms}`; `kind` is `add`, `move` or `onto`, `from` a palette's item (`{palette, item}`) or a node's place, and `node.id` the node an add brings (`in_the_room.drag_in`), which a tab puts the agent's copy on as soon as its canvas holds it, even while the drag is still on its way (`agentDrags.ts`) |
 
 - **One action at a time.** `agent_peers.act` plays the peer's actions in the order they come, each in its turn. It waits while someone else holds a node it changes (`wait_for_people`: anyone but whoever asked it, another agent too, up to `LOCK_WAIT_S`, 30 s, after which the action is left undone with their name). It takes those nodes' locks, `room_state`'s soft lock named after the agent with `agent`, its state's `user.agent`, and `writes`, one of `code`, `spec`, `widgets` and `settings`, sent to the room as `node_locked`; a node whose lock the asker holds stays theirs, and the agent writes under it. It plays its drag (`pointer` and `carrying` for `DRAG_MS`, 500 ms) and checks that the dataflow still holds its targets (otherwise it writes nothing and says what it left undone). Just before the write it names the node in its state's `editing` and `writes`, lock or no lock (`Holding.writing`), then writes, keeps those and the locks `KEEP_AFTER_WRITE_S` (1 s) and lets go (`node_unlocked`). `agent_peers.holding` is the same hold around a write its caller makes, with no drag, naming the node for the whole block. The agent leaves once an action another thread plays for it ends (at once when its last run ends under the dataflow's spec lock, which that action may be waiting for), and its locks go with it.
 - **Pace.** The drag and the second after a write are waited only while some tab is bound to the doc (`dataflow_docs.has_tabs`). No wait happens under the spec lock or a doc's lock: only the write takes them, so no other writer of the dataflow waits on an agent, and `act` and `holding` raise when they start under the dataflow's spec lock.

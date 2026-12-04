@@ -4,7 +4,8 @@
  * An element asks for one with `data-tooltip="text"`, or with the content it
  * registered through useTooltipContent (`data-tooltip-content`), and may ask
  * for a side with `data-tooltip-side` ("right" for the tool rail's buttons and
- * its palette rows, "pointer" for a chart's marks). This layer listens on the
+ * its palette rows, and the agent chat's rail and the rows of its group's list,
+ * "pointer" for a chart's marks). This layer listens on the
  * document, so no element needs a handler of its own, and draws one tooltip at
  * a time in a portal on document.body, placed from its target's box on screen
  * (tooltipPlacement.ts). So no card clips it and the canvas's zoom never
