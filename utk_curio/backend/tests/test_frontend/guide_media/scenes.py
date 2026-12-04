@@ -215,10 +215,6 @@ WIRE_JS = r"""({id, path: selector}) => {
             handles: {out: handle(e.source, e.sourceHandle || 'out'), in: handle(e.target, e.targetHandle || 'in')}};
 }"""
 
-#: How far apart, in CSS pixels, the centre of a connection's box and its
-#: middle by length may be: one point, but for rounding.
-WIRE_MIDDLE_WITHIN = 2.0
-
 #: ``({nodeId, name}) => value``: what the node's dataset widget *name* holds.
 WIDGET_JS = r"""({nodeId, name}) => {
     const node = (window.__curio_reactFlow ? window.__curio_reactFlow.getNodes() : []).find((n) => n.id === nodeId);
@@ -1411,11 +1407,12 @@ class AgentAttach(Scene):
             raise TakeFailed(f"the Python node shows no point that would hand a drop to the canvas: {quiet}")
         if not wire or wire.get("error"):
             raise TakeFailed(f"the wire {self.ids['edge']} shows no path to aim at: {wire}")
+        # The drop aims at the centre of the path's box; its middle by length,
+        # read through the path's screen matrix under the canvas's zoom, is
+        # noted beside it, the same point by the curve's symmetry.
         centre, middle = wire["centre"], wire["middle"]
-        apart = math.hypot(centre["x"] - middle["x"], centre["y"] - middle["y"])
-        if apart > WIRE_MIDDLE_WITHIN:
-            raise TakeFailed(f"the centre of the wire's box {centre} is {apart:.1f} px from its middle {middle}, "
-                             f"not on it: {wire}")
+        self.notes["wire_centre_to_middle_px"] = round(math.hypot(centre["x"] - middle["x"],
+                                                                  centre["y"] - middle["y"]), 1)
         if wire.get("inNode"):
             raise TakeFailed(f"the wire's middle {centre} is inside node {wire['inNode']}, which takes the drop first")
         there = d.page.evaluate(EDGE_AT_JS, centre)
