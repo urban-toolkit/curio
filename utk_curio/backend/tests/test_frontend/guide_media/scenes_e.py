@@ -59,8 +59,8 @@ from io import BytesIO
 from . import scenes as base
 from .driver import BARE, HOLD_OPENED, HOLD_RESULT, REST, WHEEL_NOTCH_CSS, NotYet, TakeFailed
 from .driver import target as T
-from .scenes import (MENU, MODAL, PROJECT_CARDS, SCREEN_CSS, SHOWN_JS, Scene, fill, listing, node_box,
-                     open_dataflow, project_id, run_all, sign_in)
+from .scenes import (LOADER_TYPE, MENU, MODAL, PROJECT_CARDS, PYTHON_TYPE, SCREEN_CSS, SHOWN_JS, Scene, fill,
+                     listing, node_box, open_dataflow, project_id, run_all, sign_in)
 
 #: Curio's one tooltip (TooltipLayer), as a still's box.
 TIP = '[role="tooltip"][data-curio-tooltip]'
@@ -71,7 +71,8 @@ CARD = f'{PROJECTS_SCROLL} [data-project-id="%%card%%"]'
 OPEN_DATAFLOW = 'button:text-is("Open dataflow")'
 #: How long a Run All of a shipped dataflow may take, off camera, in ms.
 RUN_MS = 600000
-PYTHON_TYPE = "curio.builtin/python-computation"
+EDIT_TYPE = "curio.builtin/edit-features"
+MAP_TYPE = "curio.builtin/autk-grammar"
 #: The line a header tag's preview ends with (test_chip_previews_e2e).
 TAG_HOW = "Drag into the code, or click to insert it at the cursor"
 
@@ -102,6 +103,15 @@ def category_of(node_id: str, category: str) -> str:
 
 def chips_of(node_id: str, category: str) -> str:
     return in_pane(node_id, f'[data-widget-strip] [data-strip-chips="{category}"]')
+
+
+def by_test_id(node_id: str, test_id: str) -> str:
+    return in_node(node_id, f'[data-testid="{test_id}"]')
+
+
+def map_canvas(node_id: str) -> str:
+    """An Autark node's map canvas (a draw makes a new one, of the same id)."""
+    return in_node(node_id, '[id^="autk-grammar-map-"]')
 
 
 #: ``({node, key}) => bool``: whether the node's tab *key* is the open one.
@@ -175,18 +185,59 @@ TOUR_JS = r"""async (id) => {
     return Promise.race([Promise.resolve(ended(id)).then(() => 'still', () => 'still'), late]);
 }"""
 
+#: ``(id) => {table: {pick, lit, ...}} | null``: what an Autark node's map
+#: shows, as autk-map holds it (main and rc.2): for each table, whether its
+#: layer is the one a click picks on, and the rows it lights.
+MAP_STATE_JS = r"""(id) => (window.__curio_mapState ? window.__curio_mapState(id) : null)"""
+
+#: ``(sel) => text | null``: the first element *sel* finds's text, its white
+#: space as one space.
+TEXT_OF_JS = r"""(sel) => {
+    const el = document.querySelector(sel);
+    return el ? (el.innerText || '').replace(/\s+/g, ' ').trim() : null;
+}"""
+
+#: ``(id) => {...} | null``: what Map Editor node *id* shows: which view of
+#: its workbench (its layers, a layer's actions, an action), the layer worked
+#: on, the map it is linked to, its commit foot, its list of edits, each field
+#: with its value and focus, the notes of fields its parts differ in, its
+#: buttons, and its text.
+EDITOR_JS = r"""(id) => {
+    const node = document.querySelector(`.react-flow__node[data-id="${id}"]`);
+    const body = node && node.querySelector('[data-edit-body]');
+    if (!body) return null;
+    const one = (testId) => body.querySelector(`[data-testid="${testId}"]`);
+    const text = (el) => el ? (el.innerText || '').replace(/\s+/g, ' ').trim() : null;
+    const active = one('interaction-active-layer');
+    const fields = {}, notes = {};
+    for (const el of body.querySelectorAll('[data-testid^="interaction-field-"]')) {
+        fields[el.getAttribute('data-testid')] = {value: 'value' in el ? el.value : null, focused: el === document.activeElement};
+    }
+    for (const el of body.querySelectorAll('[data-testid^="interaction-mixed-"]')) notes[el.getAttribute('data-testid')] = text(el);
+    const button = (testId) => { const el = one(testId); return el ? {text: text(el), disabled: !!el.disabled} : null; };
+    const commit = one('interaction-commit');
+    const list = body.querySelector('[data-edit-list]');
+    return {view: one('interaction-layers') ? 'layers' : active ? (one('interaction-back') ? 'action' : 'actions') : null,
+            active: active ? active.getAttribute('data-layer') : null, map: body.getAttribute('data-edit-map'),
+            connected: text(one('interaction-connected')),
+            commit: commit ? commit.getAttribute('data-commit-state') : null, commitText: text(commit),
+            counts: text(one('interaction-counts')), matching: text(one('interaction-matching')),
+            list: list ? list.getAttribute('data-edit-list') : null,
+            edits: [...body.querySelectorAll('[data-edit-op]')].map((li) => [li.getAttribute('data-edit-op'), text(li)]),
+            fields, notes, submit: button('interaction-form-submit'), remove: button('interaction-remove-picked'),
+            text: text(body)};
+}"""
+
 #: ``(name) => [id]``: the project cards whose title is *name*.
 CARD_IDS_JS = r"""(name) => [...document.querySelectorAll('[data-curio-projects-scroll="true"] [data-project-id]')]
     .filter((card) => [...card.querySelectorAll('span')].some((s) => (s.textContent || '').trim() === name))
     .map((card) => card.getAttribute('data-project-id'))"""
 
-#: ``(sel) => bool``: the point a card is clicked at (its middle, 30% down)
-#: shows the card, not what its list hides it under.
-IN_VIEW_JS = r"""(sel) => {
-    const el = document.querySelector(sel);
-    if (!el) return false;
+#: ``(el, [fx, fy]) => bool``: the point of *el* a step aims at (*fx*, *fy*
+#: of its box) shows it, not what a list it scrolls in hides it under.
+IN_VIEW_JS = r"""(el, [fx, fy]) => {
     const r = el.getBoundingClientRect();
-    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height * 0.3);
+    const hit = document.elementFromPoint(r.left + r.width * fx, r.top + r.height * fy);
     return !!hit && (hit === el || el.contains(hit));
 }"""
 
@@ -445,7 +496,8 @@ class CloseUps(Scene):
 
     def check_tooltip_reads(self, page, args):
         """The one Curio tooltip on screen, on *target*, says every one of
-        *parts*: a preview that has read what it shows."""
+        *parts* and none of *absent*: a preview that has read what it shows
+        (tooltip_saying's test)."""
         from ..utils import tooltips_on_screen
 
         tips = tooltips_on_screen(page, args["target"])
@@ -453,8 +505,10 @@ class CloseUps(Scene):
             return NotYet(f"{len(tips)} tooltips on screen: {[t.get('text') for t in tips]}")
         text = " ".join((tips[0].get("text") or "").split())
         missing = [part for part in args["parts"] if part not in text]
-        if missing or not tips[0].get("target"):
-            return NotYet(f"the tooltip (on its target: {bool(tips[0].get('target'))}) lacks {missing}: {text[:300]}")
+        present = [part for part in args.get("absent") or [] if part in text]
+        if missing or present or not tips[0].get("target"):
+            return NotYet(f"the tooltip (on its target: {bool(tips[0].get('target'))}) lacks {missing}, "
+                          f"holds {present}: {text[:300]}")
         return {"tooltip": text[:600]}
 
     def check_node_says(self, page, args):
@@ -514,6 +568,16 @@ class CloseUps(Scene):
         return got if box else box
 
     # --- steps the scenes share ------------------------------------------------
+
+    def within_reach(self, d, selector: str, label: str, at=(0.5, 0.5)) -> dict:
+        """*selector*'s target (a Playwright selector), brought into view
+        first when a list it scrolls in hides the point a step aims at (read
+        as take 1 records). With no element, the step that aims at it fails."""
+        tgt = T(selector, label)
+        found = d.page.locator(fill(selector, self.ids)).first
+        if found.count() and not found.evaluate(IN_VIEW_JS, list(at)):
+            d.reveal(tgt, at=at, name=f"bring {label} into view")
+        return tgt
 
     def rest(self, d, label: str) -> None:
         """The pointer on a bare spot of the pane until no tooltip shows: a
@@ -583,9 +647,7 @@ class CloseUps(Scene):
         """On the projects page: *name*'s card, brought into view if its list
         hides it, then Open dataflow."""
         d.wait("card_found", args={"name": name, "role": "card"}, name=f"{name}'s card listed", limit=60)
-        card = T(CARD, f"{name}'s card")
-        if not d.page.evaluate(IN_VIEW_JS, fill(CARD, self.ids)):
-            d.reveal(card, at=(0.5, 0.3), name=f"bring {name}'s card into view")
+        card = self.within_reach(d, CARD, f"{name}'s card", at=(0.5, 0.3))
         d.click(card, at=(0.5, 0.3), name=f"select {name}", wait=("selected", {"name": name, "role": "card"}),
                 hold=HOLD_RESULT)
         d.click(T(OPEN_DATAFLOW, "Open dataflow"), name=f"open {name}",
@@ -1039,4 +1101,340 @@ class Chips(CloseUps):
         return self.held(page, f"columns {node}", in_pane(node, f'[data-widget-strip] [data-input-columns="{slot}"]'))
 
 
-SCENES_E = {scene.name: scene for scene in (NodeSettings, SimpleView, Widgets, Chips)}
+# --- functions ------------------------------------------------------------------
+
+
+class Functions(CloseUps):
+    """scenarios/node-functions. Setup: a fresh account, example 24's copy
+    opened, nothing run (test_node_functions_e2e reads it unrun). On camera:
+    the Accumulated Shadow framed; its Code tab clicked unless it is open;
+    Functions, once the node's functions are read, clicked open; the pointer
+    on season_factor's tag until its preview says its call, its module and
+    the first paragraph of its docstring, its reST marks setting its words,
+    never written out; a 2x still with the tag's and the tooltip's boxes.
+
+    Replaces the node-functions frame: test_node_functions_e2e's
+    season-factor-tag, the tooltip's close-up (tooltip_close_up)."""
+
+    name = "functions"
+    take_seconds = 240.0
+    EXAMPLE = "SCOUT shadow model on Chicago Loop buildings"
+    #: Deep Umbra's Accumulated Shadow.
+    SHADOW = "45abcfa2-7705-50d4-adf2-db8f556a59c6"
+    STILL = "scenarios/node-functions"
+    #: What the preview says once it has read the function, and the marks it
+    #: never writes out (test_node_functions_e2e's hover).
+    SAYS = ["season_factor", "from deep_umbra", "season_factor(season)", "Minutes of shadow a pixel at 1 stands for",
+            "in season (SCOUT's run_shadow_model)"]
+    MARKS = ["``", "*season*"]
+
+    def tag(self) -> str:
+        return in_pane(self.SHADOW, '[data-widget-strip] [data-function-tag="season_factor"]')
+
+    def setup(self, page, ctx) -> None:
+        from ..utils import dismiss_toasts
+
+        sign_in(page, ctx)
+        open_dataflow(page, ctx, project_id(ctx, self.EXAMPLE), [self.SHADOW])
+        dismiss_toasts(page)
+
+    def record(self, d) -> None:
+        node, tag = self.SHADOW, self.tag()
+        self.frame(d, node, "the Accumulated Shadow")
+        self.open_tab(d, node, "code", "the Accumulated Shadow")
+        d.cut("category_shown", args={"node": node, "category": "functions"},
+              name="Functions read for the Accumulated Shadow's code", limit=60)
+        self.open_category(d, node, "functions", "the Accumulated Shadow", has=tag)
+        d.move(T(tag, "season_factor's tag"), name="rest on season_factor's tag until its preview reads it",
+               wait={"check": "tooltip_reads", "args": {"target": tag, "parts": self.SAYS, "absent": self.MARKS},
+                     "limit": 30, "cut": True}, hold=REST)
+        d.cut("no_toast", name="no toast (season_factor's preview)", limit=30)
+        d.still(self.STILL, {"node": node_box(node), "tag": tag, "tooltip": TIP}, name=f"still {self.STILL}")
+
+
+# --- what the scenes that edit on a map share ---------------------------------------
+
+
+def as_text(value) -> str:
+    """A key's value as text, a whole number without its point: a map's rows
+    and a scene's ids compare alike, whatever type each holds them in."""
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return str(value)
+    return str(int(number)) if number.is_integer() else str(number)
+
+
+class MapEditing(CloseUps):
+    """What the scenes that edit on a map share: a Map Editor node read, the
+    rows a map lights, the way back to the node's layers, Commit edits. Not a
+    scene."""
+
+    def check_editor_reads(self, page, args):
+        """Map Editor node *node* shows *view* (layers, actions or action) of
+        layer *active*, says *says*, is linked as *connected* says, lists
+        *edits* (each an op and text its row holds) in *list*, its counts
+        and its rule's matching as the patterns *counts* and *matching*, its
+        field *field* (test id, value, focused or None for either), the notes
+        *notes* under fields its parts differ in, its buttons *submit* and
+        *remove* (text, disabled); then holds still."""
+        got = page.evaluate(EDITOR_JS, args["node"])
+        if not got:
+            return NotYet(f"{args['node']} shows no Map Editor body")
+        wrong = [f"{key} {got.get(key)!r}" for key in ("view", "active", "connected", "list")
+                 if key in args and got.get(key) != args[key]]
+        if args.get("says") and args["says"] not in (got.get("text") or ""):
+            wrong.append(f"no {args['says']!r} in {(got.get('text') or '')[:200]!r}")
+        wrong += [f"{key} {got.get(key)!r}" for key in ("counts", "matching")
+                  if key in args and not re.fullmatch(args[key], got.get(key) or "")]
+        if "edits" in args:
+            rows = got.get("edits") or []
+            if len(rows) != len(args["edits"]) or any(
+                    op != want_op or want not in (text or "") for (op, text), (want_op, want) in zip(rows, args["edits"])):
+                wrong.append(f"edits {rows}")
+        if "field" in args:
+            test_id, value, focused = args["field"]
+            field = (got.get("fields") or {}).get(test_id)
+            if not field or field["value"] != value or (focused is not None and field["focused"] != focused):
+                wrong.append(f"{test_id} {field}")
+        wrong += [f"{test_id} {(got.get('notes') or {}).get(test_id)!r}" for test_id, text in (args.get("notes") or {}).items()
+                  if (got.get("notes") or {}).get(test_id) != text]
+        for key in ("submit", "remove"):
+            if key in args and (not got.get(key) or [got[key]["text"], got[key]["disabled"]] != list(args[key])):
+                wrong.append(f"{key} {got.get(key)}")
+        if wrong:
+            return NotYet(f"{args['node']} reads: {'; '.join(wrong)}")
+        return self.held(page, f"editor {args['node']}", node_box(args["node"]))
+
+    def check_lit(self, page, args):
+        """Map *map* lights on *table* the rows whose *key* is each of *ids*
+        (one per lit row), its picking layer's; Map Editor *edit* says *says*;
+        the map's tip says *tip*; two pictures of the map in a row the same
+        (*phase* keeps a read after the pointer moved apart)."""
+        table, key = args.get("table", "input_0"), args.get("key", "building_id")
+        state = page.evaluate(MAP_STATE_JS, args["map"]) or {}
+        layer = state.get(table)
+        if not layer:
+            return NotYet(f"the map {args['map']} reports no {table}: {sorted(state)}")
+        lit = sorted(as_text(row.get(key)) for row in layer.get("lit") or [] if isinstance(row, dict)) \
+            if layer.get("pick") else []
+        if lit != sorted(as_text(i) for i in args["ids"]):
+            return NotYet(f"the map lights {key} {lit} on {table} (picks: {layer.get('pick')}), not {args['ids']}")
+        if args.get("says"):
+            text = " ".join((page.evaluate(TEXT_JS, args["edit"]) or "").split())
+            if args["says"] not in text:
+                return NotYet(f"{args['edit']} does not say {args['says']!r}")
+        if args.get("tip"):
+            tip = page.evaluate(TEXT_OF_JS, in_node(args["map"], '[data-testid="map-edit-tip"]')) or ""
+            if args["tip"] not in tip:
+                return NotYet(f"the map's tip says {tip!r}")
+        settled = self.settled_picture(page, args["map"], f"lit {args['map']} {args.get('phase', '')}")
+        return {"lit": lit} if settled is True else settled
+
+    def check_committed(self, page, args):
+        """Map Editor node *node*'s foot says its edits are committed, no node
+        runs, and the node holds still."""
+        got = page.evaluate(EDITOR_JS, args["node"]) or {}
+        if got.get("commit") != "done" or "Edits committed" not in (got.get("commitText") or ""):
+            return NotYet(f"its commit foot is {got.get('commit')!r}: {got.get('commitText')!r}")
+        quiet = self.quiet(page)
+        if quiet is not True:
+            return quiet
+        return self.held(page, f"committed {args['node']}", node_box(args["node"]), 0.5)
+
+    def back_to_layers(self, d, node: str, label: str) -> None:
+        """Back to the node's list of layers, as _back_to_layers goes: from an
+        action to the layer's actions, then to every layer."""
+        back = by_test_id(node, "interaction-back")
+        if d.page.evaluate(SHOWN_JS, back):
+            d.click(self.within_reach(d, back, f"{label}'s way back"), name=f"back to the layer's actions ({label})",
+                    wait=("editor_reads", {"node": node, "view": "actions"}), hold=HOLD_RESULT)
+        d.click(self.within_reach(d, in_node(node, 'button:has-text("All layers")'), "All layers"),
+                name=f"back to every layer ({label})", wait=("editor_reads", {"node": node, "view": "layers"}),
+                hold=HOLD_RESULT)
+
+    def commit(self, d, node: str, label: str, *, limit: float = 600) -> None:
+        """Commit edits, from the foot of the node's list: the node and the
+        nodes below it run (cut), and the foot says the edits are committed."""
+        d.click(self.within_reach(d, by_test_id(node, "interaction-update"), f"{label}'s Commit edits"),
+                name=f"Commit edits ({label})",
+                wait={"check": "committed", "args": {"node": node}, "limit": limit, "cut": True}, hold=HOLD_RESULT)
+
+
+# --- mapedits ------------------------------------------------------------------
+
+#: test_map_edits_e2e's dataflow, with the total height below each map:
+#: Buildings, then for each scenario a Map Editor node feeding its Buildings
+#: map and linked to it, and the total height below the map.
+ME_LOAD, ME_EDIT, ME_MAP, ME_TOTAL = "me-load", "me-edit", "me-map", "me-count"
+ME_EDIT_2, ME_MAP_2, ME_TOTAL_2 = "me-edit-2", "me-map-2", "me-count-2"
+#: Building 1 in two parts, side by side on the left; building 2, one part
+#: as wide as both, on the right.
+ME_LOAD_CODE = (
+    "import geopandas as gpd\n"
+    "from shapely.geometry import box\n"
+    "x, y, w, h = -71.1000, 42.3400, 0.0120, 0.0250\n"
+    "return gpd.GeoDataFrame(\n"
+    '    {"building_id": [1, 1, 2], "height": [20.0, 35.0, 50.0], "name": ["North", "North", "South"]},\n'
+    "    geometry=[box(x, y, x + w, y + h), box(x + w, y, x + 2 * w, y + h), box(x + 2 * w, y, x + 4 * w, y + h)],\n"
+    "    crs=4326,\n"
+    ")\n"
+)
+#: The map's document: the layer, coloured by height on a fixed range, and
+#: picked by building_id.
+ME_MAP_SPEC = json.dumps({"map": {"layerRefs": [{
+    "dataRef": "input_0",
+    "isPick": True,
+    "selectFields": ["building_id"],
+    "isColorMap": True,
+    "getFnv": "height",
+    "getFnvType": "quantitative",
+    "colorMapInterpolator": "interpolateViridis",
+    "colorMapRange": [0, 100],
+    "title": "Building height (m)",
+}]}}, indent=2)
+#: A new Map Editor node's code: no edits yet.
+ME_NO_EDITS = (
+    "# Map Editor writes this code from its edit list: each edit, in the\n"
+    "# order it was made, on the features whose key is one of its ids. It is\n"
+    "# written again when the list changes.\n"
+    "return curio_edit_features(input_0, [])\n"
+)
+ME_TOTAL_CODE = 'return float(input_0["height"].sum())\n'
+#: Where building 1 is clicked on a map framed on the layer: left of the
+#: middle, in the layer's left half, which building 1 fills.
+BUILDING_ONE = (0.38, 0.5)
+
+
+def map_editor_spec() -> dict:
+    """test_map_edits_e2e's _spec(TOTAL_CODE, "Total height"), its ids, names
+    and places as the test has them (the CI frames name its nodes)."""
+    def node(node_id, node_type, x, y, content, title, metadata=None):
+        return {"id": node_id, "type": node_type, "x": x, "y": y, "content": content, "title": title,
+                "in": "DEFAULT", "out": "DEFAULT", "goal": "", "metadata": {"keywords": [], **(metadata or {})}}
+
+    def edge(source, target):
+        return {"id": f"e-{source}-{target}", "source": source, "target": target, "sourceHandle": "out",
+                "targetHandle": "in"}
+
+    def link(source, target):
+        return {"id": f"i-{source}-{target}", "source": source, "target": target, "sourceHandle": "in/out",
+                "targetHandle": "in/out", "type": "Interaction"}
+
+    return {"dataflow": {
+        "name": "Map Editor", "task": "", "timestamp": 1789193389280, "provenance_id": "Map Editor",
+        "nodes": [
+            node(ME_LOAD, LOADER_TYPE, 0, 300, ME_LOAD_CODE, "Buildings"),
+            node(ME_EDIT, EDIT_TYPE, 700, 0, ME_NO_EDITS, "Map Editor"),
+            node(ME_MAP, MAP_TYPE, 1400, 0, ME_MAP_SPEC, "Buildings map"),
+            node(ME_TOTAL, PYTHON_TYPE, 2050, 0, ME_TOTAL_CODE, "Total height"),
+            node(ME_EDIT_2, EDIT_TYPE, 700, 700, ME_NO_EDITS, "Map Editor", {"copiedFrom": [ME_EDIT]}),
+            node(ME_MAP_2, MAP_TYPE, 1400, 700, ME_MAP_SPEC, "Buildings map", {"copiedFrom": [ME_MAP]}),
+            node(ME_TOTAL_2, PYTHON_TYPE, 2050, 700, ME_TOTAL_CODE, "Total height", {"copiedFrom": [ME_TOTAL]}),
+        ],
+        "edges": [
+            edge(ME_LOAD, ME_EDIT), edge(ME_EDIT, ME_MAP), edge(ME_MAP, ME_TOTAL), link(ME_EDIT, ME_MAP),
+            edge(ME_LOAD, ME_EDIT_2), edge(ME_EDIT_2, ME_MAP_2), edge(ME_MAP_2, ME_TOTAL_2), link(ME_EDIT_2, ME_MAP_2),
+        ],
+        "scenarios": [
+            {"id": "s-every", "name": "Every building", "color": "#3567c7", "nodes": [ME_EDIT, ME_MAP, ME_TOTAL]},
+            {"id": "s-less", "name": "One removed", "color": "#2f8f4a", "nodes": [ME_EDIT_2, ME_MAP_2, ME_TOTAL_2]},
+        ],
+    }}
+
+
+class MapEdits(MapEditing):
+    """scenarios/map-edits-pick and scenarios/map-edits. Setup: a fresh
+    account; the Map Editor test's dataflow seeded with its ids and run off
+    camera. On camera, One removed's Map Editor framed: its Output tab
+    unless it is open, the Buildings layer, Remove areas; its map framed and
+    building 1 clicked there, both its parts lit, a still of the map. Then on
+    the node, back to the layer's actions and Edit areas; building 1 clicked
+    on the map again; on the node, its form for both parts (the height empty,
+    both heights listed under it), the height field clicked, 99 typed, Apply
+    changes, the edit listed; back to every layer; Commit edits, the node and
+    the two below it run; a still of the node.
+
+    Replaces main-2dff584's map-pick-lit (a 515x343 crop of the frame
+    map-pick_after_me-map-2, in
+    test_a_building_picked_on_the_linked_map_is_removed_at_once_and_committed_and_kept)
+    and main-52c719c's map-edits (a 560x460 crop of the Map Editor's close-up
+    after Commit edits, on its list of layers, in
+    test_a_height_set_on_a_zoomed_map_keeps_the_view_and_commit_edits_hands_it_on).
+    The guide's caption names the layer's actions, where that frame shows the
+    list of layers: the still follows the frame."""
+
+    name = "mapedits"
+    take_seconds = 420.0
+    PICK, EDITS = "scenarios/map-edits-pick", "scenarios/map-edits"
+    NODES = (ME_LOAD, ME_EDIT, ME_MAP, ME_TOTAL, ME_EDIT_2, ME_MAP_2, ME_TOTAL_2)
+
+    def setup(self, page, ctx) -> None:
+        from ..utils import dismiss_toasts
+
+        sign_in(page, ctx)
+        listing(ctx)
+        project = seed_dataflow(ctx, map_editor_spec())
+        open_dataflow(page, ctx, project, list(self.NODES))
+        run_all(page, [(ME_LOAD, LOADER_TYPE), (ME_EDIT, EDIT_TYPE), (ME_EDIT_2, EDIT_TYPE), (ME_MAP, MAP_TYPE),
+                       (ME_MAP_2, MAP_TYPE), (ME_TOTAL, PYTHON_TYPE), (ME_TOTAL_2, PYTHON_TYPE)], timeout_ms=300000)
+        dismiss_toasts(page)
+
+    def record(self, d) -> None:
+        edit, map_, label = ME_EDIT_2, ME_MAP_2, "One removed's Map Editor"
+        self.frame(d, edit, label)
+        self.open_tab(d, edit, "output", label)
+        d.wait("editor_reads", args={"node": edit, "view": "layers", "connected": "Linked to Buildings map",
+                                     "says": "3 areas"},
+               name="the Map Editor lists its Buildings layer, linked to its map", limit=30)
+        d.click(self.within_reach(d, by_test_id(edit, "interaction-layer-input_0"), "the Buildings layer"),
+                name="pick the Buildings layer", wait=("editor_reads", {"node": edit, "view": "actions", "active": "input_0"}),
+                hold=HOLD_RESULT)
+        d.click(self.within_reach(d, by_test_id(edit, "interaction-action-remove"), "Remove areas"),
+                name="choose Remove areas",
+                wait=("editor_reads", {"node": edit, "view": "action", "says": "Click areas on the map to pick them."}),
+                hold=HOLD_RESULT)
+
+        # Building 1 picked on the map: both its parts lit, in the map's own highlight.
+        self.frame(d, map_, "One removed's map", drawn="map")
+        picked = {"map": map_, "ids": [1, 1], "edit": edit, "says": "1 area picked.", "tip": "Click an area to pick it"}
+        d.click(T(map_canvas(map_), "building 1 on the map"), at=BUILDING_ONE, name="click building 1 on the map",
+                wait={"check": "lit", "args": picked, "limit": 30}, hold=HOLD_RESULT)
+        # Kept selected, as the CI frame has it: a click on the pane is not part of the pick.
+        self.shoot(d, self.PICK, {"node": node_box(map_)}, node=map_, release=False,
+                   settle=("lit", {**picked, "phase": "away"}))
+
+        # Edit: building 1 again, its height set to 99 for both its parts.
+        self.frame(d, edit, label)
+        d.click(self.within_reach(d, by_test_id(edit, "interaction-back"), "the way back to the Buildings layer"),
+                name="back to the Buildings layer's actions", wait=("editor_reads", {"node": edit, "view": "actions"}),
+                hold=HOLD_RESULT)
+        d.click(self.within_reach(d, by_test_id(edit, "interaction-action-edit"), "Edit areas"), name="choose Edit areas",
+                wait=("editor_reads", {"node": edit, "view": "action", "says": "on the map to select it."}),
+                hold=HOLD_RESULT)
+        self.frame(d, map_, "One removed's map", drawn="map")
+        d.click(T(map_canvas(map_), "building 1 on the map"), at=BUILDING_ONE, name="click building 1 on the map again",
+                wait=("lit", {"map": map_, "ids": [1, 1], "edit": edit, "says": "1 selected"}), hold=HOLD_RESULT)
+        self.frame(d, edit, label)
+        form = {"node": edit, "view": "action", "says": "North", "notes": {"interaction-mixed-height": "2 values: 20, 35"}}
+        d.wait("editor_reads", args={**form, "field": ["interaction-field-height", "", None]},
+               name="the form for both of building 1's parts, its height empty")
+        d.click(self.within_reach(d, by_test_id(edit, "interaction-field-height"), "the height field"),
+                name="click the height field", wait=("editor_reads", {**form, "field": ["interaction-field-height", "", True]}),
+                hold=REST)
+        d.type("99", name="type the height 99",
+               wait=("editor_reads", {**form, "field": ["interaction-field-height", "99", True],
+                                      "submit": ["Apply changes", False]}), hold=HOLD_RESULT)
+        set_99 = [["set", "Set height to 99 on building_id 1"]]
+        d.click(self.within_reach(d, by_test_id(edit, "interaction-form-submit"), "Apply changes"),
+                name="apply the height to both parts",
+                wait=("editor_reads", {"node": edit, "edits": set_99, "list": "1", "counts": r"0 removed, \d+ changed"}),
+                hold=HOLD_RESULT)
+        self.back_to_layers(d, edit, label)
+        self.commit(d, edit, label)
+        d.wait("editor_reads", args={"node": edit, "view": "layers", "edits": set_99},
+               name="its list of layers, and the one edit committed")
+        self.shoot(d, self.EDITS, {"node": node_box(edit)}, node=edit)
+
+
+SCENES_E = {scene.name: scene for scene in (NodeSettings, SimpleView, Widgets, Chips, Functions, MapEdits)}
