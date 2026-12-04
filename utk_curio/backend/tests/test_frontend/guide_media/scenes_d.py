@@ -59,13 +59,14 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from io import BytesIO
 from pathlib import Path
 
 from . import scenes as base
 from .driver import BARE, HOLD_OPENED, HOLD_RESULT, REST, NotYet, TakeFailed
 from .driver import target as T
-from .scenes import MENU, PROJECT_CARDS, STILL_CSS, Scene, node_box, steady_count
+from .scenes import MENU, MODAL, PROJECT_CARDS, STILL_CSS, Scene, node_box, steady_count
 
 DEV = "https://dev.urbantk.org"
 #: The take points every page of its browser at the job's backend
@@ -94,9 +95,9 @@ OPEN_DASHBOARD = 'a[data-testid="open-dashboard-link"]'
 DATA_DRAWER = '[data-curio-dataset-catalog-drawer="true"]'
 DATASETS_TRIGGER = '#datasets-palette button[aria-haspopup="true"]'
 BROWSE_DATA = '#datasets-palette button:has-text("Browse Data Catalog")'
-#: The page behind an open dialog, a point above it: a click there closes
-#: it, as the dialog's backdrop does (ModalShell has no close button).
-ABOVE_DIALOG = (0.5, 0.0, 0.0, -24.0)
+#: The open dialog's own X (ModalShell's Close), as batch B closes a
+#: skill's details. It has no tooltip, so no tooltip wait comes before it.
+CLOSE_DIALOG = f'{MODAL} > button[aria-label="Close"]'
 #: How long a Run All of a shipped example may take, off camera or cut.
 RUN_LIMIT = 900.0
 
@@ -553,12 +554,13 @@ class Flows(Scene):
             d.click(T(base.confirm("Discard and continue"), "Discard and continue"),
                     name=f"Discard and continue ({name})", wait="projects_page", hold=HOLD_OPENED)
 
-    def frame(self, d, still: str, nodes: list[str], *, maxzoom: float = 1.0) -> None:
+    def frame(self, d, still: str, nodes: list[str], *, maxzoom: float = 1.0, drawn: list[str] | None = None) -> None:
         """Stills only: *nodes* framed by the app's animated fit (one node
-        centred at *maxzoom*), each drawn where it then shows."""
+        centred at *maxzoom*), each of *drawn* (all of them by default; a
+        code node draws no view) drawn where it then shows."""
         spec = {"center": nodes[0], "zoom": maxzoom} if len(nodes) == 1 else {"nodes": nodes, "maxZoom": maxzoom}
         d.fit(spec, name=f"frame {still}", hold=0.8)
-        for node in nodes:
+        for node in nodes if drawn is None else drawn:
             d.wait("view_drawn", args={"node": node}, name=f"{node} drawn in the frame ({still})", limit=60)
 
     def take_still(self, d, still: str, boxes: dict) -> None:
@@ -568,8 +570,9 @@ class Flows(Scene):
         d.wait("no_toast", name=f"no toast ({still})", limit=30)
         d.still(still, boxes, name=f"still {still}")
 
-    def frame_still(self, d, still: str, nodes: list[str], *, maxzoom: float = 1.0) -> None:
-        self.frame(d, still, nodes, maxzoom=maxzoom)
+    def frame_still(self, d, still: str, nodes: list[str], *, maxzoom: float = 1.0,
+                    drawn: list[str] | None = None) -> None:
+        self.frame(d, still, nodes, maxzoom=maxzoom, drawn=drawn)
         self.take_still(d, still, {f"node{k}": node_box(n) for k, n in enumerate(nodes)})
 
 
@@ -1102,5 +1105,327 @@ class CatalogScenariosScout(ScenarioStills):
              ("dataflows/quad-cities-flood-vulnerability.json", True))
 
 
+#: Each model package's work in a shipped example or dataflow: (file under
+#: docs/examples/, seeded off camera, the model's node, the view of its
+#: work). A model the catalog lists with no entry here shows its details.
+MODEL_WORK = {
+    "model.curio.ddrnet23-slim@1": ("10-street-vision-cv-analysis.json", False,
+                                    "4067fb98-3ed5-497a-97a5-41a98ce1085b", "5d2ac264-58a5-431d-83cd-d6785c6fd176"),
+    "model.scout.deep-umbra@1": ("24-scout-shadow-model-chicago-loop.json", False,
+                                 "45abcfa2-7705-50d4-adf2-db8f556a59c6", "6cef8611-e3ec-52d4-9caf-aa5d6cff3d6a"),
+    "model.scout.weather-gnn@1": ("dataflows/chicago-rain-wind-routing.json", True,
+                                  "2e7c4a9d-6b1f-4d58-8a3e-7f0b2c5d9e61", "6c0e8a4d-3b9f-4d21-a7e5-9f2b6d1c8e40"),
+    "model.curio.sam3@1": (EX31_FILE, False, EX31_TRACKING, EX31_OVERLAY),
+}
+#: The Urban Heat Vulnerability Index, which the plan counts among the five
+#: models: a node package (no ``"kind": "model"``), in the Node Catalog.
+UHVI = "ai.utk.uhvi@1"
+
+#: ``() => {...} | null``: the open dialog: its text, whether its preview
+#: still loads, its collection's strip and the images not loaded yet.
+DETAILS_JS = r"""() => {
+    const modal = document.querySelector('[data-curio-modal-shell="true"]');
+    if (!modal) return null;
+    const content = modal.querySelector('section[aria-label="Dataset content"]');
+    const strip = modal.querySelector('[role="group"][aria-label="Files in this collection"]');
+    const thumbs = strip ? [...strip.children] : [];
+    const imgs = [...modal.querySelectorAll('img')];
+    return {text: (modal.innerText || '').slice(0, 4000), content: !!content,
+            loading: !!content && /Loading preview/.test(content.innerText || ''),
+            busy: modal.querySelectorAll('[aria-busy="true"]').length,
+            strip: !!strip, thumbs: thumbs.length,
+            thumbsPending: thumbs.filter((t) => t.tagName !== 'IMG' && !/has no preview$/.test(t.getAttribute('aria-label') || '')).length,
+            imgsPending: imgs.filter((i) => !(i.complete && i.naturalWidth > 0)).length};
+}"""
+
+
+def section_link(path: str) -> str:
+    """A section page's top-bar link to *path* (Main sections), as batch B
+    names it, by the end of its address."""
+    return f'nav[aria-label="Main sections"] a[href$="{path}"]'
+
+
+def shipped_datasets() -> list[dict]:
+    """Every dataset manifest of datasets/: its id and folder."""
+    out = []
+    for manifest in sorted((repo_root() / "datasets").glob("*/manifest.json")):
+        data = json.loads(manifest.read_text(encoding="utf-8"))
+        out.append({"datasetId": data.get("id"), "dirName": manifest.parent.name})
+    return out
+
+
+def bucket_datasets() -> list[str]:
+    """The committed collections whose files are in a bucket, which only dev
+    reads (dataset_catalog_coverage's list, which utils/stand_ins.py reads)."""
+    from utk_curio.backend.tests.dataset_catalog_coverage import bucket_collections
+
+    return sorted(dataset.dataset_id for dataset in bucket_collections())
+
+
+def shipped_models() -> list[str]:
+    """The model packages of packages/ (kind model)."""
+    found = []
+    for manifest in sorted((repo_root() / "packages").glob("*/manifest.json")):
+        if json.loads(manifest.read_text(encoding="utf-8")).get("kind") == "model":
+            found.append(manifest.parent.name)
+    return found
+
+
+class CatalogItems(Flows):
+    """Run 17's Model and Data Catalog stills: the lists, the details and
+    the work the scenes below share. Not a scene."""
+
+    css = STILL_CSS
+    video = False
+
+    def live_items(self, page, kind):
+        if kind in ("models", "dev models"):
+            rows = (page_get(page, "/api/packages/catalog?kind=model") or {}).get("packages") or []
+            items = [{"id": r.get("dirName"), "title": r.get("name"), "line": one_line(r.get("description"))}
+                     for r in rows]
+            if kind == "dev models":
+                items = [i for i in items if i["id"] in self.state["stand_ins"]]
+            return sorted(items, key=lambda i: i["id"])
+        if kind in ("datasets", "dev datasets"):
+            rows = (page_get(page, "/api/datasets/catalog?includeHub=true&groupOsm=true") or {}).get("items") or []
+            items = [{"id": r.get("id"), "title": r.get("title"), "line": one_line(r.get("description")),
+                      "collection": r.get("format") == "collection"} for r in rows if r.get("origin") == "hub"]
+            if kind == "dev datasets":
+                items = [i for i in items if i["id"] in self.state["buckets"]]
+            return sorted(items, key=lambda i: i["id"])
+        raise TakeFailed(f"no catalog of {kind!r}")
+
+    def listed(self, d, kind: str, folder: str) -> list[dict]:
+        """The running catalog's items of *kind*: the wait that holds the
+        list in every take, and items.json."""
+        items = self.live_items(d.page, kind)
+        d.wait("catalog_is", args={"kind": kind, "items": [i["id"] for i in items]}, name=f"the {kind} listed")
+        self.write_items(d, folder, [{"id": i["id"], "title": i["title"], "line": i["line"],
+                                      "still": f"catalogs/{folder}/{slug(i['id'])}"} for i in items])
+        return items
+
+    def at_work(self, d, item: dict, work: dict, *, folder: str = "models") -> None:
+        """A model at work: its example or dataflow opened from the projects
+        page and run, the model's node and its work's view framed."""
+        self.open_from_projects(d, work["name"], work["nodes"])
+        self.run_all(d, [work["view"]], name=work["name"])
+        self.frame_still(d, f"catalogs/{folder}/{slug(item['id'])}", [work["node"], work["view"]],
+                         drawn=[work["view"]])
+
+    def package_details(self, d, item: dict, *, folder: str = "models") -> None:
+        """On a catalog page, the package's card's View details; the dialog;
+        the still; the dialog's X."""
+        card = f'article[data-pkg-dir="{item["id"]}"]'
+        d.click(T(f'{card} button:text-is("View details")', f"{item['title']}'s View details"),
+                name=f"details of {item['id']}",
+                wait={"check": "details_open", "args": {"title": item["title"]}, "limit": 60}, hold=HOLD_OPENED)
+        self.take_still(d, f"catalogs/{folder}/{slug(item['id'])}", {"details": MODAL})
+        d.click(T(CLOSE_DIALOG, "close the details"), name=f"close the details of {item['id']}",
+                wait="details_closed", hold=REST)
+
+    def open_data_catalog(self, d) -> None:
+        d.click(T(DATASETS_TRIGGER, "Data Catalog palette"), name="open the Data Catalog palette",
+                wait=("region_open", {"region": "Dataset palette"}), hold=HOLD_OPENED)
+        d.click(T(BROWSE_DATA, "Browse Data Catalog"), name="Browse Data Catalog",
+                wait=("drawer_open", {"root": DATA_DRAWER}), hold=HOLD_OPENED)
+
+    def dataset_details(self, d, item: dict) -> None:
+        """In the Data Catalog drawer, the dataset's card's View details
+        (brought into the list's view by the driver); its details with the
+        preview; the still; the dialog's X."""
+        card = f'{DATA_DRAWER} article[data-dataset-id="{item["id"]}"]:not([role="status"])'
+        d.click(T(f'{card} button:text-is("View details")', f"{item['title']}'s View details"),
+                name=f"details of {item['id']}",
+                wait={"check": "dataset_details", "args": {"title": item["title"], "collection": item["collection"]},
+                      "limit": 180}, hold=HOLD_OPENED)
+        self.take_still(d, f"catalogs/datasets/{slug(item['id'])}", {"details": MODAL})
+        d.click(T(CLOSE_DIALOG, "close the details"), name=f"close the details of {item['id']}",
+                wait="details_closed", hold=REST)
+
+    def check_details_open(self, page, args):
+        got = page.evaluate(DETAILS_JS)
+        if not got or args["title"] not in got["text"] or got["busy"] or got["imgsPending"]:
+            return NotYet(f"the dialog reads {str(got)[:400]}")
+        return self.steady(page, "details", MODAL, held=0.5)
+
+    def check_dataset_details(self, page, args):
+        """The dataset's details: its title, its preview read (Loading
+        preview... gone), its images loaded; a collection's strip of files
+        loaded, or none shown 8 s after the rest was ready (noted)."""
+        got = page.evaluate(DETAILS_JS)
+        ready = f"ready:{args['title']}"
+        if not got or args["title"] not in got["text"] or not got["content"]:
+            return NotYet(f"the dialog reads {str(got)[:400]}")
+        if got["loading"] or got["busy"] or got["imgsPending"] or got["thumbsPending"]:
+            self.state.pop(ready, None)
+            loads = {k: got[k] for k in ("loading", "busy", "imgsPending", "thumbsPending")}
+            return NotYet(f"the details still load: {loads}")
+        since = self.state.setdefault(ready, time.monotonic())
+        if args.get("collection") and not got["strip"] and time.monotonic() - since < 8.0:
+            return NotYet("a collection's strip of files not shown yet")
+        box = self.steady(page, "details", MODAL, held=0.5)
+        if not box:
+            return box
+        self.state.pop(ready, None)
+        return {"strip": got["strip"], "thumbs": got["thumbs"]}
+
+    def check_details_closed(self, page, args):
+        return page.evaluate(base.MODALS_JS) == 0 or NotYet("a dialog is still open")
+
+    def check_catalog_page(self, page, args):
+        if not page.url.split("?")[0].rstrip("/").endswith(args["path"]):
+            return NotYet(f"not on {args['path']}: {page.url}")
+        count = page.locator("article[data-pkg-dir]").count()
+        last, self.state["pkg_cards"] = self.state.get("pkg_cards"), count
+        if not count or count != last:
+            return NotYet(f"{count} package cards, {last} the read before")
+        return {"cards": count}
+
+
+class CatalogModels(CatalogItems):
+    """The Model Catalog's models on the job's stack.
+
+    Setup: a fresh account; the dataflows of MODEL_WORK's models that need
+    no stand-in (SAM 3 is dev's), the test ones seeded off camera; the
+    checkout's models kept; the projects page.
+
+    Steps: the models listed (catalog_is, items.json, with UHVI from the Node
+    Catalog's list); each model of MODEL_WORK at work: its example or
+    dataflow opened, run (cut), the model's node and its view framed, the
+    still, back to the projects; each model with no work, its details on
+    the Model Catalog page; UHVI's details on the Node Catalog page."""
+
+    name = "catalogmodels"
+    take_seconds = 1200.0
+
+    def setup(self, page, ctx) -> None:
+        from ..utils.stand_ins import STAND_INS
+
+        base.sign_in(page, ctx)
+        base.listing(ctx)
+        self.state["stand_ins"] = sorted(STAND_INS)
+        work = {}
+        for dir_name, (file, seeded, node, view) in MODEL_WORK.items():
+            if dir_name in STAND_INS:
+                continue
+            spec = example_spec(file)
+            lacks = site_of(spec)
+            if lacks:
+                raise TakeFailed(f"{file} runs on a stand-in in CI ({lacks}): {dir_name} at work is dev's")
+            if seeded:
+                seed_dataflow(ctx, spec)
+            work[dir_name] = {"name": spec["dataflow"]["name"], "nodes": node_ids(spec), "node": node, "view": view}
+        listed = {p.get("name") for p in base.listing(ctx)}
+        missing = [w["name"] for w in work.values() if w["name"] not in listed]
+        if missing:
+            raise TakeFailed(f"the account's dataflows lack {missing}")
+        self.state["work"] = work
+        self.state["shipped:models"] = shipped_models()
+        on_projects_page(page, ctx)
+
+    def record(self, d) -> None:
+        items = self.listed(d, "models", "models")
+        nodes = (page_get(d.page, "/api/packages/catalog?kind=node") or {}).get("packages") or []
+        uhvi = [{"id": r.get("dirName"), "title": r.get("name"), "line": one_line(r.get("description"))}
+                for r in nodes if r.get("dirName") == UHVI]
+        if uhvi:
+            self.write_items(d, "models", [{"id": i["id"], "title": i["title"], "line": i["line"],
+                                            "still": f"catalogs/models/{slug(i['id'])}"} for i in items + uhvi])
+        else:
+            self.notes["uhvi"] = "the Node Catalog lists no Urban Heat Vulnerability Index"
+        work = [i for i in items if i["id"] in self.state["work"]]
+        details = [i for i in items if i["id"] not in self.state["work"] and i["id"] not in self.state["stand_ins"]]
+        for item in work:
+            self.at_work(d, item, self.state["work"][item["id"]])
+            self.back_to_projects(d, self.state["work"][item["id"]]["name"])
+        if details:
+            d.click(T(section_link("/catalog/models"), "Model Catalog"), name="the Model Catalog",
+                    wait=("catalog_page", {"path": "/catalog/models"}), hold=HOLD_OPENED)
+            for item in details:
+                self.package_details(d, item)
+        if uhvi:
+            d.click(T(section_link("/catalog/nodes"), "Node Catalog"), name="the Node Catalog",
+                    wait=("catalog_page", {"path": "/catalog/nodes"}), hold=HOLD_OPENED)
+            self.package_details(d, uhvi[0])
+
+
+class CatalogDatasets(CatalogItems):
+    """The Data Catalog's datasets on the job's stack, but the bucket
+    collections (catalogdev's).
+
+    Setup: a fresh account with a saved empty dataflow (scenes.account),
+    open; the checkout's datasets and its bucket collections kept.
+
+    Steps: the datasets listed (catalog_is, items.json, every dataset);
+    the Data Catalog palette; Browse Data Catalog; for each dataset, its
+    card's View details, the details with their preview, the still, the
+    dialog's X."""
+
+    name = "catalogdatasets"
+    take_seconds = 1200.0
+
+    def setup(self, page, ctx) -> None:
+        project = base.account(page, ctx, dataflow="Catalog datasets")
+        self.state["buckets"] = bucket_datasets()
+        self.state["shipped:datasets"] = [d["datasetId"] for d in shipped_datasets()]
+        base.open_dataflow(page, ctx, project, [])
+
+    def record(self, d) -> None:
+        items = self.listed(d, "datasets", "datasets")
+        self.open_data_catalog(d)
+        for item in items:
+            if item["id"] not in self.state["buckets"]:
+                self.dataset_details(d, item)
+
+
+class CatalogDev(CatalogItems):
+    """What run 17 takes on dev, as a guest: each model whose weights CI
+    stands in for (SAM 3) at work, and the bucket collections' details.
+
+    Setup: dev's page reading dev's backend; Continue as Guest; the
+    projects page; the stand-ins and bucket collections of the checkout.
+
+    Steps: the dev models and dev datasets listed (catalog_is, each into its
+    kind's items.json in this scene's stills); example 31 opened from the
+    projects page and run (cut), Track Objects' node and its overlay
+    framed, the still; on that canvas, the Data Catalog palette, Browse Data
+    Catalog, and each bucket collection's details, as catalogdatasets."""
+
+    name = "catalogdev"
+    take_seconds = 1500.0
+
+    def setup(self, page, ctx) -> None:
+        from ..utils.stand_ins import STAND_INS
+
+        dev_guest(page, ctx)
+        self.state["stand_ins"] = sorted(STAND_INS)
+        self.state["buckets"] = bucket_datasets()
+        self.state["shipped:dev models"] = [m for m in shipped_models() if m in STAND_INS]
+        self.state["shipped:dev datasets"] = list(self.state["buckets"])
+        sam3 = MODEL_WORK["model.curio.sam3@1"]
+        spec = example_spec(sam3[0])
+        self.state["ex31"] = {"name": spec["dataflow"]["name"], "nodes": node_ids(spec), "node": sam3[2],
+                              "view": sam3[3]}
+
+    def record(self, d) -> None:
+        models = self.listed(d, "dev models", "models")
+        datasets = self.listed(d, "dev datasets", "datasets")
+        ex31 = self.state["ex31"]
+        opened = False
+        for item in models:
+            if item["id"] in MODEL_WORK and MODEL_WORK[item["id"]][0] == EX31_FILE:
+                self.at_work(d, item, ex31)
+                opened = True
+            else:
+                self.notes.setdefault("dev models with no work", []).append(item["id"])
+        if datasets:
+            if not opened:
+                self.open_from_projects(d, ex31["name"], ex31["nodes"])
+            self.open_data_catalog(d)
+            for item in datasets:
+                self.dataset_details(d, item)
+
+
 SCENES_D = {scene.name: scene for scene in (SideSeeingObjects, SideSeeingBlocks, IdotCrossings, ExamplesStorage,
-                                            ExamplesPytorch, ExamplesAutark, CatalogScenarios, CatalogScenariosScout)}
+                                            ExamplesPytorch, ExamplesAutark, CatalogScenarios, CatalogScenariosScout,
+                                            CatalogModels, CatalogDatasets, CatalogDev)}
