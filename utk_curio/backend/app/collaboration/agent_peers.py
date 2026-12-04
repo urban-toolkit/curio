@@ -489,8 +489,9 @@ class Action:
     holds: tuple = ()
     writes: Optional[str] = None
     #: The canvas drag it plays before the write: ``kind``, ``from``,
-    #: ``onto``, ``node`` (``type``, ``label``) and ``to``, its drop point
-    #: (``x``, ``y``, in flow coordinates).
+    #: ``onto``, ``node`` (``type``, ``label`` and, for an add, ``id``, the
+    #: node it brings) and ``to``, its drop point (``x``, ``y``, in flow
+    #: coordinates).
     drag: Optional[dict] = None
     #: The nodes the dataflow must still hold when it writes.
     targets: tuple = ()
