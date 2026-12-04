@@ -773,6 +773,20 @@ def _to_js_value(obj):
     return str(obj)
 
 
+def _js_cell(value):
+    """A cell that ``json.dumps`` refuses, as the JSON route sends it: bytes
+    as their UTF-8 text (``codec._make_serializable``), a ``Decimal`` as its
+    text. A JavaScript node's input goes through ``json.dumps``, and a table
+    of either type stopped the node before Node started."""
+    import decimal
+
+    if isinstance(value, (bytes, bytearray)):
+        return bytes(value).decode("utf-8", errors="replace")
+    if isinstance(value, decimal.Decimal):
+        return str(value)
+    raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
+
+
 def _js_value_to_saveable_frame(value):
     """Best-effort convert a JS node's JSON result into a ``(kind, frame)`` pair
     to store as a frame artifact, or ``(None, None)`` when it isn't tabular.
@@ -1257,7 +1271,9 @@ def run_js_script(code, inputs, *, cwd, node_type, t0=None, node_modules=None):
         set(inputs) | {input_name(k) for k in input_names_read_js(code)},
         key=lambda name: int(INPUT_NAME_RE.match(name).group(1)),
     )
-    inputs_json = json.dumps({name: _to_js_value(value) for name, value in inputs.items()})
+    inputs_json = json.dumps(
+        {name: _to_js_value(value) for name, value in inputs.items()}, default=_js_cell
+    )
 
     # Build script from static template - no temp file written to disk.
     template_path = pathlib.Path(__file__).parent.parent / 'util' / 'js_wrapper.mjs'
