@@ -212,25 +212,37 @@ HANDLES_JS = r"""({source, target}) => {
     return {out: centre(source, 'out'), in: centre(target, 'in')};
 }"""
 
-#: ``(nodeId) => {dx, dy, there} | null``: of the points on a grid over the
-#: node, the one nearest its middle where nothing takes a drop or a press of
-#: its own (its code editor, a field, a button, a handle), as an offset from
-#: the node's top-left.
+#: ``(nodeId) => {dx, dy, there} | {none} | null``: of the points on a grid
+#: over the node, the one nearest its middle where nothing inside the node
+#: takes a drop or a press of its own (its code editor, a field, a button, a
+#: handle), as an offset from the node's top-left; else what the grid met.
+#: The node's own wrapper does not count: React Flow gives a focusable node
+#: ``role="button"`` (NodeWrapper in @reactflow/core 11).
 QUIET_POINT_JS = r"""(nodeId) => {
     const node = document.querySelector(`.react-flow__node[data-id="${nodeId}"]`);
     if (!node) return null;
     const r = node.getBoundingClientRect();
     const loud = '.monaco-editor, input, textarea, select, button, a, [contenteditable="true"], [role="button"], .react-flow__handle';
-    let best = null;
+    const name = (e) => e.tagName.toLowerCase() + '.' + [...e.classList].join('.');
+    let best = null, points = 0, elsewhere = 0;
+    const met = {};
     for (let y = r.top + 8; y <= r.bottom - 8; y += 6) {
         for (let x = r.left + 8; x <= r.right - 8; x += 6) {
+            points += 1;
             const el = document.elementFromPoint(x, y);
-            if (!el || el.closest('.react-flow__node') !== node || el.closest(loud)) continue;
+            if (!el || el.closest('.react-flow__node') !== node) { elsewhere += 1; continue; }
+            const own = el.closest(loud);
+            if (own && own !== node && node.contains(own)) {
+                const key = name(own).slice(0, 60);
+                met[key] = (met[key] || 0) + 1;
+                continue;
+            }
             const d = Math.hypot(x - (r.left + r.width / 2), y - (r.top + r.height / 2));
-            if (!best || d < best.d) best = {x, y, d, there: el.tagName.toLowerCase() + '.' + [...el.classList].join('.')};
+            if (!best || d < best.d) best = {x, y, d, there: name(el)};
         }
     }
-    return best && {dx: best.x - r.left, dy: best.y - r.top, there: best.there};
+    if (!best) return {none: {box: [r.x, r.y, r.width, r.height], points, elsewhere, loud: met}};
+    return {dx: best.x - r.left, dy: best.y - r.top, there: best.there};
 }"""
 
 #: ``({zoom}) => viewport``: the canvas zoomed to *zoom* at once, off camera.
@@ -1309,7 +1321,7 @@ class AgentAttach(Scene):
         quiet = d.page.evaluate(QUIET_POINT_JS, self.ids["python"])
         handles = d.page.evaluate(HANDLES_JS, {"source": self.ids["loader"], "target": self.ids["python"]})
         self.notes.update(node_point=quiet, handles=handles)
-        if not quiet:
+        if not quiet or quiet.get("dx") is None:
             raise TakeFailed(f"the Python node shows no point that would hand a drop to the canvas: {quiet}")
         if not handles["out"] or not handles["in"] or abs(handles["out"]["y"] - handles["in"]["y"]) > 6:
             raise TakeFailed(f"the wire's two ends are not on one row: {handles}")
