@@ -1460,3 +1460,8 @@ class AgentAttach(Scene):
 
 SCENES = {scene.name: scene for scene in (Canvas, Autark, Shadows, DataCatalog, Build, Lineage, AgentCatalog,
                                           AgentAttach)}
+
+# Batch A's drafts (runs 2 to 6) come last: that module imports this one.
+from .scenes_a import SCENES_A  # noqa: E402
+
+SCENES.update(SCENES_A)
