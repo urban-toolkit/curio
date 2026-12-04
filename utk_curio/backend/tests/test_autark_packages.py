@@ -10,11 +10,12 @@ overrides an Autark package, and the frontend keeps no Autark package of its
 own (``utk_curio/frontend/urban-workflows/vendor/autark/``).
 
 The Autark packages, all but autk-grammar, which is released on its own, are
-one release, 5.0.0-rc.2, and 4.1.0 or later: from 4.1.0 on, autk-map draws a
+one release, 5.0.0-rc.3, and 4.1.0 or later: from 4.1.0 on, autk-map draws a
 map on demand (adapters/node/autkMapDrawing). autk-grammar is one exact
 release, 5.7.0, the first on Autark 5.0.0-rc.2, which drives autk-map and
 autk-db by their names there (``setSelection``, ``activeClickLayer``,
-``MapEvent.CLICK``, a workspace's ``crs``). It is also 4.1.0 or later, which
+``MapEvent.CLICK``, a workspace's ``crs``), and takes 5.0.0-rc.3 through its
+range, ``^5.0.0-rc.2``. It is also 4.1.0 or later, which
 lists the maps a run drew (`AutkGrammar.maps`), where Curio takes a node's
 maps from (`grammarMaps`); 4.5.0 or later, whose map layers take
 ``pointSize``; 5.0.0 or later, whose keys Curio's documents and loaders
@@ -64,10 +65,11 @@ AUTARK = ("autk-compute", "autk-core", "autk-db", "autk-grammar", "autk-map", "a
 GRAMMAR = "autk-grammar"
 
 #: The one release of every Autark package but autk-grammar, in both trees.
-AUTARK_VERSION = "5.0.0-rc.2"
+AUTARK_VERSION = "5.0.0-rc.3"
 
-#: The one release of autk-grammar, in both trees: the first on
-#: ``AUTARK_VERSION``, which drives autk-map and autk-db by their names there.
+#: The one release of autk-grammar, in both trees: the first on Autark
+#: 5.0.0-rc.2, which drives autk-map and autk-db by their names there, and
+#: takes ``AUTARK_VERSION`` through its range (``^5.0.0-rc.2``).
 GRAMMAR_VERSION = "5.7.0"
 
 #: The keys of a package.json that name packages to install.
