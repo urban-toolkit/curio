@@ -5,16 +5,17 @@
  * awareness state of its own: its `user` names it and holds its `agent`, with
  * its `category`. While it drags something onto the canvas, its state holds
  *
- * - `carrying`: `{id, kind, from, onto, node: {type, label}, ms}`, the drag;
+ * - `carrying`: `{id, kind, from, onto, node: {type, label, id}, ms}`, the drag;
  * - `pointer`: `{x, y, t}` in flow coordinates (`cursors.ts`), its drop point.
  *
  * `kind` is `add` (a node dragged in from the menu or a drawer), `move` (a node
  * dragged to a new place) or `onto` (a card dropped onto the node `onto`).
  * `from` is where it starts: a palette's item, `{palette, item}`, or a node's
- * place, `{node, x, y}`. `node` is the type and label of what it drags, `ms`
- * how long the drag takes, and `id` names this one drag. The server sets both
- * fields as the drag starts and clears them as its drop ends, when its change
- * lands.
+ * place, `{node, x, y}`. `node` is the type and label of what it drags, and for
+ * an add the id of the node it brings, when the state names one; `ms` is how
+ * long the drag takes, and `id` names this one drag. The server sets both
+ * fields as the drag starts, waits `ms`, writes its change and clears them: its
+ * drop ends.
  *
  * Each tab starts the drag from its own page (`dragStart`):
  *
@@ -30,6 +31,18 @@
  * person drops. Under reduced motion it waits at the drop point instead. The
  * time is this tab's, from when the drag arrived: another machine's clock can be
  * off by minutes.
+ *
+ * So a drag can still be on its way when its change lands: its message came
+ * late, or this tab read it late. Once this tab's canvas holds the node an add
+ * brings (`node.id`), the cursor is at the drop point, in the drawing that adds
+ * the node, never a few pixels short of it. A drag whose drop ends on its way
+ * goes to its drop point too. Either stays there until a frame has drawn it
+ * there (in a tab that draws none, FRAME_WAIT_MS), and its agent's next drag
+ * waits until then, so the agent keeps one cursor. A drag its agent's next drag
+ * replaces, one whose agent leaves and one under reduced motion go at once. A
+ * drag whose drop ends while it still waits behind another was never shown,
+ * and goes as its drop ends: only the drag shown waits at its drop point, so
+ * in a tab that draws no frame an agent's drags never pile up.
  *
  * A canvas no doc binds (a hosted guest's example) has no awareness to read:
  * there, a run's `change` event says what each drag looked like, and the change
@@ -51,6 +64,9 @@ import { colorOf, nameOf, type PresenceState } from "./presence";
 export const DRAG_MS = 500;
 /** The longest drag a state can ask for. */
 const LONGEST_DRAG_MS = 10_000;
+/** The longest a drag waits at its drop point for a frame to draw it there:
+ *  a tab in the background draws none. */
+export const FRAME_WAIT_MS = 1_000;
 
 /** Marks the layer the drags are drawn in, whose ghosts are no drag's start. */
 export const AGENT_DRAGS_ATTR = "data-agent-drags";
@@ -77,8 +93,9 @@ export interface Carrying {
     from: PaletteItem | NodePlace;
     /** The node a card is dropped onto (`kind` `onto`). */
     onto: string | null;
-    /** What it drags, which its outline names. */
-    node: { type: string; label: string };
+    /** What it drags, which its outline names, and for an add the node it
+     *  brings, when its state names one. */
+    node: { type: string; label: string; id: string | null };
     ms: number;
 }
 
@@ -119,7 +136,7 @@ export function carryingOf(state: PresenceState | null | undefined): Carrying | 
         kind: kind as DragKind,
         from: start,
         onto: word(onto),
-        node: { type: word(dragged.type) ?? "", label: word(dragged.label) ?? "" },
+        node: { type: word(dragged.type) ?? "", label: word(dragged.label) ?? "", id: word(dragged.id) },
         ms: finite(ms) && ms >= 0 ? Math.min(ms, LONGEST_DRAG_MS) : DRAG_MS,
     };
 }
@@ -330,32 +347,52 @@ export interface PlayedDrag {
     start: DragStart;
     /** Under reduced motion: it waits at its drop point. */
     still: boolean;
+    /** At its drop point before its motion ends: this tab's canvas holds the
+     *  node it adds, or its drop ended on its way. */
+    landed: boolean;
 }
 
 /**
  * Every other peer's drag, from the states that carry one, each with its start
  * in this tab, read once, when it arrives.
+ *
+ * A drag at its drop point before its motion ends (`landed`) stays there once
+ * its drop ends, until this tab says a frame has drawn it there (`drawn`), and
+ * its peer's next drag waits behind it. One whose drop ends while it waits
+ * behind another goes then, never shown: one drag per peer lingers at most.
  */
 export class DragTracker {
     private readonly playing = new Map<string, PlayedDrag>();
+    /** The drags whose drop ended while they wait for a frame to draw them at
+     *  their drop point: of each peer's, the one shown, if any. */
+    private readonly lingering = new Set<string>();
+    /** The landed drags a frame has drawn at their drop point. */
+    private readonly drawnThere = new Set<string>();
+    private shown: PlayedDrag[] = [];
 
     constructor(
         private readonly startOf: (carrying: Carrying) => DragStart,
         private readonly reducedMotion: () => boolean = () => false,
+        /** Whether this tab's canvas holds the node *carrying* adds. */
+        private readonly arrived: (carrying: Carrying) => boolean = () => false,
     ) {}
 
-    /** The drags *others* hold at *now*, in client order. */
+    /** The drags *others* hold at *now*, and those that wait at their drop
+     *  point, one per peer, in client order. */
     read(others: ReadonlyArray<readonly [number, PresenceState]>, now: number): PlayedDrag[] {
-        const drags: PlayedDrag[] = [];
-        const held = new Set<string>();
+        const present = new Set<number>();
+        const held = new Map<number, string>();
         for (const [clientId, state] of others) {
+            present.add(clientId);
             const carrying = carryingOf(state);
             const drop = pointerOf(state);
             if (!carrying || !drop) continue;
             const key = `${clientId}:${carrying.id}`;
-            held.add(key);
+            held.set(clientId, key);
+            this.lingering.delete(key);
             const known = this.playing.get(key);
-            const drag: PlayedDrag = {
+            const still = known ? known.still : this.reducedMotion();
+            this.playing.set(key, {
                 key,
                 clientId,
                 carrying,
@@ -364,21 +401,83 @@ export class DragTracker {
                 color: dragColor(clientId, state),
                 seenAt: known ? known.seenAt : now,
                 start: known ? known.start : this.startOf(carrying),
-                still: known ? known.still : this.reducedMotion(),
-            };
-            this.playing.set(key, drag);
+                still,
+                landed: !still && (known?.landed === true || (carrying.kind === "add" && this.arrived(carrying))),
+            });
+        }
+        for (const drag of Array.from(this.playing.values())) {
+            if (held.get(drag.clientId) === drag.key) continue;
+            if (this.goes(drag, present, held, now)) {
+                this.forget(drag.key);
+            } else {
+                this.lingering.add(drag.key);
+                if (!drag.landed) this.playing.set(drag.key, { ...drag, landed: true });
+            }
+        }
+        // One drag per peer, the first it began: one waiting at its drop point
+        // holds its next one back.
+        const peers = new Set<number>();
+        const drags: PlayedDrag[] = [];
+        for (const drag of this.playing.values()) {
+            if (peers.has(drag.clientId)) continue;
+            peers.add(drag.clientId);
             drags.push(drag);
         }
-        for (const key of Array.from(this.playing.keys())) {
-            if (!held.has(key)) this.playing.delete(key);
+        this.shown = drags.sort((a, b) => a.clientId - b.clientId);
+        return this.shown;
+    }
+
+    /** Whether *drag*, whose drop ended, goes now rather than wait at its drop
+     *  point for a frame to draw it there. */
+    private goes(drag: PlayedDrag, present: ReadonlySet<number>, held: ReadonlyMap<number, string>, now: number): boolean {
+        // Its peer left, or it waits at its drop point all along.
+        if (!present.has(drag.clientId) || drag.still) return true;
+        // Its peer's next drag replaced it.
+        if (held.has(drag.clientId) && !this.lingering.has(drag.key)) return true;
+        // It waited behind its peer's drag at its drop point, so no frame drew
+        // it: it goes as its drop ends. `shown` is the last read's, and a
+        // peer's first drag stays its first until it is forgotten, so a drag
+        // the last read did not show was never shown.
+        if (!this.shown.some((one) => one.key === drag.key)) return true;
+        if (this.drawnThere.has(drag.key)) return true;
+        // Its motion was over, as it was for every drag before.
+        const ends = motionEndsAt(drag);
+        return !drag.landed && (ends === null || now >= ends);
+    }
+
+    private forget(key: string): void {
+        this.playing.delete(key);
+        this.lingering.delete(key);
+        this.drawnThere.delete(key);
+    }
+
+    /** The keys of the landed drags shown that no frame has drawn at their drop
+     *  point yet. */
+    awaitingFrame(): string[] {
+        return this.shown.filter((drag) => drag.landed && !this.drawnThere.has(drag.key)).map((drag) => drag.key);
+    }
+
+    /** A frame has drawn the drags *keys* at their drop point: each goes as its
+     *  drop ends, or at the next read if it ended. */
+    drawn(keys: readonly string[]): void {
+        for (const key of keys) {
+            if (this.playing.has(key)) this.drawnThere.add(key);
         }
-        return drags.sort((a, b) => a.clientId - b.clientId);
+    }
+
+    /** Whether a drag on its way adds a node this tab's canvas may take: a
+     *  change to the canvas's nodes can land it. */
+    waitsForNode(): boolean {
+        for (const drag of this.playing.values()) {
+            if (!drag.still && !drag.landed && drag.carrying.kind === "add" && drag.carrying.node.id !== null) return true;
+        }
+        return false;
     }
 }
 
 /** When *drag*'s motion ends, by this tab's clock: null when it does not move. */
 export function motionEndsAt(drag: PlayedDrag): number | null {
-    return drag.still || !drag.start.at ? null : drag.seenAt + drag.carrying.ms;
+    return drag.still || drag.landed || !drag.start.at ? null : drag.seenAt + drag.carrying.ms;
 }
 
 /** Slow out of the start and into the drop, as a hand moves. */
@@ -389,7 +488,8 @@ function eased(done: number): number {
 /**
  * Where *drag*'s cursor is at *now*, in flow coordinates, on a canvas whose
  * top-left is at *origin* on the page and that shows *view*: on its way from
- * its start to its drop point, and at the drop point once its `ms` are over.
+ * its start to its drop point, and at the drop point once its `ms` are over or
+ * it landed there.
  */
 export function dragPoint(drag: PlayedDrag, now: number, origin: Point, view: ViewTransform): Point {
     const at = drag.start.at;
@@ -462,6 +562,6 @@ export function sameDrags(a: readonly PlayedDrag[], b: readonly PlayedDrag[]): b
     return a.every((drag, i) => {
         const other = b[i];
         return drag.key === other.key && drag.drop.x === other.drop.x && drag.drop.y === other.drop.y
-            && drag.name === other.name && drag.color === other.color;
+            && drag.name === other.name && drag.color === other.color && drag.landed === other.landed;
     });
 }

@@ -41,6 +41,11 @@ without the blank lines before its first line.
 :func:`in_the_format` writes a skill brought from elsewhere as Curio keeps
 it: its frontmatter written anew in the format, from what a lenient read
 gives, and its body as written.
+
+A person's chat message hands a chat the skills it names as ``/<name>``
+before its first other word (:func:`named_in`), and those whose
+``curio-asks`` words or phrases it holds (:data:`ASKS_KEY`,
+:func:`asks_held`, :func:`asked_in`).
 """
 
 from __future__ import annotations
@@ -48,7 +53,7 @@ from __future__ import annotations
 import json
 import os
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -82,6 +87,10 @@ _NOT_FILES = ("__pycache__",)
 #: does (https://github.com/anthropics/skills, ``ROOT_EXCLUDE_DIRS``). A folder
 #: of that name deeper in the skill is listed.
 EVALS_DIR = "evals"
+#: The key of a skill's ``metadata`` that names the words of a person's chat
+#: message that hand the skill to that turn: words or phrases, a comma between
+#: each (:func:`asks_of`, :func:`asked_in`).
+ASKS_KEY = "curio-asks"
 
 
 class SkillError(ValueError):
@@ -581,3 +590,61 @@ def shipped_skill_file(name: str) -> Path:
     if not file.resolve().is_relative_to(root.resolve()):
         raise SkillError(f"{SKILLS_DIR}/{name}/{SKILL_FILE} leads out of {SKILLS_DIR}/, to {file.resolve()}")
     return file
+
+
+# --- What a person's message hands a chat --------------------------------------
+
+
+def named_in(message: str | None, listed: Iterable[str]) -> list[str]:
+    """The skills *message* names before its first other word, ``/<name>``
+    each, as agentskills.io's guide has a person activate a skill: each a
+    name of *listed*, the run's catalog, once, in the message's order. The
+    first word that names no listed skill ends them, so a path such as
+    ``/catalog/skills`` names none."""
+    listed = set(listed)
+    names: list[str] = []
+    for word in (message or "").split():
+        name = word[1:] if word.startswith("/") else None
+        if not is_name(name) or name not in listed:
+            break
+        if name not in names:
+            names.append(name)
+    return names
+
+
+def asks_of(skill: Skill) -> tuple[str, ...]:
+    """The words and phrases of a person's message that hand *skill* to the
+    turn, as its ``curio-asks`` names them, a comma between each: each in
+    lowercase, its words apart by one space, once, in the metadata's order."""
+    found: list[str] = []
+    for part in str(skill.metadata.get(ASKS_KEY) or "").split(","):
+        phrase = " ".join(part.split()).lower()
+        if phrase and phrase not in found:
+            found.append(phrase)
+    return tuple(found)
+
+
+def _says(message: str, phrase: str) -> bool:
+    """Whether *message* holds *phrase* whole, in any case: its words in
+    order, apart by any spaces or line breaks, with no letter, digit or
+    underscore just before or after it, so ``scenario`` is no word of
+    *scenariography*."""
+    words = r"\s+".join(re.escape(word) for word in phrase.split())
+    return re.search(rf"(?<!\w){words}(?!\w)", message, re.IGNORECASE) is not None
+
+
+def asks_held(message: str | None, skill: Skill) -> tuple[str, ...]:
+    """The words and phrases of *skill*'s ``curio-asks`` (:func:`asks_of`)
+    that *message* holds whole, in their order: each hands the skill to the
+    turn of a person's message. None for no message."""
+    if not message:
+        return ()
+    return tuple(phrase for phrase in asks_of(skill) if _says(message, phrase))
+
+
+def asked_in(message: str | None, skills: Iterable[Skill]) -> list[str]:
+    """The skills of *skills*, the run's catalog, in its order, whose words
+    *message* holds: each skill one of whose ``curio-asks`` words or phrases
+    is in the message whole (:func:`asks_held`), as a person's message hands
+    Curio the skills its ask needs. None for no message."""
+    return [skill.name for skill in skills if asks_held(message, skill)]

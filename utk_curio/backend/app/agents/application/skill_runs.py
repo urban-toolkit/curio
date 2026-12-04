@@ -58,15 +58,16 @@ clients says (https://agentskills.io/client-implementation/adding-skills-support
     its own, which runs the instruction.
 - **Named skills.** A chat message that starts with ``/<name>``, a skill of
   the run's catalog, is handed that skill in its system turn, as the guide has
-  a client do when a person activates a skill (``named``, :func:`named_in`).
-  A skill the run holds already is not handed again.
+  a client do when a person activates a skill (``named``,
+  ``skill_format.named_in``). A skill the run holds already is not handed
+  again.
 - **Asked-for skills.** A chat message that holds a word or phrase a skill of
   the run's catalog names in its ``curio-asks`` is handed that skill the same
-  way, after the named ones (``asked``, :func:`asked_in`): each word whole, in
-  any case, never inside a longer word. Only a message a person wrote counts,
-  for both hand-offs (``sessions.a_persons_message``): never the task the
-  runtime records for a delegate, and never a delegated run's inputs, which
-  :func:`for_delegated` reads for no word.
+  way, after the named ones (``asked``, ``skill_format.asked_in``): each word
+  whole, in any case, never inside a longer word. Only a message a person
+  wrote counts, for both hand-offs (``sessions.a_persons_message``): never the
+  task the runtime records for a delegate, and never a delegated run's inputs,
+  which :func:`for_delegated` reads for no word.
 - **Loaded skills.** What ``skill.read`` loads in a chat turn is recorded on
   the turn (``skillsLoaded`` in its execution record), and every later run of
   the conversation is handed it again (``kept``), so it outlives the trimming
@@ -80,7 +81,6 @@ A chat run's skills ride its loop context (``skills``), where ``skill.read``
 from __future__ import annotations
 
 import logging
-import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -118,10 +118,6 @@ BEHAVIORS_KEY = "curio-behaviors"
 FEATURES_KEY = "curio-features"
 REFUSALS_KEY = "curio-refusals"
 TEMPLATES_KEY = "curio-templates"
-#: The key of a skill's ``metadata`` that names the words of a person's chat
-#: message that hand the skill to that turn: words or phrases, a comma between
-#: each (:func:`asks_of`, :func:`asked_in`).
-ASKS_KEY = "curio-asks"
 #: The features of a dataflow a skill can serve, by the names its
 #: ``curio-features`` gives them: scenario boxes, interaction edges and nodes
 #: pinned to the dashboard.
@@ -525,10 +521,10 @@ def for_chat(user_key: str, project_id: str, manifest, spec, target, preamble: s
     :func:`package_skills`), the ones serving the behavior and the template of
     the node it is attached to, then its instruction's own, those its
     conversation loaded, named or asked for before, those *message* names
-    (:func:`named_in`), then those it asks for in words a skill names
-    (:func:`asked_in`), that it does not hold already. *message* counts only
-    as a message a person wrote (``sessions.a_persons_message``): the task the
-    runtime records for a delegate names and asks for none."""
+    (``skill_format.named_in``), then those it asks for in words a skill names
+    (``skill_format.asked_in``), that it does not hold already. *message*
+    counts only as a message a person wrote (``sessions.a_persons_message``):
+    the task the runtime records for a delegate names and asks for none."""
     usable, placed, pool, packages = _pool(user_key, manifest, preamble, spec, project_id=project_id, asker=asker)
     node_id = target.get("targetId") if isinstance(target, dict) and target.get("kind") == "node" else None
     node_type = agents_dataflow_block.node_type_of(spec, node_id) if node_id else None
@@ -544,58 +540,10 @@ def for_chat(user_key: str, project_id: str, manifest, spec, target, preamble: s
     )
     held = {skill.name for skill in (*handed, *kept)}
     persons = message if sessions.a_persons_message({"role": "user", "text": message}) else None
-    named = tuple(by_name[name] for name in named_in(persons, by_name) if name not in held)
+    named = tuple(by_name[name] for name in skill_format.named_in(persons, by_name) if name not in held)
     held |= {skill.name for skill in named}
-    asked = tuple(by_name[name] for name in asked_in(persons, by_name.values()) if name not in held)
+    asked = tuple(by_name[name] for name in skill_format.asked_in(persons, by_name.values()) if name not in held)
     return RunSkills(catalog=pool, handed=tuple(handed), kept=kept, named=named, asked=asked, placed=placed)
-
-
-def named_in(message: str | None, listed: Iterable[str]) -> list[str]:
-    """The skills *message* names before its first other word, ``/<name>``
-    each, as agentskills.io's guide has a person activate a skill: each a
-    name of *listed*, the run's catalog, once, in the message's order. The
-    first word that names no listed skill ends them, so a path such as
-    ``/catalog/skills`` names none."""
-    listed = set(listed)
-    names: list[str] = []
-    for word in (message or "").split():
-        name = word[1:] if word.startswith("/") else None
-        if not skill_format.is_name(name) or name not in listed:
-            break
-        if name not in names:
-            names.append(name)
-    return names
-
-
-def asks_of(skill: skill_format.Skill) -> tuple[str, ...]:
-    """The words and phrases of a person's message that hand *skill* to the
-    turn, as its ``curio-asks`` names them, a comma between each: each in
-    lowercase, its words apart by one space, once, in the metadata's order."""
-    found: list[str] = []
-    for part in str(skill.metadata.get(ASKS_KEY) or "").split(","):
-        phrase = " ".join(part.split()).lower()
-        if phrase and phrase not in found:
-            found.append(phrase)
-    return tuple(found)
-
-
-def _says(message: str, phrase: str) -> bool:
-    """Whether *message* holds *phrase* whole, in any case: its words in
-    order, apart by any spaces or line breaks, with no letter, digit or
-    underscore just before or after it, so ``scenario`` is no word of
-    *scenariography*."""
-    words = r"\s+".join(re.escape(word) for word in phrase.split())
-    return re.search(rf"(?<!\w){words}(?!\w)", message, re.IGNORECASE) is not None
-
-
-def asked_in(message: str | None, skills: Iterable[skill_format.Skill]) -> list[str]:
-    """The skills of *skills*, the run's catalog, in its order, whose words
-    *message* holds: each skill one of whose ``curio-asks`` words or phrases
-    is in the message whole (:func:`asks_of`), as a person's message hands
-    Curio the skills its ask needs. None for no message."""
-    if not message:
-        return []
-    return [skill.name for skill in skills if any(_says(message, phrase) for phrase in asks_of(skill))]
 
 
 def for_delegated(user_key: str, project_id: str, manifest, capability: str, inputs, spec,
@@ -609,7 +557,7 @@ def for_delegated(user_key: str, project_id: str, manifest, capability: str, inp
     capability's own, then, for a capability with no instruction of its own,
     which runs the agent's instruction, the instruction's. It lists none: it
     holds no tool. The words of *inputs* hand no skill: they are an agent's,
-    and only a person's message asks for one (:func:`asked_in`)."""
+    and only a person's message asks for one (``skill_format.asked_in``)."""
     usable, placed, pool, packages = _pool(user_key, manifest, preamble, spec, project_id=project_id, asker=asker)
     behaviors: set[str] = set()
     features: set[str] = set()

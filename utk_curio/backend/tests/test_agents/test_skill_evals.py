@@ -252,6 +252,60 @@ def test_a_file_that_breaks_the_format_is_refused_naming_each_problem(tmp_path):
         assert problem in message, (problem, message)
 
 
+def test_a_trigger_query_that_hands_the_chat_its_skill_is_refused_naming_what_hands_it(tmp_path):
+    """A trigger query measures whether a chat loads its skill by itself, so
+    one that hands the chat the skill as a person's message does is refused,
+    naming what hands it, matched as a chat matches it: ``/<name>`` before the
+    first other word, and each word or phrase of the skill's ``curio-asks``
+    whole, in any case, a phrase's words apart by any spaces or line breaks.
+    A word inside a longer one, ``/<name>`` after another word, and a skill
+    with no ``curio-asks`` hand nothing. A ``SKILL.md`` that does not read is
+    named too."""
+    skill_evals = _skill_evals()
+    asking = _evals()
+    asking["trigger_queries"] = [
+        {"query": "How many OAK trees are on my block?", "should_trigger": True},
+        {"query": "Which oak's leaves turn first?", "should_trigger": True},
+        {"query": "Count every street\ntree   here.", "should_trigger": True},
+        {"query": "/street-trees Count the elms.", "should_trigger": True},
+        {"query": "Is oakmoss a tree?", "should_trigger": False},
+        {"query": "Count the elms, /street-trees style.", "should_trigger": False},
+    ]
+    folder = tmp_path / "asks" / "street-trees"
+    _write_skill(folder, asking)
+    (folder / "SKILL.md").write_text(
+        "---\nname: street-trees\ndescription: Use this skill when counting street trees.\n"
+        "metadata:\n  curio-asks: oak, Street  Tree\n---\n## Trees\n",
+        encoding="utf-8",
+    )
+    try:
+        skill_evals.read(folder)
+    except skill_evals.EvalsError as exc:
+        message = str(exc)
+    else:
+        raise AssertionError("the file was read")
+    for problem in ("trigger_queries[1] holds 'oak'", "trigger_queries[2] holds 'oak'",
+                    "trigger_queries[3] holds 'street tree'", "trigger_queries[4] starts with /street-trees"):
+        assert f"{problem}, which hands the chat the skill" in message, (problem, message)
+    for index in (5, 6):
+        assert f"trigger_queries[{index}]" not in message, (index, message)
+
+    plain = tmp_path / "plain" / "street-trees"
+    queries = [item for item in asking["trigger_queries"] if not item["query"].startswith("/")]
+    _write_skill(plain, {**asking, "trigger_queries": queries})
+    assert [query.query for query in skill_evals.read(plain).queries] == [item["query"] for item in queries]
+
+    unread = tmp_path / "unread" / "street-trees"
+    _write_skill(unread, _evals())
+    (unread / "SKILL.md").write_text("---\nname: street-trees\n---\n## Trees\n", encoding="utf-8")
+    try:
+        skill_evals.read(unread)
+    except skill_evals.EvalsError as exc:
+        assert "street-trees/SKILL.md" in str(exc), str(exc)
+    else:
+        raise AssertionError("a SKILL.md with no description was read")
+
+
 def test_a_case_names_the_model_packages_its_account_holds_and_a_malformed_list_is_refused(tmp_path):
     """``models``, at the top level or on a test case, names the model packages
     Curio ships that a run's evaluation account holds; a case's own replaces
