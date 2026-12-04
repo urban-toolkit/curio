@@ -1114,7 +1114,8 @@ def test_the_zygote_starts_with_the_budgets_arena_cap():
 
     16 arenas at the default 4096 MB, a quarter of the budget at 64 MiB each;
     an operator's lower ``MALLOC_ARENA_MAX`` stands, and with no memory cap
-    the environment is left as it is.
+    the allocators are left as they are. Transformers' kernels from the
+    Hugging Face Hub are off either way (``test_no_hub_kernels.py``).
     """
     from utk_curio.sandbox.isolation import lifecycle
 
@@ -1122,10 +1123,12 @@ def test_the_zygote_starts_with_the_budgets_arena_cap():
     assert lifecycle.zygote_environment({"memory_mb": 256}, {})["MALLOC_ARENA_MAX"] == "2"
     many = {"MALLOC_ARENA_MAX": str(MANY_CORE_ARENA_MAX), "PATH": "/bin"}
     env = lifecycle.zygote_environment({"memory_mb": 4096}, many)
-    assert env == {"MALLOC_ARENA_MAX": "16", "ARROW_DEFAULT_MEMORY_POOL": "system", "PATH": "/bin"}
+    assert env == {"MALLOC_ARENA_MAX": "16", "ARROW_DEFAULT_MEMORY_POOL": "system", "PATH": "/bin",
+                   "USE_HUB_KERNELS": "NO"}
     lower = lifecycle.zygote_environment({"memory_mb": 4096}, {"MALLOC_ARENA_MAX": "4"})
     assert lower["MALLOC_ARENA_MAX"] == "4"
-    assert lifecycle.zygote_environment({"memory_mb": None}, {"PATH": "/bin"}) == {"PATH": "/bin"}
+    assert lifecycle.zygote_environment({"memory_mb": None}, {"PATH": "/bin"}) == {
+        "PATH": "/bin", "USE_HUB_KERNELS": "NO"}
 
 
 def test_a_capped_zygote_gives_arrow_the_system_allocator():
@@ -1135,7 +1138,7 @@ def test_a_capped_zygote_gives_arrow_the_system_allocator():
     space on a child's first Arrow allocation, and RLIMIT_AS counts all of it.
     Arrow reads the pool's name once, when it is loaded, so the name goes into
     the zygote's environment and an inherited one does not stand. With no cap
-    the environment is left as it is.
+    the pool is left as it is.
     """
     from utk_curio.sandbox.isolation import lifecycle
 
@@ -1145,7 +1148,8 @@ def test_a_capped_zygote_gives_arrow_the_system_allocator():
     inherited = {"ARROW_DEFAULT_MEMORY_POOL": "mimalloc"}
     env = lifecycle.zygote_environment({"memory_mb": 1024}, inherited)
     assert env["ARROW_DEFAULT_MEMORY_POOL"] == "system"
-    assert lifecycle.zygote_environment({"memory_mb": None}, inherited) == inherited
+    assert lifecycle.zygote_environment({"memory_mb": None}, inherited) == {
+        **inherited, "USE_HUB_KERNELS": "NO"}
 
 
 @pytest.mark.address_space
