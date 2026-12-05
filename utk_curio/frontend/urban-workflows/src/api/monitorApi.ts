@@ -138,10 +138,44 @@ export interface MonitorBackendProcesses {
   missing: number[];
 }
 
+/**
+ * One item of the status row (`monitor/status.py`): one of Curio's own
+ * services (group `curio`, named by the page from its id) or a Discovery
+ * item (group `discovery`, one host, named by its source or its host). Codes
+ * and ISO UTC times only; `pages/monitor/statusWords.ts` says them in words.
+ */
+export interface MonitorStatusItem {
+  id: string;
+  group: "curio" | "discovery";
+  /** A Discovery item's name; null for Curio's own services. */
+  name: string | null;
+  /** The shipped Discovery sources the item stands for. */
+  sources: string[];
+  state: "online" | "offline" | "query_issue" | "waiting" | "not_set_up";
+  /** Why it is not online, for offline and query_issue. */
+  reason: "no_answer" | "timed_out" | "http_status" | "endpoints" | "unreadable" | "no_results" | null;
+  httpStatus: number | null;
+  /** For `endpoints`: how many endpoints are offline, of how many. */
+  failed: number | null;
+  of: number | null;
+  lastOnline: string | null;
+  lastChecked: string | null;
+  /** When it was first checked. */
+  since: string | null;
+}
+
+export interface MonitorStatus {
+  /** When the last round of checks ended; null before the first. */
+  lastRound: string | null;
+  items: MonitorStatusItem[];
+}
+
 export interface MonitorPayload {
   generatedAt: string;
   uptimeSeconds: number;
   backendProcesses?: MonitorBackendProcesses;
+  /** The status row: absent from a backend older than the row. */
+  status?: MonitorStatus;
   deployment: MonitorDeployment;
   hardware: MonitorHardware;
   execution: {

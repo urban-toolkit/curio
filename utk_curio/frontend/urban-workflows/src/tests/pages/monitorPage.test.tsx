@@ -138,6 +138,14 @@ const monitorPayload = {
                 medianBytes: 4194304 },
     execCacheEntries: 302,
   },
+  // Before the first check: the row waits.
+  status: {
+    lastRound: null,
+    items: [
+      { id: "overpass", group: "curio", name: null, sources: ["OpenStreetMap"], state: "waiting", reason: null,
+        httpStatus: null, failed: null, of: null, lastOnline: null, lastChecked: null, since: null },
+    ],
+  },
 };
 
 const storagePayload = {
@@ -347,12 +355,16 @@ describe("MonitorPage", () => {
   test("the Status tab renders every section of the deployment as it is now", async () => {
     renderPage();
     for (const heading of [
-      "Deployment", "Hardware", "Execution", "Accounts and content", "Storage", "Recent errors",
+      "Status", "Deployment", "Hardware", "Execution", "Accounts and content", "Storage", "Recent errors",
     ]) {
       expect(
         await screen.findByRole("heading", { name: heading })
       ).toBeInTheDocument();
     }
+    // The status row comes first.
+    expect(screen.getAllByRole("heading", { level: 2 })[0]).toHaveTextContent("Status");
+    expect(screen.getByTestId("monitor-status-caption")).toHaveTextContent("First check running");
+    expect(within(screen.getByTestId("monitor-status")).getByText("Waiting for the first check")).toBeInTheDocument();
     // LLM performance is the Usage tab's.
     expect(screen.queryByRole("heading", { name: "LLM performance" })).not.toBeInTheDocument();
   });

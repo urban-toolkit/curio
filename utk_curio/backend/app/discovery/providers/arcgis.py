@@ -38,7 +38,7 @@ import json
 import re
 
 from utk_curio.backend.app.common.egress_policy import on_base, split_unambiguous, url_host
-from utk_curio.backend.app.discovery.domain.errors import ProviderError, ResourceNotFound
+from utk_curio.backend.app.discovery.domain.errors import NoResults, ProviderError, ResourceNotFound
 from utk_curio.backend.app.discovery.domain.resource import (
     DownloadTarget,
     DiscoveryField,
@@ -136,6 +136,26 @@ class ArcgisProvider(BaseProvider):
     def api(self) -> str:
         return f"{self.base}{self.option('apiPath', '/api/v3/datasets')}"
 
+    def _datasets_of(self, payload) -> list:
+        """The datasets of a dataset list's answer, as :meth:`search` and
+        :meth:`check` read them."""
+        data = payload.get("data") if isinstance(payload, dict) else None
+        if not isinstance(data, list):
+            raise ProviderError(f"{self.manifest.name} returned no dataset list")
+        return data
+
+    def check(self) -> None:
+        """The dataset list's first page of one, asked and read as
+        :meth:`search` asks and reads it: :class:`NoResults` when it holds
+        none, ``ProviderError`` when its dataset is not one this provider
+        can offer."""
+        url = f"{self.api}?page[size]=1&page[number]=1&fields[datasets]={','.join(SEARCH_FIELDS)}"
+        data = self._datasets_of(_json(self.transport.json_get(url)))
+        if not data:
+            raise NoResults(f"{self.manifest.name} listed no dataset")
+        if self._row(data[0]) is None:
+            raise ProviderError(f"{self.manifest.name} listed a dataset with no id this provider reads")
+
     def search(self, query: SearchQuery) -> SearchPage:
         limit = max(1, min(int(query.limit or 20), 50))
         page = _page(query.cursor)
@@ -144,9 +164,7 @@ class ArcgisProvider(BaseProvider):
             url += f"&q={self.q(query.text.strip())}"
         url += f"&fields[datasets]={','.join(SEARCH_FIELDS)}"
         payload = _json(self.transport.json_get(url))
-        data = payload.get("data") if isinstance(payload, dict) else None
-        if not isinstance(data, list):
-            raise ProviderError(f"{self.manifest.name} returned no dataset list")
+        data = self._datasets_of(payload)
 
         rows = []
         for entry in data:

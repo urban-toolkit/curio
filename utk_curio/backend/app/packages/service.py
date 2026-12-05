@@ -105,6 +105,7 @@ from utk_curio.backend.app.packages.application.starters import (
 )
 from utk_curio.backend.app.packages.application.model_packages import (
     ListedModelPackage,
+    fetched_weights_probe_url,
     held_model_packages,
     list_model_packages,
     model_default_cell,
@@ -266,6 +267,7 @@ __all__ = [
     "per_user_node_envs",
     "user_node_overlay_dir",
     "ListedModelPackage",
+    "fetched_weights_probe_url",
     "held_model_packages",
     "list_model_packages",
     "model_default_cell",

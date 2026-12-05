@@ -41,7 +41,7 @@ _BOX_JS = r"""(selector) => {
 _QUIET_POINT_JS = r"""(avoid) => {
     const area = document.querySelector(".curio-canvas-drop-target") || document.body;
     const away = avoid ? Array.from(document.querySelectorAll(avoid)).find((e) => e.getClientRects().length > 0) : null;
-    const loud = '[data-tooltip], [title], [aria-describedby], button, a, input, select, textarea, '
+    const loud = '[data-tooltip], [data-tooltip-content], [title], [aria-describedby], button, a, input, select, textarea, '
         + '[role="button"], [role="tab"], [draggable="true"], .monaco-editor, .react-flow__handle, canvas';
     const r = area.getBoundingClientRect();
     let fallback = null;

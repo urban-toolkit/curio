@@ -967,6 +967,29 @@ def monitor_flush():
     return jsonify(answers[backend_processes.this_process()]), 200
 
 
+@testing_bp.route("/monitor-status", methods=["POST"])
+def monitor_status():
+    """Set what /monitor's status row shows, as its checks keep it
+    (``monitor/status.py``), for the e2e test: no check runs under
+    ``--testing``. The row is a file in the monitor folder, which every
+    process reads, so this acts once.
+
+    Body (JSON): ``items``, each item's entry by its id as ``/api/monitor``'s
+    ``status`` shows it (``state``, ``reason``, ``httpStatus``, ``failed``,
+    ``of``, ``lastOnline``, ``lastChecked``, ``since``), and ``lastRound``,
+    an ISO time. A value that is not one an entry holds is dropped.
+    ``{"items": {}}`` clears the row.
+
+    Response: ``{"written": true}``; 500 when the file could not be written.
+    """
+    from utk_curio.backend.app.monitor import status as monitor_status_store
+
+    body = request.get_json(silent=True) or {}
+    items = body.get("items") if isinstance(body.get("items"), dict) else {}
+    written = monitor_status_store.put_items(items, last_round=body.get("lastRound"))
+    return jsonify({"written": written}), 200 if written else 500
+
+
 @testing_bp.route("/stub-project", methods=["POST"])
 def stub_project():
     """Seed a project owned by an existing stub user.
