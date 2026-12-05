@@ -24,6 +24,7 @@ reach it: ``stage_input`` refuses an artifact belonging to another session, the
 same rule ``load_from_duckdb`` enforces.
 """
 
+import copy
 import json
 import os
 import shutil
@@ -373,8 +374,9 @@ def stage_outputs_list(refs, scratch_dir, *, session_id=None, saved_paths=None):
     ``{'path': id}`` dict or a bare id (``stored_inputs.is_ref``), as one of
     several inputs (:data:`READ_AS_CIRCLE`); one the input holds itself, such
     as the envelope of a layer a Data Pool hands on, as its value
-    (:func:`_stage_inline`). The child rebuilds them as a list, the one the
-    in-process path hands a node's code.
+    (:func:`_stage_inline`), a Python node's raster in it staged from the
+    output it was read from, never from the file it names. The child
+    rebuilds them as a list, the one the in-process path hands a node's code.
     """
     from utk_curio.sandbox.util.stored_inputs import is_ref, ref_name
 
@@ -386,17 +388,67 @@ def stage_outputs_list(refs, scratch_dir, *, session_id=None, saved_paths=None):
             items.append(stage_input(ref_name(ref), scratch_dir, session_id=session_id, slot=slot,
                                      saved_paths=saved_paths, read_as=READ_AS_CIRCLE))
         else:
-            items.append(_stage_inline(ref, scratch_dir, slot=slot))
+            items.append(_stage_inline(ref, scratch_dir, slot=slot, session_id=session_id,
+                                       saved_paths=saved_paths))
     return {"kind": "sequence", "container": "list", "items": items}
 
 
-def _stage_inline(value, scratch_dir, *, slot):
+#: Why an isolated run refuses a Python node's raster an input holds inline
+#: that names no stored output it was read from (:func:`_staged_raster_part`).
+INLINE_RASTER_UNNAMED = "a raster this input holds names no stored output it was read from"
+
+
+def _stage_inline(value, scratch_dir, *, slot, session_id=None, saved_paths=None):
     """The input spec of *value*, an element an ``outputs`` input holds
     itself rather than naming a stored output: written as JSON, for the child
-    to read as the in-process path reads it (``stored_inputs.read_element``)."""
+    to read as the in-process path reads it (``stored_inputs.read_element``).
+    Each Python node's raster it holds (``stored_inputs.python_rasters``)
+    names the staged file of the raster it was read from
+    (:func:`_staged_raster_part`) in place of the file it named."""
+    from utk_curio.sandbox.util.stored_inputs import python_rasters
+
+    value = copy.deepcopy(value)
+    for index, envelope in enumerate(python_rasters(value)):
+        envelope["data"] = _staged_raster_part(
+            envelope, scratch_dir, slot=f"{slot}_{index}", session_id=session_id, saved_paths=saved_paths,
+        )
     name = f"{slot}.json"
     _write_json(scratch_dir / name, value)
     return {"kind": "inline", "file": name}
+
+
+def _staged_raster_part(envelope, scratch_dir, *, slot, session_id, saved_paths):
+    """The name of the file in *scratch_dir* that *envelope*, a Python node's
+    raster an input holds inline, is read from: the raster the output it was
+    read from holds (``artifact``), or holds at ``part``, counted as the
+    canvas counts a tuple's items and a dict's values (``rasters._parts``).
+    That output is staged as a node's input is (:func:`_stage_artifact`):
+    under the run's session, or the session or saved file the backend names
+    for it (*saved_paths*). The file the envelope names is never read.
+    Raises ``KeyError`` for an envelope that names no output, and for an
+    output that is not there for the session or holds no raster there."""
+    from utk_curio.sandbox.util.rasters import page_order
+
+    artifact, part = envelope.get("artifact"), envelope.get("part")
+    if not isinstance(artifact, str) or not artifact.strip():
+        raise KeyError(INLINE_RASTER_UNNAMED)
+    where = f"artifact {artifact}" if part is None else f"part {part} of artifact {artifact}"
+    if part is not None and (isinstance(part, bool) or not isinstance(part, int)):
+        raise KeyError(f"{where} is not a raster")
+    spec, _value = _stage_artifact(
+        artifact, scratch_dir, session_id=session_id, slot=slot, saved_paths=saved_paths, read_as=None,
+    )
+    if part is not None:
+        if spec.get("kind") == "sequence":
+            parts = spec["items"]
+        elif spec.get("kind") == "mapping":
+            parts = [spec["items"][key] for key in page_order(spec["items"])]
+        else:
+            parts = []
+        spec = parts[part] if 0 <= part < len(parts) else {}
+    if spec.get("kind") != "raster":
+        raise KeyError(f"{where} is not a raster")
+    return spec["file"]
 
 
 def read_outputs_wrapper(art_id, *, session_id=None):

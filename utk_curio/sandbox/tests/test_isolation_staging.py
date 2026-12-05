@@ -183,6 +183,135 @@ def test_a_missing_artifact_reports_as_missing(workspace, scratch):
 
 
 # ---------------------------------------------------------------------------
+# A raster an input holds inline is staged from the output it was read from
+# ---------------------------------------------------------------------------
+
+def _raster(folder, name, width):
+    """A Python node's raster: a GeoTIFF of one band, *width* cells by 2,
+    each cell *width*, opened."""
+    import numpy as np
+    import rasterio
+    from rasterio.transform import from_origin
+
+    path = str(folder / name)
+    with rasterio.open(path, "w", driver="GTiff", width=width, height=2, count=1, dtype="float32",
+                       crs="EPSG:3395", transform=from_origin(0, 20, 10, 10)) as target:
+        target.write(np.full((1, 2, width), width, dtype="float32"))
+    return rasterio.open(path)
+
+
+def _stored_with_rasters(value, session_id, *rasters):
+    """*value*, which holds the open *rasters*, stored under *session_id*: its id."""
+    try:
+        return save_to_duckdb(value, session_id=session_id)
+    finally:
+        for raster in rasters:
+            raster.close()
+
+
+def _pool_raster(art_id, part, named_file):
+    """A Python node's raster as a Data Pool of several sources hands it on
+    (``useTableData``): its envelope, naming *named_file* as its file, and
+    the output it was read from, with its part there."""
+    return {"dataType": "raster", "data": str(named_file), "artifact": art_id, "part": part, "layerName": "dem"}
+
+
+def _rebuilt_rasters(spec, scratch):
+    """The rasters the child rebuilds from *spec*, as ``(file, width,
+    metadata)`` each, closed."""
+    rebuilt = child.rebuild_input(spec, scratch)
+    try:
+        return [(raster.name, raster.width, raster.__dict__.get("metadata")) for raster in rebuilt]
+    finally:
+        for raster in rebuilt:
+            raster.close()
+
+
+def test_a_raster_held_inline_is_staged_from_the_output_it_was_read_from(workspace, scratch):
+    """The child reads the raster from the scratch directory, staged from
+    the output and part the envelope names as a stored raster is staged,
+    and never the file the envelope names: here another raster."""
+    dem = _raster(workspace, "dem.tif", 4)
+    other = _raster(workspace, "other.tif", 3)
+    other.close()
+    art_id = _stored_with_rasters((pd.DataFrame({"a": [1]}), dem), "mine", dem)
+
+    spec = staging.stage_outputs_list([_pool_raster(art_id, 1, workspace / "other.tif")], scratch, session_id="mine")
+
+    written = (scratch / spec["items"][0]["file"]).read_text(encoding="utf-8")
+    assert "other.tif" not in written, written
+    staged = scratch / json.loads(written)["data"]
+    assert os.path.dirname(os.path.realpath(staged)) == os.path.realpath(scratch)
+    assert staged.read_bytes() == (workspace / "dem.tif").read_bytes()
+    [(name, width, metadata)] = _rebuilt_rasters(spec, scratch)
+    assert os.path.dirname(os.path.realpath(name)) == os.path.realpath(scratch)
+    assert (width, metadata) == (4, {"name": "dem"})
+
+
+def test_a_raster_held_inline_counts_a_dicts_values_as_the_canvas_counts_them(workspace, scratch):
+    """``part`` counts a dict's values in the order a page reads its keys,
+    whole numbers first by their value (``rasters._parts``), as the Data
+    Pool counts them."""
+    later = _raster(workspace, "2021.tif", 4)
+    earlier = _raster(workspace, "2020.tif", 3)
+    art_id = _stored_with_rasters(
+        {"roads": pd.DataFrame({"a": [1]}), "2021": later, "2020": earlier}, "mine", later, earlier,
+    )
+
+    spec = staging.stage_outputs_list(
+        [_pool_raster(art_id, 0, workspace / "2021.tif"), _pool_raster(art_id, 1, workspace / "2020.tif")],
+        scratch, session_id="mine",
+    )
+
+    assert [width for _name, width, _metadata in _rebuilt_rasters(spec, scratch)] == [3, 4]
+
+
+def test_a_raster_held_inline_from_another_sessions_output_is_refused(workspace, scratch):
+    dem = _raster(workspace, "dem.tif", 4)
+    art_id = _stored_with_rasters((pd.DataFrame({"a": [1]}), dem), "session-a", dem)
+
+    with pytest.raises(KeyError, match=f"No artifact with id {art_id}"):
+        staging.stage_outputs_list([_pool_raster(art_id, 1, workspace / "dem.tif")], scratch, session_id="session-b")
+    assert not list(scratch.glob("*.tif"))
+
+
+def test_a_raster_held_inline_is_staged_under_the_session_the_backend_names_for_its_output(workspace, scratch):
+    """A run that is not kept reads the kept output its input names under
+    the session that made it, which the backend names (``saved_paths``): so
+    does a raster held inline, which names that output."""
+    dem = _raster(workspace, "dem.tif", 4)
+    art_id = _stored_with_rasters((pd.DataFrame({"a": [1]}), dem), "kept-session", dem)
+
+    spec = staging.stage_outputs_list(
+        [_pool_raster(art_id, 1, workspace / "dem.tif")], scratch, session_id="sign-in",
+        saved_paths={art_id: {"session": "kept-session"}},
+    )
+
+    [(name, width, _metadata)] = _rebuilt_rasters(spec, scratch)
+    assert os.path.dirname(os.path.realpath(name)) == os.path.realpath(scratch)
+    assert width == 4
+
+
+def test_a_raster_held_inline_that_names_no_output_is_refused(workspace, scratch):
+    dem = _raster(workspace, "dem.tif", 4)
+    dem.close()
+
+    with pytest.raises(KeyError, match="names no stored output"):
+        staging.stage_outputs_list([{"dataType": "raster", "data": str(workspace / "dem.tif")}], scratch,
+                                   session_id="mine")
+    assert not list(scratch.glob("*.tif"))
+
+
+@pytest.mark.parametrize("part", [0, 2, "1"])
+def test_a_raster_held_inline_whose_part_holds_no_raster_is_refused(workspace, scratch, part):
+    dem = _raster(workspace, "dem.tif", 4)
+    art_id = _stored_with_rasters((pd.DataFrame({"a": [1]}), dem), "mine", dem)
+
+    with pytest.raises(KeyError, match="is not a raster"):
+        staging.stage_outputs_list([_pool_raster(art_id, part, workspace / "dem.tif")], scratch, session_id="mine")
+
+
+# ---------------------------------------------------------------------------
 # scratch -> store
 # ---------------------------------------------------------------------------
 

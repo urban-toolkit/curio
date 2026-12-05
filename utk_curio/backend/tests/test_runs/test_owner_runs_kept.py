@@ -7,7 +7,8 @@ through the dataflow's routes from any sign-in; no one else reads it there. A
 run whose input is not the dataflow's own runs in the caller's session, as
 before, since a kept session reads any kept output; the dataflow's kept
 outputs among its inputs are read under the sessions that made them. What a
-wrapper among its inputs names counts as one of its inputs. So are
+wrapper among its inputs names counts as one of its inputs, and so does the
+output a raster held inline names it was read from. So are
 the owner's reads on the routes that name no dataflow, which a package's node
 uses. What the owner's keys made, and anything made from it, is the owner's
 alone, for its full days.
@@ -430,6 +431,32 @@ def test_a_run_reading_a_wrapper_of_the_dataflows_own_outputs_is_kept(client, db
     _play_on(client, token, project_id, "c", {"path": wrapper, "dataType": "dict"})
 
     assert is_kept_session(sandbox["runs"]["c"]["session_id"])
+
+
+#: A layer a Data Pool of several sources hands on inline.
+POOL_LAYER = {"dataType": "geodataframe", "data": {"type": "FeatureCollection", "features": []}, "layerName": "roads"}
+
+
+def _pool_raster(artifact):
+    """A Python node's raster as a Data Pool of several sources hands it on
+    inline: its envelope, naming the file the sandbox keeps it in, and the
+    output it was read from, with its part there."""
+    return {"dataType": "raster", "data": "/srv/curio/.curio/data/artifacts/dem.tif", "artifact": artifact, "part": 1}
+
+
+def test_a_raster_held_inline_from_an_output_the_dataflow_did_not_keep_runs_in_the_callers_session(
+    client, user_and_token, sandbox,
+):
+    """A raster a Data Pool hands on inline is read from the output it names
+    it was read from (``staging.stage_outputs_list``), which counts as one of
+    the run's inputs: one the dataflow's runs did not keep makes the run the
+    caller's, whose session reads only the caller's own artifacts."""
+    user, token = user_and_token
+    project_id = create_project(client, token, name="A pool of two sources")
+
+    _play_on(client, token, project_id, "c", {"dataType": "outputs", "data": [_pool_raster("art-elsewhere"), POOL_LAYER]})
+
+    assert sandbox["runs"]["c"]["session_id"] == token
 
 
 @pytest.mark.parametrize("route", ["/get", "/get-preview", "/raster"])

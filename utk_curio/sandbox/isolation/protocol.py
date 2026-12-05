@@ -63,7 +63,10 @@ class ProtocolError(ValueError):
 #                                      itself rather than naming a stored
 #                                      output, such as the envelope of a layer
 #                                      a Data Pool hands on, read as
-#                                      stored_inputs.read_element reads it
+#                                      stored_inputs.read_element reads it; a
+#                                      Python node's raster in it names the
+#                                      file staged beside it from the output
+#                                      it was read from
 #   {"kind": "dataframe", "file": "in_0.parquet",
 #    "encoded_object_columns": [...], "frame_metadata": {"partLabel": ...}}
 #                                      the label only when it has one

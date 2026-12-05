@@ -153,6 +153,25 @@ def input_names(input_ref: dict) -> list[str]:
     return names
 
 
+def inline_raster_names(input_ref: dict) -> list[str]:
+    """The outputs the elements a run's ``outputs`` input holds inline read a
+    raster from: the ``artifact`` each Python node's raster among them names
+    (``stored_inputs.python_rasters``), as a Data Pool hands one on. An
+    isolated run reads the raster from that output, never from the file the
+    element names (``staging.stage_outputs_list``), so the run reads it as
+    one of its inputs."""
+    from utk_curio.sandbox.util.stored_inputs import is_ref, python_rasters
+
+    path = (input_ref or {}).get('path')
+    names = []
+    for elem in path if isinstance(path, list) else []:
+        for envelope in [] if is_ref(elem) else python_rasters(elem):
+            name = envelope.get('artifact')
+            if isinstance(name, str) and name and name not in names:
+                names.append(name)
+    return names
+
+
 #: What the sandbox calls an output a persisted ``outputs`` wrapper can be
 #: stored as (``codec.detect_kind``); empty when nothing says.
 WRAPPER_KINDS = frozenset({"dict", "list", "outputs", ""})
@@ -901,7 +920,10 @@ def _input_access(user, session_token, run: NodeRun, input_ref: dict) -> _InputA
     # dataflow.
     visitor = _hosted_guests_play(user, session_token, run)
     kept_on = (run.kept_on or run.dataflow_id) if visitor is None else visitor.copy
+    # The outputs a raster held inline is read from count among the inputs:
+    # resolved and checked as they are.
     names = input_names(input_ref)
+    names += [name for name in inline_raster_names(input_ref) if name not in names]
     saved_inputs = resolve_saved_inputs(names, run.dataflow_id)
     # What a wrapper among the inputs names is read for the run too, so it is
     # resolved and checked as the inputs are. A run whose wrapper the sandbox
