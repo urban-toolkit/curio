@@ -155,6 +155,13 @@ def check_place_search(transport) -> service_checks.Outcome:
     return source_checks.check_place_search(transport)
 
 
+def check_overpass(transport) -> service_checks.Outcome:
+    """The outcome of Overpass's status check: the status page of the
+    instance OpenStreetMap's loads ask (:func:`overpass_base`), asked through
+    *transport*."""
+    return source_checks.check_overpass(transport, base=AUTARK_OVERPASS_BASE)
+
+
 def _renamed_source_dir(source_dir: str) -> str:
     """*source_dir*, with a pre-rename ``lake.`` id mapped to its ``source.`` one.
 

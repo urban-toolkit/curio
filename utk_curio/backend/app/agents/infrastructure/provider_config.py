@@ -106,6 +106,16 @@ def _on_endpoint(endpoint, model: str, **fields) -> ProviderConfig:
     )
 
 
+def deployment_endpoint_configs() -> tuple[ProviderConfig, ...]:
+    """Each endpoint of this Curio's endpoint file with its first model, as
+    Curio's default runs on the first: what /monitor's status row asks for
+    its models. Empty when the operator named no endpoint file."""
+    return tuple(
+        _on_endpoint(endpoint, endpoint.models[0], label=DEPLOYMENT_LABEL, source=SOURCE_DEPLOYMENT)
+        for endpoint in deployment_endpoints()
+    )
+
+
 def deployment_config(user_key: str, *, guest: bool | None = None) -> ProviderConfig | None:
     """Curio's default: the first endpoint of the file with its first model,
     or None when the operator named no endpoint file. A hosted guest answers

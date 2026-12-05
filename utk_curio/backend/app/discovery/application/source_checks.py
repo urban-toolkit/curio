@@ -195,6 +195,36 @@ def check_place_search(transport, *, seconds: float = service_checks.CHECK_SECON
     return service_checks.online()
 
 
+def overpass_status_url(base: str) -> str:
+    """The status page of the Overpass instance at *base*: who is asking, and
+    its rate limit, in a few lines of text."""
+    return f"{base}/api/status"
+
+
+def check_overpass(transport, *, base: str, seconds: float = service_checks.CHECK_SECONDS) -> Outcome:
+    """The status page of the Overpass instance at *base*, the one Autark's
+    OSM loads and the OpenStreetMap source ask, asked through *transport*
+    within *seconds* and read by :func:`read_overpass_status`."""
+    try:
+        with egress.deadline_of(seconds):
+            text = transport.get_page(overpass_status_url(base))[0]
+        read_overpass_status(text)
+    except Exception as exc:  # noqa: BLE001 - each failure is an outcome, read by its kind alone
+        return outcome_of(exc)
+    return service_checks.online()
+
+
+def read_overpass_status(text) -> int:
+    """The rate limit an Overpass status page names on its ``Rate limit:``
+    line: how many queries at once it takes from this address. Raises
+    ``ProviderError`` for a page with no such line."""
+    for line in str(text or "").splitlines():
+        name, _, value = line.partition(":")
+        if name.strip() == "Rate limit" and value.strip().isdigit():
+            return int(value.strip())
+    raise ProviderError("Overpass's status page names no rate limit")
+
+
 def outcome_of(exc: BaseException) -> Outcome:
     """A check's failure as its outcome, read by the failure's kind and the
     status it carries, never by its text."""
@@ -203,7 +233,7 @@ def outcome_of(exc: BaseException) -> Outcome:
     if isinstance(exc, DiscoveryTransportError):
         if exc.portal_status is not None:
             return service_checks.offline(service_checks.HTTP_STATUS, http_status=exc.portal_status)
-        if exc.timed_out:
+        if exc.timed_out or service_checks.timed_out(exc):
             return service_checks.offline(service_checks.TIMED_OUT)
         if exc.unanswered:
             return service_checks.offline(service_checks.NO_ANSWER)

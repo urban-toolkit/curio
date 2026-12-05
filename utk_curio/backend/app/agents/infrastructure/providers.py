@@ -146,7 +146,7 @@ from collections import OrderedDict
 from dataclasses import dataclass, field, replace
 
 from utk_curio.backend.app.agents.domain import agent_text
-from utk_curio.backend.app.common import sink_keys
+from utk_curio.backend.app.common import service_checks, sink_keys
 from utk_curio.backend.app.monitor import llm_performance as monitor_llm_performance
 from utk_curio.common.redaction import map_texts
 
@@ -1631,7 +1631,8 @@ class ModelListingUnavailable(RuntimeError):
     """
 
 
-def list_provider_models(config: ProviderConfig) -> list[str]:
+def list_provider_models(config: ProviderConfig, *, timeout: float = 20.0,
+                         max_retries: int | None = None) -> list[str]:
     """The model ids *config*'s endpoint says it serves.
 
     Lives here for the same reason every other provider call does: this module
@@ -1640,9 +1641,14 @@ def list_provider_models(config: ProviderConfig) -> list[str]:
     Gemini were reported as unlistable when in fact nobody had asked them
     (#241) - both SDKs have had a models endpoint for some time.
 
+    *timeout* bounds each wait of the OpenAI and Anthropic SDKs, and
+    *max_retries*, when given, how often they ask again; both are the SDKs'
+    own otherwise.
+
     Raises :class:`ModelListingUnavailable` when the endpoint cannot answer. The
     caller decides what to do about that; ``model_catalog`` holds the fallback.
     """
+    retries = {} if max_retries is None else {"max_retries": max_retries}
     api_type = (config.api_type or "").strip()
 
     if not (config.api_key or "").strip():
@@ -1658,7 +1664,7 @@ def list_provider_models(config: ProviderConfig) -> list[str]:
         if api_type == "anthropic":
             import anthropic
 
-            client = anthropic.Anthropic(api_key=config.api_key, timeout=20.0)
+            client = anthropic.Anthropic(api_key=config.api_key, timeout=timeout, **retries)
             return sorted(
                 {m.id for m in client.models.list() if getattr(m, "id", None)}
             )
@@ -1684,7 +1690,7 @@ def list_provider_models(config: ProviderConfig) -> list[str]:
         # openai_compatible (default), which also covers Ollama, vLLM, Groq, ...
         from openai import OpenAI
 
-        kwargs: dict = {"api_key": config.api_key, "timeout": 20.0}
+        kwargs: dict = {"api_key": config.api_key, "timeout": timeout, **retries}
         if config.base_url:
             kwargs["base_url"] = config.base_url
         listing = OpenAI(**kwargs).models.list()
@@ -1693,6 +1699,58 @@ def list_provider_models(config: ProviderConfig) -> list[str]:
         # A rejected key, an unreachable host and an endpoint without a models
         # route all mean "cannot offer a live choice".
         raise ModelListingUnavailable(f"Could not list models: {_redacted(exc, config)}") from exc
+
+
+def model_listing_outcome(config: ProviderConfig, *, seconds: float) -> service_checks.Outcome:
+    """Whether *config*'s endpoint lists the models it serves, asked once,
+    with no retry, each wait at most *seconds*: /monitor's check of this
+    Curio's own endpoints, which spends no tokens. It asks the endpoint
+    itself (:func:`list_provider_models`), never the list API Settings
+    remembers, so a failing endpoint reads Offline whatever it listed before.
+
+    Read by what failed, its kind and the status it carries, never its text,
+    which can name the endpoint's address: Offline with that status, timed
+    out or no answer; Query issue for an answer the SDK could not read, or a
+    list of no models."""
+    try:
+        models = list_provider_models(config, timeout=seconds, max_retries=0)
+    except ModelListingUnavailable as exc:
+        return _listing_outcome(exc.__cause__)
+    if not models:
+        return service_checks.query_issue(service_checks.NO_RESULTS)
+    return service_checks.online()
+
+
+def _listing_outcome(cause: BaseException | None) -> service_checks.Outcome:
+    if cause is None:
+        # Refused before asking: an endpoint with no key, which nothing answers.
+        return service_checks.offline(service_checks.NO_ANSWER)
+    status = _status_code_of(cause)
+    if status is not None and 200 <= status < 300:
+        # A 2xx whose body the SDK refused (OpenAI's APIResponseValidationError).
+        return service_checks.query_issue(service_checks.UNREADABLE)
+    if status is not None:
+        return service_checks.offline(service_checks.HTTP_STATUS, http_status=status)
+    if service_checks.timed_out(cause):
+        return service_checks.offline(service_checks.TIMED_OUT)
+    if _unanswered(cause):
+        return service_checks.offline(service_checks.NO_ANSWER)
+    # Neither a status nor a network failure: an answer the SDK could not read.
+    return service_checks.query_issue(service_checks.UNREADABLE)
+
+
+def _unanswered(exc: BaseException) -> bool:
+    """Whether *exc*, or a failure it was raised from, says the endpoint was
+    not reached: an OS error (a refused connection, a name that does not
+    resolve) or an SDK's connection error, by the names of its kinds."""
+    seen: set[int] = set()
+    cause: BaseException | None = exc
+    while cause is not None and id(cause) not in seen:
+        seen.add(id(cause))
+        if isinstance(cause, OSError) or any("Connect" in kind.__name__ for kind in type(cause).__mro__):
+            return True
+        cause = cause.__cause__ or cause.__context__
+    return False
 
 
 def _status_code_of(exc: Exception) -> int | None:

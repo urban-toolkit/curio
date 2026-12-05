@@ -200,13 +200,19 @@ def serve():
         monitor_history.start_writer()
     if DOES_STARTUP_WORK:
         from utk_curio.backend.app.discovery import service as discovery_service
+        from utk_curio.backend.app.monitor import status as monitor_status
         from utk_curio.backend.app.monitor import usage as monitor_usage
+        from utk_curio.backend.config import CURIO_NO_AUTH
 
         # The monitor's Usage tab: this start and its version, which its
         # charts mark when the version changed, and the sessions seen, a
         # sample after each 5 minutes (monitor/usage.py).
         monitor_usage.record_start()
         monitor_usage.start_sessions_sampler(app)
+        # The monitor's status row, its checks of the outside services every
+        # hour: a deployment's first round soon after it starts, a local
+        # start's when its monitor page is first opened (monitor/status.py).
+        monitor_status.start(app, deployed=not CURIO_NO_AUTH)
 
         # When --bucket-mounts-dir and --bucket-mount-socket name a bucket
         # mount service: its one way out, a proxy where the backend listens,

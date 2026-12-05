@@ -60,6 +60,7 @@ from utk_curio.backend.app.agents.domain.manifest import ToolRequirement
 from utk_curio.backend.app.agents.domain import dashboards
 from utk_curio.backend.app.agents.domain import labels
 from utk_curio.backend.app.agents.domain import skills as skill_format
+from utk_curio.backend.app.common import service_checks
 from utk_curio.backend.app.execution.code_references import WIDGET_KINDS
 
 _EFFECTS = ("read", "mutate")
@@ -1962,3 +1963,51 @@ def _duckduckgo_rows(related: list) -> list:
         title = text.split(" - ", 1)[0] if " - " in text else text
         out.append({"title": title, "url": row.get("FirstURL"), "snippet": text})
     return out
+
+
+#: What /monitor's status row searches for (:func:`web_search_outcome`): a
+#: name every search provider knows, DuckDuckGo's instant answers among them,
+#: so a provider that answers it with no rows is not searching.
+STATUS_QUERY = "OpenStreetMap"
+
+
+def web_search_outcome(*, seconds: float, request_fn, resolver) -> service_checks.Outcome:
+    """web.search's provider asked once, as web.search asks it, within
+    *seconds*, and its answer read as web.search reads it: /monitor's check of
+    the agents' search. Online for a 200 whose JSON holds result rows; Offline
+    for no answer or another status; Query issue for JSON web.search cannot
+    read, or no rows. It sends Curio's user agent.
+
+    *request_fn* and *resolver* are ``egress.fetch``'s, None for the network:
+    every caller names them, so a test that forgot its fakes fails rather than
+    asking a provider."""
+    from urllib.parse import quote
+
+    from utk_curio.backend.app.agents.infrastructure import egress
+
+    template = search_url()
+    if "{q}" not in template:
+        # The agents' search cannot ask this URL either (search_provider).
+        return service_checks.query_issue(service_checks.UNREADABLE)
+    try:
+        result = egress.fetch(
+            template.replace("{q}", quote(STATUS_QUERY)),
+            trusted_host=egress.trusted_host_of(template),
+            headers={"User-Agent": service_checks.USER_AGENT},
+            deadline_s=seconds,
+            request_fn=request_fn,
+            resolver=resolver,
+        )
+    except Exception as exc:  # noqa: BLE001 - every failure is an outcome, read by its kind alone
+        return service_checks.network_outcome(exc)
+    if result.status != 200:
+        return service_checks.offline(service_checks.HTTP_STATUS, http_status=result.status)
+    try:
+        rows = _search_rows_of(json.loads((result.body or "").strip()))
+    except ValueError:
+        return service_checks.query_issue(service_checks.UNREADABLE)
+    if rows is None:
+        return service_checks.query_issue(service_checks.UNREADABLE)
+    if not any(isinstance(row, dict) for row in rows):
+        return service_checks.query_issue(service_checks.NO_RESULTS)
+    return service_checks.online()

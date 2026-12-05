@@ -91,3 +91,31 @@ def worst(outcomes: Iterable[Outcome]) -> Outcome:
         if _RANK[outcome.state] > _RANK[found.state]:
             found = outcome
     return found
+
+
+#: The words a kind of failure is named with when it says time ran out: a
+#: timeout (``TimeoutError``, ``requests``' and ``httpx``' timeouts, an SDK's
+#: ``APITimeoutError``) or a deadline (egress's ``EgressDeadlinePassed``,
+#: Google's ``DeadlineExceeded``).
+_TIME_RAN_OUT = ("Timeout", "Deadline")
+
+
+def timed_out(exc: BaseException) -> bool:
+    """Whether *exc*, or a failure it was raised from, says time ran out: read
+    by the names of its kinds, never by its text."""
+    seen: set[int] = set()
+    cause: BaseException | None = exc
+    while cause is not None and id(cause) not in seen:
+        seen.add(id(cause))
+        if isinstance(cause, TimeoutError) or any(
+            word in kind.__name__ for kind in type(cause).__mro__ for word in _TIME_RAN_OUT
+        ):
+            return True
+        cause = cause.__cause__ or cause.__context__
+    return False
+
+
+def network_outcome(exc: BaseException) -> Outcome:
+    """A request that raised *exc* before the site answered, as its outcome:
+    Offline, timed out when time ran out (:func:`timed_out`), else no answer."""
+    return offline(TIMED_OUT if timed_out(exc) else NO_ANSWER)

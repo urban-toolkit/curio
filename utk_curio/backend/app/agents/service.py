@@ -125,6 +125,13 @@ from utk_curio.backend.app.agents.application.tool_rounds import (
 )
 from utk_curio.backend.app.agents.application.tools import (
     search_provider,
+    web_search_outcome,
+)
+from utk_curio.backend.app.agents.infrastructure.provider_config import (
+    deployment_endpoint_configs,
+)
+from utk_curio.backend.app.agents.infrastructure.providers import (
+    model_listing_outcome,
 )
 from utk_curio.backend.app.agents.application.turns.attachment_turn import (
     run_attachment,
@@ -230,6 +237,9 @@ __all__ = [
     "MUTATE_PROPOSAL_TOOLS",
     "ParamRefusal",
     "search_provider",
+    "web_search_outcome",
+    "deployment_endpoint_configs",
+    "model_listing_outcome",
     "run_attachment",
     "stream_attachment",
     "ask_turn",
