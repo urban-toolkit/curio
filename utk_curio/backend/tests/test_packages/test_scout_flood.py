@@ -184,7 +184,7 @@ MAP_DOCUMENT = {"map": {"layerRefs": [{
     "colorMapInterpolator": "interpolateBlues",
     "colorMapRange": DEPTH_RANGE,
     "title": "Flood depth (m)",
-}]}}
+}], "showUi": {"legend": False}}}
 
 #: The Autark map after the Depth change: the size of the change in depth, a
 #: difference with no sign, on a sequential scale.
@@ -193,7 +193,7 @@ DIFFERENCE_MAP_DOCUMENT = {"map": {"layerRefs": [{
     "getFnv": "band_1",
     "colorMapInterpolator": "interpolateOranges",
     "title": "Absolute flood depth change (m)",
-}]}}
+}], "showUi": {"legend": False}}}
 
 #: The Autark map of the riverside tracts' SVI percentile, over the whole
 #: range a percentile takes, so a color is one ranking among every US tract.
@@ -204,7 +204,7 @@ VULNERABILITY_MAP_DOCUMENT = {"map": {"layerRefs": [{
     "colorMapInterpolator": "interpolateReds",
     "colorMapRange": [0, 1],
     "title": "Social vulnerability (SVI percentile)",
-}]}}
+}], "showUi": {"legend": False}}}
 
 #: The Autark map after the Depth change per tract, which subtracts the
 #: tracts' mean depths: the size of each tract's change, on the depth change's
@@ -215,7 +215,7 @@ TRACT_CHANGE_MAP_DOCUMENT = {"map": {"layerRefs": [{
     "getFnvType": "quantitative",
     "colorMapInterpolator": "interpolateOranges",
     "title": "Absolute change in mean flood depth (m)",
-}]}}
+}], "showUi": {"legend": False}}}
 
 #: Each scenario's map of its tracts' mean depth (issue 9 of the plan answering
 #: komar41's review): drawn as the change per tract is, over the depth maps'
@@ -228,7 +228,7 @@ TRACT_DEPTH_MAP_DOCUMENT = {"map": {"layerRefs": [{
     "colorMapInterpolator": "interpolateOranges",
     "colorMapRange": DEPTH_RANGE,
     "title": "Mean flood depth (m)",
-}]}}
+}], "showUi": {"legend": False}}}
 
 #: CDC's columns, which the riverside tracts keep.
 TRACT_COLUMNS = ["FIPS", "LOCATION", "E_TOTPOP", "RPL_THEMES"]
