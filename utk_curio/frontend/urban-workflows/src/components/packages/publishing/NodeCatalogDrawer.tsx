@@ -519,6 +519,7 @@ export const NodeCatalogDrawer: React.FC<NodeCatalogDrawerProps> = ({
                   type="button"
                   className={styles.noticeBannerDismiss}
                   aria-label="Dismiss restart notice"
+                  data-tooltip="Dismiss restart notice"
                   onClick={dismissNotice}
                 >
                   ×
@@ -532,6 +533,7 @@ export const NodeCatalogDrawer: React.FC<NodeCatalogDrawerProps> = ({
                   type="button"
                   className={shell.errorBannerDismiss}
                   aria-label="Dismiss error"
+                  data-tooltip="Dismiss error"
                   onClick={dismissActionError}
                 >
                   ×
