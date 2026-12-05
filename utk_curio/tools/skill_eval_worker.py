@@ -155,8 +155,10 @@ ACCOUNT_HANDLE = "evaluation"
 #: The endpoint a Deployment default is read from (``provider_config``).
 OPENAI_COMPATIBLE = "openai_compatible"
 EVAL_ENDPOINT_NAME = "Evaluation endpoint"
-#: Loggers that print each request's URL at their INFO level.
-_URL_LOGGERS = ("httpx2", "httpx", "httpcore", "openai", "anthropic", "urllib3")
+#: Loggers that print each request's URL at their INFO level, and the
+#: connection libraries below httpx2 and httpx. Gemini's SDK (google-genai)
+#: sends through httpx2, and its own loggers print no URL.
+_URL_LOGGERS = ("httpx2", "httpx", "httpcore2", "httpcore", "openai", "anthropic", "urllib3")
 
 
 class _Config:
