@@ -39,12 +39,22 @@ import pytest
 
 from utk_curio.backend.tests._support import tiny_sam3
 from utk_curio.backend.tests.test_packages.test_sam3_package import (
+    KERNELS_FLAG,
     PACKAGE,
     _collection,
     _loaded,
+    _no_guard_left_in,
     _node_source,
     _staged,
 )
+
+
+@pytest.fixture(autouse=True)
+def _no_guard_left_in_after_each_test():
+    """``_no_guard_left_in`` after each test of this module, every one of
+    which holds SAM 3's guards of Transformers' flag."""
+    yield
+    _no_guard_left_in()
 
 
 @pytest.fixture(scope="module")
@@ -121,7 +131,11 @@ def test_transformers_sam3_is_as_it_was_once_track_objects_ends(
 def _shared(module):
     """The process's one count of the module's guards, and what it keeps for
     the last guard out to put back: ``(holders, held)`` of the
-    ``_KernelsFlag`` on Transformers' SAM 3 video module."""
+    ``_KernelsFlag`` on Transformers' SAM 3 video module, under the
+    attribute the check after each test reads (``KERNELS_FLAG``)."""
+    assert module._KERNELS_FLAG_ATTRIBUTE == KERNELS_FLAG, (
+        f"SAM 3's module keeps its count in {module._KERNELS_FLAG_ATTRIBUTE}, not in {KERNELS_FLAG}, where the "
+        "check after each test reads it")
     shared = module._kernels_flag()
     return shared._holders, shared._held
 

@@ -168,6 +168,48 @@ def few_threads(monkeypatch):
     torch.set_num_threads(threads)
 
 
+#: The attribute of Transformers' SAM 3 video module that holds the process's
+#: one count of SAM 3's guards of its flag, a ``_KernelsFlag``
+#: (``sam3_tracking._KERNELS_FLAG_ATTRIBUTE``).
+KERNELS_FLAG = "_curio_sam3_tracking_kernels_flag"
+
+
+def _no_guard_left_in():
+    """Check, after a test, that the process's one count of SAM 3's guards
+    of Transformers' flag is back at 0, with nothing kept for a last guard
+    out to put back.
+
+    The count lives on Transformers' SAM 3 video module for the whole pytest
+    process, so a guard one test left in would show as a wrong count in a
+    later test, which would fail under the wrong name. Each module whose
+    tests hold SAM 3's guards runs this after each of them, so the test that
+    left a guard in fails, under its own name. Before the check, the count
+    starts anew: what the test left in comes out, as the last guard out
+    would put Transformers' flag back, and the count is dropped, so the next
+    test's first guard makes a new one, as in a fresh process."""
+    if "transformers" not in sys.modules:
+        return  # nothing imported Transformers, so no guard went in
+    from transformers import Sam3VideoModel as TransformersSam3VideoModel
+
+    shared = vars(sys.modules[TransformersSam3VideoModel.__module__]).pop(KERNELS_FLAG, None)
+    if shared is None:
+        return  # no guard went in since the last check
+    left = shared._holders, shared._held
+    while shared._holders > 0:
+        shared.let_go()
+    assert left == (0, None), (
+        f"the test left the guards' shared count and what it keeps for the last guard out at {left}, not "
+        "(0, None): a guard of SAM 3's stayed in, and the next test's first guard would not be the first")
+
+
+@pytest.fixture(autouse=True)
+def _no_guard_left_in_after_each_test():
+    """:func:`_no_guard_left_in` after each test of this module, many of
+    which run Track Objects, whose run and frames hold SAM 3's guards."""
+    yield
+    _no_guard_left_in()
+
+
 # ---------------------------------------------------------------------------
 # The clip and the node
 # ---------------------------------------------------------------------------
