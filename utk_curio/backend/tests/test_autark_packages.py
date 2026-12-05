@@ -32,7 +32,7 @@ results in autk-db (``writeBack``), whose sources run after compute
 (``after``, its ``dataPhases``), whose heatmap without ``groupBy`` counts its
 rows and whose heatmap entry without ``aggregateFn`` is refused; and 5.6.0 or
 later, in both trees, whose batched passes pack every polygon of a building
-part and read a road of several lines from its first point, and in the
+part, so a shadow pass's ring reads each of them, and in the
 frontend for the public calls Curio's map node and compute step use in place
 of the grammar's private fields: a host's own adapters around a run's
 (``wrapComputeAdapter``, ``wrapDataAdapter``), the steps of a run on a
@@ -116,9 +116,10 @@ GRAMMAR_WRITE_BACK_RELEASE = (5, 5, 1)
 
 #: The first autk-grammar release whose batched entries that read the geometry
 #: pack each polygon of a MultiPolygon or a GeometryCollection as a feature of
-#: its own, so a shadow pass's ``geometry.coordinates.0`` reads every polygon of
-#: a building part, and which hands autk-compute a MultiLineString's lines as one
-#: line, so a pass over roads reads each road's first points.
+#: its own, so a shadow pass's ``ring``, its buildings' batched
+#: ``geometry.coordinates.0``, reads every polygon of a building part. The
+#: passes bind each road by the geometry itself (``seg: "geometry"``), which
+#: autk-compute reads line by line, so the ring alone needs this release.
 GRAMMAR_EVERY_POLYGON_RELEASE = (5, 6, 0)
 
 #: The first autk-grammar release with the public calls Curio's map node and
@@ -334,19 +335,20 @@ def test_the_grammar_keeps_pass_results_and_runs_sources_after_compute(tree):
 
 
 @pytest.mark.parametrize("tree", sorted(TREES))
-def test_the_grammar_packs_every_polygon_of_a_building_part_and_reads_a_road_of_several_lines(tree):
+def test_the_grammar_packs_every_polygon_of_a_building_part(tree):
     """Both trees take autk-grammar 5.6.0 or later: the shadow passes of
-    examples 06, 07 and 38 read every polygon of a building part OpenStreetMap
-    maps as one element of several polygons, and every road of several lines
-    from its first point."""
+    examples 06, 07 and 38 read the ring of every polygon of a building part
+    OpenStreetMap maps as one element of several polygons (their batched
+    ``ring``, ``geometry.coordinates.0``). Their roads are bound by the
+    geometry itself (``seg: "geometry"``), which autk-compute reads line by
+    line, so the ring alone needs 5.6.0."""
     root, _packages = TREES[tree]
     spec = _read(root / "package.json")["dependencies"].get(f"@urban-toolkit/{GRAMMAR}", "")
     version = _read(root / "package-lock.json")["packages"].get(f"node_modules/@urban-toolkit/{GRAMMAR}", {}).get("version", "")
     for what, held in (("package.json", spec), ("lockfile", version)):
         assert re.fullmatch(r"\d+\.\d+\.\d+", held) and _release(held) >= GRAMMAR_EVERY_POLYGON_RELEASE, (
             f"the {tree} {what} takes autk-grammar {held!r}, whose batched passes pack a building part of several "
-            f"polygons as a box of zeros and a road of several lines as zeros: 5.6.0 is the first that packs every "
-            f"polygon and each road's first points"
+            f"polygons as a box of zeros: 5.6.0 is the first that packs every polygon"
         )
     assert spec == version, f"the {tree} package.json takes autk-grammar {spec}, its lockfile {version}"
 
