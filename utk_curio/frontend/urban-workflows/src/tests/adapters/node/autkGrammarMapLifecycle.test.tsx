@@ -147,6 +147,9 @@ async function frames(ms = 150): Promise<void> {
 beforeEach(() => {
   mockDrawn.length = 0;
   mockHold = null;
+  // Each test counts only the grammars its own node made: mockGrammar(0) is
+  // its first. mockClear keeps the stand-in's implementation.
+  mockAutkGrammar.mockClear();
   __resetWebGpuSupportCache();
   Object.defineProperty(navigator, 'gpu', {
     configurable: true,
