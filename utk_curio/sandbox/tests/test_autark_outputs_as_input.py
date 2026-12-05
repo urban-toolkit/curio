@@ -404,6 +404,26 @@ class AutarkOutputsAsInputTestCase(unittest.TestCase):
             [ROADS_READ, BUILDINGS_READ],
         )
 
+    def test_a_stored_bundle_holding_a_layer_inline_reads_as_the_list_of_its_frames_in_an_isolated_child(self):
+        """A bundle stored whole reaches a node as the one id of its wrapper
+        (``runner._build_input_spec``, which reads the wrapper with
+        ``staging.read_outputs_wrapper``): the isolated child reads each of its
+        elements as it reads a live bundle's, the layer it holds inline as its
+        frame and the output it names as that output's frame."""
+        from utk_curio.sandbox.util import staging
+
+        stored = self._stored_by_autark(one_layer())
+        bundle = self._stored_by_autark({
+            "dataType": "outputs",
+            "data": [_layer("table_osm_roads", "roads", _roads()), {"path": stored["path"]}],
+        })
+
+        with unittest.mock.patch.object(staging, "read_outputs_wrapper", wraps=staging.read_outputs_wrapper) as read:
+            isolated = self._isolated(READ_INPUT_0, bundle["path"], "outputs")
+
+        read.assert_called_once_with(bundle["path"], session_id=SESSION)
+        self.assertEqual(isolated, {"container": "list", "items": [ROADS_READ, BUILDINGS_READ]})
+
     # -- layer chips --
 
     def test_a_layer_chip_finds_each_layer(self):
