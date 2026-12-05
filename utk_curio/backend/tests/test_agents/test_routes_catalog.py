@@ -488,16 +488,15 @@ class TestProviderModels:
         its own net. Each ``_fake_*`` helper below overrides these.
         """
         import anthropic
-        import google.generativeai as genai
         import openai
+        from google import genai
 
         def _boom(*_a, **_k):
             raise AssertionError("this test reached a real provider SDK")
 
         monkeypatch.setattr(openai, "OpenAI", _boom)
         monkeypatch.setattr(anthropic, "Anthropic", _boom)
-        monkeypatch.setattr(genai, "configure", _boom)
-        monkeypatch.setattr(genai, "list_models", _boom)
+        monkeypatch.setattr(genai, "Client", _boom)
 
     @pytest.fixture(autouse=True)
     def _fresh_store(self, tmp_path, monkeypatch):
@@ -572,29 +571,25 @@ class TestProviderModels:
 
     @staticmethod
     def _fake_gemini(monkeypatch, *, models=(), raises=None):
-        """Stand in for ``google.generativeai.list_models()``.
+        """Stand in for Gemini's models endpoint, asked through Gemini's own
+        SDK over a mock transport (``_support/gemini_transport.py``),
+        recording the key the listing went out on.
 
         *models* is a list of ``(name, methods)`` pairs because the real listing
         mixes chat models with embedding and tuning-only ones, and filtering
         those out is the part worth testing.
         """
+        from utk_curio.backend.tests._support import gemini_transport as gemini
+
         seen = {}
 
-        def _configure(**kwargs):
-            seen.update(kwargs)
-
-        def _list_models():
+        def _answer(request):
+            seen["api_key"] = gemini.key(request)
             if raises is not None:
                 raise raises
-            return [
-                type("M", (), {"name": n, "supported_generation_methods": ms})()
-                for n, ms in models
-            ]
+            return gemini.listing(*models)
 
-        import google.generativeai as genai
-
-        monkeypatch.setattr(genai, "configure", _configure)
-        monkeypatch.setattr(genai, "list_models", _list_models)
+        gemini.send_to(monkeypatch, _answer)
         return seen
 
     # -- the live path ----------------------------------------------------
@@ -658,7 +653,7 @@ class TestProviderModels:
     ):
         # The real listing mixes in embedding and tuning-only models. Offering
         # one as the chat model fails at the first agent run, not here.
-        self._fake_gemini(
+        seen = self._fake_gemini(
             monkeypatch,
             models=[
                 ("models/gemini-2.0-flash", ["generateContent", "countTokens"]),
@@ -671,6 +666,7 @@ class TestProviderModels:
             headers=_auth(token),
             json={"apiType": "gemini", "apiKey": "AIza-typed"},
         ).get_json()
+        assert seen["api_key"] == "AIza-typed"
         # And the "models/" prefix is stripped: every other place in Curio
         # names the bare id.
         assert body["models"] == ["gemini-2.0-flash"]

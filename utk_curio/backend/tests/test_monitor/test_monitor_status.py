@@ -398,7 +398,7 @@ class TestTheLanguageModelsCheck:
 
     def test_an_endpoint_still_listing_since_an_earlier_round_reads_timed_out_and_gets_no_second_thread(
             self, monkeypatch):
-        """A listing no timeout bounds (Gemini's) is let go at its wait, not
+        """A listing still running past its wait is let go then, not
         stopped. While it runs, each round reads its endpoint timed out and
         starts no thread for it, so a connection that hangs holds one thread,
         not one more each hour; once it ends, the endpoint is asked again."""
