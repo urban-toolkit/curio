@@ -136,10 +136,11 @@ def _first_parquet_rows(path: Path, limit: int) -> list[dict[str, Any]]:
     the file opens, so a fresh process gives no month as its number and no
     interval as a struct of its ends. Its index levels come first, under
     the names the preview shows them by (``codec.stored_index_columns``):
-    pandas' own ``to_parquet`` calls a level with no name
-    ``__index_level_0__``, which the preview shows as ``index``. Row
-    numbers, which no reader shows, are left out, so a table with no
-    columns, whose file holds only its row numbers
+    pandas' own ``to_parquet`` calls the column of a level with no name
+    ``__index_level_0__``, which the preview shows as ``index``, and so
+    the column of a level named as a column, which it shows as
+    ``level_0``. Row numbers, which no reader shows, are left out, so a
+    table with no columns, whose file holds only its row numbers
     (``codec.holds_only_row_numbers``), gives rows that hold nothing."""
     import pyarrow.parquet as pq
 

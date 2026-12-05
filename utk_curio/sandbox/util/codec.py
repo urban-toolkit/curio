@@ -781,6 +781,33 @@ def _index_fields(schema, key):
     return [name for name in named if isinstance(name, str) and name in fields]
 
 
+def _key_entry(key, field):
+    """The entry of the ``pandas`` key *key* for the file's column *field*:
+    the first whose ``field_name`` it is, or None."""
+    entries = key.get("columns")
+    return next(
+        (column for column in (entries if isinstance(entries, list) else [])
+         if isinstance(column, dict) and column.get("field_name") == field),
+        None,
+    )
+
+
+def _level_name(key, field):
+    """The own name of the index level that a file keeps in its column
+    *field*, from its ``pandas`` key *key*: the column's name, but for a
+    column pyarrow calls ``__index_level_<n>__``. pandas' own
+    ``to_parquet`` calls the column of a level with no name, or of one
+    named as a column (``set_index('borough', drop=False)``), so, and its
+    entry in the key holds the level's own name, which pyarrow reads back.
+    The writer calls each level's column by the name the page shows it as
+    (:func:`_index_names_shown`), which is never such a name."""
+    if not _GENERATED_INDEX_NAME.match(field):
+        return field
+    entry = _key_entry(key, field)
+    name = None if entry is None else entry.get("name")
+    return name if name is None or isinstance(name, (str, int, float, bool)) else field
+
+
 def _stores_row_numbers(schema, key, fields):
     """Whether the index that the file whose Arrow schema is *schema* stores
     in its columns *fields* is row numbers (:func:`_only_row_numbers`): one
@@ -794,12 +821,7 @@ def _stores_row_numbers(schema, key, fields):
 
     if len(fields) != 1 or not _GENERATED_INDEX_NAME.match(fields[0]):
         return False
-    entries = key.get("columns")
-    entry = next(
-        (column for column in (entries if isinstance(entries, list) else [])
-         if isinstance(column, dict) and column.get("field_name") == fields[0]),
-        None,
-    )
+    entry = _key_entry(key, fields[0])
     if entry is not None and entry.get("name") not in (None, fields[0]):
         # A level with a name of its own, which pyarrow reads back.
         return False
@@ -809,6 +831,25 @@ def _stores_row_numbers(schema, key, fields):
     return pa.types.is_integer(kind)
 
 
+def _stored_index(schema):
+    """``(key, columns)``: the ``pandas`` key of the file whose Arrow schema
+    is *schema*, as a dict (None when it has none), and
+    :func:`stored_index_columns` of the file."""
+    key = _pandas_key(schema)
+    if key is None:
+        return None, {}
+    fields = _index_fields(schema, key)
+    if not fields:
+        return key, {}
+    if _stores_row_numbers(schema, key, fields):
+        return key, {fields[0]: None}
+    held = set(fields)
+    shown = _index_names_shown(
+        [_level_name(key, field) for field in fields], [name for name in schema.names if name not in held],
+    )
+    return key, dict(zip(fields, shown))
+
+
 def stored_index_columns(schema):
     """``{column: name}`` for each column of the file whose Arrow schema is
     *schema* that holds an index level, in the index's order: the name the
@@ -816,22 +857,16 @@ def stored_index_columns(schema):
     (:func:`_stores_row_numbers`). ``{}`` when the file's ``pandas`` key
     names no level.
 
-    The writer calls each level's column by the name the page shows it as
-    (:func:`_index_names_shown`), so a name is its column's. A file pandas'
-    own ``to_parquet`` wrote calls a level with no name
-    ``__index_level_0__``, which is shown as ``index``, as a reader of its
-    rows shows it.
+    Each level is shown by its own name beside the file's other columns
+    (:func:`_level_name`, :func:`_index_names_shown`), as a reader of the
+    file's rows shows it. The writer calls each level's column by the name
+    the page shows it as, so a name is its column's. A file pandas' own
+    ``to_parquet`` wrote calls the column of a level with no name, or of
+    one named as a column, ``__index_level_<n>__``: a level with no name is
+    shown as ``index``, and ``set_index('borough', drop=False)`` as
+    ``level_0``.
     """
-    key = _pandas_key(schema)
-    if key is None:
-        return {}
-    fields = _index_fields(schema, key)
-    if not fields:
-        return {}
-    if _stores_row_numbers(schema, key, fields):
-        return {fields[0]: None}
-    held = set(fields)
-    return dict(zip(fields, _index_names_shown(fields, [name for name in schema.names if name not in held])))
+    return _stored_index(schema)[1]
 
 
 def stored_index_levels(schema):
