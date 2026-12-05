@@ -44,9 +44,9 @@ export type RasterMeta = {
   nodata?: number | null;
 };
 
-/** What `loadGeoTiff` is given beside the bytes and the table name. */
+/** What `loadGeoTiff` is given beside the bytes and the table name: the CRS of its cells (`sourceCrs`), and its size. */
 export type GeotiffLoad = {
-  coordinateFormat: string;
+  sourceCrs: string;
   maxRasterCells: number;
   resampleMethod: "nearest";
 };
@@ -82,7 +82,7 @@ export function planForGrid(name: string, grid: RasterGrid, madeBy: RasterMaker 
   }
   const cells = grid.width * grid.height;
   return {
-    load: { coordinateFormat: grid.crs.toUpperCase(), maxRasterCells: cells, resampleMethod: "nearest" },
+    load: { sourceCrs: grid.crs.toUpperCase(), maxRasterCells: cells, resampleMethod: "nearest" },
     grid: { ...grid },
     cells,
   };

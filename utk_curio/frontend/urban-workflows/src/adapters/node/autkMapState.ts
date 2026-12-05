@@ -109,7 +109,7 @@ export function pickingTableOf(
     grammar: any, spec: any, table: string | undefined, mapId?: string | number, panes?: ViewPanes | null,
 ): string | null {
     const { map, refs } = pickedMap(grammar, spec, table, mapId, panes);
-    const picking = idOf(map?.activePickingLayer);
+    const picking = idOf(map?.activeClickLayer);
     if (!picking) return null;
     for (const ref of refs) {
         const named = bareRef(ref?.dataRef);
@@ -223,7 +223,7 @@ export async function mapStateOf(
         const rows = await drawn.rows(table);
         const positions: number[] = Array.isArray(layer.highlightedIds) ? layer.highlightedIds : [];
         out[table] = {
-            pick: layer.layerRenderInfo?.isPick === true,
+            pick: layer.layerRenderInfo?.isClick === true,
             lit: positions.map((position) => ownProperties(featureAt(layer, features, position))),
             positions,
             drawn: Array.isArray(layer.components) ? layer.components.length : 0,
@@ -277,13 +277,13 @@ export function drawnFeatureAt(
 /**
  * The settings of each layer map *index* of *grammar* draws (the first by
  * default; a Map Editor node's, the map it edits), before a layer is shown
- * alone: with which one a click selects (`isPick`), which a redraw does not
+ * alone: with which one a click selects (`isClick`), which a redraw does not
  * keep, since an edit's own pick sets it.
  */
 export function snapshotBeforeSolo(grammar: unknown, index = 0): MapLayerState | null {
     const state = snapshotMapLayers(grammar, index);
-    const picking = idOf(grammarMaps(grammar)[index]?.activePickingLayer);
-    if (state && picking && state[picking]) state[picking] = { ...state[picking], isPick: true };
+    const picking = idOf(grammarMaps(grammar)[index]?.activeClickLayer);
+    if (state && picking && state[picking]) state[picking] = { ...state[picking], isClick: true };
     return state;
 }
 
@@ -373,6 +373,9 @@ export function soloMapLayer(
     for (const layer of layersOf(map)) {
         const id = idOf(layer);
         if (!id || isMapEditToolLayer(id)) continue;
+        // A basemap's tiles (autk-grammar 5.7.0's `basemap`) are no table:
+        // they stay under the layer shown alone, as the person left them.
+        if (layer?.layerInfo?.typeLayer === 'tiles') continue;
         if (table !== null) {
             set(id, { isSkip: id !== table, isColorMap: id === table && colorMapped });
             continue;
@@ -380,11 +383,11 @@ export function soloMapLayer(
         // Back to what the person had, or shown.
         const own = state?.[id];
         set(id, { isSkip: own?.isSkip === true, ...(own && 'isColorMap' in own ? { isColorMap: own.isColorMap === true } : {}) });
-        if (own?.isPick === true) picking = id;
+        if (own?.isClick === true) picking = id;
     }
     // One picking layer at a time: setting it takes picking off the others.
-    if (table !== null) set(table, { isPick: true });
-    else if (picking) set(picking, { isPick: true });
+    if (table !== null) set(table, { isClick: true });
+    else if (picking) set(picking, { isClick: true });
     map.requestRender?.();
 }
 
@@ -488,13 +491,16 @@ export function mapDrawingOf(grammar: unknown, index = 0): MapDrawing | null {
     });
     const ui = map.ui;
     const shown = (element: any) => !!element?.isConnected;
-    const heightfield = map._terrainRenderPath?.heightfield;
+    // The terrain's heights, as autk-map's terrain path samples them: its
+    // height source, whose finest level is the grid of a terrain raster.
+    const heights = map._terrainRenderPath?.heightSource;
+    const finest = heights?.levels?.[0];
     return {
         layers,
         legend: idOf(ui?.activeLayer) ?? null,
         controls: shown(ui?._menuIcon) || shown(ui?._subMenu) || shown(ui?._legend),
-        terrain: heightfield
-            ? { minHeight: heightfield.minHeight, maxHeight: heightfield.maxHeight, width: heightfield.width, height: heightfield.height }
+        terrain: heights && finest
+            ? { minHeight: heights.minHeight, maxHeight: heights.maxHeight, width: finest.width, height: finest.height }
             : null,
         highlightColor: map.style?.getHighlightColor?.() ?? null,
         invalidValueColor: map.style?.getInvalidValueColor?.() ?? null,
@@ -508,7 +514,7 @@ export type HandedFeature = { row: number | null; tops: Record<string, unknown> 
  * The features the map of *grammar*'s last run at *mapIndex* (its index among
  * the document's maps) was handed for the table *table*, in the order its
  * layer draws them: the collection the run handed autk-map for the layer
- * (autk-grammar's `mapLayer`, whose `collection` 5.6.0 gives), each feature
+ * (autk-grammar's `mapLayer`, whose `collection` 5.7.0 gives), each feature
  * with a geometry. Null when no layer of that map draws the table. The e2e
  * tests read it (`window.__curio_mapHanded`).
  */
@@ -551,7 +557,7 @@ export function showForEdits(
     // One picking layer at a time: setting it takes picking off the others.
     const pick = (id: string) => {
         try {
-            map.updateRenderInfo(id, { isPick: true });
+            map.updateRenderInfo(id, { isClick: true });
         } catch {
             // A layer that cannot pick stays as it is.
         }
@@ -560,7 +566,7 @@ export function showForEdits(
     if (now.solo !== null) soloMapLayer(map, now.solo, null, colorMapped);
     else if (was?.solo) soloMapLayer(map, null, before);
     else if (now.picking === null) {
-        const picked = Object.keys(before ?? {}).find((id) => before?.[id]?.isPick === true);
+        const picked = Object.keys(before ?? {}).find((id) => before?.[id]?.isClick === true);
         if (picked) pick(picked);
         return;
     }

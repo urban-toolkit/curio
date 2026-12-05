@@ -41,31 +41,44 @@ test("showing a titled layer alone keeps it and hides the others", () => {
   // autk-grammar 4.2 ids: titles where there are titles.
   const map = fakeMap(["Social vulnerability", "Building height (m)", "input_2"]);
   soloMapLayer(map, layerIdFor(spec, "input_1"));
-  expect(map.set["Building height (m)"]).toMatchObject({ isSkip: false, isPick: true });
+  expect(map.set["Building height (m)"]).toMatchObject({ isSkip: false, isClick: true });
   expect(map.set["Social vulnerability"]).toMatchObject({ isSkip: true });
   expect(map.set["input_2"]).toMatchObject({ isSkip: true });
 });
 
+test("showing a layer alone, and the others again, leaves the map's basemap under them as it was", () => {
+  // autk-grammar 5.7.0's basemap: autk-map's tiles layer, under its title.
+  const map = fakeMap(["Social vulnerability", "input_2"]);
+  map.layerManager.layers.unshift({ layerInfo: { id: "Streets", typeLayer: "tiles" } } as any);
+  soloMapLayer(map, "input_2");
+  expect(map.set["Social vulnerability"]).toMatchObject({ isSkip: true });
+  expect(map.set["input_2"]).toMatchObject({ isSkip: false, isClick: true });
+  soloMapLayer(map, null, { "Social vulnerability": { isSkip: false }, input_2: { isSkip: false } });
+  expect(map.set["Social vulnerability"]).toMatchObject({ isSkip: false });
+  expect(map.set["Streets"]).toBeUndefined();
+});
+
 /**
- * A map as autk-map keeps its layers, *picking* the one that picks: each
- * layer's render settings, and one picking layer at a time.
+ * A map as autk-map 5 keeps its layers, *picking* the one that picks (its
+ * `isClick`, the map's `activeClickLayer`): each layer's render settings, and
+ * one picking layer at a time.
  */
 function pickingMap(ids: string[], picking: string) {
-  const layers = ids.map((id) => ({ layerInfo: { id }, layerRenderInfo: { isSkip: false, isPick: id === picking } as Record<string, unknown> }));
+  const layers = ids.map((id) => ({ layerInfo: { id }, layerRenderInfo: { isSkip: false, isClick: id === picking } as Record<string, unknown> }));
   const map = {
     layerManager: { layers },
-    get activePickingLayer() {
-      return layers.find((layer) => layer.layerRenderInfo.isPick) ?? null;
+    get activeClickLayer() {
+      return layers.find((layer) => layer.layerRenderInfo.isClick) ?? null;
     },
-    updateRenderInfo: (id: string, info: Record<string, unknown>) => {
-      if (info.isPick === true) for (const layer of layers) layer.layerRenderInfo.isPick = false;
+    updateRenderInfo: jest.fn((id: string, info: Record<string, unknown>) => {
+      if (info.isClick === true) for (const layer of layers) layer.layerRenderInfo.isClick = false;
       Object.assign(layers.find((layer) => layer.layerInfo.id === id)!.layerRenderInfo, info);
-    },
+    }),
     requestRender: () => undefined,
   };
   /** Each layer: whether it is shown, and whether it picks. */
   const shown = () =>
-    Object.fromEntries(layers.map((layer) => [layer.layerInfo.id, { shown: !layer.layerRenderInfo.isSkip, picks: !!layer.layerRenderInfo.isPick }]));
+    Object.fromEntries(layers.map((layer) => [layer.layerInfo.id, { shown: !layer.layerRenderInfo.isSkip, picks: !!layer.layerRenderInfo.isClick }]));
   return { map, grammar: { maps: [map] }, shown };
 }
 
@@ -104,8 +117,29 @@ describe("the map as a Map Editor node feeding it asks", () => {
     const { map, shown } = pickingMap(["buildings", "parks"], "parks");
     // Hidden through the map's menu during the action, and kept across the draw.
     map.updateRenderInfo("parks", { isSkip: true });
-    showForEdits(map, null, { solo: null, picking: "buildings" }, { buildings: { isSkip: false }, parks: { isSkip: false, isPick: true } });
+    showForEdits(map, null, { solo: null, picking: "buildings" }, { buildings: { isSkip: false }, parks: { isSkip: false, isClick: true } });
     expect(shown()).toEqual({ buildings: { shown: true, picks: true }, parks: { shown: false, picks: false } });
+  });
+
+  test("an action makes its layer pick with isClick, and its end gives picking back to the layer whose snapshot had isClick", () => {
+    const { map, grammar, shown } = pickingMap(["buildings", "parks"], "parks");
+    const before = snapshotBeforeSolo(grammar);
+    expect(before).toEqual({ buildings: { isSkip: false }, parks: { isSkip: false, isClick: true } });
+
+    showForEdits(map, null, { solo: null, picking: "buildings" }, before);
+    expect(map.updateRenderInfo.mock.calls).toEqual([["buildings", { isClick: true }]]);
+
+    map.updateRenderInfo.mockClear();
+    showForEdits(map, { solo: null, picking: "buildings" }, { solo: null, picking: null }, before);
+    expect(map.updateRenderInfo.mock.calls).toEqual([["parks", { isClick: true }]]);
+    expect(shown()).toEqual({ buildings: { shown: true, picks: false }, parks: { shown: true, picks: true } });
+  });
+
+  test("guard: a snapshot that marks autk-map 4's isPick gives picking back to no layer", () => {
+    // autk-map 5 names the layer that picks by isClick and ignores a key it does not know.
+    const { map } = pickingMap(["buildings", "parks"], "buildings");
+    showForEdits(map, { solo: null, picking: "buildings" }, { solo: null, picking: null }, { buildings: { isSkip: false }, parks: { isSkip: false, isPick: true } });
+    expect(map.updateRenderInfo).not.toHaveBeenCalled();
   });
 });
 
@@ -116,7 +150,7 @@ describe("the map as a Map Editor node feeding it asks", () => {
 function drawnGrammar(layers: any[], picking: string | null = null) {
   const map = {
     layerManager: { layers, origin: [100, 200] },
-    get activePickingLayer() {
+    get activeClickLayer() {
       return layers.find((layer) => layer.layerInfo.id === picking) ?? null;
     },
   };
@@ -171,7 +205,7 @@ describe("a layer of one map of several", () => {
   /** A map whose one layer, of id *id*, is *layer*, and whose picking layer is *picking*. */
   const oneLayerMap = (id: string, layer: any, picking: string | null = null) => ({
     layerManager: { layers: [layer] },
-    activePickingLayer: picking ? { layerInfo: { id: picking } } : null,
+    activeClickLayer: picking ? { layerInfo: { id: picking } } : null,
   });
 
   test("two maps of one table each find their own layer of it, by the map's index or id", () => {
@@ -211,7 +245,7 @@ describe("what a map draws and lights, as autk-map and autk-db hold it", () => {
   const exported = [tree("oak", 110, 210, 4), tree("elm", 120, 220, 2), tree("ash", 130, 230, 7)];
   const trees = () => ({
     layerInfo: { id: "input_2" },
-    layerRenderInfo: { isPick: true },
+    layerRenderInfo: { isClick: true },
     components: [{ featureIndex: 0, nPoints: 1 }, { featureIndex: 2, nPoints: 2 }],
     pointInstances: new Float32Array([10, 10, 30, 30]),
     highlightedIds: [1],
@@ -262,6 +296,17 @@ describe("each building's top, as a buildings layer draws it", () => {
     const drawn = drawnTowers(towers(HEIGHTS, [8, 16, 24]));
     expect(drawn.spans).toEqual([[0, 8], [8, 16], [16, 24]]);
     expect(drawn.tops).toEqual(HEIGHTS);
+  });
+
+  test("a map's terrain is read from autk-map 5's terrain path: its height source's heights, and its finest level's grid", () => {
+    // autk-map 5 keeps a terrain raster's heights as a height source, its
+    // finest level first.
+    const terrainMap = (path: unknown) => ({ maps: [{ layerManager: { layers: [] }, _terrainRenderPath: path }] });
+    const heightSource = { minHeight: -3, maxHeight: 112.5, levels: [{ width: 257, height: 129 }, { width: 129, height: 65 }] };
+    expect(mapDrawingOf(terrainMap({ heightSource })).terrain).toEqual({ minHeight: -3, maxHeight: 112.5, width: 257, height: 129 });
+    // No terrain path, and a height source with no level, read as no terrain.
+    expect(mapDrawingOf(terrainMap(undefined)).terrain).toBeNull();
+    expect(mapDrawingOf(terrainMap({ heightSource: { ...heightSource, levels: [] } })).terrain).toBeNull();
   });
 
   test("a building drawn with no point has no top, and the one after it keeps its own", () => {

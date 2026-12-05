@@ -33,11 +33,12 @@
     "@fortawesome/react-fontawesome": "^3.3.1",
     "@monaco-editor/react": "^4.7.0",
     "@mui/material": "^5.18.0",
-    "@urban-toolkit/autk-compute": "4.1.1",
-    "@urban-toolkit/autk-db": "file:vendor/autark/urban-toolkit-autk-db-4.1.1-curio.2.tgz",
-    "@urban-toolkit/autk-grammar": "5.6.0",
-    "@urban-toolkit/autk-map": "file:vendor/autark/urban-toolkit-autk-map-4.1.1-curio.4.tgz",
-    "@urban-toolkit/autk-plot": "4.1.1",
+    "@urban-toolkit/autk-compute": "5.0.0-rc.3",
+    "@urban-toolkit/autk-core": "5.0.0-rc.3",
+    "@urban-toolkit/autk-db": "5.0.0-rc.3",
+    "@urban-toolkit/autk-grammar": "5.7.0",
+    "@urban-toolkit/autk-map": "5.0.0-rc.3",
+    "@urban-toolkit/autk-plot": "5.0.0-rc.3",
     "apache-arrow": "^21.1.0",
     "bootstrap": "^5.3.8",
     "d3-zoom": "^3.0.0",
@@ -75,9 +76,7 @@
     "sockjs": {
       "websocket-driver": "^0.8.1"
     },
-    "terser": "^5.51.3",
-    "@urban-toolkit/autk-db": "$@urban-toolkit/autk-db",
-    "@urban-toolkit/autk-map": "$@urban-toolkit/autk-map"
+    "terser": "^5.51.3"
   },
   "devDependencies": {
     "@babel/core": "^7.29.0",

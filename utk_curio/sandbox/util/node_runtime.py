@@ -60,22 +60,16 @@ def is_curio_package_json(path):
     return data.get('name') == 'curio' and isinstance(dependencies, dict) and AUTK_DB in dependencies
 
 
-def local_package_files(path):
-    """The files Curio's package.json at *path* installs packages from, by
-    their paths beside it: the ``file:`` spec of each dependency, such as the
-    vendored autk-db's tarball (``utk_curio/frontend/urban-workflows/vendor/autark/``).
-    A pip install's launcher writes each beside the package.json it writes.
-    Raises ValueError for a path that leaves that folder."""
+def file_dependencies(path):
+    """The dependencies Curio's package.json at *path* installs from a file
+    (a ``file:`` spec), each name with its spec. Curio's own names none: it
+    installs every package from npm, and a pip install carries no file to
+    install one from."""
     data = json.loads(pathlib.Path(path).read_text(encoding='utf-8'))
-    files = []
-    for spec in (data.get('dependencies') or {}).values():
-        if not isinstance(spec, str) or not spec.startswith('file:'):
-            continue
-        relative = pathlib.PurePosixPath(spec[len('file:'):])
-        if not relative.parts or relative.is_absolute() or '..' in relative.parts:
-            raise ValueError(f'{spec!r} in {path} names no file beside it')
-        files.append(relative)
-    return files
+    return {
+        name: spec for name, spec in (data.get('dependencies') or {}).items()
+        if isinstance(spec, str) and spec.startswith('file:')
+    }
 
 
 def state_dir():

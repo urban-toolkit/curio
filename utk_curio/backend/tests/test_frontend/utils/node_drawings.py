@@ -813,11 +813,22 @@ _COLOR_PIXELS_JS = """([id, colors]) => {
 }"""
 
 
+# The legend of a node's map, put first in a page script's body: autk-map puts
+# a map's legend in its canvas's parent, under an id of that map's own,
+# `autkMapLegend-<n>`. `mapLegend(id)` is the one legend beside the map's
+# canvas, or null while there is none or more than one.
+_MAP_LEGEND_JS = """const mapLegend = (id) => {
+        const canvas = document.getElementById('autk-grammar-map-' + id);
+        const legends = canvas && canvas.parentElement
+            ? canvas.parentElement.querySelectorAll(':scope > [id^="autkMapLegend-"]') : [];
+        return legends.length === 1 ? legends[0] : null;
+    };"""
+
 # The title of a node's map legend, which autk-map writes as the legend's
-# first child (`#autkMapLegend`, one per map, so read inside the node).
+# first child.
 _LEGEND_TITLE_JS = """(id) => {
-    const node = document.querySelector(`.react-flow__node[data-id="${id}"]`);
-    const heading = node && node.querySelector("#autkMapLegend")?.firstElementChild;
+    """ + _MAP_LEGEND_JS + """
+    const heading = mapLegend(id)?.firstElementChild;
     return heading ? heading.textContent : null;
 }"""
 
@@ -842,8 +853,8 @@ MINUS_SIGN = chr(0x2212)
 # the legend's color bar, in order: a sequential scale's ends, and a diverging
 # scale's ends and middle.
 _LEGEND_LABELS_JS = """(id) => {
-    const node = document.querySelector(`.react-flow__node[data-id="${id}"]`);
-    const legend = node && node.querySelector("#autkMapLegend");
+    """ + _MAP_LEGEND_JS + """
+    const legend = mapLegend(id);
     return legend ? Array.from(legend.querySelectorAll("svg text"), (label) => label.textContent) : null;
 }"""
 

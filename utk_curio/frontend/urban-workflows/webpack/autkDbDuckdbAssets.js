@@ -1,18 +1,20 @@
 /**
  * Serve autk-db's DuckDB worker and wasm from this build again.
  *
- * autk-db 3 chooses DuckDB's files at run time, from a copy of
- * `import.meta.url` (`let e = import.meta.url; ... new URL("./duckdb-eh.wasm", e)`),
- * so that a Vite app serves them locally and a CDN import falls back to
- * jsDelivr. webpack only emits and rewrites a `new URL("<file>", import.meta.url)`
- * written out literally. Through the copy it emits nothing, and it replaces
+ * autk-db chooses DuckDB's files at run time, beside a base URL: the one its
+ * `init()` is given, else `import.meta.url`, whose `file:` and http(s) forms
+ * pick the files beside autk-db (`new URL("./duckdb-eh.wasm", base)`), so that
+ * a Vite app serves them locally and a CDN import falls back to jsDelivr.
+ * webpack only emits and rewrites a `new URL("<file>", import.meta.url)`
+ * written out literally. Through the base it emits nothing, and it replaces
  * `import.meta.url` itself with the module's `file://` path at build time, so
  * DuckDB's worker was asked to `importScripts` a `file://` URL the browser
  * refuses, and every Autark map and plot hung.
  *
  * This loader writes those URLs out literally again, which is what autk-db 2
- * did: webpack emits the four files as assets served by this instance, and
- * duckdb's worker still passes through duckdbExtensionMirror.js (#318).
+ * did: webpack emits the four files as assets served by this instance, the
+ * `file:` path webpack leaves picks them, and duckdb's worker still passes
+ * through duckdbExtensionMirror.js (#318).
  *
  * The worker starts from a blob that only runs `importScripts`, so it cannot
  * see the page. The loader also puts the backend address the page resolved
@@ -33,6 +35,9 @@
  */
 
 const REGION = /\/\/#region src\/duckdb-browser\.ts[\s\S]*?\/\/#endregion/;
+
+/** DuckDB's four files, each a module and a worker for the mvp and eh builds. */
+const FILES = ["duckdb-mvp.wasm", "duckdb-browser-mvp.worker.js", "duckdb-eh.wasm", "duckdb-browser-eh.worker.js"];
 
 /** One download of each DuckDB module the page's databases instantiate. */
 const SHARED_MODULE_SOURCE = `const __curioDuckdbModules = new Map();
@@ -59,18 +64,21 @@ function fail(what) {
 function rewriteDuckdbAssetUrls(source) {
   const region = source.match(REGION);
   if (!region) fail("no duckdb-browser region");
-  const copy = region[0].match(/let (\w+) = import\.meta\.url;/);
-  if (!copy) fail("import.meta.url is no longer copied into a variable");
-  const asset = new RegExp(
-    `new URL\\(\\s*(?:/\\*[^*]*\\*/\\s*)?("\\./duckdb-[\\w.-]+\\.(?:wasm|js)"),\\s*${copy[1]}\\s*\\)`,
-    "g",
-  );
+  // The base webpack leaves, import.meta.url as a file: path, picks the files beside autk-db.
+  const beside = region[0].match(/if \((\w+)\.startsWith\("file:"\)\) return (\w+)\(\1\);/);
+  if (!beside) fail("a file: import.meta.url no longer picks the files beside autk-db");
+  const picker = region[0].match(new RegExp(`function ${beside[2]}\\(\\w+\\) \\{[\\s\\S]*?\\n\\}`));
+  if (!picker) fail(`no function ${beside[2]} that names the files beside autk-db`);
+  const asset = /new URL\(\s*(?:\/\*[^*]*\*\/\s*)?("\.\/duckdb-[\w.-]+\.(?:wasm|js)"),\s*\w+\s*\)/g;
   const files = new Set();
-  let rewritten = region[0].replace(asset, (_, file) => {
-    files.add(file);
+  const picks = picker[0].replace(asset, (_, file) => {
+    files.add(JSON.parse(file).slice(2));
     return `new URL(${file}, import.meta.url)`;
   });
   if (files.size === 0) fail("no DuckDB asset URL to rewrite");
+  const missing = FILES.filter((file) => !files.has(file));
+  if (missing.length > 0) fail(`no URL of ${missing.join(", ")} to rewrite`);
+  let rewritten = region[0].replace(picker[0], picks);
   const blob = /`importScripts\(\$\{JSON\.stringify\((\w+)\.mainWorker\)\}\);`/;
   if (!blob.test(rewritten)) fail("no importScripts blob for DuckDB's worker");
   rewritten = rewritten.replace(
@@ -95,3 +103,4 @@ module.exports = function autkDbDuckdbAssets(source) {
 };
 module.exports.rewriteDuckdbAssetUrls = rewriteDuckdbAssetUrls;
 module.exports.SHARED_MODULE_SOURCE = SHARED_MODULE_SOURCE;
+module.exports.FILES = FILES;

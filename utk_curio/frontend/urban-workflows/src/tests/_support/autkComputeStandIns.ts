@@ -93,10 +93,10 @@ export function autkCoreBuild(): any {
   return jest.requireActual(`${AUTARK}/autk-core/dist/autk-core.umd.cjs`);
 }
 
-/** autk-map and autk-plot: what the grammar build reads of them as it loads. */
+/** autk-map and autk-plot: what the grammar build reads of them, as autk-map 5's names have it. */
 export const autkMapModule = {
   AutkMap: class {},
-  MapEvent: { PICKING: 'picking' },
+  MapEvent: { CLICK: 'click' },
 };
 export const autkPlotModule = {
   PlotEvent: { CLICK: 'click', BRUSH: 'brush', BRUSH_X: 'brushX', BRUSH_Y: 'brushY' },

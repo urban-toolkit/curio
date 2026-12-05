@@ -1,4 +1,4 @@
-"""autk-grammar 5.3.0's map keys and 5.4.0's camera keys, drawn by Autark nodes.
+"""autk-grammar 5.3.0's map keys, 5.4.0's camera keys and 5.7.0's basemap, drawn by Autark nodes.
 
 An Autark node's data section loads tables of the Chicago Loop in EPSG:3395
 metres: an ``area`` around them all, which a map draws first so autk-db keeps
@@ -24,6 +24,12 @@ A second dataflow's map looks at a point (``camera.center``) and plays a tour
 (``window.__curio_mapTourEnded``, the grammar's ``tours``), the view looks at
 the point, at the zoom's distance, tilted as the camera says, facing east.
 
+A third dataflow's map draws the zones over a basemap of web map tiles
+(``basemap``) from a tile server the test answers, as autk-grammar's own test
+does, every tile one opaque magenta square: the map asks it for tiles, lists
+them as a tiles layer by the basemap's title, credits them, and its canvas
+shows their magenta around the zones.
+
 The maps need WebGPU, so this test runs on CI's GPU job.
 
 Run::
@@ -32,13 +38,16 @@ Run::
 """
 from __future__ import annotations
 
+import base64
 import json
 import math
 import time
+from io import BytesIO
 from typing import TYPE_CHECKING
 
 from .utils import (
     assert_autark_map_drawn,
+    frame_nodes,
     play_node,
     require_owner_view,
     require_project_page,
@@ -46,7 +55,7 @@ from .utils import (
     stub_login_and_enter_workflow,
     wait_for_node_done,
 )
-from .utils.node_drawings import true_up
+from .utils.node_drawings import _AUTK_MAP_PIXELS_IN_FRAME_JS, true_up
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
@@ -140,7 +149,27 @@ TOURED = {"map": {
     ],
 }}
 
+#: The web map tile server the basemap's map asks, which the test answers:
+#: every tile one opaque magenta square.
+TILE_SERVER = "https://tiles.example.test"
+MAGENTA = (255, 0, 255)
+#: The zones over a basemap of the test's tiles, under a title of its own.
+TILED = {"map": {
+    "basemap": {
+        "source": {"urlTemplate": TILE_SERVER + "/{z}/{x}/{y}.png", "attribution": "Example tiles"},
+        "title": "Streets",
+    },
+    "layerRefs": [{"dataRef": "zones", "getFnv": "riders"}],
+}}
+
 _DRAWING_JS = "(id) => typeof window.__curio_mapDrawing === 'function' ? window.__curio_mapDrawing(id) : null"
+# The credits autk-map shows on the node's map, beside its canvas.
+_CREDITS_JS = """(id) => {
+    const canvas = document.getElementById('autk-grammar-map-' + id);
+    const credits = canvas && canvas.parentElement
+        ? canvas.parentElement.querySelector(':scope > .autk-map-branding') : null;
+    return credits ? credits.textContent : null;
+}"""
 _TOUR_ENDED_JS = ("(id) => typeof window.__curio_mapTourEnded === 'function' ? window.__curio_mapTourEnded(id) "
                   ": Promise.resolve(null)")
 _VIEWS_JS = "(id) => typeof window.__curio_mapViews === 'function' ? window.__curio_mapViews(id) : null"
@@ -201,6 +230,26 @@ def _drawing(page, node_id: str, holds, what: str, *, timeout: float = 30000) ->
 
 def _layer(drawn: dict, layer_id: str) -> dict:
     return next((layer for layer in drawn.get("layers", []) if layer["id"] == layer_id), {})
+
+
+def _magenta_tile() -> bytes:
+    """A 256-pixel tile in one opaque magenta, as a PNG."""
+    from PIL import Image
+
+    out = BytesIO()
+    Image.new("RGB", (256, 256), MAGENTA).save(out, format="PNG")
+    return out.getvalue()
+
+
+def _magenta_share(page, node_id: str) -> float:
+    """The share of *node_id*'s map canvas in the tiles' magenta, read in the frame that renders it."""
+    from PIL import Image
+
+    frame_nodes(page, [node_id])
+    url = page.evaluate(_AUTK_MAP_PIXELS_IN_FRAME_JS, node_id)
+    assert url, f"Autark node {node_id} has no map canvas"
+    pixels = list(Image.open(BytesIO(base64.b64decode(url.split(",", 1)[1]))).convert("RGB").getdata())
+    return sum(1 for pixel in pixels if math.dist(pixel, MAGENTA) < 40) / len(pixels)
 
 
 def test_a_map_draws_its_terrain_layer_types_widths_hidden_and_picked_features_legend_style_and_controls(
@@ -294,5 +343,54 @@ def test_a_camera_looks_at_its_center_and_ends_its_tour_where_its_steps_add_up(
     )
     assert all(abs(a - b) < 0.02 for a, b in zip(view["up"], true_up(PITCH, 90))), (
         f"the view's up is {view['up']}, not across its line of sight facing east: {true_up(PITCH, 90)}"
+    )
+    assert not [e for e in errors if "[autk-grammar] node error" in e], errors
+
+
+def test_a_basemap_draws_its_tiles_under_the_layers_and_credits_them(
+    app_frontend: "FrontendPage",
+    current_server: str,
+    page,
+):
+    tile = _magenta_tile()
+    asked: list[str] = []
+
+    def answer(route) -> None:
+        asked.append(route.request.url)
+        route.fulfill(status=200, content_type="image/png", body=tile,
+                      headers={"access-control-allow-origin": "*"})
+
+    page.route(TILE_SERVER + "/**", answer)
+    loader, tiled = "basemap-tables", "basemap-map"
+    errors = _open(page, app_frontend, current_server, "Autark Basemap", [
+        _node(loader, 120, 160, {"data": DATA[:2]}),
+        _node(tiled, 820, 40, TILED),
+    ], [_edge(loader, tiled)])
+
+    play_node(page, tiled)
+    wait_for_node_done(page, tiled, node_type=AUTARK_TYPE)
+    assert_autark_map_drawn(page, tiled, timeout=60000, attach_as="a map of zones over a basemap (basemap)")
+    drawn = _drawing(page, tiled, lambda d: len(d.get("layers", [])) >= 2, "the basemap and the zones")
+    assert _layer(drawn, "Streets").get("type") == "tiles", (
+        f"the map draws {[(layer['id'], layer['type']) for layer in drawn['layers']]}: "
+        "no tiles layer under the basemap's title, Streets (basemap.title)"
+    )
+    assert _layer(drawn, "zones"), f"the map draws {[layer['id'] for layer in drawn['layers']]}, not the zones"
+
+    # The tiles load as the framed map asks for them, and draw around the zones.
+    share, deadline = 0.0, time.monotonic() + 30
+    while time.monotonic() < deadline:
+        share = _magenta_share(page, tiled)
+        if share > 0.3:
+            break
+        page.wait_for_timeout(500)
+    assert asked, "the map asked the test's tile server for no tile (basemap.source.urlTemplate)"
+    assert share > 0.3, (
+        f"{share:.0%} of the map's canvas is the tiles' magenta, after {len(asked)} tile(s) asked for: "
+        "the basemap is not drawn under the zones"
+    )
+    credits = page.evaluate(_CREDITS_JS, tiled)
+    assert credits and "Example tiles" in credits, (
+        f"the map credits {credits!r}, not the basemap's attribution (basemap.source.attribution)"
     )
     assert not [e for e in errors if "[autk-grammar] node error" in e], errors

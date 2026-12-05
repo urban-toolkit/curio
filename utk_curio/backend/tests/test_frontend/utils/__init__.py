@@ -135,6 +135,9 @@ from .interactions import (  # noqa: F401
     _LIT_MARKS_JS,
     lit_marks,
     lit_labels,
+    autark_bars,
+    bars_read,
+    wait_for_bars_lit,
     changed_pixels,
     save_interaction_frame,
 )

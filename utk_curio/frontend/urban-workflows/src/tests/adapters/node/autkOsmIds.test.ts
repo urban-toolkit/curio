@@ -2,7 +2,7 @@
  * An Autark node hands on every OpenStreetMap feature with its OSM id in an
  * `osm_id` column, as the Discovery Catalog's OpenStreetMap downloads name a
  * row, so a Map Editor node or a selection can name an OSM road, park or
- * water by it (#1055). autk-db 4 gives a road's, a park's or a water's OSM id
+ * water by it (#1055). autk-db 5 gives a road's, a park's or a water's OSM id
  * as the feature's GeoJSON `id`, which a table leaves out, and a building
  * part's as that part's `id` in `properties.parts`. Both loaders hand the same
  * rows on, through one function, `withOsmIds`: the sandbox's
@@ -16,7 +16,7 @@ jest.mock("../../../services/api", () => ({ fetchData: jest.fn() }));
 // Virtual, as the other suites mock Autark: keyed by the package's name, so the
 // loader's import of it gets this whatever its `exports` resolve to under Jest.
 jest.mock("@urban-toolkit/autk-db", () => ({
-  DEFAULT_WORKSPACE_COORDINATE_FORMAT: "EPSG:3395",
+  DEFAULT_WORKSPACE_CRS: "EPSG:3395",
   DEFAULT_WORKSPACE_NAME: "autk",
   AutkDb: jest.fn().mockImplementation(() => new mockAutkDb()),
 }), { virtual: true });
@@ -37,7 +37,7 @@ const feature = (id: number | undefined, geometry: any, properties: any) => ({
 });
 const collection = (features: any[]) => ({ type: "FeatureCollection", features });
 
-/** What autk-db 4.1.1's getLayer gives for each table: an OpenStreetMap
+/** What autk-db 5.0.0-rc.2's getLayer gives for each table: an OpenStreetMap
  * element's id as the feature's `id`, its tags as its properties. */
 const GIVEN: Record<string, () => any> = {
   // The area's land, no OpenStreetMap element: autk-db gives it no id.
@@ -55,7 +55,7 @@ const GIVEN: Record<string, () => any> = {
     feature(8614929, line(0), { highway: "primary", name: "Boylston Street" }),
     feature(8615390, line(100), { highway: "residential", name: "Marlborough Street", oneway: "yes" }),
   ]),
-  // Two buildings, as autk-db 4 keeps them: one feature each, its `id` and
+  // Two buildings, as autk-db 5 keeps them: one feature each, its `id` and
   // `building_id` the building's, each part's id and tags in `parts`.
   table_osm_buildings: () => collection([
     feature(29623484, { type: "GeometryCollection", geometries: [square(0, 0, 40), square(40, 0, 20)] }, {
@@ -138,7 +138,7 @@ async function sandboxLayers(): Promise<Layers> {
   // The engine's own AsyncFunction: babel compiles an `async function` written
   // in this file to a generator, whose constructor is plain Function.
   const AsyncFunction = new Function("return (async () => {}).constructor")();
-  return byName(await new AsyncFunction("AutkDb", "DEFAULT_WORKSPACE_COORDINATE_FORMAT", "createDataAdapter", body)(
+  return byName(await new AsyncFunction("AutkDb", "DEFAULT_WORKSPACE_CRS", "createDataAdapter", body)(
     mockAutkDb, "EPSG:3395", createDataAdapter,
   ));
 }
@@ -226,6 +226,27 @@ describe("withOsmIds, the one function both loaders hand their layers on through
       expect(withOsmIds({ source: "osm", type }, given)).not.toEqual(before);
       expect(given).toEqual(before);
     }
+  });
+
+  // autk-db 5's getLayer types a feature's geometry as possibly null.
+  test("keeps a feature whose geometry is null, named by its OSM id as any other", () => {
+    const road = feature(8614929, null, { highway: "primary", name: "Boylston Street" });
+    const building = feature(11, null, {
+      building_id: 11,
+      parts: [{ geometryIndex: 0, id: 11, building: "house" }, { geometryIndex: 1, id: 12, building: "house" }],
+    });
+    expect(withOsmIds({ source: "osm", type: "roads" }, [road])).toEqual([
+      feature(8614929, null, { highway: "primary", name: "Boylston Street", osm_id: 8614929 }),
+    ]);
+    expect(withOsmIds({ source: "osm", type: "buildings" }, [building])).toEqual([
+      feature(11, null, {
+        building_id: 11,
+        parts: [
+          { geometryIndex: 0, id: 11, building: "house", osm_id: 11 },
+          { geometryIndex: 1, id: 12, building: "house", osm_id: 12 },
+        ],
+      }),
+    ]);
   });
 
   test("hands the surface, a raster and a layer from another source back as they came, ids or not", () => {

@@ -36,12 +36,12 @@ export type GrammarRun = {
   /** The maps this run drew, made by `drawnMaps.make` when a test sets it. */
   maps: any[];
   /**
-   * What ends the DuckDB worker of the database this run went on (an AutkDb
-   * holding DuckDB-Wasm's database in its `db`): the one its data adapter
-   * handed on when the run loaded its sources (`grammarLoads`), a node's own
-   * where the node handed it one, else one the run made.
+   * The `destroy()` of the database this run went on, which ends its DuckDB
+   * worker, as autk-db 5's AutkDb does: the one its data adapter handed on
+   * when the run loaded its sources (`grammarLoads`), a node's own where the
+   * node handed it one, else one the run made.
    */
-  terminate: jest.Mock;
+  dbDestroy: jest.Mock;
   /** The grammar's `destroy()`, which ends its maps and lets go of its engine, as autk-grammar 5's does. */
   destroy: jest.Mock;
 };
@@ -85,8 +85,8 @@ export const drawnExports: { of: null | ((table: string, handed: any[]) => any[]
  */
 export const grammarLoads: { on: boolean } = { on: false };
 
-/** A database a run makes when it is handed none, as autk-grammar's data adapter makes one: DuckDB-Wasm's in its `db`. */
-const madeDatabase = (): any => ({ db: { terminate: jest.fn(async () => undefined) } });
+/** A database a run makes when it is handed none, as autk-grammar's data adapter makes one: an AutkDb, which ends with its `destroy()`. */
+const madeDatabase = (): any => ({ destroy: jest.fn(async () => undefined) });
 
 /** autk-grammar's `enterWorkspace`, as its data entry has it: autk-db's default workspace is `autk`. */
 export async function enterWorkspace(db: any, workspace?: string): Promise<void> {
@@ -120,9 +120,9 @@ export const failedDraws: { error: Error | null } = { error: null };
  * adapter (`createDataAdapter`, the build the app bundles), as its run loads
  * one, so a pass reads a `fromFeature` table as the source gave it. An
  * adapter made with the grammar's compute caches (`cache` and `types`, as
- * autk-grammar 5.6.0 wires its own) keeps each pass's result there, and the
+ * autk-grammar 5.7.0 wires its own) keeps each pass's result there, and the
  * run's `data` then lists each table a pass wrote, under its key, as the
- * pass's collection itself, as autk-grammar 5.6.0's `data` does.
+ * pass's collection itself, as autk-grammar 5.7.0's `data` does.
  */
 export const grammarComputes: {
   on: boolean;
@@ -198,7 +198,7 @@ export const AutkGrammar = jest.fn().mockImplementation((targets: Record<string,
     }),
     // Where autk-grammar keeps the adapters its run hands each source and each
     // pass to: its own, inside a host's own around them, each wrap function
-    // called once, here, as autk-grammar 5.6.0 makes them (`AutkGrammarOptions`).
+    // called once, here, as autk-grammar 5.7.0 makes them (`AutkGrammarOptions`).
     dataAdapter: options?.wrapDataAdapter ? options.wrapDataAdapter(ownData) : ownData,
     computeAdapter: options?.wrapComputeAdapter ? options.wrapComputeAdapter(ownCompute) : ownCompute,
   };
@@ -220,11 +220,11 @@ export const AutkGrammar = jest.fn().mockImplementation((targets: Record<string,
     } else {
       context = madeDatabase();
     }
-    const terminate: jest.Mock = context?.db?.terminate ?? jest.fn(async () => undefined);
+    const dbDestroy: jest.Mock = context?.destroy ?? jest.fn(async () => undefined);
     if (failedDraws.error) {
       grammarRuns.push({
         targets, spec, pick: () => {}, brush: () => {}, pickOn: () => {}, brushOn: () => {},
-        highlights, highlightMaps, plotSelections, calls, maps: [], terminate, destroy,
+        highlights, highlightMaps, plotSelections, calls, maps: [], dbDestroy, destroy,
       });
       throw failedDraws.error;
     }
@@ -254,7 +254,7 @@ export const AutkGrammar = jest.fn().mockImplementation((targets: Record<string,
       database.getCurrentWorkspace = () => database.workspace;
       database.setWorkspace = async (name: string) => { database.workspace = name; };
       // autk-db's CRS, and a load whose table the export above stands for.
-      database.getWorkspaceConfiguration = () => ({ coordinateFormat: 'EPSG:3395', precisionGrid: 0.01 });
+      database.getWorkspaceConfiguration = () => ({ crs: 'EPSG:3395', precisionGrid: 0.01 });
       database.loadGeojson = async () => undefined;
       database.getLayer = async (name: string) => {
         const source = sources.find((s) => s.outputTableName === name && workspaceOf(s) === database.workspace);
@@ -267,7 +267,7 @@ export const AutkGrammar = jest.fn().mockImplementation((targets: Record<string,
       for (const pass of Array.isArray(spec?.compute) ? spec.compute : []) {
         context = await grammar.computeAdapter.resolveCompute(context, pass);
       }
-      // Each table a pass wrote, as autk-grammar 5.6.0's `data` lists it: the
+      // Each table a pass wrote, as autk-grammar 5.7.0's `data` lists it: the
       // pass's collection itself, under its key, in place of the export.
       if (computeCache.size > 0) {
         grammar.data = { ...grammar.data };
@@ -295,7 +295,7 @@ export const AutkGrammar = jest.fn().mockImplementation((targets: Record<string,
       plotSelections,
       calls,
       maps,
-      terminate,
+      dbDestroy,
       destroy,
     });
     if (heldDraws.until) await heldDraws.until;

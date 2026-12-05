@@ -5,13 +5,13 @@ A pass of any kind keeps its result in autk-db with ``writeBack``, and a source
 with ``after: 'compute'`` runs once the passes have run, so it reads what they
 kept there. So the ``autark`` skill gives both keys in the schema's words, the
 reply schema a provider holds a reply to keeps both, in both flavors, and the
-agents' document check takes both. What the grammar's run refuses in a
-document its schema takes, the check refuses in the grammar's words: a source
-after compute that reads a table a pass writes without ``writeBack``, an
-``after`` other than ``'compute'``, and a heatmap's ``groupBy`` entry with no
-``aggregateFn``, which the skill says every entry names and the reply schema
-requires, in both flavors. Everything is imported inside each test, so a
-checkout without it fails each test on its own.
+agents' document check takes both. What the grammar's run refuses, the check
+refuses first, in the words the node's run says: a source after compute that
+reads a table a pass writes without ``writeBack``, an ``after`` other than
+``'compute'``, and a heatmap's ``groupBy`` entry with no ``aggregateFn``, which
+the skill says every entry names, the reply schema requires, in both flavors,
+and grammar 5.7.0's schema requires too. Everything is imported inside each
+test, so a checkout without it fails each test on its own.
 """
 from __future__ import annotations
 
@@ -127,9 +127,10 @@ def test_a_source_after_compute_is_told_when_its_after_names_no_phase():
 
 @pytest.mark.parametrize("flavor", ["closed", "strict"])
 def test_the_reply_schema_has_every_heatmap_entry_name_its_aggregate(flavor):
-    """The grammar's schema leaves a heatmap entry's ``aggregateFn`` out of what
-    it requires, and its run refuses an entry without one: the reply schema
-    requires it, and does not take null for it in the strict flavor."""
+    """The grammar's run refuses a heatmap entry without ``aggregateFn``,
+    which its schema requires since 5.7.0 and ``AUTK_REQUIRED_KEYS`` requires
+    of an older one: the reply schema requires it, and does not take null for
+    it in the strict flavor."""
     import jsonschema
 
     from utk_curio.backend.app.agents.application import reply_schemas as rs

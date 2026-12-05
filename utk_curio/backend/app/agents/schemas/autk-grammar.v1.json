@@ -49,7 +49,7 @@
           "type": "array"
         },
         "axisLabels": {
-          "description": "Titles of the plot's axes, in the order of `axis`, in place of the column names: the x and y axes' titles of a scatter plot, a bar chart, a line chart and a heat matrix, each axis's title of parallel coordinates, and a table's column headers. An axis without a title keeps its column's name, and an axis that holds a transform's output, `@transform`, is titled `value`. A run refuses more titles than `axis` has columns, and two titles alike, since a table finds the column to sort by its header. Read by the Autark adapter; the deck.gl adapter ignores it.",
+          "description": "Titles of the plot's axes, in the order of `axis`, in place of the column names: the x and y axes' titles of a scatter plot, a bar chart, a line chart and a heat matrix, each axis's title of parallel coordinates, and a table's column headers. An axis without a title keeps its column's name, and an axis that holds a transform's output, `@transform`, is titled `value`. A run refuses more titles than `axis` has columns, two titles alike, and, on a table, a title that a column without one keeps, since both headers would then sort by one column. Read by the Autark adapter; the deck.gl adapter ignores it.",
           "items": {
             "type": "string"
           },
@@ -58,10 +58,10 @@
         },
         "categoricalColorMapInterpolator": {
           "$ref": "#/definitions/CategoricalColorMapInterpolator",
-          "description": "Color scheme of marks colored by categories: a categorical `scheme*` scheme, `schemeObservable10` by default. The categories take the scheme's colors in the order they first appear, or in `colorMapDomain`'s order, and those past the scheme's last color take that one. A sequential or diverging `interpolate*` name is refused. Read by the Autark adapter; the deck.gl adapter ignores it."
+          "description": "Color scheme of marks colored by categories: a categorical `scheme*` scheme, `schemeObservable10` by default. The categories take the scheme's colors in the order they first appear, or in `colorMapDomain`'s order, and those past the scheme's last color take that one. A sequential or diverging `interpolate*` name is refused. Parallel coordinates with `events` do not read it. Read by the Autark adapter; the deck.gl adapter ignores it."
         },
         "color": {
-          "description": "Column whose values color the marks: a scatter plot's points, a bar chart's bars, and the lines of parallel coordinates, which a click on an axis's title colors by that axis instead. When every value is a number, or a string that reads as one, the marks take `colorMapInterpolator`'s scheme; otherwise the values are categories, and take `categoricalColorMapInterpolator`'s. A heat matrix colors its cells by their values, which `@transform` names. Line charts and tables color no mark by value.",
+          "description": "Column whose values color the marks: a scatter plot's points, a bar chart's bars, and the lines of parallel coordinates, which a click on an axis's title colors by that axis instead on a plot with `events`. When every value is a number, or a string that reads as one, the marks take `colorMapInterpolator`'s scheme; otherwise the values are categories, and take `categoricalColorMapInterpolator`'s. Parallel coordinates with `events` color categories in autk-plot's own scheme, `schemeObservable10`, and do not read `categoricalColorMapInterpolator`: autk-plot keeps one scheme for every axis a click colors the lines by. A heat matrix colors its cells by their values, which `@transform` names. Line charts and tables color no mark by value.",
           "type": "string"
         },
         "colorMapDomain": {
@@ -169,7 +169,7 @@
           "type": "object"
         },
         "osmElements": {
-          "description": "Plot an OpenStreetMap layer table as one row per OSM element it was built from, each with the element's tags, `osm_type` and `osm_id` (and `building_id` in a buildings table), rather than one row per table row. A compute pass that changes the table in place leaves its elements as they were: they are plotted without the pass's columns. A table that is not an OSM layer, a surface, and an OSM table an update changed, an in-place `writeBack` among them, are plotted row by row, as without it. Read by the Autark adapter only.",
+          "description": "Plot an OpenStreetMap layer table as one row per OSM element it was built from, each with the element's tags, `osm_type` and `osm_id` (and `building_id` in a buildings table), rather than one row per table row. A compute pass that changes the table in place leaves its elements as they were: they are plotted without the pass's columns. A table that is not an OSM layer, a surface, and an OSM table an update changed, an in-place `writeBack` among them, are plotted row by row, as without it. A run refuses a link, in `links` or by `mapRef`, between this plot and a map layer of which one reads its table one feature per element and the other one per row, since their ids differ. Read by the Autark adapter only.",
           "type": "boolean"
         },
         "selectFields": {
@@ -181,7 +181,7 @@
           "type": "array"
         },
         "selection": {
-          "description": "Rows selected when the plot is drawn, by their positions among the rows it draws, as `plot:selection` events and `setPlotSelection` name them. The plot draws them in its highlight color (a binned plot, the bins that hold them), and the map layers it is linked to, by `mapRef` or `links`, highlight the same rows, as after `setPlotSelection`. No `plot:selection` event reports it. A run refuses a position past the plot's last row. Read by the Autark adapter; the deck.gl adapter ignores it.",
+          "description": "Rows selected when the plot is drawn, by their positions among the rows it draws, as `plot:selection` events and `setPlotSelection` name them. The plot draws them in its highlight color (a binned plot, the part of each bin they make up), and the map layers it is linked to, by `mapRef` or `links`, highlight the same rows, as after `setPlotSelection`. No `plot:selection` event reports it. A run refuses a position past the plot's last row. Read by the Autark adapter; the deck.gl adapter ignores it.",
           "items": {
             "description": "A row of a table as a view draws it: its position among the rows the view draws, from 0.",
             "minimum": 0,
@@ -191,7 +191,7 @@
           "type": "array"
         },
         "tickFormats": {
-          "description": "d3-format specifiers of the tick labels of the plot's axes, `[x, y]`: a scatter plot's x and y axes; a bar or line chart's x axis, for labels that read as numbers, and its y axis; and every axis of numbers of parallel coordinates, which read only the first. Heat matrices and tables ignore it. Without it, `['~s', '~s']`. Read by the Autark adapter; the deck.gl adapter ignores it.",
+          "description": "d3-format specifiers of the tick labels of the plot's axes, `[x, y]`: a scatter plot's x and y axes; a bar or line chart's x axis, for labels that read as numbers, and its y axis; and every axis of numbers of parallel coordinates, which read only the first. Heat matrices and tables ignore it. Without it, autk-plot writes a tick with an SI prefix from one up, `1.5k`, and as a decimal under one, `0.5`. Read by the Autark adapter; the deck.gl adapter ignores it.",
           "items": [
             {
               "description": "A d3-format specifier, such as `~s`, `,d`, `.2f` or `.0%`: d3-format's `[[fill]align][sign][symbol][0][width][,][.precision][~][type]`.",
@@ -228,6 +228,82 @@
         "axis",
         "dataRef",
         "mark"
+      ],
+      "type": "object"
+    },
+    "BasemapPreset": {
+      "description": "Ready-made tile sources of a basemap.",
+      "enum": [
+        "esriWorldImagery",
+        "openStreetMap",
+        "osmLight",
+        "osmDark"
+      ],
+      "type": "string"
+    },
+    "BasemapSource": {
+      "description": "A web map tile source of a basemap that is not a preset.",
+      "properties": {
+        "attribution": {
+          "description": "Credit the provider asks for. It is shown on the map.",
+          "type": "string"
+        },
+        "maxZoom": {
+          "description": "Largest zoom level the source serves. Defaults to 19.",
+          "type": "number"
+        },
+        "minZoom": {
+          "description": "Smallest zoom level the source serves. Defaults to 0.",
+          "type": "number"
+        },
+        "subdomains": {
+          "description": "Subdomains substituted for `{s}`, one letter each (for example `abcd`). Needed when the template uses `{s}`.",
+          "type": "string"
+        },
+        "tileSize": {
+          "description": "Tile edge in pixels. Defaults to 256.",
+          "type": "number"
+        },
+        "urlTemplate": {
+          "description": "URL with `{z}`, `{x}` and `{y}` placeholders (`{reverseY}` for a source that counts rows from the south), and `{s}` for a subdomain.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "urlTemplate",
+        "attribution"
+      ],
+      "type": "object"
+    },
+    "BasemapSpec": {
+      "description": "Web map tiles drawn under a map's layers, fetched as the camera moves.",
+      "properties": {
+        "opacity": {
+          "description": "Opacity from 0 to 1. Defaults to 1.",
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/BasemapPreset"
+            },
+            {
+              "$ref": "#/definitions/BasemapSource"
+            }
+          ],
+          "description": "Where the tiles come from: a preset (`esriWorldImagery` for satellite and aerial imagery, `openStreetMap`, and `osmLight` and `osmDark`, the OpenStreetMap tiles muted light or dark) or a source of your own. Each provider sets its own terms of use, and the attribution stays visible on the map. The Autark adapter refuses a source autk-map does not load, such as a `urlTemplate` without `{z}`, `{x}` and `{y}`."
+        },
+        "title": {
+          "description": "Name of the basemap in the map's layer list, where it can be hidden and shown. It cannot be another layer's title or `dataRef` in that map. Defaults to `Basemap`.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "source"
       ],
       "type": "object"
     },
@@ -402,7 +478,7 @@
           "description": "Workspace of the tables the pass reads and writes."
         },
         "writeBack": {
-          "description": "Also keep the result in autk-db, in the pass's workspace: as the table `outputTableName`, else in place of the `dataRef` table. autk-db keeps every row, each coordinate on the workspace's precision grid, so the sources that run after compute (`after: 'compute'`), such as a join, a heatmap, a `sql` source or an update, read the result there. Later passes, maps and plots read the result as they do without it. Read by the Autark adapter only.",
+          "description": "Also keep the result in autk-db, in the pass's workspace: as the table `outputTableName`, else in place of the `dataRef` table. autk-db keeps every row, each coordinate on the workspace's precision grid, so the sources that run after compute (`after: 'compute'`), such as a join, a heatmap, a `sql` source or an update, read the result there. In place, a table that keeps its values in columns of their own, such as a CSV or JSON layer, is written whole, each row's values in its `properties`. Later passes, maps and plots read the result as they do without it. Read by the Autark adapter only.",
           "type": "boolean"
         }
       },
@@ -861,7 +937,7 @@
               "type": "string"
             },
             "layer": {
-              "description": "Table to read from. The Autark adapter reads it as an earlier compute pass wrote it; else, when a GeoJSON source loaded it with its coordinates in its workspace's CRS, as the source gave its features, each building part with its own outline; else as autk-db keeps it, a buildings table's geometry inside a GeometryCollection.",
+              "description": "Table to read from. The Autark adapter reads it as an earlier compute pass wrote it; else, when a GeoJSON source loaded it with its coordinates in its workspace's CRS, as the source gave the features autk-db kept, in the order autk-db keeps them, each building part with its own outline; else as autk-db keeps it, a buildings table's geometry inside a GeometryCollection.",
               "type": "string"
             },
             "path": {
@@ -1048,7 +1124,7 @@
               "additionalProperties": {
                 "type": "string"
               },
-              "description": "Maps WGSL variable names to feature property paths.",
+              "description": "Maps WGSL variable names to feature property paths, or to `geometry`, each feature's geometry as autk-compute binds it.",
               "type": "object"
             },
             "dataRef": {
@@ -1153,7 +1229,7 @@
               "description": "Workspace of the tables the pass reads and writes."
             },
             "writeBack": {
-              "description": "Also keep the result in autk-db, in the pass's workspace: as the table `outputTableName`, else in place of the `dataRef` table. autk-db keeps every row, each coordinate on the workspace's precision grid, so the sources that run after compute (`after: 'compute'`), such as a join, a heatmap, a `sql` source or an update, read the result there. Later passes, maps and plots read the result as they do without it. Read by the Autark adapter only.",
+              "description": "Also keep the result in autk-db, in the pass's workspace: as the table `outputTableName`, else in place of the `dataRef` table. autk-db keeps every row, each coordinate on the workspace's precision grid, so the sources that run after compute (`after: 'compute'`), such as a join, a heatmap, a `sql` source or an update, read the result there. In place, a table that keeps its values in columns of their own, such as a CSV or JSON layer, is written whole, each row's values in its `properties`. Later passes, maps and plots read the result as they do without it. Read by the Autark adapter only.",
               "type": "boolean"
             }
           },
@@ -1203,7 +1279,7 @@
               "additionalProperties": {
                 "type": "string"
               },
-              "description": "Maps WGSL variable names to feature property paths.",
+              "description": "Maps WGSL variable names to feature property paths, or to `geometry`, each feature's geometry as autk-compute binds it.",
               "type": "object"
             },
             "dataRef": {
@@ -1308,7 +1384,7 @@
               "description": "Workspace of the tables the pass reads and writes."
             },
             "writeBack": {
-              "description": "Also keep the result in autk-db, in the pass's workspace: as the table `outputTableName`, else in place of the `dataRef` table. autk-db keeps every row, each coordinate on the workspace's precision grid, so the sources that run after compute (`after: 'compute'`), such as a join, a heatmap, a `sql` source or an update, read the result there. Later passes, maps and plots read the result as they do without it. Read by the Autark adapter only.",
+              "description": "Also keep the result in autk-db, in the pass's workspace: as the table `outputTableName`, else in place of the `dataRef` table. autk-db keeps every row, each coordinate on the workspace's precision grid, so the sources that run after compute (`after: 'compute'`), such as a join, a heatmap, a `sql` source or an update, read the result there. In place, a table that keeps its values in columns of their own, such as a CSV or JSON layer, is written whole, each row's values in its `properties`. Later passes, maps and plots read the result as they do without it. Read by the Autark adapter only.",
               "type": "boolean"
             }
           },
@@ -1361,6 +1437,7 @@
         "groupBy": {
           "description": "Aggregate the rows near each cell, one raster band per entry. Without it, one band counts the rows near each cell.",
           "items": {
+            "description": "An entry of a heatmap's `groupBy`, one band of the raster.",
             "properties": {
               "aggregateFn": {
                 "$ref": "#/definitions/HeatmapAggregateFunction",
@@ -1370,12 +1447,13 @@
                 "type": "string"
               },
               "normalize": {
-                "description": "Rescale the band's values from 0 to 1 across the grid's cells. It needs an autk-db with urban-toolkit/autark#132, which also adds `_norm` to the band's label; autk-db 4.1.1 builds the band from the values as they are.",
+                "description": "Rescale the band's values from 0 to 1 across the grid's cells. autk-db adds `_norm` to the band's label.",
                 "type": "boolean"
               }
             },
             "required": [
-              "column"
+              "column",
+              "aggregateFn"
             ],
             "type": "object"
           },
@@ -1436,7 +1514,7 @@
           "type": "array"
         },
         "axisLabels": {
-          "description": "Titles of the plot's axes, in the order of `axis`, in place of the column names: the x and y axes' titles of a scatter plot, a bar chart, a line chart and a heat matrix, each axis's title of parallel coordinates, and a table's column headers. An axis without a title keeps its column's name, and an axis that holds a transform's output, `@transform`, is titled `value`. A run refuses more titles than `axis` has columns, and two titles alike, since a table finds the column to sort by its header. Read by the Autark adapter; the deck.gl adapter ignores it.",
+          "description": "Titles of the plot's axes, in the order of `axis`, in place of the column names: the x and y axes' titles of a scatter plot, a bar chart, a line chart and a heat matrix, each axis's title of parallel coordinates, and a table's column headers. An axis without a title keeps its column's name, and an axis that holds a transform's output, `@transform`, is titled `value`. A run refuses more titles than `axis` has columns, two titles alike, and, on a table, a title that a column without one keeps, since both headers would then sort by one column. Read by the Autark adapter; the deck.gl adapter ignores it.",
           "items": {
             "type": "string"
           },
@@ -1445,10 +1523,10 @@
         },
         "categoricalColorMapInterpolator": {
           "$ref": "#/definitions/CategoricalColorMapInterpolator",
-          "description": "Color scheme of marks colored by categories: a categorical `scheme*` scheme, `schemeObservable10` by default. The categories take the scheme's colors in the order they first appear, or in `colorMapDomain`'s order, and those past the scheme's last color take that one. A sequential or diverging `interpolate*` name is refused. Read by the Autark adapter; the deck.gl adapter ignores it."
+          "description": "Color scheme of marks colored by categories: a categorical `scheme*` scheme, `schemeObservable10` by default. The categories take the scheme's colors in the order they first appear, or in `colorMapDomain`'s order, and those past the scheme's last color take that one. A sequential or diverging `interpolate*` name is refused. Parallel coordinates with `events` do not read it. Read by the Autark adapter; the deck.gl adapter ignores it."
         },
         "color": {
-          "description": "Column whose values color the marks: a scatter plot's points, a bar chart's bars, and the lines of parallel coordinates, which a click on an axis's title colors by that axis instead. When every value is a number, or a string that reads as one, the marks take `colorMapInterpolator`'s scheme; otherwise the values are categories, and take `categoricalColorMapInterpolator`'s. A heat matrix colors its cells by their values, which `@transform` names. Line charts and tables color no mark by value.",
+          "description": "Column whose values color the marks: a scatter plot's points, a bar chart's bars, and the lines of parallel coordinates, which a click on an axis's title colors by that axis instead on a plot with `events`. When every value is a number, or a string that reads as one, the marks take `colorMapInterpolator`'s scheme; otherwise the values are categories, and take `categoricalColorMapInterpolator`'s. Parallel coordinates with `events` color categories in autk-plot's own scheme, `schemeObservable10`, and do not read `categoricalColorMapInterpolator`: autk-plot keeps one scheme for every axis a click colors the lines by. A heat matrix colors its cells by their values, which `@transform` names. Line charts and tables color no mark by value.",
           "type": "string"
         },
         "colorMapDomain": {
@@ -1556,7 +1634,7 @@
           "type": "object"
         },
         "osmElements": {
-          "description": "Plot an OpenStreetMap layer table as one row per OSM element it was built from, each with the element's tags, `osm_type` and `osm_id` (and `building_id` in a buildings table), rather than one row per table row. A compute pass that changes the table in place leaves its elements as they were: they are plotted without the pass's columns. A table that is not an OSM layer, a surface, and an OSM table an update changed, an in-place `writeBack` among them, are plotted row by row, as without it. Read by the Autark adapter only.",
+          "description": "Plot an OpenStreetMap layer table as one row per OSM element it was built from, each with the element's tags, `osm_type` and `osm_id` (and `building_id` in a buildings table), rather than one row per table row. A compute pass that changes the table in place leaves its elements as they were: they are plotted without the pass's columns. A table that is not an OSM layer, a surface, and an OSM table an update changed, an in-place `writeBack` among them, are plotted row by row, as without it. A run refuses a link, in `links` or by `mapRef`, between this plot and a map layer of which one reads its table one feature per element and the other one per row, since their ids differ. Read by the Autark adapter only.",
           "type": "boolean"
         },
         "selectFields": {
@@ -1568,7 +1646,7 @@
           "type": "array"
         },
         "selection": {
-          "description": "Rows selected when the plot is drawn, by their positions among the rows it draws, as `plot:selection` events and `setPlotSelection` name them. The plot draws them in its highlight color (a binned plot, the bins that hold them), and the map layers it is linked to, by `mapRef` or `links`, highlight the same rows, as after `setPlotSelection`. No `plot:selection` event reports it. A run refuses a position past the plot's last row. Read by the Autark adapter; the deck.gl adapter ignores it.",
+          "description": "Rows selected when the plot is drawn, by their positions among the rows it draws, as `plot:selection` events and `setPlotSelection` name them. The plot draws them in its highlight color (a binned plot, the part of each bin they make up), and the map layers it is linked to, by `mapRef` or `links`, highlight the same rows, as after `setPlotSelection`. No `plot:selection` event reports it. A run refuses a position past the plot's last row. Read by the Autark adapter; the deck.gl adapter ignores it.",
           "items": {
             "description": "A row of a table as a view draws it: its position among the rows the view draws, from 0.",
             "minimum": 0,
@@ -1578,7 +1656,7 @@
           "type": "array"
         },
         "tickFormats": {
-          "description": "d3-format specifiers of the tick labels of the plot's axes, `[x, y]`: a scatter plot's x and y axes; a bar or line chart's x axis, for labels that read as numbers, and its y axis; and every axis of numbers of parallel coordinates, which read only the first. Heat matrices and tables ignore it. Without it, `['~s', '~s']`. Read by the Autark adapter; the deck.gl adapter ignores it.",
+          "description": "d3-format specifiers of the tick labels of the plot's axes, `[x, y]`: a scatter plot's x and y axes; a bar or line chart's x axis, for labels that read as numbers, and its y axis; and every axis of numbers of parallel coordinates, which read only the first. Heat matrices and tables ignore it. Without it, autk-plot writes a tick with an SI prefix from one up, `1.5k`, and as a decimal under one, `0.5`. Read by the Autark adapter; the deck.gl adapter ignores it.",
           "items": [
             {
               "description": "A d3-format specifier, such as `~s`, `,d`, `.2f` or `.0%`: d3-format's `[[fill]align][sign][symbol][0][width][,][.precision][~][type]`.",
@@ -1879,7 +1957,7 @@
           "type": "array"
         },
         "axisLabels": {
-          "description": "Titles of the plot's axes, in the order of `axis`, in place of the column names: the x and y axes' titles of a scatter plot, a bar chart, a line chart and a heat matrix, each axis's title of parallel coordinates, and a table's column headers. An axis without a title keeps its column's name, and an axis that holds a transform's output, `@transform`, is titled `value`. A run refuses more titles than `axis` has columns, and two titles alike, since a table finds the column to sort by its header. Read by the Autark adapter; the deck.gl adapter ignores it.",
+          "description": "Titles of the plot's axes, in the order of `axis`, in place of the column names: the x and y axes' titles of a scatter plot, a bar chart, a line chart and a heat matrix, each axis's title of parallel coordinates, and a table's column headers. An axis without a title keeps its column's name, and an axis that holds a transform's output, `@transform`, is titled `value`. A run refuses more titles than `axis` has columns, two titles alike, and, on a table, a title that a column without one keeps, since both headers would then sort by one column. Read by the Autark adapter; the deck.gl adapter ignores it.",
           "items": {
             "type": "string"
           },
@@ -1888,10 +1966,10 @@
         },
         "categoricalColorMapInterpolator": {
           "$ref": "#/definitions/CategoricalColorMapInterpolator",
-          "description": "Color scheme of marks colored by categories: a categorical `scheme*` scheme, `schemeObservable10` by default. The categories take the scheme's colors in the order they first appear, or in `colorMapDomain`'s order, and those past the scheme's last color take that one. A sequential or diverging `interpolate*` name is refused. Read by the Autark adapter; the deck.gl adapter ignores it."
+          "description": "Color scheme of marks colored by categories: a categorical `scheme*` scheme, `schemeObservable10` by default. The categories take the scheme's colors in the order they first appear, or in `colorMapDomain`'s order, and those past the scheme's last color take that one. A sequential or diverging `interpolate*` name is refused. Parallel coordinates with `events` do not read it. Read by the Autark adapter; the deck.gl adapter ignores it."
         },
         "color": {
-          "description": "Column whose values color the marks: a scatter plot's points, a bar chart's bars, and the lines of parallel coordinates, which a click on an axis's title colors by that axis instead. When every value is a number, or a string that reads as one, the marks take `colorMapInterpolator`'s scheme; otherwise the values are categories, and take `categoricalColorMapInterpolator`'s. A heat matrix colors its cells by their values, which `@transform` names. Line charts and tables color no mark by value.",
+          "description": "Column whose values color the marks: a scatter plot's points, a bar chart's bars, and the lines of parallel coordinates, which a click on an axis's title colors by that axis instead on a plot with `events`. When every value is a number, or a string that reads as one, the marks take `colorMapInterpolator`'s scheme; otherwise the values are categories, and take `categoricalColorMapInterpolator`'s. Parallel coordinates with `events` color categories in autk-plot's own scheme, `schemeObservable10`, and do not read `categoricalColorMapInterpolator`: autk-plot keeps one scheme for every axis a click colors the lines by. A heat matrix colors its cells by their values, which `@transform` names. Line charts and tables color no mark by value.",
           "type": "string"
         },
         "colorMapDomain": {
@@ -2002,7 +2080,7 @@
           "type": "object"
         },
         "osmElements": {
-          "description": "Plot an OpenStreetMap layer table as one row per OSM element it was built from, each with the element's tags, `osm_type` and `osm_id` (and `building_id` in a buildings table), rather than one row per table row. A compute pass that changes the table in place leaves its elements as they were: they are plotted without the pass's columns. A table that is not an OSM layer, a surface, and an OSM table an update changed, an in-place `writeBack` among them, are plotted row by row, as without it. Read by the Autark adapter only.",
+          "description": "Plot an OpenStreetMap layer table as one row per OSM element it was built from, each with the element's tags, `osm_type` and `osm_id` (and `building_id` in a buildings table), rather than one row per table row. A compute pass that changes the table in place leaves its elements as they were: they are plotted without the pass's columns. A table that is not an OSM layer, a surface, and an OSM table an update changed, an in-place `writeBack` among them, are plotted row by row, as without it. A run refuses a link, in `links` or by `mapRef`, between this plot and a map layer of which one reads its table one feature per element and the other one per row, since their ids differ. Read by the Autark adapter only.",
           "type": "boolean"
         },
         "selectFields": {
@@ -2014,7 +2092,7 @@
           "type": "array"
         },
         "selection": {
-          "description": "Rows selected when the plot is drawn, by their positions among the rows it draws, as `plot:selection` events and `setPlotSelection` name them. The plot draws them in its highlight color (a binned plot, the bins that hold them), and the map layers it is linked to, by `mapRef` or `links`, highlight the same rows, as after `setPlotSelection`. No `plot:selection` event reports it. A run refuses a position past the plot's last row. Read by the Autark adapter; the deck.gl adapter ignores it.",
+          "description": "Rows selected when the plot is drawn, by their positions among the rows it draws, as `plot:selection` events and `setPlotSelection` name them. The plot draws them in its highlight color (a binned plot, the part of each bin they make up), and the map layers it is linked to, by `mapRef` or `links`, highlight the same rows, as after `setPlotSelection`. No `plot:selection` event reports it. A run refuses a position past the plot's last row. Read by the Autark adapter; the deck.gl adapter ignores it.",
           "items": {
             "description": "A row of a table as a view draws it: its position among the rows the view draws, from 0.",
             "minimum": 0,
@@ -2024,7 +2102,7 @@
           "type": "array"
         },
         "tickFormats": {
-          "description": "d3-format specifiers of the tick labels of the plot's axes, `[x, y]`: a scatter plot's x and y axes; a bar or line chart's x axis, for labels that read as numbers, and its y axis; and every axis of numbers of parallel coordinates, which read only the first. Heat matrices and tables ignore it. Without it, `['~s', '~s']`. Read by the Autark adapter; the deck.gl adapter ignores it.",
+          "description": "d3-format specifiers of the tick labels of the plot's axes, `[x, y]`: a scatter plot's x and y axes; a bar or line chart's x axis, for labels that read as numbers, and its y axis; and every axis of numbers of parallel coordinates, which read only the first. Heat matrices and tables ignore it. Without it, autk-plot writes a tick with an SI prefix from one up, `1.5k`, and as a decimal under one, `0.5`. Read by the Autark adapter; the deck.gl adapter ignores it.",
           "items": [
             {
               "description": "A d3-format specifier, such as `~s`, `,d`, `.2f` or `.0%`: d3-format's `[[fill]align][sign][symbol][0][width][,][.precision][~][type]`.",
@@ -2132,12 +2210,20 @@
           "$ref": "#/definitions/HexColor",
           "description": "Color of the layer, as `#rrggbb`. A layer with a color is drawn in it rather than by its `getFnv` value, unless `isColorMap` is `true`. Raster layers are always colored by value. Read by the Autark adapter; the deck.gl adapter ignores it."
         },
+        "colorMapCategoryColors": {
+          "description": "The layer's own colors for a categorical value, as `#rrggbb`, one per entry of `colorMapDomain` and in its order: the first color marks the first category. They take the place of a scheme, in the map and in its legend, so a map can color a layer by `getFnv` in a fixed palette, for example one color per land-use class. It needs `colorMapDomain` with as many entries, and it cannot be set with `colorMapInterpolator`. Read by the Autark adapter for vector layers: a run refuses it on a raster layer. The deck.gl adapter ignores it.",
+          "items": {
+            "$ref": "#/definitions/HexColor"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
         "colorMapCenter": {
-          "description": "Value at the middle of a raster layer's color scale, so a diverging scheme's middle color marks it. With `colorMapRange`, the scale runs from the range's low through this value to its high (a sequential scheme keeps only the ends); without it, from this value less the farthest value's distance to it, to this value plus that distance. Read by the Autark adapter for raster layers; other layers and the deck.gl adapter ignore it.",
+          "description": "Value at the middle of a raster layer's color scale, so a diverging scheme's middle color marks it. With `colorMapRange`, the scale runs from the range's low through this value to its high (a sequential scheme keeps only the ends); without it, from this value less the farthest value's distance to it, to this value plus that distance. A categorical scheme ignores it, and a run refuses it on a raster layer with `colorMapDomain`, whose categories have no middle. Read by the Autark adapter for raster layers; other layers and the deck.gl adapter ignore it.",
           "type": "number"
         },
         "colorMapDomain": {
-          "description": "Allowed category values; anything else is drawn as the catch-all category. Only used when `getFnvType` is `categorical`. Not with `colorMapRange`.",
+          "description": "Categories the layer is colored over, in order: the first takes the first color, and so on. Not with `colorMapRange`, nor, on a raster layer, with `colorMapCenter` or `colorMapReverse: true`. On a vector layer colored by a categorical scheme or `colorMapCategoryColors`, the Autark adapter reads the values as categories, numbers too, whatever `getFnvType` says, and matches them as written, codes with leading zeros such as `'02139'` too, unless the layer has no `catchAllCategory` and its first value is a number, which makes autk-map read every value as a number. A feature without the value, or with one the domain does not name, is drawn as the `catchAllCategory`, or, without one, in the map's `invalidValueColor`. A scheme that is not categorical reads a layer whose first value reads as a number as numbers, and a feature without the value as 0. On a raster layer with a categorical scheme, it reads each cell's value as a code: a cell whose code an entry names, as `'3'` names 3, takes that entry's color, and the other cells are not drawn. Without a scheme or `colorMapCategoryColors`, a vector layer with a `getFnv`, and a raster layer, take `schemeObservable10`, the default scheme of a plot's categories. The deck.gl adapter reads it on a layer with a scheme, when `getFnvType` is `categorical` or the scheme is categorical, and draws a value it does not name in the first category's color.",
           "items": {
             "type": "string"
           },
@@ -2145,7 +2231,7 @@
         },
         "colorMapInterpolator": {
           "$ref": "#/definitions/ColorMapInterpolator",
-          "description": "Color scheme used when `isColorMap` is set."
+          "description": "Color scheme used when `isColorMap` is set. On a vector layer, the Autark adapter colors the categories of a categorical scheme in the scheme's colors, in `colorMapDomain`'s order, and a feature without the value in the map's `invalidValueColor`, or as the `catchAllCategory` that gathers it. Codes written with leading zeros match as written, unless the layer has no `catchAllCategory` and its first value is a number. A scheme that is not categorical reads a layer whose first value reads as a number as numbers, a feature without the value as 0. Without a scheme or `colorMapCategoryColors`, it colors a vector layer with a `getFnv` and a `colorMapDomain`, and a raster layer with a `colorMapDomain`, in `schemeObservable10`, the default scheme of a plot's categories, in the domain's order, and other layers in `interpolateReds`. The deck.gl adapter draws a layer without a scheme in gray."
         },
         "colorMapLabels": {
           "description": "Legend labels. Neither adapter reads it.",
@@ -2172,7 +2258,7 @@
           "uniqueItems": true
         },
         "colorMapReverse": {
-          "description": "Run a raster layer's color scale from its highest value to its lowest, so the scheme's first color marks the highest value; with `colorMapRange`, from the range's high to its low. Read by the Autark adapter for raster layers; other layers and the deck.gl adapter ignore it.",
+          "description": "Run a raster layer's color scale from its highest value to its lowest, so the scheme's first color marks the highest value; with `colorMapRange`, from the range's high to its low. A categorical scheme ignores it, and a run refuses it on a raster layer with `colorMapDomain`, whose order is the order of the colors: reverse the domain instead. Read by the Autark adapter for raster layers; other layers and the deck.gl adapter ignore it.",
           "type": "boolean"
         },
         "dataRef": {
@@ -2212,7 +2298,7 @@
         },
         "layerType": {
           "$ref": "#/definitions/LayerType",
-          "description": "How the map draws the layer's table, in place of the table's own type, among the types of its kind of geometry: a table of polygons as `polygons`, `surface`, `parks`, `water` or `buildings` (raised by its heights), a table of lines as `polylines` or `roads`, a table of points as `points`, and a raster as `raster`. autk-map draws surface, parks, water and roads layers below the others, in that order, whatever the order of `layerRefs`. Read by the Autark adapter; the deck.gl adapter ignores it."
+          "description": "How the map draws the layer's table, in place of the table's own type, among the types of its kind of geometry: a table of polygons as `polygons`, `surface`, `parks`, `water` or `buildings` (each feature raised by its `height`, `building:height`, `levels` or `building:levels`; a buildings layer none of whose features has one is left out of the map, with a warning, unless `buildingsZeroHeight` raises them), a table of lines as `polylines` or `roads`, a table of points as `points`, and a raster as `raster`. autk-map draws surface, parks, water and roads layers below the others, in that order, whatever the order of `layerRefs`. Read by the Autark adapter; the deck.gl adapter ignores it."
         },
         "legend": {
           "description": "Show this layer's color scale in the map's legend, which otherwise shows the last layer whose colors autk-map set, about the last layer colored by value. One layer of a map at most; a layer colored by value, or a raster, whose legend it shows; and a map that shows its controls. The layers pick as their `isPick` says. Read by the Autark adapter; the deck.gl adapter ignores it.",
@@ -2241,11 +2327,11 @@
           "type": "number"
         },
         "osmElements": {
-          "description": "Draw an OpenStreetMap layer table as one feature per OSM element it was built from, each with the element's tags, `osm_type` and `osm_id` as its properties (and `building_id` in a buildings table, whose parts are elements of their own), rather than one feature per row. A compute pass that changes the table in place leaves its elements as they were: they are drawn without the pass's columns. A table that is not an OSM layer, a surface, and an OSM table an update changed, an in-place `writeBack` among them, are drawn row by row, as without it. Read by the Autark adapter only.",
+          "description": "Draw an OpenStreetMap layer table as one feature per OSM element it was built from, each with the element's tags, `osm_type` and `osm_id` as its properties (and `building_id` in a buildings table, whose parts are elements of their own), rather than one feature per row. A compute pass that changes the table in place leaves its elements as they were: they are drawn without the pass's columns. A table that is not an OSM layer, a surface, and an OSM table an update changed, an in-place `writeBack` among them, are drawn row by row, as without it. A run refuses a link, in `links` or by a plot's `mapRef`, between this layer and a plot of which one reads its table one feature per element and the other one per row, since their ids differ. Read by the Autark adapter only.",
           "type": "boolean"
         },
         "pickedComps": {
-          "description": "Features drawn as picked from the start, in the map's highlight color, as if the user had picked them: their positions among the features the layer draws, as `map:picking` events give them. autk-map draws picked features only on the layer of a map that picks, so the layer sets `isPick: true`, and no later layer of its map sets it, nor does a link or a plot's `mapRef` make another layer of its map pick. The plots linked to the layer select the same rows. Read by the Autark adapter; the deck.gl adapter ignores it.",
+          "description": "Features drawn as picked from the start, in the map's highlight color, as if the user had picked them: their positions among the features the layer draws, as `map:picking` events give them. Only the layer of a map that picks takes picks, which a click there changes and its `map:picking` events report, so the layer sets `isPick: true`, and no later layer of its map sets it, nor does a link or a plot's `mapRef` make another layer of its map pick. The plots linked to the layer select the same rows. Read by the Autark adapter; the deck.gl adapter ignores it.",
           "items": {
             "description": "A row of a table as a view draws it: its position among the rows the view draws, from 0.",
             "minimum": 0,
@@ -2268,7 +2354,7 @@
           "type": "array"
         },
         "skippedComps": {
-          "description": "Features the layer hides, by their positions among the features it draws, as `map:picking` events give them. A hidden feature of a polygons or buildings layer can still be picked with autk-map 4.1.1. Read by the Autark adapter; the deck.gl adapter ignores it.",
+          "description": "Features the layer hides, by their positions among the features it draws, as `map:picking` events give them. A pick of autk-map reports every feature the layer holds picked, one picked before the layer hid it too: the Autark adapter leaves the features the layer hides when the pick is made out of the `map:picking` events it reports and of what it hands the plots linked to the layer. Read by the Autark adapter; the deck.gl adapter ignores it.",
           "items": {
             "description": "A row of a table as a view draws it: its position among the rows the view draws, from 0.",
             "minimum": 0,
@@ -2296,7 +2382,7 @@
         },
         "transferFunction": {
           "$ref": "#/definitions/RasterTransferFunction",
-          "description": "How opaque a raster layer's cells are by value, as autk-map's transfer function: for example `{ opacityMin: 1, opacityMax: 1 }` draws every cell with a value fully opaque. Read by the Autark adapter for raster layers; other layers and the deck.gl adapter ignore it."
+          "description": "How opaque a raster layer's cells are by value, as autk-map's transfer function: for example `{ opacityMin: 1, opacityMax: 1 }` draws every cell with a value fully opaque. A raster drawn by codes, with a categorical scheme or with a `colorMapDomain` and no scheme, ignores it: each cell it draws is opaque. Read by the Autark adapter for raster layers; other layers and the deck.gl adapter ignore it."
         },
         "width": {
           "description": "Width of the lines of a polylines or roads layer, in the map's planar units (about meters). It replaces the widths a roads layer gives each kind of road. Not with `widthBy`. Read by the Autark adapter; the deck.gl adapter ignores it.",
@@ -2360,6 +2446,23 @@
                 ]
               }
             }
+          },
+          {
+            "if": {
+              "required": [
+                "colorMapCategoryColors"
+              ]
+            },
+            "then": {
+              "not": {
+                "required": [
+                  "colorMapInterpolator"
+                ]
+              },
+              "required": [
+                "colorMapDomain"
+              ]
+            }
           }
         ]
       },
@@ -2368,6 +2471,10 @@
     "MapSpec": {
       "description": "A map view.",
       "properties": {
+        "basemap": {
+          "$ref": "#/definitions/BasemapSpec",
+          "description": "Web map tiles drawn under the layers. autk-map places them from the map's origin, which the first layer of a table sets, else the terrain, so a run refuses a basemap on a map that draws neither. autk-map draws them in the CRS of the map's workspace, as it draws the layers, each tile projected into it, so a run also refuses a basemap on a map whose workspace is in a CRS autk-core does not know, such as `EPSG:2263`. Read by the Autark adapter; the deck.gl adapter ignores it."
+        },
         "camera": {
           "$ref": "#/definitions/CameraSpec",
           "description": "Where the map looks from."
@@ -2383,7 +2490,7 @@
         },
         "invalidValueColor": {
           "$ref": "#/definitions/HexColor",
-          "description": "The color of the features of a layer colored by value whose value autk-map cannot color: one without a value, or with one that is not on the layer's scale, `#rrggbb`. Each map has its own; autk-map's is `#ffffff`. Read by the Autark adapter; the deck.gl adapter ignores it."
+          "description": "The color of the features of a layer colored by value whose value autk-map cannot color, `#rrggbb`: on a layer of numbers, a feature without the value or with one that does not read as a finite number (`null` and an empty string read as 0); on a layer of categories, a feature without the value or with a category outside its `colorMapDomain`. A number outside the scale takes the color of the scale's nearer end. Each map has its own; autk-map's is `#ffffff`. Read by the Autark adapter; the deck.gl adapter ignores it."
         },
         "layerRefs": {
           "description": "Layers to draw, bottom first. Each names a table with `dataRef`.",
@@ -2804,7 +2911,7 @@
           "type": "array"
         },
         "axisLabels": {
-          "description": "Titles of the plot's axes, in the order of `axis`, in place of the column names: the x and y axes' titles of a scatter plot, a bar chart, a line chart and a heat matrix, each axis's title of parallel coordinates, and a table's column headers. An axis without a title keeps its column's name, and an axis that holds a transform's output, `@transform`, is titled `value`. A run refuses more titles than `axis` has columns, and two titles alike, since a table finds the column to sort by its header. Read by the Autark adapter; the deck.gl adapter ignores it.",
+          "description": "Titles of the plot's axes, in the order of `axis`, in place of the column names: the x and y axes' titles of a scatter plot, a bar chart, a line chart and a heat matrix, each axis's title of parallel coordinates, and a table's column headers. An axis without a title keeps its column's name, and an axis that holds a transform's output, `@transform`, is titled `value`. A run refuses more titles than `axis` has columns, two titles alike, and, on a table, a title that a column without one keeps, since both headers would then sort by one column. Read by the Autark adapter; the deck.gl adapter ignores it.",
           "items": {
             "type": "string"
           },
@@ -2813,10 +2920,10 @@
         },
         "categoricalColorMapInterpolator": {
           "$ref": "#/definitions/CategoricalColorMapInterpolator",
-          "description": "Color scheme of marks colored by categories: a categorical `scheme*` scheme, `schemeObservable10` by default. The categories take the scheme's colors in the order they first appear, or in `colorMapDomain`'s order, and those past the scheme's last color take that one. A sequential or diverging `interpolate*` name is refused. Read by the Autark adapter; the deck.gl adapter ignores it."
+          "description": "Color scheme of marks colored by categories: a categorical `scheme*` scheme, `schemeObservable10` by default. The categories take the scheme's colors in the order they first appear, or in `colorMapDomain`'s order, and those past the scheme's last color take that one. A sequential or diverging `interpolate*` name is refused. Parallel coordinates with `events` do not read it. Read by the Autark adapter; the deck.gl adapter ignores it."
         },
         "color": {
-          "description": "Column whose values color the marks: a scatter plot's points, a bar chart's bars, and the lines of parallel coordinates, which a click on an axis's title colors by that axis instead. When every value is a number, or a string that reads as one, the marks take `colorMapInterpolator`'s scheme; otherwise the values are categories, and take `categoricalColorMapInterpolator`'s. A heat matrix colors its cells by their values, which `@transform` names. Line charts and tables color no mark by value.",
+          "description": "Column whose values color the marks: a scatter plot's points, a bar chart's bars, and the lines of parallel coordinates, which a click on an axis's title colors by that axis instead on a plot with `events`. When every value is a number, or a string that reads as one, the marks take `colorMapInterpolator`'s scheme; otherwise the values are categories, and take `categoricalColorMapInterpolator`'s. Parallel coordinates with `events` color categories in autk-plot's own scheme, `schemeObservable10`, and do not read `categoricalColorMapInterpolator`: autk-plot keeps one scheme for every axis a click colors the lines by. A heat matrix colors its cells by their values, which `@transform` names. Line charts and tables color no mark by value.",
           "type": "string"
         },
         "colorMapDomain": {
@@ -2924,7 +3031,7 @@
           "type": "object"
         },
         "osmElements": {
-          "description": "Plot an OpenStreetMap layer table as one row per OSM element it was built from, each with the element's tags, `osm_type` and `osm_id` (and `building_id` in a buildings table), rather than one row per table row. A compute pass that changes the table in place leaves its elements as they were: they are plotted without the pass's columns. A table that is not an OSM layer, a surface, and an OSM table an update changed, an in-place `writeBack` among them, are plotted row by row, as without it. Read by the Autark adapter only.",
+          "description": "Plot an OpenStreetMap layer table as one row per OSM element it was built from, each with the element's tags, `osm_type` and `osm_id` (and `building_id` in a buildings table), rather than one row per table row. A compute pass that changes the table in place leaves its elements as they were: they are plotted without the pass's columns. A table that is not an OSM layer, a surface, and an OSM table an update changed, an in-place `writeBack` among them, are plotted row by row, as without it. A run refuses a link, in `links` or by `mapRef`, between this plot and a map layer of which one reads its table one feature per element and the other one per row, since their ids differ. Read by the Autark adapter only.",
           "type": "boolean"
         },
         "selectFields": {
@@ -2936,7 +3043,7 @@
           "type": "array"
         },
         "selection": {
-          "description": "Rows selected when the plot is drawn, by their positions among the rows it draws, as `plot:selection` events and `setPlotSelection` name them. The plot draws them in its highlight color (a binned plot, the bins that hold them), and the map layers it is linked to, by `mapRef` or `links`, highlight the same rows, as after `setPlotSelection`. No `plot:selection` event reports it. A run refuses a position past the plot's last row. Read by the Autark adapter; the deck.gl adapter ignores it.",
+          "description": "Rows selected when the plot is drawn, by their positions among the rows it draws, as `plot:selection` events and `setPlotSelection` name them. The plot draws them in its highlight color (a binned plot, the part of each bin they make up), and the map layers it is linked to, by `mapRef` or `links`, highlight the same rows, as after `setPlotSelection`. No `plot:selection` event reports it. A run refuses a position past the plot's last row. Read by the Autark adapter; the deck.gl adapter ignores it.",
           "items": {
             "description": "A row of a table as a view draws it: its position among the rows the view draws, from 0.",
             "minimum": 0,
@@ -2946,7 +3053,7 @@
           "type": "array"
         },
         "tickFormats": {
-          "description": "d3-format specifiers of the tick labels of the plot's axes, `[x, y]`: a scatter plot's x and y axes; a bar or line chart's x axis, for labels that read as numbers, and its y axis; and every axis of numbers of parallel coordinates, which read only the first. Heat matrices and tables ignore it. Without it, `['~s', '~s']`. Read by the Autark adapter; the deck.gl adapter ignores it.",
+          "description": "d3-format specifiers of the tick labels of the plot's axes, `[x, y]`: a scatter plot's x and y axes; a bar or line chart's x axis, for labels that read as numbers, and its y axis; and every axis of numbers of parallel coordinates, which read only the first. Heat matrices and tables ignore it. Without it, autk-plot writes a tick with an SI prefix from one up, `1.5k`, and as a decimal under one, `0.5`. Read by the Autark adapter; the deck.gl adapter ignores it.",
           "items": [
             {
               "description": "A d3-format specifier, such as `~s`, `,d`, `.2f` or `.0%`: d3-format's `[[fill]align][sign][symbol][0][width][,][.precision][~][type]`.",
@@ -3525,7 +3632,7 @@
           "type": "array"
         },
         "axisLabels": {
-          "description": "Titles of the plot's axes, in the order of `axis`, in place of the column names: the x and y axes' titles of a scatter plot, a bar chart, a line chart and a heat matrix, each axis's title of parallel coordinates, and a table's column headers. An axis without a title keeps its column's name, and an axis that holds a transform's output, `@transform`, is titled `value`. A run refuses more titles than `axis` has columns, and two titles alike, since a table finds the column to sort by its header. Read by the Autark adapter; the deck.gl adapter ignores it.",
+          "description": "Titles of the plot's axes, in the order of `axis`, in place of the column names: the x and y axes' titles of a scatter plot, a bar chart, a line chart and a heat matrix, each axis's title of parallel coordinates, and a table's column headers. An axis without a title keeps its column's name, and an axis that holds a transform's output, `@transform`, is titled `value`. A run refuses more titles than `axis` has columns, two titles alike, and, on a table, a title that a column without one keeps, since both headers would then sort by one column. Read by the Autark adapter; the deck.gl adapter ignores it.",
           "items": {
             "type": "string"
           },
@@ -3534,10 +3641,10 @@
         },
         "categoricalColorMapInterpolator": {
           "$ref": "#/definitions/CategoricalColorMapInterpolator",
-          "description": "Color scheme of marks colored by categories: a categorical `scheme*` scheme, `schemeObservable10` by default. The categories take the scheme's colors in the order they first appear, or in `colorMapDomain`'s order, and those past the scheme's last color take that one. A sequential or diverging `interpolate*` name is refused. Read by the Autark adapter; the deck.gl adapter ignores it."
+          "description": "Color scheme of marks colored by categories: a categorical `scheme*` scheme, `schemeObservable10` by default. The categories take the scheme's colors in the order they first appear, or in `colorMapDomain`'s order, and those past the scheme's last color take that one. A sequential or diverging `interpolate*` name is refused. Parallel coordinates with `events` do not read it. Read by the Autark adapter; the deck.gl adapter ignores it."
         },
         "color": {
-          "description": "Column whose values color the marks: a scatter plot's points, a bar chart's bars, and the lines of parallel coordinates, which a click on an axis's title colors by that axis instead. When every value is a number, or a string that reads as one, the marks take `colorMapInterpolator`'s scheme; otherwise the values are categories, and take `categoricalColorMapInterpolator`'s. A heat matrix colors its cells by their values, which `@transform` names. Line charts and tables color no mark by value.",
+          "description": "Column whose values color the marks: a scatter plot's points, a bar chart's bars, and the lines of parallel coordinates, which a click on an axis's title colors by that axis instead on a plot with `events`. When every value is a number, or a string that reads as one, the marks take `colorMapInterpolator`'s scheme; otherwise the values are categories, and take `categoricalColorMapInterpolator`'s. Parallel coordinates with `events` color categories in autk-plot's own scheme, `schemeObservable10`, and do not read `categoricalColorMapInterpolator`: autk-plot keeps one scheme for every axis a click colors the lines by. A heat matrix colors its cells by their values, which `@transform` names. Line charts and tables color no mark by value.",
           "type": "string"
         },
         "colorMapDomain": {
@@ -3645,7 +3752,7 @@
           "type": "object"
         },
         "osmElements": {
-          "description": "Plot an OpenStreetMap layer table as one row per OSM element it was built from, each with the element's tags, `osm_type` and `osm_id` (and `building_id` in a buildings table), rather than one row per table row. A compute pass that changes the table in place leaves its elements as they were: they are plotted without the pass's columns. A table that is not an OSM layer, a surface, and an OSM table an update changed, an in-place `writeBack` among them, are plotted row by row, as without it. Read by the Autark adapter only.",
+          "description": "Plot an OpenStreetMap layer table as one row per OSM element it was built from, each with the element's tags, `osm_type` and `osm_id` (and `building_id` in a buildings table), rather than one row per table row. A compute pass that changes the table in place leaves its elements as they were: they are plotted without the pass's columns. A table that is not an OSM layer, a surface, and an OSM table an update changed, an in-place `writeBack` among them, are plotted row by row, as without it. A run refuses a link, in `links` or by `mapRef`, between this plot and a map layer of which one reads its table one feature per element and the other one per row, since their ids differ. Read by the Autark adapter only.",
           "type": "boolean"
         },
         "selectFields": {
@@ -3657,7 +3764,7 @@
           "type": "array"
         },
         "selection": {
-          "description": "Rows selected when the plot is drawn, by their positions among the rows it draws, as `plot:selection` events and `setPlotSelection` name them. The plot draws them in its highlight color (a binned plot, the bins that hold them), and the map layers it is linked to, by `mapRef` or `links`, highlight the same rows, as after `setPlotSelection`. No `plot:selection` event reports it. A run refuses a position past the plot's last row. Read by the Autark adapter; the deck.gl adapter ignores it.",
+          "description": "Rows selected when the plot is drawn, by their positions among the rows it draws, as `plot:selection` events and `setPlotSelection` name them. The plot draws them in its highlight color (a binned plot, the part of each bin they make up), and the map layers it is linked to, by `mapRef` or `links`, highlight the same rows, as after `setPlotSelection`. No `plot:selection` event reports it. A run refuses a position past the plot's last row. Read by the Autark adapter; the deck.gl adapter ignores it.",
           "items": {
             "description": "A row of a table as a view draws it: its position among the rows the view draws, from 0.",
             "minimum": 0,
@@ -3667,7 +3774,7 @@
           "type": "array"
         },
         "tickFormats": {
-          "description": "d3-format specifiers of the tick labels of the plot's axes, `[x, y]`: a scatter plot's x and y axes; a bar or line chart's x axis, for labels that read as numbers, and its y axis; and every axis of numbers of parallel coordinates, which read only the first. Heat matrices and tables ignore it. Without it, `['~s', '~s']`. Read by the Autark adapter; the deck.gl adapter ignores it.",
+          "description": "d3-format specifiers of the tick labels of the plot's axes, `[x, y]`: a scatter plot's x and y axes; a bar or line chart's x axis, for labels that read as numbers, and its y axis; and every axis of numbers of parallel coordinates, which read only the first. Heat matrices and tables ignore it. Without it, autk-plot writes a tick with an SI prefix from one up, `1.5k`, and as a decimal under one, `0.5`. Read by the Autark adapter; the deck.gl adapter ignores it.",
           "items": [
             {
               "description": "A d3-format specifier, such as `~s`, `,d`, `.2f` or `.0%`: d3-format's `[[fill]align][sign][symbol][0][width][,][.precision][~][type]`.",
@@ -3709,7 +3816,7 @@
     },
     "SourcePhase": {
       "const": "compute",
-      "description": "When a source runs: `'compute'` runs it once every compute pass has run, instead of before them, so it reads the tables passes kept in autk-db with `writeBack`. The sources with it run in the order of `data`, after those without it. A run refuses a source after compute that reads a table a compute pass writes without `writeBack`, since autk-db holds that table without the pass's result. Read by the Autark adapter only.",
+      "description": "When a source runs: `'compute'` runs it once every compute pass has run, instead of before them, so it reads the tables passes kept in autk-db with `writeBack`. The sources with it run in the order of `data`, after those without it. A run refuses a source after compute that reads a table whose last compute pass writes it without `writeBack`, since autk-db then holds that table without that pass's result. Read by the Autark adapter only.",
       "type": "string"
     },
     "SqlSourceSpec": {
@@ -3721,14 +3828,14 @@
         },
         "layerType": {
           "$ref": "#/definitions/LayerType",
-          "description": "How a map draws the new table, whose geometry must then be in a column named `geometry`, in the workspace's CRS, as the workspace's tables hold it. Without it, the table has no layer type: a plot draws its rows, while a map does not draw it and `AutkGrammar.data` does not list it."
+          "description": "How a map draws the new table, from its `geometry` column, in the workspace's CRS, as the workspace's tables hold it. Without it, the table has no layer type: a plot draws its rows, while a map does not draw it and `AutkGrammar.data` does not list it."
         },
         "outputTableName": {
           "description": "Name of the table this source creates. Later sources, compute passes, maps and plots refer to it by this name.",
           "type": "string"
         },
         "query": {
-          "description": "A `SELECT`, or a `WITH` query that ends in one, in DuckDB's SQL, over the tables of the source's workspace by their names. autk-db refuses any other statement, and any query in which `insert`, `update`, `delete`, `create`, `alter`, `drop`, `truncate` or `replace` appears as a word, even inside a string.",
+          "description": "A `SELECT`, or a `WITH` query that ends in one, in DuckDB's SQL, over the tables of the source's workspace by their names. autk-db refuses any other statement, and any query in which `insert`, `update`, `delete`, `create`, `alter`, `drop`, `truncate` or `replace` appears as a word, even inside a string. A query that returns a geometry, with a `layerType` or without one, returns it as a column named `geometry`, such as `ST_Centroid(geometry) AS geometry`: autk-db reads the new table's geometry from that column, and a run refuses a geometry under another name.",
           "minLength": 1,
           "type": "string"
         },
@@ -3760,7 +3867,7 @@
           "type": "array"
         },
         "axisLabels": {
-          "description": "Titles of the plot's axes, in the order of `axis`, in place of the column names: the x and y axes' titles of a scatter plot, a bar chart, a line chart and a heat matrix, each axis's title of parallel coordinates, and a table's column headers. An axis without a title keeps its column's name, and an axis that holds a transform's output, `@transform`, is titled `value`. A run refuses more titles than `axis` has columns, and two titles alike, since a table finds the column to sort by its header. Read by the Autark adapter; the deck.gl adapter ignores it.",
+          "description": "Titles of the plot's axes, in the order of `axis`, in place of the column names: the x and y axes' titles of a scatter plot, a bar chart, a line chart and a heat matrix, each axis's title of parallel coordinates, and a table's column headers. An axis without a title keeps its column's name, and an axis that holds a transform's output, `@transform`, is titled `value`. A run refuses more titles than `axis` has columns, two titles alike, and, on a table, a title that a column without one keeps, since both headers would then sort by one column. Read by the Autark adapter; the deck.gl adapter ignores it.",
           "items": {
             "type": "string"
           },
@@ -3769,10 +3876,10 @@
         },
         "categoricalColorMapInterpolator": {
           "$ref": "#/definitions/CategoricalColorMapInterpolator",
-          "description": "Color scheme of marks colored by categories: a categorical `scheme*` scheme, `schemeObservable10` by default. The categories take the scheme's colors in the order they first appear, or in `colorMapDomain`'s order, and those past the scheme's last color take that one. A sequential or diverging `interpolate*` name is refused. Read by the Autark adapter; the deck.gl adapter ignores it."
+          "description": "Color scheme of marks colored by categories: a categorical `scheme*` scheme, `schemeObservable10` by default. The categories take the scheme's colors in the order they first appear, or in `colorMapDomain`'s order, and those past the scheme's last color take that one. A sequential or diverging `interpolate*` name is refused. Parallel coordinates with `events` do not read it. Read by the Autark adapter; the deck.gl adapter ignores it."
         },
         "color": {
-          "description": "Column whose values color the marks: a scatter plot's points, a bar chart's bars, and the lines of parallel coordinates, which a click on an axis's title colors by that axis instead. When every value is a number, or a string that reads as one, the marks take `colorMapInterpolator`'s scheme; otherwise the values are categories, and take `categoricalColorMapInterpolator`'s. A heat matrix colors its cells by their values, which `@transform` names. Line charts and tables color no mark by value.",
+          "description": "Column whose values color the marks: a scatter plot's points, a bar chart's bars, and the lines of parallel coordinates, which a click on an axis's title colors by that axis instead on a plot with `events`. When every value is a number, or a string that reads as one, the marks take `colorMapInterpolator`'s scheme; otherwise the values are categories, and take `categoricalColorMapInterpolator`'s. Parallel coordinates with `events` color categories in autk-plot's own scheme, `schemeObservable10`, and do not read `categoricalColorMapInterpolator`: autk-plot keeps one scheme for every axis a click colors the lines by. A heat matrix colors its cells by their values, which `@transform` names. Line charts and tables color no mark by value.",
           "type": "string"
         },
         "colorMapDomain": {
@@ -3880,7 +3987,7 @@
           "type": "object"
         },
         "osmElements": {
-          "description": "Plot an OpenStreetMap layer table as one row per OSM element it was built from, each with the element's tags, `osm_type` and `osm_id` (and `building_id` in a buildings table), rather than one row per table row. A compute pass that changes the table in place leaves its elements as they were: they are plotted without the pass's columns. A table that is not an OSM layer, a surface, and an OSM table an update changed, an in-place `writeBack` among them, are plotted row by row, as without it. Read by the Autark adapter only.",
+          "description": "Plot an OpenStreetMap layer table as one row per OSM element it was built from, each with the element's tags, `osm_type` and `osm_id` (and `building_id` in a buildings table), rather than one row per table row. A compute pass that changes the table in place leaves its elements as they were: they are plotted without the pass's columns. A table that is not an OSM layer, a surface, and an OSM table an update changed, an in-place `writeBack` among them, are plotted row by row, as without it. A run refuses a link, in `links` or by `mapRef`, between this plot and a map layer of which one reads its table one feature per element and the other one per row, since their ids differ. Read by the Autark adapter only.",
           "type": "boolean"
         },
         "selectFields": {
@@ -3892,7 +3999,7 @@
           "type": "array"
         },
         "selection": {
-          "description": "Rows selected when the plot is drawn, by their positions among the rows it draws, as `plot:selection` events and `setPlotSelection` name them. The plot draws them in its highlight color (a binned plot, the bins that hold them), and the map layers it is linked to, by `mapRef` or `links`, highlight the same rows, as after `setPlotSelection`. No `plot:selection` event reports it. A run refuses a position past the plot's last row. Read by the Autark adapter; the deck.gl adapter ignores it.",
+          "description": "Rows selected when the plot is drawn, by their positions among the rows it draws, as `plot:selection` events and `setPlotSelection` name them. The plot draws them in its highlight color (a binned plot, the part of each bin they make up), and the map layers it is linked to, by `mapRef` or `links`, highlight the same rows, as after `setPlotSelection`. No `plot:selection` event reports it. A run refuses a position past the plot's last row. Read by the Autark adapter; the deck.gl adapter ignores it.",
           "items": {
             "description": "A row of a table as a view draws it: its position among the rows the view draws, from 0.",
             "minimum": 0,
@@ -3902,7 +4009,7 @@
           "type": "array"
         },
         "tickFormats": {
-          "description": "d3-format specifiers of the tick labels of the plot's axes, `[x, y]`: a scatter plot's x and y axes; a bar or line chart's x axis, for labels that read as numbers, and its y axis; and every axis of numbers of parallel coordinates, which read only the first. Heat matrices and tables ignore it. Without it, `['~s', '~s']`. Read by the Autark adapter; the deck.gl adapter ignores it.",
+          "description": "d3-format specifiers of the tick labels of the plot's axes, `[x, y]`: a scatter plot's x and y axes; a bar or line chart's x axis, for labels that read as numbers, and its y axis; and every axis of numbers of parallel coordinates, which read only the first. Heat matrices and tables ignore it. Without it, autk-plot writes a tick with an SI prefix from one up, `1.5k`, and as a decimal under one, `0.5`. Read by the Autark adapter; the deck.gl adapter ignores it.",
           "items": [
             {
               "description": "A d3-format specifier, such as `~s`, `,d`, `.2f` or `.0%`: d3-format's `[[fill]align][sign][symbol][0][width][,][.precision][~][type]`.",
@@ -3943,7 +4050,7 @@
       "type": "object"
     },
     "TerrainSpec": {
-      "description": "The ground of a map in 3D, raised to the heights a raster band gives. Read by the Autark adapter; the deck.gl adapter ignores it.",
+      "description": "The ground of a map in 3D, raised to the heights a raster band gives. The map's `camera` looks at that ground, at its height, and keeps the eye's distance above it, and a camera tour turns the view around it. A run refuses it in a workspace whose CRS autk-map knows but is not projected in meters, such as `'EPSG:4326'`'s degrees: autk-map raises a terrain only in a projected CRS, and turns the heights from meters into its unit, where the camera reads them as they are. In a workspace whose CRS autk-map does not know, such as `'EPSG:2263'` (see `WorkspaceSpec`), the ground takes the heights as they are, in the CRS's units, and a run refuses a CRS whose unit spans more than 1000 m on the ground at the middle of the raster, an angle, such as `'EPSG:4258'`'s degrees. Read by the Autark adapter; the deck.gl adapter ignores it.",
       "properties": {
         "band": {
           "description": "The band of heights, by its id (`band_1`, ...) or its label, as a raster layer's `getFnv` names one. Defaults to the first band. On a raster of several bands, a band that names none of them is refused.",
@@ -3999,15 +4106,15 @@
         },
         "geojsonObject": {
           "$ref": "#/definitions/InlineFeatureCollection",
-          "description": "The rows of a table with a geometry. autk-db stores their coordinates as they come, so they are in the workspace's CRS, as `AutkGrammar.data` gives a table's features."
+          "description": "The rows of a table with a geometry. autk-db stores their coordinates as they come, so they are in the CRS of the table's workspace, as `AutkGrammar.data` gives a table's features: the `coordinateFormat` of its `workspaces` entry, else autk-db's default, `'EPSG:3395'`."
         },
         "idColumn": {
-          "description": "With `update`, the column that matches a given row to the table's rows: a column such as `month`, or a feature property as `properties.<name>`, such as `properties.parcel_id`.",
+          "description": "With `update`, the column that matches a given row to the table's rows: in a table without a geometry, one of its columns, such as `month`; in a table with one, a feature property as `properties.<name>`, such as `properties.parcel_id`, or the feature id, `geojson_id` on a GeoJSON layer and `id` on an OpenStreetMap layer, which matches each given feature by the `id` that `AutkGrammar.data` gives it.",
           "minLength": 1,
           "type": "string"
         },
         "jsonObject": {
-          "description": "The rows of a table without a geometry, such as a CSV or JSON table loaded without `geometryColumns`.",
+          "description": "The rows of a table without a geometry, such as a CSV or JSON table loaded without `geometryColumns`. With `update`, a row's keys name the table's columns, in any case and in any order, each once, and a column a row leaves out is null in it; a run refuses a key that names no column of the table. A run refuses `update` on a table whose columns named as whole numbers, such as `2020`, do not all come first, smallest first: use `replace` with every row of the table, or rename those columns.",
           "items": {
             "additionalProperties": {},
             "type": "object"
@@ -4016,7 +4123,7 @@
           "type": "array"
         },
         "strategy": {
-          "description": "`replace` swaps every row of the table for the given rows. `update` changes the rows whose `idColumn` value a given row has: in a table with a geometry, each takes the given row's geometry and properties, and no row is added; in a table without one, the given rows replace them, and those that match no row are added.",
+          "description": "`replace` swaps every row of the table for the given rows. `update` changes the rows whose `idColumn` value a given row has: in a table with a geometry, each takes the given row's geometry and properties, and no row is added; in a table without one, the given rows replace them, and those that match no row are added. A run refuses `update` on a layer of plain columns, which keeps each value in a column of its own, with no `properties` column: a CSV or JSON table loaded with `geometryColumns`, or a `sql` source's table whose query returns no `properties`. `replace` takes such a table, and leaves each row's values in `properties`, as a GeoJSON layer keeps them.",
           "enum": [
             "replace",
             "update"
@@ -4189,7 +4296,7 @@
       "type": "object"
     },
     "WorkspaceName": {
-      "description": "Name of a workspace: an isolated set of tables with its own extent. The first source loaded into a workspace sets its extent and later sources are cut to it, so two areas that must not clip each other go in two workspaces. A table is found by its name inside its workspace, so two workspaces may hold tables of the same name. Entries without a workspace use the default one. Read by the Autark adapter only.",
+      "description": "Name of a workspace: an isolated set of tables with its own extent. The first source loaded into a workspace sets its extent and later sources are cut to it, so two areas that must not clip each other go in two workspaces. A table is found by its name inside its workspace, so two workspaces may hold tables of the same name. Entries without a workspace use the default one, which autk-db names `'autk'`. Read by the Autark adapter only.",
       "minLength": 1,
       "type": "string"
     },
@@ -4197,7 +4304,7 @@
       "description": "How a workspace stores its tables: the coordinate system they are kept in, and the grid their coordinates are rounded to. Read by the Autark adapter only.",
       "properties": {
         "coordinateFormat": {
-          "description": "CRS the workspace stores its tables in, as an EPSG string such as `'EPSG:3857'`. Each source is transformed to it as it loads, its maps draw in its units, and so are the lengths given in workspace units, such as a join's `near.distance`. autk-db's default is `'EPSG:3395'`, World Mercator, in meters.",
+          "description": "CRS the workspace stores its tables in, as an EPSG string such as `'EPSG:3857'`. Each source is transformed to it as it loads, its maps draw in its units, and so are the lengths given in workspace units, such as a join's `near.distance`. autk-db's default is `'EPSG:3395'`, World Mercator, in meters. autk-db transforms to any EPSG CRS, and autk-map knows fewer: World Mercator, Web Mercator, `'EPSG:4326'`, `'EPSG:4269'`, and the WGS 84 UTM and UPS zones. A map in another CRS, such as `'EPSG:2263'`, draws its layers in it, and, when the CRS is projected, takes a `terrain`, whose heights it reads as they are, in the CRS's units.",
           "minLength": 1,
           "type": "string"
         },

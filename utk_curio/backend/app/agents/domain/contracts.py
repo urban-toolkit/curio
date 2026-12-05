@@ -474,9 +474,9 @@ def autk_key_problem(document: object) -> str | None:
     return autk_osm_elements_problem(document) or autk_raster_pass_problem(document, _own_rasters(document))
 
 
-#: autk-grammar's own words for what its run refuses in a document its schema
-#: takes (``autk_grammar_refusal``). The node's run says them through the
-#: grammar itself.
+#: autk-grammar's own words for what its run refuses in a document
+#: (``autk_grammar_refusal``). The node's run says them through the grammar
+#: itself.
 AUTK_GRAMMAR_REFUSES: dict[str, str] = dict(_AUTK_GRAMMAR["grammarRefuses"])
 
 
@@ -494,15 +494,16 @@ def _tables_read_after(source: dict) -> list:
 
 
 def autk_grammar_refusal(document: object) -> str | None:
-    """What autk-grammar's run refuses in a document its schema takes, in the
-    grammar's own words (``AUTK_GRAMMAR_REFUSES``), else None. First what its
+    """What autk-grammar's run refuses in a document, in the grammar's own
+    words (``AUTK_GRAMMAR_REFUSES``), else None. First what its
     ``dataPhases`` refuses before anything runs, as the node's run asks it: a
     source whose ``after`` is not ``'compute'``, and a source after compute
     that reads a table a compute pass of its workspace writes without
     ``writeBack``, its ``outputTableName``, else its ``dataRef``, named with the
     first such pass. Then what its data adapter refuses as it builds a heatmap:
     a ``groupBy`` entry without ``aggregateFn``, which no aggregate combines
-    (autk-grammar 5.5.1). The sources in the order of ``data``."""
+    (autk-grammar 5.5.1), and which 5.7.0's schema refuses too, in other
+    words. The sources in the order of ``data``."""
     if not isinstance(document, dict):
         return None
     sources = _listed(document.get("data"))
@@ -644,10 +645,11 @@ def _drop_kind(schema: dict, node: object, key: str, value: str, seen: set[int])
         _drop_kind(schema, node["items"], key, value, seen)
 
 
-#: The keys autk-grammar's schema leaves optional where its run refuses an
+#: The keys autk-grammar's schema left optional where its run refuses an
 #: object without them, each by the definition that holds the object and the
 #: path to it there: a heatmap's ``groupBy`` entry names its ``aggregateFn``
-#: (autk-grammar 5.5.1, ``autk_grammar_refusal``).
+#: (autk-grammar 5.5.1, ``autk_grammar_refusal``), which 5.7.0's schema
+#: requires itself.
 AUTK_REQUIRED_KEYS: tuple[dict, ...] = (
     {"definition": "HeatmapSourceSpec", "path": ("groupBy", "items"), "key": "aggregateFn"},
 )

@@ -40,7 +40,7 @@ const mockCopy = (value: unknown) => JSON.parse(JSON.stringify(value));
 jest.mock(
   "@urban-toolkit/autk-db",
   () => ({
-    DEFAULT_WORKSPACE_COORDINATE_FORMAT: "EPSG:3395",
+    DEFAULT_WORKSPACE_CRS: "EPSG:3395",
     DEFAULT_WORKSPACE_NAME: "autk",
     isVectorTable: () => true,
     isRenderableTable: () => true,
@@ -54,7 +54,7 @@ jest.mock(
         this.workspace = name;
       }
       getWorkspaceConfiguration() {
-        return { coordinateFormat: "EPSG:3395" };
+        return { crs: "EPSG:3395" };
       }
       async loadGeojson(params: any) {
         mockTables.set(params.outputTableName, { type: params.layerType, collection: mockCopy(params.geojsonObject) });

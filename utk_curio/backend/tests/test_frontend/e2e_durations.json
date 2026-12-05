@@ -96,7 +96,7 @@
  "tests.test_frontend.test_autark_map_keys_e2e::test_a_map_draws_its_terrain_layer_types_widths_hidden_and_picked_features_legend_style_and_controls[chromium]": 18.2,
  "tests.test_frontend.test_autark_positions_e2e::test_the_chicago_loop_layers_light_the_features_autk_db_drew[chromium]": 29.5,
  "tests.test_frontend.test_autark_raster_e2e::test_a_python_raster_draws_on_an_autark_map[chromium]": 9.1,
- "tests.test_frontend.test_autark_raster_e2e::test_a_raster_an_autark_node_hands_on_draws_and_reaches_python_as_rasterio[chromium]": 7.9,
+ "tests.test_frontend.test_autark_raster_e2e::test_a_raster_an_autark_node_hands_on_draws_in_place_and_reaches_python_as_rasterio[chromium]": 7.9,
  "tests.test_frontend.test_autark_redraw_e2e::test_a_pool_selection_highlights_an_autark_map_without_redrawing_it[chromium]": 14.7,
  "tests.test_frontend.test_autark_redraw_e2e::test_an_autark_map_redraws_when_the_node_feeding_it_runs_again[chromium]": 8.7,
  "tests.test_frontend.test_autark_redraw_e2e::test_the_provenance_drawer_lists_each_run_of_an_autark_map[chromium]": 10.3,

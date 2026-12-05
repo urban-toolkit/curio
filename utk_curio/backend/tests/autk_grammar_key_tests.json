@@ -71,56 +71,41 @@
     ],
     "compute[gpgpu].attributeMatrices": [
       {
-        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[06-back-bay-road-sunlight.json]",
-        "document": "docs/examples/06-back-bay-road-sunlight.json"
-      },
-      {
-        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[07-autark-gpu-shader.json]",
-        "document": "docs/examples/07-autark-gpu-shader.json"
-      },
-      {
         "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a compute step hands autk-compute every key of its passes::GPGPU passes: attributes and their arrays and matrices, uniforms of every form, and the columns and table they write",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
       },
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[GPGPU passes of every pass key]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_compute_tables_e2e.py::test_a_pass_reads_attribute_matrices_by_their_rows_and_cols"
       }
     ],
     "compute[gpgpu].attributeMatrices.*.cols": [
       {
-        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[06-back-bay-road-sunlight.json]",
-        "document": "docs/examples/06-back-bay-road-sunlight.json"
-      },
-      {
-        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[07-autark-gpu-shader.json]",
-        "document": "docs/examples/07-autark-gpu-shader.json"
-      },
-      {
         "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a compute step hands autk-compute every key of its passes::GPGPU passes: attributes and their arrays and matrices, uniforms of every form, and the columns and table they write",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
       },
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[GPGPU passes of every pass key]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_compute_tables_e2e.py::test_a_pass_reads_attribute_matrices_by_their_rows_and_cols"
       }
     ],
     "compute[gpgpu].attributeMatrices.*.rows": [
       {
-        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[06-back-bay-road-sunlight.json]",
-        "document": "docs/examples/06-back-bay-road-sunlight.json"
-      },
-      {
-        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[07-autark-gpu-shader.json]",
-        "document": "docs/examples/07-autark-gpu-shader.json"
-      },
-      {
         "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a compute step hands autk-compute every key of its passes::GPGPU passes: attributes and their arrays and matrices, uniforms of every form, and the columns and table they write",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
       },
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[GPGPU passes of every pass key]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_compute_tables_e2e.py::test_a_pass_reads_attribute_matrices_by_their_rows_and_cols"
       }
     ],
     "compute[gpgpu].attributes": [
@@ -7028,6 +7013,134 @@
       },
       {
         "test": "utk_curio/frontend/urban-workflows/src/tests/utils/autkMapAndPassTables.test.ts::a map's terrain::names a table the document reads: the raster its ground rises to, in its map's workspace"
+      }
+    ],
+    "map[].basemap": [
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a node hands the grammar every key of its map or its plot as its document writes it::%s[a map of the basemap and a layer's own category colors of autk-grammar 5.7.0]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a map of the basemap and a layer's own category colors of autk-grammar 5.7.0]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_e2e.py::test_a_basemap_draws_its_tiles_under_the_layers_and_credits_them"
+      }
+    ],
+    "map[].basemap.opacity": [
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a node hands the grammar every key of its map or its plot as its document writes it::%s[a map of the basemap and a layer's own category colors of autk-grammar 5.7.0]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a map of the basemap and a layer's own category colors of autk-grammar 5.7.0]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "map[].basemap.source": [
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a node hands the grammar every key of its map or its plot as its document writes it::%s[a map of the basemap and a layer's own category colors of autk-grammar 5.7.0]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a map of the basemap and a layer's own category colors of autk-grammar 5.7.0]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_e2e.py::test_a_basemap_draws_its_tiles_under_the_layers_and_credits_them"
+      }
+    ],
+    "map[].basemap.source.attribution": [
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a node hands the grammar every key of its map or its plot as its document writes it::%s[a map of the basemap and a layer's own category colors of autk-grammar 5.7.0]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a map of the basemap and a layer's own category colors of autk-grammar 5.7.0]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_e2e.py::test_a_basemap_draws_its_tiles_under_the_layers_and_credits_them"
+      }
+    ],
+    "map[].basemap.source.maxZoom": [
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a node hands the grammar every key of its map or its plot as its document writes it::%s[a map of the basemap and a layer's own category colors of autk-grammar 5.7.0]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a map of the basemap and a layer's own category colors of autk-grammar 5.7.0]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "map[].basemap.source.minZoom": [
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a node hands the grammar every key of its map or its plot as its document writes it::%s[a map of the basemap and a layer's own category colors of autk-grammar 5.7.0]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a map of the basemap and a layer's own category colors of autk-grammar 5.7.0]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "map[].basemap.source.subdomains": [
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a node hands the grammar every key of its map or its plot as its document writes it::%s[a map of the basemap and a layer's own category colors of autk-grammar 5.7.0]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a map of the basemap and a layer's own category colors of autk-grammar 5.7.0]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "map[].basemap.source.tileSize": [
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a node hands the grammar every key of its map or its plot as its document writes it::%s[a map of the basemap and a layer's own category colors of autk-grammar 5.7.0]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a map of the basemap and a layer's own category colors of autk-grammar 5.7.0]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "map[].basemap.source.urlTemplate": [
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a node hands the grammar every key of its map or its plot as its document writes it::%s[a map of the basemap and a layer's own category colors of autk-grammar 5.7.0]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a map of the basemap and a layer's own category colors of autk-grammar 5.7.0]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_e2e.py::test_a_basemap_draws_its_tiles_under_the_layers_and_credits_them"
+      }
+    ],
+    "map[].basemap.title": [
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a node hands the grammar every key of its map or its plot as its document writes it::%s[a map of the basemap and a layer's own category colors of autk-grammar 5.7.0]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a map of the basemap and a layer's own category colors of autk-grammar 5.7.0]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_e2e.py::test_a_basemap_draws_its_tiles_under_the_layers_and_credits_them"
+      }
+    ],
+    "map[].layerRefs[].colorMapCategoryColors": [
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a node hands the grammar every key of its map or its plot as its document writes it::%s[a map of the basemap and a layer's own category colors of autk-grammar 5.7.0]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a map of the basemap and a layer's own category colors of autk-grammar 5.7.0]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_layer_options_e2e.py::test_a_layers_own_category_colors_draw_its_lines_and_its_legend"
       }
     ]
   },
