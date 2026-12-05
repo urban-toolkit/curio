@@ -217,7 +217,16 @@
           "$ref": "#/definitions/PlotTransformSpec%3C%22binning-1d%22%3E"
         },
         "width": {
-          "type": "number"
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "const": "auto",
+              "type": "string"
+            }
+          ],
+          "description": "Width of the plot in pixels, or `'auto'` to fill the content width of the element the plot draws in and draw it again at that width whenever it changes, keeping its selection, as autk-plot's own `width: 'auto'` does. A brush drawn on the plot is kept too, scaled to the new width, so it covers the same values (autk-plot's `preserveBrushOnResize`). autk-plot draws a plot without a width 800 pixels wide, and a plot of width `'auto'` too when it first draws it while its element has no layout, as when it is hidden: a plot already drawn keeps its last width while its element is hidden. The deck.gl adapter draws a plot of width `'auto'` once, at its element's width, as a plot without one."
         },
         "workspace": {
           "$ref": "#/definitions/WorkspaceName",
@@ -1682,7 +1691,16 @@
           "$ref": "#/definitions/PlotTransformSpec%3C%22binning-2d%22%3E"
         },
         "width": {
-          "type": "number"
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "const": "auto",
+              "type": "string"
+            }
+          ],
+          "description": "Width of the plot in pixels, or `'auto'` to fill the content width of the element the plot draws in and draw it again at that width whenever it changes, keeping its selection, as autk-plot's own `width: 'auto'` does. A brush drawn on the plot is kept too, scaled to the new width, so it covers the same values (autk-plot's `preserveBrushOnResize`). autk-plot draws a plot without a width 800 pixels wide, and a plot of width `'auto'` too when it first draws it while its element has no layout, as when it is hidden: a plot already drawn keeps its last width while its element is hidden. The deck.gl adapter draws a plot of width `'auto'` once, at its element's width, as a plot without one."
         },
         "workspace": {
           "$ref": "#/definitions/WorkspaceName",
@@ -2128,7 +2146,16 @@
           "$ref": "#/definitions/PlotTransformSpec%3C(%22reduce-series%22%7C%22binning-events%22)%3E"
         },
         "width": {
-          "type": "number"
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "const": "auto",
+              "type": "string"
+            }
+          ],
+          "description": "Width of the plot in pixels, or `'auto'` to fill the content width of the element the plot draws in and draw it again at that width whenever it changes, keeping its selection, as autk-plot's own `width: 'auto'` does. A brush drawn on the plot is kept too, scaled to the new width, so it covers the same values (autk-plot's `preserveBrushOnResize`). autk-plot draws a plot without a width 800 pixels wide, and a plot of width `'auto'` too when it first draws it while its element has no layout, as when it is hidden: a plot already drawn keeps its last width while its element is hidden. The deck.gl adapter draws a plot of width `'auto'` once, at its element's width, as a plot without one."
         },
         "workspace": {
           "$ref": "#/definitions/WorkspaceName",
@@ -2301,7 +2328,7 @@
           "description": "How the map draws the layer's table, in place of the table's own type, among the types of its kind of geometry: a table of polygons as `polygons`, `surface`, `parks`, `water` or `buildings` (each feature raised by its `height`, `building:height`, `levels` or `building:levels`; a buildings layer none of whose features has one is left out of the map, with a warning, unless `buildingsZeroHeight` raises them), a table of lines as `polylines` or `roads`, a table of points as `points`, and a raster as `raster`. autk-map draws surface, parks, water and roads layers below the others, in that order, whatever the order of `layerRefs`. Read by the Autark adapter; the deck.gl adapter ignores it."
         },
         "legend": {
-          "description": "Show this layer's color scale in the map's legend, which otherwise shows the last layer whose colors autk-map set, about the last layer colored by value. One layer of a map at most; a layer colored by value, or a raster, whose legend it shows; and a map that shows its controls. The layers pick as their `isPick` says. Read by the Autark adapter; the deck.gl adapter ignores it.",
+          "description": "Show this layer's color scale in the map's legend, which otherwise shows the last layer whose colors autk-map set, about the last layer colored by value. One layer of a map at most; a layer colored by value, or a raster, whose legend it shows; and a map that shows its legend. The layers pick as their `isPick` says. Read by the Autark adapter; the deck.gl adapter ignores it.",
           "type": "boolean"
         },
         "normalization": {
@@ -2500,8 +2527,15 @@
           "type": "array"
         },
         "showUi": {
-          "description": "Whether autk-map shows its floating controls on the map: the menu of its layers and the legend. `false` hides them, and the \"made with autark\" credit stays. Defaults to `true`. Read by the Autark adapter; the deck.gl adapter ignores it.",
-          "type": "boolean"
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "$ref": "#/definitions/MapUiSpec"
+            }
+          ],
+          "description": "Whether autk-map shows its floating controls on the map: the menu of its layers and the legend. `false` hides them, and the \"made with autark\" credit stays. Defaults to `true`. An object sets each control apart: one it sets to `false` is hidden and one it leaves out is shown, so `{ legend: false }` hides the legend and keeps the menu. Read by the Autark adapter; the deck.gl adapter ignores it."
         },
         "style": {
           "anyOf": [
@@ -2579,6 +2613,26 @@
         "polylines",
         "polygons"
       ],
+      "type": "object"
+    },
+    "MapUiSpec": {
+      "description": "The floating controls autk-map shows on a map, set apart: a control set to `false` is hidden, and one left out is shown. The \"made with autark\" credit stays. A run refuses another key, and a value that is not `true` or `false`.",
+      "properties": {
+        "legend": {
+          "description": "The legend, at the map's bottom right, which shows the color scale of one layer (see a layer's `legend`). Defaults to `true`.",
+          "type": "boolean"
+        },
+        "menu": {
+          "description": "The menu of the map's layers, at the map's top left, where each layer can be hidden and shown. Defaults to `true`.",
+          "type": "boolean"
+        }
+      },
+      "propertyNames": {
+        "enum": [
+          "menu",
+          "legend"
+        ]
+      },
       "type": "object"
     },
     "MultiLineString": {
@@ -3079,7 +3133,16 @@
           "$ref": "#/definitions/PlotTransformSpec"
         },
         "width": {
-          "type": "number"
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "const": "auto",
+              "type": "string"
+            }
+          ],
+          "description": "Width of the plot in pixels, or `'auto'` to fill the content width of the element the plot draws in and draw it again at that width whenever it changes, keeping its selection, as autk-plot's own `width: 'auto'` does. A brush drawn on the plot is kept too, scaled to the new width, so it covers the same values (autk-plot's `preserveBrushOnResize`). autk-plot draws a plot without a width 800 pixels wide, and a plot of width `'auto'` too when it first draws it while its element has no layout, as when it is hidden: a plot already drawn keeps its last width while its element is hidden. The deck.gl adapter draws a plot of width `'auto'` once, at its element's width, as a plot without one."
         },
         "workspace": {
           "$ref": "#/definitions/WorkspaceName",
@@ -3800,7 +3863,16 @@
           "$ref": "#/definitions/PlotTransformSpec"
         },
         "width": {
-          "type": "number"
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "const": "auto",
+              "type": "string"
+            }
+          ],
+          "description": "Width of the plot in pixels, or `'auto'` to fill the content width of the element the plot draws in and draw it again at that width whenever it changes, keeping its selection, as autk-plot's own `width: 'auto'` does. A brush drawn on the plot is kept too, scaled to the new width, so it covers the same values (autk-plot's `preserveBrushOnResize`). autk-plot draws a plot without a width 800 pixels wide, and a plot of width `'auto'` too when it first draws it while its element has no layout, as when it is hidden: a plot already drawn keeps its last width while its element is hidden. The deck.gl adapter draws a plot of width `'auto'` once, at its element's width, as a plot without one."
         },
         "workspace": {
           "$ref": "#/definitions/WorkspaceName",
@@ -4035,7 +4107,16 @@
           "$ref": "#/definitions/PlotTransformSpec%3C%22sort%22%3E"
         },
         "width": {
-          "type": "number"
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "const": "auto",
+              "type": "string"
+            }
+          ],
+          "description": "Width of the plot in pixels, or `'auto'` to fill the content width of the element the plot draws in and draw it again at that width whenever it changes, keeping its selection, as autk-plot's own `width: 'auto'` does. A brush drawn on the plot is kept too, scaled to the new width, so it covers the same values (autk-plot's `preserveBrushOnResize`). autk-plot draws a plot without a width 800 pixels wide, and a plot of width `'auto'` too when it first draws it while its element has no layout, as when it is hidden: a plot already drawn keeps its last width while its element is hidden. The deck.gl adapter draws a plot of width `'auto'` once, at its element's width, as a plot without one."
         },
         "workspace": {
           "$ref": "#/definitions/WorkspaceName",

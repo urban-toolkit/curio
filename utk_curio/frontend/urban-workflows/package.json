@@ -36,7 +36,7 @@
     "@urban-toolkit/autk-compute": "5.0.0-rc.3",
     "@urban-toolkit/autk-core": "5.0.0-rc.3",
     "@urban-toolkit/autk-db": "5.0.0-rc.3",
-    "@urban-toolkit/autk-grammar": "5.7.0",
+    "@urban-toolkit/autk-grammar": "5.7.2",
     "@urban-toolkit/autk-map": "5.0.0-rc.3",
     "@urban-toolkit/autk-plot": "5.0.0-rc.3",
     "apache-arrow": "^21.1.0",
