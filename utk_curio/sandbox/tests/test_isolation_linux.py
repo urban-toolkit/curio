@@ -29,6 +29,7 @@ malicious node would actually do, and each must fail *inside the child* and be
 reported as an ordinary node error, at HTTP 200, never as a crash or a hang.
 """
 
+import contextlib
 import os
 import re
 import shutil
@@ -131,22 +132,13 @@ def workspace(tmp_path, monkeypatch):
     release_connection()
 
 
-@pytest.fixture
-def isolated(request, workspace, monkeypatch):
-    """A live zygote plus the config to talk to it.
-
-    Deliberately does not require seccomp: the network tests assert it
-    separately, and the rest should pass on a host without libseccomp so a
-    failure there is unambiguous.
-
-    Parametrize indirectly to run a test at a different memory budget; the
-    tests that care read it back off ``config.limits`` rather than the module
-    constant, so they stay true whichever budget they were given.
-
-    Its nodes run in a cgroup each where the container allows it, as a
-    deployment's do, and under the address-space cap in a test marked
-    ``address_space``.
-    """
+@contextlib.contextmanager
+def _a_live_zygote(request, workspace, monkeypatch):
+    """A live zygote plus the config to talk to it, started from the
+    sandbox's environment as it is when this is called, and shut down at the
+    end. ``isolated`` starts its zygote here, and so does every fixture that
+    starts one as ``isolated`` does, once it has set what the zygote starts
+    from."""
     from utk_curio.sandbox.isolation import lifecycle, runner
 
     budget_mb = getattr(request, "param", MEMORY_HEADROOM_MB)
@@ -165,6 +157,26 @@ def isolated(request, workspace, monkeypatch):
         yield config
     finally:
         lifecycle.shutdown()
+
+
+@pytest.fixture
+def isolated(request, workspace, monkeypatch):
+    """A live zygote plus the config to talk to it.
+
+    Deliberately does not require seccomp: the network tests assert it
+    separately, and the rest should pass on a host without libseccomp so a
+    failure there is unambiguous.
+
+    Parametrize indirectly to run a test at a different memory budget; the
+    tests that care read it back off ``config.limits`` rather than the module
+    constant, so they stay true whichever budget they were given.
+
+    Its nodes run in a cgroup each where the container allows it, as a
+    deployment's do, and under the address-space cap in a test marked
+    ``address_space``.
+    """
+    with _a_live_zygote(request, workspace, monkeypatch) as config:
+        yield config
 
 
 @pytest.fixture
@@ -1172,15 +1184,19 @@ def test_arrow_allocates_through_glibc_in_a_capped_child(isolated):
 
 
 @pytest.fixture
-def hub_kernels_on_in_the_sandbox(monkeypatch):
-    """The sandbox's own environment with Transformers' switch for kernels
-    from the Hugging Face Hub turned on, before its zygote starts from it."""
+def isolated_from_hub_kernels_on(request, workspace, monkeypatch):
+    """A live zygote, as ``isolated`` starts one, from a sandbox environment
+    with Transformers' switch for kernels from the Hugging Face Hub turned
+    on: the switch first, then the zygote, which starts from it."""
     monkeypatch.setenv("USE_HUB_KERNELS", "YES")
+    with _a_live_zygote(request, workspace, monkeypatch) as config:
+        yield config
 
 
-def test_an_isolated_node_runs_with_no_kernels_from_the_hub(hub_kernels_on_in_the_sandbox, isolated):
+def test_an_isolated_node_runs_with_no_kernels_from_the_hub(isolated_from_hub_kernels_on):
     """An isolated node finds Transformers' switch for kernels from the
-    Hugging Face Hub off, though the sandbox's environment held it on.
+    Hugging Face Hub off, though the sandbox's environment held it on as the
+    zygote started, and still holds it on.
 
     Read inside the child, where Transformers reads it as it loads a model
     (``test_no_hub_kernels.py``): the zygote starts with it off, and every
@@ -1188,8 +1204,13 @@ def test_an_isolated_node_runs_with_no_kernels_from_the_hub(hub_kernels_on_in_th
     """
     from utk_curio.sandbox.util.parsers import load_from_duckdb
 
+    held = os.environ.get("USE_HUB_KERNELS")
+    assert held == "YES", (
+        f"with the zygote up, the sandbox's environment holds USE_HUB_KERNELS={held!r}, not 'YES': "
+        "what the node reads below would not show the zygote turning the switch off"
+    )
     result = run_isolated(
-        isolated,
+        isolated_from_hub_kernels_on,
         "    import os\n"
         "    return os.environ.get('USE_HUB_KERNELS', 'unset')\n",
     )
