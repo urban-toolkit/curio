@@ -768,6 +768,10 @@ def _to_js_value(obj):
         return fc
     if isinstance(obj, pd.DataFrame):
         table = periods_and_intervals_as_text(index_as_columns(obj))
+        if table.shape[1] == 0:
+            # A table with no columns: one empty record per row, where
+            # to_dict gives none, so input_0.length counts its rows.
+            return [{} for _ in range(len(table))]
         return temporal_columns_for_json(table).to_dict(orient='records')
     if isinstance(obj, (list, tuple)):
         return [_to_js_value(item) for item in obj]

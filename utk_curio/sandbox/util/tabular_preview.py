@@ -203,8 +203,11 @@ def load_parquet_frame(path: Path) -> tuple[Any, int]:
             path,
             exc_info=True,
         )
-        frame = pd.read_parquet(path)
+        from utk_curio.sandbox.util.codec import rows_numbered_from_0
         from utk_curio.sandbox.util.parsers import restore_parquet_sidecar
+
+        # A table with no columns holds its row numbers as its one column.
+        frame = rows_numbered_from_0(pd.read_parquet(path))
         frame = restore_parquet_sidecar(frame, path)
         return frame, len(frame)
 

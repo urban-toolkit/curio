@@ -50,6 +50,7 @@ from utk_curio.sandbox.util.codec import (
     kept_table_metadata,
     make_json_safe,
     restore_table_metadata,
+    rows_numbered_from_0,
     safe_json_loads,
     periods_and_intervals_as_text,
     stored_index_levels,
@@ -183,7 +184,7 @@ def load_dataset_parquet(path):
         frame = gpd.read_parquet(path)
         geometry_col = active_geometry_name(frame)
     except Exception:
-        frame = pd.read_parquet(path)
+        frame = rows_numbered_from_0(pd.read_parquet(path))
         geometry_col = None
 
     frame_metadata, _encoded = _read_parquet_sidecar_meta(path)
