@@ -133,14 +133,17 @@ def test_a_run_that_raises_has_let_go_of_its_guard_while_its_error_is_handled(
     guards' shared count is 0, and the flag is None again, as it was.
 
     The run's guard is held by the generator ``_follow`` hands ``_track``, and
-    comes out only once the generator is closed. The test keeps that
-    generator, as anything else still holding it would, so only ``_track``
-    closing it lets go of the guard, not the generator's collection.
+    comes out once the generator is closed, which ``_track`` does on every
+    way out of its loop: the guard's release does not rest on when CPython
+    collects the generator. The test keeps a reference to the generator, so
+    only ``_track`` closing it lets go of the guard.
 
-    Before, ``_track`` left the generator open when ``_draw`` raised. With
-    nothing else holding it, CPython collected it as the error left the loop,
-    which closed it; held elsewhere, it kept the guard in, the count at 1 and
-    the flag False, for as long as it was held."""
+    Before, ``_track`` left the generator open when ``_draw`` raised. Nothing
+    else held it: it lived only on ``_track``'s value stack, which CPython
+    pops as the error leaves the loop, so CPython collected it there, which
+    closed it, and the guard let go at once. Closing it is defensive. Held by
+    the test, the open generator kept the guard in, the count at 1 and the
+    flag False."""
     from utk_curio.sandbox.util.input_names import call_as_node
 
     catalog = tmp_path / "catalog" / PACKAGE.name
@@ -182,8 +185,8 @@ def test_a_run_that_raises_has_let_go_of_its_guard_while_its_error_is_handled(
     (holders, _), flag = handled
     assert holders == 0 and flag is None, (
         f"while the run's error was handled, {holders} guard(s) still held Transformers' flag, which read "
-        f"{flag!r}, not None as it was: _track left _follow's generator open, so its guard holds for as long as "
-        "anything holds the generator")
+        f"{flag!r}, not None as it was: _track left _follow's generator open, so its guard comes out only when "
+        "CPython collects the generator, which this test still holds")
 
 
 #: How long a thread below waits for the test to let it in or out, and the
