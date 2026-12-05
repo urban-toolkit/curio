@@ -15,16 +15,15 @@
  * it again.
  */
 import * as fs from "fs";
+import { createRequire } from "module";
 import * as path from "path";
 
 const FRONTEND = path.join(__dirname, "../../..");
 const SANITIZER = path.join(FRONTEND, "node_modules/monaco-editor/esm/vs/base/browser/domSanitize.js");
 const DOMPURIFY = path.join(FRONTEND, "node_modules/dompurify");
 
-// The resolver webpack itself loads: its own copy if it has one, else the one beside it.
-const { ResolverFactory } = require(
-    require.resolve("enhanced-resolve", { paths: [path.join(FRONTEND, "node_modules/webpack")] }),
-);
+// The resolver webpack itself loads, found as a require from webpack's own folder finds it.
+const { ResolverFactory } = createRequire(path.join(FRONTEND, "node_modules/webpack/package.json"))("enhanced-resolve");
 const config = require("../../../webpack.config.js");
 
 /** The first DOMPurify past GHSA-hrxw-jjj6-2g2j and GHSA-qm7q-q8h9-jg8q. */
