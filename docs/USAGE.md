@@ -846,10 +846,14 @@ In code and in a Vega-Lite or Autark spec, each input is a chip:
    open, with its input when the circles above it close up. Drag a
    column's tag where a column name goes; it is written
    `[!! input_1.population !!]`. Click the chevron again to close the list.
-   An index level, such as `borough` and `mode` after
+   In a Python node, an index level, such as `borough` and `mode` after
    `groupby(['borough', 'mode'])`, has a key mark before its name, on its tag
-   and on its chip. The node holds it as its index, not as a column, and its
-   tooltip says to read it after `input_1.reset_index()`.
+   and on its chip, and so does an index level of a frame in a dict of frames.
+   The node holds it as its index, not as a column. Its tooltip says to read
+   it after `input_1.reset_index()`, or, when `reset_index()` makes no column
+   of that name, with `input_1.index.get_level_values(0)`, by its place in
+   the index. In a JavaScript node and in a spec, it is a column like the
+   others.
 4. An input that carries several layers (an upstream Autark node's tables and
    rasters, or a Python node's dict of frames or rasters) lists a line for each layer:
    the layer's tag, `[!! input_1:table_osm_roads !!]`, then that layer's
