@@ -10,8 +10,12 @@ refuses first, in the words the node's run says: a source after compute that
 reads a table a pass writes without ``writeBack``, an ``after`` other than
 ``'compute'``, and a heatmap's ``groupBy`` entry with no ``aggregateFn``, which
 the skill says every entry names, the reply schema requires, in both flavors,
-and grammar 5.7.0's schema requires too. Everything is imported inside each
-test, so a checkout without it fails each test on its own.
+and grammar 5.7.0's schema requires too. The check also refuses, in the run's
+words, what grammar 5.7.2's run refuses of a map's ``legend``, which its schema
+only describes: ``legend`` on two layers of a map, and on a layer of a map
+whose ``showUi`` is ``false`` or hides the legend alone; and it takes the
+legends the run takes. Everything is imported inside each test, so a checkout
+without it fails each test on its own.
 """
 from __future__ import annotations
 
@@ -67,7 +71,55 @@ REFUSED = [
         "and a cell holds one value; use sum, avg, count, min, max or weighted.",
         id="a-heatmap-entry-without-an-aggregate",
     ),
+    pytest.param(
+        # The first map shows its one legend; the second's layers, known by a title and by a dataRef, each set it.
+        {"map": [
+            {"layerRefs": [{"dataRef": "input_0", "getFnv": "depth", "legend": True}]},
+            {"layerRefs": [{"dataRef": "input_0", "title": "Depth", "getFnv": "depth", "legend": True},
+                           {"dataRef": "input_1", "getFnv": "svi", "legend": True}]},
+        ]},
+        'Map 1: layers "Depth" and "input_1" each set legend: a map shows one legend.',
+        id="two-layers-of-a-map-that-each-set-legend",
+    ),
+    pytest.param(
+        {"map": {"showUi": False, "layerRefs": [
+            {"dataRef": "input_0", "getFnv": "depth"},
+            {"dataRef": "input_1", "title": "Social vulnerability", "getFnv": "svi", "legend": True},
+        ]}},
+        'Layer "Social vulnerability": legend shows the layer in the map\'s legend, and the map\'s showUi is false, '
+        "which hides the legend.",
+        id="a-legend-layer-on-a-map-whose-showUi-is-false",
+    ),
+    pytest.param(
+        # An empty title names no layer: the grammar names the layer by its dataRef.
+        {"map": {"showUi": {"legend": False}, "layerRefs": [
+            {"dataRef": "input_0", "title": "", "getFnv": "depth", "legend": True},
+        ]}},
+        'Layer "input_0": legend shows the layer in the map\'s legend, and the map\'s showUi.legend is false, '
+        "which hides the legend.",
+        id="a-legend-layer-on-a-map-whose-showUi-hides-the-legend-alone",
+    ),
 ]
+
+#: Maps whose legend the grammar's run takes: one layer of a map that sets it, on a map that shows its legend,
+#: and a map that hides its legend with no layer that sets it, as every shipped map does.
+LEGENDS_TAKEN = {
+    "one of a map's two layers sets legend, and the other sets it false": {
+        "map": {"layerRefs": [
+            {"dataRef": "input_0", "title": "Depth", "getFnv": "depth", "legend": True},
+            {"dataRef": "input_1", "getFnv": "svi", "legend": False},
+        ]},
+    },
+    "a legend layer on a map whose showUi object hides its menu alone": {
+        "map": {"showUi": {"menu": False}, "layerRefs": [{"dataRef": "input_0", "getFnv": "depth", "legend": True}]},
+    },
+    "a map whose showUi is false and whose layer sets legend false": {
+        "map": {"showUi": False, "layerRefs": [{"dataRef": "input_0", "getFnv": "depth", "legend": False}]},
+    },
+    "a map that hides its legend alone and whose layer sets no legend, as the shipped maps do": {
+        "map": {"showUi": {"legend": False}, "layerRefs": [{"dataRef": "input_0", "getFnv": "depth"}]},
+    },
+}
 
 
 def _grammar_refusal(document: dict):
@@ -114,6 +166,16 @@ def test_the_document_check_refuses_what_the_grammars_run_refuses_in_its_words(d
     assert verdict["status"] == dv.STATUS_INVALID, verdict
     assert said in verdict["detail"], verdict["detail"]
     assert _grammar_refusal(document) == said
+
+
+@pytest.mark.parametrize("name", sorted(LEGENDS_TAKEN))
+def test_the_document_check_takes_the_legends_the_grammars_run_takes(name):
+    """guard: the check refuses none of these maps, whose legend the grammar draws or hides as they ask."""
+    from utk_curio.backend.app.agents.domain import document_validation as dv
+
+    document = LEGENDS_TAKEN[name]
+    assert _grammar_refusal(document) is None
+    assert dv.validate(AUTK, json.dumps(document)) == {"status": dv.STATUS_VALID}
 
 
 def test_a_source_after_compute_is_told_when_its_after_names_no_phase():

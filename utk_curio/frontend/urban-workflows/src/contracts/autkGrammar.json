@@ -25,7 +25,10 @@
   "grammarRefuses": {
     "afterNotCompute": "Data source {at} ({type}): after must be 'compute', the one phase a source runs after, not {value}.",
     "afterReadsUnwritten": "Data source {at} ({type}) runs after compute and reads \"{table}\", which compute pass {pass} writes without writeBack, so autk-db holds \"{table}\" without that pass's result. Set writeBack: true on the pass.",
-    "heatmapWithoutAggregate": "Heatmap \"{table}\": the groupBy entry for column \"{column}\" has no aggregateFn to combine the rows near a cell, and a cell holds one value; use sum, avg, count, min, max or weighted."
+    "heatmapWithoutAggregate": "Heatmap \"{table}\": the groupBy entry for column \"{column}\" has no aggregateFn to combine the rows near a cell, and a cell holds one value; use sum, avg, count, min, max or weighted.",
+    "legendOnSeveralLayers": "Map {map}: layers {layers} each set legend: a map shows one legend.",
+    "legendUnderShowUiFalse": "Layer \"{layer}\": legend shows the layer in the map's legend, and the map's showUi is false, which hides the legend.",
+    "legendUnderLegendFalse": "Layer \"{layer}\": legend shows the layer in the map's legend, and the map's showUi.legend is false, which hides the legend."
   },
   "rasterSources": ["heatmap", "geotiff"],
   "defaultWorkspace": "autk",

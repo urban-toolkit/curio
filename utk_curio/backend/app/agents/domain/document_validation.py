@@ -373,11 +373,13 @@ def validate_autk_grammar(
     next, with the node's words too (``contracts.autk_key_problem``). A
     document the grammar's run refuses (a source after compute that reads what
     a pass did not keep in autk-db, an ``after`` other than ``'compute'``, a
-    heatmap entry with no aggregate) is refused next, in the words the node's
-    run says (``contracts.autk_grammar_refusal``), before the schema: the
-    grammar runs no schema check, and its 5.7.0 schema refuses the last two in
-    other words. And the document must load, compute or draw something, and a
-    map must list a layer (``_draws_nothing``).
+    heatmap entry with no aggregate, a map's ``legend`` on two layers or on a
+    layer of a map whose ``showUi`` hides the legend) is refused next, in the
+    words the node's run says (``contracts.autk_grammar_refusal``), before the
+    schema: the grammar runs no schema check, its 5.7.0 schema refuses the
+    ``after`` and the heatmap entry in other words, and its schema only
+    describes the legend's rules. And the document must load, compute or draw
+    something, and a map must list a layer (``_draws_nothing``).
     """
     from utk_curio.backend.app.agents.domain import contracts
 

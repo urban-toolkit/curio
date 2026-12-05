@@ -493,6 +493,39 @@ def _tables_read_after(source: dict) -> list:
     return []
 
 
+def _map_layer_id(layer: dict) -> str:
+    """A layer's id as autk-grammar's map adapter names it (``layerIdOf``):
+    its ``title`` unless that is empty, else its ``dataRef``, which a layer
+    that writes none shows as ``undefined``."""
+    title = _field_of(layer, "title")
+    return title if title else _shown(_field_of(layer, "dataRef"))
+
+
+def _legend_refusal(view: object, index: int) -> str | None:
+    """What autk-grammar's map adapter refuses of the ``legend`` of *view*,
+    map *index* of its document, before it makes the map (``checkLegend``),
+    in its words, else None: ``legend`` on two layers or more, since a map
+    shows one legend, then ``legend`` on the one layer of a map whose
+    ``showUi`` hides the legend, ``false`` or an object whose ``legend`` is
+    ``false``. Any other ``showUi`` shows the legend, an object's ``legend``
+    left out among them."""
+    layers = view.get("layerRefs") if isinstance(view, dict) else None
+    if not isinstance(layers, list):
+        return None
+    legends = [_map_layer_id(layer) for layer in layers if isinstance(layer, dict) and layer.get("legend") is True]
+    if len(legends) > 1:
+        return _fill(AUTK_GRAMMAR_REFUSES["legendOnSeveralLayers"], map=str(index),
+                     layers=" and ".join(f'"{layer}"' for layer in legends))
+    if not legends:
+        return None
+    show_ui = view.get("showUi")
+    if show_ui is False:
+        return _fill(AUTK_GRAMMAR_REFUSES["legendUnderShowUiFalse"], layer=legends[0])
+    if isinstance(show_ui, dict) and show_ui.get("legend") is False:
+        return _fill(AUTK_GRAMMAR_REFUSES["legendUnderLegendFalse"], layer=legends[0])
+    return None
+
+
 def autk_grammar_refusal(document: object) -> str | None:
     """What autk-grammar's run refuses in a document, in the grammar's own
     words (``AUTK_GRAMMAR_REFUSES``), else None. First what its
@@ -503,7 +536,9 @@ def autk_grammar_refusal(document: object) -> str | None:
     first such pass. Then what its data adapter refuses as it builds a heatmap:
     a ``groupBy`` entry without ``aggregateFn``, which no aggregate combines
     (autk-grammar 5.5.1), and which 5.7.0's schema refuses too, in other
-    words. The sources in the order of ``data``."""
+    words. The sources in the order of ``data``. Last what its map adapter
+    refuses of a map's ``legend`` (autk-grammar 5.7.2, ``_legend_refusal``),
+    which its schema only describes, the maps in the order of ``map``."""
     if not isinstance(document, dict):
         return None
     sources = _listed(document.get("data"))
@@ -532,6 +567,10 @@ def autk_grammar_refusal(document: object) -> str | None:
             if isinstance(entry, dict) and not entry.get("aggregateFn"):
                 return _fill(AUTK_GRAMMAR_REFUSES["heatmapWithoutAggregate"],
                              table=str(source.get("outputTableName")), column=str(entry.get("column")))
+    for index, view in enumerate(_listed(document.get("map"))):
+        refusal = _legend_refusal(view, index)
+        if refusal:
+            return refusal
     return None
 
 
