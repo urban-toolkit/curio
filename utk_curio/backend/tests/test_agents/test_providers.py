@@ -66,14 +66,14 @@ class TestOpenAICompatible:
         monkeypatch.setattr("openai.OpenAI", FakeOpenAI)
         msgs = [{"role": "user", "content": "hi"}]
         out = run_chat_completion(
-            _cfg(api_key="sk-1", base_url="https://sage200.evl.uic.edu/v1", model="llama4-nim"),
+            _cfg(api_key="sk-1", base_url="https://llm.example.org/v1", model="llama4-nim"),
             msgs,
         )
         assert out == "hello"
         assert seen["model"] == "llama4-nim"
         assert seen["messages"] == msgs
         assert seen["kwargs"]["api_key"] == "sk-1"
-        assert seen["kwargs"]["base_url"] == "https://sage200.evl.uic.edu/v1"
+        assert seen["kwargs"]["base_url"] == "https://llm.example.org/v1"
 
     def test_missing_key_falls_back_to_no_key_and_omits_base_url(self, monkeypatch):
         seen = {}
