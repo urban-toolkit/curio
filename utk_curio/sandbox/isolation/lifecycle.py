@@ -95,7 +95,7 @@ def zygote_environment(limits, environ=None, *, memory_limit=None):
     sandbox's token, which opens every sandbox route, is left out, and
     Transformers loads models with no kernels from the Hugging Face Hub
     (``USE_HUB_KERNELS=NO``), as for a JavaScript run's Node
-    (``common/llm_endpoint.for_node_code``).
+    (``common/node_code_environment.for_node_code``).
 
     With *memory_limit* ``node_cgroups.CGROUP`` the children have no
     address-space cap, and neither fitting below is theirs: they keep the
@@ -131,7 +131,7 @@ def zygote_environment(limits, environ=None, *, memory_limit=None):
     not change it; unlike ``MALLOC_ARENA_MAX``, a pool already named in the
     environment does not stand under a cap.
     """
-    from utk_curio.common.llm_endpoint import for_node_code
+    from utk_curio.common.node_code_environment import for_node_code
 
     env = for_node_code(os.environ if environ is None else environ)
     memory_mb = (limits or {}).get("memory_mb")

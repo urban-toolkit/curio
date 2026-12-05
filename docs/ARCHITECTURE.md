@@ -1511,8 +1511,8 @@ The sandbox runs as a separate Flask process. It:
   the backend in `execution/sandbox_client.py`, and checked in `sandbox/app/auth.py`. An
   instance started with `--deploy` refuses to boot without one. Node code never holds
   it: the zygote, whose environment every isolated child inherits, and each JavaScript
-  run's Node start without it (`common/llm_endpoint.py::for_node_code`), as the sandbox
-  starts without the backend's own key and database address (`SECRET_KEY`,
+  run's Node start without it (`common/node_code_environment.py::for_node_code`), as
+  the sandbox starts without the backend's own key and database address (`SECRET_KEY`,
   `DATABASE_URL`, `DATABASE_URL_TEST`, among `BACKEND_ONLY_VARIABLES`).
 - Sends no CORS headers, because no browser calls it directly.
 - Returns the memory its allocators keep free to the system whenever no
@@ -1534,7 +1534,7 @@ The sandbox runs as a separate Flask process. It:
   (`sandbox/isolation/lifecycle.py::backend_server_environment`).
 - Starts with `USE_HUB_KERNELS=NO`, as its zygote, and so every isolated child,
   and each JavaScript run's Node do, whatever the launcher's environment held
-  (`common/llm_endpoint.py::NODE_CODE_ENVIRONMENT`, which
+  (`common/node_code_environment.py::NODE_CODE_ENVIRONMENT`, which
   `cli/services.py::start_sandbox` and `for_node_code` apply). Transformers 5.25
   and later kernelize a model as they load it unless that says not to: for a
   model on a GPU they fetch compiled kernels from the Hugging Face Hub and run

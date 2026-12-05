@@ -8,7 +8,7 @@ the file that holds them, and without the backend's own secrets: the key its
 sessions are signed with and its database's address
 (``common/llm_endpoint.BACKEND_ONLY_VARIABLES``). The sandbox holds its own
 token, which opens its routes; the zygote and every JavaScript run's Node start
-without it (``common/llm_endpoint.for_node_code``).
+without it (``common/node_code_environment.for_node_code``).
 
 Fake values only: no real host or key belongs in a test.
 """
