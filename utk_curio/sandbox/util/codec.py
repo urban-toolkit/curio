@@ -300,8 +300,7 @@ def _prepare_frame_for_parquet(frame, geometry_col=None):
                 prepared = frame.copy(deep=False)
             prepared.isetitem(position, column)
 
-    index = prepared.index
-    if geometry_col is None and not (isinstance(index, pd.RangeIndex) or _only_row_numbers(index)):
+    if geometry_col is None and not _only_row_numbers(prepared.index):
         prepared, encoded_levels = _prepare_index_for_parquet(prepared)
         encoded_object_columns.extend(encoded_levels)
 
@@ -584,21 +583,23 @@ def _index_names_shown(level_names, column_names):
     ``MultiIndex``, as ``reset_index`` names it. When a column, or a level
     before it, holds that name (DuckDB reads names with no case), the level
     is ``level_<n>``, with ``_1``, ``_2``, ... added until the name is free.
-    So no level takes the name of a column, and DuckDB renames no column.
+    Names are compared as DuckDB compares them, with no case in A to Z
+    (:data:`_ASCII_SMALL`). So no level takes the name of a column, and
+    DuckDB renames no column.
     """
-    taken = {name.casefold() for name in column_names}
+    taken = {name.translate(_ASCII_SMALL) for name in column_names}
     shown_names = []
     for position, name in enumerate(level_names):
         shown = "" if name is None else str(name)
         if not shown or _GENERATED_INDEX_NAME.match(shown):
             shown = "index" if len(level_names) == 1 else f"level_{position}"
-        if shown.casefold() in taken:
+        if shown.translate(_ASCII_SMALL) in taken:
             base = shown = f"level_{position}"
             count = 0
-            while shown.casefold() in taken:
+            while shown.translate(_ASCII_SMALL) in taken:
                 count += 1
                 shown = f"{base}_{count}"
-        taken.add(shown.casefold())
+        taken.add(shown.translate(_ASCII_SMALL))
         shown_names.append(shown)
     return shown_names
 
@@ -658,27 +659,34 @@ def _stored_column_names(labels):
 
 def _only_row_numbers(index):
     """Whether *index* holds only the numbers of rows: one level, with no
-    name, of integers. A table read from a file numbers its rows from 0,
-    and a filter, a sort, a slice or ``pd.concat`` of it leaves the
-    numbers of the rows it kept. They say nothing about a row but where it was, so no
+    name, whose labels are integers, in any dtype (a category, objects or
+    sparse values of integers among them, which the file holds as
+    integers). A table read from a file numbers its rows from 0, and a
+    filter, a sort, a slice or ``pd.concat`` of it leaves the numbers of
+    the rows it kept. They say nothing about a row but where it was, so no
     reader shows them, and the next node gets the rows numbered from 0."""
-    return (
-        not isinstance(index, pd.MultiIndex)
-        and index.name is None
-        and pd.api.types.is_integer_dtype(index.dtype)
-    )
+    if isinstance(index, pd.MultiIndex) or index.name is not None:
+        return False
+    if isinstance(index, pd.CategoricalIndex):
+        index = index.categories
+    dtype = index.dtype
+    if isinstance(dtype, pd.SparseDtype):
+        dtype = dtype.subtype
+    if pd.api.types.is_integer_dtype(dtype):
+        return True
+    return dtype == object and pd.api.types.infer_dtype(index, skipna=True) == "integer"
 
 
 def index_column_names(frame):
     """The names of *frame*'s index levels as columns: what the page shows
-    them as, and what a CSV export writes them as. ``[]`` for a
-    ``RangeIndex``, which says nothing about a row but its position, and
-    for row numbers (:func:`_only_row_numbers`).
+    them as, and what a CSV export writes them as. ``[]`` for row numbers
+    (:func:`_only_row_numbers`), a ``RangeIndex`` with no name among them.
+    An index with a name is shown, a ``RangeIndex`` too.
 
     The names come from :func:`_index_names_shown`, beside the names of
     *frame*'s columns in the stored file (:func:`_stored_column_names`).
     """
-    if isinstance(frame.index, pd.RangeIndex) or _only_row_numbers(frame.index):
+    if _only_row_numbers(frame.index):
         return []
     return _index_names_shown(list(frame.index.names), _stored_column_names(frame.columns))
 
@@ -722,8 +730,8 @@ def index_as_columns(frame):
     columns, named by :func:`index_column_names`, then each column under
     its name in the stored file (:func:`_stored_column_names`), and a
     ``RangeIndex`` in place of its index. *frame* itself when its index is
-    a ``RangeIndex`` or row numbers (:func:`_only_row_numbers`), which no
-    reader shows, and each label is the text of its name.
+    row numbers (:func:`_only_row_numbers`), which no reader shows, and each
+    label is the text of its name.
 
     The columns keep their order. A JSON object has no two keys of one
     name, and a key is text, so the page cannot show the labels themselves.
@@ -851,9 +859,9 @@ def _index_as_stored(frame, names):
     pyarrow gives a file with no key a ``RangeIndex`` from 0 by 1, so the
     rows read back numbered from 0.
 
-    A named ``RangeIndex`` is its start, stop, step and name in the key, and
-    no column. Any other index is its levels as the first columns of the file,
-    under the names that the page shows (:func:`_index_names_shown`), and
+    Any other index, a named ``RangeIndex`` among them, is its levels as the
+    first columns of the file, as the Arrow route shows them, under the
+    names that the page shows (:func:`_index_names_shown`), and
     the key names those columns as the index, under the levels' own names.
     Each level's entry asks pyarrow to restore no type, so a level reads
     back as a column of its values does.
@@ -861,13 +869,6 @@ def _index_as_stored(frame, names):
     index = frame.index
     if _only_row_numbers(index):
         return frame.set_axis(pd.Index(names, dtype=object), axis=1), [], []
-    if isinstance(index, pd.RangeIndex):
-        flat = frame.set_axis(pd.Index(names, dtype=object), axis=1)
-        descriptor = {
-            "kind": "range", "name": _key_value(index.name),
-            "start": index.start, "stop": index.stop, "step": index.step,
-        }
-        return flat, [descriptor], []
     shown = _index_names_shown(list(index.names), names)
     flat = _with_levels_as_columns(frame, shown, names)
     for position in range(len(shown)):

@@ -439,11 +439,11 @@ A node's table shows its index as its first columns, under the index's name,
 such as `borough` for a table from `groupby('borough')`. An index with no name
 shows as `index`, or `level_0`, `level_1`, ... when it has several levels, as
 `reset_index` names them. A level whose name a column has shows as
-`level_<n>`, for level n. Row numbers do not show: a `RangeIndex` (0, 1, 2,
-...), or an index with no name of integers, such as a filter, a sort or a
-slice leaves. The next Python node gets the index as the index, but row
-numbers with no name start again from 0. A CSV export writes the table as it
-shows. A level of periods, intervals, complex numbers or
+`level_<n>`, for level n. Row numbers do not show: an index with no name
+whose labels are integers, such as 0, 1, 2, ... or what a filter, a sort or a
+slice leaves of them. An index with a name always shows. The next Python node
+gets the index as the index, but row numbers start again from 0. A CSV export
+writes the table as it shows. A level of periods, intervals, complex numbers or
 geometries reads back as the text of each value, such as `2024-01`, `(0, 2]`
 or `POINT (0 0)`. A level of integers with a missing value reads back as
 floats, as a column of such integers does.
