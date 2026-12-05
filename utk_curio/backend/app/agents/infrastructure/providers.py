@@ -52,9 +52,9 @@ answers one call. Each provider receives them its own way: OpenAI's
 ``tool_result`` blocks, Gemini's function calls and responses. A Gemini call
 keeps the thought signature of the part it came in (:class:`Signature`), and
 goes back with it on its part, since Gemini 3 refuses a call without it; the
-other providers ignore it. Gemini's schema
-has no open objects, so an object whose keys a tool does not fix is offered as
-a JSON string and read back as an object. An endpoint that answers a request
+other providers ignore it. Gemini's schema has no open objects, so an object
+whose keys a tool does not fix is offered as a JSON string and read back as
+an object. An endpoint that answers a request
 offering tools with a 400 or 422 raises :class:`NativeToolsRefused`, and the
 run carries on with the fenced protocol. Without ``tools`` a request is exactly
 what it was before tools existed.

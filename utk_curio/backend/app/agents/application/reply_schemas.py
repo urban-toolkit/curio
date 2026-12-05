@@ -53,8 +53,10 @@ FLAVOR_STRICT = "strict"
 #: Anthropic's: closed objects, optional keys optional.
 FLAVOR_CLOSED = "closed"
 
-#: The flavor each API type takes. Gemini is absent: its SDK's schema has no
-#: ``$ref`` and no ``anyOf``, so an Autark document cannot be expressed in it.
+#: The flavor each API type takes. Gemini has none, so a Gemini run gets no
+#: reply schema (:func:`for_run`) and ``providers`` sends Gemini none. Its
+#: SDK, google-genai, takes a JSON schema as ``response_json_schema``; no
+#: flavor of the projection has been made for it.
 _FLAVORS = {"anthropic": FLAVOR_CLOSED, "openai_compatible": FLAVOR_STRICT, "testing": FLAVOR_STRICT}
 
 #: The prompt a definition declares for a document it writes under the Autark
