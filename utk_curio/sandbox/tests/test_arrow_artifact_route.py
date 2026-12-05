@@ -491,6 +491,238 @@ class JavaScriptInputTest(ArrowRouteTestCase):
             )
 
 
+def page_parse(body):
+    """*body* as the page's ``JSON.parse`` reads it: it refuses ``NaN``,
+    ``Infinity`` and ``-Infinity``, which Python's ``json.loads`` and the
+    test client's ``get_json`` accept."""
+    def refuse(token):
+        raise ValueError(f"{token} is not JSON")
+
+    return json.loads(body, parse_constant=refuse)
+
+
+def keep_as_pandas_parquet(frame):
+    """The id of an artifact row that holds *frame* as pandas' own Parquet
+    bytes, in the row's blob, as an older writer kept a table. The reader
+    still reads such a row (``load_from_duckdb``), and pandas' bytes keep
+    dtypes and column labels that the current writer does not."""
+    import io
+
+    from utk_curio.sandbox.util.db import get_connection
+
+    kept = io.BytesIO()
+    frame.to_parquet(kept)
+    art_id = parsers.save_to_duckdb(pd.DataFrame({"x": [1]}), "node-1")
+    get_connection().execute(
+        "UPDATE artifacts SET value_str = NULL, value_json = NULL, blob = ? WHERE id = ?",
+        [kept.getvalue(), art_id],
+    )
+    return art_id
+
+
+class NonFiniteCellsTest(ArrowRouteTestCase):
+    """An infinite value on the JSON route, which the page reads with
+    ``JSON.parse``. A population over an area of 0 is ``inf``, and the route
+    sent it as a bare ``Infinity``: the page could not parse the body, so a
+    Data Pool's preview, a chip's hover and a dashboard's rows failed. The
+    route sends it as null, as it sends a NaN, and as the page reads the
+    Arrow route's ``inf`` (``arrowEnvelope.ts``).
+    """
+
+    def density(self):
+        frame = pd.DataFrame({"pop": [100, 50, 7], "area": [0.0, 2.0, 0.0]})
+        frame["density"] = frame["pop"] / frame["area"] * [1, 1, -1]
+        return frame
+
+    def read(self, art_id, **query):
+        response = self.client.get("/get", query_string={"fileName": art_id, **query})
+        self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+        return page_parse(response.get_data(as_text=True))
+
+    def test_the_json_route_sends_an_infinite_cell_as_null(self):
+        """On ``/get``, and on the preview reads of ``/get-preview``
+        (``maxRows``), which keep their row cap."""
+        art_id = parsers.save_to_duckdb(self.density(), "node-1")
+
+        body = self.read(art_id)
+        self.assertEqual(body["data"]["density"], [None, 25.0, None])
+        self.assertEqual(body["data"]["pop"], [100, 50, 7])
+
+        preview = self.read(art_id, maxRows=2)
+        self.assertEqual(preview["data"]["density"], [None, 25.0])
+        self.assertEqual(preview["data"]["pop"], [100, 50])
+        self.assertEqual((preview["previewRows"], preview["totalRows"]), (2, 3))
+
+    def test_the_arrow_route_keeps_the_infinity_the_page_reads_as_null(self):
+        """The Arrow route carries ``inf`` as a double, and the page reads a
+        number that is not finite as null (``arrowEnvelope.ts`` ``cell``):
+        both routes give the page the same cells."""
+        import pyarrow as pa
+
+        art_id = parsers.save_to_duckdb(self.density(), "node-1")
+
+        table = pa.ipc.open_stream(self.get(art_id).data).read_all()
+        body = self.read(art_id)
+
+        cells = table.column("density").to_pylist()
+        self.assertEqual(cells, [float("inf"), 25.0, float("-inf")])
+        self.assertEqual(
+            [cell if pd.notna(cell) and abs(cell) != float("inf") else None for cell in cells],
+            body["data"]["density"],
+        )
+
+    def test_an_infinite_value_inside_a_cell_goes_as_null(self):
+        """In a list a cell holds. The text ``"Infinity"`` stays text."""
+        frame = pd.DataFrame({"ratios": [[1.0, float("inf")], ["Infinity", float("-inf")]]})
+        art_id = parsers.save_to_duckdb(frame, "node-1")
+
+        body = self.read(art_id)
+
+        self.assertEqual(body["data"]["ratios"], [[1.0, None], ["Infinity", None]])
+
+    def test_the_arrow_route_sends_the_text_the_page_reads_as_those_cells(self):
+        """The Arrow route sends a list cell as the text the store keeps,
+        with a bare ``Infinity``, and names its column as one to decode. The
+        page decodes each bare ``NaN`` and infinity as null
+        (``arrowEnvelope.ts`` ``safeParse``, whose Jest test reads these
+        texts), so a full read and a preview show the same cells."""
+        import pyarrow as pa
+
+        frame = pd.DataFrame({"ratios": [[1.0, float("inf")], ["Infinity", float("-inf")]]})
+        art_id = parsers.save_to_duckdb(frame, "node-1")
+
+        response = self.get(art_id)
+
+        self.assertEqual(response.headers["X-Curio-Encoded-Object-Columns"], "ratios")
+        table = pa.ipc.open_stream(response.data).read_all()
+        self.assertEqual(
+            table.column("ratios").to_pylist(), ['[1.0, Infinity]', '["Infinity", -Infinity]']
+        )
+
+    def test_a_geodataframes_infinite_property_goes_as_null(self):
+        import geopandas as gpd
+        from shapely.geometry import Point
+
+        frame = gpd.GeoDataFrame({
+            "density": [float("inf"), 1.0, float("-inf")],
+            "geometry": [Point(0, 0), Point(1, 1), Point(2, 2)],
+        }, crs="EPSG:4326")
+        art_id = parsers.save_to_duckdb(frame, "node-1")
+
+        for query, rows in (({}, 3), ({"maxRows": 2}, 2)):
+            body = self.read(art_id, **query)
+            self.assertEqual(
+                [feature["properties"]["density"] for feature in body["data"]["features"]],
+                [None, 1.0, None][:rows], query,
+            )
+            self.assertEqual(
+                body["data"]["features"][1]["geometry"],
+                {"type": "Point", "coordinates": [1.0, 1.0]}, query,
+            )
+
+    def test_a_geometry_with_an_infinite_coordinate_goes_as_null(self):
+        """A geometry with an infinite coordinate is not valid GeoJSON, so
+        it goes as null, in the active and in a secondary geometry column.
+        The feature and its other properties stay, and ``parseInput`` reads
+        the envelope back."""
+        import geopandas as gpd
+        from shapely.geometry import LineString, Point
+
+        frame = gpd.GeoDataFrame({
+            "n": [1, 2],
+            "geometry": [Point(float("inf"), 0), Point(1, 1)],
+            "path": gpd.GeoSeries([Point(2, 2), LineString([(0, 0), (float("-inf"), 1)])]),
+        }, crs="EPSG:4326")
+        art_id = parsers.save_to_duckdb(frame, "node-1")
+
+        body = self.read(art_id)
+
+        features = body["data"]["features"]
+        self.assertEqual([feature["geometry"] for feature in features], [
+            None, {"type": "Point", "coordinates": [1.0, 1.0]},
+        ])
+        self.assertEqual([feature["properties"] for feature in features], [
+            {"n": 1, "path": {"type": "Point", "coordinates": [2.0, 2.0]}},
+            {"n": 2, "path": None},
+        ])
+        back = parsers.parseInput(body)
+        self.assertEqual(back["n"].tolist(), [1, 2])
+        self.assertEqual(back.geometry.is_empty.tolist(), [False, False])
+        self.assertEqual(back.geometry.isna().tolist(), [True, False])
+
+    def test_a_geometry_in_any_column_with_an_infinite_coordinate_goes_as_null(self):
+        """A shapely geometry in an ``object`` column, of a table or of a
+        GeoDataFrame, and a secondary geometry column labelled with a
+        number: each holds geometries, so one with an infinite coordinate
+        goes as null, as in a geometry column labelled with text."""
+        import geopandas as gpd
+        from shapely.geometry import Point
+
+        table = pd.DataFrame({
+            "n": [1, 2],
+            "where": pd.Series([Point(float("inf"), 0), Point(1, 1)], dtype=object),
+        })
+
+        sent = parsers.parseOutput(table)
+
+        self.assertEqual(sent["data"]["where"], [None, {"type": "Point", "coordinates": [1.0, 1.0]}])
+
+        frame = gpd.GeoDataFrame({
+            "n": [1, 2],
+            "geometry": [Point(0, 0), Point(1, 1)],
+            "where": pd.Series([Point(float("inf"), 0), Point(3, 3)], dtype=object),
+            5: gpd.GeoSeries([Point(2, 2), Point(float("-inf"), 1)]),
+        }, crs="EPSG:4326")
+
+        sent = parsers.parseOutput(frame)
+
+        self.assertEqual([feature["properties"] for feature in sent["data"]["features"]], [
+            {"n": 1, "where": None, "5": {"type": "Point", "coordinates": [2.0, 2.0]}},
+            {"n": 2, "where": {"type": "Point", "coordinates": [3.0, 3.0]}, "5": None},
+        ])
+
+    def test_a_dict_kept_with_a_bare_infinity_goes_as_null(self):
+        """A list or dict output kept before its writer scrubbed it
+        (``_write_json_artifact``, 2026-06-23) holds a bare ``Infinity``,
+        and the route sends a dict as it reads it."""
+        import zlib
+
+        art_id = parsers.save_to_duckdb({"best": 1.0, "rows": [1.0, 2.0]}, "node-1")
+        path = parsers._resolve_stored_artifact_path(parsers._json_artifact_rel_path(art_id))
+        self.assertTrue(path.is_file(), path)
+        # What the writer kept before: json.dumps with allow_nan=True.
+        path.write_bytes(zlib.compress(
+            json.dumps({"best": float("inf"), "rows": [1.0, float("-inf")]}).encode("utf-8")
+        ))
+
+        body = self.read(art_id)
+
+        self.assertEqual(body["data"], {"best": None, "rows": [1.0, None]})
+
+    def test_a_kept_table_with_a_nan_column_label_still_reads(self):
+        """pandas' own Parquet bytes keep a column label of NaN as a float.
+        The route sends it as the key ``"NaN"``, as before, on ``/get`` and
+        with ``maxRows``."""
+        art_id = keep_as_pandas_parquet(pd.DataFrame([[1, 2.0]], columns=[float("nan"), "a"]))
+
+        for query, rows in (({}, [1]), ({"maxRows": 100}, [1]), ({"maxRows": 0}, [])):
+            body = self.read(art_id, **query)
+            self.assertEqual(list(body["data"]), ["NaN", "a"], query)
+            self.assertEqual(body["data"]["NaN"], rows, query)
+
+    def test_a_javascript_node_still_reads_an_infinity_as_infinity(self):
+        """A JavaScript node gets its input as a JavaScript literal, where
+        ``Infinity`` is a number (``js_wrapper.mjs``), so its value stays."""
+        art_id = parsers.save_to_duckdb(self.density(), "node-1")
+
+        seen = self.javascript_reads(
+            "return input_0.map((row) => [row.density === Infinity, row.density === -Infinity]);",
+            art_id,
+        )
+
+        self.assertEqual(seen, [[True, False], [False, False], [False, True]])
+
+
 class GeometryOptInTest(ArrowRouteTestCase):
     def geo_frame(self):
         gpd = __import__("pytest").importorskip("geopandas")

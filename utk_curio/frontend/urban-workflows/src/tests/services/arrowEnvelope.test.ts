@@ -93,6 +93,37 @@ describe("tableToEnvelope", () => {
         expect(envelope.data.tags).toEqual(["not json"]);
     });
 
+    it("reads a bare NaN or Infinity in an encoded cell as null, as the JSON path does", () => {
+        // The store keeps a list cell as Python's json.dumps writes it, and
+        // the JSON route sends each such number as null
+        // (test_arrow_artifact_route.py reads the same texts on both routes).
+        const table = roundTrip({
+            ratios: ["[1.0, Infinity]", '["Infinity", -Infinity]', '{"a": NaN, "b": "NaN"}'],
+        });
+
+        const envelope = tableToEnvelope(table, {
+            ...HEADERS,
+            "X-Curio-Encoded-Object-Columns": "ratios",
+        });
+
+        expect(envelope.data.ratios).toEqual([
+            [1, null],
+            ["Infinity", null],
+            { a: null, b: "NaN" },
+        ]);
+    });
+
+    it("leaves a text with a NaN token alone when it is not JSON", () => {
+        const table = roundTrip({ tags: ["NaN or Infinity"] });
+
+        const envelope = tableToEnvelope(table, {
+            ...HEADERS,
+            "X-Curio-Encoded-Object-Columns": "tags",
+        });
+
+        expect(envelope.data.tags).toEqual(["NaN or Infinity"]);
+    });
+
     it("carries the schema the JSON envelope sends as `schema`", () => {
         // vegaBehavior reads this to choose a starter spec.
         const table = roundTrip({ n: Int32Array.from([1]) });
