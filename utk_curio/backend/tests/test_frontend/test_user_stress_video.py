@@ -96,8 +96,7 @@ from .test_feature_tour_video import (  # noqa: E402
     AGENT_BUILDER,
     AGENT_CONNECTION,
     Ctx,
-    LLM_API_KEY,
-    LLM_BASE_URL,
+    LIVE_PROVIDER,
     LLM_MODEL,
     _add_agent,
     _center_on,
@@ -1527,19 +1526,20 @@ class TestSessionExtending:
 
         with s.step("Add an LLM configuration in API Settings",
                     "Curio ships no endpoint; nothing AI works until this is set."):
-            if not LLM_API_KEY:
+            if not LIVE_PROVIDER:
                 s.record(
                     "absent",
-                    "no LLM key was configured, so the agent surfaces cannot be "
-                    "exercised for real",
+                    "no LLM endpoint and key were configured, so the agent "
+                    "surfaces cannot be exercised for real",
                     severity="warning",
                     detail_full=(
-                        "put a key in .curio/tour-provider.json or "
-                        "CURIO_TOUR_LLM_API_KEY"
+                        "put both in .curio/tour-provider.json, or set "
+                        "CURIO_TOUR_LLM_BASE_URL and CURIO_TOUR_LLM_API_KEY"
                     ),
                 )
             scene_api_settings(ctx)
-            s.note(f"provider configured: {LLM_BASE_URL} model={LLM_MODEL}")
+            s.note(f"provider configured: model={LLM_MODEL}" if LIVE_PROVIDER
+                   else "no provider configured")
 
         with s.step("Open a dataflow and build something worth packaging",
                     "A small transformation of my own."):
@@ -1842,8 +1842,8 @@ class TestSessionExtending:
             s.tour.type_into(
                 composer, "What does this node compute, in one sentence?", delay=25
             )
-            if not LLM_API_KEY:
-                s.note("no provider key; not sending the question")
+            if not LIVE_PROVIDER:
+                s.note("no provider endpoint and key; not sending the question")
                 _close_agent_panel(s)
                 return
             # Measured off the network, not off the transcript's shape. A turn
@@ -1887,8 +1887,8 @@ class TestSessionExtending:
                     f"the agent run returned HTTP {status}",
                     severity="bug",
                     detail_full=(
-                        f"POST .../run -> {status} after {elapsed} ms against "
-                        f"{LLM_BASE_URL} model={LLM_MODEL}"
+                        f"POST .../run -> {status} after {elapsed} ms on model "
+                        f"{LLM_MODEL}"
                     ),
                 )
             elif status is not None:

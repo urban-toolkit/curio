@@ -135,8 +135,11 @@ USER_PASSWORD = "curio-stress-2026"
 SHARED: dict = {}
 
 PROVIDER_FILE = os.path.join(REPO_ROOT, ".curio", "tour-provider.json")
-_DEFAULT_BASE_URL = "https://sage200.evl.uic.edu/"
 _DEFAULT_MODEL = "gemma4"
+#: What the API Settings form gets when no endpoint is configured, so the
+#: configuration still saves; ``.invalid`` never resolves, and no live turn
+#: runs then.
+_PLACEHOLDER_BASE_URL = "https://llm.example.invalid/v1"
 
 EXAMPLES = os.path.join(REPO_ROOT, "docs", "examples")
 DATAFLOWS = os.path.join(EXAMPLES, "dataflows")
@@ -215,21 +218,20 @@ def _present_modules(names) -> set[str]:
 def _load_provider() -> tuple[str, str, str]:
     """``(baseUrl, model, apiKey)`` from the local file, then env, then defaults.
 
-    Same contract as the feature tour's loader: the endpoint and model are not
-    secret and have defaults, the key is read from outside the repository so a
-    recording never requires a committed credential.
+    Same contract as the feature tour's loader: the endpoint and the key are
+    read from outside the repository, so neither is ever committed; only the
+    model has a default.
     """
     data: dict = {}
     try:
         with open(PROVIDER_FILE, encoding="utf-8") as handle:
             data = json.load(handle) or {}
     except FileNotFoundError:
-        pass  # no local file: the env and the defaults apply
+        pass  # no local file: the environment applies
     except (OSError, ValueError) as exc:
         log(f"[stress] ignoring unreadable {PROVIDER_FILE}: {exc}")
     return (
-        str(data.get("baseUrl") or os.environ.get("CURIO_TOUR_LLM_BASE_URL")
-            or _DEFAULT_BASE_URL),
+        str(data.get("baseUrl") or os.environ.get("CURIO_TOUR_LLM_BASE_URL") or ""),
         str(data.get("model") or os.environ.get("CURIO_TOUR_LLM_MODEL")
             or _DEFAULT_MODEL),
         str(data.get("apiKey") or os.environ.get("CURIO_TOUR_LLM_API_KEY") or ""),
@@ -237,6 +239,8 @@ def _load_provider() -> tuple[str, str, str]:
 
 
 LLM_BASE_URL, LLM_MODEL, LLM_API_KEY = _load_provider()
+#: Whether the live turns run: only with both an endpoint and a key.
+LIVE_PROVIDER = bool(LLM_BASE_URL and LLM_API_KEY)
 
 
 # ---------------------------------------------------------------------------
@@ -2090,11 +2094,11 @@ def chapter_agents(run: StressRun) -> None:
         editor.get_by_role("button", name="Custom", exact=True).first.click()
         page.wait_for_timeout(700)
         ai_field(page, "Label").fill("Stress provider")
-        tour.type_into(ai_field(page, "Base URL"), LLM_BASE_URL)
+        tour.type_into(ai_field(page, "Base URL"), LLM_BASE_URL or _PLACEHOLDER_BASE_URL)
         if LLM_API_KEY:
             ai_field(page, "API Key").fill(LLM_API_KEY)
-        else:
-            run.note("no provider key configured; the live turns will be skipped",
+        if not LIVE_PROVIDER:
+            run.note("no provider endpoint and key configured; the live turns will be skipped",
                      step="Configure the live provider", severity="warning")
         ai_field(page, "Model").fill(LLM_MODEL)
         run.snap("api-settings-filled")
@@ -2327,9 +2331,9 @@ def chapter_agents(run: StressRun) -> None:
             group.get_by_role("button").first.click()
             page.wait_for_timeout(900)
 
-    if not LLM_API_KEY:
-        with run.step("No provider key: the live turns are skipped", may_fail=True):
-            tour.say("No provider key configured",
+    if not LIVE_PROVIDER:
+        with run.step("No provider endpoint and key: the live turns are skipped", may_fail=True):
+            tour.say("No provider configured",
                      "The chat surfaces are recorded; the model is not called.",
                      hold=3000)
         return
