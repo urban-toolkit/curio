@@ -636,9 +636,10 @@ def _follow(run, frames, let_go_after=None):
     used goes back to the device (:func:`_give_back`). With *let_go_after*, a
     number of frames, it also lets go between two frames of each object it has
     not shown in the last *let_go_after* frames (:class:`_Sightings`), so the
-    objects it follows stop adding up over a long video. While it runs,
-    Transformers does not look for the kernels library
-    (:func:`_without_the_kernels_library`)."""
+    objects it follows stop adding up over a long video. While it runs, until
+    the generator ends or is closed, Transformers does not look for the
+    kernels library (:func:`_without_the_kernels_library`); :func:`_track`
+    closes it on every way out of its loop."""
     seen = _Frames(run, frames)
     session = run.processor.init_video_session(inference_device=run.device, dtype=run.dtype)
     session.processed_frames = seen
@@ -825,9 +826,12 @@ def _track(run, video, end):
         drawn.codec_context.time_base = MILLISECOND
         drawn.codec_context.max_b_frames = 0
         # SAM 3 holds each frame back until it has seen a few after it, so it
-        # can drop an object that was never really there.
-        with torch.inference_mode():
-            for index, found in _follow(run, frames, let_go_after):
+        # can drop an object that was never really there. _follow's generator
+        # holds the run's guard of the kernels library: it is closed on every
+        # way out of the loop, an error among them, which lets go of the guard
+        # whatever else still holds the generator.
+        with torch.inference_mode(), contextlib.closing(_follow(run, frames, let_go_after)) as following:
+            for index, found in following:
                 t_s = times[index]
                 for label, ids in found["prompt_to_obj_ids"].items():
                     label_of.update({object_id: label for object_id in ids})

@@ -62,8 +62,10 @@ CORE = (LANGUAGE_MODELS, WEB_SEARCH, OVERPASS, NOMINATIM, HUGGING_FACE)
 CURIO = "curio"
 DISCOVERY = "discovery"
 
-#: How long past its own limit an endpoint's listing is waited for: an SDK
-#: whose waits no timeout bounds (Gemini's) is let go then, as timed out.
+#: How long past its own limit an endpoint's listing is waited for: an SDK's
+#: timeout bounds each of its waits, not the whole listing, which several
+#: pages or an answer that trickles in can make longer, so a listing still
+#: running then is let go, as timed out.
 LISTING_GRACE_SECONDS = 5
 
 #: Each endpoint's listing thread, by the endpoint's place in the endpoint
