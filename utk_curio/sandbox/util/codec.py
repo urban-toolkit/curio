@@ -664,17 +664,23 @@ def _only_row_numbers(index):
     integers). A table read from a file numbers its rows from 0, and a
     filter, a sort, a slice or ``pd.concat`` of it leaves the numbers of
     the rows it kept. They say nothing about a row but where it was, so no
-    reader shows them, and the next node gets the rows numbered from 0."""
+    reader shows them, and the next node gets the rows numbered from 0.
+
+    Objects are judged by the labels they hold, not by the categories that
+    a category could hold: a category of integers beside a category of text
+    it does not use holds row numbers, as the file holds them."""
     if isinstance(index, pd.MultiIndex) or index.name is not None:
         return False
-    if isinstance(index, pd.CategoricalIndex):
-        index = index.categories
     dtype = index.dtype
+    if isinstance(dtype, pd.CategoricalDtype):
+        dtype = dtype.categories.dtype
     if isinstance(dtype, pd.SparseDtype):
         dtype = dtype.subtype
     if pd.api.types.is_integer_dtype(dtype):
         return True
-    return dtype == object and pd.api.types.infer_dtype(index, skipna=True) == "integer"
+    if dtype != object:
+        return False
+    return pd.api.types.infer_dtype(np.asarray(index, dtype=object), skipna=True) == "integer"
 
 
 def index_column_names(frame):
@@ -771,6 +777,10 @@ def _index_level_for_parquet(level):
     * A level of objects that a column holds as JSON
       (:func:`_object_column_needs_json_encoding`) goes as JSON text, as
       such a column does. JSON keeps the labels ``1`` and ``"1"`` apart.
+    * A level of objects with no value, as a filter that keeps no row
+      leaves, or whose values are all missing, goes as text. DuckDB types a
+      column of no value as integers, which every reader but the Arrow
+      route would take for row numbers (:func:`_only_row_numbers`).
     * Any other level goes as it is, as a column of its values does.
 
     A missing value goes as None.
@@ -780,6 +790,8 @@ def _index_level_for_parquet(level):
     if isinstance(level.dtype, pd.SparseDtype):
         level = level.sparse.to_dense()
     dtype = level.dtype
+    if dtype == object and not level.notna().any():
+        return level.astype("string"), False
     if str(dtype) == "geometry":
         return pd.Series(gpd.GeoSeries(level).to_wkt(), dtype=object), False
     if (
