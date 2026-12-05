@@ -139,23 +139,31 @@ def _first_parquet_rows(path: Path, limit: int) -> list[dict[str, Any]]:
     pandas' own ``to_parquet`` calls the column of a level with no name
     ``__index_level_0__``, which the preview shows as ``index``, and so
     the column of a level named as a column, which it shows as
-    ``level_0``. Row numbers, which no reader shows, are left out, so a
-    table with no columns, whose file holds only its row numbers
-    (``codec.holds_only_row_numbers``), gives rows that hold nothing."""
+    ``level_0``. A ``RangeIndex`` with a name, which pandas' own
+    ``to_parquet`` keeps in the key alone, comes first too, from its start,
+    stop and step (``codec.stored_range_level``). Row numbers, which no
+    reader shows, are left out, so a table with no columns, whose file
+    holds only its row numbers (``codec.holds_only_row_numbers``), gives
+    rows that hold nothing."""
     import pyarrow.parquet as pq
 
-    from utk_curio.sandbox.util.codec import holds_only_row_numbers, stored_index_columns
+    from utk_curio.sandbox.util.codec import holds_only_row_numbers, stored_index_columns, stored_range_level
     from utk_curio.sandbox.util.parsers import arrow_page_batch, arrow_page_schema
 
     with open(path, "rb") as handle:
         parquet_file = pq.ParquetFile(handle)
-        if holds_only_row_numbers(parquet_file.schema_arrow):
+        schema = parquet_file.schema_arrow
+        if holds_only_row_numbers(schema):
             return [{} for _ in range(min(parquet_file.metadata.num_rows, limit))]
-        index = stored_index_columns(parquet_file.schema_arrow)
+        index = stored_index_columns(schema)
+        range_level = stored_range_level(schema, parquet_file.metadata.num_rows)
         batch = next(parquet_file.iter_batches(batch_size=limit), None)
         if batch is None:
             return []
         rows = arrow_page_batch(batch, arrow_page_schema(batch.schema)).to_pylist()[:limit]
+    if range_level is not None:
+        name, labels = range_level
+        return [{name: label, **row} for label, row in zip(labels, rows)]
     if not index:
         return rows
     return [

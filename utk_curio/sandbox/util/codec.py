@@ -869,6 +869,29 @@ def stored_index_columns(schema):
     return _stored_index(schema)[1]
 
 
+def stored_range_level(schema, rows):
+    """``(name, labels)`` of the ``RangeIndex`` with a name that pandas' own
+    ``to_parquet`` keeps in the ``pandas`` key alone, in no column, of the
+    file whose Arrow schema is *schema* and which holds *rows* rows: the
+    name the page shows it as (:func:`_index_names_shown`), and its labels,
+    a ``range``. None when the key keeps no such index: pyarrow reads a
+    ``RangeIndex`` with no name as row numbers, and leaves out one whose
+    length is not the file's. The writer keeps a ``RangeIndex`` with a name
+    as a column (:func:`_index_as_stored`), so only a file another writer
+    made holds one, such as a file uploaded to the Data Catalog."""
+    key = _pandas_key(schema)
+    named = None if key is None else key.get("index_columns")
+    if not isinstance(named, list) or len(named) != 1 or not isinstance(named[0], dict):
+        return None
+    kept = named[0]
+    bounds = [kept.get(part) for part in ("start", "stop", "step")]
+    if kept.get("kind") != "range" or not isinstance(kept.get("name"), (str, int, float, bool)):
+        return None
+    if not all(type(bound) is int for bound in bounds) or bounds[2] == 0 or len(range(*bounds)) != rows:
+        return None
+    return _index_names_shown([kept["name"]], list(schema.names))[0], range(*bounds)
+
+
 def stored_index_levels(schema):
     """``(levels, resettable)`` of the plain table whose file has the Arrow
     schema *schema*, from the file's ``pandas`` key, with no row read: the
