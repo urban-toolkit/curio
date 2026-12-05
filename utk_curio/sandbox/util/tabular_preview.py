@@ -233,6 +233,23 @@ def load_parquet_frame(path: Path) -> tuple[Any, int]:
     return frame, len(frame)
 
 
+def _stored_levels(path: Path):
+    """The index levels of the plain table at *path* as its file stores them
+    (``codec.stored_index_levels``), which a page of its rows cannot tell.
+    None for a geo table, whose preview shows no index
+    (:func:`load_parquet_frame`), and for a file whose schema or key does
+    not read: the page is judged by itself then."""
+    import pyarrow.parquet as pq
+
+    from utk_curio.sandbox.util.codec import stored_index_levels
+
+    try:
+        schema = pq.read_schema(path)
+        return None if b"geo" in (schema.metadata or {}) else stored_index_levels(schema)
+    except Exception:  # noqa: BLE001 - a schema or key that does not read: the page is judged by itself
+        return None
+
+
 def preview_parquet_file(
     path: Path,
     *,
@@ -242,13 +259,18 @@ def preview_parquet_file(
 ) -> tuple[list[dict[str, Any]], int, dict[str, Any]]:
     """Read a parquet page and serialize with ``parseOutput``. *rows_of*, when
     given, makes the page's rows what it returns for them: a collection's
-    index, as node code gets it (``collections.collection_rows``)."""
+    index, as node code gets it (``collections.collection_rows``). Any other
+    page shows the index levels its file stores (:func:`_stored_levels`):
+    the first page of an index with no name of 50 numbers, then ``'a'``,
+    holds only numbers, which a page judged by itself takes for row
+    numbers."""
     frame, total_rows = load_parquet_frame(path)
     if offset >= total_rows:
         page = frame.iloc[0:0]
     else:
         page = frame.iloc[offset : offset + row_limit]
     if rows_of is not None:
-        page = rows_of(page.copy())
-    parsed = parseOutput(page)
+        parsed = parseOutput(rows_of(page.copy()))
+    else:
+        parsed = parseOutput(page, _stored_levels(path))
     return rows_from_parse_output(parsed), total_rows, parsed
