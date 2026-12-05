@@ -1886,8 +1886,9 @@ def model_listing_outcome(config: ProviderConfig, *, seconds: float) -> service_
 
     Read by what failed, its kind and the status it carries, never its text,
     which can name the endpoint's address: Offline with that status, timed
-    out or no answer; Query issue for an answer the SDK could not read, or a
-    list of no models."""
+    out or no answer (:func:`_unanswered`); Query issue for an answer the
+    SDK could not read, a request the HTTP library would not send as it was,
+    or a list of no models."""
     try:
         models = list_provider_models(config, timeout=seconds, max_retries=0)
     except ModelListingUnavailable as exc:
@@ -1911,19 +1912,33 @@ def _listing_outcome(cause: BaseException | None) -> service_checks.Outcome:
         return service_checks.offline(service_checks.TIMED_OUT)
     if _unanswered(cause):
         return service_checks.offline(service_checks.NO_ANSWER)
-    # Neither a status nor a network failure: an answer the SDK could not read.
+    # Neither a status nor a failure to get an answer: an answer the SDK
+    # could not read, or a request the HTTP library would not send as it was.
     return service_checks.query_issue(service_checks.UNREADABLE)
 
 
+#: The kinds of the HTTP library's own errors (``httpx2``'s, which Gemini's
+#: SDK raises as they are) that say the endpoint gave no answer, by name: a
+#: connection that could not be made or that dropped while it was written or
+#: read (``NetworkError``), a server that closed it before a whole answer
+#: (``RemoteProtocolError``), and a proxy that could not reach the server
+#: (``ProxyError``). A request the library refused to send as it was, its
+#: own fault (``LocalProtocolError``, ``UnsupportedProtocol``), is none.
+_NO_ANSWER_KINDS = frozenset({"NetworkError", "RemoteProtocolError", "ProxyError"})
+
+
 def _unanswered(exc: BaseException) -> bool:
-    """Whether *exc*, or a failure it was raised from, says the endpoint was
-    not reached: an OS error (a refused connection, a name that does not
-    resolve) or an SDK's connection error, by the names of its kinds."""
+    """Whether *exc*, or a failure it was raised from, says the endpoint gave
+    no answer: an OS error (a refused connection, a name that does not
+    resolve), an SDK's connection error, or an HTTP library's error of
+    :data:`_NO_ANSWER_KINDS`, by the names of its kinds."""
     seen: set[int] = set()
     cause: BaseException | None = exc
     while cause is not None and id(cause) not in seen:
         seen.add(id(cause))
-        if isinstance(cause, OSError) or any("Connect" in kind.__name__ for kind in type(cause).__mro__):
+        if isinstance(cause, OSError) or any(
+            "Connect" in kind.__name__ or kind.__name__ in _NO_ANSWER_KINDS for kind in type(cause).__mro__
+        ):
             return True
         cause = cause.__cause__ or cause.__context__
     return False
