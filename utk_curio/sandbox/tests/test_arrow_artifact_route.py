@@ -650,6 +650,37 @@ class NonFiniteCellsTest(ArrowRouteTestCase):
         self.assertEqual(back.geometry.is_empty.tolist(), [False, False])
         self.assertEqual(back.geometry.isna().tolist(), [True, False])
 
+    def test_a_geometry_in_any_column_with_an_infinite_coordinate_goes_as_null(self):
+        """A shapely geometry in an ``object`` column, of a table or of a
+        GeoDataFrame, and a secondary geometry column labelled with a
+        number: each holds geometries, so one with an infinite coordinate
+        goes as null, as in a geometry column labelled with text."""
+        import geopandas as gpd
+        from shapely.geometry import Point
+
+        table = pd.DataFrame({
+            "n": [1, 2],
+            "where": pd.Series([Point(float("inf"), 0), Point(1, 1)], dtype=object),
+        })
+
+        sent = parsers.parseOutput(table)
+
+        self.assertEqual(sent["data"]["where"], [None, {"type": "Point", "coordinates": [1.0, 1.0]}])
+
+        frame = gpd.GeoDataFrame({
+            "n": [1, 2],
+            "geometry": [Point(0, 0), Point(1, 1)],
+            "where": pd.Series([Point(float("inf"), 0), Point(3, 3)], dtype=object),
+            5: gpd.GeoSeries([Point(2, 2), Point(float("-inf"), 1)]),
+        }, crs="EPSG:4326")
+
+        sent = parsers.parseOutput(frame)
+
+        self.assertEqual([feature["properties"] for feature in sent["data"]["features"]], [
+            {"n": 1, "where": None, "5": {"type": "Point", "coordinates": [2.0, 2.0]}},
+            {"n": 2, "where": {"type": "Point", "coordinates": [3.0, 3.0]}, "5": None},
+        ])
+
     def test_a_dict_kept_with_a_bare_infinity_goes_as_null(self):
         """A list or dict output kept before its writer scrubbed it
         (``_write_json_artifact``, 2026-06-23) holds a bare ``Infinity``,
