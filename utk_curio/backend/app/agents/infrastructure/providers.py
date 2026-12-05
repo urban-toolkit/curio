@@ -1310,9 +1310,10 @@ def _openai_whole_turn(config, messages, max_output_tokens, usage_out, tools, to
 
 
 def _finished(finish: dict, started: float) -> None:
-    """Raise :class:`ReplyCutShort` for an OpenAI-compatible stream, begun at
-    *started*, that ended with no finish reason (*finish*, as
-    :func:`_openai_events` filled it)."""
+    """Raise :class:`ReplyCutShort` for an OpenAI-compatible or a Gemini
+    stream, begun at *started*, that ended with no finish reason (*finish*,
+    as its reader filled it: :func:`_openai_events`, or :func:`_one_stream`
+    for Gemini)."""
     if not finish.get("reason"):
         raise ReplyCutShort(agent_text.message(
             "turn.reply-cut-short", seconds=f"{time.monotonic() - started:.0f}"))
@@ -1599,9 +1600,10 @@ def stream_chat_turn(
     Same provider dispatch and message handling. Callers that stop iterating
     close the underlying provider stream. A refusal of the offered tools raises
     :class:`NativeToolsRefused`, which an endpoint gives before any event. An
-    OpenAI-compatible stream that ends with no finish reason raises
-    :class:`ReplyCutShort` after its last event, and one whose server stops
-    sending raises :class:`ServerStoppedSending`. A Gemini stream Gemini
+    OpenAI-compatible or a Gemini stream that ends with no finish reason
+    raises :class:`ReplyCutShort` after its last event, and an
+    OpenAI-compatible one whose server stops sending raises
+    :class:`ServerStoppedSending`. A Gemini stream Gemini
     stopped for another reason than the reply's end or the output cap raises
     :class:`ReplyWithheld` after its last event, as a whole turn raises it.
 
@@ -1683,6 +1685,7 @@ def _one_stream(config, messages, max_output_tokens, usage_out, tools, tool_choi
         asked = _gemini_config(messages, max_output_tokens, tools, tool_choice)
         calls: list = []
         reason = ""
+        started = time.monotonic()
         # The client stays open while its stream is read, and closes it when
         # its reader stops.
         with _gemini_client(config, GEMINI_WAIT_S) as client:
@@ -1700,10 +1703,13 @@ def _one_stream(config, messages, max_output_tokens, usage_out, tools, tool_choi
                     yield text
                 if tools:
                     calls.extend(_gemini_calls(chunk, tools))
-        finish["reason"] = reason
+        # A finish reason the API leaves unspecified is none at all.
+        finish["reason"] = "" if reason == "FINISH_REASON_UNSPECIFIED" else reason
         yield from calls
-        # Stopped by Gemini, it is only a part of the reply: it raises after
-        # its last piece, as an OpenAI-compatible stream cut short does.
+        # Ended with no finish reason, it was cut short; stopped by Gemini, it
+        # is only a part of the reply. Either raises after its last piece, as
+        # an OpenAI-compatible stream cut short does.
+        _finished(finish, started)
         _gemini_stopped(reason)
     else:  # openai_compatible (default)
         started = time.monotonic()
