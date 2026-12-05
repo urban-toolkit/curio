@@ -101,11 +101,16 @@ def parse_input_slots(raw) -> tuple[int, ...] | None:
     return slots if all(0 <= s <= 255 for s in slots) else None
 
 
-def _names_its_output(req_input: dict) -> bool:
-    """Whether *req_input* names the stored output it was read from: a
-    ``filename`` or a ``path`` that is not blank, as ``executionInputRef``
-    (``utils/flowOutputRef.ts``) tells one."""
-    return any(isinstance(req_input.get(key), str) and req_input[key].strip() for key in ('filename', 'path'))
+def _named_output(req_input: dict) -> str | None:
+    """The stored output *req_input* names it was read from: its
+    ``filename``, else its ``path``, the first that is not blank, as
+    ``executionInputRef`` (``utils/flowOutputRef.ts``) tells one; None when
+    it names none."""
+    for key in ('filename', 'path'):
+        name = req_input.get(key)
+        if isinstance(name, str) and name.strip():
+            return name
+    return None
 
 
 def parse_input_ref(req_input: dict | None) -> dict:
@@ -114,16 +119,21 @@ def parse_input_ref(req_input: dict | None) -> dict:
     An input that names its stored output is read by that name, whatever it
     also holds inline, as a play posts it (``executionInputRef``): a Data
     Pool's several layers read from one artifact name it, and a run on the
-    server that reuses the pool's output hands them on inline beside it. An
+    server that reuses the pool's output hands them on inline beside it. A
+    ``filename`` names it before a ``path``, unless it is blank. An
     ``outputs`` bundle that names none is its ``data``, read element by
-    element. A reference that names no type (an output a dataflow saved
-    before outputs carried theirs restores as its path alone) is read by its
-    path, as any is."""
+    element, which must be a list (:func:`outputs_data_problem`). A reference
+    that names no type (an output a dataflow saved before outputs carried
+    theirs restores as its path alone) is read by its path, as any is."""
     result = {'path': '', 'dataType': ''}
     if not req_input:
         return result
     data_type = req_input.get('dataType') or ''
-    if data_type == 'outputs' and 'data' in req_input and not _names_its_output(req_input):
+    name = _named_output(req_input)
+    if name is not None:
+        result['path'] = name
+        result['dataType'] = data_type if data_type != 'outputs' else 'file'
+    elif data_type == 'outputs' and 'data' in req_input:
         result['path'] = req_input['data']
         result['dataType'] = 'outputs'
     elif 'filename' in req_input:
@@ -251,10 +261,29 @@ def inline_rows_problem(run: "NodeRun", *, language: str) -> str | None:
     raw = run.input
     if not isinstance(raw, dict) or 'data' not in raw or raw.get('dataType') == 'outputs':
         return None
-    if _names_its_output(raw):
+    if _named_output(raw) is not None:
         return None
     read = (input_names_read if language == 'python' else input_names_read_js)(run.code or '')
     return INLINE_ROWS_MESSAGE.format(name=input_name(read[0])) if read else None
+
+
+#: What a run answers when its input says it holds several inputs but its
+#: ``data`` is no list of them (:func:`outputs_data_problem`).
+OUTPUTS_DATA_MESSAGE = (
+    "This node's input says it holds several inputs, but its data is not a list of them, "
+    "so this node does not run."
+)
+
+
+def outputs_data_problem(raw) -> str | None:
+    """:data:`OUTPUTS_DATA_MESSAGE` when *raw*, a run's input, is an
+    ``outputs`` bundle that names no stored output and whose ``data`` is no
+    list, which no run reads as several inputs; None otherwise."""
+    if not isinstance(raw, dict) or raw.get('dataType') != 'outputs' or 'data' not in raw:
+        return None
+    if _named_output(raw) is not None or isinstance(raw['data'], list):
+        return None
+    return OUTPUTS_DATA_MESSAGE
 
 
 def _foreign_wrapped(dataflow_id: str | None, wrapped: list[str] | None, saved_inputs: dict) -> bool:
@@ -1146,10 +1175,10 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
     label = _LABELS[language]
     tag = label.lstrip('/')
     input_ref = parse_input_ref(run.input)
-    inline_rows = inline_rows_problem(run, language=language)
-    if inline_rows:
+    refused = outputs_data_problem(run.input) or inline_rows_problem(run, language=language)
+    if refused:
         return {
-            'stdout': [], 'stderr': inline_rows, 'input': input_ref,
+            'stdout': [], 'stderr': refused, 'input': input_ref,
             'output': {'path': '', 'dataType': 'str'},
         }, 200
     access = _input_access(user, session_token, run, input_ref)

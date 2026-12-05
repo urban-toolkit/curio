@@ -6,7 +6,8 @@ output. A Python or JavaScript node behind it used to fail with "nothing
 arrived on input circle 0 ... Check the nodes feeding this one", though the
 node feeding it had run. The run now names the cause and asks nothing of the
 sandbox. A bundle of several inputs is read either way, and a reference or
-code that reads no input is not this case.
+code that reads no input is not this case. A bundle whose data is no list of
+inputs is refused the same way.
 """
 
 from unittest import mock
@@ -59,3 +60,21 @@ def test_the_run_answers_with_the_message_and_never_asks_the_sandbox():
     assert status == 200
     assert reply["stderr"].startswith("This node's code reads `input_0`, but the node feeding it handed on its rows")
     assert reply["output"] == {"path": "", "dataType": "str"}
+
+
+def test_a_bundle_whose_data_is_no_list_is_refused_and_never_asks_the_sandbox():
+    """An input that says it holds several inputs (``outputs``) but whose
+    ``data`` is no list of them names nothing a run reads."""
+    for data in ("1792169042468_bd44c99d", {"path": "1792169042468_bd44c99d"}, 7, None):
+        with mock.patch.object(node_exec, "sandbox_request") as sandbox:
+            reply, status = node_exec._execute(
+                None, "a-token", _run("    return input_0\n", {"dataType": "outputs", "data": data}), language="python",
+            )
+
+        sandbox.assert_not_called()
+        assert status == 200
+        assert reply["stderr"] == (
+            "This node's input says it holds several inputs, but its data is not a list of them, "
+            "so this node does not run."
+        ), data
+        assert reply["output"] == {"path": "", "dataType": "str"}
