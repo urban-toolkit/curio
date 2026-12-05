@@ -2057,8 +2057,9 @@ def test_sam3_never_asks_the_hugging_face_hub_for_a_kernel(weights, catalog_copy
     session holding a whole clip, asks the stand-in for cv-utils
     (:class:`_Hub`), so the stand-in is what Transformers calls. Then SAM 3
     runs through a clip as Track Objects runs it, then through a session
-    holding a whole clip, and asks the Hub for nothing; and Transformers has
-    still looked for nothing after."""
+    holding a whole clip, each frame's output post-processed as the frames
+    test reads it, and asks the Hub for nothing; and Transformers has still
+    looked for nothing after."""
     import torch
     from PIL import Image
 
@@ -2080,12 +2081,17 @@ def test_sam3_never_asks_the_hugging_face_hub_for_a_kernel(weights, catalog_copy
         processor = module.Sam3VideoProcessor.from_pretrained(model.path, local_files_only=True)
 
         def through_a_whole_clip(sam3):
-            """*sam3* through a session holding the whole clip: the frames it
-            handed back."""
+            """*sam3* through a session holding the whole clip, each frame's
+            output post-processed, outside any guard, as the frames test
+            reads it: the frames it handed back."""
+            handed_back = []
             with torch.inference_mode():
                 whole = processor.init_video_session(video=frames, inference_device="cpu", dtype=torch.float32)
                 processor.add_text_prompt(whole, TWO_LABELS)
-                return [output.frame_idx for output in sam3.propagate_in_video_iterator(inference_session=whole)]
+                for output in sam3.propagate_in_video_iterator(inference_session=whole):
+                    processor.postprocess_outputs(whole, output)
+                    handed_back.append(output.frame_idx)
+            return handed_back
 
         theirs = module.TransformersSam3VideoModel.from_pretrained(model.path, local_files_only=True).eval()
         try:
