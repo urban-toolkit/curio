@@ -913,10 +913,13 @@ def _gemini_resent(send, waits: tuple | None = None):
 
 def _gemini_waits(max_retries: int | None) -> tuple:
     """The waits before each new try of a Gemini request its server turned
-    down at once as busy (:func:`_gemini_resent`): :data:`_RESEND_WAITS_S`,
-    or *max_retries* waits when a caller names how often to ask again, as
-    the OpenAI and Anthropic SDKs take ``max_retries``, the last of
-    :data:`_RESEND_WAITS_S` for each try past them."""
+    down at once as busy, with a 503 (:func:`_gemini_resent`):
+    :data:`_RESEND_WAITS_S`, or *max_retries* waits when a caller names how
+    often to ask again, the last of :data:`_RESEND_WAITS_S` for each try past
+    them. A 503 is the one answer Gemini's request is sent again for, where
+    the OpenAI and Anthropic SDKs' own ``max_retries`` also sends theirs again
+    after a 408, 409 or 429, any other 5xx, a refused or dropped connection,
+    or a timeout."""
     if max_retries is None:
         return _RESEND_WAITS_S
     return tuple(_RESEND_WAITS_S[min(at, len(_RESEND_WAITS_S) - 1)] for at in range(max(0, max_retries)))
@@ -1818,9 +1821,13 @@ def list_provider_models(config: ProviderConfig, *, timeout: float = 20.0,
     (#241) - both SDKs have had a models endpoint for some time.
 
     *timeout* bounds each wait of the listing, whichever the provider, and
-    *max_retries*, when given, how often a listing its server turned down is
-    asked again: otherwise the OpenAI and Anthropic SDKs' own retries, and
-    Gemini's resends of a 503 (:func:`_gemini_waits`).
+    *max_retries*, when given, how often a listing is asked again: by the
+    OpenAI and Anthropic SDKs' own retries, after a 408, 409 or 429, a 5xx, a
+    refused or dropped connection or a timeout; for Gemini, only after a 503,
+    the server turning it down at once as busy (:func:`_gemini_waits`).
+    Without it, those SDKs retry as they do by default, and a Gemini listing
+    turned down with a 503 is sent again after each wait of
+    :data:`_RESEND_WAITS_S`.
 
     Raises :class:`ModelListingUnavailable` when the endpoint cannot answer. The
     caller decides what to do about that; ``model_catalog`` holds the fallback.
