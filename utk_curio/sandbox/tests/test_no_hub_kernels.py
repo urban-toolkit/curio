@@ -8,9 +8,9 @@ fail on a stack without internet access, and anywhere run code Curio never
 checked. So every process node code runs in starts with
 ``USE_HUB_KERNELS=NO``, whatever the environment it starts from held: the
 sandbox server, which runs every node itself when isolation is off, as the
-launcher starts it; the zygote, whose environment every isolated node
-inherits (``test_isolation_linux.py`` reads it inside one); and a JavaScript
-run's Node.
+launcher starts it and as it is started by hand; the zygote, whose
+environment every isolated node inherits (``test_isolation_linux.py`` reads
+it inside one); and a JavaScript run's Node.
 
 Then a model loads in a fresh interpreter started with the sandbox server's
 environment, and in one started with the zygote's, and Transformers asks the
@@ -23,11 +23,14 @@ layer, so the guard alone would see nothing. The same load with the switch
 turned on asks, which shows the stand-ins catch what they are meant to.
 """
 
+import contextlib
 import json
 import os
+import socket
 import subprocess
 import sys
 import textwrap
+import time
 
 import pytest
 
@@ -64,6 +67,97 @@ def test_the_sandbox_server_starts_with_no_kernels_from_the_hub(monkeypatch, hel
         f"the launcher starts the sandbox server with {SWITCH}={env.get(SWITCH)!r} when its own "
         f"environment holds {held!r}; Transformers 5.25 and later then fetch kernels from the "
         "Hugging Face Hub for a model a node loads onto a GPU"
+    )
+
+
+#: Node code that prints what it reads of the switch.
+READS_THE_SWITCH = "import os\nprint('SWITCH ' + str(os.environ.get('USE_HUB_KERNELS')))\nreturn 0\n"
+
+
+def _free_port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def _log_tail(path, lines=40):
+    try:
+        return "\n".join(path.read_text(errors="replace").splitlines()[-lines:])
+    except OSError:
+        return ""
+
+
+@contextlib.contextmanager
+def _started_by_hand(env, log_path):
+    """A sandbox server started as ``python -m utk_curio.sandbox.server``,
+    from a shell holding *env*: its URL, once it answers ``/live``. It is
+    stopped at the end."""
+    import requests
+
+    url = f"http://127.0.0.1:{env['FLASK_SANDBOX_PORT']}"
+    with open(log_path, "wb") as log:
+        server = subprocess.Popen(
+            [sys.executable, "-m", "utk_curio.sandbox.server"],
+            cwd=REPO_ROOT, env=env, stdout=log, stderr=subprocess.STDOUT,
+        )
+        try:
+            deadline = time.monotonic() + 180
+            while True:
+                assert server.poll() is None, (
+                    f"the sandbox exited with {server.returncode} as it started:\n{_log_tail(log_path)}")
+                with contextlib.suppress(requests.RequestException):
+                    if requests.get(f"{url}/live", timeout=2).ok:
+                        break
+                assert time.monotonic() < deadline, f"the sandbox never answered /live:\n{_log_tail(log_path)}"
+                time.sleep(0.25)
+            yield url
+        finally:
+            server.terminate()
+            try:
+                server.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                server.kill()
+                server.wait(timeout=10)
+
+
+@pytest.mark.parametrize("held", [None, "YES"], ids=["unset", "YES"])
+def test_a_sandbox_started_by_hand_runs_its_nodes_with_no_kernels_from_the_hub(held, tmp_path):
+    """A sandbox started by hand, as ``python -m utk_curio.sandbox.server``
+    (``docs/ONBOARDING.md``), runs every node itself when isolation is off, a
+    local start's default, in the environment its shell gave it. Node code
+    run there reads the switch off, whatever the shell held: the server turns
+    it off as it starts, however it is started.
+
+    Before, only the launcher turned it off, in the environment it starts
+    the server with, so a sandbox started by hand ran its nodes with the
+    shell's switch: unset, on which Transformers 5.25 and later kernelize a
+    model as they load it, or ``YES``."""
+    import requests
+
+    env = {name: value for name, value in os.environ.items() if name not in (SWITCH, "CURIO_SANDBOX_TOKEN")}
+    if held is not None:
+        env[SWITCH] = held
+    env.update({
+        "FLASK_SANDBOX_HOST": "127.0.0.1", "FLASK_SANDBOX_PORT": str(_free_port()), "FLASK_USE_RELOADER": "0",
+        "CURIO_ISOLATION": "off", "CURIO_NO_AUTH": "1",
+        "CURIO_LAUNCH_CWD": str(tmp_path), "CURIO_SHARED_DATA": str(tmp_path / "data"),
+        "PYTHONPATH": REPO_ROOT, "PYTHONUNBUFFERED": "1",
+    })
+
+    with _started_by_hand(env, tmp_path / "sandbox.log") as url:
+        answer = requests.post(f"{url}/exec", json={
+            "code": textwrap.indent(READS_THE_SWITCH, "    "), "file_path": "", "nodeType": "PYTHON_COMPUTATION",
+            "dataType": "", "session_id": "no-hub-kernels", "save_dataset": False,
+        }, timeout=300)
+
+    assert answer.status_code == 200, f"/exec answered {answer.status_code}: {answer.text[-2000:]}"
+    ran = answer.json()
+    assert ran.get("stderr") == "", f"the node failed: {ran.get('stderr')}"
+    read = [line.strip()[len("SWITCH "):] for line in ran.get("stdout") or [] if line.strip().startswith("SWITCH ")]
+    assert read == [OFF], (
+        f"node code in a sandbox started by hand, from a shell holding {SWITCH}={held!r}, reads {read}, not "
+        f"[{OFF!r}]: Transformers 5.25 and later then fetch kernels from the Hugging Face Hub for a model it "
+        "loads onto a GPU"
     )
 
 
