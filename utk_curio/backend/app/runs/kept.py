@@ -210,6 +210,22 @@ def input_identity(raw) -> dict:
     return {"path": path, "dataType": ref["dataType"]}
 
 
+def holds_inline(raw) -> bool:
+    """Whether *raw*, a step's input, is an ``outputs`` input that holds a
+    value of its own rather than naming a stored output: an element that is
+    no reference (``stored_inputs.is_ref``), such as a layer a Data Pool of
+    several sources hands on, or a ``data`` that is no list. A step's key
+    holds only the names its input reads (:func:`input_identity`), so no
+    output of a run of such an input is kept, and none is reused for it."""
+    from utk_curio.backend.app.execution import node_exec
+    from utk_curio.sandbox.util.stored_inputs import is_ref
+
+    ref = node_exec.parse_input_ref(raw)
+    if ref["dataType"] != "outputs":
+        return False
+    return not isinstance(ref["path"], list) or not all(is_ref(element) for element in ref["path"])
+
+
 def step_key(*, packages: str, node_type: str, engine: str, code: str, input_ref, input_slots, datasets) -> str:
     """The key a step's output is kept under: everything that made it. Its
     code as sent, the values written in; its inputs, which are saved outputs

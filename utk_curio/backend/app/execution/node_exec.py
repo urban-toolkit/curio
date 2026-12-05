@@ -927,12 +927,18 @@ def _input_access(user, session_token, run: NodeRun, input_ref: dict) -> _InputA
     saved_inputs = resolve_saved_inputs(names, run.dataflow_id)
     # What a wrapper among the inputs names is read for the run too, so it is
     # resolved and checked as the inputs are. A run whose wrapper the sandbox
-    # cannot describe is not kept.
+    # cannot describe is not kept, nor is one whose input holds a value of its
+    # own, which its key does not hold (``kept.holds_inline``).
+    from utk_curio.backend.app.runs import kept
+
     wrapped = wrapped_input_names(user, run, input_ref, saved_inputs, kept_on=kept_on)
     names += [name for name in wrapped or [] if name not in names]
     if wrapped:
         saved_inputs = {**resolve_saved_inputs(wrapped, run.dataflow_id), **saved_inputs}
-    kept_run = None if wrapped is None else _kept_run(user, run, names, saved_inputs, kept_on=kept_on)
+    kept_run = (
+        None if wrapped is None or kept.holds_inline(run.input)
+        else _kept_run(user, run, names, saved_inputs, kept_on=kept_on)
+    )
     if kept_run is None:
         saved_inputs = {
             **saved_inputs,

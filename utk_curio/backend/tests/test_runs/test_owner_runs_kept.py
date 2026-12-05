@@ -459,6 +459,24 @@ def test_a_raster_held_inline_from_an_output_the_dataflow_did_not_keep_runs_in_t
     assert sandbox["runs"]["c"]["session_id"] == token
 
 
+def test_a_raster_held_inline_is_read_under_the_session_that_kept_its_output(client, user_and_token, sandbox):
+    """A run whose input holds a value of its own is not kept
+    (``kept.holds_inline``): it reads in the caller's session, and the
+    output the dataflow kept that a raster held inline was read from is
+    named with the session that made it, as an input's is."""
+    user, token = user_and_token
+    project_id = create_project(client, token, name="A pool of two sources")
+    _play(client, token, project_id, "a")
+    kept_session = sandbox["runs"]["a"]["session_id"]
+
+    _play_on(client, token, project_id, "c", {"dataType": "outputs", "data": [_pool_raster("art-a"), POOL_LAYER]})
+
+    run = sandbox["runs"]["c"]
+    assert run["session_id"] == token
+    assert run["saved_paths"] == {"art-a": {"session": kept_session}}
+    assert KeptStepOutput.query.filter_by(project_id=project_id, node_id="c").count() == 0
+
+
 @pytest.mark.parametrize("route", ["/get", "/get-preview", "/raster"])
 def test_the_owners_sign_in_reads_a_kept_output_on_the_routes_that_name_no_dataflow(
     client, db, user_and_token, sandbox, route,
