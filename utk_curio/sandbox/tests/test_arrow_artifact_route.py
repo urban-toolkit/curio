@@ -574,13 +574,16 @@ class IndexColumnsTest(ArrowRouteTestCase):
 
     def level_cases(self):
         """``{label: (frame, levels, resettable)}``: each table of
-        :meth:`tables`, a level whose name clashes with a column's, and an
-        index of numbers and text with no name, with the index levels both
-        routes name (``levels``) and those of them that the next node's
+        :meth:`tables`, a level whose name clashes with a column's or with
+        another level's, levels named by numbers, and an index of numbers
+        and text with no name, with the index levels both routes name
+        (``levels``) and those of them that the next node's
         ``reset_index()`` turns into a column of exactly that name
         (``resettable``): none when it raises."""
         trips = self.trips()
         tables = self.tables()
+        two_ks = trips.set_index(["borough", "mode"])
+        two_ks.index = two_ks.index.set_names(["k", "k"])
         cases = {label: (frame, [], []) for label, (frame, _columns, _next) in tables.items()}
         cases.update({
             "a named index": (tables["a named index"][0], ["borough"], ["borough"]),
@@ -614,6 +617,12 @@ class IndexColumnsTest(ArrowRouteTestCase):
             # reset_index() raises: the second level is named n, a column.
             "a level beside one named as a column": (
                 trips.set_index(["borough", trips["mode"].rename("n")]), ["borough", "level_1"], [],
+            ),
+            # reset_index() raises: the two levels are both called k.
+            "two levels of one name": (two_ks, ["k", "level_1"], []),
+            # reset_index() makes columns labelled 0 and 1, numbers.
+            "a MultiIndex named by numbers": (
+                trips.set_index(["borough", "mode"]).rename_axis([0, 1]), ["0", "1"], [],
             ),
             "a MultiIndex with no names": (
                 trips.set_index(["borough", "mode"]).rename_axis([None, None]),

@@ -4,6 +4,7 @@ parquet object-column decode sidecar (<file>.decode.json), not show/emit raw JSO
 from __future__ import annotations
 
 import pandas as pd
+import pytest
 
 from utk_curio.sandbox.util import parsers
 
@@ -168,6 +169,73 @@ def test_the_first_rows_of_an_uploaded_table_with_an_index_of_text_show_it_as_th
     assert parsed["columns"] == ["index"]
     assert rows == [{"index": "a"}, {"index": "b"}]
     assert DatasetPreviewService().first_rows(path, "parquet", limit=2) == rows
+
+
+_TRIPS = pd.DataFrame({"borough": ["Bronx", "Queens", "Bronx", "Kings"], "mode": ["bike", "bus", "bus", "bike"], "n": [1, 2, 3, 4]})
+#: ``{label: (table, levels)}``: a table uploaded to the Data Catalog as
+#: pandas' own ``to_parquet`` writes it, and the index levels the catalog's
+#: preview shows as its first columns.
+UPLOADED = {
+    "a level kept beside its column": (_TRIPS.set_index("borough", drop=False), ["level_0"]),
+    "Borough beside borough": (_TRIPS.set_index(_TRIPS["borough"].rename("Borough")), ["level_0"]),
+    "a groupby": (_TRIPS.groupby(["borough", "mode"])[["n"]].sum(), ["borough", "mode"]),
+    "an index of numbers with no name": (_TRIPS.set_axis(pd.Index([10, 20, 30, 40])), []),
+    "an index of text with no name": (_TRIPS.set_axis(pd.Index(list("abcd"))), ["index"]),
+    "a named RangeIndex": (_TRIPS.set_axis(pd.RangeIndex(10, 18, 2, name="r")), ["r"]),
+    "a RangeIndex named as a column": (_TRIPS.set_axis(pd.RangeIndex(4, name="borough")), ["level_0"]),
+    "a RangeIndex with no name": (_TRIPS, []),
+}
+
+
+@pytest.mark.parametrize("frame, levels", list(UPLOADED.values()), ids=list(UPLOADED))
+def test_the_first_rows_of_an_uploaded_table_show_its_index_levels_as_the_preview_does(tmp_path, frame, levels):
+    """The agents' sample of an uploaded file's first rows names and holds
+    its index levels as the catalog's preview does. It named a level kept
+    beside its column (``set_index('borough', drop=False)``) ``index``,
+    where the preview shows ``level_0``, and left out a ``RangeIndex`` with
+    a name, which pandas keeps in its key alone, where the preview shows
+    it."""
+    from utk_curio.backend.app.datasets.application.preview import DatasetPreviewService
+    from utk_curio.sandbox.util.tabular_preview import preview_parquet_file
+
+    path = tmp_path / "uploaded.parquet"
+    frame.to_parquet(path)
+
+    rows, _total, parsed = preview_parquet_file(path, row_limit=3)
+    first = DatasetPreviewService().first_rows(path, "parquet", limit=3)
+
+    assert parsed["indexColumns"] == levels
+    assert [list(row)[: len(levels)] for row in rows] == [levels] * 3
+    assert first == rows
+    assert [list(row) for row in first] == [list(row) for row in rows]
+
+
+def test_every_page_of_a_saved_table_shows_the_index_levels_its_file_stores(tmp_path, monkeypatch):
+    """A saved table whose index has no name and holds 50 numbers, then
+    ``'a'``: its file names that index a level, and every page of the
+    catalog's preview shows it as ``index``. The first page holds only
+    numbers, which the preview took for row numbers and left out, where the
+    page at row 50 showed it. The agents' sample of the first rows names it
+    as the first page does."""
+    from utk_curio.backend.app.datasets.application.preview import DatasetPreviewService
+    from utk_curio.sandbox.util.tabular_preview import preview_parquet_file
+
+    monkeypatch.setattr(parsers, "_shared_data_dir", lambda: tmp_path)
+    frame = pd.DataFrame({"v": range(51)}, index=pd.Index([*range(50), "a"], dtype=object))
+    filename = parsers.save_dataset_parquet(frame, "dataframe")
+    assert filename is not None
+    path = tmp_path / filename
+
+    first_page, total, parsed = preview_parquet_file(path, row_limit=2)
+    assert (total, parsed["indexColumns"], parsed["columns"]) == (51, ["index"], ["index", "v"])
+    assert first_page == [{"index": 0, "v": 0}, {"index": 1, "v": 1}]
+
+    last_page, total, parsed = preview_parquet_file(path, row_limit=2, offset=50)
+    assert (total, parsed["indexColumns"], parsed["columns"]) == (51, ["index"], ["index", "v"])
+    assert last_page == [{"index": "a", "v": 50}]
+
+    first = DatasetPreviewService().first_rows(path, "parquet", limit=2)
+    assert [list(row) for row in first] == [list(row) for row in first_page]
 
 
 def _installed(frame):

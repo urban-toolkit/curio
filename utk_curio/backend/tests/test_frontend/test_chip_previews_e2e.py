@@ -25,7 +25,9 @@ and no tooltip layer to read:
    ``reset_index()``: under Inputs, the tags of ``borough`` and ``mode``, the
    index levels it holds as its index, carry a key mark and ``n``'s does not,
    and so does the chip ``[!! input_0.borough !!]`` in its code. A close-up of
-   the node.
+   the node. Then ``borough``'s tag and its chip, hovered, preview it as an
+   index level of ``input_0``, read after ``input_0.reset_index()``, and
+   both hovers say the same, the tag's with how to use it.
 
 A frame of each preview: the tooltip and what it describes, compared as
 tightly as a node's close-up. The pointer is moved with ``page.mouse``
@@ -395,3 +397,15 @@ def test_a_groupby_s_keys_carry_a_key_mark_in_the_next_python_node(
 
     _ready_for_closeup(page, LEVELS, "code", "[!! input_0.borough !!]")
     save_node_closeup(page, STEM, LEVELS, test_name="index-levels-reader", sweep_toasts=True, still=True)
+
+    # Hovered after the close-up, which shows no tooltip: the borough tag
+    # and its chip preview one index level, in one set of words.
+    level_words = [
+        "index level of input_0",
+        "The next node holds it as its index: read it after input_0.reset_index().",
+    ]
+    tag_preview = _preview(
+        page, "the borough tag of input_0", [*level_words, TAG_HOW], selector=f'{columns} [data-column-tag="borough"]',
+    )
+    chip_preview = _preview(page, "the [!! input_0.borough !!] chip", level_words, chip=(LEVELS, "input_0.borough"))
+    _assert_same_preview(tag_preview["text"], chip_preview["text"])

@@ -824,6 +824,135 @@ class TestATablesIndex(unittest.TestCase):
                 )
 
 
+class TestStoredIndexLevels(unittest.TestCase):
+    """A table's index levels as its file's ``pandas`` key names them, with
+    no row read (``codec.stored_index_levels``): both routes of ``/get``
+    name a stored table's levels so, and the Data Catalog's preview an
+    uploaded file's. They are the names a reader of the file's rows shows
+    the levels as, and those of them that the next node's ``reset_index()``
+    makes a column of under exactly that name, as it does on the whole
+    table with no rows that pyarrow reads from the file.
+    """
+
+    def setUp(self):
+        import tempfile
+
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = folder.name
+
+    @staticmethod
+    def shapes():
+        """``{label: (table, pandas_writes)}``: tables whose index is no row
+        numbers, and whether pandas' own ``to_parquet`` writes each too, as
+        a file uploaded to the Data Catalog can be. pandas warns that a
+        level named by a number, or labels of text and numbers, do not read
+        back as they were, and it writes two levels of one name, or a level
+        named 1 beside the label 1, as two columns of one name, which
+        pyarrow cannot read back."""
+        trips = TRIPS[["borough", "mode", "n"]]
+        text = pd.Index(list("abcde"))
+        two_ks = trips.set_index(["borough", "mode"])
+        two_ks.index = two_ks.index.set_names(["k", "k"])
+        numbers = pd.DataFrame(np.arange(15).reshape(5, 3))
+        dated = pd.DataFrame(np.arange(10).reshape(5, 2), columns=pd.to_datetime(["2024-01-01", "2024-01-02"]))
+        wide = pd.DataFrame({f"c{i}": range(5) for i in range(300)})
+        return {
+            "a named index": (trips.groupby("borough")[["n"]].sum(), True),
+            "a MultiIndex": (trips.groupby(["borough", "mode"])[["n"]].sum(), True),
+            "an index of text with no name": (trips.set_axis(text), True),
+            "text beside a column called index": (trips.assign(index=1).set_axis(text), True),
+            "text beside columns called index and level_0": (trips.assign(index=1, level_0=2).set_axis(text), True),
+            "a level kept beside its column": (trips.set_index("borough", drop=False), True),
+            "Borough beside borough": (trips.set_index(trips["borough"].rename("Borough")), True),
+            "a level named as a column in another case": (
+                trips[["borough", "n"]].assign(Mode=1).set_index(trips["mode"]), True,
+            ),
+            "labels of one name in two cases": (trips.assign(Mode=1).set_index("borough"), True),
+            "a named column index": (trips.set_index("borough").rename_axis(columns="attr"), True),
+            "a level named by a number": (trips.set_index(trips["borough"].rename(2023)), False),
+            "levels named by numbers": (trips.set_index(["borough", "mode"]).rename_axis([0, 1]), False),
+            "two levels of one name": (two_ks, False),
+            "labels of numbers": (numbers.set_axis(pd.Index(list("abcde"), name="k")), True),
+            "labels of numbers, a level named 1": (numbers.set_axis(pd.Index(list("abcde"), name=1)), False),
+            "labels of numbers, levels named True and x": (
+                numbers.set_axis(pd.MultiIndex.from_arrays([list("abcde"), list("vwxyz")], names=[True, "x"])), False,
+            ),
+            "a pivot table": (trips.pivot_table(index="borough", columns="mode", values=["n"], aggfunc="sum"), True),
+            "labels of dates, a level named as one": (
+                dated.set_axis(pd.Index(list("abcde"), name="2024-01-01")), True,
+            ),
+            "labels of floats, a level named 1": (
+                pd.DataFrame(np.zeros((5, 2)), columns=[0.5, 1.0]).set_axis(pd.Index(list("abcde"), name=1)), False,
+            ),
+            "labels of text and numbers, a level named True": (
+                pd.DataFrame(np.zeros((5, 2)), columns=["a", 1]).set_axis(pd.Index(list("abcde"), name=True)), False,
+            ),
+            "300 columns, a level named as one in another case": (
+                wide.set_axis(pd.Index(list("abcde"), name="C7")), True,
+            ),
+            "300 columns, text beside columns called index and level_0": (
+                wide.assign(index=1, level_0=2).set_axis(text), True,
+            ),
+        }
+
+    def files(self):
+        """``(label, writer, path)``: each table of :meth:`shapes` as the
+        writer stores a node's table (``_prepare_frame_for_parquet``, then
+        ``_write_dataframe_parquet``), and as pandas' own ``to_parquet``
+        writes it where it does."""
+        import uuid
+        from pathlib import Path
+
+        for label, (frame, pandas_writes) in self.shapes().items():
+            prepared, _encoded = codec._prepare_frame_for_parquet(frame)
+            path = Path(self.folder) / f"{uuid.uuid4().hex}.parquet"
+            codec._write_dataframe_parquet(prepared, path)
+            yield label, "Curio", path
+            if pandas_writes:
+                path = Path(self.folder) / f"{uuid.uuid4().hex}.parquet"
+                frame.to_parquet(path)
+                yield label, "pandas", path
+
+    @staticmethod
+    def made_columns(schema, levels):
+        """Those of *levels* that ``reset_index()`` makes a column of under
+        exactly that name, on the whole table with no rows that pyarrow
+        reads from the file whose schema is *schema*: none when either
+        raises."""
+        try:
+            made = list(schema.empty_table().to_pandas().reset_index().columns[: len(levels)])
+        except Exception:  # noqa: BLE001 - pyarrow or reset_index() raises: no level is made a column
+            return []
+        return [name for name, label in zip(levels, made) if isinstance(label, str) and label == name]
+
+    def test_the_levels_are_named_as_a_reader_of_the_rows_shows_them(self):
+        """pandas' own ``to_parquet`` stores a level named as a column
+        (``set_index('borough', drop=False)``) under the name pyarrow gives
+        a level with no name, ``__index_level_0__``, and its own name in
+        the key. That level was named ``index``, where a reader of the rows
+        shows ``level_0``."""
+        import pyarrow.parquet as pq
+
+        for label, writer, path in self.files():
+            with self.subTest(label, writer=writer):
+                levels, _resettable = codec.stored_index_levels(pq.read_schema(path))
+                self.assertEqual(levels, codec.index_column_names(pd.read_parquet(path)))
+
+    def test_the_levels_reset_index_makes_columns_of_are_the_whole_tables(self):
+        """Wide tables among them, labelled by text, numbers, dates or a
+        ``MultiIndex``, beside a level that clashes with a column or with
+        another level, or does not."""
+        import pyarrow.parquet as pq
+
+        for label, writer, path in self.files():
+            with self.subTest(label, writer=writer):
+                schema = pq.read_schema(path)
+                levels, resettable = codec.stored_index_levels(schema)
+                self.assertTrue(levels)
+                self.assertEqual(resettable, self.made_columns(schema, levels))
+
+
 class TestAColumnsLabels(unittest.TestCase):
     """Each column reads back from its file under its own label, with its
     own cells. DuckDB named each column by the text of its label and added
