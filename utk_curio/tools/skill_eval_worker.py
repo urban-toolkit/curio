@@ -297,9 +297,13 @@ class _Seams:
 
         def _chat_turn(config, messages, max_output_tokens=None, usage_out=None, **kwargs):
             usage: dict = {}
-            turn = chat_turn(config, messages, max_output_tokens, usage, **kwargs)
-            if usage_out is not None:
-                usage_out.update(usage)
+            try:
+                turn = chat_turn(config, messages, max_output_tokens, usage, **kwargs)
+            finally:
+                # A call that raised spent its tokens too, such as a reply its
+                # provider withheld: its caller gets them either way.
+                if usage_out is not None:
+                    usage_out.update(usage)
             if seams.capturing:
                 seams.calls += 1
                 seams.input_tokens += int(usage.get("inputTokens") or 0)

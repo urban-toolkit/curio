@@ -103,7 +103,9 @@ The SDK sends a request once: one Gemini's server turns down at once as busy
 (:func:`_gemini_resent`), or as often as a listing's caller names, and
 nothing is sent again once its reply has begun. A prompt Gemini blocked raises
 :class:`ReplyWithheld`, and so does a turn Gemini stopped for another reason
-than the reply's end or the output cap, a streamed one after its last piece.
+than the reply's end or the output cap, a streamed one after its last piece. A
+stream that ends with no finish reason raises :class:`ReplyCutShort` after its
+last piece, as an OpenAI-compatible one does.
 
 **A turn the output cap cut.** A turn carries its provider's stop reason
 (``ChatTurn.stop_reason``), on both paths: :func:`stream_chat_turn` writes it,
@@ -1933,8 +1935,9 @@ def _listing_outcome(cause: BaseException | None) -> service_checks.Outcome:
 #: The kinds of the HTTP library's own errors (``httpx2``'s, which Gemini's
 #: SDK raises as they are) that say the endpoint gave no answer, by name: a
 #: connection that could not be made or that dropped while it was written or
-#: read (``NetworkError``), a server that closed it before a whole answer
-#: (``RemoteProtocolError``), and a proxy that could not reach the server
+#: read (``NetworkError``), a server that broke HTTP's protocol, such as one
+#: that closed the connection before a whole answer (``RemoteProtocolError``),
+#: and a proxy that could not reach the server
 #: (``ProxyError``). A request the library refused to send as it was, its
 #: own fault (``LocalProtocolError``, ``UnsupportedProtocol``), is none.
 _NO_ANSWER_KINDS = frozenset({"NetworkError", "RemoteProtocolError", "ProxyError"})
