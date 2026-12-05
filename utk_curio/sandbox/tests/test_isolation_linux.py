@@ -1172,15 +1172,29 @@ def test_arrow_allocates_through_glibc_in_a_capped_child(isolated):
 
 
 @pytest.fixture
-def hub_kernels_on_in_the_sandbox(monkeypatch):
-    """The sandbox's own environment with Transformers' switch for kernels
-    from the Hugging Face Hub turned on, before its zygote starts from it."""
+def isolated_from_hub_kernels_on(request, workspace, monkeypatch):
+    """A live zygote, as ``isolated`` starts one, from a sandbox environment
+    with Transformers' switch for kernels from the Hugging Face Hub turned
+    on: the switch first, then the zygote, which starts from it."""
+    from utk_curio.sandbox.isolation import lifecycle, runner
+
     monkeypatch.setenv("USE_HUB_KERNELS", "YES")
+    monkeypatch.setenv("CURIO_EXEC_SOCKET", str(workspace / "zygote.sock"))
+    monkeypatch.setenv("CURIO_EXEC_TIMEOUT", "20")
+    monkeypatch.setenv("CURIO_EXEC_MEMORY_MB", str(MEMORY_HEADROOM_MB))
+    config = runner.IsolationConfig.from_environment()
+    lifecycle.ensure_running(config, exec_user=None, require_seccomp=HAS_PYSECCOMP,
+                             memory_limit=_node_memory(request))
+    try:
+        yield config
+    finally:
+        lifecycle.shutdown()
 
 
-def test_an_isolated_node_runs_with_no_kernels_from_the_hub(hub_kernels_on_in_the_sandbox, isolated):
+def test_an_isolated_node_runs_with_no_kernels_from_the_hub(isolated_from_hub_kernels_on):
     """An isolated node finds Transformers' switch for kernels from the
-    Hugging Face Hub off, though the sandbox's environment held it on.
+    Hugging Face Hub off, though the sandbox's environment held it on as the
+    zygote started, and still holds it on.
 
     Read inside the child, where Transformers reads it as it loads a model
     (``test_no_hub_kernels.py``): the zygote starts with it off, and every
@@ -1188,8 +1202,13 @@ def test_an_isolated_node_runs_with_no_kernels_from_the_hub(hub_kernels_on_in_th
     """
     from utk_curio.sandbox.util.parsers import load_from_duckdb
 
+    held = os.environ.get("USE_HUB_KERNELS")
+    assert held == "YES", (
+        f"with the zygote up, the sandbox's environment holds USE_HUB_KERNELS={held!r}, not 'YES': "
+        "what the node reads below would not show the zygote turning the switch off"
+    )
     result = run_isolated(
-        isolated,
+        isolated_from_hub_kernels_on,
         "    import os\n"
         "    return os.environ.get('USE_HUB_KERNELS', 'unset')\n",
     )
