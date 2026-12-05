@@ -1,7 +1,7 @@
 {
   "package": "@urban-toolkit/autk-grammar",
   "version": "5.7.2",
-  "source": "local build",
+  "source": "npm",
   "id": "https://autarkjs.org/schema/autk-grammar/v1.json",
-  "sha256": "fe515dd1d8a658a5a0537047e16cdd57cd6fe282d522caa7a4c4a84ea5bd716e"
+  "sha256": "970205af1b753391d744885d631814767c900b70943aac135e3fe4e6a2b02782"
 }
