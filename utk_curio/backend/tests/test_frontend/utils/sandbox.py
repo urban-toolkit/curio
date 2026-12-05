@@ -182,6 +182,8 @@ _TABLE_HEADERS = (
     "X-Curio-Schema",
     "X-Curio-Encoded-Object-Columns",
     "X-Curio-Frame-Metadata",
+    "X-Curio-Index-Columns",
+    "X-Curio-Resettable-Index-Columns",
 )
 _ARROW_STREAM = "application/vnd.apache.arrow.stream"
 

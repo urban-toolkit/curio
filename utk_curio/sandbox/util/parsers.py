@@ -46,12 +46,13 @@ from utk_curio.sandbox.util.codec import (
     detect_kind,
     holds_only_row_numbers,
     index_as_columns,
-    index_column_names,
+    index_levels,
     kept_table_metadata,
     make_json_safe,
     restore_table_metadata,
     safe_json_loads,
     periods_and_intervals_as_text,
+    stored_index_levels,
     text_of_each_value,
 )
 
@@ -438,7 +439,12 @@ def _raster_described(dataset):
 
 
 # Output Functions
-def parseOutput(output):
+def parseOutput(output, stored_levels=None):
+    """*output* as the JSON route sends it. *stored_levels*, for a plain
+    table read from a stored file, is what that file stores of its index
+    levels (:func:`stored_table_levels`): the envelope names them when they
+    fit the table read (``codec.index_levels``), which a read of its first
+    rows cannot tell by itself."""
     import math
     json_output = {'data': '', 'dataType': ''}
     if isinstance(output, float) and not math.isfinite(output):
@@ -462,9 +468,10 @@ def parseOutput(output):
         )
         json_output['dataType'] = type(output).__name__
     elif isinstance(output, pd.DataFrame) and not is_geospatial_frame(output):
+        levels, resettable = index_levels(output, stored_levels)
         # Its index levels as its first columns, as the Arrow route reads
         # them from the stored file (codec.index_as_columns).
-        table = index_as_columns(output)
+        table = index_as_columns(output, levels)
         clean_df = normalize_dataframe_for_json(table)
         json_output['data'] = clean_df.to_dict(orient='list')
         json_output['dataType'] = 'dataframe'
@@ -472,8 +479,11 @@ def parseOutput(output):
         json_output['columns'] = _frame_columns(table)
         # Which of those columns are its index levels, ``[]`` for row
         # numbers: the next node holds them as its index, not as columns,
-        # and the chips in its header say so.
-        json_output['indexColumns'] = index_column_names(output)
+        # and the chips in its header say so. And which of them its
+        # ``reset_index()`` makes a column of that name, which their words
+        # say how to read.
+        json_output['indexColumns'] = levels
+        json_output['resettableIndexColumns'] = resettable
         # The label of the bundle part it was read from, which a plain table
         # keeps alone (codec.kept_table_metadata), beside its rows: Data
         # Export's Part dropdown names the part by it.
@@ -1365,6 +1375,42 @@ def load_artifact(art_id, session_id=None, saved_paths=None):
             except KeyError:
                 pass
         raise store_error
+
+
+def stored_table_levels(art_id, session_id=None, saved_paths=None):
+    """``(levels, resettable)`` of the plain table *art_id* as its file
+    stores them (``codec.stored_index_levels``), read from the file's
+    ``pandas`` key alone, the file found as :func:`load_artifact` finds the
+    table: the store's, else a saved output's own file, or the store's
+    under the kept session that made the output (*saved_paths*). The Arrow
+    route opens the store's file so (:func:`open_tabular_arrow_from_duckdb`).
+    None when neither holds the file of a plain table with columns: the
+    JSON route then judges the table it read (``codec.index_levels``)."""
+    import pyarrow.parquet as pq
+
+    def from_store(session):
+        parquet_file = open_tabular_arrow_from_duckdb(art_id, session_id=session)[0]
+        try:
+            return stored_index_levels(parquet_file.schema_arrow)
+        finally:
+            parquet_file.close()
+
+    try:
+        return from_store(session_id)
+    except ValueError:
+        # The store's row holds another kind, or a table with no columns.
+        return None
+    except Exception:  # noqa: BLE001 - no row this session may read, or no readable store
+        pass  # as load_artifact does, the saved output comes next
+    saved = (saved_paths or {}).get(art_id)
+    if not saved:
+        return None
+    try:
+        if saved.get("session"):
+            return from_store(saved["session"])
+        return stored_index_levels(pq.read_schema(saved["path"]))
+    except Exception:  # noqa: BLE001 - no table's file there either
+        return None
 
 
 #: The kinds whose ``value_str`` names the file this store wrote the value to,

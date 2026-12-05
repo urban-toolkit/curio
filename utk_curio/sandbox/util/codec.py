@@ -704,6 +704,148 @@ def index_column_names(frame):
     return _index_names_shown(list(frame.index.names), _stored_column_names(frame.columns))
 
 
+def _made_columns(empty, levels):
+    """Those of *levels*, the names the page shows the index levels of
+    *empty* as, that pandas' ``reset_index()`` makes a column of under
+    exactly that name: the next node reads each so after
+    ``input_0.reset_index()``. None when ``reset_index()`` raises, which it
+    does when a level's name is a column's. A level whose name is not that
+    text makes another column: one called ``2023`` a column labelled with
+    the number, one with an empty name a column called ``""``. *empty* is
+    the table with no rows, so no row is read."""
+    if not levels or empty.index.nlevels != len(levels):
+        return []
+    try:
+        made = list(empty.reset_index().columns[:len(levels)])
+    except Exception:  # noqa: BLE001 - reset_index() raises, so it makes no level a column
+        return []
+    return [name for name, label in zip(levels, made) if isinstance(label, str) and label == name]
+
+
+def index_levels(frame, stored=None):
+    """``(levels, resettable)`` of *frame*, a plain table: the names the
+    page shows its index levels as (:func:`index_column_names`), and those
+    of them that the next node's ``reset_index()`` makes a column of under
+    exactly that name (:func:`_made_columns`).
+
+    *stored* is what the file *frame* was read from stores
+    (:func:`stored_index_levels`), which a read of its first rows cannot
+    tell: an index with no name of ``[1, 2, 'a']`` is a level, and its
+    first two rows look like row numbers. It is taken when it fits
+    *frame*: as many levels as *frame*'s index has, or none for row
+    numbers. A file an older writer kept can hold an index its key names as
+    no level, such as a ``RangeIndex`` with a name, and *frame* is judged
+    by itself then.
+    """
+    if stored is not None:
+        levels = stored[0]
+        if (len(levels) == frame.index.nlevels) if levels else _only_row_numbers(frame.index):
+            return stored
+    levels = index_column_names(frame)
+    return levels, _made_columns(frame.iloc[:0], levels)
+
+
+def _pandas_key(schema):
+    """The ``pandas`` key of the file whose Arrow schema is *schema*, as a
+    dict: None when the file has none, or one that is no JSON object."""
+    raw = (schema.metadata or {}).get(b"pandas")
+    if not raw:
+        return None
+    try:
+        key = json.loads(raw)
+    except ValueError:
+        # A key that is no JSON names no index: the file's columns are the
+        # table's own.
+        return None
+    return key if isinstance(key, dict) else None
+
+
+def _index_fields(schema, key):
+    """The names of the columns of the file whose Arrow schema is *schema*
+    that its ``pandas`` key *key* names as the index levels, in their
+    order. pandas' own ``to_parquet`` keeps a ``RangeIndex`` in the key
+    alone, in no column."""
+    named = key.get("index_columns")
+    if not isinstance(named, list):
+        return []
+    fields = set(schema.names)
+    return [name for name in named if isinstance(name, str) and name in fields]
+
+
+def _stores_row_numbers(schema, key, fields):
+    """Whether the index that the file whose Arrow schema is *schema* stores
+    in its columns *fields* is row numbers (:func:`_only_row_numbers`): one
+    level with no name, of integers. pyarrow calls such a level's column
+    ``__index_level_0__`` and reads it back with no name. The writer stores
+    row numbers so only for a table with no columns
+    (:data:`ROW_NUMBERS_COLUMN`); pandas' own ``to_parquet`` stores any
+    index of integers that is no ``RangeIndex`` so. A level of text is no
+    row numbers, whatever its column is called."""
+    import pyarrow as pa
+
+    if len(fields) != 1 or not _GENERATED_INDEX_NAME.match(fields[0]):
+        return False
+    entries = key.get("columns")
+    entry = next(
+        (column for column in (entries if isinstance(entries, list) else [])
+         if isinstance(column, dict) and column.get("field_name") == fields[0]),
+        None,
+    )
+    if entry is not None and entry.get("name") not in (None, fields[0]):
+        # A level with a name of its own, which pyarrow reads back.
+        return False
+    kind = schema.field(fields[0]).type
+    if pa.types.is_dictionary(kind):
+        kind = kind.value_type
+    return pa.types.is_integer(kind)
+
+
+def stored_index_columns(schema):
+    """``{column: name}`` for each column of the file whose Arrow schema is
+    *schema* that holds an index level, in the index's order: the name the
+    page shows the level as, or None for row numbers, which no reader shows
+    (:func:`_stores_row_numbers`). ``{}`` when the file's ``pandas`` key
+    names no level.
+
+    The writer calls each level's column by the name the page shows it as
+    (:func:`_index_names_shown`), so a name is its column's. A file pandas'
+    own ``to_parquet`` wrote calls a level with no name
+    ``__index_level_0__``, which is shown as ``index``, as a reader of its
+    rows shows it.
+    """
+    key = _pandas_key(schema)
+    if key is None:
+        return {}
+    fields = _index_fields(schema, key)
+    if not fields:
+        return {}
+    if _stores_row_numbers(schema, key, fields):
+        return {fields[0]: None}
+    held = set(fields)
+    return dict(zip(fields, _index_names_shown(fields, [name for name in schema.names if name not in held])))
+
+
+def stored_index_levels(schema):
+    """``(levels, resettable)`` of the plain table whose file has the Arrow
+    schema *schema*, from the file's ``pandas`` key, with no row read: the
+    names the page shows its index levels as (:func:`stored_index_columns`),
+    and those of them that the next node's ``reset_index()`` makes a column
+    of under exactly that name (:func:`_made_columns`, on the table with no
+    rows that pyarrow reads from the key). ``([], [])`` for row numbers,
+    which the writer stores as no level, or as the one column of a table
+    with no columns (:func:`_index_as_stored`). Both routes of ``/get`` name
+    a stored table's levels so.
+    """
+    levels = [name for name in stored_index_columns(schema).values() if name is not None]
+    if not levels:
+        return [], []
+    try:
+        empty = schema.empty_table().to_pandas()
+    except Exception:  # noqa: BLE001 - pyarrow cannot read the key: no level is said to reset
+        return levels, []
+    return levels, _made_columns(empty, levels)
+
+
 def _level_values(index, position):
     """The values of level *position* of *index*, one for each row, as an
     array. A ``MultiIndex`` level of integers or booleans with a missing
@@ -737,7 +879,7 @@ def _with_levels_as_columns(frame, level_names, column_names):
     return flat
 
 
-def index_as_columns(frame):
+def index_as_columns(frame, names=None):
     """*frame* as the page shows it, on the JSON route as on the Arrow
     route, and as a JavaScript node gets it: its index levels as its first
     columns, named by :func:`index_column_names`, then each column under
@@ -746,10 +888,13 @@ def index_as_columns(frame):
     row numbers (:func:`_only_row_numbers`), which no reader shows, and each
     label is the text of its name.
 
+    *names*, when given, names the levels instead (:func:`index_levels`):
+    those the file *frame* was read from stores, ``[]`` for row numbers.
+
     The columns keep their order. A JSON object has no two keys of one
     name, and a key is text, so the page cannot show the labels themselves.
     """
-    names = index_column_names(frame)
+    names = index_column_names(frame) if names is None else names
     columns = _stored_column_names(frame.columns)
     if names:
         return _with_levels_as_columns(frame, names, columns)

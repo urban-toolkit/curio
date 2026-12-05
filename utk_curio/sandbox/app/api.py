@@ -43,7 +43,12 @@ def holds_duckdb(view):
             return view(*args, **kwargs)
 
     return wrapper
-from utk_curio.sandbox.util.codec import PARQUET_ROW_GROUP_ROWS, _json_safe_value
+from utk_curio.sandbox.util.codec import (
+    PARQUET_ROW_GROUP_ROWS,
+    _json_safe_value,
+    is_geospatial_frame,
+    stored_index_levels,
+)
 from utk_curio.sandbox.util.parsers import (
     arrow_frame_schema,
     arrow_page_batch,
@@ -55,6 +60,7 @@ from utk_curio.sandbox.util.parsers import (
     open_tabular_arrow_from_duckdb,
     parseOutput,
     shape_saved_paths,
+    stored_table_levels,
 )
 
 
@@ -80,11 +86,11 @@ ARROW_IPC_MIME = "application/vnd.apache.arrow.stream"
 
 # Every header the Arrow artifact response can carry. These are what the JSON
 # body carries inline -- kind, dtypes, row counts, which columns are
-# JSON-encoded -- so a client that cannot read them gets bytes it cannot
-# interpret. The canvas is cross-origin, which means the backend has to list
-# them in Access-Control-Expose-Headers; a test pins that it lists all of
-# these, so adding one here without adding it there fails rather than silently
-# going unreadable in the browser.
+# JSON-encoded, which are index levels -- so a client that cannot read them
+# gets bytes it cannot interpret. The canvas is cross-origin, which means the
+# backend has to list them in Access-Control-Expose-Headers; a test pins that
+# it lists all of these, so adding one here without adding it there fails
+# rather than silently going unreadable in the browser.
 ARROW_RESPONSE_HEADERS = (
     "X-Curio-Kind",
     "X-Curio-Filename",
@@ -95,6 +101,8 @@ ARROW_RESPONSE_HEADERS = (
     "X-Curio-Total-Rows",
     "X-Curio-Encoded-Object-Columns",
     "X-Curio-Frame-Metadata",
+    "X-Curio-Index-Columns",
+    "X-Curio-Resettable-Index-Columns",
 )
 
 # Pre-load heavy libraries once at sandbox startup so every /exec call is fast.
@@ -342,7 +350,15 @@ def get_artifact():
                 if max_rows is not None and isinstance(raw, _pd.DataFrame):
                     total_rows = len(raw)
                     raw = raw.head(max_rows)
-            data = parseOutput(raw)
+            stored_levels = None
+            if isinstance(raw, _pd.DataFrame) and not is_geospatial_frame(raw):
+                # Its index levels as its file stores them, as the Arrow
+                # route names them: its first rows cannot tell a level of
+                # [1, 2, 'a'] from row numbers.
+                stored_levels = stored_table_levels(
+                    art_id, session_id=session_id, saved_paths=_saved_paths_of_read(art_id),
+                )
+            data = parseOutput(raw, stored_levels)
     except Exception as e:
         # Surface the underlying exception in the response body so callers
         # see *why* the load failed instead of an empty 500 page.
@@ -525,6 +541,13 @@ def _get_artifact_arrow(art_id, session_id, max_rows_param, *, allow_geometry=Fa
         )
     if kind == 'geodataframe' and frame_metadata:
         headers['X-Curio-Frame-Metadata'] = json.dumps(frame_metadata)
+    if kind == 'dataframe':
+        # The JSON envelope's indexColumns and resettableIndexColumns, read
+        # from the file's pandas key as the JSON route reads them
+        # (parsers.stored_table_levels): JSON lists of the levels' columns.
+        levels, resettable = stored_index_levels(table_schema)
+        headers['X-Curio-Index-Columns'] = json.dumps(levels)
+        headers['X-Curio-Resettable-Index-Columns'] = json.dumps(resettable)
 
     return Response(
         _arrow_ipc_stream(parquet_file, arrow_page_schema(table_schema), rows),
