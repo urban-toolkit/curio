@@ -31,6 +31,7 @@ import { MonitorUsage } from "./MonitorUsage";
 import { MONITOR_TABS, type MonitorTab } from "./monitorTabs";
 import { OpenFilesSection } from "./OpenFilesSection";
 import { Chip, Meter, StatTile } from "./StatTile";
+import { StatusRow } from "./StatusRow";
 import styles from "./MonitorPage.module.css";
 
 const FAST_POLL_MS = 5000;
@@ -97,19 +98,22 @@ function missingProcessesText(missing: number[]): string | null {
 }
 
 /**
- * What the monitor shows, in two tabs (`monitorTabs.ts`): Status, the
+ * What the monitor shows, in two tabs (`monitorTabs.ts`): Status, the status
+ * row of the outside services Curio relies on (`StatusRow`), then the
  * deployment, hardware (each server's open files over time among it),
  * execution, accounts and storage sections, and the recent errors; and Usage
  * (`MonitorUsage`), what the deployment did over the last 90 days, LLM
  * performance among it. Above both, the tab bar and the toolbar, which speaks
  * for the tab shown. The /monitor page and the canvas's Monitor drawer both
- * render this, each keeping the tab (*tab*, *onTabChange*), and only the
- * shown tab's routes poll, while it is mounted.
+ * render this, each keeping the tab (*tab*, *onTabChange*), the drawer
+ * narrower (*compact*), and only the shown tab's routes poll, while it is
+ * mounted.
  */
-export const MonitorContent: React.FC<{ tab: MonitorTab; onTabChange: (tab: MonitorTab) => void }> = ({
-  tab,
-  onTabChange,
-}) => {
+export const MonitorContent: React.FC<{
+  tab: MonitorTab;
+  onTabChange: (tab: MonitorTab) => void;
+  compact?: boolean;
+}> = ({ tab, onTabChange, compact = false }) => {
   const [paused, setPaused] = useState(false);
   const [copied, setCopied] = useState(false);
   const onStatus = tab === "status";
@@ -205,6 +209,8 @@ export const MonitorContent: React.FC<{ tab: MonitorTab; onTabChange: (tab: Moni
       <div {...tabPanelProps("monitor", tab)}>
         {onStatus ? (
           <>
+            {m?.status ? <StatusRow status={m.status} compact={compact} /> : null}
+
             <section className={styles.section} aria-labelledby="mon-deployment">
               <h2 id="mon-deployment" className={styles.heading}>
                 Deployment

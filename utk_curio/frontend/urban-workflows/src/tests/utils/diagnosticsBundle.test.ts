@@ -369,6 +369,45 @@ describe("toMarkdown", () => {
     expect(md).toContain("sandbox: **unreachable**");
   });
 
+  test("gives the status row as the page says it, at the time the payload was made", () => {
+    // Moments in the browser's time zone, so the words do not depend on it.
+    const at = (day: number, hours: number, minutes: number) => new Date(2026, 8, day, hours, minutes).toISOString();
+    const quiet = { httpStatus: null, failed: null, of: null };
+    const m = monitor();
+    m.generatedAt = at(22, 14, 3);
+    m.status = {
+      lastRound: at(22, 13, 5),
+      items: [
+        { id: "llm", group: "curio", name: null, sources: [], state: "not_set_up", reason: null, ...quiet,
+          lastOnline: null, lastChecked: null, since: null },
+        { id: "overpass", group: "curio", name: null, sources: ["OpenStreetMap"], state: "offline",
+          reason: "timed_out", ...quiet, lastOnline: at(22, 11, 5), lastChecked: at(22, 13, 5), since: at(20, 9, 0) },
+        { id: "ckan.publishing.service.gov.uk", group: "discovery", name: "data.gov.uk", sources: ["data.gov.uk"],
+          state: "query_issue", reason: "no_results", ...quiet, lastOnline: at(21, 9, 12),
+          lastChecked: at(22, 13, 5), since: at(20, 9, 0) },
+        { id: "hub.arcgis.com", group: "discovery", name: "ArcGIS Hub Open Data", sources: ["ArcGIS Hub Open Data"],
+          state: "online", reason: null, ...quiet, lastOnline: at(22, 13, 5), lastChecked: at(22, 13, 5),
+          since: at(20, 9, 0) },
+      ],
+    };
+    const md = toMarkdown({ ...bundle, monitor: m });
+    expect(md).toContain(
+      [
+        "### Status",
+        "_1 of 3 online. Checked every hour; last check 13:05._",
+        "",
+        "- Language models: Not set up",
+        "- OpenStreetMap Overpass: Offline, last online 11:05 (Offline: timed out)",
+        "- data.gov.uk: Query issue, last worked Sep 21, 09:12 (Query issue: the site answers, but sends no results)",
+        "- ArcGIS Hub Open Data: Online",
+      ].join("\n")
+    );
+  });
+
+  test("leaves the status row out of a payload from a backend without one", () => {
+    expect(toMarkdown(bundle)).not.toContain("### Status");
+  });
+
   test("lists each model's performance in each window, every count in full", () => {
     const md = toMarkdown({ ...bundle, llm: llm() });
     expect(md).toContain("### LLM performance");
