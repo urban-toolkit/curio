@@ -102,8 +102,8 @@ The SDK sends a request once: one Gemini's server turns down at once as busy
 (a 503) is sent again after each wait of :data:`_RESEND_WAITS_S`
 (:func:`_gemini_resent`), or as often as a listing's caller names, and
 nothing is sent again once its reply has begun. A prompt Gemini blocked raises
-:class:`ReplyWithheld`, and so does a whole turn Gemini stopped for another
-reason than the reply's end or the output cap.
+:class:`ReplyWithheld`, and so does a turn Gemini stopped for another reason
+than the reply's end or the output cap, a streamed one after its last piece.
 
 **A turn the output cap cut.** A turn carries its provider's stop reason
 (``ChatTurn.stop_reason``), on both paths: :func:`stream_chat_turn` writes it,
@@ -199,9 +199,11 @@ class ServerStoppedSending(RuntimeError):
 
 class ReplyWithheld(RuntimeError):
     """Gemini withheld the model's reply: it blocked the prompt, or it
-    stopped a whole turn for another reason than the reply's end or the
-    output cap, such as ``SAFETY`` or ``RECITATION``. The message names the
-    reason Gemini gave."""
+    stopped a turn for another reason than the reply's end or the output
+    cap, such as ``SAFETY`` or ``RECITATION``. The message names the reason
+    Gemini gave. A streamed turn Gemini stopped raises it after its last
+    piece, as one cut short raises :class:`ReplyCutShort`: what came is only
+    a part of the reply."""
 
 
 #: The stop reasons that say the model stopped because the turn reached its
@@ -831,18 +833,27 @@ def _gemini_stop_reason(response) -> str:
 def _gemini_withheld(response, *, whole: bool) -> None:
     """Raise :class:`ReplyWithheld` for a Gemini reply whose prompt Gemini
     blocked (its prompt feedback names a block reason), or, for a whole
-    turn, one Gemini stopped for another reason than the reply's end or the
-    output cap (:data:`_GEMINI_WHOLE_REASONS`), as the old SDK raised for
-    both. A streamed turn's stop reason is its finish reason, whatever it
-    is, and only its first chunk says whether the prompt was blocked."""
+    turn, one Gemini stopped (:func:`_gemini_stopped`), as the old SDK raised
+    for both. Only a stream's first chunk says whether the prompt was
+    blocked, and a stream says why it ended only once it has."""
     feedback = getattr(response, "prompt_feedback", None)
     blocked = getattr(feedback, "block_reason", None) if feedback is not None else None
     if blocked is not None and _reason_name(blocked) not in ("", "BLOCKED_REASON_UNSPECIFIED"):
         raise ReplyWithheld(agent_text.message("turn.prompt-blocked", reason=_reason_name(blocked)))
     if whole:
-        reason = _gemini_stop_reason(response)
-        if reason not in _GEMINI_WHOLE_REASONS:
-            raise ReplyWithheld(agent_text.message("turn.reply-stopped", reason=reason))
+        _gemini_stopped(_gemini_stop_reason(response))
+
+
+def _gemini_stopped(reason: str) -> None:
+    """Raise :class:`ReplyWithheld` for a Gemini turn that ended for
+    *reason*, its finish reason's name, when Gemini stopped it for another
+    reason than the reply's end or the output cap
+    (:data:`_GEMINI_WHOLE_REASONS`), such as ``SAFETY`` or ``RECITATION``:
+    what came is then only a part of the reply. A streamed turn raises it
+    after its last piece, as a stream cut short raises
+    :class:`ReplyCutShort`."""
+    if reason not in _GEMINI_WHOLE_REASONS:
+        raise ReplyWithheld(agent_text.message("turn.reply-stopped", reason=reason))
 
 
 def _gemini_client(config: ProviderConfig, seconds: float):
@@ -1587,7 +1598,9 @@ def stream_chat_turn(
     :class:`NativeToolsRefused`, which an endpoint gives before any event. An
     OpenAI-compatible stream that ends with no finish reason raises
     :class:`ReplyCutShort` after its last event, and one whose server stops
-    sending raises :class:`ServerStoppedSending`.
+    sending raises :class:`ServerStoppedSending`. A Gemini stream Gemini
+    stopped for another reason than the reply's end or the output cap raises
+    :class:`ReplyWithheld` after its last event, as a whole turn raises it.
 
     The model reads no saved key, and what it raises holds none, as in
     :func:`run_chat_turn`.
@@ -1686,6 +1699,9 @@ def _one_stream(config, messages, max_output_tokens, usage_out, tools, tool_choi
                     calls.extend(_gemini_calls(chunk, tools))
         finish["reason"] = reason
         yield from calls
+        # Stopped by Gemini, it is only a part of the reply: it raises after
+        # its last piece, as an OpenAI-compatible stream cut short does.
+        _gemini_stopped(reason)
     else:  # openai_compatible (default)
         started = time.monotonic()
         yield from _openai_events(config, messages, max_output_tokens, usage_out, tools, tool_choice,
