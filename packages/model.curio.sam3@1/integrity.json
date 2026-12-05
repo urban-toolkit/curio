@@ -8,7 +8,7 @@
     "skills/sam3-tracking/evals/files/walk.json": "ea9f396c9425b3510a077fe5cf51cb4a0e5225855b9341309b3ec65f4dea4622",
     "skills/sam3-tracking/evals/truth.json": "e933441e57027431fe1fcaf7b62e10f7e84b6c75728400f4fada91ad8b4fbeae",
     "sources/sam3_images.py": "2b3be4414d3dec5d55d3e8bf1b5cfdebe2323a8db7e0aa314dd4ad2f0d849bc1",
-    "sources/sam3_tracking.py": "fbb4414829e29a4d7cbb1a1002b927592d02fbb41066279d5fa16f81cc90f6cb",
+    "sources/sam3_tracking.py": "d4bf28bc0ff50b9e316debd15bebec0b57b536062225b35a217138406e51f681",
     "sources/segment-images.py": "a4de98dbd1cd5a79703b5a966bae12e7567e51ab06188ec6475d91ca8399be84",
     "sources/track-objects.py": "fe1d458a205ade1fbae30739bf997489af80f8e8624240089447e3a319f1cad9"
   }

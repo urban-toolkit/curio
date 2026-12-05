@@ -11,7 +11,8 @@ Without isolation a node runs in the sandbox's own process, which every later
 node of every dataflow shares. So the flag is as it was again once a run of
 Track Objects ends, whether the run returns or raises: a later run of
 Transformers' own SAM 3 looks for the library as in a fresh process, rather
-than skipping its clean-up without looking.
+than skipping its clean-up without looking. A run that raises has let go of
+its guard of the flag by the time its error is handled.
 
 Node code may also run SAM 3 on several threads at once, and they share the
 flag. A thread that puts the flag back while another thread is still in a
@@ -21,9 +22,9 @@ thread's lookup stored while the guards held the flag. And each run of a node
 imports a copy of SAM 3's module of its own, while a thread the node's code
 left running may still hold a guard of the last run's copy.
 
-The first test runs the node's code as the canvas runs it, with the tiny SAM 3
-of ``tests/_support/tiny_sam3.py``, as ``test_sam3_package.py`` does. The
-last three hold the module's guards of the flag on two threads, with no
+The first two tests run the node's code as the canvas runs it, with the tiny
+SAM 3 of ``tests/_support/tiny_sam3.py``, as ``test_sam3_package.py`` does.
+The last three hold the module's guards of the flag on two threads, with no
 SAM 3.
 """
 
@@ -115,6 +116,74 @@ def test_transformers_sam3_is_as_it_was_once_track_objects_ends(
     assert after is None, (
         f"once Track Objects {ending}, Transformers' cv_utils_kernel is {after!r}, not None as it was: every "
         "later run of Transformers' own SAM 3 in this process skips its clean-up without looking for the library")
+
+
+def _shared(module):
+    """The process's one count of the module's guards, and what it keeps for
+    the last guard out to put back: ``(holders, held)`` of the
+    ``_KernelsFlag`` on Transformers' SAM 3 video module."""
+    shared = module._kernels_flag()
+    return shared._holders, shared._held
+
+
+def test_a_run_that_raises_has_let_go_of_its_guard_while_its_error_is_handled(
+        tiny_weights, offline_on_few_threads, tmp_path, monkeypatch):
+    """A run of Track Objects that raises as it draws its first frame has let
+    go of its guard of Transformers' flag while its error is handled: the
+    guards' shared count is 0, and the flag is None again, as it was.
+
+    The run's guard is held by the generator ``_follow`` hands ``_track``, and
+    comes out only once the generator is closed. The test keeps that
+    generator, as anything else still holding it would, so only ``_track``
+    closing it lets go of the guard, not the generator's collection.
+
+    Before, ``_track`` left the generator open when ``_draw`` raised. With
+    nothing else holding it, CPython collected it as the error left the loop,
+    which closed it; held elsewhere, it kept the guard in, the count at 1 and
+    the flag False, for as long as it was held."""
+    from utk_curio.sandbox.util.input_names import call_as_node
+
+    catalog = tmp_path / "catalog" / PACKAGE.name
+    catalog.mkdir(parents=True)
+    shutil.copyfile(PACKAGE / "manifest.json", catalog / "manifest.json")
+    rows, helpers = _collection(tmp_path)
+    namespace = {**helpers, "curio_load_model": _loaded(catalog, tiny_weights)}
+    body = "\n".join(
+        "    " + line for line in _node_source(labels=["pole", "person"], every_seconds=1.0).splitlines())
+
+    with _staged(tmp_path) as module:
+        transformers_module = sys.modules[module.TransformersSam3VideoModel.__module__]
+        monkeypatch.setattr(transformers_module, "cv_utils_kernel", None)
+        follow, kept = module._follow, []
+
+        def kept_follow(*args, **kwargs):
+            following = follow(*args, **kwargs)
+            kept.append(following)
+            return following
+
+        def raising_draw(run, image, found, label_of):
+            raise _Stop("the run fails as it draws its first frame")
+
+        monkeypatch.setattr(module, "_follow", kept_follow)
+        monkeypatch.setattr(module, "_draw", raising_draw)
+        handled = None
+        try:
+            call_as_node(body, namespace, rows, [0])
+        except _Stop:
+            handled = _shared(module), transformers_module.cv_utils_kernel
+        finally:
+            # Whatever the run left open lets go of its guard here, so no
+            # later test finds the count held.
+            for following in kept:
+                following.close()
+
+    assert kept, "Track Objects never handed _track a generator of _follow's"
+    assert handled is not None, "the run did not raise as it drew its first frame"
+    (holders, _), flag = handled
+    assert holders == 0 and flag is None, (
+        f"while the run's error was handled, {holders} guard(s) still held Transformers' flag, which read "
+        f"{flag!r}, not None as it was: _track left _follow's generator open, so its guard holds for as long as "
+        "anything holds the generator")
 
 
 #: How long a thread below waits for the test to let it in or out, and the
