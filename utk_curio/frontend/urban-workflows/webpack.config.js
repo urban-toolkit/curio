@@ -68,6 +68,14 @@ module.exports = {
       // path, so it is listed, and the index still comes from "module".
       "@fortawesome/free-solid-svg-icons": nm("@fortawesome", "free-solid-svg-icons"),
       "@fortawesome/free-brands-svg-icons": nm("@fortawesome", "free-brands-svg-icons"),
+      // monaco-editor sanitizes the HTML of its hovers and suggestions with a
+      // copy of DOMPurify of its own (3.2.7 in monaco-editor 0.55.1), which
+      // Dependabot cannot see. This sends it to the dompurify package, at the
+      // floor package.json's overrides set (tests/bundling/monacoDompurify.test.ts).
+      // Monaco removes every DOMPurify hook after each call, so other code that
+      // adds hooks to dompurify would lose them.
+      [nm("monaco-editor", "esm", "vs", "base", "browser", "dompurify", "dompurify.js")]:
+        nm("dompurify", "dist", "purify.es.mjs"),
     },
   },
   devtool: "source-map",
