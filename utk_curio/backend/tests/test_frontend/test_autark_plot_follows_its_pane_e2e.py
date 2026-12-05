@@ -7,9 +7,9 @@ node lets the run before it go, its grammar with its maps (``trackMaps``,
 autk-grammar's ``destroy()``), so that run's plots stop following their
 elements before the new run draws.
 
-1. A resize after a rerun never brings the first run's plot back: the page
-   holds one plot, the second run's, which follows the node to its new width,
-   and the first run's plot stays off the page as it was drawn.
+1. After a rerun and a resize, the page holds one plot, the second run's, at
+   its element's width, and the first run's plot stays off the page as it was
+   drawn.
 2. A brush on the plot survives a resize of the node: autk-plot scales the
    brush to the plot's new width, and the bars it lit stay lit, no others.
 
@@ -251,7 +251,7 @@ def _wait_for_lit(page, expected: list[str], what: str, *, timeout_ms: int = 150
     assert lit == sorted(expected), f"{what}: the plot lights {lit!r}, not {sorted(expected)!r}"
 
 
-def test_a_resize_after_a_rerun_never_brings_the_first_runs_plot_back(
+def test_after_a_rerun_and_a_resize_the_page_holds_one_plot_the_second_runs_at_its_elements_width(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
     _open(page, app_frontend, current_server, username="autark_plot_rerun_resize",
