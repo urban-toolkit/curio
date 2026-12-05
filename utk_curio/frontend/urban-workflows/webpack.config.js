@@ -1,3 +1,4 @@
+const fs = require("fs");
 const path = require("path");
 const webpack = require("webpack");
 const HtmlWebpackPlugin = require("html-webpack-plugin");
@@ -8,6 +9,17 @@ const IconChunksAsWritten = require("./webpack/iconChunks");
 // resolve that package from `utk-ts/node_modules`, which may be incomplete. Pin the Vega/D3
 // stack to this app's node_modules so hoisted transitive deps (vega-util, d3-format, …) always resolve.
 const nm = (...segments) => path.join(__dirname, "node_modules", ...segments);
+
+// webpack resolves a module's imports from the module's real path
+// (resolve.symlinks), so an alias keyed by a file must name its real path,
+// or a symlinked node_modules would never match it.
+const realPath = (file) => {
+  try {
+    return fs.realpathSync(file);
+  } catch {
+    return file;
+  }
+};
 
 module.exports = {
   entry: "./src/index.tsx",
@@ -72,9 +84,11 @@ module.exports = {
       // copy of DOMPurify of its own (3.2.7 in monaco-editor 0.55.1), which
       // Dependabot cannot see. This sends it to the dompurify package, at the
       // floor package.json's overrides set (tests/bundling/monacoDompurify.test.ts).
-      // Monaco removes every DOMPurify hook after each call, so other code that
-      // adds hooks to dompurify would lose them.
-      [nm("monaco-editor", "esm", "vs", "base", "browser", "dompurify", "dompurify.js")]:
+      // Monaco then uses the package's one shared instance: it removes every
+      // hook after each call, and a setConfig call would override the config
+      // it passes. Code of Curio's own that needs DOMPurify should make an
+      // instance of its own, with DOMPurify(window).
+      [realPath(nm("monaco-editor", "esm", "vs", "base", "browser", "dompurify", "dompurify.js"))]:
         nm("dompurify", "dist", "purify.es.mjs"),
     },
   },

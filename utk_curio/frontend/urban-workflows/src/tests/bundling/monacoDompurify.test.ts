@@ -17,12 +17,15 @@
 import * as fs from "fs";
 import * as path from "path";
 
-const { ResolverFactory } = require("enhanced-resolve");
-const config = require("../../../webpack.config.js");
-
 const FRONTEND = path.join(__dirname, "../../..");
 const SANITIZER = path.join(FRONTEND, "node_modules/monaco-editor/esm/vs/base/browser/domSanitize.js");
 const DOMPURIFY = path.join(FRONTEND, "node_modules/dompurify");
+
+// The resolver webpack itself loads: its own copy if it has one, else the one beside it.
+const { ResolverFactory } = require(
+    require.resolve("enhanced-resolve", { paths: [path.join(FRONTEND, "node_modules/webpack")] }),
+);
+const config = require("../../../webpack.config.js");
 
 /** The first DOMPurify past GHSA-hrxw-jjj6-2g2j and GHSA-qm7q-q8h9-jg8q. */
 const FLOOR = [3, 5, 0];
@@ -35,7 +38,11 @@ function sanitizerImport(): string {
     return match[1];
 }
 
-/** The file webpack bundles for that import: its resolver, on this config's resolve options. */
+/**
+ * The file webpack bundles for that import: its resolver, on this config's
+ * resolve options, from the sanitizer's real folder, as webpack resolves a
+ * module's imports from its real path.
+ */
 function bundledPurify(): string {
     const resolver = ResolverFactory.createResolver({
         fileSystem: fs,
@@ -44,7 +51,8 @@ function bundledPurify(): string {
         conditionNames: ["import", "module", "webpack", "browser", "default"],
         mainFields: ["browser", "module", "main"],
     });
-    return fs.realpathSync(resolver.resolveSync({}, path.dirname(SANITIZER), sanitizerImport()));
+    const from = fs.realpathSync(path.dirname(SANITIZER));
+    return fs.realpathSync(resolver.resolveSync({}, from, sanitizerImport()));
 }
 
 function atLeast(version: string, floor: number[]): boolean {
