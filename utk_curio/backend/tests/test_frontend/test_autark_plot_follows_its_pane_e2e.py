@@ -31,6 +31,7 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from .test_selection_tags_e2e import _UNSCROLL_JS
 from .test_widget_tags_e2e import _open_tab
 from .utils import (
+    INTERACTION_SHOWN_TIMEOUT_MS,
     INTERACTION_VIEWPORT,
     assert_in_view,
     bar_boxes,
@@ -109,10 +110,19 @@ def _spec(name: str) -> dict:
     }}
 
 
+# The width autk-plot follows: its element's, less the element's padding
+# (autk-plot's hostWidth).
+_HOST_WIDTH_JS = """
+    const hostWidth = (el) => {
+        const style = getComputedStyle(el);
+        const padding = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
+        return Math.floor(el.clientWidth - padding);
+    };"""
+
 # Every Autark plot on the page, with its title, its width and whether it is
-# in the plot's element, and the same of the plot _KEEP_PLOT_JS kept, with
-# whether it is still on the page.
-_PLOTS_JS = """(selector) => {
+# in the plot's element; the width the element gives a plot; and the plot
+# _KEEP_PLOT_JS kept, read the same way, with whether it is still on the page.
+_PLOTS_JS = "(selector) => {" + _HOST_WIDTH_JS + """
     const el = document.querySelector(selector);
     const read = (svg) => {
         const heading = svg.querySelector('.plot-title');
@@ -120,7 +130,8 @@ _PLOTS_JS = """(selector) => {
                  inElement: !!el && el.contains(svg), onPage: svg.isConnected };
     };
     const kept = window.__curioKeptPlot;
-    return { plots: [...document.querySelectorAll('svg.autk-plot')].map(read), kept: kept ? read(kept) : null };
+    return { plots: [...document.querySelectorAll('svg.autk-plot')].map(read),
+             element: el ? hostWidth(el) : null, kept: kept ? read(kept) : null };
 }"""
 
 # Keep the plot the element holds now on window, to read it after a rerun.
@@ -139,17 +150,14 @@ _PLOT_DRAWN_JS = """([selector, count, title]) => {
     return svg.querySelectorAll('.autkMark').length === count && !!heading && heading.textContent === title;
 }"""
 
-# The plot's width once it is the width autk-plot follows, its element's less
-# the element's padding (autk-plot's hostWidth), and at least *least*; false
-# until then.
-_FOLLOWED_JS = """([selector, least]) => {
+# The plot's width once it is the width its element gives it (see
+# _HOST_WIDTH_JS) and at least *least*; false until then.
+_FOLLOWED_JS = "([selector, least]) => {" + _HOST_WIDTH_JS + """
     const el = document.querySelector(selector);
     const svg = el && el.querySelector('svg.autk-plot');
     if (!svg || !el.clientWidth) return false;
-    const style = getComputedStyle(el);
-    const padding = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
     const width = Number(svg.getAttribute('width'));
-    return width >= least && width === Math.floor(el.clientWidth - padding) ? width : false;
+    return width >= least && width === hostWidth(el) ? width : false;
 }"""
 
 
@@ -190,17 +198,30 @@ def _wait_for_plot(page, title: str) -> None:
 
 
 def _followed_width(page, *, least: int, what: str) -> int:
-    """The plot's width, once it is its element's and at least *least*."""
+    """The plot's width, once it is its element's and at least *least*.
+
+    autk-plot follows its element on animation frames, which a loaded GPU
+    runner can withhold for long stretches: the wait is an Autark node's."""
     try:
         return page.wait_for_function(
-            _FOLLOWED_JS, arg=[PLOT_ELEMENT, least], timeout=15000, polling=100,
+            _FOLLOWED_JS, arg=[PLOT_ELEMENT, least], timeout=INTERACTION_SHOWN_TIMEOUT_MS, polling=100,
         ).json_value()
     except PlaywrightTimeoutError:
-        element = page.evaluate("(selector) => document.querySelector(selector)?.clientWidth ?? null", PLOT_ELEMENT)
+        plots = page.evaluate(_PLOTS_JS, PLOT_ELEMENT)
         raise AssertionError(
-            f"{what}: the plot is not as wide as its element ({element} px) and at least {least} px: "
-            f"{page.evaluate(_PLOTS_JS, PLOT_ELEMENT)['plots']}"
+            f"{what}: the plot is not as wide as its element ({plots['element']} px) "
+            f"and at least {least} px: {plots['plots']}"
         ) from None
+
+
+def _assert_as_wide_as_its_element(plots: dict, least: int, what: str) -> None:
+    """The one plot in *plots* is as wide as its element, at least *least*,
+    both read in the same evaluate."""
+    width = plots["plots"][0]["width"]
+    assert width == plots["element"] and width >= least, (
+        f"{what}: the plot is {width} px wide in an element that gives it {plots['element']} px, "
+        f"and should be at least {least} px"
+    )
 
 
 def _widen(page) -> None:
@@ -236,7 +257,6 @@ def test_a_resize_after_a_rerun_never_brings_the_first_runs_plot_back(
     _open(page, app_frontend, current_server, username="autark_plot_rerun_resize",
           name="Autark plot rerun then resize")
     assert page.evaluate(_KEEP_PLOT_JS, PLOT_ELEMENT), "the first run drew no plot"
-    first = page.evaluate(_PLOTS_JS, PLOT_ELEMENT)["kept"]
 
     # A second run of the same plot, with another title.
     _open_tab(page, PLOT, "grammar")
@@ -246,27 +266,30 @@ def test_a_resize_after_a_rerun_never_brings_the_first_runs_plot_back(
     status = wait_for_node_run_to_end(page, PLOT, node_type="AUTK_GRAMMAR", timeout_ms=RUN_MS)
     wait_for_run_guard_released(page, timeout_ms=RUN_MS)
     assert status == "done", f"the plot node did not draw again: {status}"
+    _open_tab(page, PLOT, "output")
     _wait_for_plot(page, SECOND_TITLE)
     dismiss_toasts(page)
 
     page.evaluate(_UNSCROLL_JS, PLOT)
     frame_node(page, PLOT)
     before = _followed_width(page, least=0, what="After the second run")
+    first = page.evaluate(_PLOTS_JS, PLOT_ELEMENT)["kept"]
+    assert first["title"] == FIRST_TITLE and not first["onPage"], (
+        f"the second run left the first run's plot on the page: {first}"
+    )
     _widen(page)
-    after = _followed_width(page, least=before + WIDER_PX // 2, what="After the node was widened")
+    _followed_width(page, least=before + WIDER_PX // 2, what="After the node was widened")
     # Room for a late frame of either run's plot to land.
     page.wait_for_timeout(1000)
 
     plots = page.evaluate(_PLOTS_JS, PLOT_ELEMENT)
-    shown = [(plot["title"], plot["inElement"], plot["width"]) for plot in plots["plots"]]
-    assert shown == [(SECOND_TITLE, True, after)], (
-        f"after a rerun and a resize the page shows the plots {plots['plots']}, "
-        f"not the second run's alone at the node's width ({after} px)"
+    shown = [(plot["title"], plot["inElement"]) for plot in plots["plots"]]
+    assert shown == [(SECOND_TITLE, True)], (
+        f"after a rerun and a resize the page shows the plots {plots['plots']}, not the second run's alone"
     )
-    kept = plots["kept"]
-    assert not kept["onPage"], f"the first run's plot is back on the page after the resize: {kept}"
-    assert (kept["title"], kept["width"]) == (FIRST_TITLE, first["width"]), (
-        f"the first run's plot was drawn again after the run that replaced it: {first} became {kept}"
+    _assert_as_wide_as_its_element(plots, before + WIDER_PX // 2, "After the node was widened")
+    assert plots["kept"] == first, (
+        f"the first run's plot changed when the node was resized: {first} became {plots['kept']}"
     )
 
 
@@ -301,6 +324,11 @@ def test_a_brush_on_the_plot_survives_a_resize_of_the_node(
 
     _widen(page)
     _followed_width(page, least=before + WIDER_PX // 2, what="After the node was widened")
+    # Room for the resize's last frame to land.
+    page.wait_for_timeout(1000)
+    _assert_as_wide_as_its_element(
+        page.evaluate(_PLOTS_JS, PLOT_ELEMENT), before + WIDER_PX // 2, "After the node was widened",
+    )
 
     # The bars took the new width, so a brush left where it was drawn would
     # cover other bars than the lit ones.
