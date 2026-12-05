@@ -15,8 +15,8 @@ Curio ships on it, its source's name and its sources' names, are the only free
 text those five carry (``llm_performance.py``, ``usage.py``,
 ``agents/application/tools.py``'s ``search_provider``, ``status.py``).
 
-``/api/monitor`` also begins a local start's status checks the first time it
-is asked (``status.mark_visit``).
+``/api/monitor`` also begins the status checks the first time it is asked
+after a start, of any kind (``status.mark_visit``).
 
 In a start of several backend processes nginx sends these routes to the home
 process, and they answer for the whole backend. ``/api/monitor`` (its node

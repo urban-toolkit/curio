@@ -250,7 +250,7 @@ def _write(change: Callable[[dict], None]) -> bool:
                 data = b""
             document = _parsed(data)
             if document is None:
-                history.set_aside(path, "The monitor's status file", _now())
+                history.set_aside(path, "The monitor's status file", "the status row's results", _now())
                 document = _fresh()
             change(document)
             history._clear_leftovers(folder, NAME)

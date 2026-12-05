@@ -373,7 +373,7 @@ class History:
     def _set_aside(self, path: Path, now: datetime) -> None:
         """Move the file at *path*, which no version reads, out of the way,
         and name it in the monitor's errors (:func:`set_aside`)."""
-        set_aside(path, f"The monitor history {self.name}", now)
+        set_aside(path, f"The monitor history {self.name}", "a history", now)
 
     def _read_failed(self, why: str) -> None:
         if why != self._unread:
@@ -563,13 +563,14 @@ def _read_to_write(history: History, path: Path, now: datetime) -> list[dict]:
     return held
 
 
-def set_aside(path: Path, what: str, now: datetime) -> Path:
+def set_aside(path: Path, what: str, holds: str, now: datetime) -> Path:
     """Move the file at *path*, which this version cannot read, out of the
     way, as ``<its name>.unreadable-<UTC time>`` beside it, and name it in
     the log and the monitor's errors as *what*, such as "The monitor history
-    usage": a history's file, or the status row's (``status.py``). Called
-    under the file's lock, by the write that begins a new one. Its new
-    path."""
+    usage": a history's file, or the status row's (``status.py``). *holds*
+    is what the file should have held, such as "a history", for the error's
+    detail. Called under the file's lock, by the write that begins a new one.
+    Its new path."""
     stamp = now.strftime("%Y%m%dT%H%M%SZ")
     aside = path.with_name(f"{path.name}.unreadable-{stamp}")
     for number in itertools.count(2):
@@ -583,7 +584,7 @@ def set_aside(path: Path, what: str, now: datetime) -> Path:
     errors.record(
         "backend",
         summary=f"{what} could not be read",
-        detail=f"{path} is not a file this version reads. It was set aside as {aside.name}, "
+        detail=f"{path} did not hold {holds} this version reads. It was set aside as {aside.name}, "
                "and a new one begun.",
     )
     return aside
