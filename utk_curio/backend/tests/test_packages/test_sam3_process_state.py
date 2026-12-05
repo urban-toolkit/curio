@@ -256,10 +256,24 @@ class _Inside:
 
     def ends(self):
         """Let the thread in and out, whatever the test did, and wait for it
-        to end, so no guard of it changes the flag after the test."""
+        to end, so no guard of it changes the flag after the test: whether it
+        ended."""
         self._let_in.set()
         self._let_out.set()
         self._thread.join(WAIT_S)
+        return not self._thread.is_alive()
+
+
+def _ended_and_let_go(ended, shared):
+    """Both threads ended, and the guards' shared count is back at 0, with
+    nothing kept for a last guard out to put back (*shared*, as
+    :func:`_shared` read it once they had)."""
+    assert all(ended.values()), (
+        f"threads still running after {WAIT_S} s: {[name for name, done in ended.items() if not done]}; a guard of "
+        "theirs may still change the flag")
+    assert shared == (0, None), (
+        f"once both threads ended, the guards' shared count and what it keeps for the last guard out were "
+        f"{shared}, not (0, None): the next guard in would not be the first")
 
 
 @pytest.mark.parametrize("held", [None, FETCHED, NO_FLAG], ids=["nothing-looked-for", "fetched", "no-flag"])
@@ -271,7 +285,8 @@ def test_two_threads_never_show_a_frame_the_kernels_library_then_put_back_the_fl
     finds the flag set aside, False, from going in to coming out, whatever
     Transformers held, and so does a run's where Transformers had looked for
     nothing yet. Once both threads are out, the flag holds what it held, and
-    a module that had no flag has none again.
+    a module that had no flag has none again; both threads end, and the
+    guards' shared count is 0 again.
 
     Before, each guard kept what it found and put it back. A, out first, put
     back what it held while B was still in: None, on which B's clean-up asks
@@ -295,10 +310,11 @@ def test_two_threads_never_show_a_frame_the_kernels_library_then_put_back_the_fl
             a.comes_out()
             b.comes_out()
         finally:
-            a.ends()
-            b.ends()
+            ended = {"A": a.ends(), "B": b.ends()}
         after = flag()
+        shared = _shared(module)
 
+    _ended_and_let_go(ended, shared)
     assert not a.failed and not b.failed, f"A: {a.failed}, B: {b.failed}"
     for name, guard, inside in (("A", first, a), ("B", second, b)):
         if guard == "frame" or held is None:
@@ -319,7 +335,8 @@ def test_two_runs_copies_of_the_module_never_show_a_frame_the_kernels_library_th
     a frame's guard of the next run's copy. A goes in, then B, then A comes
     out while B is still in, then B comes out. Both find the flag set aside,
     False, going in and coming out; once both are out, the flag holds what it
-    held, and a module that had no flag has none again.
+    held, and a module that had no flag has none again; both threads end, and
+    the guards' shared count is 0 again.
 
     Before, each copy kept a count of its own. A, the only guard in its
     copy's, put back what it held while B was still in: None, on which B's
@@ -350,10 +367,11 @@ def test_two_runs_copies_of_the_module_never_show_a_frame_the_kernels_library_th
             a.comes_out()
             b.comes_out()
         finally:
-            a.ends()
-            b.ends()
+            threads_ended = {"A": a.ends(), "B": b.ends()}
         after = flag()
+        shared = _shared(module)
 
+    _ended_and_let_go(threads_ended, shared)
     assert not a.failed and not b.failed, f"A: {a.failed}, B: {b.failed}"
     for name, copy, inside in (("B", "the next run's", b), ("A", "the ended run's", a)):
         assert inside.read == [False, False], (
@@ -374,7 +392,8 @@ def test_a_frame_never_runs_a_cv_utils_another_thread_stores_while_guards_hold_a
     one it fetched from the Hub. Thread B goes into a frame's guard, A comes
     out while B is still in, then B comes out. B finds the flag set aside,
     False, going in and coming out, and so does A coming out; once both are
-    out, the flag holds the cv-utils stored, for Transformers' own SAM 3.
+    out, the flag holds the cv-utils stored, for Transformers' own SAM 3; both
+    threads end, and the guards' shared count is 0 again.
 
     Before, a guard that went in while another held changed nothing: B found
     the stored cv-utils, which its clean-up runs, and the last guard out put
@@ -398,10 +417,11 @@ def test_a_frame_never_runs_a_cv_utils_another_thread_stores_while_guards_hold_a
             a.comes_out()
             b.comes_out()
         finally:
-            a.ends()
-            b.ends()
+            ended = {"A": a.ends(), "B": b.ends()}
         after = flag()
+        shared = _shared(module)
 
+    _ended_and_let_go(ended, shared)
     assert not a.failed and not b.failed, f"A: {a.failed}, B: {b.failed}"
     assert b.read == [False, False], (
         f"B's frame, which went in after another thread stored a cv-utils in the flag, read Transformers' flag as "
