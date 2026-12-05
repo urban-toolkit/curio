@@ -2094,21 +2094,24 @@ def test_sam3_never_asks_the_hugging_face_hub_for_a_kernel(weights, catalog_copy
             return handed_back
 
         theirs = module.TransformersSam3VideoModel.from_pretrained(model.path, local_files_only=True).eval()
+        refused = None
         try:
             through_a_whole_clip(theirs)
-        except NetworkAccessDenied:
-            # The stand-in's refusal, which the control expects; what it was
-            # asked is checked below.
-            pass
+        except NetworkAccessDenied as refusal:
+            # The stand-in's refusal, which the control expects, or the
+            # network guard's, should Transformers reach the Hub another way:
+            # kept for the control's assertion below, which names it.
+            refused = refusal
         control, hub.asked = hub.asked, []
         after_the_control = transformers_module.cv_utils_kernel
         out = module.track_objects(rows, model, helpers["curio_derived_file"], labels=TWO_LABELS)
         seen = through_a_whole_clip(module.Sam3VideoModel.from_pretrained(model.path, local_files_only=True).eval())
         looked = transformers_module.cv_utils_kernel
 
+    ending = f"was refused ({refused!r})" if refused is not None else "ran to its end, refused nothing"
     assert control == ["kernels-community/cv-utils"], (
-        f"Transformers' own SAM 3, with nothing looked for yet, asked the stand-in for {control}, not cv-utils: "
-        "the stand-in is not what Transformers calls, so the test proves nothing")
+        f"Transformers' own SAM 3, with nothing looked for yet, asked the stand-in for {control}, not cv-utils, "
+        f"and its clip {ending}: the stand-in is not what Transformers calls, so the test proves nothing")
     assert after_the_control is None, (
         f"the control left Transformers' flag at {after_the_control!r}, so SAM 3 below would not start as in a "
         "fresh process")
