@@ -98,6 +98,7 @@ from .test_feature_tour_video import (  # noqa: E402
     Ctx,
     LIVE_PROVIDER,
     LLM_MODEL,
+    MISSING_PROVIDER,
     _add_agent,
     _center_on,
     _close_data_drawer,
@@ -1529,8 +1530,8 @@ class TestSessionExtending:
             if not LIVE_PROVIDER:
                 s.record(
                     "absent",
-                    "no LLM endpoint and key were configured, so the agent "
-                    "surfaces cannot be exercised for real",
+                    f"no LLM provider is configured (missing: {MISSING_PROVIDER}), "
+                    "so the agent surfaces cannot be exercised for real",
                     severity="warning",
                     detail_full=(
                         "put both in .curio/tour-provider.json, or set "
@@ -1843,7 +1844,8 @@ class TestSessionExtending:
                 composer, "What does this node compute, in one sentence?", delay=25
             )
             if not LIVE_PROVIDER:
-                s.note("no provider endpoint and key; not sending the question")
+                s.note(f"no provider configured (missing: {MISSING_PROVIDER}); "
+                       "not sending the question")
                 _close_agent_panel(s)
                 return
             # Measured off the network, not off the transcript's shape. A turn

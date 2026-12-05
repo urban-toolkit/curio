@@ -13,13 +13,24 @@ from __future__ import annotations
 import contextlib
 import importlib
 import os
+import re
+import threading
 from unittest import mock
 
 import utk_curio.backend.config as cfg
 from utk_curio.common.llm_endpoint import ENDPOINT_FILE_VARIABLE, RETIRED_VARIABLES
 
 #: Every variable the deployment's LLM settings were or are read from.
-_LLM_VARIABLES = (ENDPOINT_FILE_VARIABLE, *RETIRED_VARIABLES, "AICONN_API_KEY", "CURIO_NO_AUTH", "CURIO_NO_PROJECT")
+_LLM_VARIABLES = (ENDPOINT_FILE_VARIABLE, *RETIRED_VARIABLES, "CURIO_NO_AUTH", "CURIO_NO_PROJECT")
+#: A variable named like an LLM setting: a key, an address, or anything of an LLM's.
+_LLM_NAMED = re.compile(r"(^|_)(API_KEY|BASE_URL|LLM)(_|$)")
+
+
+def _without_llm_settings() -> None:
+    """Take every LLM setting out of the environment: the variables above and
+    any other variable named like one."""
+    for name in [*_LLM_VARIABLES, *(n for n in os.environ if _LLM_NAMED.search(n))]:
+        os.environ.pop(name, None)
 
 
 @contextlib.contextmanager
@@ -29,8 +40,7 @@ def _config_under(**env):
     reloaded inside the patched environment."""
     try:
         with mock.patch.dict(os.environ, {}, clear=False):
-            for name in _LLM_VARIABLES:
-                os.environ.pop(name, None)
+            _without_llm_settings()
             os.environ.update(env)
             yield importlib.reload(cfg)
     finally:
@@ -51,16 +61,42 @@ def _endpoint_file(tmp_path):
 
 class TestTheDeploymentKey:
     """#480 and the endpoint file: no variable sets the deployment's key, not
-    ``CURIO_DEFAULT_LLM_API_KEY`` and not the older ``AICONN_API_KEY``."""
+    ``CURIO_DEFAULT_LLM_API_KEY`` and no other name config.py could ask for."""
 
     def test_the_old_variable_does_not_set_it(self):
         with _config_under(CURIO_DEFAULT_LLM_API_KEY="sk-old-fake-0001") as settings:
             assert settings.DEFAULT_LLM_ENDPOINTS == ()
             assert not hasattr(settings, "DEFAULT_LLM_API_KEY")
 
-    def test_the_old_aiconn_name_does_not(self):
-        with _config_under(AICONN_API_KEY="sk-undocumented") as settings:
-            assert settings.DEFAULT_LLM_ENDPOINTS == ()
+    def test_no_other_variable_named_like_an_llm_setting_is_asked_for(self):
+        """config.py asks the environment for no variable named like an LLM key,
+        address or setting but the endpoint file's (and the retired ones a start
+        refuses), so no older or undocumented name can set the key. Every read
+        counts: ``get``, ``in`` and ``[]`` are each recorded while it loads, on
+        this thread only."""
+        asked: set = set()
+        environ_type = type(os.environ)
+        real = {name: getattr(environ_type, name) for name in ("get", "__contains__", "__getitem__")}
+        this_thread = threading.get_ident()
+
+        def recording(name):
+            def read(self, key, *rest):
+                if threading.get_ident() == this_thread:
+                    asked.add(key)
+                return real[name](self, key, *rest)
+            return read
+
+        try:
+            with mock.patch.dict(os.environ, {}, clear=False):
+                _without_llm_settings()
+                with mock.patch.multiple(environ_type, **{name: recording(name) for name in real}):
+                    settings = importlib.reload(cfg)
+                assert settings.DEFAULT_LLM_ENDPOINTS == ()
+        finally:
+            importlib.reload(cfg)
+        named = sorted(key for key in asked if isinstance(key, str) and _LLM_NAMED.search(key))
+        assert ENDPOINT_FILE_VARIABLE in named, named
+        assert set(named) <= {ENDPOINT_FILE_VARIABLE, *RETIRED_VARIABLES}, named
 
     def test_the_file_sets_it(self, tmp_path):
         with _config_under(**{ENDPOINT_FILE_VARIABLE: _endpoint_file(tmp_path)}) as settings:

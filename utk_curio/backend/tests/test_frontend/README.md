@@ -1072,8 +1072,9 @@ configuration, so this is load-bearing rather than decorative.
 `.curio/tour-provider.json` (`.curio/` is gitignored), or set
 `CURIO_TOUR_LLM_BASE_URL` and `CURIO_TOUR_LLM_API_KEY`. The model comes from the
 same file or `CURIO_TOUR_LLM_MODEL`, else gemma4. `apisettings` types the
-endpoint on camera (the key shows as dots), so a recording to publish uses an
-endpoint that may be shown.
+endpoint on camera (the key shows as dots), and so does the user stress video
+(`test_user_stress_video.py`), which runs the same scene, so a recording to
+publish uses an endpoint that may be shown.
 
 ```json
 { "baseUrl": "https://…/", "model": "…", "apiKey": "sk-…" }
@@ -1171,8 +1172,10 @@ the recording - `_record` finalizes the video in a `finally`.
 - **The agent chapter needs a provider.** It reads
   `.curio/tour-provider.json` or `CURIO_TOUR_LLM_*`, the same way the feature
   tour does, so neither the endpoint nor its key is ever committed. Its API
-  Settings step types the endpoint on camera, so a recording to publish uses
-  an endpoint that may be shown. Without both it records the surfaces, says so
+  Settings step types the endpoint on camera, and its still and the saved row
+  show it, so a recording to publish uses an endpoint that may be shown. With
+  no endpoint it saves a placeholder that never resolves, since the form saves
+  none without one. Without both it saves no key, records the surfaces, says so
   on camera, and skips the turns.
 
 The class is listed in `fixtures._SHARED_SESSION_CLASSES`: chapter `access`

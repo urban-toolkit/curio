@@ -44,14 +44,14 @@ run.
 ``.curio/tour-provider.json`` (``.curio/`` is gitignored), or from
 ``CURIO_TOUR_LLM_BASE_URL`` and ``CURIO_TOUR_LLM_API_KEY``; the model comes from
 the same file or ``CURIO_TOUR_LLM_MODEL``, else the constant below. The
-``api_settings`` scene types the endpoint on camera (the key shows as dots), so
+``apisettings`` scene types the endpoint on camera (the key shows as dots), so
 a recording to publish uses an endpoint that may be shown::
 
     {"baseUrl": "https://…/", "model": "…", "apiKey": "sk-…"}
 
-With no key the two scenes that need a live provider show their surface, say so
-in a caption and skip the call - a recording of an agent erroring is worse than
-one that admits it is unconfigured.
+Without both an endpoint and a key, the two scenes that need a live provider
+show their surface, say so in a caption and skip the call - a recording of an
+agent erroring is worse than one that admits it is unconfigured.
 
 A scene that raises is reported and the tour carries on to the next one, so a
 single broken step still yields a usable video. The test then fails at the end
@@ -352,6 +352,10 @@ def _load_provider() -> tuple[str, str, str]:
 LLM_BASE_URL, LLM_MODEL, LLM_API_KEY = _load_provider()
 #: Whether the agent scenes run for real: only with both an endpoint and a key.
 LIVE_PROVIDER = bool(LLM_BASE_URL and LLM_API_KEY)
+#: What of the provider is missing, in the words of the messages that say so.
+MISSING_PROVIDER = " and ".join(
+    part for part, value in (("endpoint", LLM_BASE_URL), ("key", LLM_API_KEY)) if not value
+)
 
 
 @dataclass
@@ -870,8 +874,8 @@ def scene_api_settings(ctx: Ctx) -> None:
     )
     if not LIVE_PROVIDER:
         _log(
-            "[tour] no provider endpoint and key configured; recording the panel "
-            f"without filling it in. Put both in {PROVIDER_FILE}, or set "
+            f"[tour] no provider configured (missing: {MISSING_PROVIDER}); recording "
+            f"the panel without filling it in. Put both in {PROVIDER_FILE}, or set "
             "CURIO_TOUR_LLM_BASE_URL and CURIO_TOUR_LLM_API_KEY, to record the "
             "agent scenes for real."
         )
@@ -1531,7 +1535,7 @@ def scene_agent_run(ctx: Ctx) -> None:
     if not LIVE_PROVIDER:
         # Show the surface, but do not send: with no provider the reply would be
         # an error bubble, and filming that is worse than filming nothing.
-        _log("[tour] no provider endpoint and key configured; skipping the live agent run")
+        _log(f"[tour] no provider configured (missing: {MISSING_PROVIDER}); skipping the live agent run")
         tour.say(
             "Add an LLM configuration in API Settings to run it",
             "Curio ships no endpoint of its own, so nothing is called until you set one.",
@@ -1587,14 +1591,10 @@ def scene_agent_run(ctx: Ctx) -> None:
     failed = [r for r in run_calls if not r.ok]
     if failed:
         first = failed[0]
-        body = ""
-        try:
-            body = first.text()[:400]
-        except Exception:  # noqa: BLE001 - a body is a nicety here
-            pass
+        # Not the body: a gateway's error text can name the servers behind it.
         raise AssertionError(
             "the agent run failed, so this scene would record a broken agent: "
-            f"HTTP {first.status} from {first.url}\n{body}\n"
+            f"HTTP {first.status} from {first.url}\n"
             "Check the provider in API Settings - a rejected key, an unreachable "
             "base URL and a model the endpoint does not serve all land here."
         )

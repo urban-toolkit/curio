@@ -30,9 +30,12 @@ Six chapters, six recordings, one pytest session::
 ===============================  ==============================================
 
 The AI provider is read from ``.curio/tour-provider.json`` or
-``CURIO_TOUR_LLM_*``, exactly as the feature tour reads it, so no credential
-lives in the repository. Without one the ``agents`` chapter still records the
-surfaces and says on camera that it cannot run a turn.
+``CURIO_TOUR_LLM_*``, exactly as the feature tour reads it, so neither the
+endpoint nor its key lives in the repository. Its API Settings step types the
+endpoint on camera, and its still and the saved row show it. With no endpoint
+it saves a placeholder that never resolves (the form saves none without one).
+Without both an endpoint and a key, the ``agents`` chapter saves no key, records
+the surfaces, and says on camera that it cannot run a turn.
 
 The chapters share one account, which is why ``TestCurioStressTour`` is listed in
 ``fixtures._SHARED_SESSION_CLASSES``: the autouse ``e2e_clean_db`` would
@@ -241,6 +244,10 @@ def _load_provider() -> tuple[str, str, str]:
 LLM_BASE_URL, LLM_MODEL, LLM_API_KEY = _load_provider()
 #: Whether the live turns run: only with both an endpoint and a key.
 LIVE_PROVIDER = bool(LLM_BASE_URL and LLM_API_KEY)
+#: What of the provider is missing, in the words of the notes that say so.
+MISSING_PROVIDER = " and ".join(
+    part for part, value in (("endpoint", LLM_BASE_URL), ("key", LLM_API_KEY)) if not value
+)
 
 
 # ---------------------------------------------------------------------------
@@ -2095,10 +2102,11 @@ def chapter_agents(run: StressRun) -> None:
         page.wait_for_timeout(700)
         ai_field(page, "Label").fill("Stress provider")
         tour.type_into(ai_field(page, "Base URL"), LLM_BASE_URL or _PLACEHOLDER_BASE_URL)
-        if LLM_API_KEY:
+        if LIVE_PROVIDER:
             ai_field(page, "API Key").fill(LLM_API_KEY)
-        if not LIVE_PROVIDER:
-            run.note("no provider endpoint and key configured; the live turns will be skipped",
+        else:
+            run.note(f"no provider configured (missing: {MISSING_PROVIDER}); "
+                     "the live turns will be skipped",
                      step="Configure the live provider", severity="warning")
         ai_field(page, "Model").fill(LLM_MODEL)
         run.snap("api-settings-filled")
@@ -2332,7 +2340,7 @@ def chapter_agents(run: StressRun) -> None:
             page.wait_for_timeout(900)
 
     if not LIVE_PROVIDER:
-        with run.step("No provider endpoint and key: the live turns are skipped", may_fail=True):
+        with run.step("No live provider: the live turns are skipped", may_fail=True):
             tour.say("No provider configured",
                      "The chat surfaces are recorded; the model is not called.",
                      hold=3000)
