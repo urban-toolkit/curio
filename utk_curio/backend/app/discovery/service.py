@@ -26,9 +26,11 @@ from utk_curio.backend.app.discovery.application.storage_acquire import (
     add_refusal,
 )
 from utk_curio.backend.app.discovery.application import jobs as job_store
+from utk_curio.backend.app.discovery.application import places
+from utk_curio.backend.app.discovery.application import source_checks
 from utk_curio.backend.app.discovery.application.catalog import DiscoveryCatalog
 from utk_curio.backend.app.agents.infrastructure import egress
-from utk_curio.backend.app.common import sink_keys
+from utk_curio.backend.app.common import service_checks, sink_keys
 from utk_curio.backend.app.discovery.domain.errors import (
     CapabilityUnsupported,
     CredentialRequired,
@@ -38,7 +40,11 @@ from utk_curio.backend.app.discovery.domain.errors import (
 )
 from utk_curio.backend.app.discovery.domain import parameters as P
 from utk_curio.backend.app.discovery.domain import text_match
-from utk_curio.backend.app.discovery.domain.manifest import AuthSpec, DiscoverySourceManifest
+from utk_curio.backend.app.discovery.domain.manifest import (
+    AUTARK_OVERPASS_BASE,
+    AuthSpec,
+    DiscoverySourceManifest,
+)
 from utk_curio.backend.app.discovery.domain.resource import (
     DiscoveryField,
     DiscoveryResourceDetail,
@@ -109,6 +115,44 @@ def ensure_bucket_mount(manifest: DiscoverySourceManifest) -> bucket_mount_sourc
     ``relpath`` is ``folder / (tail + relpath)``) or ``down``, with ``reason``
     (``application/bucket_mount_sources.py``)."""
     return bucket_mount_sources.ensure(manifest)
+
+
+def overpass_base() -> str:
+    """Where OpenStreetMap's loads ask Overpass: the base every OpenStreetMap
+    source names (``AUTARK_OVERPASS_BASE``)."""
+    return AUTARK_OVERPASS_BASE
+
+
+def place_search_base() -> str:
+    """Where the area field's place search asks: Nominatim
+    (``application/places.py``)."""
+    return places.NOMINATIM
+
+
+def status_roster(core_hosts: dict[str, str]) -> source_checks.Roster:
+    """The Discovery part of /monitor's status row, from the shipped
+    manifests (``application/source_checks.py``): the sources on the host of
+    each of Curio's own services (*core_hosts*, each service's host by its
+    id), and the Discovery items."""
+    return source_checks.roster(DiscoveryCatalog().manifests(), core_hosts)
+
+
+def status_transport() -> source_checks.MonitorTransport:
+    """The network as a status check asks it: Curio's user agent on every
+    request, and no account's budget."""
+    return source_checks.network_transport()
+
+
+def check_status_item(item: source_checks.SourceItem, transport) -> service_checks.Outcome:
+    """The outcome of one Discovery item's check, every source on its host
+    asked through *transport*."""
+    return source_checks.check_item(item, transport)
+
+
+def check_place_search(transport) -> service_checks.Outcome:
+    """The outcome of Nominatim's status check, asked through *transport* in
+    the place search's one-per-second slot."""
+    return source_checks.check_place_search(transport)
 
 
 def _renamed_source_dir(source_dir: str) -> str:
@@ -278,8 +322,6 @@ class DiscoveryService:
 
     def search_places(self, q: str) -> dict[str, Any]:
         """Places for the area field: names in, boxes and OSM area names out."""
-        from utk_curio.backend.app.discovery.application import places
-
         transport = self._transport or transport_mod.build_transport(budget=self._budget)
         return {"places": places.search_places(transport, q)}
 

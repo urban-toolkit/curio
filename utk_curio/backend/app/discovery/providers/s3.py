@@ -26,7 +26,12 @@ from urllib.parse import quote
 
 from utk_curio.backend.app.common.egress_policy import on_base
 from utk_curio.backend.app.common.safe_paths import is_within
-from utk_curio.backend.app.discovery.domain.errors import DownloadTooLarge, ProviderError, ResourceNotFound
+from utk_curio.backend.app.discovery.domain.errors import (
+    DownloadTooLarge,
+    NoResults,
+    ProviderError,
+    ResourceNotFound,
+)
 from utk_curio.backend.app.discovery.domain.manifest import DiscoverySourceManifest
 from utk_curio.backend.app.discovery.infrastructure.transport import (
     MAX_DISCOVERY_DOWNLOAD_BYTES,
@@ -81,11 +86,7 @@ class S3Storage:
         a listing that runs past them is noted in :attr:`cut_short`."""
         token = None
         for _page in range(MAX_PAGES):
-            body = self.transport.json_get(self._list_url(prefix, token, delimiter=delimiter))
-            try:
-                root = ET.fromstring(body if isinstance(body, str) else str(body))
-            except ET.ParseError as exc:
-                raise ProviderError(f"{self.manifest.name} answered a listing that is not XML") from exc
+            root = self._listing(self.transport.json_get(self._list_url(prefix, token, delimiter=delimiter)))
             yield root
             if (root.findtext(f"{_NS}IsTruncated") or "").lower() != "true":
                 return
@@ -94,6 +95,24 @@ class S3Storage:
                 return
         # The last page read names another: the listing stops short of the bucket.
         self.cut_short.append(ListingCut(prefix, MAX_PAGES))
+
+    def _listing(self, body) -> ET.Element:
+        """One page of a listing's answer, parsed, as every listing reads it."""
+        try:
+            return ET.fromstring(body if isinstance(body, str) else str(body))
+        except ET.ParseError as exc:
+            raise ProviderError(f"{self.manifest.name} answered a listing that is not XML") from exc
+
+    def check(self) -> None:
+        """A listing of one key under the source's prefix, read as every
+        listing is: :class:`NoResults` when it holds no key,
+        ``ProviderError`` when it is not a bucket listing."""
+        url = f"{self.base}/?list-type=2&max-keys=1&prefix={quote(self.prefix, safe='')}"
+        root = self._listing(self.transport.json_get(url))
+        if root.tag != f"{_NS}ListBucketResult":
+            raise ProviderError(f"{self.manifest.name} answered something other than a bucket listing")
+        if not any(item.findtext(f"{_NS}Key") for item in root.iter(f"{_NS}Contents")):
+            raise NoResults(f"{self.manifest.name} listed no file")
 
     def file_url(self, relpath: str) -> str:
         validate_relpath(relpath)
