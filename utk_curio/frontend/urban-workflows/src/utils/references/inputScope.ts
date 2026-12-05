@@ -36,6 +36,8 @@ type ScopeNode = { id: string; data?: any };
 export interface InputColumns {
     columns: string[];
     dtypes: Record<string, string>;
+    /** Which of its columns are a DataFrame's index levels, when it has any. */
+    indexColumns?: string[];
     /** The named layers it carries, when it carries several. */
     layers?: LayerScope[];
     /** How many values it holds, when it is a tuple: a bundle of values with no names. */
@@ -86,6 +88,7 @@ export function inputScopeFor(
         if (read) {
             scope.columns = read.columns;
             scope.dtypes = read.dtypes;
+            if (read.indexColumns?.length) scope.indexColumns = read.indexColumns;
             if (read.layers) scope.layers = read.layers;
             if (read.tuple) scope.tuple = read.tuple;
         } else if (value == null || value === "") {
@@ -158,7 +161,10 @@ export function columnsOfPreview(preview: InputPreview): InputColumns {
         );
         return { columns: [], dtypes: {}, layers };
     }
-    if (preview.kind === "frame") return { columns: preview.table.columns, dtypes: preview.table.dtypes };
+    if (preview.kind === "frame") {
+        const { columns, dtypes, indexColumns } = preview.table;
+        return { columns, dtypes, ...(indexColumns ? { indexColumns } : {}) };
+    }
     return { columns: [], dtypes: {} };
 }
 
@@ -187,6 +193,9 @@ export interface PreviewTable {
     columns: string[];
     /** Each column's dtype, when the input names them. */
     dtypes: Record<string, string>;
+    /** Which of its columns are a DataFrame's index levels, when it has any
+     * (its envelope's `indexColumns`): the next node holds them as its index. */
+    indexColumns?: string[];
     /** Its first rows (PREVIEW_ROWS), each cell as read, a geometry as its type ("Polygon"). */
     rows: Record<string, unknown>[];
     /** How many rows it has. */
@@ -495,6 +504,8 @@ function tableOf(frame: GrammarFrame): PreviewTable {
         readRows,
         summaries,
     };
+    const levels = geo ? [] : (frame.indexColumns ?? []).filter((name) => columns.includes(name));
+    if (levels.length > 0) table.indexColumns = levels;
     if (geo) {
         const types = new Set<string>();
         for (const feature of features.slice(0, READ_ROWS)) {

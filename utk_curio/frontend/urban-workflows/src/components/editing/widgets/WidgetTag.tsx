@@ -153,12 +153,36 @@ function ReferenceTag({
   );
 }
 
-/** The tags of one column list: its layer's (or its input's) columns, every one of them. */
+/** The key mark before an index level's name on its tag. */
+function KeyMark() {
+  return (
+    <svg
+      className={styles.keyMark}
+      width="11"
+      height="11"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      aria-hidden="true"
+    >
+      <circle cx="5" cy="8" r="3" />
+      <path d="M8 8h7M12 8v3M14.5 8v2" />
+    </svg>
+  );
+}
+
+/** The tags of one column list: its layer's (or its input's) columns, every
+ * one of them. A column in *indexColumns* is an index level of a DataFrame
+ * (`groupby(['borough', 'mode'])`'s keys): the page shows it as a column, but
+ * the next node holds it as its index, so its tag carries a key mark and its
+ * tooltip says how to read it as a column. */
 function ColumnTags({
   slot,
   columns,
   dtypes,
   layer,
+  indexColumns,
   onInsert,
   disabled,
 }: {
@@ -166,25 +190,49 @@ function ColumnTags({
   columns: string[];
   dtypes?: Record<string, string>;
   layer?: string;
+  indexColumns?: string[];
   onInsert: (inner: string) => void;
   disabled: boolean;
 }) {
   const owner = layer !== undefined ? `layer ${layer} of input_${slot}` : `input_${slot}`;
   return (
     <>
-      {columns.map((column) => (
-        <ReferenceTag
-          key={`${layer ?? ""}.${column}`}
-          className={styles.columnTag}
-          mime={INPUT_REF_MIME}
-          inner={inputReferenceInner(slot, column, layer)}
-          text={column}
-          title={dtypes?.[column] ? `Column of ${owner}, ${dtypes[column]}` : `Column of ${owner}`}
-          dataAttributes={{ "data-column-tag": column, ...(layer !== undefined ? { "data-column-layer": layer } : {}) }}
-          onInsert={onInsert}
-          disabled={disabled}
-        />
-      ))}
+      {columns.map((column) => {
+        const level = indexColumns?.includes(column) ?? false;
+        const what = level ? `Index level of ${owner}` : `Column of ${owner}`;
+        const title = dtypes?.[column] ? `${what}, ${dtypes[column]}` : what;
+        return (
+          <ReferenceTag
+            key={`${layer ?? ""}.${column}`}
+            className={level ? styles.indexTag : styles.columnTag}
+            mime={INPUT_REF_MIME}
+            inner={inputReferenceInner(slot, column, layer)}
+            text={
+              level ? (
+                <>
+                  <KeyMark />
+                  <span className={styles.indexName}>{column}</span>
+                </>
+              ) : (
+                column
+              )
+            }
+            label={level ? `${column}, index level of ${owner}` : undefined}
+            title={
+              level
+                ? `${title}. The next node holds it as its index, not as a column: ${owner}.reset_index() makes it one`
+                : title
+            }
+            dataAttributes={{
+              "data-column-tag": column,
+              ...(layer !== undefined ? { "data-column-layer": layer } : {}),
+              ...(level ? { "data-index-level": "true" } : {}),
+            }}
+            onInsert={onInsert}
+            disabled={disabled}
+          />
+        );
+      })}
     </>
   );
 }
@@ -578,7 +626,14 @@ function InputColumns({
       ) : null}
       {flat && flat.length > 0 ? (
         <div className={styles.listChips}>
-          <ColumnTags slot={input.slot} columns={flat} dtypes={input.dtypes} onInsert={onInsert} disabled={disabled} />
+          <ColumnTags
+            slot={input.slot}
+            columns={flat}
+            dtypes={input.dtypes}
+            indexColumns={input.indexColumns}
+            onInsert={onInsert}
+            disabled={disabled}
+          />
         </div>
       ) : null}
     </InputList>

@@ -149,7 +149,8 @@ function hoverFor(inner: string, scope: ReferenceScope, language: CodeLanguage):
   }
   if (parsed.column !== undefined) {
     const dtype = input?.dtypes?.[parsed.column];
-    return `column ${parsed.column} of input_${parsed.slot}${from}` + (dtype ? ` (${dtype})` : "");
+    const what = isIndexLevel(inner, scope) ? "index level" : "column";
+    return `${what} ${parsed.column} of input_${parsed.slot}${from}` + (dtype ? ` (${dtype})` : "");
   }
   return `input_${parsed.slot}${from}` + (input?.dataType ? ` (${input.dataType})` : "");
 }
@@ -182,10 +183,28 @@ export function referenceMarks(code: string, scope: ReferenceScope, language: Co
       hover: found ?? hoverFor(ref.inner, scope, language),
       // An input or column chip is drawn like a widget's, in green, and so are
       // the dataset inputs and its fields; a selection in peach; a scenario
-      // chip in lilac.
-      kindClass: kind === "widget" ? null : chipClass({ kind, problem }),
+      // chip in lilac. An index level's chip carries a key mark too.
+      kindClass:
+        kind === "widget"
+          ? null
+          : problem === null && isIndexLevel(ref.inner, scope)
+            ? `${chipClass({ kind, problem })} ${INDEX_CHIP_CLASS}`
+            : chipClass({ kind, problem }),
     };
   });
+}
+
+/** The class an index level's chip carries beside its kind's, which draws a
+ * key mark before its name (widgetReferences.css). */
+export const INDEX_CHIP_CLASS = "curio-index-ref";
+
+/** Whether *inner* names an index level of an input's DataFrame
+ * (`InputScope.indexColumns`): a column of the input itself, not of a layer. */
+function isIndexLevel(inner: string, scope: ReferenceScope): boolean {
+  const parsed = parseReference(inner);
+  if (parsed.kind !== "input" || parsed.layer !== undefined || parsed.column === undefined) return false;
+  const { slot, column } = parsed;
+  return scope.inputs.find((i) => i.slot === slot)?.indexColumns?.includes(column) ?? false;
 }
 
 const KIND_CLASSES: Record<ReferenceMark["kind"], string> = {

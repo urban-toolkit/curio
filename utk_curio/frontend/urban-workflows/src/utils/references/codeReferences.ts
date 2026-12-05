@@ -198,6 +198,11 @@ export interface InputScope {
   columns?: string[] | null;
   /** Each column's dtype, when the input names them. */
   dtypes?: Record<string, string>;
+  /** Which of its columns are a DataFrame's index levels, when it has any
+   * (`groupby(['borough', 'mode'])`'s two): the page shows them as its first
+   * columns, but the node holds them as its index, not as columns, so their
+   * chips carry a key mark and say how to read them as columns. */
+  indexColumns?: string[];
   /** The layers it carries, once known, when it carries several (an Autark
    * node's tables). */
   layers?: LayerScope[] | null;

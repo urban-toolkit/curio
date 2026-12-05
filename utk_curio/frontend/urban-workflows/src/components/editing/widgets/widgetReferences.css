@@ -54,6 +54,21 @@
   color: var(--curio-accent-mint-fg);
 }
 
+/* An index level's reference (a groupby's keys, which the node holds as its
+   index): the column's box, with a key mark before its name in the chip's
+   color, as its tag above the editor has. */
+.monaco-editor .view-line .curio-widget-ref.curio-index-ref.curio-widget-ref-first::before {
+  content: "";
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 3px;
+  vertical-align: -1px;
+  background-color: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.6'%3E%3Ccircle cx='5' cy='8' r='3'/%3E%3Cpath d='M8 8h7M12 8v3M14.5 8v2'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.6'%3E%3Ccircle cx='5' cy='8' r='3'/%3E%3Cpath d='M8 8h7M12 8v3M14.5 8v2'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
 /* A selection reference, to the ids a view's selection picks: the same box,
    peach. */
 .monaco-editor .view-line .curio-widget-ref.curio-selection-ref {

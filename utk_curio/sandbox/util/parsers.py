@@ -45,6 +45,7 @@ from utk_curio.sandbox.util.codec import (
     is_geospatial_frame,
     detect_kind,
     index_as_columns,
+    index_column_names,
     kept_table_metadata,
     make_json_safe,
     restore_table_metadata,
@@ -468,6 +469,10 @@ def parseOutput(output):
         json_output['dataType'] = 'dataframe'
         json_output['schema'] = _frame_schema(table)
         json_output['columns'] = _frame_columns(table)
+        # Which of those columns are its index levels, ``[]`` for row
+        # numbers: the next node holds them as its index, not as columns,
+        # and the chips in its header say so.
+        json_output['indexColumns'] = index_column_names(output)
         # The label of the bundle part it was read from, which a plain table
         # keeps alone (codec.kept_table_metadata), beside its rows: Data
         # Export's Part dropdown names the part by it.

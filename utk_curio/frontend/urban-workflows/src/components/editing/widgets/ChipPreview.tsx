@@ -638,10 +638,13 @@ function columnParts(
   const declared = layer !== undefined ? input?.layers?.find((one) => one.name === layer)?.dtypes : input?.dtypes;
   const dtype = table?.dtypes[column] ?? declared?.[column];
   const owner = layer !== undefined ? `layer ${layer}, ${name}` : name;
+  // An index level of the input's DataFrame (a groupby's keys), which the
+  // next node holds as its index: never a layer's column.
+  const level = layer === undefined && !!(table?.indexColumns ?? input?.indexColumns)?.includes(column);
   const head = (
     <Head chip={column} chipClass={styles.chipColumn}>
       {" "}
-      <Text>column of {owner}</Text>
+      <Text>{level ? "index level" : "column"} of {owner}</Text>
       {dtype ? (
         <>
           {" "}
@@ -664,6 +667,15 @@ function columnParts(
         {staleLine(state)}
         <ValuesLine values={values} more={table.totalRows > values.length} dtype={dtype} />
         <Line>{summaryText(table.summaries[column] ?? { empty: 0 }, table.readRows, table.totalRows, dtype)}</Line>
+        {level ? (
+          <Line>
+            The next node holds it as its index: read it after{" "}
+            <span className={styles.mono} data-curio-code="true">
+              {name}.reset_index()
+            </span>
+            .
+          </Line>
+        ) : null}
       </>
     ),
   };
