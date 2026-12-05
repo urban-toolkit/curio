@@ -166,7 +166,8 @@ test('each plot is fitted to its own pane', async () => {
   await node.run({ layout: { type: 'horizontal' }, plot: [plot('heights'), { ...plot('floors'), width: 900 }] });
 
   expect(mockRuns[0].spec.plot).toEqual([
-    { ...plot('heights'), width: 420, height: 260 },
+    // autk-plot draws a plot of width 'auto' at its own pane's width, and follows it.
+    { ...plot('heights'), width: 'auto', height: 260 },
     // A size the document set is kept.
     { ...plot('floors'), width: 900, height: 500 },
   ]);
@@ -184,7 +185,7 @@ test('a plot of a table the dataflow does not produce is left out with its targe
   expect(mockRuns).toHaveLength(1);
   // The plot that draws is the document's second: it draws in that plot's element.
   expect(mockRuns[0].targets).toEqual({ map: MAP_ID, plot: nth(PLOT_ID, 1) });
-  expect(mockRuns[0].spec.plot).toEqual(plot('heights'));
+  expect(mockRuns[0].spec.plot).toEqual({ ...plot('heights'), width: 'auto' });
   expect(mockRuns[0].spec.map).toEqual({ id: 'city', layerRefs: [{ dataRef: 'input_0' }] });
   expect(mockRuns[0].spec.links).toEqual([{ source: 'heights', target: 'city' }]);
   expect(node.lastOutput()).toMatchObject({ code: 'success', content: expect.stringMatching(/^drew 2 of 4 layers: /) });

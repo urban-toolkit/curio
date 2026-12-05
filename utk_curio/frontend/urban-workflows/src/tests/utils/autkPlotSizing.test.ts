@@ -1,57 +1,61 @@
 /**
  * An Autark plot fills its pane where its document did not size it
- * (`utils/autkPlotSizing.ts`), the Vega-Lite node's rule. Before, autk-plot's
- * fixed 800 x 500 overflowed every node smaller than that.
+ * (`utils/autkPlotSizing.ts`), the Vega-Lite node's rule: at the pane's width,
+ * through autk-grammar's width `'auto'`, which autk-plot follows, and at the
+ * pane's height. Before, autk-plot's fixed 800 x 500 overflowed every node
+ * smaller than that.
  */
 import { MIN_FITTED_PLOT_PX, fitPlotToPane } from "../../utils/autkPlotSizing";
 
-const PANE = { width: 735.6, height: 480.2 };
+const PANE_HEIGHT = 480.2;
 
 describe("fitPlotToPane", () => {
   test("fills the pane where the document set no size", () => {
     const plot = { dataRef: "roads", mark: "bar", axis: ["sunlight"] };
 
-    expect(fitPlotToPane(plot, PANE)).toEqual({ ...plot, width: 735, height: 480 });
+    expect(fitPlotToPane(plot, PANE_HEIGHT)).toEqual({ ...plot, width: "auto", height: 480 });
   });
 
   test("keeps each size the document set", () => {
-    expect(fitPlotToPane({ mark: "bar", width: 1200 }, PANE)).toEqual({
+    expect(fitPlotToPane({ mark: "bar", width: 1200 }, PANE_HEIGHT)).toEqual({
       mark: "bar",
       width: 1200,
       height: 480,
     });
-    expect(fitPlotToPane({ mark: "bar", height: 300 }, PANE)).toEqual({
+    expect(fitPlotToPane({ mark: "bar", height: 300 }, PANE_HEIGHT)).toEqual({
       mark: "bar",
-      width: 735,
+      width: "auto",
       height: 300,
     });
+    const sized = { mark: "bar", width: "auto", height: 300 };
+    expect(fitPlotToPane(sized, PANE_HEIGHT)).toBe(sized);
   });
 
-  test("gives a pane smaller than the plot's margins the smallest plot, which scrolls", () => {
-    expect(fitPlotToPane({ mark: "bar" }, { width: 180, height: 90 })).toEqual({
+  test("gives a pane lower than the plot's margins the lowest plot, which scrolls", () => {
+    expect(fitPlotToPane({ mark: "bar" }, 90)).toEqual({
       mark: "bar",
-      width: MIN_FITTED_PLOT_PX,
+      width: "auto",
       height: MIN_FITTED_PLOT_PX,
     });
   });
 
-  test("leaves a dimension the pane has not laid out yet to autk-plot", () => {
-    expect(fitPlotToPane({ mark: "bar" }, { width: 0, height: 480 })).toEqual({
+  test("leaves a height the pane has not laid out yet to autk-plot, and the width to its element", () => {
+    expect(fitPlotToPane({ mark: "bar" }, 0)).toEqual({
       mark: "bar",
-      height: 480,
+      width: "auto",
     });
   });
 
   test("leaves several plots alone, like a multi-view Vega-Lite spec", () => {
     const plots = [{ mark: "bar" }, { mark: "scatter" }];
 
-    expect(fitPlotToPane(plots, PANE)).toBe(plots);
+    expect(fitPlotToPane(plots, PANE_HEIGHT)).toBe(plots);
   });
 
   test("does not change the document's own plot", () => {
     const plot = { mark: "bar" };
 
-    fitPlotToPane(plot, PANE);
+    fitPlotToPane(plot, PANE_HEIGHT);
 
     expect(plot).toEqual({ mark: "bar" });
   });

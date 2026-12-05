@@ -1,11 +1,13 @@
 /**
- * An Autark plot is drawn at its pane's size, not at autk-plot's fixed
- * 800 x 500, when its document does not size it (`utils/autkPlotSizing.ts`).
+ * An Autark plot fills its pane, not autk-plot's fixed 800 x 500, when its
+ * document does not size it (`utils/autkPlotSizing.ts`).
  *
- * The node measures the pane just before the grammar runs, and hands the size
- * to autk-grammar as the plot's `width` and `height`. autk-plot's SVG is then
- * made a block: inline, it sits on a text line whose descender space overflows
- * a pane the plot exactly fills.
+ * The node hands autk-grammar the plot's `width` as `'auto'`, which autk-plot
+ * draws at its element's width and follows, measured by autk-plot itself and
+ * not by the node, and the pane's height, which the node measures just before
+ * the grammar runs, as the plot's `height`. autk-plot's SVG is then made a
+ * block: inline, it sits on a text line whose descender space overflows a
+ * pane the plot exactly fills.
  *
  * jsdom lays nothing out, so the pane's size is stubbed.
  */
@@ -111,13 +113,13 @@ afterEach(() => {
 
 const BAR = { dataRef: 'input_0', mark: 'bar', axis: ['sunlight'] };
 
-test('a plot the document did not size is drawn at its pane size', async () => {
+test('a plot the document did not size fills its pane: the width autk-plot follows, and the pane height', async () => {
   const apply = mountNode();
 
   await apply({ plot: BAR });
 
   expect(mockRunSpecs).toHaveLength(1);
-  expect(mockRunSpecs[0].plot).toEqual({ ...BAR, width: PANE.width, height: PANE.height });
+  expect(mockRunSpecs[0].plot).toEqual({ ...BAR, width: 'auto', height: PANE.height });
 });
 
 test('a size the document set is kept', async () => {

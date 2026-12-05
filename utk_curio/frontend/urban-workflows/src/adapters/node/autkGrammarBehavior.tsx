@@ -1573,13 +1573,14 @@ export const useAutkGrammarBehavior = (
                 }
 
                 // Each plot the document did not size fills its own pane (see
-                // utils/autkPlotSizing), measured now because the node can be
-                // resized while its data loads.
+                // utils/autkPlotSizing): at the pane's width, which autk-plot
+                // follows (width 'auto'), and at the pane's height, measured
+                // now because the node can be resized while its data loads.
                 const plotPanes = plots.map(({ index }) => laidOut?.element('plot', index) ?? null);
                 if (plots.length > 0) {
                     const fitted = plotEntries(spec).map((plot, at) => {
                         const pane = plotPanes[at];
-                        return pane ? fitPlotToPane(plot, { width: pane.clientWidth, height: pane.clientHeight }) : plot;
+                        return pane ? fitPlotToPane(plot, pane.clientHeight) : plot;
                     });
                     spec = { ...spec, plot: fitted.length === 1 ? fitted[0] : fitted };
                 }
