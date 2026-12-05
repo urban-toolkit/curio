@@ -4,7 +4,7 @@
   "version": 1,
   "source": {
     "path": "docs/examples/dataflows/chicago-loop-layers.json",
-    "sha256": "9693ec6fbc93860f3c9c11baafc1f3e38a13ec1a306f3965742adefcde62f1c8",
+    "sha256": "54f3036b0287b7688320308f50fd7189b58bc9f34cf22422b44575cac50eded9",
     "walkthrough": null
   },
   "prompt": "Make one Autark map of downtown Chicago that has a layer of every kind an Autark map draws. From the Data Catalog's Chicago Loop layers, load the census tracts, colored by CDC/ATSDR's Social Vulnerability Index, the CTA 'L' lines and stations, and OpenStreetMap's trees, each layer on its own, tracts first. Load OpenStreetMap's parks, water, roads and buildings, the buildings colored by height, from the OpenStreetMap extract of downtown Chicago that the examples ship, in the box the extract is cut at. Send every layer through a Map Editor node on its way to the map, and link the Map Editor node to the map with an interaction edge, so I can add, reshape, move, change or remove the features of any layer on the map.",

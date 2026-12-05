@@ -4,7 +4,7 @@
   "version": 1,
   "source": {
     "path": "docs/examples/dataflows/regression.json",
-    "sha256": "982c4e9f8ac8479a7d349a9e80c6ca3c045e44d8685f7d51d104483ff0c444e5",
+    "sha256": "ded88cc8a2b29d161845c163ba462246dfcb63d45e5541fff75ba0308a5cec63",
     "walkthrough": null
   },
   "prompt": "Load the Niteroi road network with its surface, park and water layers from the OSM extract at docs/examples/data/niteroi.osm.pbf with Autark and run a spatial join over it. Normalise the lane count on the GPU by clamping it to between one and eight, then fan the augmented roads and their context layers out to two views: a 3D map coloured by normalised lane count and a brushable lane distribution histogram, with brushing on the histogram highlighting roads on the map.",
