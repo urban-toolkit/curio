@@ -73,8 +73,12 @@ export type GrammarFrame = {
   columnOrder?: string[];
   /** Which of a DataFrame's columns are its index levels, when it has any
    * and its envelope lists them (`parseOutput`'s `indexColumns`): the next
-   * node holds them as its index, not as columns. */
+   * node holds them as its index, not as columns. In the index's order, a
+   * level whose name no chip can carry among them. */
   indexColumns?: string[];
+  /** Which of those levels the next node's `reset_index()` makes a column
+   * of under that name, when any (`resettableIndexColumns`). */
+  resettableIndexColumns?: string[];
   /** What the sandbox read of a Python raster, when its envelope sends it
    * beside the file's path (`meta`: its size, CRS and transform, and its
    * bands' labels), as a frame's envelope sends its schema. */
@@ -203,6 +207,9 @@ function frameOf(
     ...(isColumnList(envelope?.columns) ? { columnOrder: envelope.columns } : {}),
     ...(!geo && isColumnList(envelope?.indexColumns) && envelope.indexColumns.length > 0
       ? { indexColumns: envelope.indexColumns }
+      : {}),
+    ...(!geo && isColumnList(envelope?.resettableIndexColumns) && envelope.resettableIndexColumns.length > 0
+      ? { resettableIndexColumns: envelope.resettableIndexColumns }
       : {}),
   };
 }

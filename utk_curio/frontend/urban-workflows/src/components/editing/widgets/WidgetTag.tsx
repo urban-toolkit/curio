@@ -18,8 +18,10 @@ import type { SelectionTag as SelectionTagDef } from "../../../utils/references/
 import {
   SCENARIO_LISTS,
   VEGA_LITE,
+  indexLevelRead,
   inputName,
   inputReferenceInner,
+  layerCall,
   referenceText,
   scenarioColorScale,
   scenarioInputColor,
@@ -29,6 +31,7 @@ import {
   stackedFields,
   stackedReferenceInner,
   type CodeLanguage,
+  type IndexLevels,
   type InputScope,
   type LayerScope,
 } from "../../../utils/references/codeReferences";
@@ -173,16 +176,16 @@ function KeyMark() {
 }
 
 /** The tags of one column list: its layer's (or its input's) columns, every
- * one of them. A column in *indexColumns* is an index level of a DataFrame
+ * one of them. A column *levels* names is an index level of a DataFrame
  * (`groupby(['borough', 'mode'])`'s keys): the page shows it as a column, but
  * the next node holds it as its index, so its tag carries a key mark and its
- * tooltip says how to read it as a column. */
+ * tooltip says how code reads it (`indexLevelRead`). */
 function ColumnTags({
   slot,
   columns,
   dtypes,
   layer,
-  indexColumns,
+  levels,
   onInsert,
   disabled,
 }: {
@@ -190,15 +193,17 @@ function ColumnTags({
   columns: string[];
   dtypes?: Record<string, string>;
   layer?: string;
-  indexColumns?: string[];
+  levels?: IndexLevels;
   onInsert: (inner: string) => void;
   disabled: boolean;
 }) {
   const owner = layer !== undefined ? `layer ${layer} of input_${slot}` : `input_${slot}`;
+  const table = layer !== undefined ? layerCall(slot, layer) : inputName(slot);
   return (
     <>
       {columns.map((column) => {
-        const level = indexColumns?.includes(column) ?? false;
+        const read = indexLevelRead(levels, column, table);
+        const level = read !== null;
         const what = level ? `Index level of ${owner}` : `Column of ${owner}`;
         const title = dtypes?.[column] ? `${what}, ${dtypes[column]}` : what;
         return (
@@ -219,8 +224,8 @@ function ColumnTags({
             }
             label={level ? `${column}, index level of ${owner}` : undefined}
             title={
-              level
-                ? `${title}. The next node holds it as its index, not as a column: ${owner}.reset_index() makes it one`
+              read
+                ? `${title}. The next node holds it as its index, not as a column: ${read.code} ${read.reset ? "makes it one" : "reads it"}`
                 : title
             }
             dataAttributes={{
@@ -613,6 +618,7 @@ function InputColumns({
                     columns={layer.columns ?? []}
                     dtypes={layer.dtypes}
                     layer={layer.name}
+                    levels={layer}
                     onInsert={onInsert}
                     disabled={disabled}
                   />
@@ -630,7 +636,7 @@ function InputColumns({
             slot={input.slot}
             columns={flat}
             dtypes={input.dtypes}
-            indexColumns={input.indexColumns}
+            levels={input}
             onInsert={onInsert}
             disabled={disabled}
           />

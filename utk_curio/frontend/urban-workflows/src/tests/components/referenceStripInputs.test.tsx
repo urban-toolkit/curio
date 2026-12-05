@@ -270,10 +270,10 @@ describe("an input's index levels", () => {
 
   test("a layer's index levels carry the mark, and their words read the layer", () => {
     // A Python node's dict of two tables, its trips a groupby.
-    const tables = {
+    const tables: InputScope = {
       slot: 0,
       label: "Tables",
-      columns: [] as string[],
+      columns: [],
       layers: [
         {
           name: "trips",

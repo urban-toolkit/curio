@@ -24,6 +24,7 @@ import { effectiveValue, type WidgetDef, type WidgetValue } from "../../../utils
 import { anyFromABox } from "../../../utils/scenarios/scenarioColors";
 import {
   findReferences,
+  indexLevelsOf,
   inputName,
   parseReference,
   referenceContexts,
@@ -145,7 +146,8 @@ function hoverFor(inner: string, scope: ReferenceScope, language: CodeLanguage):
     const layer = input?.layers?.find((l) => l.name === parsed.layer);
     if (parsed.column === undefined) return `layer ${parsed.layer} of input_${parsed.slot}${from}`;
     const dtype = layer?.dtypes?.[parsed.column];
-    return `column ${parsed.column} of layer ${parsed.layer}, input_${parsed.slot}${from}` + (dtype ? ` (${dtype})` : "");
+    const what = isIndexLevel(inner, scope) ? "index level" : "column";
+    return `${what} ${parsed.column} of layer ${parsed.layer}, input_${parsed.slot}${from}` + (dtype ? ` (${dtype})` : "");
   }
   if (parsed.column !== undefined) {
     const dtype = input?.dtypes?.[parsed.column];
@@ -198,13 +200,13 @@ export function referenceMarks(code: string, scope: ReferenceScope, language: Co
  * key mark before its name (widgetReferences.css). */
 export const INDEX_CHIP_CLASS = "curio-index-ref";
 
-/** Whether *inner* names an index level of an input's DataFrame
- * (`InputScope.indexColumns`): a column of the input itself, not of a layer. */
+/** Whether *inner* names an index level of a DataFrame, an input's or a
+ * layer's (`IndexLevels.indexColumns`). */
 function isIndexLevel(inner: string, scope: ReferenceScope): boolean {
   const parsed = parseReference(inner);
-  if (parsed.kind !== "input" || parsed.layer !== undefined || parsed.column === undefined) return false;
-  const { slot, column } = parsed;
-  return scope.inputs.find((i) => i.slot === slot)?.indexColumns?.includes(column) ?? false;
+  if (parsed.kind !== "input" || parsed.column === undefined) return false;
+  const { slot, layer, column } = parsed;
+  return indexLevelsOf(scope.inputs.find((i) => i.slot === slot), layer)?.indexColumns?.includes(column) ?? false;
 }
 
 const KIND_CLASSES: Record<ReferenceMark["kind"], string> = {

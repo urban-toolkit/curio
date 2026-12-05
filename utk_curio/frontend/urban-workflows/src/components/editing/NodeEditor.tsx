@@ -46,6 +46,7 @@ import {
     type ReferenceScope,
 } from "../../utils/references/codeReferences";
 import { useInputScope } from "../../hook/useInputScope";
+import { editorInputs } from "../../utils/references/inputScope";
 import { useSelectionViews } from "../../hook/useSelectionViews";
 import { normalizeSelections, type SelectionTag } from "../../utils/references/selectionTags";
 import { readSelectionRows } from "../../utils/references/viewSelections";
@@ -315,7 +316,14 @@ function NodeEditor({
     // #662: what the node's references name: its widgets, its wired inputs
     // and its selection tags. Input, layer, column and selection tags sit above
     // its code or spec.
-    const { inputs, emptyInputs, loadColumns, previews: inputPreviews, loadPreview } = useInputScope(data);
+    const { inputs: readInputs, emptyInputs, loadColumns, previews: readPreviews, loadPreview } = useInputScope(data);
+    // A DataFrame's index levels are the next node's index in Python alone:
+    // a JavaScript node gets them as fields of its rows, and a spec reads them
+    // as fields, so there their tags, chips and previews show columns.
+    const { inputs, previews: inputPreviews } = useMemo(
+        () => editorInputs(widgetLanguage, readInputs, readPreviews),
+        [widgetLanguage, readInputs, readPreviews],
+    );
     const scope: ReferenceScope = useMemo(
         () => ({
             widgets: widgetsTab ? widgets : NO_WIDGETS,

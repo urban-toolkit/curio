@@ -15,7 +15,7 @@
  * one of a tuple's values. It has no columns; a preview keeps its size, its
  * bands and its CRS.
  */
-import type { InputScope, LayerScope } from "./codeReferences";
+import type { CodeLanguage, IndexLevels, InputScope, LayerScope } from "./codeReferences";
 import { isReferenceableColumn, isReferenceableLayer } from "./codeReferences";
 import { inputSlotOf, isDataEdge, wiredInputSlots } from "../inputSlots";
 import { readGrammarInput, type GrammarFrame, type GrammarInput } from "../grammarInput";
@@ -36,8 +36,10 @@ type ScopeNode = { id: string; data?: any };
 export interface InputColumns {
     columns: string[];
     dtypes: Record<string, string>;
-    /** Which of its columns are a DataFrame's index levels, when it has any. */
+    /** A DataFrame's index levels, in the index's order, when it has any. */
     indexColumns?: string[];
+    /** Those its `reset_index()` makes a column of under that name, when any. */
+    resettableIndexColumns?: string[];
     /** The named layers it carries, when it carries several. */
     layers?: LayerScope[];
     /** How many values it holds, when it is a tuple: a bundle of values with no names. */
@@ -89,6 +91,7 @@ export function inputScopeFor(
             scope.columns = read.columns;
             scope.dtypes = read.dtypes;
             if (read.indexColumns?.length) scope.indexColumns = read.indexColumns;
+            if (read.resettableIndexColumns?.length) scope.resettableIndexColumns = read.resettableIndexColumns;
             if (read.layers) scope.layers = read.layers;
             if (read.tuple) scope.tuple = read.tuple;
         } else if (value == null || value === "") {
@@ -156,16 +159,79 @@ export function columnsOfPreview(preview: InputPreview): InputColumns {
     if (preview.kind === "layers") {
         const layers = preview.layers.map((layer): LayerScope =>
             "table" in layer
-                ? { name: layer.name, columns: layer.table.columns, dtypes: layer.table.dtypes }
+                ? { name: layer.name, columns: layer.table.columns, dtypes: layer.table.dtypes, ...levelsOf(layer.table) }
                 : { name: layer.name, columns: [], dtypes: {}, raster: true },
         );
         return { columns: [], dtypes: {}, layers };
     }
     if (preview.kind === "frame") {
-        const { columns, dtypes, indexColumns } = preview.table;
-        return { columns, dtypes, ...(indexColumns ? { indexColumns } : {}) };
+        const { columns, dtypes } = preview.table;
+        return { columns, dtypes, ...levelsOf(preview.table) };
     }
     return { columns: [], dtypes: {} };
+}
+
+/** The index levels *table* names, each list only when it names any. */
+function levelsOf(table: PreviewTable): IndexLevels {
+    return {
+        ...(table.indexColumns?.length ? { indexColumns: table.indexColumns } : {}),
+        ...(table.resettableIndexColumns?.length ? { resettableIndexColumns: table.resettableIndexColumns } : {}),
+    };
+}
+
+/**
+ * What an editor in *language* shows of its node's inputs (*inputs*, as
+ * useInputScope reads them) and of what they hold (*previews*). A Python node
+ * holds a DataFrame's index levels as its index, so its tags, chips and
+ * previews mark them. A JavaScript node gets them as fields of its rows, and
+ * a Vega-Lite or Autark spec reads them as fields, so theirs show each as a
+ * column. The same objects for Python; else copies that name no index level.
+ */
+export function editorInputs(
+    language: CodeLanguage,
+    inputs: InputScope[],
+    previews: Record<number, InputPreviewState>,
+): { inputs: InputScope[]; previews: Record<number, InputPreviewState> } {
+    if (language === "python") return { inputs, previews };
+    return {
+        inputs: inputs.map((input) => {
+            const shown = withoutLevels(input);
+            return input.layers ? { ...shown, layers: input.layers.map(withoutLevels) } : shown;
+        }),
+        previews: Object.fromEntries(
+            Object.entries(previews).map(([slot, state]) => [
+                slot,
+                state.preview ? { ...state, preview: previewWithoutLevels(state.preview) } : state,
+            ]),
+        ),
+    };
+}
+
+/** *held* naming no index level. */
+function withoutLevels<T extends IndexLevels>(held: T): T {
+    if (held.indexColumns === undefined && held.resettableIndexColumns === undefined) return held;
+    const copy: T = { ...held };
+    delete (copy as IndexLevels).indexColumns;
+    delete (copy as IndexLevels).resettableIndexColumns;
+    return copy;
+}
+
+/** *preview* with none of its tables naming an index level. */
+function previewWithoutLevels(preview: InputPreview): InputPreview {
+    if (preview.kind === "frame") return { ...preview, table: withoutLevels(preview.table) };
+    if (preview.kind === "layers") {
+        return {
+            ...preview,
+            layers: preview.layers.map((layer) => ("table" in layer ? { ...layer, table: withoutLevels(layer.table) } : layer)),
+        };
+    }
+    if (preview.kind === "tuple") {
+        return {
+            ...preview,
+            parts: preview.parts.map((part) => ("table" in part ? { ...part, table: withoutLevels(part.table) } : part)),
+        };
+    }
+    return preview;
 }
 
 /** The rows a preview keeps of each table it shows: its first 5. */
@@ -193,9 +259,13 @@ export interface PreviewTable {
     columns: string[];
     /** Each column's dtype, when the input names them. */
     dtypes: Record<string, string>;
-    /** Which of its columns are a DataFrame's index levels, when it has any
-     * (its envelope's `indexColumns`): the next node holds them as its index. */
+    /** A DataFrame's index levels, in the index's order, when it has any
+     * (its envelope's `indexColumns`): the next node holds them as its index.
+     * A level whose name no chip can carry is among them, in its place. */
     indexColumns?: string[];
+    /** Those its `reset_index()` makes a column of under that name, when any
+     * (`resettableIndexColumns`). */
+    resettableIndexColumns?: string[];
     /** Its first rows (PREVIEW_ROWS), each cell as read, a geometry as its type ("Polygon"). */
     rows: Record<string, unknown>[];
     /** How many rows it has. */
@@ -504,8 +574,10 @@ function tableOf(frame: GrammarFrame): PreviewTable {
         readRows,
         summaries,
     };
-    const levels = geo ? [] : (frame.indexColumns ?? []).filter((name) => columns.includes(name));
-    if (levels.length > 0) table.indexColumns = levels;
+    // Every level, in the index's order: a level's place in it is how code
+    // reads it, though the header lists no column of a name no chip carries.
+    if (!geo && frame.indexColumns?.length) table.indexColumns = frame.indexColumns;
+    if (!geo && frame.resettableIndexColumns?.length) table.resettableIndexColumns = frame.resettableIndexColumns;
     if (geo) {
         const types = new Set<string>();
         for (const feature of features.slice(0, READ_ROWS)) {
