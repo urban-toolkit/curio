@@ -103,7 +103,7 @@ MARGIN_M = 300
 PARK_DISTANCE_M = 75
 TALL_HEIGHT_M = 60
 
-#: What the data node hands on: autk-db 5.0.0-rc.2's parks of the parks' box, and
+#: What the data node hands on: autk-db 5.0.0-rc.3's parks of the parks' box, and
 #: the buildings of the buildings' box, a row for each building and each part
 #: of one, in 423 clusters of buildings that overlap (``building_id``).
 PARK_FEATURES = 215
@@ -240,7 +240,7 @@ def _map(get_fnv, interpolator, color_range, title, *, quantitative=False, cente
     if center is not None:
         layer["colorMapCenter"] = center
     layer["title"] = title
-    return {"map": {"layerRefs": [layer]}}
+    return {"map": {"layerRefs": [layer], "showUi": {"legend": False}}}
 
 
 def _dataflow() -> dict:

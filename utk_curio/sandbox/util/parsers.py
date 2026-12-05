@@ -2,6 +2,7 @@ import geopandas as gpd
 import pandas as pd
 import contextlib
 import json
+import math
 import re
 import zlib
 import os
@@ -43,10 +44,13 @@ from utk_curio.sandbox.util.codec import (
     cannot_hand_on,
     is_geospatial_frame,
     detect_kind,
+    index_as_columns,
     kept_table_metadata,
     make_json_safe,
     restore_table_metadata,
     safe_json_loads,
+    periods_and_intervals_as_text,
+    text_of_each_value,
 )
 
 
@@ -189,17 +193,110 @@ def load_dataset_parquet(path):
     return frame
 
 
+def _json_cell(value):
+    """One cell of a table as the JSON route sends it: as
+    :func:`_make_serializable` gives it, with each NaN and infinity in it
+    as ``None``.
+
+    JSON has no such number, and the page's ``JSON.parse`` refuses the whole
+    body for one bare ``Infinity``. One walk does both steps, so a table of
+    finite cells pays for no second pass. A shapely geometry with a
+    coordinate that is not finite is ``None``, as in a geometry column
+    (:func:`finite_geojson`). A time goes as its ISO text at once. A cell
+    that is not a number, a time, a text or a container goes to
+    :func:`_make_serializable` as before."""
+    if isinstance(value, (str, int)):
+        return value
+    if isinstance(value, (float, np.floating)):
+        return float(value) if math.isfinite(value) else None
+    if isinstance(value, pd.Timestamp):
+        return value.isoformat()
+    if isinstance(value, dict):
+        return {key: _json_cell(sub) for key, sub in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_cell(sub) for sub in value]
+    if isinstance(value, np.ndarray):
+        return [_json_cell(sub) for sub in value.tolist()]
+    if isinstance(value, set):
+        return [_json_cell(sub) for sub in sorted(value, key=repr)]
+    if getattr(value, "__geo_interface__", None) is not None:
+        geometry = _json_cell(dict(value.__geo_interface__))
+        return None if _has_lost_coordinate(geometry) else geometry
+    return _make_serializable(value)
+
+
+#: The GeoJSON geometry types whose ``coordinates`` hold numbers.
+_COORDINATE_TYPES = frozenset({
+    "Point", "MultiPoint", "LineString", "MultiLineString", "Polygon", "MultiPolygon",
+})
+
+
+def _has_lost_coordinate(geometry):
+    """Whether *geometry*, a GeoJSON geometry read with each NaN and
+    infinity as ``None``, has a coordinate that is ``None``. A geometry
+    with such a coordinate is not valid GeoJSON, and a reader such as
+    ``GeoDataFrame.from_features`` refuses it."""
+    if not isinstance(geometry, dict):
+        return False
+    if geometry.get("type") == "GeometryCollection":
+        return any(_has_lost_coordinate(part) for part in geometry.get("geometries") or [])
+    if geometry.get("type") not in _COORDINATE_TYPES:
+        return False
+    pending = [geometry.get("coordinates")]
+    while pending:
+        coordinates = pending.pop()
+        if coordinates is None:
+            return True
+        if isinstance(coordinates, list):
+            pending.extend(coordinates)
+    return False
+
+
+def finite_geojson(text):
+    """The GeoJSON *text* that ``to_json()`` wrote, read as a dict that
+    strict JSON can hold.
+
+    ``to_json()`` writes a bare ``Infinity`` for an infinite property or
+    coordinate, and ``NaN`` for a NaN coordinate. Each one reads as ``None``.
+    A geometry with such a coordinate becomes ``null``: the feature and its
+    properties stay, as for a missing geometry. A property that holds a
+    geometry gets the same rule, whatever its label or its column's dtype:
+    a secondary geometry column, or an ``object`` column of shapely
+    geometries. The check of the geometries runs only when the text holds
+    such a token, so a finite table pays for no pass over its features."""
+    tokens = []
+
+    def not_a_number(token):
+        tokens.append(token)
+        return None
+
+    collection = json.loads(text, parse_constant=not_a_number)
+    if tokens:
+        for feature in collection.get("features") or []:
+            if _has_lost_coordinate(feature.get("geometry")):
+                feature["geometry"] = None
+            properties = feature.get("properties") or {}
+            for name, value in properties.items():
+                if _has_lost_coordinate(value):
+                    properties[name] = None
+    return collection
+
+
 def normalize_dataframe_for_json(df):
-    """Convert DataFrame cells to JSON-safe Python values."""
+    """Convert DataFrame cells to JSON-safe Python values: a NaN or an
+    infinity as ``None``, also inside a list or a dict a cell holds."""
     normalized = df.copy()
 
     for col in normalized.columns:
+        if isinstance(normalized[col].dtype, (pd.PeriodDtype, pd.IntervalDtype)):
+            # As text, as the Arrow route sends it (arrow_page_batch).
+            normalized[col] = text_of_each_value(normalized[col])
         if _is_duration_column(normalized[col]):
             # A count of its unit, as the Arrow route's int64 cell reads.
             normalized[col] = _duration_ticks(normalized[col])
         if normalized[col].dtype == object:
             normalized[col] = normalized[col].apply(safe_json_loads)
-        normalized[col] = normalized[col].apply(_make_serializable)
+        normalized[col] = normalized[col].apply(_json_cell)
 
     return normalized.astype(object).where(pd.notnull(normalized), None)
 
@@ -363,11 +460,14 @@ def parseOutput(output):
         )
         json_output['dataType'] = type(output).__name__
     elif isinstance(output, pd.DataFrame) and not is_geospatial_frame(output):
-        clean_df = normalize_dataframe_for_json(output)
+        # Its index levels as its first columns, as the Arrow route reads
+        # them from the stored file (codec.index_as_columns).
+        table = index_as_columns(output)
+        clean_df = normalize_dataframe_for_json(table)
         json_output['data'] = clean_df.to_dict(orient='list')
         json_output['dataType'] = 'dataframe'
-        json_output['schema'] = _frame_schema(output)
-        json_output['columns'] = _frame_columns(output)
+        json_output['schema'] = _frame_schema(table)
+        json_output['columns'] = _frame_columns(table)
         # The label of the bundle part it was read from, which a plain table
         # keeps alone (codec.kept_table_metadata), beside its rows: Data
         # Export's Part dropdown names the part by it.
@@ -375,12 +475,14 @@ def parseOutput(output):
         if kept_table:
             json_output['metadata'] = kept_table
     elif is_geospatial_frame(output):
-        gdf = fix_json_strings(output)
+        # A period or an interval as its text, as the Arrow route sends it
+        # (arrow_page_batch): ``to_json`` refuses a Period.
+        gdf = fix_json_strings(periods_and_intervals_as_text(output))
         # `is_geospatial_frame` guarantees an active column, so `.to_json()`,
         # `.crs` and `.geometry` are all safe from here on. A GeoDataFrame
         # without one took the `dataframe` branch above.
         active = active_geometry_name(output)
-        geojson_dict = json.loads(gdf.to_json())
+        geojson_dict = finite_geojson(gdf.to_json())
         # geopandas ≥1.0 removed the non-standard 'crs' key from to_json() output
         # (deprecated since 0.9, following RFC 7946). Re-inject it so that
         # JavaScript consumers (e.g. the autk-grammar behavior) can determine
@@ -792,8 +894,9 @@ def load_from_duckdb(art_id, session_id=None):
 # same word on both sides, so it passes through.
 #
 # Needed because the two writers disagree: a GeoDataFrame goes through pandas
-# ``to_parquet`` and carries ``b'pandas'`` metadata, while a DataFrame is
-# written by DuckDB's ``COPY TO PARQUET``, which carries none. Rather than
+# ``to_parquet`` and carries ``b'pandas'`` metadata with every dtype, while a
+# DataFrame is written by DuckDB's ``COPY TO PARQUET``, whose ``b'pandas'``
+# key, when it has one, names its index and its column labels alone. Rather than
 # make the client guess from Arrow types -- where a mistake is silent and
 # per-column -- the translation lives here, next to ``_frame_schema``, with a
 # test comparing both kinds against what the JSON path actually sends.
@@ -808,7 +911,54 @@ _ARROW_DTYPE_NAMES = {
 }
 
 
+#: The pyarrow types that pandas gives its periods and intervals, in which a
+#: stored table holds them (``codec._arrow_typed_columns``). Arrow JS reads
+#: such a column as the values that pyarrow stores, a number for a period
+#: and the two ends of an interval, so the Arrow route sends each value as
+#: its text, as the JSON route does.
+_SENT_AS_TEXT = frozenset({"pandas.period", "pandas.interval"})
+
+
+def _sent_as_text(arrow_type):
+    import pyarrow as pa
+
+    return isinstance(arrow_type, pa.ExtensionType) and arrow_type.extension_name in _SENT_AS_TEXT
+
+
+def arrow_page_schema(schema):
+    """*schema*, a stored table's Arrow schema, as the Arrow route sends
+    it: each column of periods or intervals as text
+    (:func:`arrow_page_batch`). The schema's metadata stays."""
+    import pyarrow as pa
+
+    for position, field in enumerate(schema):
+        if _sent_as_text(field.type):
+            schema = schema.set(position, pa.field(field.name, pa.string()))
+    return schema
+
+
+def arrow_page_batch(batch, schema):
+    """*batch*, rows of a stored table, as the Arrow route sends them under
+    *schema* (:func:`arrow_page_schema`): each period or interval as its
+    text, as the JSON route sends it (:func:`normalize_dataframe_for_json`).
+    *batch* itself when it has no such column."""
+    import pyarrow as pa
+
+    if not any(_sent_as_text(field.type) for field in batch.schema):
+        return batch
+    columns = [
+        pa.array(text_of_each_value(column.to_pandas()), type=pa.string())
+        if _sent_as_text(field.type) else column
+        for column, field in zip(batch.columns, batch.schema)
+    ]
+    return pa.RecordBatch.from_arrays(columns, schema=schema)
+
+
 def _dtype_name_for(arrow_type):
+    if _sent_as_text(arrow_type):
+        # period[M], interval[int64, right]: the dtype the column reads back
+        # as, which the JSON route names.
+        return str(arrow_type.to_pandas_dtype())
     name = str(arrow_type)
     if name in _ARROW_DTYPE_NAMES:
         return _ARROW_DTYPE_NAMES[name]
@@ -835,14 +985,17 @@ def arrow_frame_schema(table):
     Two sources, because the two writers differ: a GeoDataFrame reaches
     parquet through pandas ``to_parquet`` and carries ``b'pandas'`` metadata,
     which is authoritative; a DataFrame is written by DuckDB's ``COPY TO
-    PARQUET``, which carries none, so its dtypes are derived from the Arrow
-    types instead.
+    PARQUET``, so its dtypes are derived from the Arrow types instead, its
+    index levels' among them. Its ``b'pandas'`` key names its index levels
+    and its column labels alone, and gives them no dtype
+    (``codec._as_stored``).
     """
     # A pyarrow Schema or anything carrying one (a Table): the streamed route
     # has only the parquet file's schema, and reads no rows to answer this.
     schema = getattr(table, "schema", table)
     named = {}
-    raw = (schema.metadata or {}).get(b"pandas")
+    metadata = schema.metadata or {}
+    raw = metadata.get(b"pandas") if b"geo" in metadata else None
     if raw:
         try:
             named = {

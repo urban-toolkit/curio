@@ -29,7 +29,7 @@ export const MonitorDrawer: React.FC<MonitorDrawerProps> = ({
     titleId="monitor-drawer-title"
     name="monitor"
   >
-    <MonitorContent tab={tab} onTabChange={onTabChange} />
+    <MonitorContent tab={tab} onTabChange={onTabChange} compact />
   </HeaderDrawer>
 );
 

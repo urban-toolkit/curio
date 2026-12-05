@@ -1,5 +1,5 @@
 {
-  "description": "Documents that write every key of autk-grammar 5.7.0's maps, plots, compute passes, data sources and workspaces, a family to a document, on the tables an upstream Autark node hands on: `lines`, in the default workspace and in `east`, and `towers`, buildings in `east`. views: a map of every layer key, a map of OpenStreetMap elements in a workspace that `workspaces` sets, a plot of every mark with every plot key, a plot of every mark with every key of its colors, ticks, titles and selection, plots of every mark over one colorMapRange, a map and a plot laid out and linked by every layout and link key, maps of every map, layer and camera key autk-grammar 5.3.0 and 5.4.0 add, and a map of the basemap and a layer's own category colors autk-grammar 5.7.0 adds, each of which an Autark node hands the grammar as written; passes: a compute step's GPGPU and render passes with every pass key, which reach autk-compute, and its windows and clusters passes, which run on autk-core (src/tests/adapters/node/autkEveryKey.test.tsx); data: CSV, JSON, GeoJSON, OpenStreetMap (an extract, and tag sets from an Overpass API the test answers, its `overpass`), join, GeoTIFF, heatmap, SQL, update and drop sources with every source key, every kind of source after compute (`after`) in a document of no compute pass, which loads them after the others, and `workspaces`, which a run on the server loads (utk_curio/sandbox/tests/test_autk_server_data_keys.py); checked: an update of a layer by every GeoJSON geometry, with every box, a map raised on a band of a GeoTIFF (`terrain`), and every kind of compute pass keeping its result in autk-db (`writeBack`), which sources after compute read, which the agents' document check alone runs. autk-db keeps in a workspace only what lies in the box of the first table loaded into it, and reads a GeoJSON source's boundingBox in the workspace's CRS (World Mercator, metres), so each data document loads its widest table first. Every document passes the agents' document check (backend/tests/test_agents/test_autk_every_key_documents.py). utk_curio/backend/tests/autk_grammar_key_tests.json names these tests for each key.",
+  "description": "Documents that write every key of autk-grammar 5.7.2's maps, plots, compute passes, data sources and workspaces, a family to a document, on the tables an upstream Autark node hands on: `lines`, in the default workspace and in `east`, and `towers`, buildings in `east`. views: a map of every layer key, a map of OpenStreetMap elements in a workspace that `workspaces` sets, a plot of every mark with every plot key, a plot of every mark with every key of its colors, ticks, titles and selection, plots of every mark over one colorMapRange, a map and a plot laid out and linked by every layout and link key, maps of every map, layer and camera key autk-grammar 5.3.0 and 5.4.0 add, a map of the basemap and a layer's own category colors autk-grammar 5.7.0 adds, plots of every mark of the width `'auto'` 5.7.1 adds, and maps that hide their legend or their layer menu alone by the `showUi` object 5.7.2 adds, each of which an Autark node hands the grammar as written; passes: a compute step's GPGPU and render passes with every pass key, which reach autk-compute, and its windows and clusters passes, which run on autk-core (src/tests/adapters/node/autkEveryKey.test.tsx); data: CSV, JSON, GeoJSON, OpenStreetMap (an extract, and tag sets from an Overpass API the test answers, its `overpass`), join, GeoTIFF, heatmap, SQL, update and drop sources with every source key, every kind of source after compute (`after`) in a document of no compute pass, which loads them after the others, and `workspaces`, which a run on the server loads (utk_curio/sandbox/tests/test_autk_server_data_keys.py); checked: an update of a layer by every GeoJSON geometry, with every box, a map raised on a band of a GeoTIFF (`terrain`), and every kind of compute pass keeping its result in autk-db (`writeBack`), which sources after compute read, which the agents' document check alone runs. autk-db keeps in a workspace only what lies in the box of the first table loaded into it, and reads a GeoJSON source's boundingBox in the workspace's CRS (World Mercator, metres), so each data document loads its widest table first. Every document passes the agents' document check (backend/tests/test_agents/test_autk_every_key_documents.py). utk_curio/backend/tests/autk_grammar_key_tests.json names these tests for each key.",
   "views": [
     {
       "name": "a map of every layer key",
@@ -303,6 +303,52 @@
             }
           ]
         }
+      }
+    },
+    {
+      "name": "maps that hide their legend or their layer menu alone, of autk-grammar 5.7.2",
+      "document": {
+        "map": [
+          {
+            "id": "menu-only",
+            "workspace": "east",
+            "showUi": { "legend": false },
+            "layerRefs": [
+              { "dataRef": "lines", "title": "By x", "getFnv": "x", "getFnvType": "quantitative", "colorMapInterpolator": "interpolateViridis" }
+            ]
+          },
+          {
+            "id": "legend-only",
+            "workspace": "east",
+            "showUi": { "menu": false, "legend": true },
+            "layerRefs": [
+              { "dataRef": "towers", "title": "Towers", "getFnv": "height", "legend": true }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "a plot of every mark as wide as its pane, width auto of autk-grammar 5.7.1",
+      "document": {
+        "plot": [
+          { "mark": "scatter", "id": "auto-scatter", "dataRef": "lines", "workspace": "east", "axis": ["x", "rank"], "width": "auto" },
+          { "mark": "bar", "id": "auto-bar", "dataRef": "lines", "workspace": "east", "axis": ["kind", "x"], "width": "auto" },
+          {
+            "mark": "line", "id": "auto-line", "dataRef": "lines", "workspace": "east", "axis": ["rank", "x"], "width": "auto",
+            "transform": { "preset": "reduce-series", "options": { "series": "kind" } }
+          },
+          {
+            "mark": "linechart", "id": "auto-linechart", "dataRef": "lines", "workspace": "east", "axis": ["rank", "x"], "width": "auto",
+            "transform": { "preset": "binning-events", "options": { "bins": 2 } }
+          },
+          { "mark": "parallel-coordinates", "id": "auto-parallel", "dataRef": "lines", "workspace": "east", "axis": ["x", "rank"], "width": "auto" },
+          { "mark": "table", "id": "auto-table", "dataRef": "lines", "workspace": "east", "axis": ["x", "kind"], "width": "auto" },
+          {
+            "mark": "heatmatrix", "id": "auto-heatmatrix", "dataRef": "lines", "workspace": "east", "axis": ["x", "rank"], "width": "auto",
+            "transform": { "preset": "binning-2d", "options": { "bins": 2 } }
+          }
+        ]
       }
     }
   ],

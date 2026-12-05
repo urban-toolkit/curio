@@ -103,6 +103,22 @@ def _heard(tabs, seconds: float = HEARD_FOR_S) -> dict[str, list[dict]]:
         time.sleep(0.05)
 
 
+def _until_the_word_waits_no_more(project: str, tabs, timeout_s: float = 5.0) -> None:
+    """Until the word of *project*'s agents waits no more (``roles.PacedWord``),
+    then each tab's queue emptied: a change made from then on is told at once,
+    and what the tabs hear is the word of what the test does next. A setup's
+    attach starts a wait, and a change made inside it is told only when it
+    ends, with the attach."""
+    from utk_curio.backend.app.collaboration import dataflow_docs
+
+    end = time.monotonic() + timeout_s
+    while project in dataflow_docs._attachments_word._waits:
+        assert time.monotonic() < end, f"the word of {project}'s agents still waits after {timeout_s} s"
+        time.sleep(0.02)
+    for socket in tabs.values():
+        socket.get_received(namespace=NAMESPACE)
+
+
 def _the_editors_are_told_once(flow, tabs) -> None:
     heard = _heard(tabs)
     for name in ("alice", "bob"):
@@ -186,10 +202,20 @@ def test_a_recorded_dataset_selection_is_told_to_the_owners_and_the_editors_tabs
     """bob picks the loader's source on its Dataset Finder's card. The pick is
     kept on that agent's attachment, so the tabs list the agents again, with
     who waits for a pick. The dataflow's writer already tells them on main:
-    this guards the word the plan's handoff relies on."""
+    this guards the word the plan's handoff relies on.
+
+    The pick writes the attachment twice, its record and then what comes of
+    it (``next``, ``dataset_selection._keep_what_comes_next``): told at once,
+    and once more when the wait ends. The tabs wait out the setup's attach
+    first. A pick inside that wait was told once, with the attach, so the
+    test passed only when the pick came within 0.25 s of the setup."""
+    from utk_curio.backend.app.collaboration import dataflow_docs
+
     room = _a_loader_and_its_dataset_finder(flow, monkeypatch)
     tabs = {name: _tab(room, token) for name, token in (("alice", ALICE), ("bob", BOB), ("carol", CAROL))}
     try:
+        _until_the_word_waits_no_more(room.project, tabs)
+        monkeypatch.setattr(dataflow_docs, "ATTACHMENTS_TOLD_EVERY_S", 3.0, raising=False)
         r = flow.client.post(
             f"/api/agents/projects/{room.project}/attachments/{room.finder}/dataset-selection",
             json={"picks": [{"lane": "external", "key": ROW["url"]}]}, headers=_auth(BOB),
@@ -197,7 +223,11 @@ def test_a_recorded_dataset_selection_is_told_to_the_owners_and_the_editors_tabs
         assert r.status_code == 200, r.get_data(as_text=True)
         assert r.get_json()["status"] == "resolved", r.get_json()
 
-        _the_editors_are_told_once(room, tabs)
+        heard = _heard(tabs, seconds=4.0)
+        for name in ("alice", "bob"):
+            assert heard[name] == [{"projectId": room.project}] * 2, (
+                f"{name}'s tab was not told the pick at once and once more when the wait ended: {heard[name]}")
+        assert heard["carol"] == [], "a watcher's tab was told of the dataflow's agents"
     finally:
         for socket in tabs.values():
             socket.disconnect(namespace=NAMESPACE)
@@ -271,8 +301,7 @@ def test_a_burst_of_changes_is_told_at_once_and_once_more_when_the_wait_ends(flo
     once, and the two after it once, when the wait ends, so the last is told."""
     from utk_curio.backend.app.collaboration import dataflow_docs
 
-    # The fixture's attach was told before the tabs joined; its wait is over.
-    time.sleep(0.5)
+    _until_the_word_waits_no_more(flow.project, tabs)
     monkeypatch.setattr(dataflow_docs, "ATTACHMENTS_TOLD_EVERY_S", 3.0, raising=False)
     for title in ("One", "Two", "Three"):
         _retitle(flow, BOB, title)

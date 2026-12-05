@@ -48,11 +48,12 @@ import logging
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
+from utk_curio import shipped as shipped_folders
 from utk_curio.backend.app.packages.domain.default_cells import run_skeleton
 from utk_curio.backend.app.packages.domain.errors import PackageServiceError
 from utk_curio.backend.app.packages.domain.manifest import ManifestError, PackageManifest
 from utk_curio.backend.app.packages.domain.model_block import MODELS_DIR
-from utk_curio.backend.app.packages.domain.model_fetch import fetched_root
+from utk_curio.backend.app.packages.domain.model_fetch import fetched_root, source_url
 from utk_curio.backend.app.packages.domain.package_id import PACKAGE_DIR_RE
 from utk_curio.backend.app.packages.infrastructure import fetched_weights
 from utk_curio.backend.app.packages.infrastructure.locks import package_seed_lock
@@ -85,6 +86,26 @@ def _model_manifest(folder: Path) -> PackageManifest | None:
 def is_model_package(folder: Path) -> bool:
     """Whether *folder* holds a model package (manifest kind ``model``)."""
     return _model_manifest(folder) is not None
+
+
+def fetched_weights_probe_url() -> str | None:
+    """Where Hugging Face serves one file that a model package Curio ships
+    names in its model block's ``fetch``: /monitor's status row asks it with
+    a HEAD. Of the first such package by folder name, the first file it lists
+    in git rather than Git LFS, else its first file. Read from the packages
+    Curio ships alone, never an account's or another catalog root's, so no
+    package anyone added sets where the row asks. None when no shipped package
+    names weights to fetch."""
+    root = shipped_folders.path("packages")
+    folders = sorted(folder for folder in root.iterdir() if folder.is_dir()) if root.is_dir() else []
+    for folder in folders:
+        manifest = _model_manifest(folder)
+        fetch = manifest.model.fetch if manifest is not None else None
+        if fetch is None:
+            continue
+        item = next((each for each in fetch.files if each.git_sha1 is not None), fetch.files[0])
+        return source_url(fetch, item.path)
+    return None
 
 
 def holds_weights(folder: Path, manifest: PackageManifest) -> bool:

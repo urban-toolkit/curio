@@ -28,6 +28,33 @@ const FILES = [
     "./duckdb-browser-eh.worker.js",
 ];
 
+/**
+ * A DuckDB file named beside any base but import.meta.url: the comma, then
+ * anything but import.meta.url and the closing parenthesis, white space
+ * around it or not. The white space is read inside the lookahead, so it
+ * cannot give back the space before import.meta.url and let the lookahead
+ * pass on " import.meta.url".
+ */
+const NAMED_BESIDE_ANOTHER_BASE = /"\.\/duckdb-[\w.-]+",(?!\s*import\.meta\.url\s*\))[^)]*\)/;
+
+describe("the check for a DuckDB file named beside another base", () => {
+    it.each([
+        '"./duckdb-mvp.wasm", location.href)',
+        '"./duckdb-mvp.wasm",assetBase)',
+        '"./duckdb-browser-eh.worker.js", e)',
+    ])("flags %s", (named) => {
+        expect(named).toMatch(NAMED_BESIDE_ANOTHER_BASE);
+    });
+
+    it.each([
+        '"./duckdb-mvp.wasm", import.meta.url)',
+        '"./duckdb-mvp.wasm",import.meta.url)',
+        '"./duckdb-browser-eh.worker.js",  import.meta.url )',
+    ])("passes %s", (named) => {
+        expect(named).not.toMatch(NAMED_BESIDE_ANOTHER_BASE);
+    });
+});
+
 describe("autk-db's DuckDB files, as webpack sees them", () => {
     const source = fs.readFileSync(BROWSER_BUILD, "utf8");
     const out = rewriteDuckdbAssetUrls(source);
@@ -40,7 +67,7 @@ describe("autk-db's DuckDB files, as webpack sees them", () => {
     });
 
     it("leaves no DuckDB file named beside another base", () => {
-        expect(region).not.toMatch(/"\.\/duckdb-[\w.-]+",\s*(?!import\.meta\.url\s*\))[^)]*\)/);
+        expect(region).not.toMatch(NAMED_BESIDE_ANOTHER_BASE);
     });
 
     it("picks the files webpack serves when import.meta.url is the file:// path webpack leaves", () => {

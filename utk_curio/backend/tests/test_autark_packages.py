@@ -10,11 +10,13 @@ overrides an Autark package, and the frontend keeps no Autark package of its
 own (``utk_curio/frontend/urban-workflows/vendor/autark/``).
 
 The Autark packages, all but autk-grammar, which is released on its own, are
-one release, 5.0.0-rc.2, and 4.1.0 or later: from 4.1.0 on, autk-map draws a
+one release, 5.0.0-rc.3, and 4.1.0 or later: from 4.1.0 on, autk-map draws a
 map on demand (adapters/node/autkMapDrawing). autk-grammar is one exact
-release, 5.7.0, the first on Autark 5.0.0-rc.2, which drives autk-map and
-autk-db by their names there (``setSelection``, ``activeClickLayer``,
-``MapEvent.CLICK``, a workspace's ``crs``). It is also 4.1.0 or later, which
+release, 5.7.2, which drives autk-map and autk-db by their Autark
+5.0.0-rc.2 names (``setSelection``, ``activeClickLayer``, ``MapEvent.CLICK``,
+a workspace's ``crs``), takes 5.0.0-rc.3 through its range, ``^5.0.0-rc.2``,
+and whose maps' ``showUi`` takes an object: the shipped dataflows' maps hide
+their legend with ``{ legend: false }``. It is also 4.1.0 or later, which
 lists the maps a run drew (`AutkGrammar.maps`), where Curio takes a node's
 maps from (`grammarMaps`); 4.5.0 or later, whose map layers take
 ``pointSize``; 5.0.0 or later, whose keys Curio's documents and loaders
@@ -30,7 +32,7 @@ results in autk-db (``writeBack``), whose sources run after compute
 (``after``, its ``dataPhases``), whose heatmap without ``groupBy`` counts its
 rows and whose heatmap entry without ``aggregateFn`` is refused; and 5.6.0 or
 later, in both trees, whose batched passes pack every polygon of a building
-part and read a road of several lines from its first point, and in the
+part, so a shadow pass's ring reads each of them, and in the
 frontend for the public calls Curio's map node and compute step use in place
 of the grammar's private fields: a host's own adapters around a run's
 (``wrapComputeAdapter``, ``wrapDataAdapter``), the steps of a run on a
@@ -64,11 +66,13 @@ AUTARK = ("autk-compute", "autk-core", "autk-db", "autk-grammar", "autk-map", "a
 GRAMMAR = "autk-grammar"
 
 #: The one release of every Autark package but autk-grammar, in both trees.
-AUTARK_VERSION = "5.0.0-rc.2"
+AUTARK_VERSION = "5.0.0-rc.3"
 
-#: The one release of autk-grammar, in both trees: the first on
-#: ``AUTARK_VERSION``, which drives autk-map and autk-db by their names there.
-GRAMMAR_VERSION = "5.7.0"
+#: The one release of autk-grammar, in both trees: it drives autk-map and
+#: autk-db by their Autark 5.0.0-rc.2 names, takes ``AUTARK_VERSION`` through
+#: its range (``^5.0.0-rc.2``), and its maps' ``showUi`` takes an object, as
+#: the shipped dataflows' ``{ legend: false }``.
+GRAMMAR_VERSION = "5.7.2"
 
 #: The keys of a package.json that name packages to install.
 DEPENDENCY_KEYS = ("dependencies", "devDependencies", "optionalDependencies", "peerDependencies")
@@ -112,9 +116,10 @@ GRAMMAR_WRITE_BACK_RELEASE = (5, 5, 1)
 
 #: The first autk-grammar release whose batched entries that read the geometry
 #: pack each polygon of a MultiPolygon or a GeometryCollection as a feature of
-#: its own, so a shadow pass's ``geometry.coordinates.0`` reads every polygon of
-#: a building part, and which hands autk-compute a MultiLineString's lines as one
-#: line, so a pass over roads reads each road's first points.
+#: its own, so a shadow pass's ``ring``, its buildings' batched
+#: ``geometry.coordinates.0``, reads every polygon of a building part. The
+#: passes bind each road by the geometry itself (``seg: "geometry"``), which
+#: autk-compute reads line by line, so the ring alone needs this release.
 GRAMMAR_EVERY_POLYGON_RELEASE = (5, 6, 0)
 
 #: The first autk-grammar release with the public calls Curio's map node and
@@ -330,19 +335,20 @@ def test_the_grammar_keeps_pass_results_and_runs_sources_after_compute(tree):
 
 
 @pytest.mark.parametrize("tree", sorted(TREES))
-def test_the_grammar_packs_every_polygon_of_a_building_part_and_reads_a_road_of_several_lines(tree):
+def test_the_grammar_packs_every_polygon_of_a_building_part(tree):
     """Both trees take autk-grammar 5.6.0 or later: the shadow passes of
-    examples 06, 07 and 38 read every polygon of a building part OpenStreetMap
-    maps as one element of several polygons, and every road of several lines
-    from its first point."""
+    examples 06, 07 and 38 read the ring of every polygon of a building part
+    OpenStreetMap maps as one element of several polygons (their batched
+    ``ring``, ``geometry.coordinates.0``). Their roads are bound by the
+    geometry itself (``seg: "geometry"``), which autk-compute reads line by
+    line, so the ring alone needs 5.6.0."""
     root, _packages = TREES[tree]
     spec = _read(root / "package.json")["dependencies"].get(f"@urban-toolkit/{GRAMMAR}", "")
     version = _read(root / "package-lock.json")["packages"].get(f"node_modules/@urban-toolkit/{GRAMMAR}", {}).get("version", "")
     for what, held in (("package.json", spec), ("lockfile", version)):
         assert re.fullmatch(r"\d+\.\d+\.\d+", held) and _release(held) >= GRAMMAR_EVERY_POLYGON_RELEASE, (
             f"the {tree} {what} takes autk-grammar {held!r}, whose batched passes pack a building part of several "
-            f"polygons as a box of zeros and a road of several lines as zeros: 5.6.0 is the first that packs every "
-            f"polygon and each road's first points"
+            f"polygons as a box of zeros: 5.6.0 is the first that packs every polygon"
         )
     assert spec == version, f"the {tree} package.json takes autk-grammar {spec}, its lockfile {version}"
 

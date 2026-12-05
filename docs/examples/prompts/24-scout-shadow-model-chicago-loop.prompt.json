@@ -4,7 +4,7 @@
   "version": 1,
   "source": {
     "path": "docs/examples/24-scout-shadow-model-chicago-loop.json",
-    "sha256": "60b6006180372701835d4899097494cbc152c3646ba936cd5ed835d9b7b63f6b",
+    "sha256": "d44eecd0190d9db4da38549188dd94101d68c08015899218daf224ee1b35a7a2",
     "walkthrough": "docs/examples/24-scout-shadow-model-chicago-loop.md"
   },
   "prompt": "Load SCOUT's Chicago Loop buildings, with their heights in metres, from the Data Catalog, and mark them as buildings so a map can raise each footprint to its height. Draw them in 3D on an Autark map coloured by height. Then turn their heights into zoom 16 map tiles, side by side in one height raster, with SCOUT's building rasterizer, leaving its settings at their defaults, and draw the raster on a second Autark map. Run SCOUT's Deep Umbra shadow model on the height raster for a summer day, and draw the minutes of shadow on a third Autark map. Finally take the shadow's mean and median over the ground, where the height raster is under 1.08 m. The rasterizer, the raster statistics and the shadow model are not part of the standard node set, so whatever provides them needs installing first.",

@@ -52,7 +52,6 @@ from collections import Counter
 from typing import TYPE_CHECKING
 
 from .utils import (
-    AUTK_PLOT_HIGHLIGHT,
     _OUTPUT_ARTIFACT_JS,
     assert_autark_map_drawn,
     assert_autark_plot_drawn,
@@ -73,6 +72,7 @@ from .utils import (
     run_all_and_wait,
     set_node_code,
     stub_login_and_enter_workflow,
+    wait_for_bars_lit,
     wait_for_node_run_to_end,
     wait_for_node_settled,
     wait_for_run_guard_released,
@@ -138,15 +138,6 @@ _INTERACTIONS_JS = """(id) => {
     const node = window.__curio_reactFlow.getNodes().find((n) => n.id === id);
     const got = node && node.data ? node.data.interactions : null;
     return Array.isArray(got) ? JSON.parse(JSON.stringify(got)) : null;
-}"""
-# The bars of the plot in *selector*, left to right, and which show its highlight.
-_BARS_LIT_JS = """({ selector, highlight }) => {
-    const el = document.querySelector(selector);
-    if (!el) return null;
-    return [...el.querySelectorAll('.autkMark')]
-        .map((m) => ({ x: m.getBoundingClientRect().left, lit: getComputedStyle(m).fill === highlight }))
-        .sort((a, b) => a.x - b.x)
-        .map((m) => m.lit);
 }"""
 # Every value of *column* the roads of map *view* of node *id* hold, read from
 # the features it drew (window.__curio_mapFeatureAt): under the feature's
@@ -244,13 +235,12 @@ def test_a_plot_linked_by_links_lights_on_its_map_exactly_the_rows_it_brushes_an
     frame_nodes(page, [VIEWS])
     plot = f"#autk-grammar-plot-{VIEWS}"
 
-    # A pick on the middle square selects the second bar alone.
+    # A pick on the middle square selects the second bar alone, of three none lit before it.
+    lit_bars, read = wait_for_bars_lit(page, plot, [False, False, False], timeout_s=10.0)
+    assert lit_bars == [False, False, False], f"the histogram lit the bars {lit_bars} before any pick, not none of three:\n{read}"
     page.mouse.dblclick(*_center(page, f"autk-grammar-map-{VIEWS}"))
-    lit_bars = _wait_for(
-        lambda: page.evaluate(_BARS_LIT_JS, {"selector": plot, "highlight": AUTK_PLOT_HIGHLIGHT}),
-        [False, True, False],
-    )
-    assert lit_bars == [False, True, False], f"a pick on the middle square lit the bars {lit_bars}, not the second"
+    lit_bars, read = wait_for_bars_lit(page, plot, [False, True, False])
+    assert lit_bars == [False, True, False], f"a pick on the middle square lit the bars {lit_bars}, not the second:\n{read}"
 
     # The first bar holds the row with no place and the west square: the map
     # lights exactly those two rows, and draws only the west square of them.

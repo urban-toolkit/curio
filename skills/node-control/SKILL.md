@@ -36,7 +36,7 @@ To use incoming data in a node controllable through python code, read each input
     return combining_previous_inputs
 ```
 
-Where a column name is written, a column chip such as `{{inputs.chip:0.population}}` becomes the quoted name of that column of input_0. A chip is code, never text: do not put an input chip inside a string or a comment. If the previous box outputs a tuple, its input is that tuple and can be indexed like any tuple.
+Where a column name is written, a column chip such as `{{inputs.chip:0.population}}` becomes the quoted name of that column of input_0. A table shows its index as its first columns, such as `borough` after `groupby('borough')`, but input_0 holds them as its index, not as columns: call `input_0.reset_index()` before reading one as `input_0['borough']`. A chip is code, never text: do not put an input chip inside a string or a comment. If the previous box outputs a tuple, its input is that tuple and can be indexed like any tuple.
 
 An input that carries several layers, such as the tables an {{template.label:curio.builtin/autk-grammar}} node hands on, is read one layer at a time through a layer chip: `{{inputs.chip:0:table_osm_roads}}` becomes `curio_layer(input_0, "table_osm_roads", 0)`, that layer of input_0, a GeoDataFrame in python and a GeoJSON FeatureCollection in JavaScript, or, for a raster layer such as a heatmap, a rasterio dataset in python, and `{{inputs.chip:0:table_osm_roads.lanes}}` becomes the quoted name of a column of it. A dict of frames a node returns carries a layer per frame or raster, named after its key. An input that is one frame or raster with no layer name is that layer.
 

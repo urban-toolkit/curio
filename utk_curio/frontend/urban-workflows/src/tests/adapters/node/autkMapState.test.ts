@@ -395,3 +395,28 @@ describe("a layer's legend, across a draw that keeps what was set on the layers"
     expect(after.map.ui.activeLayer.layerInfo.id).toBe("Schools");
   });
 });
+
+describe("the color scale of the layer a map keeps for its legend, shown or not", () => {
+  // Read off the module, so a checkout without the reader fails each case on its own.
+  const { mapDrawingOf } = require("../../../adapters/node/autkMapState") as any;
+
+  test("the labels autk-map computes for the legend's color bar, in order", () => {
+    // A map whose showUi hides the legend builds no legend, and autk-map
+    // keeps the layer and computes its labels all the same.
+    const { map, grammar } = legendMap(["Income", "Schools"], "Schools");
+    map.layerManager.layers[1].layerRenderInfo.colormap.computedLabels = ["0", "12.5", "25"];
+    const drawn = mapDrawingOf(grammar);
+    expect(drawn.legend).toBe("Schools");
+    expect(drawn.scale).toEqual(["0", "12.5", "25"]);
+  });
+
+  test("a layer that is not colored by value has no scale", () => {
+    const { map, grammar } = legendMap(["Income"], "Income");
+    Object.assign(map.layerManager.layers[0].layerRenderInfo, { isColorMap: false });
+    map.layerManager.layers[0].layerRenderInfo.colormap.computedLabels = ["0", "1"];
+    expect(mapDrawingOf(grammar).scale).toBeNull();
+    // Nor does a map with no such layer.
+    map.ui.activeLayer = null;
+    expect(mapDrawingOf(grammar).scale).toBeNull();
+  });
+});

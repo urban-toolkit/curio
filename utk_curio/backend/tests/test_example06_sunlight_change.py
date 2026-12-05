@@ -54,7 +54,7 @@ OSM_ID = "osm_id"
 #: The layers the data node loads, in its order, and the autk-db they come
 #: from (``test_autk_server_data_load.py`` pins both).
 LAYERS = ["table_osm_surface", "table_osm_parks", "table_osm_water", ROADS, "table_osm_buildings"]
-AUTK_DB_VERSION = "5.0.0-rc.2"
+AUTK_DB_VERSION = "5.0.0-rc.3"
 ROAD_COUNT = 736
 #: The roads' numeric OpenStreetMap tags, in the layer's order: numbers, as
 #: both Autark loaders hand them on, which the node keeps as they came.

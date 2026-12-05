@@ -227,7 +227,40 @@ def _sandbox_nodejs_folder(root: Path) -> Path | None:
             f"not run and {_WITHOUT_NODE_PACKAGES}."
         )
         return None
+    _remove_vendored_autark(folder)
     return folder.resolve()
+
+
+#: Where a launcher of the days Curio vendored autk-db wrote its tarball in
+#: ``nodejs/`` of Curio's state (about 19 MB), beside the package.json that
+#: installed it from there. Curio's package.json names no file now.
+_VENDORED_AUTARK = Path("utk_curio", "frontend", "urban-workflows", "vendor", "autark")
+
+
+def _remove_vendored_autark(folder: Path) -> None:
+    """Remove the vendored Autark an older launcher left in *folder*, Curio's
+    state copy (``_VENDORED_AUTARK``), and each folder above it that then holds
+    nothing. A link is never followed: one on the way leaves everything as it
+    is, and the vendored folder as a link is removed itself. Never fails a
+    launch."""
+    leftover = folder / _VENDORED_AUTARK
+    parts = _VENDORED_AUTARK.parts
+    on_the_way = [folder.joinpath(*parts[:depth]) for depth in range(1, len(parts))]
+    try:
+        if any(path.is_symlink() for path in on_the_way) or not (leftover.is_symlink() or leftover.exists()):
+            return
+        if leftover.is_dir() and not leftover.is_symlink():
+            shutil.rmtree(leftover)
+        else:
+            leftover.unlink()
+        for path in reversed(on_the_way):
+            if any(path.iterdir()):
+                break
+            path.rmdir()
+    except OSError as exc:
+        log_warning(f"[Sandbox] Could not remove {leftover}, which an older Curio left ({exc}).")
+        return
+    log_info(f"[Sandbox] Removed {leftover}, which an older Curio left.", COLOR_SANDBOX, 0)
 
 
 def _run_pip(cmd: list[str], failure_label: str) -> None:

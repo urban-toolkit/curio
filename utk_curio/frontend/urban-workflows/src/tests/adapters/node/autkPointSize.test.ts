@@ -94,6 +94,8 @@ jest.mock("@urban-toolkit/autk-map", () => {
         layerManager = {
             searchByLayerId: (id: string) => (id in this.types ? { layerRenderInfo: this.renderInfo[id] } : null),
         };
+        // autk-grammar 5.7.2 configures the map's WebGPU context again just before it draws.
+        renderer = { configureContext: () => undefined };
         constructor() {
             mockMaps.push(this);
         }

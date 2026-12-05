@@ -154,6 +154,11 @@ class OvertureService:
             raise ProviderError("Overture's catalog names no latest release")
         return release
 
+    def check(self) -> None:
+        """The STAC catalog, read as a download reads it for the latest
+        release: ``ProviderError`` when it names none."""
+        self._latest_release()
+
     def _files_meeting(self, collection: dict[str, Any], box) -> list[tuple[str, int]]:
         """The files of *collection* whose box meets *box*, as (url, size).
 

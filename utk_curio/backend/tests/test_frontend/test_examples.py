@@ -593,7 +593,7 @@ def test_example_06_is_three_scenarios_over_one_context():
         "colorMapInterpolator": "interpolateRdYlBu",
         "colorMapRange": [-360, 360],
         "title": "Sunlight change (minutes)",
-    }]}}
+    }], "showUi": {"legend": False}}}
     shader = nodes["whatif-baseline-compute"]["content"]
     assert '"height_factor": [!! height_factor !!]' in shader
     assert "let height = height_factor * bld_height[bi];" in shader

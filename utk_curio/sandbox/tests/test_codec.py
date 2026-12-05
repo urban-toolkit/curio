@@ -371,6 +371,639 @@ class TestParquetWriting(unittest.TestCase):
             self.assertEqual(len(pd.read_parquet(path)), 0)
 
 
+#: Trips by borough and mode, the table the index tests group and select.
+TRIPS = pd.DataFrame({
+    "borough": ["Bronx", "Queens", "Bronx", "Kings", "Queens"],
+    "mode": ["bike", "bus", "bus", "bike", "bike"],
+    "n": [1, 2, 3, 4, 5],
+    "when": pd.to_datetime([
+        "2024-01-05 08:00", "2024-01-05 09:00", "2024-02-07 10:00",
+        "2024-03-01 11:00", "2024-03-02 12:00",
+    ]),
+    "trip_time": pd.to_timedelta([60, 120, 30, 90, 45], unit="s"),
+})
+
+
+class TestATablesIndex(unittest.TestCase):
+    """A table's index reads back from its file as its index, as pandas'
+    ``to_parquet`` and GeoParquet keep it. DuckDB's ``COPY`` drops the
+    index, so ``groupby('borough')`` reached the next node with no borough
+    at all, and no error.
+    """
+
+    def setUp(self):
+        import tempfile
+
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = folder.name
+
+    def written(self, frame):
+        """``(path, encoded)``: the file *frame* is written to as a node's
+        table is (``_prepare_frame_for_parquet``, then
+        ``_write_dataframe_parquet``), and the encoded columns its decode
+        record names."""
+        import uuid
+        from pathlib import Path
+
+        prepared, encoded = codec._prepare_frame_for_parquet(frame)
+        path = Path(self.folder) / f"{uuid.uuid4().hex}.parquet"
+        codec._write_dataframe_parquet(prepared, path)
+        return path, encoded
+
+    def stored(self, frame):
+        """``(read_back, file_columns)``: *frame* written as a node's table is
+        (:meth:`written`), read back as the readers read it
+        (``pd.read_parquet``, then ``_restore_frame_from_parquet``), and the
+        names of the file's columns."""
+        import pyarrow.parquet as pq
+
+        path, encoded = self.written(frame)
+        restored = codec._restore_frame_from_parquet(pd.read_parquet(path), encoded)
+        return restored, pq.read_schema(path).names
+
+    def test_a_named_index_reads_back_as_the_index(self):
+        frame = TRIPS.groupby("borough")[["n"]].sum()
+
+        restored, columns = self.stored(frame)
+
+        pd.testing.assert_frame_equal(restored, frame)
+        self.assertEqual(restored.loc["Bronx", "n"], 4)
+        self.assertEqual(columns, ["borough", "n"])
+
+    def test_a_multiindex_reads_back_as_the_index(self):
+        frame = TRIPS.groupby(["borough", "mode"])[["n"]].sum()
+
+        restored, columns = self.stored(frame)
+
+        pd.testing.assert_frame_equal(restored, frame)
+        self.assertEqual(restored.loc[("Queens", "bike"), "n"], 5)
+        self.assertEqual(columns, ["borough", "mode", "n"])
+
+    def test_the_row_numbers_of_a_selection_read_back_from_0(self):
+        """A filter, a sort or a slice leaves the numbers of its rows as an
+        index with no name. They are row numbers, not data: the file holds
+        no column for them, and the rows read back in their order, numbered
+        from 0. The rows of a selection evenly apart are a ``RangeIndex`` in
+        pandas 3, and they read back from 0 too."""
+        selections = {
+            "rows not evenly apart": TRIPS.loc[[0, 1, 3]],
+            "a sort": TRIPS.sort_values("borough"),
+            "rows from the second": TRIPS.iloc[1:],
+            "every second row": TRIPS.iloc[::2],
+        }
+        for label, frame in selections.items():
+            with self.subTest(label):
+                restored, columns = self.stored(frame)
+
+                pd.testing.assert_frame_equal(restored, frame.reset_index(drop=True))
+                self.assertIsInstance(restored.index, pd.RangeIndex)
+                self.assertEqual(columns, list(TRIPS.columns))
+
+    def test_the_index_of_a_selection_reads_back_as_its_index(self):
+        """A selection whose index has a name keeps the labels of its rows,
+        as pandas' ``to_parquet`` keeps them, so a next node that aligns on
+        them (a column of another frame of the same rows, ``.loc``) reads
+        the same rows. The index shows, as the file's first column, however
+        its rows are spaced: pandas 3 makes rows evenly apart a
+        ``RangeIndex``."""
+        named = TRIPS.rename_axis("trip")
+        selections = {
+            "a named RangeIndex": named,
+            "named rows evenly apart": named.iloc[::2],
+            "named rows not evenly apart": named.loc[[0, 1, 3]],
+        }
+        for label, frame in selections.items():
+            with self.subTest(label):
+                restored, columns = self.stored(frame)
+
+                pd.testing.assert_frame_equal(restored, frame)
+                self.assertEqual(str(restored.index.dtype), "int64")
+                self.assertEqual(restored.index.name, "trip")
+                self.assertEqual(codec.index_column_names(frame), ["trip"])
+                self.assertEqual(columns, ["trip", *TRIPS.columns])
+
+    def test_a_default_index_adds_no_column_and_no_key(self):
+        """A ``RangeIndex`` from 0 by 1 with no name says nothing: the file
+        is as before, with no ``pandas`` key."""
+        import tempfile
+        from pathlib import Path
+
+        import pyarrow.parquet as pq
+
+        frame = pd.DataFrame({"a": [1, 2], "b": ["x", "y"]})
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "out.parquet"
+            codec._write_dataframe_parquet(frame, path)
+            schema = pq.read_schema(path)
+        self.assertEqual(schema.names, ["a", "b"])
+        self.assertNotIn(b"pandas", schema.metadata or {})
+
+    def test_a_datetime_index_reads_back_as_the_index(self):
+        """A table ``resample`` gives, by month."""
+        frame = TRIPS.set_index("when")[["n"]].resample("MS").sum()
+
+        restored, columns = self.stored(frame)
+
+        pd.testing.assert_frame_equal(restored, frame, check_freq=False)
+        self.assertEqual(columns, ["when", "n"])
+
+    def test_a_category_index_reads_back_as_its_values(self):
+        """As a category column of text reads back as text."""
+        frame = TRIPS.astype({"borough": "category"}).groupby("borough", observed=True)[["n"]].sum()
+
+        restored, _columns = self.stored(frame)
+
+        self.assertEqual(restored.index.name, "borough")
+        self.assertEqual(restored.index.tolist(), ["Bronx", "Kings", "Queens"])
+        self.assertEqual(restored["n"].tolist(), [4, 4, 7])
+
+    def test_an_index_duckdb_cannot_store_reads_back_as_its_text(self):
+        """Months (periods) and the bins of ``pd.cut`` (a category of
+        intervals): DuckDB refuses both, and no reader decodes an index. A
+        node that returned one stored on main, without its index; it must
+        not fail now."""
+        by_month = TRIPS.groupby(TRIPS["when"].dt.to_period("M"))[["n"]].sum()
+        by_bin = TRIPS.groupby(pd.cut(TRIPS["n"], [0, 2, 5]), observed=True)[["mode"]].count()
+
+        restored, _columns = self.stored(by_month)
+        self.assertEqual(restored.index.name, "when")
+        self.assertEqual(restored.index.tolist(), ["2024-01", "2024-02", "2024-03"])
+        self.assertEqual(restored["n"].tolist(), [3, 3, 9])
+
+        restored, _columns = self.stored(by_bin)
+        self.assertEqual(restored.index.name, "n")
+        self.assertEqual(restored.index.tolist(), ["(0, 2]", "(2, 5]"])
+        self.assertEqual(restored["mode"].tolist(), [2, 3])
+
+    def test_an_index_duckdb_cannot_register_is_stored_as_its_text(self):
+        """A level of geometries, of complex numbers or of sparse values:
+        DuckDB refuses each type. A node that returned such a table stored on
+        main, without its index. It must not fail now. A geometry reads back
+        as its WKT, a complex number as its text, a sparse value as its
+        value."""
+        cases = {
+            "geometries": (
+                pd.Index(gpd.GeoSeries([Point(0, 0), Point(1, 1)]), name="g"),
+                ["POINT (0 0)", "POINT (1 1)"],
+            ),
+            "complex numbers": (pd.Index([1 + 2j, 3j], name="c"), ["(1+2j)", "3j"]),
+            "sparse values": (pd.Index(pd.arrays.SparseArray([0, 5]), name="s"), [0, 5]),
+        }
+        for label, (index, labels) in cases.items():
+            with self.subTest(label):
+                restored, columns = self.stored(pd.DataFrame({"n": [1, 2]}, index=index))
+
+                self.assertEqual(restored.index.name, index.name)
+                self.assertEqual(restored.index.tolist(), labels)
+                self.assertEqual(columns, [index.name, "n"])
+
+    def test_labels_with_the_same_text_stay_apart(self):
+        """The labels ``1`` and ``"1"``, or two tuples: the file holds them
+        as JSON text, as it holds a column of such objects, and the readers
+        decode them. The text of each label would make ``1`` and ``"1"``
+        one label."""
+        cases = {
+            "a number and its text": pd.Index([1, "1"], dtype=object, name="m"),
+            "tuples": pd.Index([(1, 2), (1, "2")], dtype=object, name="t", tupleize_cols=False),
+        }
+        for label, index in cases.items():
+            with self.subTest(label):
+                restored, _columns = self.stored(pd.DataFrame({"n": [1, 2]}, index=index))
+
+                pd.testing.assert_index_equal(restored.index, index)
+
+    def test_an_integer_level_with_a_missing_entry_is_stored_as_it_is(self):
+        """The file holds each integer as it is, 2**53 + 1 among them, in a
+        nullable index and in a ``MultiIndex`` level with a missing entry.
+        ``get_level_values`` gives such a level as floats, and a float holds
+        no integer above 2**53."""
+        import pyarrow.parquet as pq
+
+        big = 2**53 + 1
+        cases = {
+            "a nullable index": (
+                pd.Index([big, None], dtype="Int64", name="k"), [big, None],
+            ),
+            "a MultiIndex level": (
+                pd.MultiIndex(levels=[[big, 3], ["a", "b", "c"]], codes=[[0, -1, 1], [0, 1, 2]], names=["k", "s"]),
+                [big, None, 3],
+            ),
+        }
+        for label, (index, stored) in cases.items():
+            with self.subTest(label):
+                path, _encoded = self.written(pd.DataFrame({"n": range(len(index))}, index=index))
+
+                self.assertEqual(pq.read_table(path).column("k").to_pylist(), stored)
+
+    def test_a_level_keeps_a_name_the_file_cannot_hold(self):
+        """An empty name, a name that pyarrow keeps for itself and a name
+        that is not text read back as they are. The level's column in the
+        file takes the name that the page shows
+        (:func:`codec.index_column_names`)."""
+        cases = {
+            "an empty name": (pd.Index(["x", "y"], name=""), ["index", "n"]),
+            "an empty name of a second level": (
+                pd.MultiIndex.from_arrays([["a", "b"], ["x", "y"]], names=["k", ""]), ["k", "level_1", "n"],
+            ),
+            "a name pyarrow keeps for itself": (
+                pd.Index(["x", "y"], name="__index_level_0__"), ["index", "n"],
+            ),
+            "a number": (pd.Index(["x", "y"], name=7), ["7", "n"]),
+            "a RangeIndex named with a number": (pd.RangeIndex(0, 2, name=7), ["7", "n"]),
+        }
+        for label, (index, columns) in cases.items():
+            with self.subTest(label):
+                frame = pd.DataFrame({"n": [1, 2]}, index=index)
+
+                restored, file_columns = self.stored(frame)
+
+                pd.testing.assert_frame_equal(restored, frame)
+                self.assertEqual(file_columns, columns)
+
+    def test_an_index_leaves_the_names_of_the_columns_as_they_are(self):
+        """A column whose name a column before it holds with no case, and a
+        column with an empty name, have another name in the file
+        (:func:`codec._stored_column_names`). The columns of a table with an
+        index get the names that they get with no index, no level takes the
+        name of a column, and each column reads back under its label."""
+        cases = {
+            "names that differ in case alone": (
+                pd.DataFrame({"x": [1, 2], "X": [3, 4]}), "X_1", ["x", "X_1"], ["level_0"],
+            ),
+            "an empty name": (pd.DataFrame({"": [1, 2]}), "k", ["C0"], ["k"]),
+        }
+        for label, (frame, name, stored_columns, level_columns) in cases.items():
+            with self.subTest(label):
+                indexed = frame.set_axis(pd.Index(["a", "b"], name=name))
+
+                _plain, plain_columns = self.stored(frame)
+                restored, file_columns = self.stored(indexed)
+
+                self.assertEqual(plain_columns, stored_columns)
+                self.assertEqual(file_columns, [*level_columns, *stored_columns])
+                self.assertEqual(list(restored.columns), list(frame.columns))
+                self.assertEqual(restored.index.name, name)
+                self.assertEqual(restored.index.tolist(), ["a", "b"])
+
+    def test_an_index_named_as_a_column_reads_back_beside_it(self):
+        """The level's column in the file takes another name
+        (:func:`codec.index_column_names`); it reads back as the index under
+        its own name, beside the column."""
+        frame = TRIPS.set_index("borough", drop=False)[["borough", "n"]]
+
+        restored, columns = self.stored(frame)
+
+        pd.testing.assert_frame_equal(restored, frame)
+        self.assertEqual(columns, ["level_0", "borough", "n"])
+
+    def test_an_index_named_as_a_column_in_another_case_outside_a_to_z_keeps_its_name(self):
+        """DuckDB tells column names apart by case in A to Z alone, so
+        ``Straße`` beside ``strasse`` is two names in the file, as on the
+        page (:func:`codec.index_column_names`)."""
+        frame = pd.DataFrame({"strasse": [1, 2]}).set_axis(pd.Index(["a", "b"], name="Straße"))
+
+        restored, columns = self.stored(frame)
+
+        pd.testing.assert_frame_equal(restored, frame)
+        self.assertEqual(columns, ["Straße", "strasse"])
+
+    def test_an_unnamed_level_of_objects_with_no_value_reads_back_as_text(self):
+        """An index with no name, of objects with no value, as a filter that
+        keeps no row leaves, or whose values are all missing, is a column of
+        text in the file, and it reads back as an index of text. DuckDB typed
+        it as integers, so the next node, the page's JSON route and a CSV
+        export took it for row numbers, while the Arrow route showed it."""
+        trips = TRIPS[["borough", "n"]]
+        frames = {
+            "no rows": trips.set_axis(pd.Index([1, "a", 3, "b", (5,)], dtype=object)).iloc[:0],
+            "all missing": trips.set_axis(pd.Index([None] * len(trips), dtype=object)),
+        }
+        for label, frame in frames.items():
+            with self.subTest(label):
+                restored, columns = self.stored(frame)
+
+                pd.testing.assert_frame_equal(restored, frame.set_axis(pd.Index([None] * len(frame), dtype="str")))
+                self.assertEqual(columns, ["index", "borough", "n"])
+                self.assertEqual(codec.index_column_names(restored), ["index"])
+                self.assertEqual(codec.index_column_names(frame), ["index"])
+
+    def test_a_duration_beside_an_index_reads_back(self):
+        """Both keys at once: ``pandas`` for the index and ``ARROW:schema``
+        for the duration. pyarrow reads the schema's metadata from the
+        ``ARROW:schema`` key alone when the file has one."""
+        frames = {
+            "a duration column": TRIPS.groupby("borough")[["trip_time", "n"]].sum(),
+            "a duration index": TRIPS.set_index("trip_time")[["n"]],
+        }
+        for label, frame in frames.items():
+            with self.subTest(label):
+                restored, _columns = self.stored(frame)
+
+                pd.testing.assert_frame_equal(restored, frame)
+
+    def test_an_index_level_is_named_as_the_page_shows_it(self):
+        frame = pd.DataFrame({"n": [1, 2], "Index": [3, 4]})
+        cases = {
+            "a RangeIndex": (frame, []),
+            "a named level": (frame.set_axis(pd.Index(["a", "b"], name="zone")), ["zone"]),
+            "row numbers": (TRIPS.loc[[0, 1, 3]], []),
+            "row numbers beside a column called Index": (frame.set_axis(pd.Index([5, 9])), []),
+            "row numbers in a category": (frame.set_axis(pd.CategoricalIndex([5, 9])), []),
+            "row numbers as objects": (frame.set_axis(pd.Index([5, 9], dtype=object)), []),
+            "row numbers in a category beside a category of text": (
+                frame.set_axis(pd.CategoricalIndex([5, 9], categories=[5, 9, "other"])), [],
+            ),
+            "row numbers as sparse integers": (frame.set_axis(pd.Index(pd.arrays.SparseArray([5, 9]))), []),
+            "row numbers as sparse objects": (
+                frame.set_axis(pd.Index(pd.arrays.SparseArray([5, 9], dtype=object))), [],
+            ),
+            "an unnamed level of objects with no value": (
+                frame[["n"]].iloc[:0].set_axis(pd.Index([], dtype=object)), ["index"],
+            ),
+            "a named RangeIndex": (frame.rename_axis("zone"), ["zone"]),
+            "a level named as a column in another case outside A to Z": (
+                pd.DataFrame({"strasse": [1, 2]}).set_axis(pd.Index(["a", "b"], name="Straße")), ["Straße"],
+            ),
+            "an unnamed level": (frame[["n"]].set_axis(pd.Index(["a", "b"])), ["index"]),
+            "an unnamed level beside a column called Index": (frame.set_axis(pd.Index(["x", "y"])), ["level_0"]),
+            "unnamed levels": (
+                frame.set_axis(pd.MultiIndex.from_arrays([["a", "b"], [1, 2]])), ["level_0", "level_1"],
+            ),
+            "a level named as a column, in another case": (
+                frame.set_axis(pd.Index(["a", "b"], name="N")), ["level_0"],
+            ),
+            "a level named as a column, beside a column called level_0": (
+                pd.DataFrame({"n": [1, 2], "level_0": [3, 4]}).set_axis(pd.Index(["a", "b"], name="n")),
+                ["level_0_1"],
+            ),
+            "two levels of one name": (
+                frame.set_axis(pd.MultiIndex.from_arrays([["a", "b"], [1, 2]], names=["zone", "zone"])),
+                ["zone", "level_1"],
+            ),
+            "an empty name": (frame[["n"]].set_axis(pd.Index(["a", "b"], name="")), ["index"]),
+            "an empty name of a second level": (
+                frame.set_axis(pd.MultiIndex.from_arrays([["a", "b"], [1, 2]], names=["zone", ""])),
+                ["zone", "level_1"],
+            ),
+            "a name pyarrow keeps for itself": (
+                frame[["n"]].set_axis(pd.Index(["a", "b"], name="__index_level_0__")), ["index"],
+            ),
+            "a name that is not text": (frame.set_axis(pd.Index(["a", "b"], name=7)), ["7"]),
+        }
+        for label, (table, names) in cases.items():
+            with self.subTest(label):
+                self.assertEqual(codec.index_column_names(table), names)
+                self.assertEqual(
+                    list(codec.index_as_columns(table).columns), [*names, *table.columns]
+                )
+
+
+class TestAColumnsLabels(unittest.TestCase):
+    """Each column reads back from its file under its own label, with its
+    own cells. DuckDB named each column by the text of its label and added
+    ``_1`` to a name that a column before it held with no case. So the label
+    ``0`` read back as ``"0"``, and ``status`` beside ``Status`` as
+    ``status_1``. The decode record named neither, so their objects read
+    back as JSON text. Two columns of one label stopped the write with
+    ``AttributeError``.
+    """
+
+    setUp = TestATablesIndex.setUp
+    written = TestATablesIndex.written
+    stored = TestATablesIndex.stored
+
+    def test_a_label_that_is_not_text_reads_back_as_it_is(self):
+        """The file holds the text of the label, and the label reads back,
+        the decode of its objects with it."""
+        cases = {
+            "a number beside text, with objects": (
+                pd.DataFrame({0: [{"kind": "A"}, {"kind": "B"}], "t": ["a", "b"]}), ["0", "t"],
+            ),
+            "numbers": (pd.DataFrame([[1, 2]], columns=[3, 7]), ["3", "7"]),
+            "a float": (pd.DataFrame({1.5: [1, 2]}), ["1.5"]),
+            "booleans": (pd.DataFrame({True: [1], False: [2]}), ["True", "False"]),
+        }
+        for label, (frame, names) in cases.items():
+            with self.subTest(label):
+                restored, file_columns = self.stored(frame)
+
+                pd.testing.assert_frame_equal(restored, frame)
+                self.assertEqual(file_columns, names)
+
+    def test_labels_that_differ_in_case_alone_read_back_as_they_are(self):
+        frame = pd.DataFrame([[{"k": 1}, {"k": 2}]], columns=["Status", "status"])
+
+        _path, encoded = self.written(frame)
+        restored, file_columns = self.stored(frame)
+
+        pd.testing.assert_frame_equal(restored, frame)
+        self.assertEqual(file_columns, ["Status", "status_1"])
+        self.assertEqual(encoded, ["Status", "status_1"])
+
+    def test_labels_that_differ_in_a_case_outside_ascii_keep_their_names(self):
+        """DuckDB compares names with no case in the letters A to Z alone:
+        it keeps ``Straße`` beside ``Strasse``, and ``Émile`` beside
+        ``émile``. A file written before the file kept the labels has these
+        names, and its decode record names both columns."""
+        frame = pd.DataFrame(
+            [[{"k": 1}, {"k": 2}, {"k": 3}, {"k": 4}]], columns=["Straße", "Strasse", "Émile", "émile"],
+        )
+
+        _path, encoded = self.written(frame)
+        restored, file_columns = self.stored(frame)
+        legacy = codec._restore_frame_from_parquet(
+            pd.DataFrame([['{"k": 1}', '{"k": 2}']], columns=["Straße", "Strasse"]), ["Straße", "Strasse"],
+        )
+
+        pd.testing.assert_frame_equal(restored, frame)
+        self.assertEqual(file_columns, ["Straße", "Strasse", "Émile", "émile"])
+        self.assertEqual(encoded, ["Straße", "Strasse", "Émile", "émile"])
+        self.assertEqual(legacy.iloc[0].tolist(), [{"k": 1}, {"k": 2}])
+
+    def test_labels_that_read_back_as_one_label_go_as_their_text(self):
+        """pyarrow reads the labels ``1`` and ``1.0`` both as ``1.0``. The
+        readers then named the columns ``1.0`` and ``1.0_1``, which the file
+        does not hold: they decoded the text ``"123"`` as the number 123,
+        and left the dict as JSON text. Such labels go as their text."""
+        frame = pd.DataFrame([["123", {"k": 2}]], columns=pd.Index([1, 1.0], dtype=object))
+
+        _path, encoded = self.written(frame)
+        restored, file_columns = self.stored(frame)
+
+        self.assertEqual(file_columns, ["1", "1.0"])
+        self.assertEqual(encoded, ["1.0"])
+        self.assertEqual(list(restored.columns), ["1", "1.0"])
+        self.assertEqual(restored.iloc[0].tolist(), ["123", {"k": 2}])
+        self.assertEqual(list(codec.index_as_columns(restored).columns), ["1", "1.0"])
+
+    def test_a_tuple_label_with_a_missing_part_reads_back(self):
+        """``MultiIndex.from_tuples([("x", 1), ("y", None)])``: the key held
+        the text ``"nan"`` in a level of integers, which pyarrow could not
+        read, so no reader read the file."""
+        labels = pd.MultiIndex.from_tuples([("x", 1), ("y", None)])
+        frame = pd.DataFrame([[1.0, 2.0]], columns=labels)
+
+        restored, file_columns = self.stored(frame)
+
+        self.assertEqual(file_columns, ["('x', 1.0)", "('y', nan)"])
+        self.assertEqual(restored.iloc[0].tolist(), [1.0, 2.0])
+        self.assertEqual(
+            [str(label) for label in restored.columns], ["('x', 1.0)", "('y', nan)"],
+        )
+
+    def test_two_columns_of_one_label_read_back_as_two(self):
+        """pandas' ``to_parquet`` refuses such a table. A node's table keeps
+        both columns, as ``pd.concat`` of two tables gives them."""
+        frame = pd.DataFrame([[{"k": 1}, 2, "x"], [{"k": 3}, 4, "y"]], columns=["a", "a", "a"])
+
+        restored, file_columns = self.stored(frame)
+
+        pd.testing.assert_frame_equal(restored, frame)
+        self.assertEqual(file_columns, ["a", "a_1", "a_2"])
+
+    def test_the_labels_of_a_pivot_table_read_back_as_they_are(self):
+        """Numbers, tuples of several values, days, zoned days and
+        durations, and the name of the labels, such as ``year``."""
+        trips = TRIPS.assign(
+            year=[2023, 2023, 2024, 2024, 2024],
+            day=TRIPS["when"].dt.normalize(),
+            zoned_day=TRIPS["when"].dt.normalize().dt.tz_localize("UTC"),
+        )
+        cases = {
+            "by year": trips.pivot_table(index="borough", columns="year", values="n", aggfunc="sum"),
+            "two values by year": trips.pivot_table(
+                index="borough", columns="year", values=["n", "mode"], aggfunc="count",
+            ),
+            "by day": trips.pivot_table(index="borough", columns="day", values="n", aggfunc="sum"),
+            "by zoned day": trips.pivot_table(index="borough", columns="zoned_day", values="n", aggfunc="sum"),
+            "by trip time": trips.pivot_table(index="borough", columns="trip_time", values="n", aggfunc="sum"),
+            "unstack": trips.groupby(["borough", "mode"])["n"].sum().unstack(),
+        }
+        for label, frame in cases.items():
+            with self.subTest(label):
+                restored, _file_columns = self.stored(frame)
+
+                pd.testing.assert_frame_equal(restored, frame)
+
+    def test_a_label_with_no_text_reads_back(self):
+        """An empty label and a missing one are ``C<n>`` in the file, as
+        DuckDB names an empty one."""
+        frame = pd.DataFrame([[1, 2, 3]], columns=["", np.nan, "t"])
+
+        restored, file_columns = self.stored(frame)
+
+        pd.testing.assert_frame_equal(restored, frame)
+        self.assertEqual(file_columns, ["C0", "C1", "t"])
+
+    def test_a_column_of_periods_or_intervals_reads_back_in_its_type(self):
+        """DuckDB refuses both types, so such a table did not store. The
+        file holds them as pandas' ``to_parquet`` does, beside an index and
+        a duration."""
+        frame = pd.DataFrame({
+            "month": pd.PeriodIndex(["2024-01", None, "2024-03"], freq="M"),
+            "week": pd.period_range("2024-01-01", periods=3, freq="W"),
+            "bin": pd.arrays.IntervalArray.from_breaks([0, 2, 5, 9]),
+            "share": pd.arrays.IntervalArray.from_tuples([(0.0, 0.5), None, (0.5, 1.0)], closed="left"),
+            "day": pd.interval_range(pd.Timestamp("2024-01-01"), periods=3, freq="D"),
+        })
+        cases = {
+            "alone": frame,
+            "beside an index and a duration": frame.set_axis(pd.Index(["a", "b", "c"], name="k")).assign(
+                trip_time=pd.to_timedelta([60, None, 30], unit="s"),
+            ),
+        }
+        for label, table in cases.items():
+            with self.subTest(label):
+                restored, _file_columns = self.stored(table)
+
+                pd.testing.assert_frame_equal(restored, table)
+
+    def test_an_interval_of_times_reads_back_in_its_type_or_as_its_text(self):
+        """By unit, with no zone and with a zone. DuckDB writes a time in
+        seconds, and a zoned time in milliseconds, in microseconds, so
+        pyarrow cannot read back the interval type that the file declares
+        for them. A zoned interval in milliseconds then read back as a
+        column of dicts, which a JavaScript node's input refused with
+        ``Object of type datetime is not JSON serializable``. Such an
+        interval goes as its text."""
+        kept = {("ms", None), ("us", None), ("ns", None), ("us", "Europe/Paris"), ("ns", "Europe/Paris")}
+        for unit in ("s", "ms", "us", "ns"):
+            for zone in (None, "Europe/Paris"):
+                with self.subTest(unit=unit, zone=zone):
+                    breaks = pd.date_range("2024-01-01", periods=3, freq="D", tz=zone).as_unit(unit)
+                    frame = pd.DataFrame({"span": pd.arrays.IntervalArray.from_breaks(breaks)})
+
+                    restored, _file_columns = self.stored(frame)
+
+                    if (unit, zone) in kept:
+                        pd.testing.assert_frame_equal(restored, frame)
+                    else:
+                        self.assertEqual(restored["span"].tolist(), [str(value) for value in frame["span"]])
+
+    def test_an_interval_duckdb_cannot_write_back_is_stored_as_its_text(self):
+        """DuckDB writes a duration as a parquet INTERVAL, so an interval of
+        durations goes as the text of each interval, as an index level of
+        intervals does."""
+        frame = pd.DataFrame({"span": pd.interval_range(pd.Timedelta("1D"), periods=2, freq="D")})
+
+        restored, _file_columns = self.stored(frame)
+
+        self.assertEqual(restored["span"].tolist(), [str(value) for value in frame["span"]])
+
+    def test_a_decode_record_that_names_a_label_decodes_its_column(self):
+        """A file written before the file kept the labels holds the label
+        ``0`` as the column ``"0"``, and its decode record names ``0``."""
+        frame = pd.DataFrame({"0": ['{"k": 1}'], "t": ['{"k": 2}']})
+
+        restored = codec._restore_frame_from_parquet(frame, [0])
+
+        self.assertEqual(restored["0"].tolist(), [{"k": 1}])
+        self.assertEqual(restored["t"].tolist(), ['{"k": 2}'])
+
+    def test_a_table_of_text_labels_has_no_key(self):
+        """A file whose labels are the names of its columns is as before,
+        with no ``pandas`` key."""
+        import pyarrow.parquet as pq
+
+        path, _encoded = self.written(pd.DataFrame({"a": [{"k": 1}], "b": ["x"]}))
+
+        self.assertNotIn(b"pandas", pq.read_schema(path).metadata or {})
+
+    def test_a_column_is_named_as_the_page_shows_it(self):
+        """The page shows each column under its name in the file
+        (:func:`codec.index_as_columns`), on both routes."""
+        cases = {
+            "a number beside text": (pd.DataFrame({0: [1], "t": [2]}), ["0", "t"]),
+            "labels that differ in case alone": (
+                pd.DataFrame([[1, 2]], columns=["Status", "status"]), ["Status", "status_1"],
+            ),
+            "two columns of one label": (pd.DataFrame([[1, 2]], columns=["a", "a"]), ["a", "a_1"]),
+            "a name that a later name takes": (
+                pd.DataFrame([[1, 2, 3]], columns=["a", "A", "a_1"]), ["a", "A_1", "a_1_1"],
+            ),
+            "labels that differ in a case outside ASCII": (
+                pd.DataFrame([[1, 2]], columns=["Straße", "Strasse"]), ["Straße", "Strasse"],
+            ),
+            "thousands of columns of one label": (
+                pd.DataFrame([range(3000)], columns=["a"] * 3000),
+                ["a", *(f"a_{number}" for number in range(1, 3000))],
+            ),
+            "labels with no text": (pd.DataFrame([[1, 2]], columns=["", np.nan]), ["C0", "C1"]),
+            "tuples": (
+                pd.DataFrame([[1, 2]], columns=pd.MultiIndex.from_tuples([("n", 2023), ("n", 2024)])),
+                ["('n', 2023)", "('n', 2024)"],
+            ),
+            "an index beside labels that differ in case alone": (
+                pd.DataFrame([[1, 2]], columns=["Status", "status"], index=pd.Index(["a"], name="status_1")),
+                ["level_0", "Status", "status_1"],
+            ),
+        }
+        for label, (frame, columns) in cases.items():
+            with self.subTest(label):
+                self.assertEqual(list(codec.index_as_columns(frame).columns), columns)
+
+
 class TestParquetWriterFootprint(unittest.TestCase):
     """The writer runs inside an address-space-capped child (#334).
 

@@ -101,8 +101,8 @@ const osmLayers = [!! input_0 !!];
 const rasterFc = [!! input_1 !!];
 // … rasterFc's geotiff_b64 is decoded into geotiffArrayBuffer …
 for (const layer of osmLayers)
-  await db.loadGeojson({ geojsonObject: snapLayer(layer.geojson), outputTableName: layer.name, coordinateFormat: 'EPSG:3395', layerType: layer.type });
-await db.loadGeoTiff({ geotiffArrayBuffer, outputTableName: 'lst', coordinateFormat: 'EPSG:4326' });
+  await db.loadGeojson({ geojsonObject: snapLayer(layer.geojson), outputTableName: layer.name, sourceCrs: 'EPSG:3395', layerType: layer.type });
+await db.loadGeoTiff({ geotiffArrayBuffer, outputTableName: 'lst', sourceCrs: 'EPSG:4326' });
 // … getRaster('lst') becomes one point per cell, loaded as the `lst_cells` points layer …
 await db.spatialQuery({
   tableRootName: 'table_osm_roads', tableJoinName: 'lst_cells', near: { distance: 1000 },

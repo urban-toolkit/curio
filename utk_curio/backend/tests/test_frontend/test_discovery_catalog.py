@@ -83,14 +83,14 @@ _UNRECORDED_QUERY = "zzz-not-a-recorded-query-zzz"
 
 
 def _require_recorded_corpus(backend_url: str, token: str) -> None:
-    """Skip unless this stack is serving portal responses from the corpus.
+    """Fail unless this stack is serving portal responses from the corpus.
 
     Without it these specs are silently something else: a stack whose backend
     has no ``CURIO_DISCOVERY_FIXTURES`` falls back to real HTTP, so every test
     below would quietly become a live call to a municipal portal. That is slow,
-    it needs five third parties to be up, and it is exactly what the fixture
-    transport exists to avoid, so it should be a visible skip rather than an
-    invisible change of meaning.
+    it needs five third parties to be up, and no test downloads anything from
+    an outside site, so the spec fails rather than change its meaning. CI's
+    stacks and ``scripts/test.sh``'s always serve the corpus.
 
     The probe is a query nothing recorded: the fixture transport refuses it by
     name (502, "no recorded response for ..."), a real portal answers it 200.
@@ -107,10 +107,10 @@ def _require_recorded_corpus(backend_url: str, token: str) -> None:
         # The refusal arrives as a status, so it is read here rather than in
         # the success branch. Anything else is a broken probe, not a verdict.
         body = exc.read().decode("utf-8", "replace")
-    except Exception as exc:  # noqa: BLE001 - a probe never fails a run
-        pytest.skip(f"could not probe the discovery transport: {exc}")
+    except Exception as exc:  # noqa: BLE001 - whatever stops the probe fails the spec
+        pytest.fail(f"could not probe the discovery transport: {exc}")
     if "no recorded response" not in body:
-        pytest.skip(
+        pytest.fail(
             "this backend is not serving the recorded portal corpus "
             "(CURIO_DISCOVERY_FIXTURES is unset for it), so these specs would "
             "reach live portals"

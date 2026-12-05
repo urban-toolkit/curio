@@ -414,6 +414,12 @@ export type MapDrawing = {
     layers: DrawnLayer[];
     /** The layer the legend shows (`legend`), by its id. */
     legend: string | null;
+    /**
+     * The labels of that layer's color scale, which the legend writes under
+     * its color bar, as autk-map computes them whether the legend shows or not
+     * (`showUi`): null while the layer is not colored by value.
+     */
+    scale: string[] | null;
     /** Whether autk-map's menu and legend are on the page (`showUi`). */
     controls: boolean;
     /** The heights the ground rises to (`terrain`), or null on a flat map. */
@@ -463,8 +469,8 @@ function buildingTops(layer: any, spans: Array<[number, number]> | null): Array<
  * and its layers, read from autk-map's own objects: each layer's type, the
  * features it lights and hides, each line's width, each building's top and
  * its points,
- * the layer its legend shows, whether its menu and legend are on the page, and
- * the heights of its terrain. The drawing tools a Map Editor node puts on the
+ * the layer its legend shows and the labels of its color scale, whether its
+ * menu and legend are on the page, and the heights of its terrain. The drawing tools a Map Editor node puts on the
  * map are left out. The e2e tests read it (`window.__curio_mapDrawing`).
  */
 export function mapDrawingOf(grammar: unknown, index = 0): MapDrawing | null {
@@ -491,6 +497,8 @@ export function mapDrawingOf(grammar: unknown, index = 0): MapDrawing | null {
     });
     const ui = map.ui;
     const shown = (element: any) => !!element?.isConnected;
+    const colored = ui?.activeLayer?.layerRenderInfo;
+    const labels = colored?.isColorMap ? colored.colormap?.computedLabels : null;
     // The terrain's heights, as autk-map's terrain path samples them: its
     // height source, whose finest level is the grid of a terrain raster.
     const heights = map._terrainRenderPath?.heightSource;
@@ -498,6 +506,7 @@ export function mapDrawingOf(grammar: unknown, index = 0): MapDrawing | null {
     return {
         layers,
         legend: idOf(ui?.activeLayer) ?? null,
+        scale: Array.isArray(labels) ? labels.map(String) : null,
         controls: shown(ui?._menuIcon) || shown(ui?._subMenu) || shown(ui?._legend),
         terrain: heights && finest
             ? { minHeight: heights.minHeight, maxHeight: heights.maxHeight, width: finest.width, height: finest.height }

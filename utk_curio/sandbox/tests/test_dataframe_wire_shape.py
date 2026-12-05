@@ -85,11 +85,14 @@ def test_the_columns_keep_the_frames_own_order_through_json():
     [
         (None, None),
         (float("nan"), None),
+        (float("inf"), None),
+        (float("-inf"), None),
     ],
 )
 def test_missing_values_survive_as_null(value, expected):
-    # `normalize_dataframe_for_json` runs first; a NaN that reached the browser
-    # as a raw float would break `JSON.parse` on the other side.
+    # `normalize_dataframe_for_json` runs first; a NaN or an infinity that
+    # reached the browser as a raw float would break `JSON.parse` on the
+    # other side.
     df = pd.DataFrame({"population": [1, value]})
 
     data = parseOutput(df)["data"]

@@ -914,10 +914,15 @@ def fetch(
     deadline_s: float | None = None,
     key_mark: str | None = None,
     scope_keys: bool = False,
+    follow_redirects: bool = True,
 ) -> EgressResult:
     """Fetch one URL under the full policy. Raises :class:`EgressRefused` on
     a policy violation (any hop); transport errors propagate (the caller maps
     them to an unreachable/infrastructure outcome).
+
+    ``follow_redirects`` False returns a redirect's own answer, its
+    ``Location`` not asked: for a check that asks only whether a host answers
+    (/monitor's status row).
 
     ``deadline_s`` (:data:`DEADLINE_S` when None): when the request must
     have ended, every hop and the body's read together (:class:`Deadline`);
@@ -976,7 +981,7 @@ def fetch(
             # headers, and rebinding it here would send the previous
             # response's headers on the next hop of a redirect chain.
             status, resp_headers, body, location = request_fn(method, current, **extra)
-            following = _next_hop(status, location, current, redirects, url, keys)
+            following = _next_hop(status, location, current, redirects, url, keys) if follow_redirects else None
             if following is not None:
                 redirects += 1
                 current = following

@@ -9,8 +9,8 @@ One video per walkthrough rather than one long take, so each stands on its own
 because Playwright records per context and only flushes the file once the page is
 closed.
 
-Opt-in through ``--videos`` (a marker, not an environment variable -- see the
-``--longrun`` precedent in ``backend/tests/conftest.py``)::
+Opt-in through ``--videos`` (a marker, not an environment variable -- as
+``--live-eval`` and ``--with-examples`` are in ``backend/tests/conftest.py``)::
 
     ./scripts/test.sh --e2e-only --videos --headed
 
