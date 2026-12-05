@@ -1068,17 +1068,21 @@ endpoint a real question.
 Curio ships no provider of its own and the tour's account starts with no
 configuration, so this is load-bearing rather than decorative.
 
-The endpoint and model default to the `LLM_*` constants at the top of the
-module. **The key is not a constant**: put it in `.curio/tour-provider.json`
-(`.curio/` is gitignored) or in `CURIO_TOUR_LLM_API_KEY`:
+**The endpoint and the key are never constants**: put both in
+`.curio/tour-provider.json` (`.curio/` is gitignored), or set
+`CURIO_TOUR_LLM_BASE_URL` and `CURIO_TOUR_LLM_API_KEY`. The model comes from the
+same file or `CURIO_TOUR_LLM_MODEL`, else gemma4. `apisettings` types the
+endpoint on camera (the key shows as dots), and so does the user stress video
+(`test_user_stress_video.py`), which runs the same scene, so a recording to
+publish uses an endpoint that may be shown.
 
 ```json
 { "baseUrl": "https://…/", "model": "…", "apiKey": "sk-…" }
 ```
 
-Without a key both scenes still record: they show the panel and the chat, say so
-in a caption, and skip the call. Filming an agent that visibly errors is worse
-than filming one that admits it is unconfigured. `agentrun` is the only scene
+Without both an endpoint and a key, both scenes still record: they show the
+panel and the chat, say so in a caption, and skip the call. Filming an agent
+that visibly errors is worse than filming one that admits it is unconfigured. `agentrun` is the only scene
 that leaves the machine, which makes it the one most likely to be the scene that
 failed.
 
@@ -1167,8 +1171,12 @@ the recording - `_record` finalizes the video in a `finally`.
   `python curio.py start` still boots afterwards.
 - **The agent chapter needs a provider.** It reads
   `.curio/tour-provider.json` or `CURIO_TOUR_LLM_*`, the same way the feature
-  tour does, so no credential is ever committed. Without a key it records the
-  surfaces, says so on camera, and skips the turns.
+  tour does, so neither the endpoint nor its key is ever committed. Its API
+  Settings step types the endpoint on camera, and its still and the saved row
+  show it, so a recording to publish uses an endpoint that may be shown. With
+  no endpoint it saves a placeholder that never resolves, since the form saves
+  none without one. Without both it saves no key, records the surfaces, says so
+  on camera, and skips the turns.
 
 The class is listed in `fixtures._SHARED_SESSION_CLASSES`: chapter `access`
 signs one account up through the real form and the other five keep using it, so

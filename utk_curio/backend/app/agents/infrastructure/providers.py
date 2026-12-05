@@ -219,8 +219,8 @@ class ProviderConfig:
     """Resolved, provider-neutral connection config for one chat completion.
 
     ``api_type`` selects the backend: ``"anthropic"``, ``"gemini"``, or
-    ``"openai_compatible"`` (the default, used by OpenAI, the aiconn sage200
-    endpoint, Ollama, vLLM, etc.). ``base_url`` applies only to the
+    ``"openai_compatible"`` (the default, used by OpenAI, Ollama, vLLM, a
+    LiteLLM gateway, etc.). ``base_url`` applies only to the
     openai-compatible backend; the others ignore it.
 
     The rest say where the config came from (``provider_config.resolve_llm``):
