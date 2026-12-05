@@ -13,7 +13,7 @@ import os
 import pathlib
 
 from utk_curio import shipped
-from utk_curio.common.llm_endpoint import for_node_code
+from utk_curio.common.node_code_environment import for_node_code
 
 #: The folder that holds ``utk_curio/``: the repository root in a clone, the
 #: Docker image and CI; site-packages in a pip install.
@@ -148,8 +148,8 @@ def node_env(base=None, node_modules=None):
     """The environment for a Node child: *base* (default ``os.environ``)
     without what node code may not hold, the sandbox's token among it, and
     with what node code starts with, ``USE_HUB_KERNELS=NO``
-    (``common/llm_endpoint.for_node_code``), with *node_modules* (default
-    :func:`node_modules_dir`) first on ``NODE_PATH``.
+    (``common/node_code_environment.for_node_code``), with *node_modules*
+    (default :func:`node_modules_dir`) first on ``NODE_PATH``.
 
     ``NODE_PATH`` is consulted only by the CommonJS ``require()`` resolver, not
     by ESM, so it does not resolve a top-level autk-db import (callers rewrite
