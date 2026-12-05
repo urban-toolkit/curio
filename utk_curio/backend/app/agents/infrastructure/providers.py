@@ -43,10 +43,14 @@ parameters}`` (``tools.native_tools``), and ``tool_choice`` is ``"auto"`` or
 ``"none"``. The turn then carries the calls the model made
 (:class:`ToolCall`). The conversation stays one list with two more message
 shapes: an assistant message may carry ``tool_calls`` (``[{id, name,
-arguments}]``), and a ``{"role": "tool", "tool_call_id", "name", "content",
-"is_error"}`` message answers one call. Each provider receives them its own way:
-OpenAI's ``tool_calls`` and ``tool`` messages, Anthropic's ``tool_use`` and
-``tool_result`` blocks, Gemini's function calls and responses. Gemini's schema
+arguments}]``, and ``signature`` for a call that came with one), and a
+``{"role": "tool", "tool_call_id", "name", "content", "is_error"}`` message
+answers one call. Each provider receives them its own way: OpenAI's
+``tool_calls`` and ``tool`` messages, Anthropic's ``tool_use`` and
+``tool_result`` blocks, Gemini's function calls and responses. A Gemini call
+keeps the thought signature of the part it came in (:class:`Signature`), and
+goes back with it on its part, since Gemini 3 refuses a call without it; the
+other providers ignore it. Gemini's schema
 has no open objects, so an object whose keys a tool does not fix is offered as
 a JSON string and read back as an object. An endpoint that answers a request
 offering tools with a 400 or 422 raises :class:`NativeToolsRefused`, and the
@@ -347,6 +351,17 @@ def _as_read(messages: list, keys) -> list:
 
 
 @dataclass(frozen=True)
+class Signature:
+    """What a provider asks to get back with a call, as it came: the thought
+    signature Gemini put on the part a call came in, which Gemini 3 refuses a
+    call sent back without. No text the model reads, so the scrubber of a
+    request's texts (:func:`_as_read`) leaves it as it is, and a provider
+    that takes none ignores it."""
+
+    data: bytes = field(repr=False)
+
+
+@dataclass(frozen=True)
 class ToolCall:
     """A tool the model asked for natively: the provider's call id, the tool's
     name and its arguments. Never persisted: a session keeps role and text, so
@@ -357,6 +372,9 @@ class ToolCall:
     arguments: dict = field(default_factory=dict)
     #: Why the arguments could not be read (not JSON, not an object), or "".
     error: str = ""
+    #: The :class:`Signature` the call goes back to its provider with, or
+    #: None: every call but a Gemini call whose part carried one.
+    signature: Signature | None = field(default=None, repr=False, compare=False)
 
 
 def _call_from_json(call_id: str, name: str, raw: str) -> ToolCall:
@@ -693,11 +711,22 @@ def _plain(value):
         return value
 
 
+def _gemini_call_part(call: dict) -> dict:
+    """A call of the conversation as a part of Gemini's model turn: its
+    function call, with the thought signature the part it came in carried
+    (:class:`Signature`), sent back as it came."""
+    part: dict = {"function_call": {"name": call["name"], "args": call.get("arguments") or {}}}
+    signature = call.get("signature")
+    if isinstance(signature, Signature):
+        part["thought_signature"] = signature.data
+    return part
+
+
 def _gemini_contents(messages: list) -> list:
     """The conversation as Gemini contents: a text turn is one ``text``
-    part, a call is a ``function_call`` part of its model turn, and one
-    turn's results are the ``function_response`` parts of the user turn that
-    follows."""
+    part, a call is a ``function_call`` part of its model turn, with its
+    thought signature (:func:`_gemini_call_part`), and one turn's results are
+    the ``function_response`` parts of the user turn that follows."""
     contents: list = []
     for m in _chat_messages(messages):
         if m.get("role") == "tool":
@@ -713,10 +742,7 @@ def _gemini_contents(messages: list) -> list:
                 contents.append({"role": "user", "parts": [part]})
         elif m.get("role") == "assistant" and m.get("tool_calls"):
             parts: list = [{"text": m["content"]}] if m.get("content") else []
-            parts.extend(
-                {"function_call": {"name": call["name"], "args": call.get("arguments") or {}}}
-                for call in m["tool_calls"]
-            )
+            parts.extend(_gemini_call_part(call) for call in m["tool_calls"])
             contents.append({"role": "model", "parts": parts})
         else:
             role = "user" if m["role"] == "user" else "model"
@@ -887,6 +913,9 @@ def _gemini_begun(stream):
 
 
 def _gemini_calls(response, tools: list | None) -> tuple:
+    """The calls of a Gemini reply, each with the thought signature of the
+    part it came in, when that part carries one (:class:`Signature`): only
+    Gemini reads it, once it goes back with the call."""
     schemas = {t["name"]: t.get("parameters") for t in tools or ()}
     calls = []
     for part in _gemini_parts(response):
@@ -894,11 +923,14 @@ def _gemini_calls(response, tools: list | None) -> tuple:
         name = str(getattr(function_call, "name", "") or "") if function_call is not None else ""
         if not name:
             continue
+        data = getattr(part, "thought_signature", None)
+        signature = Signature(bytes(data)) if isinstance(data, (bytes, bytearray)) and data else None
         arguments = _plain(getattr(function_call, "args", None) or {})
         if not isinstance(arguments, dict):
-            calls.append(ToolCall(_call_id(), name, {}, error=agent_text.message("request.call-arguments-not-object")))
+            calls.append(ToolCall(_call_id(), name, {}, error=agent_text.message("request.call-arguments-not-object"),
+                                  signature=signature))
             continue
-        calls.append(ToolCall(_call_id(), name, _gemini_arguments(arguments, schemas.get(name))))
+        calls.append(ToolCall(_call_id(), name, _gemini_arguments(arguments, schemas.get(name)), signature=signature))
     return tuple(calls)
 
 
