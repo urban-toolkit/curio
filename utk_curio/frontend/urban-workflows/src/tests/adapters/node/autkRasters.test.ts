@@ -56,7 +56,7 @@ describe("resolveRasterInputs", () => {
     expect(loadGeoTiffParams(resolved.sources[0])).toEqual({
       geotiffArrayBuffer: bytes,
       outputTableName: "input_0",
-      coordinateFormat: "EPSG:32616",
+      sourceCrs: "EPSG:32616",
       maxRasterCells: 1200,
       resampleMethod: "nearest",
     });
@@ -94,7 +94,7 @@ describe("resolveRasterInputs", () => {
     expect(resolved.problems).toEqual([]);
     const [source] = resolved.sources;
     expect(base64Of(source.geotiffArrayBuffer)).toBe(c.geotiff_base64);
-    expect(source.load).toEqual({ coordinateFormat: "EPSG:32616", maxRasterCells: 12, resampleMethod: "nearest" });
+    expect(source.load).toEqual({ sourceCrs: "EPSG:32616", maxRasterCells: 12, resampleMethod: "nearest" });
     expect(source.grid).toEqual(c.grid);
   });
 
@@ -111,7 +111,7 @@ describe("withRasterSources", () => {
     type: CURIO_RASTER_SOURCE,
     outputTableName: "input_0",
     geotiffArrayBuffer: new ArrayBuffer(4),
-    load: { coordinateFormat: "EPSG:32616", maxRasterCells: 1200, resampleMethod: "nearest" },
+    load: { sourceCrs: "EPSG:32616", maxRasterCells: 1200, resampleMethod: "nearest" },
     grid: { crs: "EPSG:32616", width: 40, height: 30, originX: 447000, originY: 4637000, resX: 30, resY: -30 },
     cells: 1200,
   };
@@ -145,7 +145,7 @@ describe("withRasterSources", () => {
     expect(db.loadGeoTiff).toHaveBeenCalledWith({
       geotiffArrayBuffer: source.geotiffArrayBuffer,
       outputTableName: "input_0",
-      coordinateFormat: "EPSG:32616",
+      sourceCrs: "EPSG:32616",
       maxRasterCells: 1200,
       resampleMethod: "nearest",
     });

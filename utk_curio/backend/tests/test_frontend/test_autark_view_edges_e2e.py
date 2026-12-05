@@ -35,7 +35,6 @@ import uuid
 from typing import TYPE_CHECKING
 
 from .utils import (
-    AUTK_PLOT_HIGHLIGHT,
     CLOSEUP_MAX_DIFF_RATIO,
     CLOSEUP_PIXEL_THRESHOLD,
     assert_autark_map_drawn,
@@ -51,6 +50,7 @@ from .utils import (
     save_workflow_test_screenshot,
     stub_login_and_enter_workflow,
     tooltip_close_up,
+    wait_for_bars_lit,
 )
 
 if TYPE_CHECKING:
@@ -62,6 +62,8 @@ VIEWS = "edges-views"
 SENDER = "edges-sender"
 #: The frames' names start here.
 STEM = "autark-view-edges"
+#: VIEWS's histogram.
+PLOT = f"#autk-grammar-plot-{VIEWS}"
 #: How long a draw of the small dataflow below may take.
 RUN_MS = 240000
 
@@ -100,15 +102,6 @@ LINKED_SPEC = {**VIEWS_SPEC, "links": [{"source": "values", "target": "city"}]}
 
 # What a map of a node draws and lights (window.__curio_mapState).
 _STATE_JS = "([id, view]) => (window.__curio_mapState ? window.__curio_mapState(id, view) : null)"
-# The bars of the plot in *selector*, left to right, and which show its highlight.
-_BARS_LIT_JS = """({ selector, highlight }) => {
-    const el = document.querySelector(selector);
-    if (!el) return null;
-    return [...el.querySelectorAll('.autkMark')]
-        .map((m) => ({ x: m.getBoundingClientRect().left, lit: getComputedStyle(m).fill === highlight }))
-        .sort((a, b) => a.x - b.x)
-        .map((m) => m.lit);
-}"""
 # Each interaction dot of node *id*: its handle and its box, left to right.
 _DOTS_JS = """(id) => [...document.querySelectorAll(`.react-flow__node[data-id="${id}"] .react-flow__handle`)]
     .map((h) => ({ handle: h.getAttribute('data-handleid'), box: h.getBoundingClientRect().toJSON() }))
@@ -204,8 +197,10 @@ def _lit_names(page) -> list | None:
     return None if layer is None else sorted(str(feature.get("name")) for feature in layer.get("lit") or [])
 
 
-def _bars_lit(page) -> list | None:
-    return page.evaluate(_BARS_LIT_JS, {"selector": f"#autk-grammar-plot-{VIEWS}", "highlight": AUTK_PLOT_HIGHLIGHT})
+def _no_bar_lit_before_the_pick(page) -> None:
+    """The histogram's three bars, none lit: what the pick's reading starts from."""
+    lit, read = wait_for_bars_lit(page, PLOT, [False, False, False], timeout_s=10.0)
+    assert lit == [False, False, False], f"the histogram lit the bars {lit} before any pick, not none of three:\n{read}"
 
 
 def _pick_the_middle_square(page) -> None:
@@ -218,11 +213,12 @@ def test_an_edge_on_a_plot_s_dot_selects_its_bar_and_lights_nothing_on_the_map_o
 ):
     _enter(page, app_frontend, current_server, _spec(VIEWS_SPEC, view="values"), "autk_view_edge")
     assert _lit_names(page) == [], f"VIEWS's map lights {_lit_names(page)} before any pick"
+    _no_bar_lit_before_the_pick(page)
 
     _pick_the_middle_square(page)
 
-    bars = _wait_for(lambda: _bars_lit(page), [False, True, False])
-    assert bars == [False, True, False], f"a pick sent to the histogram's dot lit the bars {bars}, not the second"
+    bars, read = wait_for_bars_lit(page, PLOT, [False, True, False])
+    assert bars == [False, True, False], f"a pick sent to the histogram's dot lit the bars {bars}, not the second:\n{read}"
     # The histogram has received the pick; the map is no view the edge names.
     time.sleep(2.0)
     assert _lit_names(page) == [], f"a pick sent to the histogram's dot lit {_lit_names(page)} on the map of its node"
@@ -232,11 +228,12 @@ def test_an_edge_on_a_plot_s_dot_reaches_the_map_its_links_join_it_to(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
     _enter(page, app_frontend, current_server, _spec(LINKED_SPEC, view="values"), "autk_view_edge_links")
+    _no_bar_lit_before_the_pick(page)
 
     _pick_the_middle_square(page)
 
-    bars = _wait_for(lambda: _bars_lit(page), [False, True, False])
-    assert bars == [False, True, False], f"a pick sent to the histogram's dot lit the bars {bars}, not the second"
+    bars, read = wait_for_bars_lit(page, PLOT, [False, True, False])
+    assert bars == [False, True, False], f"a pick sent to the histogram's dot lit the bars {bars}, not the second:\n{read}"
     lit = _wait_for(lambda: _lit_names(page), ["middle"])
     assert lit == ["middle"], f"the histogram's link to the map lit {lit}, not exactly ['middle']"
 
@@ -245,11 +242,12 @@ def test_an_edge_on_the_node_s_own_dot_reaches_every_view_of_a_node_of_several(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
     _enter(page, app_frontend, current_server, _spec(VIEWS_SPEC, view=None), "autk_view_edge_old")
+    _no_bar_lit_before_the_pick(page)
 
     _pick_the_middle_square(page)
 
-    bars = _wait_for(lambda: _bars_lit(page), [False, True, False])
-    assert bars == [False, True, False], f"a pick sent to the node's own dot lit the bars {bars}, not the second"
+    bars, read = wait_for_bars_lit(page, PLOT, [False, True, False])
+    assert bars == [False, True, False], f"a pick sent to the node's own dot lit the bars {bars}, not the second:\n{read}"
     lit = _wait_for(lambda: _lit_names(page), ["middle"])
     assert lit == ["middle"], f"a pick sent to the node's own dot lit {lit} on its map, not exactly ['middle']"
 

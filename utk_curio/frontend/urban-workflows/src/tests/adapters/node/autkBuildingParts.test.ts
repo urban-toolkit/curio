@@ -1,9 +1,13 @@
 /**
- * An Autark data node hands buildings on as one row per part (#536). autk-db 4
- * keeps a building as ONE feature, a GeometryCollection, with each part's tags
- * in `properties.parts` naming its geometry by `geometryIndex`. Both loaders
- * split it the same way: the sandbox's (compileDataSpecToAutkDbJs) and the
- * in-browser fallback (loadSpecLayers).
+ * An Autark data node hands buildings on as one row per part (#536). autk-db
+ * 5.0.0-rc.2 keeps a building as ONE feature, a GeometryCollection, with each
+ * part's tags in `properties.parts` naming its geometry by `geometryIndex`.
+ * Both loaders split it the same way: the sandbox's (compileDataSpecToAutkDbJs)
+ * and the in-browser fallback (loadSpecLayers).
+ *
+ * autk-db 5's getLayer types a feature's geometry as possibly null. A building
+ * with none has no footprint, so it gives no row, and the others are split as
+ * before.
  *
  * Examples 06 and 07 pack each part's `geometry.coordinates.0` into their
  * batched shadow step, which reads a Polygon's outer ring: a part handed on as
@@ -17,13 +21,13 @@ import * as fs from "fs";
 import * as path from "path";
 
 import { compileDataSpecToAutkDbJs } from "../../../adapters/node/autkDataCompile";
-import { loadSpecLayers } from "../../../adapters/node/autkLayerMaterialize";
+import { explodeBuildingParts, loadSpecLayers } from "../../../adapters/node/autkLayerMaterialize";
 
 jest.mock("../../../services/api", () => ({ fetchData: jest.fn() }));
 // Virtual, as the other suites mock Autark: keyed by the package's name, so the
 // loader's import of it gets this whatever its `exports` resolve to under Jest.
 jest.mock("@urban-toolkit/autk-db", () => ({
-  DEFAULT_WORKSPACE_COORDINATE_FORMAT: "EPSG:3395",
+  DEFAULT_WORKSPACE_CRS: "EPSG:3395",
   DEFAULT_WORKSPACE_NAME: "autk",
   AutkDb: jest.fn().mockImplementation(() => new mockAutkDb()),
 }), { virtual: true });
@@ -50,7 +54,7 @@ const WINGS = {
 const GARAGE = square(300, 0, 6);
 const SHED = square(320, 0, 4);
 
-/** Three buildings as autk-db 4's getLayer exports them. */
+/** Three buildings as autk-db 5.0.0-rc.2's getLayer exports them. */
 function mockBuildings() {
   return {
     type: "FeatureCollection",
@@ -111,6 +115,24 @@ const EXPECTED = [
   { geometry: SHED, properties: { building: "shed", height: null, building_id: 21 } },
 ];
 
+/**
+ * A building whose geometry autk-db gives as null, with a part of its own
+ * whose tags would make a row if it had a footprint.
+ */
+const NO_GEOMETRY = {
+  type: "Feature",
+  id: 31,
+  geometry: null,
+  properties: {
+    building: "yes",
+    building_id: 31,
+    parts: [{ geometryIndex: 0, id: 31, building: "yes", height: "12" }],
+  },
+};
+
+/** The buildings getLayer gives for the test running: mockBuildings, or a test's own. */
+let mockGiven: () => any = mockBuildings;
+
 class mockAutkDb {
   init() { return Promise.resolve(); }
   // The default workspace, which the grammar's data adapter enters.
@@ -118,8 +140,10 @@ class mockAutkDb {
   setWorkspace() { return Promise.resolve(); }
   loadOsm() { return Promise.resolve(); }
   getLayersMetadata() { return [{ name: "table_osm_buildings", type: "buildings" }]; }
-  getLayer() { return Promise.resolve(mockBuildings()); }
+  getLayer() { return Promise.resolve(mockGiven()); }
 }
+
+beforeEach(() => { mockGiven = mockBuildings; });
 
 const SOURCES = [{
   type: "osm",
@@ -137,7 +161,7 @@ async function sandboxParts(): Promise<any[]> {
   // The engine's own AsyncFunction: babel compiles an `async function` written
   // in this file to a generator, whose constructor is plain Function.
   const AsyncFunction = new Function("return (async () => {}).constructor")();
-  const run = new AsyncFunction("AutkDb", "DEFAULT_WORKSPACE_COORDINATE_FORMAT", "createDataAdapter", body);
+  const run = new AsyncFunction("AutkDb", "DEFAULT_WORKSPACE_CRS", "createDataAdapter", body);
   const layers = await run(mockAutkDb, "EPSG:3395", createDataAdapter);
   return layers.find((layer: any) => layer.name === "table_osm_buildings").geojson.features;
 }
@@ -170,6 +194,25 @@ describe.each([
       expect(Math.max(...ys)).toBeGreaterThan(Math.min(...ys));
     }
   });
+
+  test("a building with no geometry gives no row, and the others are handed on as before", async () => {
+    mockGiven = () => {
+      const given = mockBuildings();
+      // Between two buildings, so a row it gave would show out of place.
+      given.features.splice(1, 0, JSON.parse(JSON.stringify(NO_GEOMETRY)));
+      return given;
+    };
+    const parts = await partsOf();
+    expect(parts.map((part: any) => ({ geometry: part.geometry, properties: part.properties }))).toEqual(EXPECTED);
+  });
+});
+
+test("explodeBuildingParts gives no row for a building with no geometry, and splits the others", () => {
+  const { features } = mockBuildings();
+  const given = [features[0], JSON.parse(JSON.stringify(NO_GEOMETRY)), ...features.slice(1)];
+  expect(explodeBuildingParts([JSON.parse(JSON.stringify(NO_GEOMETRY))])).toEqual([]);
+  expect(explodeBuildingParts(given).map((part: any) => ({ geometry: part.geometry, properties: part.properties })))
+    .toEqual(EXPECTED);
 });
 
 test("examples 06 and 07 pack each part's outer ring, the path these rows answer", () => {

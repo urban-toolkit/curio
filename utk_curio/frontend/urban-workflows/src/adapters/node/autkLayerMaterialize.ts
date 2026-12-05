@@ -220,11 +220,15 @@ function flattenToMultiPolygon(geom: any): any | null {
 // `geometryIndex` is autk-db's bookkeeping, not a tag, and is left out, and so is
 // its `id`, which the part carries as its `osm_id` (withOsmIds). A compute step
 // hands on a buildings table it read back from autk-db the same way
-// (autkComputeDatabase).
+// (autkComputeDatabase). autk-db's `getLayer` types a feature's geometry as
+// possibly null (a raster's cells have none); a building with no geometry has
+// no footprint to hand on, so it gives no row, and neither does a part with
+// none.
 export function explodeBuildingParts(features: any[]): any[] {
     const out: any[] = [];
     for (const f of features ?? []) {
         const geom = f?.geometry;
+        if (geom == null) continue;
         const props = f?.properties ?? {};
         const partMeta = new Map<number, any>();
         for (const part of Array.isArray(props.parts) ? props.parts : []) {
@@ -241,9 +245,9 @@ export function explodeBuildingParts(features: any[]): any[] {
             if (props.building_id != null) p.building_id = props.building_id;
             out.push({ type: 'Feature', geometry: gg, properties: p });
         };
-        if (geom?.type === 'GeometryCollection' && Array.isArray(geom.geometries)) {
+        if (geom.type === 'GeometryCollection' && Array.isArray(geom.geometries)) {
             geom.geometries.forEach((g: any, i: number) => pushPart(g, partMeta.get(i) ?? props));
-        } else if (geom) {
+        } else {
             pushPart(geom, props);
         }
     }
@@ -268,7 +272,7 @@ export async function grammarRaster(
         await adapter.resolveSource(db, source);
         return db.getRaster(name);
     });
-    const crs = db.getWorkspaceConfiguration().coordinateFormat;
+    const crs = db.getWorkspaceConfiguration().crs;
     return {
         name,
         type: RASTER_TABLE,
@@ -346,7 +350,7 @@ export async function loadSpecLayers(
     // section names (autkUsesWorkspaces). A section that names no workspace
     // has its tables in the default one, where the adapter leaves the database.
     const usesWorkspaces = autkUsesWorkspaces({ data: sources });
-    const [{ AutkDb, DEFAULT_WORKSPACE_COORDINATE_FORMAT }, grammarData] = await Promise.all([
+    const [{ AutkDb, DEFAULT_WORKSPACE_CRS }, grammarData] = await Promise.all([
         import('@urban-toolkit/autk-db'),
         import('@urban-toolkit/autk-grammar/data'),
     ]);
@@ -448,7 +452,7 @@ export async function loadSpecLayers(
                         geojson.features = explodeBuildingParts(geojson.features);
                     }
                     if (geojson && typeof geojson === 'object') {
-                        const epsg = layerEpsg(geojson, workspace, crsOf, DEFAULT_WORKSPACE_COORDINATE_FORMAT);
+                        const epsg = layerEpsg(geojson, workspace, crsOf, DEFAULT_WORKSPACE_CRS);
                         geojson.crs = { type: 'name', properties: { name: `urn:ogc:def:crs:EPSG::${epsg}` } };
                     }
                     return {

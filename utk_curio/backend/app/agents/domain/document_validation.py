@@ -371,11 +371,15 @@ def validate_autk_grammar(
     error says too (``contracts.autk_view_problem``). A document that writes a
     key autk-grammar 5 renamed, or a key a node does not run yet, is refused
     next, with the node's words too (``contracts.autk_key_problem``). A
-    document the schema takes and the grammar's run refuses (a source after
-    compute that reads what a pass did not keep in autk-db, a heatmap entry
-    with no aggregate) is refused in the grammar's words
-    (``contracts.autk_grammar_refusal``). And the document must load, compute
-    or draw something, and a map must list a layer (``_draws_nothing``).
+    document the grammar's run refuses (a source after compute that reads what
+    a pass did not keep in autk-db, an ``after`` other than ``'compute'``, a
+    heatmap entry with no aggregate, a map's ``legend`` on two layers or on a
+    layer of a map whose ``showUi`` hides the legend) is refused next, in the
+    words the node's run says (``contracts.autk_grammar_refusal``), before the
+    schema: the grammar runs no schema check, its 5.7.0 schema refuses the
+    ``after`` and the heatmap entry in other words, and its schema only
+    describes the legend's rules. And the document must load, compute or draw
+    something, and a map must list a layer (``_draws_nothing``).
     """
     from utk_curio.backend.app.agents.domain import contracts
 
@@ -391,6 +395,9 @@ def validate_autk_grammar(
     key_problem = contracts.autk_key_problem(payload)
     if key_problem:
         return {"status": STATUS_INVALID, "detail": _detail(key_problem)}
+    grammar_refusal = contracts.autk_grammar_refusal(payload)
+    if grammar_refusal:
+        return {"status": STATUS_INVALID, "detail": _detail(grammar_refusal)}
     try:
         import jsonschema
     except Exception as exc:  # noqa: BLE001
@@ -410,9 +417,6 @@ def validate_autk_grammar(
                 messages.append(message)
     if messages:
         return {"status": STATUS_INVALID, "detail": _detail("; ".join(messages[:_MAX_SCHEMA_ERRORS]))}
-    grammar_refusal = contracts.autk_grammar_refusal(payload)
-    if grammar_refusal:
-        return {"status": STATUS_INVALID, "detail": _detail(grammar_refusal)}
     empty = _draws_nothing(payload, schema)
     if empty:
         return {"status": STATUS_INVALID, "detail": _detail(empty)}

@@ -4,7 +4,7 @@
   "version": 1,
   "source": {
     "path": "docs/examples/08-autark-spatial-join-regression.json",
-    "sha256": "9c410581774664418a863a0889751299d1e03f61c4aa0e3948c2c98cb1ffd31e",
+    "sha256": "66e0fdbcb10f86a537c70fadd6caadf56a583130a27fad30e685028a86b8e4ba",
     "walkthrough": "docs/examples/08-autark-spatial-join-regression.md"
   },
   "prompt": "I want the per-road warming trend for Niteroi between 2001 and 2024. Two files in this checkout hold the inputs: the OSM extract at docs/examples/data/niteroi.osm.pbf and a 24-band land surface temperature raster at docs/examples/data/niteroi_lst_verao_2001_2024.tif. Load the road network and its context layers from the PBF with Autark, reference the raster in a loading step, sample the raster bands onto the roads with a JavaScript computation using DuckDB, then fit an ordinary least squares regression per road on the GPU. Show a 3D map of the roads coloured by their trend and a scatter plot, linked to each other so a selection in one highlights the other.",

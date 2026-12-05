@@ -55,7 +55,7 @@ describe("readableBuildingProperties", () => {
       .toEqual({ height: 20, min_height: 2 * 3.4, "building:min_level": 2 });
   });
 
-  test("building:height is read after height and before the levels, as autk-map 4 reads it", () => {
+  test("building:height is read after height and before the levels, as autk-map 5 reads it through autk-core", () => {
     expect(readableBuildingProperties({ "building:height": 30 })).toEqual({ "building:height": 30, height: 30 });
     expect(readableBuildingProperties({ height: null, "building:height": "30", "building:levels": 2 }).height).toBe(30);
     expect(readableBuildingProperties({ height: 12, "building:height": 30 }).height).toBe(12);

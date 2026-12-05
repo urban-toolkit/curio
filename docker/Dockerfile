@@ -64,15 +64,12 @@ RUN set -eu; \
     fi
 
 # Repo-root node_modules for the sandbox's Node.js subprocess
-# (@urban-toolkit/autk-db, see utk_curio/sandbox/app/worker.py), whose
-# package.json installs autk-db from the tarball the frontend vendors
-# (utk_curio/frontend/urban-workflows/vendor/autark/README.md), so that folder
-# comes first too. Early layer: only rebuilds when the root lockfile or that
-# folder changes; the npm install in
+# (@urban-toolkit/autk-db, see utk_curio/sandbox/app/worker.py), from npm.
+# Early layer: only rebuilds when the root package.json or lockfile changes;
+# the npm install in
 # utk_curio/cli/dependencies.py::_ensure_root_node_modules at container start
 # then becomes a fast idempotent no-op.
 COPY package.json package-lock.json ./
-COPY utk_curio/frontend/urban-workflows/vendor/autark/ utk_curio/frontend/urban-workflows/vendor/autark/
 RUN npm ci --no-audit --no-fund
 
 # Before the source, so a code change reuses this layer: pip needs nothing but
@@ -144,12 +141,10 @@ COPY utk_curio/ utk_curio/
 # Stage 2: Build frontends with Node (avoids NodeSource on slim in CI)
 # -----------------------------------------------------------------------------
 FROM node:26-bookworm-slim@sha256:add5c17c14752c54d2f3d519ec46a3815684d41c33f198bcb09fb998f7dcbf68 AS frontend_builder
-# The dependencies first, from the manifests and the vendored tarball they
-# name (vendor/autark/README.md), so a source change reuses the npm layer and
-# only rebuilds.
+# The dependencies first, from the manifests alone, so a source change reuses
+# the npm layer and only rebuilds.
 WORKDIR /src/utk_curio/frontend/urban-workflows
 COPY utk_curio/frontend/urban-workflows/package.json utk_curio/frontend/urban-workflows/package-lock.json ./
-COPY utk_curio/frontend/urban-workflows/vendor/ vendor/
 RUN npm install
 
 COPY utk_curio/frontend/ /src/utk_curio/frontend/

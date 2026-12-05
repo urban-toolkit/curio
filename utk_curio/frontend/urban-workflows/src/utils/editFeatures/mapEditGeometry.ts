@@ -8,7 +8,7 @@
  */
 import type { Geometry } from "./editFeatures";
 import { kindOf, type EditedFeature } from "./layerModel";
-import { fromMercator, toMercator } from "./mapEditBus";
+import { editMapLayer, editMapOrigin, fromMercator, toMercator } from "./mapEditBus";
 import { toRings, type Handle } from "./geometryRings";
 
 export type XY = [number, number];
@@ -28,9 +28,11 @@ export interface Projection {
  * Each draw of a map is a new map on a canvas of its own, and the map an edit
  * draws again keeps its view. While the next one draws, the map it replaces
  * has left the page with its canvas, which measures nothing, but keeps its
- * camera, and its renderer keeps the canvas's size as it was laid out: it
- * shows each feature where it showed it, where the next one shows it again,
- * so a click on the map then still finds the feature under it.
+ * camera, its renderer keeps the canvas's size as it was laid out, and the
+ * origin its layer manager forgot when it was destroyed is the one it had
+ * when it was registered (`editMapOrigin`): it shows each feature where it
+ * showed it, where the next one shows it again, so a click on the map then
+ * still finds the feature under it.
  */
 export function projectionOf(map: any, geographic: boolean): Projection | null {
   const camera = map?.camera;
@@ -40,14 +42,17 @@ export function projectionOf(map: any, geographic: boolean): Projection | null {
   const width = replaced ? Number(map.renderer?.cssWidth) : canvas.offsetWidth;
   const height = replaced ? Number(map.renderer?.cssHeight) : canvas.offsetHeight;
   if (!(width > 0 && height > 0)) return null;
-  let origin: number[] = [0, 0];
+  const origin = editMapOrigin(map);
+  if (!origin) return null;
+  let m: ArrayLike<number>;
+  let eye: number[];
+  // Read while the overlay renders, where a throw would take the node down.
   try {
-    origin = map.layerManager?.origin ?? origin;
+    m = camera.getViewProjectionMatrix() as ArrayLike<number>;
+    eye = camera.getEye() as number[];
   } catch {
     return null;
   }
-  const m = camera.getViewProjectionMatrix() as ArrayLike<number>;
-  const eye = camera.getEye() as number[];
   const onScreen = ([mx, my]: XY): XY => {
     const x = mx - origin[0];
     const y = my - origin[1];
@@ -82,18 +87,35 @@ export interface CameraView {
   eye: number[];
 }
 
+/** What *map*'s camera shows, or null when it has no camera or cannot say. */
 export function cameraView(map: any): CameraView | null {
   const camera = map?.camera;
   if (!camera?.getEye) return null;
-  return { up: [...camera.getUp()], lookAt: [...camera.getLookAt()], eye: [...camera.getEye()] };
+  try {
+    return { up: [...camera.getUp()], lookAt: [...camera.getLookAt()], eye: [...camera.getEye()] };
+  } catch {
+    return null;
+  }
 }
 
-export function showView(map: any, view: CameraView): void {
+/**
+ * Show *view* on *map*; false when its camera cannot take it. The overlay
+ * moves the camera from its effects and its animation frames, where a throw
+ * would stop the tools or the node: autk-map 5 throws where autk-map 4 logged,
+ * so a map that cannot move keeps the view it has.
+ */
+export function showView(map: any, view: CameraView): boolean {
   const camera = map?.camera;
-  if (!camera?.resetCamera) return;
-  camera.resetCamera(view.up, view.lookAt, view.eye);
-  if (map.renderer) camera.resize(map.renderer.pixelWidth, map.renderer.pixelHeight);
-  map.requestRender?.();
+  if (!camera?.resetCamera) return false;
+  try {
+    camera.resetCamera(view.up, view.lookAt, view.eye);
+    if (map.renderer) camera.resize(map.renderer.pixelWidth, map.renderer.pixelHeight);
+    map.requestRender?.();
+    return true;
+  } catch (error) {
+    console.warn("[map edits] the map could not be shown from above for the drawing tools, or tilted back:", error);
+    return false;
+  }
 }
 
 /**
@@ -163,10 +185,19 @@ export function setBuildingsFlat(map: any, flat: boolean): void {
       SAVED_HEIGHTS.delete(position);
     } else continue;
     layer._normalsAreDirty = true;
-    layer.makeLayerDataDirty?.();
+    try {
+      layer.makeLayerDataDirty?.();
+    } catch (error) {
+      console.warn("[map edits] the buildings could not be drawn flat, or raised again:", error);
+    }
     changed = true;
   }
-  if (changed) map.requestRender?.();
+  if (!changed) return;
+  try {
+    map.requestRender?.();
+  } catch (error) {
+    console.warn("[map edits] the map could not draw its buildings flat, or raised again:", error);
+  }
 }
 
 /** A key for what the camera shows, so the overlay draws again only when it moved. */
@@ -205,12 +236,8 @@ export interface DrawnSize {
 
 /** Autark's sizes for the layer *table*: its pointSize and polylinesWidth, or its defaults (64, 12). */
 export function drawnSize(map: any, table: string | undefined): DrawnSize {
-  let info: any;
-  try {
-    info = table ? map?.layerManager?.searchByLayerId?.(table)?.layerRenderInfo : undefined;
-  } catch {
-    info = undefined;
-  }
+  // A map destroyed for the next draw has its layers as they were when it was registered.
+  const info: any = table ? editMapLayer(map, table)?.layerRenderInfo : undefined;
   const positive = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v > 0;
   const byRoad = info?.polylinesWidthByComponent as ArrayLike<number> | undefined;
   const widest = byRoad && byRoad.length > 0 ? Math.max(...Array.from(byRoad).filter(positive)) : NaN;

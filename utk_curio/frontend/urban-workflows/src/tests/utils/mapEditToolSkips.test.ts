@@ -4,36 +4,32 @@
  * `showMapEditTools`). The layer can already hide features of its own: those
  * its document's `skippedComps` names (autk-grammar 5.3.0). The tools hide
  * their feature beside those, and put the layer's own back when they stop.
- * They hide it on a layer of points too: autk-map's own `AutkMap.setSkippedIds`
- * passes over points layers, so the tools call the layer's.
+ * They hide it on a layer of points too.
  *
- * The map stands in for autk-map's, as it keeps a layer's hidden features:
- * each layer toggles the positions it is given into a set of its own, and the
- * map's `setSkippedIds` and `clearSkippedIds` reach vector layers only.
+ * The map stands in for autk-map 5's, as it keeps a layer's hidden features:
+ * each layer keeps the positions it hides in a set of its own, which the
+ * map's `setSkipped` replaces, for a vector layer and a layer of points alike.
+ * A layer has no call that adds to its set or toggles a position in it.
  */
 import { showMapEditTools, type MapEditTools } from "../../utils/editFeatures/mapEditLayers";
 
 /** A layer of autk-map that hides features: a vector layer, or a points layer when *points*. */
 function skippingLayer(id: string, points: boolean, own: number[] = []) {
-  const skipped = new Set<number>(own);
+  let skipped = new Set<number>(own);
   return {
     points,
     layerInfo: { id, typeLayer: points ? "points" : "polygons" },
     layerRenderInfo: {},
     // A vector layer reads its set back; a points layer keeps it to itself.
-    ...(points ? { _skippedIds: skipped } : { get skippedIds() { return [...skipped]; } }),
-    setSkippedIds: (ids: number[]) => {
-      for (const id of ids) {
-        if (skipped.has(id)) skipped.delete(id);
-        else skipped.add(id);
-      }
+    ...(points ? { get _skippedIds() { return skipped; } } : { get skippedIds() { return [...skipped]; } }),
+    setSkipped: (ids: number[]) => {
+      skipped = new Set(ids);
     },
-    clearSkippedIds: () => skipped.clear(),
     hidden: () => [...skipped].sort((a, b) => a - b),
   };
 }
 
-/** A map of *layers*, whose own skip calls reach its vector layers only, as autk-map's do. */
+/** A map of *layers*, whose `setSkipped` replaces what a layer hides, as autk-map 5's does. */
 function skippingMap(...layers: Array<ReturnType<typeof skippingLayer>>) {
   const find = (id: string) => layers.find((layer) => layer.layerInfo.id === id) ?? null;
   return {
@@ -42,13 +38,8 @@ function skippingMap(...layers: Array<ReturnType<typeof skippingLayer>>) {
     removeLayer: jest.fn(),
     updateRenderInfo: jest.fn(),
     requestRender: jest.fn(),
-    setSkippedIds: (id: string, ids: number[]) => {
-      const layer = find(id);
-      if (layer && !layer.points) layer.setSkippedIds(ids);
-    },
-    clearSkippedIds: (id: string) => {
-      const layer = find(id);
-      if (layer && !layer.points) layer.clearSkippedIds();
+    setSkipped: (id: string, ids: number[]) => {
+      find(id)?.setSkipped(ids);
     },
   };
 }

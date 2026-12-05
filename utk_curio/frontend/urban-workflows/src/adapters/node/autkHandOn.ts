@@ -384,7 +384,7 @@ export async function readBackAfterCompute(
     const dropped = droppedBy(after);
     try {
         await enterWorkspace(db);
-        const fallback = String(db.getWorkspaceConfiguration?.()?.coordinateFormat ?? 'EPSG:3395');
+        const fallback = String(db.getWorkspaceConfiguration?.()?.crs ?? 'EPSG:3395');
         for (const source of after) {
             const workspace = autkWorkspaceOf(source);
             for (const key of [...requestedLayerTables([source]), ...sectionChangedTables([source])]) {
@@ -392,7 +392,7 @@ export async function readBackAfterCompute(
                 const name = workspace === undefined ? key : key.slice(workspace.length + 1);
                 if (GRAMMAR_RASTER_SOURCES.includes(source?.type) && name === source.outputTableName) {
                     await enterWorkspace(db, workspace);
-                    const crs = db.getWorkspaceConfiguration().coordinateFormat;
+                    const crs = db.getWorkspaceConfiguration().crs;
                     read.set(key, {
                         name, type: RASTER_TABLE, geojson: withRasterGrid(await db.getRaster(name), crs),
                         ...(workspace ? { workspace } : {}),

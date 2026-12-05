@@ -162,80 +162,46 @@ def test_a_pip_install_that_ships_no_package_json_says_so_and_runs_no_npm(pip_in
     assert not pip_install.folder.exists()
 
 
-#: A package Curio's package.json installs from a tarball in the repository,
-#: as it installs the vendored autk-db: its path from the package.json.
-VENDORED = "utk_curio/frontend/urban-workflows/vendor/autark/urban-toolkit-autk-db-4.1.1-curio.2.tgz"
-
-
-def _ship_a_vendored_tarball(pip_install, spec: str = f"file:{VENDORED}") -> bytes:
-    """The package ships a package.json that installs autk-db from *spec*,
-    and the tarball where the package keeps it, under site-packages."""
+@pytest.mark.parametrize("spec", ["file:packages/autk-db.tgz", "file:../outside.tgz"])
+def test_a_pip_install_whose_package_json_installs_from_a_file_says_so_and_runs_no_npm(pip_install, npm, spec):
+    """Curio's package.json installs every package from npm. A shipped one
+    that installs a package from a file, beside it or outside its folder, is
+    refused even where that file exists: the launcher names the spec and what
+    fails, copies nothing into Curio's state and runs no npm."""
     _write_json(pip_install.shipped / "package.json", {**PACKAGE_JSON, "dependencies": {AUTK_DB: spec}})
-    tarball = b"\x1f\x8b a stand-in for the vendored autk-db's tarball"
-    (pip_install.site / VENDORED).parent.mkdir(parents=True, exist_ok=True)
-    (pip_install.site / VENDORED).write_bytes(tarball)
-    return tarball
-
-
-def test_a_pip_install_writes_each_file_its_package_json_installs_from_beside_it(pip_install, npm):
-    """npm resolves a ``file:`` spec from the folder it installs in, so the
-    launcher writes the vendored tarball the package ships beside the
-    package.json it writes, at the spec's path, and npm runs there."""
-    tarball = _ship_a_vendored_tarball(pip_install)
+    tarball = pip_install.site / spec.removeprefix("file:")
+    tarball.parent.mkdir(parents=True, exist_ok=True)
+    tarball.write_bytes(b"\x1f\x8b a tarball Curio's package.json may not name")
 
     dependencies._ensure_root_node_modules(str(pip_install.site))
 
-    assert npm.errors == []
-    assert [_project(cmd, cwd).resolve() for cmd, cwd in npm.calls] == [pip_install.folder.resolve()]
-    assert (pip_install.folder / VENDORED).read_bytes() == tarball, (
-        f"{pip_install.folder / VENDORED} is not the tarball the package ships, so npm cannot install "
-        f"autk-db from the package.json it was given"
-    )
-    assert json.loads((pip_install.folder / "package.json").read_text(encoding="utf-8"))["dependencies"] == {
-        AUTK_DB: f"file:{VENDORED}",
-    }
-
-
-def test_a_pip_install_without_the_tarball_its_package_json_names_says_so_and_runs_no_npm(pip_install, npm):
-    """A package that lacks a file its package.json installs from: the
-    launcher names it and what fails, and runs no npm."""
-    _ship_a_vendored_tarball(pip_install)
-    (pip_install.site / VENDORED).unlink()
-
-    dependencies._ensure_root_node_modules(str(pip_install.site))
-
-    assert npm.calls == [], f"npm ran with no tarball to install autk-db from: {npm.calls}"
+    assert npm.calls == [], f"npm ran with a package.json that installs autk-db as {spec}: {npm.calls}"
     said = "\n".join(npm.errors)
-    assert str(pip_install.site / VENDORED) in said and "Autark" in said, said
-    assert not (pip_install.folder / VENDORED).exists()
+    assert spec in said and str(pip_install.shipped / "package.json") in said, said
+    assert "Autark" in said and "OpenStreetMap" in said, said
+    assert not pip_install.folder.parent.exists(), (
+        f"the launcher wrote into Curio's state: {sorted(pip_install.folder.parent.rglob('*'))}"
+    )
 
 
-def test_a_package_json_that_installs_from_outside_its_folder_is_refused(pip_install, npm):
-    """A ``file:`` spec that leaves the folder is never copied in, and npm does not run."""
-    _ship_a_vendored_tarball(pip_install, spec="file:../outside.tgz")
-    (pip_install.site.parent / "outside.tgz").write_bytes(b"not Curio's")
-
-    dependencies._ensure_root_node_modules(str(pip_install.site))
-
-    assert npm.calls == []
-    assert any("file:../outside.tgz" in message for message in npm.errors), npm.errors
-    assert not (pip_install.folder.parent / "outside.tgz").exists()
-
-
-def test_a_link_inside_the_state_folder_is_never_written_through(pip_install, launch, npm, tmp_path):
-    """A folder on the tarball's way that is a link (here to a folder outside
-    Curio's state): the launcher writes nothing through it and runs no npm."""
-    _ship_a_vendored_tarball(pip_install)
-    elsewhere = tmp_path / "elsewhere"
-    elsewhere.mkdir()
+@pytest.mark.parametrize("name", ["package.json", "package-lock.json"])
+def test_a_link_inside_the_state_folder_is_replaced_never_written_through(pip_install, npm, tmp_path, name):
+    """A package file in ``.curio/nodejs`` that is a link (here to a file
+    outside Curio's state): the launcher writes the shipped file in its place,
+    never through the link, and npm runs there."""
+    elsewhere = tmp_path / "elsewhere.json"
+    elsewhere.write_text("not Curio's\n", encoding="utf-8")
     pip_install.folder.mkdir(parents=True)
-    (pip_install.folder / "utk_curio").symlink_to(elsewhere, target_is_directory=True)
+    (pip_install.folder / name).symlink_to(elsewhere)
 
     dependencies._ensure_root_node_modules(str(pip_install.site))
 
-    assert npm.calls == []
-    assert list(elsewhere.iterdir()) == [], f"the launcher wrote through the link: {list(elsewhere.rglob('*'))}"
-    assert any(str(pip_install.folder / "utk_curio") in message for message in npm.errors), npm.errors
+    assert elsewhere.read_text(encoding="utf-8") == "not Curio's\n", f"the launcher wrote {name} through the link"
+    written = pip_install.folder / name
+    assert not written.is_symlink(), f"{written} is still a link to {written.resolve()}"
+    assert written.read_bytes() == (pip_install.shipped / name).read_bytes(), name
+    assert [_project(cmd, cwd).resolve() for cmd, cwd in npm.calls] == [pip_install.folder.resolve()]
+    assert npm.errors == []
 
 
 def test_a_clone_installs_beside_its_own_package_json(checkout, launch, npm):
@@ -283,6 +249,91 @@ def test_only_curios_own_node_modules_is_reinstalled_for_another_node_major(pip_
     assert foreign.is_file(), f"the launcher removed {foreign.parent.parent}, which is not Curio's"
     assert not stale.exists(), "Curio's own tree from another Node.js major was kept"
     assert (pip_install.folder / "node_modules" / NODE_STAMP).read_text(encoding="utf-8") == str(NODE_MAJOR)
+
+
+#: Where a launcher of the days Curio vendored autk-db wrote its tarball, under
+#: the folder npm installs in.
+VENDORED = Path("utk_curio", "frontend", "urban-workflows", "vendor", "autark")
+TARBALL = "autk-db-4.1.1-curio.2.tgz"
+
+
+def test_a_pip_install_removes_the_vendored_autark_an_older_launcher_left(pip_install, npm):
+    """An older launcher wrote the vendored autk-db's tarball into
+    ``.curio/nodejs``, beside the package.json that installed it from there.
+    Curio's package.json names no file now: the launcher removes the vendored
+    folder and each folder above it that then holds nothing, keeps a folder
+    that holds anything else, and runs npm there as before."""
+    tarball = pip_install.folder / VENDORED / TARBALL
+    tarball.parent.mkdir(parents=True)
+    tarball.write_bytes(b"\x1f\x8b the vendored autk-db")
+    beside = pip_install.folder / "utk_curio" / "frontend" / "notes.txt"
+    beside.write_text("not the vendored Autark\n", encoding="utf-8")
+
+    dependencies._ensure_root_node_modules(str(pip_install.site))
+
+    assert not (pip_install.folder / VENDORED).exists(), "the vendored Autark an older launcher left was kept"
+    assert not (pip_install.folder / "utk_curio" / "frontend" / "urban-workflows").exists(), (
+        "a folder that held only the vendored Autark was kept"
+    )
+    assert beside.read_text(encoding="utf-8") == "not the vendored Autark\n", f"{beside} was removed"
+    assert [_project(cmd, cwd).resolve() for cmd, cwd in npm.calls] == [pip_install.folder.resolve()]
+    for name in ("package.json", "package-lock.json"):
+        assert (pip_install.folder / name).read_bytes() == (pip_install.shipped / name).read_bytes(), name
+    assert npm.errors == [] and npm.warnings == []
+
+
+def test_the_vendored_autark_goes_with_every_folder_that_held_only_it(pip_install, npm):
+    """With nothing else beside it, the vendored folder goes with every folder
+    above it up to ``.curio/nodejs``, which keeps Curio's package files."""
+    tarball = pip_install.folder / VENDORED / TARBALL
+    tarball.parent.mkdir(parents=True)
+    tarball.write_bytes(b"\x1f\x8b the vendored autk-db")
+
+    dependencies._ensure_root_node_modules(str(pip_install.site))
+
+    assert not (pip_install.folder / "utk_curio").exists(), sorted(pip_install.folder.rglob("*"))
+    assert (pip_install.folder / "package.json").is_file()
+    assert npm.errors == [] and npm.warnings == []
+
+
+@pytest.mark.parametrize("link", ["utk_curio", "autark"])
+def test_a_link_on_the_way_to_the_vendored_autark_is_never_followed(pip_install, npm, tmp_path, link):
+    """A link where the vendored Autark lies (here to a folder outside
+    Curio's state that holds a tarball of the same name): nothing is removed
+    through it. A link on the way stays as it is, and the vendored folder as a
+    link is removed itself, its target kept."""
+    elsewhere = tmp_path / "elsewhere"
+    if link == "utk_curio":
+        kept = elsewhere / VENDORED.relative_to("utk_curio") / TARBALL
+        linked = pip_install.folder / "utk_curio"
+    else:
+        kept = elsewhere / TARBALL
+        linked = pip_install.folder / VENDORED
+    kept.parent.mkdir(parents=True)
+    kept.write_bytes(b"\x1f\x8b not Curio's to remove")
+    linked.parent.mkdir(parents=True)
+    linked.symlink_to(elsewhere, target_is_directory=True)
+
+    dependencies._ensure_root_node_modules(str(pip_install.site))
+
+    assert kept.read_bytes() == b"\x1f\x8b not Curio's to remove", f"the launcher removed {kept} through a link"
+    assert linked.is_symlink() == (link == "utk_curio"), f"{linked} as a link: {linked.is_symlink()}"
+    assert [_project(cmd, cwd).resolve() for cmd, cwd in npm.calls] == [pip_install.folder.resolve()]
+    assert npm.errors == []
+
+
+def test_a_clone_keeps_whatever_its_own_vendor_folder_holds(checkout, npm):
+    """In a clone npm installs beside Curio's own package.json, and the
+    launcher removes nothing of the clone's."""
+    tarball = checkout / VENDORED / TARBALL
+    tarball.parent.mkdir(parents=True)
+    tarball.write_bytes(b"\x1f\x8b the clone's own file")
+
+    dependencies._ensure_root_node_modules(str(checkout))
+
+    assert tarball.read_bytes() == b"\x1f\x8b the clone's own file", "the launcher removed a file of the clone's"
+    assert [_project(cmd, cwd).resolve() for cmd, cwd in npm.calls] == [checkout.resolve()]
+    assert npm.errors == []
 
 
 class _Stdin:

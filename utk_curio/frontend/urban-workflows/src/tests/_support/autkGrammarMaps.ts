@@ -10,8 +10,8 @@
  * the layers that draw a table, on every map or on the one `mapId` names, and
  * `mapLayer(dataRef, mapId?)` is the last of them. `highlightOnMap` and
  * `clearHighlightOnMap` light and clear those layers through each map's
- * `setHighlightedIds` and `clearHighlightedIds`, as autk-grammar 5.0.0's do,
- * the plots linked to them left out.
+ * `setSelection` (with no positions to clear), as autk-grammar 5.7.0's do on
+ * autk-map 5, the plots linked to them left out.
  */
 export type DrawnLayer = {
   map: any;
@@ -70,10 +70,10 @@ export function grammarThatRan(spec: any, ...drawn: any[]): GrammarThatRan {
     mapLayers,
     mapLayer: (dataRef, mapId) => mapLayers(dataRef, mapId).pop(),
     highlightOnMap: (dataRef, featureIds, mapId) => {
-      for (const { map, layerId } of mapLayers(dataRef, mapId)) map.setHighlightedIds?.(layerId, featureIds);
+      for (const { map, layerId } of mapLayers(dataRef, mapId)) map.setSelection?.(layerId, featureIds);
     },
     clearHighlightOnMap: (dataRef, mapId) => {
-      for (const { map, layerId } of mapLayers(dataRef, mapId)) map.clearHighlightedIds?.(layerId);
+      for (const { map, layerId } of mapLayers(dataRef, mapId)) map.setSelection?.(layerId, []);
     },
   };
 }

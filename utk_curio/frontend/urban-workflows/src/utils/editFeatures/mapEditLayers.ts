@@ -134,15 +134,13 @@ function skippedBy(layer: any): number[] {
 }
 
 /**
- * Make *layer* hide exactly *positions*: autk-map's layer toggles each position
- * it is given and keeps the others, so its skips are cleared first. The
- * layer's own calls, since autk-map's `AutkMap.setSkippedIds` passes over a
- * layer of points.
+ * Make the layer *id* of *map* hide exactly *positions*: autk-map's
+ * `setSkipped` replaces the features a layer hides, a layer of points' among
+ * them, and passes over a layer that hides none.
  */
-function hideExactly(layer: any, positions: number[]): void {
-  if (typeof layer?.clearSkippedIds !== "function" || typeof layer?.setSkippedIds !== "function") return;
-  layer.clearSkippedIds();
-  if (positions.length > 0) layer.setSkippedIds([...new Set(positions)]);
+function hideExactly(map: any, id: string, positions: number[]): void {
+  if (typeof map?.setSkipped !== "function") return;
+  map.setSkipped(id, [...new Set(positions)]);
 }
 
 /**
@@ -183,11 +181,10 @@ export function showMapEditTools(map: any, tools: MapEditTools | null, geographi
     const hiddenKey = hidden ? `${hidden.layer}:${positions.join(",")}` : null;
     if (hiddenKey !== (was.hidden?.key ?? null)) {
       const kept = was.hidden && hidden && was.hidden.layer === hidden.layer ? was.hidden.own : null;
-      if (was.hidden && !kept) hideExactly(layerOf(map, was.hidden.layer), was.hidden.own);
+      if (was.hidden && !kept) hideExactly(map, was.hidden.layer, was.hidden.own);
       if (hidden && hiddenKey) {
-        const layer = layerOf(map, hidden.layer);
-        const own = kept ?? skippedBy(layer);
-        hideExactly(layer, [...own, ...positions]);
+        const own = kept ?? skippedBy(layerOf(map, hidden.layer));
+        hideExactly(map, hidden.layer, [...own, ...positions]);
         now.hidden = { layer: hidden.layer, key: hiddenKey, own };
       } else {
         now.hidden = null;

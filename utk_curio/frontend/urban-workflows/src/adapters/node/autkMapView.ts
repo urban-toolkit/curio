@@ -115,6 +115,34 @@ const sameCamera = (view: MapView, map: any): boolean =>
     view.camera === cameraKey(map) && view.center === centerKey(map) && view.tour === tourKey(map);
 
 /**
+ * What tells the person that something failed on a map once its run has
+ * ended: its node's toast. autk-map 5 throws where autk-map 4 logged, and the
+ * map's R key, the window resize that frames a map drawn while hidden and a
+ * camera tour have no run to fail.
+ */
+export type MapProblem = (message: string) => void;
+
+/** Set on a map: the `MapProblem` of the node that drew it. */
+const PROBLEM = Symbol.for('curio.autk.mapProblem');
+
+/** Give each of *maps* the node's *report*, when the node gives one. */
+function reportOn(maps: any[], report: MapProblem | undefined): void {
+    if (!report) return;
+    for (const map of maps) if (map) map[PROBLEM] = report;
+}
+
+/**
+ * Tell the person that *what* failed on *map*, in the words autk-map or the
+ * grammar threw: through its node's report, else on the console.
+ */
+function reportProblem(map: any, what: string, error: unknown): void {
+    const message = `${what}: ${error instanceof Error ? error.message : String(error)}`;
+    const report = map?.[PROBLEM] as MapProblem | undefined;
+    if (report) report(message);
+    else console.warn('[autk-map]', message);
+}
+
+/**
  * Play the tour of *map*'s camera, its `motion`, from the view the map has
  * now, with the grammar's player, which stops the tour the map was playing,
  * the run's own among them. Nothing for a camera with no tour.
@@ -127,7 +155,7 @@ function playTour(map: any): void {
         turn.playCameraMotion(map, motion);
     } catch (error) {
         // The run took this tour from the same tilt; a map that cannot play it keeps its view.
-        console.warn('[autk-map] playing the camera tour failed:', error);
+        reportProblem(map, "The map's camera tour could not play", error);
     }
 }
 
@@ -253,6 +281,8 @@ function frameMap(map: any): boolean {
 }
 
 const FRAMED = Symbol.for('curio.autk.framedMap');
+/** Set on a map Curio frames: autk-map's own `resetCamera`, which its R key ran before. */
+const OWN_RESET = Symbol.for('curio.autk.ownReset');
 /** Set on a map whose camera Curio framed or put back: a view worth keeping. */
 const VIEWED = Symbol.for('curio.autk.viewedMap');
 /**
@@ -269,21 +299,34 @@ const isFlat = (map: any): boolean => !!map && !map._terrainRenderPath && typeof
 const keepsAView = (map: any): boolean => !!map && typeof map.resetCamera === 'function';
 
 /**
+ * Frame *map* on its layers and turn it by its camera, then play its tour. A
+ * map in terrain mode fits its own camera to its terrain, and a map with
+ * nothing to frame takes autk-map's own view: either is then turned by its
+ * camera, as autk-grammar turns its own maps. Throws what autk-map or the
+ * grammar throws: a run fails with it.
+ */
+function reframe(map: any): void {
+    if (map._terrainRenderPath || !frameMap(map)) {
+        map[OWN_RESET]();
+        if (turnBySpecCamera(map)) drawGivenCamera(map);
+    }
+    playTour(map);
+}
+
+/**
  * The map's R key frames it on its layers and turns it by its camera, then
- * plays its tour. A map in terrain mode fits its own camera to its terrain,
- * and a map with nothing to frame takes autk-map's own view: either is then
- * turned by its camera, as autk-grammar turns its own maps, and plays its
- * tour.
+ * plays its tour (`reframe`). It runs outside any run, so what fails is told
+ * to the person (`reportProblem`), and the map shows the view it got to.
  */
 function frameOnReset(map: any): void {
     if (map[FRAMED]) return;
-    const ownReset = map.resetCamera.bind(map);
+    map[OWN_RESET] = map.resetCamera.bind(map);
     map.resetCamera = () => {
-        if (map._terrainRenderPath || !frameMap(map)) {
-            ownReset();
-            if (turnBySpecCamera(map)) drawGivenCamera(map);
+        try {
+            reframe(map);
+        } catch (error) {
+            reportProblem(map, 'The map could not be framed and turned by its camera', error);
         }
-        playTour(map);
     };
     map[FRAMED] = true;
 }
@@ -294,21 +337,25 @@ function frameOnReset(map: any): void {
  * member), when it is first shown:
  * Curio resizes a map that is shown with a window resize, which autk-map
  * handles before this listener, added later, runs. A map in terrain mode
- * keeps the view its run gave it; its R key fits and turns it again.
+ * keeps the view its run gave it; its R key fits and turns it again. What
+ * fails now fails the run; what fails later, on the R key or once a hidden
+ * map is shown, goes to *report*, the node's.
  */
-export function frameMaps(grammar: any): void {
+export function frameMaps(grammar: any, report?: MapProblem): void {
     for (const map of grammarMaps(grammar)) {
         if (!keepsAView(map)) continue;
+        reportOn([map], report);
         frameOnReset(map);
         if (!isFlat(map)) continue;
         if (shownCanvas(map)) {
-            map.resetCamera();
+            reframe(map);
             continue;
         }
         const onShown = () => {
             if (map._isDestroyed) window.removeEventListener('resize', onShown);
             else if (shownCanvas(map)) {
                 window.removeEventListener('resize', onShown);
+                // The guarded R key: no run is under way to fail.
                 map.resetCamera();
             }
         };
@@ -448,15 +495,18 @@ export function showFramedViews(grammar: any): () => void {
  * with it. A map with no view to keep, or whose entry writes another camera
  * than the one its view was taken under, is framed and turned by its camera
  * and plays its tour, as `frameMaps` does it, and every map's R key frames
- * and turns it.
+ * and turns it, telling *report* what fails then.
  */
-export function keepMapViews(grammar: any, views: ReadonlyArray<MapView | null>, panes?: ViewPanes | null): void {
+export function keepMapViews(
+    grammar: any, views: ReadonlyArray<MapView | null>, panes?: ViewPanes | null, report?: MapProblem,
+): void {
     const byKey = !!panes && views.some((view) => view?.key !== undefined);
     grammarMaps(grammar).forEach((map, index) => {
         const taken = byKey
             ? views.find((view) => view?.key === mapKey(panes, index)) ?? null
             : views[index];
         const view = taken && sameCamera(taken, map) ? taken : null;
+        reportOn([map], report);
         if (!view || !keepsAView(map) || !putBackView(map, view)) {
             frameMaps({ maps: [map] });
             return;

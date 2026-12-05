@@ -19,7 +19,7 @@ jest.mock("../../../services/api", () => ({ fetchData: jest.fn() }));
 // Virtual, as the other suites mock Autark: keyed by the package's name, so the
 // loader's import of it gets this whatever its `exports` resolve to under Jest.
 jest.mock("@urban-toolkit/autk-db", () => ({
-  DEFAULT_WORKSPACE_COORDINATE_FORMAT: "EPSG:3395",
+  DEFAULT_WORKSPACE_CRS: "EPSG:3395",
   DEFAULT_WORKSPACE_NAME: "autk",
   AutkDb: jest.fn().mockImplementation(() => new mockAutkDb()),
 }), { virtual: true });
@@ -48,9 +48,9 @@ const collection = (features: any[]) => ({ type: "FeatureCollection", features }
 /** The OSM id of the building of case *i*, and of its one part. */
 const idOf = (i: number) => 1000 + i;
 
-/** What autk-db 4.1.1's getLayer gives for each table. */
+/** What autk-db 5.0.0-rc.2's getLayer gives for each table. */
 const GIVEN: Record<string, () => any> = {
-  // A building a case, as autk-db 4 keeps one: its `id` and `building_id` the
+  // A building a case, as autk-db 5 keeps one: its `id` and `building_id` the
   // building's, its one part's id and tags, the case's tag among them, in `parts`.
   table_osm_buildings: () => collection(cases.map((c, i) => feature(
     idOf(i),
@@ -109,7 +109,7 @@ async function sandboxLayers(): Promise<Layers> {
   // The engine's own AsyncFunction: babel compiles an `async function` written
   // in this file to a generator, whose constructor is plain Function.
   const AsyncFunction = new Function("return (async () => {}).constructor")();
-  return byName(await new AsyncFunction("AutkDb", "DEFAULT_WORKSPACE_COORDINATE_FORMAT", "createDataAdapter", body)(
+  return byName(await new AsyncFunction("AutkDb", "DEFAULT_WORKSPACE_CRS", "createDataAdapter", body)(
     mockAutkDb, "EPSG:3395", createDataAdapter,
   ));
 }
@@ -219,6 +219,21 @@ describe("withOsmNumbers, the one function both loaders hand their layers on thr
     ];
     const handed = withOsmNumbers({ source: "osm", type: "buildings" }, given);
     handed.forEach((item, i) => expect(item).toBe(given[i]));
+  });
+
+  // autk-db 5's getLayer types a feature's geometry as possibly null.
+  test("keeps a feature whose geometry is null, its tags read as any other's", () => {
+    const road = feature(8614929, null, { highway: "primary", maxspeed: "25 mph", lanes: "2" });
+    const building = feature(11, null, {
+      building_id: 11,
+      parts: [{ geometryIndex: 0, id: 11, "building:height": "9", "building:levels": "2" }],
+    });
+    expect(withOsmNumbers({ source: "osm", type: "roads" }, [road])).toEqual([
+      feature(8614929, null, { highway: "primary", maxspeed: 40.23, lanes: 2 }),
+    ]);
+    expect(withOsmNumbers({ source: "osm", type: "buildings" }, [building])).toEqual([
+      feature(11, null, { building_id: 11, parts: [{ geometryIndex: 0, id: 11, "building:height": 9, "building:levels": 2 }] }),
+    ]);
   });
 
   test("hands the surface, a raster and a layer from another source back as they came", () => {

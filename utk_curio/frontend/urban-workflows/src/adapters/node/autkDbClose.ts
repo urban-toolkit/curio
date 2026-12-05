@@ -1,23 +1,22 @@
 /**
- * End an autk-db database: the worker DuckDB-Wasm runs it in, and with it the
- * WebAssembly that worker compiled.
+ * End an autk-db database with its `destroy()`: its connection, the worker
+ * DuckDB-Wasm runs it in, and with it the WebAssembly that worker compiled,
+ * and its raster store.
  *
- * autk-db has no close of its own, and every run of an Autark map goes on a
- * database of its own, so each draw of an Autark map started a worker that
- * nothing ended. The Crown Heights dashboard draws three maps a day: in
- * Firefox, which caps the WebAssembly code a page may compile, the second day
- * picked ran out of it ("failed to allocate executable memory for module",
- * then "out of memory") and its maps never drew. Other browsers only kept
- * growing.
+ * Every run of an Autark map goes on a database of its own, so a database
+ * left open keeps a worker for each draw. The Crown Heights dashboard draws
+ * three maps a day: in Firefox, which caps the WebAssembly code a page may
+ * compile, the second day picked ran out of it ("failed to allocate
+ * executable memory for module", then "out of memory") and its maps never
+ * drew. Other browsers only kept growing.
  *
- * It reaches autk-db's private `db` (DuckDB-Wasm's AsyncDuckDB); a database
- * without one, from another autk-db, is left as it is. Never throws.
+ * A database with no `destroy()` is left as it is. Never throws.
  */
 export function closeAutkDb(autkDb: unknown): void {
-    const duckdb = (autkDb as { db?: { terminate?: () => unknown } } | null | undefined)?.db;
-    if (typeof duckdb?.terminate !== 'function') return;
+    const database = autkDb as { destroy?: () => unknown } | null | undefined;
+    if (typeof database?.destroy !== 'function') return;
     try {
-        void Promise.resolve(duckdb.terminate()).catch(() => undefined);
+        void Promise.resolve(database.destroy()).catch(() => undefined);
     } catch {
         // A worker that cannot be ended must not fail the run that drops it.
     }
@@ -61,7 +60,7 @@ export type RunDatabase = {
      * *adapter*, the grammar's data adapter, handed this database wherever
      * the run gives it none: the document's workspaces and its first source.
      * The node hands it to the grammar through autk-grammar's
-     * `wrapDataAdapter` (5.6.0).
+     * `wrapDataAdapter` (5.7.0).
      */
     handedTo<A extends DataAdapter>(adapter: A): A;
     /** The database, made by the first call that needed one; undefined before. */

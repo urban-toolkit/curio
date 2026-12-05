@@ -528,39 +528,34 @@ function layOutCanvases(): () => void {
  * A map as autk-map draws it, on the canvas its run made, looking straight
  * down on World Mercator metres: its origin at the canvas's bottom left
  * corner, a kilometre to a pixel. Destroyed, it keeps its camera, and its
- * renderer the canvas's size as it was laid out, as autk-map's map does.
+ * renderer the canvas's size as it was laid out, while its layer manager
+ * lets its layers and its origin go, and reading the origin then throws, as
+ * autk-map 5's map does.
  *
  * A layer loaded from a collection is added last to its layers, with its id,
  * type and features, and a layer removed leaves them; the positions skipped
- * in each layer are kept by its id, each toggled as autk-map's vector layers
- * do, until the layer's are cleared. The layer manager finds a document's
- * layer by its id (`searchByLayerId`), and its own `setSkippedIds` and
- * `clearSkippedIds` keep them, which the map's own calls reach too, as
- * autk-map's reach a vector layer's.
+ * in each layer are kept by its id, which the layer's `setSkipped` replaces,
+ * as autk-map 5's vector layers do. The layer manager finds a document's
+ * layer by its id (`searchByLayerId`), and the map's own `setSkipped` reaches
+ * that layer's, as autk-map 5's does. Neither adds to a layer's set or
+ * toggles a position in it.
  */
 function projectingMap() {
   const span = SIZE * 1000;
-  const layers: any[] = [{ position: new Float32Array([0, 0, 100, 50]), _dimension: 2 }];
+  let layers: any[] = [{ position: new Float32Array([0, 0, 100, 50]), _dimension: 2 }];
+  let origin: number[] | undefined = [0, 0];
+  let destroyed = false;
   const skipped: Record<string, number[]> = {};
-  const toggle = (id: string, positions: number[]) => {
-    const now = new Set(skipped[id] ?? []);
-    for (const position of positions) {
-      if (now.has(position)) now.delete(position);
-      else now.add(position);
-    }
-    skipped[id] = [...now].sort((a, b) => a - b);
-  };
-  // The document's layers, each as autk-map's vector layer hides features, made as they are first found.
+  // The document's layers, each as autk-map 5's vector layer hides features, made as they are first found.
   const documentLayers = new Map<string, any>();
-  const searchByLayerId = (id: string) => layers.find((layer) => layer.layerInfo?.id === id) ?? (
+  const searchByLayerId = (id: string) => destroyed ? undefined : layers.find((layer) => layer.layerInfo?.id === id) ?? (
     documentLayers.get(id) ?? documentLayers.set(id, {
       layerInfo: { id },
       get skippedIds() {
         return [...(skipped[id] ?? [])];
       },
-      setSkippedIds: jest.fn((positions: number[]) => toggle(id, positions)),
-      clearSkippedIds: jest.fn(() => {
-        skipped[id] = [];
+      setSkipped: jest.fn((positions: number[]) => {
+        skipped[id] = [...new Set(positions)].sort((a, b) => a - b);
       }),
     }).get(id)
   );
@@ -588,7 +583,19 @@ function projectingMap() {
     camera,
     canvas: document.getElementById(`autk-grammar-map-${MAP}`),
     renderer: { pixelWidth: SIZE, pixelHeight: SIZE, cssWidth: SIZE, cssHeight: SIZE },
-    layerManager: { layers, hasOrigin: true, origin: [0, 0], searchByLayerId },
+    layerManager: {
+      get layers() {
+        return layers;
+      },
+      get hasOrigin() {
+        return origin !== undefined;
+      },
+      get origin() {
+        if (!origin) throw new Error("Layer origin has not been initialized");
+        return origin;
+      },
+      searchByLayerId,
+    },
     // autk-map's highlight, #5dade2.
     style: { getHighlightColor: () => ({ r: 93, g: 173, b: 226 }) },
     loadCollection: jest.fn((id: string, { collection, type }: { collection: { features: any[] }; type?: string }) => {
@@ -598,18 +605,30 @@ function projectingMap() {
       const at = layers.findIndex((layer) => layer.layerInfo?.id === id);
       if (at >= 0) layers.splice(at, 1);
     }),
-    setSkippedIds: jest.fn((id: string, positions: number[]) => searchByLayerId(id)?.setSkippedIds?.(positions)),
-    clearSkippedIds: jest.fn((id: string) => searchByLayerId(id)?.clearSkippedIds?.()),
+    setSkipped: jest.fn((id: string, positions: number[]) => searchByLayerId(id)?.setSkipped?.(positions)),
     skipped,
     resetCamera: jest.fn(),
     requestRender: jest.fn(),
     updateRenderInfo: jest.fn(),
-    destroy: jest.fn(),
+    // autk-map 5's destroy: the layer manager's clear, a new empty list of
+    // layers and no origin.
+    destroy: jest.fn(() => {
+      destroyed = true;
+      layers = [];
+      origin = undefined;
+    }),
   };
 }
 
-/** The layers loaded into *map* besides its document's: each with its id, type and features. */
-const loadedLayers = (map: any): any[] => map.layerManager.layers.filter((layer: any) => layer.layerInfo);
+/**
+ * The layers loaded into *map* besides its document's: each with its id, type
+ * and features. A map a later draw destroyed holds none, as autk-map 5's
+ * does, which would say nothing of the tools: reading one fails.
+ */
+const loadedLayers = (map: any): any[] => {
+  if (map.destroy?.mock?.calls?.length) throw new Error("a later draw destroyed this map: read the map it drew (lastMap())");
+  return map.layerManager.layers.filter((layer: any) => layer.layerInfo);
+};
 
 /** The positions of the points *map*'s loaded points layers draw. */
 const pointsOn = (map: any): number[][] =>
@@ -844,7 +863,7 @@ test("an action makes the layer it works on the layer the map picks on, with Sho
     const map = grammarRuns[grammarRuns.length - 1].maps[0];
 
     await openAction("remove");
-    await waitFor(() => expect(map.updateRenderInfo).toHaveBeenCalledWith("input_0", { isPick: true }));
+    await waitFor(() => expect(map.updateRenderInfo).toHaveBeenCalledWith("input_0", { isClick: true }));
   } finally {
     putBack();
   }
