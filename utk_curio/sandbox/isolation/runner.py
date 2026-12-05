@@ -31,6 +31,7 @@ from utk_curio.sandbox import metrics, run_place
 from utk_curio.sandbox.isolation import protocol, supervisor
 from utk_curio.sandbox.isolation.protocol import ProtocolError
 from utk_curio.sandbox.isolation.supervisor import IsolatedExecutionError
+from utk_curio.sandbox.util.stored_inputs import NotALiteral, read_bundle
 
 # Per-session import statements, the isolated counterpart of
 # worker._session_imports. That one caches live module objects, which cannot
@@ -108,13 +109,14 @@ def _parse_outputs_refs(file_path):
     A bundle of several inputs reaches a node in two shapes, both documented on
     ``worker._expand_outputs_wrapper``:
 
-    * **live** -- a list literal of ``{'path': id}`` dicts, which is what the
-      ``eval`` here was written for.
+    * **live** -- a list literal of ``{'path': id}`` dicts, read as the
+      literal it is (``stored_inputs.read_bundle``). Text that is not a
+      literal raises ``stored_inputs.NotALiteral``, which fails the node.
     * **reloaded** -- when the upstream bundle was persisted (a project
       save, or the JS-node round trip through DuckDB), the node receives a
       single bare ref to it instead.
 
-    Evaluating the second shape parses an artifact id as a Python expression:
+    Reading the second shape parses an artifact id as Python:
     ``1787698132616_820e772c`` is a decimal literal followed by a name, so it
     raised ``SyntaxError: invalid decimal literal`` and the node failed before
     running. Returning None says "this is one ref, not a list" and lets the
@@ -123,8 +125,7 @@ def _parse_outputs_refs(file_path):
     text = (file_path or "").strip()
     if not text.startswith("["):
         return None
-    # Empty builtins, the same guard execute_code uses.
-    refs = eval(text, {"__builtins__": {}})  # noqa: S307
+    refs = read_bundle(text)
     return refs if isinstance(refs, list) else None
 
 
@@ -281,6 +282,9 @@ def execute_isolated(
         except KeyError as exc:
             # Matches load_from_duckdb: a missing or foreign artifact.
             return _failure(f"This node's input could not be loaded: {exc}")
+        except NotALiteral as refused:
+            # A bundled input whose text is not a literal: nothing of it read.
+            return _failure(str(refused))
 
         staged_datasets = staging.stage_dataset_paths(
             dataset_paths or {}, scratch_dir

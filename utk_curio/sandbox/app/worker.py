@@ -39,6 +39,7 @@ from utk_curio.sandbox.util.node_runtime import (
     resolve_pkg_entry_url,
 )
 from utk_curio.sandbox.util.secrets import make_curio_secret
+from utk_curio.sandbox.util.stored_inputs import NotALiteral, read_bundle
 
 _globals_cache: dict = {}
 
@@ -637,7 +638,9 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
                 # Load input from DuckDB.
                 input_data = ''
                 if data_type == 'outputs':
-                    file_path_list = eval(file_path, {'__builtins__': {}})
+                    # The text of a list, read as the literal it is
+                    # (stored_inputs.read_bundle), never as an expression.
+                    file_path_list = read_bundle(file_path)
                     input_data = [
                         _resolve_outputs_elem(elem, session_id=session_id, saved_paths=saved_paths)
                         for elem in file_path_list
@@ -685,6 +688,10 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
                 result = {'path': result_path, 'dataType': out_kind}
                 t_save = time.perf_counter()
 
+        except NotALiteral as refused:
+            # A bundled input whose text is not a literal: the node fails with
+            # the message alone, as on the isolated path, before its code runs.
+            captured_stderr.write(str(refused))
         except BaseException:
             captured_stderr.write(traceback.format_exc())
 
@@ -1459,7 +1466,8 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
         # Load input from Python DuckDB (same pattern as execute_code).
         input_data = None
         if data_type == 'outputs' and file_path:
-            file_path_list = eval(file_path, {'__builtins__': {}})
+            # Read as a literal, as execute_code reads it.
+            file_path_list = read_bundle(file_path)
             input_data = [_resolve_outputs_elem(elem, session_id=session_id, saved_paths=saved_paths)
                           for elem in file_path_list]
         elif file_path:
@@ -1524,6 +1532,9 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
             'output': output,
         }
 
+    except NotALiteral as refused:
+        # A bundled input whose text is not a literal: Node never starts.
+        return {'stdout': [], 'stderr': str(refused), 'output': {'path': '', 'dataType': 'str'}}
     except subprocess.TimeoutExpired:
         return {'stdout': [], 'stderr': f'JavaScript execution timed out ({JS_TIMEOUT_SECONDS} s)',
                 'output': {'path': '', 'dataType': 'str'}}

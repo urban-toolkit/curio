@@ -230,7 +230,8 @@ def _http_exec(endpoint: str, payload: dict) -> dict:
 
 def _resolve_input(spec: WorkflowSpec, node_id: str, outputs: dict) -> tuple[str, str]:
     """Mirror ``process_python_code``'s input resolution (single upstream =
-    direct ref; fan-in = stringified outputs list the worker evals back)."""
+    direct ref; fan-in = stringified outputs list the worker reads back as a
+    literal)."""
     upstreams = spec.upstream_nodes(node_id)
     if not upstreams:
         return "", ""

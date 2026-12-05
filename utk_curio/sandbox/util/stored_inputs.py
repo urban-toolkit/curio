@@ -26,6 +26,11 @@ as that output reads. A wrapper reads the outputs it names only when it is the
 node's one input, whose names the backend checks before the run
 (``node_exec.wrapped_input_names``); on one of several circles, or named by
 another wrapper, a wrapper that names outputs reads as it is stored.
+
+A node's several inputs reach the sandbox as one bundled input, the text of
+the list of their references and inline values (``str()`` of that list), which
+:func:`read_bundle` reads as the Python literal it is, never as an expression.
+Text that is not a literal fails the node with :data:`NOT_A_LITERAL`.
 """
 from __future__ import annotations
 
@@ -136,3 +141,33 @@ def read_stored(value, read_ref=None):
         read_ref(index, item) if is_ref(item) else read_element(item)
         for index, item in enumerate(value["data"])
     ]
+
+
+#: What a node whose bundled input is not a literal fails with, on every path.
+NOT_A_LITERAL = (
+    "This node's input could not be loaded: the text of its bundled input is "
+    "not a Python literal, so it was not read."
+)
+
+
+class NotALiteral(ValueError):
+    """The text of a bundled input is not a Python literal (:data:`NOT_A_LITERAL`)."""
+
+
+def read_bundle(text):
+    """What *text*, the text a bundled input (``dataType: 'outputs'``) arrives
+    as, holds: ``str()`` of a list of references and inline values, read as
+    the Python literal it is (``ast.literal_eval``: lists, dicts, text,
+    numbers, None, True and False), never as an expression.
+
+    Text that is not a literal raises :class:`NotALiteral`, which every path
+    that reads a bundled input fails the node with: the isolated parent
+    (``runner._parse_outputs_refs``), the in-process worker and the JavaScript
+    path (``worker.execute_code``, ``worker.execute_js_code``).
+    """
+    import ast
+
+    try:
+        return ast.literal_eval(text)
+    except (SyntaxError, ValueError, TypeError, RecursionError, MemoryError):
+        raise NotALiteral(NOT_A_LITERAL) from None

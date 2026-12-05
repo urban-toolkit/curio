@@ -131,6 +131,10 @@ class TestPickleIsNeverAccepted(unittest.TestCase):
         The module deliberately talks about pickle in its comments; what must
         never appear is an import of, or call into, a deserializer that can
         execute code.
+
+        Nor does any module of the sandbox or the backend call ``eval``: a
+        bundled input is read as a literal (``ast.literal_eval``), never as an
+        expression.
         """
         import ast
 
@@ -158,6 +162,24 @@ class TestPickleIsNeverAccepted(unittest.TestCase):
             self.assertNotIn(builtin, bare_calls, f"{builtin}() must not be called")
         for qualified in ("pickle.loads", "marshal.loads", "os.system"):
             self.assertNotIn(qualified, attr_calls, f"{qualified} must not be called")
+
+        # Every module of the sandbox and of the backend's app, each parsed:
+        # a bare eval(...) call in any of them fails, wherever it is.
+        # ast.literal_eval is an attribute call, and is allowed.
+        root = Path(protocol.__file__).resolve().parents[2]
+        modules = sorted([*(root / "sandbox").rglob("*.py"), *(root / "backend" / "app").rglob("*.py")])
+        scanned = {path.relative_to(root).as_posix() for path in modules}
+        for reader in ("sandbox/app/worker.py", "sandbox/isolation/runner.py",
+                       "backend/app/execution/node_exec.py"):
+            self.assertIn(reader, scanned, "the scan must reach the modules that read a node's input")
+        self.assertGreater(len(modules), 300, "the scan found too few modules to cover the sandbox and the backend")
+        eval_calls = []
+        for path in modules:
+            module_tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            for call in ast.walk(module_tree):
+                if isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.func.id == "eval":
+                    eval_calls.append(f"{path.relative_to(root).as_posix()}:{call.lineno}")
+        self.assertEqual(eval_calls, [], "eval() must not be called; read a literal with ast.literal_eval")
 
 
 class TestMalformedManifests(unittest.TestCase):
