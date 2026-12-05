@@ -281,9 +281,8 @@ def _fake_openai(monkeypatch, answers: dict) -> _FakeOpenAI:
 
 def _sdk_http():
     """The HTTP library OpenAI's SDK is built on, read off its client class
-    as ``test_providers.TestTheRealSDKs`` reads it: ``httpx``, or ``httpx2``
-    in the releases CI installs (openai 3). The SDK is a required
-    dependency, imported as it is."""
+    as ``test_providers.TestTheRealSDKs`` reads it: ``httpx2`` since openai
+    3, Curio's floor. The SDK is a required dependency, imported as it is."""
     import importlib
 
     import openai
