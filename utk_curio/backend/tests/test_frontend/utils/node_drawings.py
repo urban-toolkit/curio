@@ -881,3 +881,65 @@ def _assert_legend_reads(page, node_id: str, numbers) -> None:
             return
         page.wait_for_timeout(250)
     raise AssertionError(f"the map's legend reads {shown!r}, not {list(numbers)!r}")
+
+
+# What a node's first map draws of its document's keys (autkMapState
+# `mapDrawingOf`), among them the layer autk-map keeps the color scale of for
+# its legend (`legend`, by its id, the layerRef's title) and that scale's labels
+# (`scale`, the texts the legend writes under its color bar), which autk-map
+# computes whether its legend shows or not.
+_MAP_DRAWING_JS = "(id) => typeof window.__curio_mapDrawing === 'function' ? window.__curio_mapDrawing(id) : null"
+
+
+def assert_map_scale(page, node_id: str, title: str, numbers=None) -> None:
+    """The node's map colors a layer by value on the scale autk-map keeps for
+    its legend, shown or not: the layer titled *title*, the layerRef's title,
+    not the table the layer is read as, its scale labeled with *numbers* in
+    order when given (the ends of the layer's ``colorMapRange``, and its middle
+    on a diverging scheme). Read from autk-map's own objects
+    (``window.__curio_mapDrawing``), as a map whose ``showUi`` hides its legend
+    draws no labels."""
+    expected = None if numbers is None else [float(number) for number in numbers]
+    deadline = time.time() + 15
+    drawn = None
+    while time.time() < deadline:
+        drawn = page.evaluate(_MAP_DRAWING_JS, node_id)
+        if drawn and drawn.get("legend") == title and (
+                expected is None or _legend_numbers(drawn.get("scale")) == expected):
+            return
+        page.wait_for_timeout(250)
+    shown = {key: (drawn or {}).get(key) for key in ("legend", "scale")}
+    raise AssertionError(
+        f"the map's color scale is {shown!r}, not {title!r}" + ("" if numbers is None else f" over {list(numbers)!r}")
+    )
+
+
+# Whether autk-map shows its layer menu (`autkMapUi-<n>`) and its legend
+# (`autkMapLegend-<n>`) beside a node's map: an element with that id in the
+# canvas's parent, laid out and not hidden. Null while there is no canvas.
+_MAP_CONTROLS_JS = """(id) => {
+    const canvas = document.getElementById('autk-grammar-map-' + id);
+    if (!canvas || !canvas.parentElement) return null;
+    const shown = (prefix) => Array.from(canvas.parentElement.querySelectorAll(':scope > [id^="' + prefix + '"]'))
+        .some((element) => {
+            const style = getComputedStyle(element);
+            const box = element.getBoundingClientRect();
+            return style.display !== 'none' && style.visibility !== 'hidden' && box.width > 0 && box.height > 0;
+        });
+    return { menu: shown('autkMapUi-'), legend: shown('autkMapLegend-') };
+}"""
+
+
+def assert_map_menu_without_legend(page, node_id: str) -> None:
+    """The node's map shows autk-map's layer menu and no legend, as a map
+    whose ``showUi`` is ``{"legend": false}`` does. Asked once the map colored
+    its layers (``assert_map_scale``), when a legend autk-map shows is on the
+    page."""
+    deadline = time.time() + 15
+    shown = None
+    while time.time() < deadline:
+        shown = page.evaluate(_MAP_CONTROLS_JS, node_id)
+        if shown == {"menu": True, "legend": False}:
+            return
+        page.wait_for_timeout(250)
+    raise AssertionError(f"the map shows {shown!r}, not its layer menu without a legend")
