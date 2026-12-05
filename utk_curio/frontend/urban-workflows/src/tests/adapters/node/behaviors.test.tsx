@@ -149,7 +149,7 @@ jest.mock('@urban-toolkit/autk-db', () => ({
     getLayersMetadata: (...a: any[]) => mockAutkDbGetLayersMetadata(...a),
     getLayer: (...a: any[]) => mockAutkDbGetLayer(...a),
   })),
-  DEFAULT_WORKSPACE_COORDINATE_FORMAT: 'EPSG:3395',
+  DEFAULT_WORKSPACE_CRS: 'EPSG:3395',
   DEFAULT_WORKSPACE_NAME: 'autk',
 }), { virtual: true });
 
@@ -159,7 +159,6 @@ import { useSimpleVisBehavior } from '../../../adapters/node/simpleVisBehavior';
 import { standardInOut, withInputCircles } from '../../../adapters/node/handleHelpers';
 import { useDataPoolBehavior } from '../../../adapters/node/dataPoolBehavior';
 import { useAutkGrammarBehavior, requestedLayerTables, SANDBOX_BACKEND_URL_TOKEN, classifyAutkSpec, classifyAutkSpecString } from '../../../adapters/node/autkGrammarBehavior';
-import { attachMapInteractionZoomFix } from '../../../adapters/node/autkMapZoom';
 import { describeAutkRun } from '../../../adapters/node/autkRunDescriptions';
 import { __resetWebGpuSupportCache } from '../../../utils/webgpuSupport';
 import { markSelectionEcho } from '../../../utils/selectionEcho';
@@ -1399,7 +1398,7 @@ describe('Behavior hooks — NodeBehaviorHook contract conformance', () => {
           const layers: Record<string, any> = {};
           const map = {
             layerManager: { get layers() { return Object.values(layers); } },
-            get activePickingLayer() { return layers[picking] ?? null; },
+            get activeClickLayer() { return layers[picking] ?? null; },
           };
           const grammar: any = {
             data: {},
@@ -2043,7 +2042,7 @@ describe('Behavior hooks — NodeBehaviorHook contract conformance', () => {
         expect(mockAutkDbLoadGeoTiff).toHaveBeenCalledWith({
           geotiffArrayBuffer: bytes,
           outputTableName: 'input_0',
-          coordinateFormat: 'EPSG:32616',
+          sourceCrs: 'EPSG:32616',
           maxRasterCells: 1200,
           resampleMethod: 'nearest',
         });
@@ -2177,7 +2176,7 @@ describe('Behavior hooks — NodeBehaviorHook contract conformance', () => {
           ['geojson', 'readings'],
         ]);
         expect(mockAutkDbLoadGeoTiff).toHaveBeenCalledWith(expect.objectContaining({
-          outputTableName: 'density', coordinateFormat: 'EPSG:3395', maxRasterCells: 6, resampleMethod: 'nearest',
+          outputTableName: 'density', sourceCrs: 'EPSG:3395', maxRasterCells: 6, resampleMethod: 'nearest',
         }));
         // Every cell opaque, as every raster layer is drawn.
         expect(drawn.spec.map.layerRefs).toEqual([
@@ -2206,7 +2205,7 @@ describe('Behavior hooks — NodeBehaviorHook contract conformance', () => {
         expect(setOutput.mock.calls.find((c: any[]) => c[0]?.code === 'error')).toBeUndefined();
         expect(drawn.spec.data.map((s: any) => [s.type, s.outputTableName])).toEqual([['curio-raster', 'density']]);
         expect(mockAutkDbLoadGeoTiff).toHaveBeenCalledWith(expect.objectContaining({
-          outputTableName: 'density', coordinateFormat: 'EPSG:3395', maxRasterCells: 6,
+          outputTableName: 'density', sourceCrs: 'EPSG:3395', maxRasterCells: 6,
         }));
         expect(drawn.raster.features[0].properties.bands).toEqual([{ id: 'band_1', label: 'count_readings' }]);
         expect(drawn.raster.features[1].geometry.type).toBe('Polygon');
@@ -2394,7 +2393,7 @@ describe('Behavior hooks — NodeBehaviorHook contract conformance', () => {
           // size, cell for cell, in the CRS of the grid its cells lie on.
           expect(drawn.spec.data.map((s: any) => [s.type, s.outputTableName])).toEqual([['curio-raster', 'lst']]);
           expect(mockAutkDbLoadGeoTiff).toHaveBeenCalledWith(expect.objectContaining({
-            outputTableName: 'lst', coordinateFormat: 'EPSG:3395', maxRasterCells: 12, resampleMethod: 'nearest',
+            outputTableName: 'lst', sourceCrs: 'EPSG:3395', maxRasterCells: 12, resampleMethod: 'nearest',
           }));
           // Every cell opaque, as every raster layer is drawn.
           expect(drawn.spec.map.layerRefs).toEqual([{
@@ -3299,13 +3298,13 @@ describe('Behavior hooks — NodeBehaviorHook contract conformance', () => {
     // own data adapter, which its second names.
     function runSandboxScript(code: string, db: Record<string, any>): Promise<any> {
       const body = code
-        .replace(/^import \{ AutkDb, DEFAULT_WORKSPACE_COORDINATE_FORMAT \} from '@urban-toolkit\/autk-db';/, '')
+        .replace(/^import \{ AutkDb, DEFAULT_WORKSPACE_CRS \} from '@urban-toolkit\/autk-db';/, '')
         .replace(/^import \{ createDataAdapter \} from '@urban-toolkit\/autk-grammar\/data';$/m, '');
       const { createDataAdapter } = jest.requireActual('@urban-toolkit/autk-grammar/data');
       // Built from source text rather than `AsyncFunction`: the test transform
       // compiles `async` arrows down, so their constructor is plain Function.
       return new Function(
-        'AutkDb', 'DEFAULT_WORKSPACE_COORDINATE_FORMAT', 'createDataAdapter', `return (async () => {\n${body}\n})();`,
+        'AutkDb', 'DEFAULT_WORKSPACE_CRS', 'createDataAdapter', `return (async () => {\n${body}\n})();`,
       )(function AutkDb() { return db; }, 'EPSG:3395', createDataAdapter);
     }
 
@@ -3840,8 +3839,7 @@ describe('Behavior hooks — NodeBehaviorHook contract conformance', () => {
       };
       const SHADOW_PASS = {
         dataRef: 'city_roads',
-        attributes: { seg: 'geometry.coordinates' },
-        attributeMatrices: { seg: { rows: 'auto', cols: 2 } },
+        attributes: { seg: 'geometry' },
         uniforms: {
           bld_height: { fromFeature: { layer: 'city_buildings', iterate: 'batched', path: 'properties.height', required: true } },
         },
@@ -3972,8 +3970,7 @@ describe('Behavior hooks — NodeBehaviorHook contract conformance', () => {
               }],
               compute: [{
                 dataRef: 'city_roads',
-                attributes: { seg: 'geometry.coordinates' },
-                attributeMatrices: { seg: { rows: 'auto', cols: 2 } },
+                attributes: { seg: 'geometry' },
                 uniforms: {
                   bld_height: { fromFeature: { layer: 'city_buildings', iterate: 'batched', path: 'properties.height', required: true } },
                 },
@@ -4078,81 +4075,6 @@ describe('Behavior hooks — NodeBehaviorHook contract conformance', () => {
       expect(requestedLayerTables(undefined as any)).toEqual([]);
       // osm with no autoLoadLayers splits no layers, so it promises no layer table.
       expect(requestedLayerTables([{ type: 'osm', outputTableName: 'table_osm' }])).toEqual([]);
-    });
-  });
-
-  // The map canvas renders inside React Flow's CSS-scaled viewport, but autk-map
-  // reads pointer positions from getBoundingClientRect() (post-scale) while sizing
-  // its renderer from offsetWidth (pre-scale). attachMapInteractionZoomFix
-  // re-dispatches picking (double-click), wheel-zoom, and drag-pan events with
-  // coordinates corrected back into unscaled CSS space so they match the cursor.
-  // See autkMapZoom.attachMapInteractionZoomFix.
-  describe('attachMapInteractionZoomFix (map interaction under React Flow zoom)', () => {
-    let dispose: (() => void) | null = null;
-
-    // Build a canvas whose layout size (offsetWidth/Height) and on-screen rect
-    // differ by `scale`, mimicking React Flow's `transform: scale(zoom)`.
-    function makeCanvas(opts: { layoutW: number; layoutH: number; left: number; top: number; scale: number }) {
-      const canvas = document.createElement('canvas');
-      document.body.appendChild(canvas);
-      Object.defineProperty(canvas, 'offsetWidth', { value: opts.layoutW, configurable: true });
-      Object.defineProperty(canvas, 'offsetHeight', { value: opts.layoutH, configurable: true });
-      const width = opts.layoutW * opts.scale;
-      const height = opts.layoutH * opts.scale;
-      canvas.getBoundingClientRect = () => ({
-        left: opts.left, top: opts.top, width, height,
-        right: opts.left + width, bottom: opts.top + height,
-        x: opts.left, y: opts.top, toJSON: () => {},
-      }) as DOMRect;
-      return canvas;
-    }
-
-    // attach() also captures the disposer so afterEach removes the window listeners.
-    function attach(canvas: HTMLCanvasElement) { dispose = attachMapInteractionZoomFix(canvas); }
-
-    afterEach(() => { dispose?.(); dispose = null; document.body.innerHTML = ''; });
-
-    test('corrects double-click picking into unscaled CSS space at zoom 0.5', () => {
-      const canvas = makeCanvas({ layoutW: 800, layoutH: 600, left: 100, top: 50, scale: 0.5 });
-      attach(canvas);
-
-      // Stand-in for autk-map's own (registration-order: later) dblclick handler.
-      const received: Array<{ x: number; y: number }> = [];
-      canvas.addEventListener('dblclick', (e) => received.push({ x: e.clientX, y: e.clientY }));
-
-      // Click at the rendered canvas's midpoint (rect spans x:100..500, y:50..350).
-      canvas.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, clientX: 300, clientY: 200 }));
-
-      // The handler must see exactly one event, in unscaled CSS coordinates: the
-      // midpoint click maps to (400,300) past the rect origin → clientX/Y 500/350.
-      expect(received).toEqual([{ x: 500, y: 350 }]);
-    });
-
-    test('corrects wheel-zoom coordinates (zoom center) at zoom 0.5', () => {
-      const canvas = makeCanvas({ layoutW: 800, layoutH: 600, left: 100, top: 50, scale: 0.5 });
-      attach(canvas);
-
-      const received: Array<{ x: number; y: number; deltaY: number }> = [];
-      // autk-map binds 'wheel' on the canvas; mirror that to capture what it sees.
-      canvas.addEventListener('wheel', (e) => received.push({ x: e.clientX, y: e.clientY, deltaY: e.deltaY }));
-
-      canvas.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, clientX: 300, clientY: 200, deltaY: 120 }));
-
-      // Same midpoint correction as picking, with the scroll delta preserved.
-      expect(received).toEqual([{ x: 500, y: 350, deltaY: 120 }]);
-    });
-
-    test('passes the event through untouched when there is no zoom (scale 1)', () => {
-      const canvas = makeCanvas({ layoutW: 800, layoutH: 600, left: 0, top: 0, scale: 1 });
-      attach(canvas);
-
-      const received: Array<{ x: number; y: number }> = [];
-      canvas.addEventListener('dblclick', (e) => received.push({ x: e.clientX, y: e.clientY }));
-
-      canvas.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, clientX: 300, clientY: 200 }));
-
-      // No re-dispatch, original coordinates preserved.
-      expect(received).toEqual([{ x: 300, y: 200 }]);
     });
   });
 });

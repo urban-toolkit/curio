@@ -39,6 +39,33 @@ class TestTopLevelShape:
                     "llmProviderConfigured", "searchToolConfigured"):
             assert isinstance(deployment[key], bool), key
 
+    def test_the_status_row_is_codes_names_and_times(self, client):
+        from utk_curio.backend.app.common import service_checks
+        from utk_curio.backend.app.monitor import checks, status
+
+        row = client.get("/api/monitor").get_json()["status"]
+        assert set(row) == {"lastRound", "items"}
+        assert row["lastRound"] is None or isinstance(row["lastRound"], str)
+        assert row["items"], "the row lists no item"
+        states = {*service_checks.STATES, status.WAITING, status.NOT_SET_UP}
+        for item in row["items"]:
+            assert set(item) == {"id", "group", "name", "sources", "state", "reason", "httpStatus", "failed",
+                                 "of", "lastOnline", "lastChecked", "since"}, item
+            assert isinstance(item["id"], str) and item["group"] in (checks.CURIO, checks.DISCOVERY), item
+            assert item["name"] is None or isinstance(item["name"], str), item
+            assert isinstance(item["sources"], list) and all(isinstance(each, str) for each in item["sources"]), item
+            assert item["state"] in states, item
+            assert item["reason"] is None or item["reason"] in service_checks.REASONS, item
+            for key in ("httpStatus", "failed", "of"):
+                assert item[key] is None or type(item[key]) is int, (key, item)
+            for key in ("lastOnline", "lastChecked", "since"):
+                assert item[key] is None or isinstance(item[key], str), (key, item)
+        # Curio's own services first, in their order, named by the page.
+        own = [item for item in row["items"] if item["group"] == checks.CURIO]
+        assert [item["id"] for item in own] == list(checks.CORE)[:len(own)]
+        assert all(item["name"] is None for item in own)
+        assert row["items"][:len(own)] == own
+
     def test_no_chip_for_the_retired_shared_installs_flag(self, client):
         # #450: --allow-shared-installs is gone (users/capabilities.py), and
         # nothing sets CURIO_ALLOW_SHARED_INSTALLS, so the field could only say off.

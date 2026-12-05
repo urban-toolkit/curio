@@ -9,6 +9,8 @@ is a standard, so one connector reaches every server that speaks it.
                 list locally, by ``domain/text_match.py``'s rule
     describe    DescribeFeatureType, plus the bbox and CRS from capabilities
     download    GetFeature with outputFormat=application/json
+    check       GetCapabilities for its service section, for /monitor's
+                status row
 
 **Capabilities is a catalogue, not a query**, which is why it is the one
 response this package caches. It lists every published layer, changes only when
@@ -27,7 +29,7 @@ import time
 import xml.etree.ElementTree as ET
 
 from utk_curio.backend.app.discovery.domain import text_match
-from utk_curio.backend.app.discovery.domain.errors import ProviderError, ResourceNotFound
+from utk_curio.backend.app.discovery.domain.errors import NoResults, ProviderError, ResourceNotFound
 from utk_curio.backend.app.discovery.domain.resource import (
     DownloadTarget,
     DiscoveryField,
@@ -116,6 +118,27 @@ class WfsProvider(BaseProvider):
     def clear_cache(cls) -> None:
         """For tests, and for an operator who just published a layer."""
         cls._cache.clear()
+
+    def check(self) -> None:
+        """GetCapabilities for the service section alone (``sections``), so a
+        server that honours it sends a few hundred bytes, not the catalogue.
+        Either answer reads: the short document, a capabilities document
+        that holds its ``ServiceIdentification``, or the whole one, whose
+        feature types are read as :meth:`search` reads them, at least one of
+        them (:class:`NoResults` for none). Never cached: the cache holds the
+        whole list alone (:meth:`feature_types`)."""
+        body = self.transport.json_get(f"{self.capabilities_url()}&sections=ServiceIdentification")
+        root = _capabilities_root(body if isinstance(body, str) else str(body))
+        if not _local(root.tag).endswith("Capabilities"):
+            raise ProviderError("the server answered with something other than its capabilities")
+        lists = [node for node in root.iter() if _local(node.tag) == "FeatureTypeList"]
+        if lists:
+            if not any(_local(node.tag) == "FeatureType" for listed in lists for node in listed.iter()):
+                raise NoResults("the server's capabilities list no feature type")
+            _feature_types_of(root)
+            return
+        if not any(_local(node.tag) == "ServiceIdentification" for node in root.iter()):
+            raise ProviderError("the server's capabilities hold neither its service section nor its feature types")
 
     def search(self, query: SearchQuery) -> SearchPage:
         limit = max(1, min(int(query.limit or 20), 50))
@@ -220,10 +243,26 @@ def _wfs_bbox(box: list[float], version: str) -> str:
 
 
 def _parse_capabilities(xml_text: str) -> list[dict]:
+    return _feature_types_of(_capabilities_root(xml_text))
+
+
+def _capabilities_root(xml_text: str):
+    """The root element of a capabilities document, as every reader of one
+    parses it."""
     try:
-        root = ET.fromstring(xml_text)
+        return ET.fromstring(xml_text)
     except ET.ParseError as exc:
         raise ProviderError(f"the server's capabilities document is not XML: {exc}") from exc
+
+
+def _local(tag: str) -> str:
+    """An element's name without its namespace."""
+    return tag.rsplit("}", 1)[-1]
+
+
+def _feature_types_of(root) -> list[dict]:
+    """The feature types a capabilities document's *root* lists, with the
+    fields a search ranks them by; raises :class:`ProviderError` for none."""
     out = []
     # Namespace-agnostic: WFS 1.1 and 2.0 differ in namespace but not in the
     # element names that matter, and some servers answer with neither.

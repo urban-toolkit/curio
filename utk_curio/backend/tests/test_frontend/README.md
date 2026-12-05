@@ -286,7 +286,7 @@ palette drag and the edge drag.
 | `drag_builtin_to_canvas(page, tile, *, at=None)` | That drag for a built-in node's tile (`#tile-<template>`): opens the rail's Built-in palette, drags the tile, and closes the palette again unless it was open, so its panel covers none of the canvas afterwards. |
 | `drag_to_canvas_with_the_mouse(page, grip, *, at)` | The same drag with `page.mouse`: press on *grip* (a card's title, a palette row's grip), move in steps, release over the canvas. The browser routes every event, so it is the only one that meets what lies over the canvas, such as an open drawer's scrim. Fails with the element that took the drop, or none. |
 | `drag_with_the_mouse_onto_canvas(page, grip, *, at)` | That mouse drag without waiting for a node, for a drop that opens a dialog first or is refused. Answers what the drop did: the element that took it, whether it is the canvas, and the drop effect. |
-| `offline_catalog_package(backend_url, dir_name, libraries)` | A context manager: a test package from `packages/` in the backend's catalog, and its libraries as wheels in a wheelhouse the backend's pip reads instead of an index (`PIP_NO_INDEX` with `PIP_FIND_LINKS`). Undone afterwards. `library_installed(backend_url, library)` says whether pip installed one. `offline_package(dir_name)` reads a test package's manifest: its name, its one library and its nodes. Each test of an install path has a package and a library of its own. |
+| `offline_catalog_package(backend_url, dir_name, libraries)` | A context manager: a test package from `packages/` in the backend's catalog, and its libraries as wheels in a wheelhouse the backend's pip reads instead of an index (`PIP_NO_INDEX` with `PIP_FIND_LINKS`). Undone afterwards. `library_installed(backend_url, library)` says whether pip installed one. `offline_package(dir_name)` reads a test package's manifest: its name, its one library and its nodes. Each test of an install path has a package and a library of its own. `offline_libraries(backend_url, libraries)` stages libraries alone (`wheelhouse_library(dist, version)` names one), for a test that installs one by its name, and puts pip back afterwards. |
 | `connect_nodes(page, source_id, target_id, *, source_handle="out", target_handle="in")` | Draws an edge with real pointer moves between two `.react-flow__handle`s and returns the derived edge id. |
 | `set_node_code(page, node_id, code)` / `read_node_code(page, node_id)` | Writes / reads a code node's source through that node's own Monaco instance. |
 | `open_strip_category(page, node_id, category)` | Opens a category (`inputs`, `scenarios`, `widgets` or `selections`) of the header above a node's code or spec, unless it is open, and returns the locator of its chips. Every category starts closed, so a test that drags a tag opens its category first; opening one closes the one open in that header. Fails when the header has no such category. |
@@ -989,8 +989,14 @@ and is not one.
 
 ## Libraries
 
-`test_library_install_integration.py` **really runs pip**, so it needs network
-access to PyPI and skips (rather than fails) when the index is unreachable.
+`test_library_install_integration.py`, `test_library_manager_e2e.py` and the
+real-install test of `test_missing_module_install_e2e.py` **really run pip**, on
+a local wheelhouse and no index (`offline_libraries`), so nothing is downloaded.
+Each installs a library of its own, a wheel built for it whose module holds
+`MESSAGE`. In the first two, the node's output must carry that message. The
+real-install test's node only imports the library and returns `[1]`: after the
+install, its run's reply must hold an output path and a `missingModule` of
+`None`.
 
 - **JS library install does not exist.** `POST /api/packages/libraries` with
   `kind: "js"` returns 501, as does the DELETE. There is no npm runner; JS nodes
@@ -999,14 +1005,14 @@ access to PyPI and skips (rather than fails) when the index is unreachable.
 - **Only a library outside the sandbox's `_globals_cache` can demonstrate a
   fresh import.** Anything in that cache (`pandas`, `geopandas`, the DuckDB
   helpers, …) is already in `sys.modules` for the sandbox's lifetime. The tests
-  use `inflection`: pure Python, zero dependencies, never preloaded.
-  `test_library_manager_e2e.py` uses `titlecase` for the same reasons and
-  deliberately a *different* library, so the two cannot poison each other's
-  negative control within one server session.
-- **Not repeat-safe.** Teardown pip-uninstalls the library, but
-  `sys.modules['inflection']` stays warm in the still-running sandbox, so the
-  negative control cannot be re-armed within one server session. Restart the
-  servers between runs.
+  use `curio-wheelhouse-library-install`, `curio-wheelhouse-library-manager`
+  and `curio-wheelhouse-missing-module`: never preloaded, and each a
+  *different* library, so none can poison another's negative control within
+  one server session.
+- **Not repeat-safe.** Teardown pip-uninstalls the library, but its module
+  stays warm in `sys.modules` of the still-running sandbox, so the negative
+  control cannot be re-armed within one server session: the test fails. Restart
+  the servers between runs.
 - A library install is importable by the next node execution with **no sandbox
   restart**: backend and sandbox launch from the same `sys.executable`, so pip
   writes into the site-packages the sandbox already imports from.
@@ -1080,17 +1086,21 @@ endpoint a real question.
 Curio ships no provider of its own and the tour's account starts with no
 configuration, so this is load-bearing rather than decorative.
 
-The endpoint and model default to the `LLM_*` constants at the top of the
-module. **The key is not a constant**: put it in `.curio/tour-provider.json`
-(`.curio/` is gitignored) or in `CURIO_TOUR_LLM_API_KEY`:
+**The endpoint and the key are never constants**: put both in
+`.curio/tour-provider.json` (`.curio/` is gitignored), or set
+`CURIO_TOUR_LLM_BASE_URL` and `CURIO_TOUR_LLM_API_KEY`. The model comes from the
+same file or `CURIO_TOUR_LLM_MODEL`, else gemma4. `apisettings` types the
+endpoint on camera (the key shows as dots), and so does the user stress video
+(`test_user_stress_video.py`), which runs the same scene, so a recording to
+publish uses an endpoint that may be shown.
 
 ```json
 { "baseUrl": "https://…/", "model": "…", "apiKey": "sk-…" }
 ```
 
-Without a key both scenes still record: they show the panel and the chat, say so
-in a caption, and skip the call. Filming an agent that visibly errors is worse
-than filming one that admits it is unconfigured. `agentrun` is the only scene
+Without both an endpoint and a key, both scenes still record: they show the
+panel and the chat, say so in a caption, and skip the call. Filming an agent
+that visibly errors is worse than filming one that admits it is unconfigured. `agentrun` is the only scene
 that leaves the machine, which makes it the one most likely to be the scene that
 failed.
 
@@ -1179,8 +1189,12 @@ the recording - `_record` finalizes the video in a `finally`.
   `python curio.py start` still boots afterwards.
 - **The agent chapter needs a provider.** It reads
   `.curio/tour-provider.json` or `CURIO_TOUR_LLM_*`, the same way the feature
-  tour does, so no credential is ever committed. Without a key it records the
-  surfaces, says so on camera, and skips the turns.
+  tour does, so neither the endpoint nor its key is ever committed. Its API
+  Settings step types the endpoint on camera, and its still and the saved row
+  show it, so a recording to publish uses an endpoint that may be shown. With
+  no endpoint it saves a placeholder that never resolves, since the form saves
+  none without one. Without both it saves no key, records the surfaces, says so
+  on camera, and skips the turns.
 
 The class is listed in `fixtures._SHARED_SESSION_CLASSES`: chapter `access`
 signs one account up through the real form and the other five keep using it, so

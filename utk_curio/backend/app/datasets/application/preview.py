@@ -130,12 +130,20 @@ def _missing_as_none(value: Any) -> Any:
 
 def _first_parquet_rows(path: Path, limit: int) -> list[dict[str, Any]]:
     """The first *limit* rows of a Parquet file, by Arrow, reading no batch
-    past the first."""
+    past the first. A period or an interval is its text, as the catalog's
+    preview shows it (``parsers.arrow_page_batch``). The import of the
+    sandbox's parsers registers pandas' types for them with pyarrow before
+    the file opens, so a fresh process gives no month as its number and no
+    interval as a struct of its ends."""
     import pyarrow.parquet as pq
+
+    from utk_curio.sandbox.util.parsers import arrow_page_batch, arrow_page_schema
 
     with open(path, "rb") as handle:
         batch = next(pq.ParquetFile(handle).iter_batches(batch_size=limit), None)
-        return [] if batch is None else batch.to_pylist()[:limit]
+        if batch is None:
+            return []
+        return arrow_page_batch(batch, arrow_page_schema(batch.schema)).to_pylist()[:limit]
 
 
 def _first_csv_rows(path: Path, limit: int) -> list[dict[str, Any]]:

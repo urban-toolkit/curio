@@ -283,17 +283,27 @@ If you hit it, the fix is almost always to inject a fake transport -- most
 network-touching code in this repo already takes one (`egress.fetch`'s
 `request_fn` and `resolver`, `RegistryFetcher`, `DiscoveryTransport`).
 
-Two markers opt out, and they mean different things:
+No mark lets a test through the guard. Beyond loopback, it lets through only
+the hosts `CURIO_E2E_HOST` and `CURIO_TEST_NET_ALLOW` name; CI sets the first
+to `localhost` and never sets the second.
 
-| Marker | Runs by default | Use it for |
-|---|---|---|
-| `@pytest.mark.contract` | **yes**, including CI | Checking that a third party's response *shape* still matches what our parser expects. Must skip -- never fail -- when the endpoint is unreachable, returns a non-2xx, or answers something other than the expected content type. The only permitted failure is a successful response whose shape changed. |
-| `@pytest.mark.externalapi` | no, needs `--longrun` | Anything else that genuinely needs the network. |
+No test that CI runs downloads anything from an outside site. Only the feature
+and stress tours and the live-model evaluation do, each opt-in, and CI runs
+none of them. What a test needs is made or recorded before the run, outside
+any test. A missing recording fails the test; it never skips.
 
-Writing a contract test that can fail for a reason outside our control puts a
-third party in the critical path of every PR, which is the problem the guard
-exists to solve. Skip generously; a contract test that skips has cost nothing,
-and its skip reason is printed under `pytest -v`.
+- **A site's answers** are recorded by `scripts/record_discovery_fixtures.py`
+  into `utk_curio/backend/tests/test_discovery/fixtures/`, which tests read
+  through `FixtureDiscoveryTransport` and e2e stacks through
+  `CURIO_DISCOVERY_FIXTURES`.
+- **Whether a site changed** shows at a re-record:
+  `python scripts/record_discovery_fixtures.py --only contracts` records the
+  answers `test_provider_contracts.py` checks for the fields each provider
+  reads. Read the diff, then let CI run the checks on the new answers.
+- **A library an e2e test installs** is a wheel the test builds and stages in a
+  local wheelhouse (`wheelhouse_library`, then `offline_libraries` or
+  `offline_catalog_package`, in `test_frontend/utils/offline_install.py`),
+  which pip reads instead of PyPI.
 
 ### Agent Reconstruction Tests
 
@@ -492,25 +502,21 @@ cases or to `null`. See
 
 Autark documents are validated against the JSON Schema that autk-grammar
 publishes. `utk_curio/backend/app/agents/schemas/autk-grammar.v1.json` is a
-byte-for-byte copy of the released file, or of the file in the autk-grammar
-tarball the frontend installs from
-`utk_curio/frontend/urban-workflows/vendor/autark/` while Curio vendors one,
-and `autk-grammar.v1.source.json` records where it came from, its version and
-its digest. To move to a new release:
+byte-for-byte copy of the released file, and `autk-grammar.v1.source.json`
+records where it came from, its version and its digest. To move to a new
+release:
 
 ```bash
 # vendor the schema from the release on npm
 python scripts/sync_autk_schema.py --version <version>
 ```
 
-`--from PATH` vendors a local build of that version instead, and
-`--tarball PATH` the schema of the vendored tarball at PATH, whose
-package.json gives the version; the record then names the tarball.
+`--from PATH` vendors a local build of that version instead.
 `test_autk_schema_vendored.py` checks the copy against its record in the
 backend suite, and that the record names the autk-grammar the frontend's
 lockfile installs. The weekly `autk-schema` workflow runs
 `python scripts/sync_autk_schema.py --check`, which compares the copy with
-the release on npm, or with the recorded tarball. A release that adds
+the release on npm. A release that adds
 or drops a top-level family needs it in `families` of
 `src/contracts/autkGrammar.json` too: `test_shared_constants.py` fails until
 the file lists the schema's families, and Jest until `FAMILY_KIND` in

@@ -87,13 +87,15 @@ export const Meter: React.FC<MeterProps> = ({
   );
 };
 
-/** A labelled state, for configuration facts that are not quantities. */
+/** A labelled state, for configuration facts that are not quantities.
+ *  *rowProps* go on the row: a hover card's (`useTooltipContent`), a test id. */
 export const Chip: React.FC<{
   label: string;
   value: React.ReactNode;
   tone?: "neutral" | "good" | "warn" | "danger";
-}> = ({ label, value, tone = "neutral" }) => (
-  <div className={styles.chipRow}>
+  rowProps?: React.HTMLAttributes<HTMLDivElement> & Record<`data-${string}`, string | undefined>;
+}> = ({ label, value, tone = "neutral", rowProps }) => (
+  <div {...rowProps} className={styles.chipRow}>
     <span className={styles.chipLabel}>{label}</span>
     {/* The tone is never the only signal: every chip carries its text too, so
         it reads the same to someone who cannot separate the colours. */}

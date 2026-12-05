@@ -102,11 +102,18 @@ export function trackMaps(grammar: unknown): () => void {
  * frame that renders them. Code that goes on from the returned promise, before
  * it awaits anything else, reads each map canvas with the picture just
  * rendered into it. A page that is hidden runs no frames, so there it resolves
- * at once.
+ * at once. A map that cannot be asked keeps its last frame, and the others
+ * are still asked.
  */
 export function renderMapsForReading(): Promise<void> {
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return Promise.resolve();
-    for (const map of keptMaps) map.requestRender();
+    for (const map of keptMaps) {
+        try {
+            map.requestRender();
+        } catch (error) {
+            console.warn('[autk-map] asking a map for a frame to read failed:', error);
+        }
+    }
     // Asked after the maps' own frames, so it runs after them in the same frame.
     return new Promise((resolve) => requestAnimationFrame(() => resolve()));
 }

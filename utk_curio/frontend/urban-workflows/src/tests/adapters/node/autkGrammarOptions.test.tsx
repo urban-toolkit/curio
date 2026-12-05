@@ -33,8 +33,8 @@ jest.mock('@urban-toolkit/autk-core', () => require('../../_support/autkComputeS
 jest.mock('@urban-toolkit/autk-map', () => require('../../_support/autkComputeStandIns').autkMapModule, { virtual: true });
 jest.mock('@urban-toolkit/autk-plot', () => require('../../_support/autkComputeStandIns').autkPlotModule, { virtual: true });
 
-/** Each database made, in order: the workspaces set up in it, the tables loaded into it, and the end of its DuckDB worker. */
-const mockDatabases: Array<{ configured: string[]; loaded: string[]; terminate: jest.Mock }> = [];
+/** Each database made, in order: the workspaces set up in it, the tables loaded into it, and its `destroy()`, which ends its DuckDB worker. */
+const mockDatabases: Array<{ configured: string[]; loaded: string[]; destroy: jest.Mock }> = [];
 /** The table whose load fails, as autk-db fails one it cannot load: none unless a test names one. */
 const mockFailing: { table: string | null } = { table: null };
 jest.mock('@urban-toolkit/autk-db', () => {
@@ -43,10 +43,10 @@ jest.mock('@urban-toolkit/autk-db', () => {
     private workspace = 'autk';
     private configured: string[] = [];
     private loaded: string[] = [];
-    // DuckDB-Wasm's database, as autk-db keeps it.
-    db = { terminate: jest.fn(async () => undefined) };
+    // What ends the database and its DuckDB worker, as autk-db 5's AutkDb does.
+    destroy = jest.fn(async () => undefined);
     constructor() {
-      mockDatabases.push({ configured: this.configured, loaded: this.loaded, terminate: this.db.terminate });
+      mockDatabases.push({ configured: this.configured, loaded: this.loaded, destroy: this.destroy });
     }
     async init(): Promise<void> { }
     getCurrentWorkspace(): string {
@@ -76,10 +76,10 @@ jest.mock('@urban-toolkit/autk-db', () => {
       return table.collection;
     }
     getWorkspaceConfiguration() {
-      return { coordinateFormat: 'EPSG:3395', precisionGrid: 0.01 };
+      return { crs: 'EPSG:3395', precisionGrid: 0.01 };
     }
   }
-  return { AutkDb, DEFAULT_WORKSPACE_COORDINATE_FORMAT: 'EPSG:3395', DEFAULT_WORKSPACE_NAME: 'autk' };
+  return { AutkDb, DEFAULT_WORKSPACE_CRS: 'EPSG:3395', DEFAULT_WORKSPACE_NAME: 'autk' };
 }, { virtual: true });
 
 import { AutkDb } from '@urban-toolkit/autk-db';
@@ -95,8 +95,8 @@ beforeEach(() => {
   mockFailing.table = null;
 });
 
-/** Each database made: the tables loaded into it, and how many times its DuckDB worker was ended. */
-const databasesMade = () => mockDatabases.map(({ loaded, terminate }) => [loaded, terminate.mock.calls.length]);
+/** Each database made: the tables loaded into it, and how many times it was ended (`destroy()`). */
+const databasesMade = () => mockDatabases.map(({ loaded, destroy }) => [loaded, destroy.mock.calls.length]);
 
 describe("the grammar build the app bundles takes a host's adapters around its own", () => {
   /** A square of side 40 at *x*, in the workspace's planar units. */

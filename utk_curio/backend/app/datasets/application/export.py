@@ -11,6 +11,7 @@ Module-level pure functions extracted from :mod:`listing`:
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -339,15 +340,28 @@ def _serialize_parquet_for_export(path: Path) -> tuple[bytes, str, str]:
         # can't natively encode pandas/numpy temporal values (e.g. Timestamp).
         # Forward ``default=str`` so those fall back to their string form rather
         # than raising "Object of type Timestamp is not JSON serializable".
+        text = geo_frame.to_json(default=str)
+        # ``to_json`` writes a bare Infinity, -Infinity or NaN for a float
+        # that is not finite, which a strict GeoJSON reader refuses. The file
+        # gets null in its place, as the preview does (``finite_geojson``).
+        # A file without such a token stays as ``to_json`` wrote it.
+        if "Infinity" in text or "NaN" in text:
+            from utk_curio.sandbox.util.parsers import finite_geojson
+
+            text = json.dumps(finite_geojson(text), allow_nan=False)
         return (
-            geo_frame.to_json(default=str).encode("utf-8"),
+            text.encode("utf-8"),
             ".geojson",
             "application/geo+json",
         )
 
+    from utk_curio.sandbox.util.exports import write_csv
+
+    # A table Curio stored keeps its index (codec._index_as_stored): its
+    # levels are columns of the CSV, as the preview shows them.
     frame = pd.read_parquet(path)
     frame = restore_parquet_sidecar(frame, path)
-    return frame.to_csv(index=False).encode("utf-8"), ".csv", "text/csv"
+    return write_csv(frame).encode("utf-8"), ".csv", "text/csv"
 
 
 def _download_extension(path: Path, fmt: str | None) -> str:

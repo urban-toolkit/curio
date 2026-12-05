@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Vendor the Autark grammar's JSON Schema from its npm release, or from the
-autk-grammar tarball Curio vendors until a change of it is released.
+"""Vendor the Autark grammar's JSON Schema from its npm release, or from a
+packed autk-grammar tarball in the repository.
 
 ``@urban-toolkit/autk-grammar`` ships the schema it generates from its own
 TypeScript types as ``build/autk-grammar-schema.json``. Curio validates Autark
@@ -11,9 +11,8 @@ where it came from, so the grammar is defined once, upstream.
     python scripts/sync_autk_schema.py --from PATH --version 0.3.0
                                                          # vendor a local build
                                                          # of that version
-    python scripts/sync_autk_schema.py --tarball PATH    # vendor the packed
-                                                         # tarball the frontend
-                                                         # installs, in the
+    python scripts/sync_autk_schema.py --tarball PATH    # vendor a packed
+                                                         # tarball in the
                                                          # repository
     python scripts/sync_autk_schema.py --check           # compare with the
                                                          # recorded release, or
@@ -96,8 +95,7 @@ def repository_path(path: Path) -> str:
     try:
         return Path(path).resolve().relative_to(REPO_ROOT.resolve()).as_posix()
     except ValueError:
-        raise SystemExit(f"{path} is not in the repository; put the tarball the frontend installs "
-                         f"there first (utk_curio/frontend/urban-workflows/vendor/autark/)")
+        raise SystemExit(f"{path} is not in the repository; put the tarball there first")
 
 
 def record_for(data: bytes, version: str, source: str, tarball: str | None = None) -> dict:
@@ -145,7 +143,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--from", dest="source", type=Path,
                         help="a locally built autk-grammar-schema.json of that version")
     parser.add_argument("--tarball", type=Path,
-                        help="the packed autk-grammar tarball the frontend installs, in the repository; "
+                        help="a packed autk-grammar tarball in the repository; "
                              "its package.json gives the version")
     parser.add_argument("--check", action="store_true",
                         help="compare with the recorded release or tarball; write nothing")

@@ -47,10 +47,10 @@ jest.mock("@urban-toolkit/autk-db", () => {
             return table.collection;
         }
         getWorkspaceConfiguration() {
-            return { coordinateFormat: "EPSG:3395" };
+            return { crs: "EPSG:3395" };
         }
     }
-    return { AutkDb, DEFAULT_WORKSPACE_COORDINATE_FORMAT: "EPSG:3395", DEFAULT_WORKSPACE_NAME: "autk" };
+    return { AutkDb, DEFAULT_WORKSPACE_CRS: "EPSG:3395", DEFAULT_WORKSPACE_NAME: "autk" };
 }, { virtual: true });
 
 import { grammarBuild, computeDevice, computeRuns, gpuErrors, resetComputeStandIns } from "../../_support/autkComputeStandIns";

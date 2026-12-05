@@ -1,6 +1,7 @@
 from flask import request, abort, jsonify, Response
 from functools import wraps
 import json
+import math
 import sys
 from utk_curio.common import open_files
 from utk_curio.sandbox import metrics, run_place
@@ -42,9 +43,11 @@ def holds_duckdb(view):
             return view(*args, **kwargs)
 
     return wrapper
-from utk_curio.sandbox.util.codec import PARQUET_ROW_GROUP_ROWS
+from utk_curio.sandbox.util.codec import PARQUET_ROW_GROUP_ROWS, _json_safe_value
 from utk_curio.sandbox.util.parsers import (
     arrow_frame_schema,
+    arrow_page_batch,
+    arrow_page_schema,
     describe_session_artifacts,
     forget_session_artifacts,
     load_artifact,
@@ -361,13 +364,53 @@ def get_artifact():
         data['preview'] = True
         data['previewRows'] = min(max_rows, total_rows)
         data['totalRows'] = total_rows
-    # Keys unsorted (jsonify sorts them): a table's columns, a feature's
-    # properties and a dict's keys reach a page in the order the code wrote
-    # them, which a table and a Data Pool show.
     return app.response_class(
-        app.json.dumps(data, sort_keys=False, separators=(",", ":")),
-        status=200, mimetype=app.json.mimetype,
+        _envelope_json(data), status=200, mimetype=app.json.mimetype,
     )
+
+
+def _envelope_json(data):
+    """*data*, the envelope ``/get`` answers, as JSON text that the page's
+    ``JSON.parse`` reads.
+
+    Keys unsorted (jsonify sorts them): a table's columns, a feature's
+    properties and a dict's keys reach a page in the order the code wrote
+    them, which a table and a Data Pool show.
+
+    ``parseOutput`` sends a table's NaN and infinities as ``None``, but a dict
+    or a list it sends as it reads it, and one kept before its writer scrubbed
+    it (``_write_json_artifact``) holds a bare ``Infinity``. One such number
+    makes the page refuse the whole body, so the dump refuses it, and the
+    envelope goes again through :func:`_finite_envelope`. That second pass
+    walks the whole envelope, so it runs only when the first dump fails.
+    """
+    def dumps(value):
+        return app.json.dumps(value, sort_keys=False, separators=(",", ":"), allow_nan=False)
+
+    try:
+        return dumps(data)
+    except ValueError:
+        return dumps(_finite_envelope(data))
+
+
+def _finite_envelope(value):
+    """*value* with each NaN and infinity as ``None``
+    (``codec._json_safe_value``), and with each key that is a NaN or an
+    infinity as the text ``json.dumps`` gives it.
+
+    A table that pandas wrote to Parquet keeps a column label of ``NaN`` as
+    a float, and ``json.dumps`` writes it as the key ``"NaN"``, which is
+    valid JSON. ``allow_nan=False`` refuses that key too, so this pass keeps
+    the key that the route sent before."""
+    if isinstance(value, dict):
+        return {
+            (json.dumps(key) if isinstance(key, float) and not math.isfinite(key) else key):
+            _finite_envelope(sub)
+            for key, sub in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        return [_finite_envelope(sub) for sub in value]
+    return _json_safe_value(value)
 
 
 #: Rows per record batch on the Arrow route: what one fetch holds at a time.
@@ -382,7 +425,9 @@ ARROW_STREAM_BATCH_ROWS = PARQUET_ROW_GROUP_ROWS
 
 
 def _arrow_ipc_stream(parquet_file, schema, rows):
-    """Yield an Arrow IPC stream of the first ``rows`` rows, a batch at a time."""
+    """Yield an Arrow IPC stream of the first ``rows`` rows, a batch at a
+    time, under *schema* (``parsers.arrow_page_schema``): a period or an
+    interval as its text (``parsers.arrow_page_batch``)."""
     import io
 
     import pyarrow as pa
@@ -403,7 +448,7 @@ def _arrow_ipc_stream(parquet_file, schema, rows):
                 break
             if batch.num_rows > remaining:
                 batch = batch.slice(0, remaining)
-            writer.write_batch(batch)
+            writer.write_batch(arrow_page_batch(batch, schema))
             remaining -= batch.num_rows
             yield drain()
     # Closing the writer wrote the end-of-stream marker.
@@ -413,9 +458,11 @@ def _arrow_ipc_stream(parquet_file, schema, rows):
 def _get_artifact_arrow(art_id, session_id, max_rows_param, *, allow_geometry=False):
     """Serve a tabular artifact as an Arrow IPC stream.
 
-    Streamed from the stored parquet a batch at a time (no pandas, and never
-    the whole table in memory). Non-tabular kinds -> 415 so clients can fall
-    back to the JSON path.
+    Streamed from the stored parquet a batch at a time, never the whole
+    table in memory. A column of periods or of intervals goes as its text,
+    one batch at a time (``parsers.arrow_page_batch``), on a plain table and
+    on a GeoDataFrame. Non-tabular kinds -> 415 so clients can fall back to
+    the JSON path.
     """
     import traceback as _tb
     try:
@@ -470,12 +517,17 @@ def _get_artifact_arrow(art_id, session_id, max_rows_param, *, allow_geometry=Fa
         headers['X-Curio-Preview-Rows'] = str(rows)
         headers['X-Curio-Total-Rows'] = str(total_rows)
     if encoded_object_columns:
-        headers['X-Curio-Encoded-Object-Columns'] = ','.join(encoded_object_columns)
+        # A JSON list of the names of the columns in the file: a name can
+        # hold a comma, and a label that is not text was named by itself
+        # before the file kept the labels (codec._restore_frame_from_parquet).
+        headers['X-Curio-Encoded-Object-Columns'] = json.dumps(
+            [str(name) for name in encoded_object_columns]
+        )
     if kind == 'geodataframe' and frame_metadata:
         headers['X-Curio-Frame-Metadata'] = json.dumps(frame_metadata)
 
     return Response(
-        _arrow_ipc_stream(parquet_file, table_schema, rows),
+        _arrow_ipc_stream(parquet_file, arrow_page_schema(table_schema), rows),
         mimetype=ARROW_IPC_MIME, headers=headers,
     )
 

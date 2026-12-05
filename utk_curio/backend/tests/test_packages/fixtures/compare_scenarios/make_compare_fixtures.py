@@ -25,15 +25,16 @@ rules in ``tests/_support/scenario_changes.py``, to:
   (``park_shade_inputs`` in ``_support/scenario_changes.py``) rather than on a
   run's.
 
-Make main's tree, then run this with Curio's Python, with Node's packages
-installed in the checkout (``npm ci``) for autk-db:
+Make main's tree with the Node packages its own ``package.json`` pins (autk-db
+4.1.1, whose names the data compiler of main's tree imports), then run this
+with Curio's Python:
 
     git -C <checkout> archive 72f5d3df5 -- utk_curio packages \\
         ':(exclude)packages/*/models' docs/examples vendor/duckdb-extensions \\
         package.json 'datasets/data.scout.flood-*' \\
         'datasets/data.cdc.quad-cities-svi-tracts@1' \\
         'datasets/data.usgs.quad-cities-waterways@1' | tar -x -C <tree>
-    ln -s <checkout>/node_modules <tree>/node_modules
+    npm install --prefix <tree>
     python make_compare_fixtures.py <tree>
 """
 from __future__ import annotations

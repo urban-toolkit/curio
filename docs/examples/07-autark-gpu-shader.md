@@ -56,8 +56,8 @@ nodes reference these layers by name (`table_osm_roads`, `table_osm_buildings`),
 
 ## Step 2: Batched GPU sunlight shader (`sh-compute`)
 
-The `compute` block binds each road's geometry as a per-feature matrix (`attributes.seg` =
-`geometry.coordinates`, `attributeMatrices.seg`) and pulls every building's footprint and height from the
+The `compute` block binds each road's geometry (`attributes.seg` = `geometry`), whose points the shader
+reads from `seg_points`, and pulls every building's footprint and height from the
 upstream `table_osm_buildings` layer via a `fromFeature` directive with `iterate: "batched"`. The runtime
 packs the **AABB** of each polygon of each building part (4 corners × 2 floats = 8 f32 per polygon) into a
 flat array exposed as `uniformArrays.ring`, packs the height array as `uniformArrays.bld_height`, a part's
@@ -73,8 +73,7 @@ its base when that gives it no height above its base, so none is dropped here.
 ```json
 "compute": [{
   "dataRef": "table_osm_roads",
-  "attributes": { "seg": "geometry.coordinates" },
-  "attributeMatrices": { "seg": { "rows": "auto", "cols": 2 } },
+  "attributes": { "seg": "geometry" },
   "uniforms": {
     "bld_height": {
       "fromFeature": {
@@ -124,10 +123,16 @@ The WGSL the example ships is (formatted):
 
 ```wgsl
 let dec_rad = -0.40928 * cos(2.0 * pi / 365.0 * (doy + 10.0));
+// the road's first two points: those of its line, of its lines one after another, or of its points
+var pa = vec2f(0.0); var pb = vec2f(0.0);
+if seg.kind >= 2u && seg.kind <= 4u {
+    if seg.pointStart < seg.pointEnd { pa = seg_points[seg.pointStart].xy; }
+    if seg.pointStart + 1u < seg.pointEnd { pb = seg_points[seg.pointStart + 1u].xy; }
+}
 // every coordinate measured from the road's first point
-let ox = seg[0u]; let oy = seg[1u];
-let ax = seg[0u] - ox; let ay = seg[1u] - oy;
-let bx = seg[2u] - ox; let by = seg[3u] - oy;
+let ox = pa.x; let oy = pa.y;
+let ax = pa.x - ox; let ay = pa.y - oy;
+let bx = pb.x - ox; let by = pb.y - oy;
 
 var sunlight: f32 = 0.0;
 for (var hour = 7i; hour <= 19i; hour++) {

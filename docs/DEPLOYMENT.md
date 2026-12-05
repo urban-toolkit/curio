@@ -118,6 +118,18 @@ Two sources reach OpenStreetMap:
   refused. One
   download runs for at most 15 minutes and writes at most 512 MiB.
 
+The [monitor page](#the-monitor-page)'s status row asks each outside service
+it shows once an hour, from the home process, with a User-Agent naming Curio:
+one request each, one per bucket for a host of two bucket sources, and one per
+endpoint for the language models. With the sources Curio ships and one LLM
+endpoint, that is 13 requests an hour. The Discovery sources, Overpass,
+Nominatim and Hugging Face are asked through the address policy above, web
+search as the agents ask it, and the language models at the endpoints of
+`--llm-endpoint-file`. No check counts against a user's rate limit. GeoSampa's
+capabilities document is up to about 0.4 MB; the other answers are smaller. A
+start sends none of these until `/api/monitor` is first asked, as the monitor
+page does when opened.
+
 Rate limiting is per user, per source, and **in-process**; requests to buckets
 and repositories are not counted, and an OpenStreetMap download counts once. Under several
 workers the effective rate is the configured rate times the worker count. It is
@@ -579,7 +591,7 @@ sudo systemctl reload caddy
 
 This is where the frontend bundle gets compiled. The first build takes 10-15 minutes because it has to install Python and Node dependencies and run the full webpack build, subsequent builds are faster thanks to layer caching.
 
-The build also installs the sandbox's Node.js packages (autk-db, from the tarball in `utk_curio/frontend/urban-workflows/vendor/autark/`, and autk-grammar) into `node_modules/` beside the repository's `package.json`; `curio.py start` runs `npm install` there on every start.
+The build also installs the sandbox's Node.js packages (autk-db and autk-grammar, from npm) into `node_modules/` beside the repository's `package.json`; `curio.py start` runs `npm install` there on every start.
 
 > [!WARNING]
 > **Always deploy with both compose files.** `docker-compose.yml` alone starts
@@ -766,6 +778,18 @@ same content on the right side, and the dataflow stays open.
 
 It has two tabs. **Status**, `/monitor`, shows:
 
+- **Status** - whether each outside service Curio relies on answers, in two
+  cards: **Curio's services** (Language models, Web search, OpenStreetMap
+  Overpass, OpenStreetMap Nominatim, Hugging Face) and **Discovery sources**,
+  one item for each host of the Discovery sources Curio ships, named by its
+  source, or by its host when it serves several. Each item reads **Online**;
+  **Offline**, with when it was last online; **Query issue**, when the site
+  answers but Curio cannot read the answer or it sends no results, with when
+  it last worked; **Waiting for the first check**; or **Not set up**
+  (Language models with no `--llm-endpoint-file`, Web search with no URL it
+  can ask). An item's hover card gives the reason (no answer, timed out, the
+  HTTP status, how many endpoints are offline), when it was last checked,
+  and what Curio uses it for.
 - **Deployment** - version, the requested and active isolation mode, the
   memory limit isolated nodes run under (**Node memory**: a cgroup limit, or
   the address-space cap and why), and which optional features are configured. Settings that have a value somebody chose
@@ -791,6 +815,26 @@ It has two tabs. **Status**, `/monitor`, shows:
   once, in the first area that holds it (users, then data).
 - **Recent errors** - the last failures from node executions, the sandbox, the
   backend, and the browser.
+
+The home process checks the status row's items once an hour, each check at
+most 15 seconds long:
+
+- **Language models**: each endpoint of `--llm-endpoint-file` lists its
+  models with its key, which spends no tokens.
+- **Web search**: one search, as the agents' web search asks it.
+- **OpenStreetMap Overpass**: its status page.
+- **OpenStreetMap Nominatim**: its status endpoint, in the place search's
+  slot of one request a second.
+- **Hugging Face**: a `HEAD` of one file of a model package Curio ships, with
+  no token. A gated repository's 401 or 403 reads Online.
+- **Each Discovery source**: its cheapest real request, such as a search for
+  one result or a listing of one key, read by the source's own code. A host
+  of several sources reads Online only when every one does.
+
+A start sends nothing until `/api/monitor` is first asked, then checks every
+hour from then on. The monitor page asks it when opened, and so do the
+[CI/CD](#optional-cicd-with-github-actions--tailscale) workflow's checks once
+a hosted stack is up. [Outbound requests](#outbound-requests) has the traffic.
 
 **Usage**, `/monitor/usage`, shows what this Curio did for the people using
 it, so a slowdown shows as it comes. A switch shows every chart and table of
@@ -844,7 +888,11 @@ names, `.curio/monitor` by default, readable by the backend's own account
 alone. Each backend process writes what it counted there at most a minute
 later, and when it stops. The home process counts the sessions seen after
 every 5 minutes, from the time each sign-in was last seen, and writes each
-start with its version. A deployment whose deploys delete `.curio` names a
+start with its version. The status row's states and times are kept there too,
+in `status.json`, so "last online" outlives a restart and a deploy; one that
+does not parse is set aside as `status.json.unreadable-<time>`, named in
+Recent errors, and a new one begun. A
+deployment whose deploys delete `.curio` names a
 folder outside it with `--monitor-dir`, as both hosted stacks do
 ([CI/CD](#optional-cicd-with-github-actions--tailscale)).
 
@@ -867,6 +915,12 @@ a key, or that has spaces, shows as `other`. `/api/monitor` names the search
 provider Curio's agents ask (`searchProvider`) by the host and port of
 `--agent-search-url`'s URL, an IP address when the URL names one, and never by
 the rest of the URL, which can hold a key.
+
+The status row names Curio's own services, and the Discovery sources Curio
+ships with their hosts, each with its state, its reason in fixed words and its
+times. It never shows the LLM endpoint's address, name or key, the search URL,
+or an error's text. Discovery sources an operator adds under
+`.curio/discovery/` are not in it.
 
 **The error log is the exception.** `GET /api/monitor/errors` returns raw,
 unredacted failures. Those
@@ -911,6 +965,8 @@ flooding it cannot push real errors out of the log.
 | A `docker compose` command stops on `env file .../.secrets/searxng.env not found` | The [web search](#web-search) overlay is in `COMPOSE_FILE` and the checkout has no key for it: make it (step 1). |
 | Nodes fail and you cannot see why | Open `/monitor`. The error log there holds the last failures with their tracebacks, and survives longer than `.curio/messages.log`, which is truncated on every launch. |
 | `/monitor` says the sandbox is unreachable | The sandbox process is down or not answering within 3s. The rest of the page stays current; check `docker compose logs curio`. |
+| `/monitor`'s status row says a service is **Offline** | It did not answer the last hourly check within 15 seconds, or answered with the HTTP status its hover card gives. Check that the server reaches the service; the row changes at the next check. For Language models, the card says how many endpoints of `--llm-endpoint-file` are offline, and an endpoint whose listing from an earlier check has not returned yet reads as timed out until it does. |
+| `/monitor`'s status row says a service has a **Query issue** | The service answers, but in a shape Curio cannot read, or with no results; for Language models, the endpoint lists no models. For a Discovery source, re-record the contract answers (`scripts/record_discovery_fixtures.py --only contracts`) and read the diff: its provider needs the change. |
 
 ## Security checklist
 

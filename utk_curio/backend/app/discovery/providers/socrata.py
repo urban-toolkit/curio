@@ -16,7 +16,7 @@ from __future__ import annotations
 import json
 import re
 
-from utk_curio.backend.app.discovery.domain.errors import ProviderError, ResourceNotFound
+from utk_curio.backend.app.discovery.domain.errors import NoResults, ProviderError, ResourceNotFound
 from utk_curio.backend.app.discovery.domain.parameters import ParameterError
 from utk_curio.backend.app.discovery.domain.resource import (
     DownloadTarget,
@@ -98,20 +98,39 @@ class SocrataProvider(BaseProvider):
     type = "socrata"
     resource_id_re = RESOURCE_ID_RE
 
-    def search(self, query: SearchQuery) -> SearchPage:
-        limit = max(1, min(int(query.limit or 20), 50))
-        offset = _offset(query.cursor)
-        url = (
+    def _catalog_url(self, limit: int, offset: int) -> str:
+        return (
             f"{self.base}/api/catalog/v1"
             f"?search_context={self.q(_host_of(self.base))}"
             f"&only=dataset&limit={limit}&offset={offset}"
         )
-        if query.text.strip():
-            url += f"&q={self.q(query.text.strip())}"
-        payload = _json(self.transport.json_get(url))
+
+    def _results_of(self, payload) -> list:
+        """The result list of a catalog search's answer, as :meth:`search`
+        and :meth:`check` read it."""
         results = payload.get("results") if isinstance(payload, dict) else None
         if not isinstance(results, list):
             raise ProviderError(f"{self.manifest.name} returned no result list")
+        return results
+
+    def check(self) -> None:
+        """The catalog search for one dataset, read as :meth:`search` reads
+        it: :class:`NoResults` when it holds none, ``ProviderError`` when its
+        first row is not one this provider can offer."""
+        results = self._results_of(_json(self.transport.json_get(self._catalog_url(1, 0))))
+        if not results:
+            raise NoResults(f"{self.manifest.name} listed no dataset")
+        if self._row(results[0]) is None:
+            raise ProviderError(f"{self.manifest.name} listed a dataset with no id this provider reads")
+
+    def search(self, query: SearchQuery) -> SearchPage:
+        limit = max(1, min(int(query.limit or 20), 50))
+        offset = _offset(query.cursor)
+        url = self._catalog_url(limit, offset)
+        if query.text.strip():
+            url += f"&q={self.q(query.text.strip())}"
+        payload = _json(self.transport.json_get(url))
+        results = self._results_of(payload)
 
         rows = []
         for entry in results:

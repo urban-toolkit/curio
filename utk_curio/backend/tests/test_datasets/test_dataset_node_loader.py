@@ -152,6 +152,27 @@ def test_parquet_loader_restores_object_columns_via_sidecar(tmp_path, monkeypatc
     assert result["payload"].tolist()[1] == ["y", "z"]
 
 
+def test_parquet_loader_decodes_each_column_by_its_name_in_the_file(tmp_path, monkeypatch):
+    """The decode record names each column by its name in the file: the
+    label ``0`` is the column ``"0"``, and ``status`` beside ``Status`` is
+    the column ``"status_1"``. The loader found the columns by their labels,
+    so it left two of the three columns as JSON text, where
+    ``curio_load_data`` decodes all three."""
+    import pandas as pd
+
+    from utk_curio.sandbox.util import parsers
+
+    monkeypatch.setattr(parsers, "_shared_data_dir", lambda: tmp_path)
+    frame = pd.DataFrame([[{"k": 1}, {"k": 2}, {"k": 3}]], columns=[0, "Status", "status"])
+    filename = parsers.save_dataset_parquet(frame, "dataframe")
+    assert filename is not None
+
+    result = _run_loader(loader_snippet("parquet", str(tmp_path / filename)))
+
+    assert list(result.columns) == [0, "Status", "status"]
+    assert result.iloc[0].tolist() == [{"k": 1}, {"k": 2}, {"k": 3}]
+
+
 def _write_bundle(tmp_path, parts):
     """Materialize a bundle dir (``data/bundle.json`` + ``data/parts/*``)."""
     dataset_dir = tmp_path / "computed.node_x@1"

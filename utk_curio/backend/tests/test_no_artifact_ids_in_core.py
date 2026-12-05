@@ -52,7 +52,6 @@ SKIPPED_DIRS = {
     "utk_curio/backend/tests",
     "utk_curio/sandbox/tests",
     "utk_curio/frontend/urban-workflows/src/tests",
-    "utk_curio/frontend/urban-workflows/vendor",
     # A pip build's copy of the catalogs.
     "utk_curio/_shipped",
 }

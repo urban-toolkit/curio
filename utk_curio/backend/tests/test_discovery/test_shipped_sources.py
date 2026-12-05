@@ -300,6 +300,6 @@ def test_the_ci_container_is_pointed_at_the_recorded_corpus(compose: str):
     text = _packaging_file(compose)
     assert f"CURIO_DISCOVERY_FIXTURES={in_image}" in text, (
         f"{compose} does not point the container at {in_image} - the Discovery Catalog e2e "
-        "specs there would reach live portals (they skip instead, so the only "
-        "symptom is lost coverage)"
+        "specs there would reach live portals (their check of the corpus fails "
+        "them instead)"
     )

@@ -75,7 +75,7 @@ each road's `sunlight` under its feature's `compute`, so the document names it `
 "compute": [
   {
     "dataRef": "back_bay_roads", "workspace": "boston",
-    "attributes": { "seg": "geometry.coordinates" },
+    "attributes": { "seg": "geometry" },
     "uniforms": {
       "bld_height": { "fromFeature": { "layer": "back_bay_buildings", "iterate": "batched",
                                        "path": "properties.height", "required": true } },

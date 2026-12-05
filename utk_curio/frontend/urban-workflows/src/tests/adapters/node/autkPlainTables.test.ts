@@ -19,7 +19,7 @@
 jest.mock("../../../services/api", () => ({ fetchData: (...a: any[]) => mockFetchData(...a) }));
 jest.mock("@urban-toolkit/autk-db", () => ({
   DEFAULT_WORKSPACE_NAME: "autk",
-  DEFAULT_WORKSPACE_COORDINATE_FORMAT: "EPSG:3395",
+  DEFAULT_WORKSPACE_CRS: "EPSG:3395",
   AutkDb: function AutkDb() { return new mockPlainTablesDb(); },
 }), { virtual: true });
 
@@ -113,7 +113,7 @@ async function runInSandbox(sources: any[]): Promise<any[]> {
   // in this file to a generator, whose constructor is plain Function.
   const AsyncFunction = new Function("return (async () => {}).constructor")();
   return new AsyncFunction(
-    "AutkDb", "DEFAULT_WORKSPACE_COORDINATE_FORMAT", "createDataAdapter", "enterWorkspace", "tableKey", body,
+    "AutkDb", "DEFAULT_WORKSPACE_CRS", "createDataAdapter", "enterWorkspace", "tableKey", body,
   )(mockPlainTablesDb, "EPSG:3395", createDataAdapter, enterWorkspace, tableKey);
 }
 

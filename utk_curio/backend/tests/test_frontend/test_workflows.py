@@ -41,8 +41,8 @@ from .utils import (
     assert_editor_panes_clear_of_markers,
     assert_in_view,
     assert_raster_darkest_in,
-    _assert_legend_reads,
-    _assert_legend_title,
+    assert_map_menu_without_legend,
+    assert_map_scale,
     at_fraction,
     bar_boxes,
     brush_area,
@@ -2090,8 +2090,9 @@ class TestWorkflowCanvas:
         problem labels in the Loop's box, and its Autark data node bins them,
         the table of its input, into a heatmap whose cells count the labels
         within about 100 m of their center. The map draws the counts in reds:
-        its legend, titled as its layer, runs from 0 to the greatest count, and
-        its darkest pixels lie in a cell that holds it. The Python step lists
+        its color scale, titled as its layer, runs from 0 to the greatest
+        count, and its darkest pixels lie in a cell that holds it; it shows its
+        layer menu and no legend (``showUi``). The Python step lists
         each cell that holds labels once, the most first: each count a whole
         number no greater than the labels kept, each mean severity on Project
         Sidewalk's scale, 1 to 3, where the labels have one, and empty where
@@ -2132,11 +2133,12 @@ class TestWorkflowCanvas:
         off_the_scale = [severity for severity in severities if not low <= severity <= high]
         assert severities and not off_the_scale, f"mean severities off Project Sidewalk's {low} to {high}: {off_the_scale}"
 
-        # The map's legend runs from no label to the greatest count, and the
-        # darkest of the map's pixels lie in a cell that holds it.
+        # The map's color scale runs from no label to the greatest count, and
+        # the darkest of the map's pixels lie in a cell that holds it. The map
+        # shows its layer menu and no legend.
         peak = cells[0]
-        _assert_legend_title(page, PROBLEM_MAP, title)
-        _assert_legend_reads(page, PROBLEM_MAP, (0, peak[PROBLEM_LABELS]))
+        assert_map_scale(page, PROBLEM_MAP, title, (0, peak[PROBLEM_LABELS]))
+        assert_map_menu_without_legend(page, PROBLEM_MAP)
         assert_raster_darkest_in(
             page, PROBLEM_MAP, rows, columns,
             [place for place, count in zip(places, counts) if count == counts[0]],

@@ -20,7 +20,7 @@ jest.mock("@urban-toolkit/autk-map", () => require("../../_support/autkComputeSt
 jest.mock("@urban-toolkit/autk-plot", () => require("../../_support/autkComputeStandIns").autkPlotModule, { virtual: true });
 jest.mock("@urban-toolkit/autk-db", () => ({
   AutkDb: function AutkDb(...a: any[]) { return mockAutkDb(...a); },
-  DEFAULT_WORKSPACE_COORDINATE_FORMAT: "EPSG:3395",
+  DEFAULT_WORKSPACE_CRS: "EPSG:3395",
   DEFAULT_WORKSPACE_NAME: "autk",
 }), { virtual: true });
 

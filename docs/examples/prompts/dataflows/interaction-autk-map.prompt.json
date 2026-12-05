@@ -4,7 +4,7 @@
   "version": 1,
   "source": {
     "path": "docs/examples/dataflows/interaction-autk-map.json",
-    "sha256": "a3aa9e8cb1eeb3371a446d2590e0d4e9f6b89ccf5a244c0402de5c39ea04afc5",
+    "sha256": "b36dc4b415ab167faa2a5ed896a5b30713bc90fc77a1931d6ee34c9edc5629d8",
     "walkthrough": null
   },
   "prompt": "Build three synthetic city-block squares around the Chicago Loop with a numeric value, route them through a fan-out, and render them on an Autark map coloured by that value.",

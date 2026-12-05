@@ -37,7 +37,7 @@
         "type": "curio.builtin/autk-grammar",
         "x": 645,
         "y": 0,
-        "content": "{\n  \"map\": {\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"park_area\",\n        \"getFnv\": \"sum.park_areas\",\n        \"colorMapInterpolator\": \"interpolateGreens\",\n        \"title\": \"Park area within about 500 m (m²)\"\n      },\n      {\n        \"dataRef\": \"park_areas\",\n        \"color\": \"#2ca02c\",\n        \"opacity\": 0.45,\n        \"title\": \"Parks\"\n      },\n      {\n        \"dataRef\": \"table_osm_roads\",\n        \"color\": \"#4d4d4d\",\n        \"title\": \"Roads\"\n      }\n    ]\n  }\n}",
+        "content": "{\n  \"map\": {\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"park_area\",\n        \"getFnv\": \"sum.park_areas\",\n        \"colorMapInterpolator\": \"interpolateGreens\",\n        \"title\": \"Park area within about 500 m (m²)\"\n      },\n      {\n        \"dataRef\": \"park_areas\",\n        \"color\": \"#2ca02c\",\n        \"opacity\": 0.45,\n        \"title\": \"Parks\"\n      },\n      {\n        \"dataRef\": \"table_osm_roads\",\n        \"color\": \"#4d4d4d\",\n        \"title\": \"Roads\"\n      }\n    ],\n    \"showUi\": {\n      \"legend\": false\n    }\n  }\n}",
         "out": "DEFAULT",
         "in": "DEFAULT",
         "goal": "Draw the park area within about 500 m under the parks and roads.",

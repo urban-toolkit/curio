@@ -495,7 +495,8 @@ export function inputTablesFrom(inputs: any, wanted: SectionInputTable[]): any[]
     });
 }
 
-// autk-db's `coordinateFormat` for a FeatureCollection, as utils/geoCrs
+// A GeoJSON source's `coordinateFormat` for a FeatureCollection, which
+// autk-grammar's data adapter hands autk-db as its `sourceCrs`, as utils/geoCrs
 // `detectCoordinateFormat` gives it: the EPSG code its `crs` names, else
 // EPSG:3395 when a coordinate of its first five features lies outside the
 // longitude and latitude ranges, else EPSG:4326. The sandbox's code loads an
@@ -621,7 +622,8 @@ export function loadableFeatures(features: any[]): { features: any[]; order: num
 // building is split into a row per part. A feature or a part that has an
 // `osm_id` keeps it. A layer from another source, the surface (the area's land,
 // no OpenStreetMap element) and a raster come back as they are; the input is
-// never changed. Both loaders hand their layers on through this one function:
+// never changed. Only properties are read and written, so a feature whose
+// geometry is null (autk-db's `getLayer` types one as possibly null) keeps it. Both loaders hand their layers on through this one function:
 // the sandbox's (compileDataSpecToAutkDbJs embeds its source) and the browser's
 // (loadSpecLayers). So that embedded source runs as it is, the body avoids what
 // loadableFeatures avoids, and `typeof` against "object", which the build
@@ -677,7 +679,8 @@ export function withOsmIds(table: { source?: string; type?: string } | null | un
 // downloads write their numbers by this rule and these keys (its Python twin,
 // discovery/domain/osm_values.py), and both run the cases of
 // autkOsmNumbers.cases.json. The surface, a raster and a layer from another
-// source come back as they are; the input is never changed. Both loaders hand
+// source come back as they are; the input is never changed. A feature whose
+// geometry is null keeps it, as in withOsmIds. Both loaders hand
 // their layers on through this one function, after withOsmIds, and so does a
 // compute step that reads a table back from its database
 // (autkComputeDatabase); the sandbox's code embeds its source, so the body
@@ -882,7 +885,7 @@ const __have = new Set(__tables.map((t) => tableKey(t.workspace, t.table.name))
 
 // The CRS of each workspace a document's `workspaces` sets, by its name, ''
 // for the default one: the CRS a table of that workspace is handed on in,
-// autk-db's DEFAULT_WORKSPACE_COORDINATE_FORMAT for any other. A workspace
+// autk-db's DEFAULT_WORKSPACE_CRS for any other. A workspace
 // written as the default's name is the default one.
 export function workspaceCrsOf(workspaces: unknown): Record<string, string> {
     const crs: Record<string, string> = {};
@@ -1061,7 +1064,7 @@ const __changed = ${JSON.stringify(sectionChangedTables(sources))};
     // The code's second import, the grammar's data entry's, written as a
     // string so no line of this module starts an import of its own.
     const dataEntryImport = `\nimport { ${fromDataEntry.join(', ')} } from '@urban-toolkit/autk-grammar/data';`;
-    return `import { AutkDb, DEFAULT_WORKSPACE_COORDINATE_FORMAT } from '@urban-toolkit/autk-db';${dataEntryImport}
+    return `import { AutkDb, DEFAULT_WORKSPACE_CRS } from '@urban-toolkit/autk-db';${dataEntryImport}
 const __sources = ${JSON.stringify(sources)};
 // The document's workspaces, set up before the first source loads, and the CRS
 // of each, which its tables are handed on in (workspaceCrsOf).
@@ -1103,7 +1106,7 @@ for (const source of ${wanted.length > 0 ? '__runs' : '__sources'}) {
     await __adapter.resolveSource(db, source);
     if (__grammarSources.includes(type)) {
       const __raster = await db.getRaster(rest.outputTableName);
-      const __crs = db.getWorkspaceConfiguration().coordinateFormat;
+      const __crs = db.getWorkspaceConfiguration().crs;
       const __envelope = __rasterEnvelope(__withRasterGrid(__raster, __crs), rest.outputTableName);
       // A raster in another workspace than the default one names it, as a
       // table does, so the node it is handed to loads it there.
@@ -1173,7 +1176,8 @@ ${wanted.length > 0 ? `${parts.skip}\n` : ''}  // An OpenStreetMap table a view 
     // loadGeojson('buildings') makes every row a building of its own, so each part
     // also carries, as a property, the building_id it came from. A part's
     // geometryIndex is autk-db's bookkeeping and is left out, and so is its id,
-    // which the part carries as its osm_id.
+    // which the part carries as its osm_id. A building or a part with no
+    // geometry (getLayer types one as possibly null) gives no row.
     const __exploded = [];
     for (const f of geojson.features) {
       const geom = f && f.geometry;
@@ -1204,7 +1208,7 @@ ${wanted.length > 0 ? `${parts.skip}\n` : ''}  // An OpenStreetMap table a view 
   // for one autk-db was handed in degrees and kept so (layerEpsg).
   if (geojson && typeof geojson === 'object') {
     geojson.crs = { type: 'name', properties: { name: 'urn:ogc:def:crs:EPSG::'
-      + __layerEpsg(geojson, workspace, __crsOf, DEFAULT_WORKSPACE_COORDINATE_FORMAT) } };
+      + __layerEpsg(geojson, workspace, __crsOf, DEFAULT_WORKSPACE_CRS) } };
   }
 ${parts.handOn}
 }

@@ -11,7 +11,7 @@
  * opens none of its own, so a render pass the GPU refused would count nothing.
  *
  * Every pass Curio runs, a map node's in the grammar's run (its grammar takes
- * ``checkedPasses`` as its ``wrapComputeAdapter``, autk-grammar 5.6.0) and a
+ * ``checkedPasses`` as its ``wrapComputeAdapter``, autk-grammar 5.7.0) and a
  * compute step's, goes through ``checkedPasses``: in error scopes on the
  * device, one pass at a time on the page, named by the table it writes when
  * it fails. A

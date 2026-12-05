@@ -1,8 +1,8 @@
 """The vendored Autark schema is the file its record names.
 
 ``scripts/sync_autk_schema.py`` copies the JSON Schema autk-grammar publishes,
-byte for byte, from its npm release or from the autk-grammar tarball the
-frontend installs from ``vendor/autark/``, and records where it came from.
+byte for byte, from its npm release or from a packed autk-grammar tarball in
+the repository, and records where it came from.
 These tests check the copy against that record offline; the scheduled
 ``autk-schema`` workflow runs the script's ``--check``, which fetches a
 recorded release again from npm and reads a recorded tarball in the checkout.
@@ -57,7 +57,7 @@ def test_the_record_is_what_the_script_writes():
 
 def test_the_copy_is_the_schema_of_the_grammar_the_frontend_installs():
     """The record names the autk-grammar the frontend's lockfile installs: its
-    release on npm, or the tarball in vendor/autark/, which then holds the copy
+    release on npm, or a tarball in the repository, which then holds the copy
     byte for byte. Moving the grammar without its schema fails here."""
     record = json.loads(RECORD.read_text(encoding="utf-8"))
     lockfile = json.loads((FRONTEND / "package-lock.json").read_text(encoding="utf-8"))

@@ -13,10 +13,11 @@ it from the start. A model that does not think is asked as before.
 
 The OpenAI-compatible stub (:class:`_Thinker`, on test_output_cap.py's
 server) thinks before each round's reply and counts its thinking against the
-request's cap as vLLM does. Anthropic and Gemini are fakes of their SDKs whose
-models think the same way: Claude 5 and later think by default, and Gemini 2.5
-and later count their thoughts against the cap. What a test checks is read as
-a value (``_outcome``), so a checkout without the fix fails at an assertion.
+request's cap as vLLM does. Anthropic is a fake of its SDK, and Gemini a fake
+of its API under its own SDK, over a mock transport, whose models think the
+same way: Claude 5 and later think by default, and Gemini 2.5 and later count
+their thoughts against the cap. What a test checks is read as a value
+(``_outcome``), so a checkout without the fix fails at an assertion.
 """
 
 from __future__ import annotations
@@ -41,7 +42,6 @@ from utk_curio.backend.tests.test_agents.test_output_cap import (
     WITH_ROOM,
     _attach,
     _ended,
-    _FinishReason,
     _last_turn,
     _message,
     _ModelServer,
@@ -360,66 +360,45 @@ class _Claude:
                                      NOT_GIVEN="NG")
 
 
-class _GeminiReply:
-    """A Gemini reply as google.generativeai 0.8.6 gives it: its parts, its
-    finish reason, its usage, and the SDK's text accessor, which raises on a
-    reply with no part."""
-
-    def __init__(self, text: str, reason, tokens: int):
-        parts = [types.SimpleNamespace(text=text)] if text else []
-        self.candidates = [types.SimpleNamespace(content=types.SimpleNamespace(parts=parts), finish_reason=reason)]
-        self.usage_metadata = types.SimpleNamespace(prompt_token_count=PROMPT, candidates_token_count=tokens,
-                                                    cached_content_token_count=None)
-
-    @property
-    def text(self) -> str:
-        parts = self.candidates[0].content.parts
-        if not parts:
-            raise ValueError("Invalid operation: The `response.text` quick accessor requires the response to "
-                             "contain a valid `Part`, but none were returned.")
-        return "".join(part.text for part in parts)
-
-
 class _Gemini:
-    """Gemini 2.5 and later as google.generativeai gives a turn of it: the
-    model thinks first, its thoughts counted against ``max_output_tokens``,
-    and the SDK Curio ships (0.8.6) shows nothing of them, so a reply the cap
-    cut while the model still thought has no part at all."""
+    """Gemini 2.5 and later as Gemini's API answers a turn of it, read by
+    Gemini's own SDK over a mock transport (``_support/gemini_transport.py``):
+    the model thinks first, its thoughts counted against
+    ``max_output_tokens`` and reported apart (``thoughtsTokenCount``), and a
+    request that asks for no thoughts is shown none of them, so a reply the
+    cap cut while the model still thought has no part at all. The usage
+    leaves out a count of 0, as Gemini's API does."""
 
     def __init__(self, thinking: int, reply: str):
         self.thinking = thinking
         self.reply = reply
         self.caps: list[int] = []
 
-    def _answer(self, cap: int) -> _GeminiReply:
+    def _answer(self, cap: int) -> dict:
+        from utk_curio.backend.tests._support import gemini_transport as gemini
+
         self.caps.append(cap)
         whole = _ThinkingModel.tokens_of(self.reply)
+        thought = min(cap, self.thinking)
         if cap < self.thinking + whole:
             written = max(0, cap - self.thinking)
-            return _GeminiReply(self.reply[:written * _ThinkingModel.CHARS], _FinishReason.MAX_TOKENS, written)
-        return _GeminiReply(self.reply, _FinishReason.STOP, whole)
+            text = self.reply[:written * _ThinkingModel.CHARS]
+            parts, reason, tokens = ([{"text": text}] if text else []), "MAX_TOKENS", written
+        else:
+            parts, reason, tokens = [{"text": self.reply}], "STOP", whole
+        counts = {"promptTokenCount": PROMPT, "candidatesTokenCount": tokens, "thoughtsTokenCount": thought}
+        return gemini.reply(*parts, finish=reason, usage={name: n for name, n in counts.items() if n})
 
-    def modules(self):
-        gemini = self
+    def serve(self, monkeypatch) -> None:
+        """Make each Gemini client answer as this model does, each request
+        by the cap it carries."""
+        from utk_curio.backend.tests._support import gemini_transport as gemini
 
-        class _Chat:
-            def send_message(self, message, stream=False, **kwargs):
-                reply = gemini._answer(kwargs["generation_config"]["max_output_tokens"])
-                return iter([reply]) if stream else reply
+        def _respond(request):
+            answer = self._answer(gemini.body(request)["generationConfig"]["maxOutputTokens"])
+            return gemini.stream_of(answer) if gemini.streamed(request) else gemini.answered(answer)
 
-        class _Model:
-            def __init__(self, model, system_instruction=None):
-                pass
-
-            def start_chat(self, history):
-                return _Chat()
-
-        fake = types.ModuleType("google.generativeai")
-        fake.configure = lambda api_key: None
-        fake.GenerativeModel = _Model
-        google = types.ModuleType("google")
-        google.generativeai = fake
-        return google, fake
+        gemini.send_to(monkeypatch, _respond)
 
 
 def _turn_on(cfg: ProviderConfig, path: str, usage: dict):
@@ -459,17 +438,18 @@ def test_claude_that_thinks_past_the_cap_gets_its_whole_reply(monkeypatch, path)
 @pytest.mark.parametrize("path", ["whole", "streamed"])
 def test_gemini_that_thinks_past_the_cap_gets_its_whole_reply(monkeypatch, path):
     """Gemini 2.5 and later count their thoughts against
-    ``max_output_tokens``: past the cap, the reply had no part, and reading
-    its text raised. A reply the cap cut before a word is asked again with
-    the room."""
+    ``max_output_tokens``: past the cap, the reply had no part, and with
+    google-generativeai reading its text raised. A reply the cap cut before
+    a word is asked again with the room, and both requests' tokens are
+    counted, their thoughts among them, which Gemini bills as output."""
     gemini = _Gemini(THOUGHT, REPLY)
-    google, fake = gemini.modules()
-    monkeypatch.setitem(sys.modules, "google", google)
-    monkeypatch.setitem(sys.modules, "google.generativeai", fake)
+    gemini.serve(monkeypatch)
     cfg = ProviderConfig(api_key="k", api_type="gemini", base_url="", model="gemini-2.5-pro")
-    outcome = _turn_on(cfg, path, {})
+    usage: dict = {}
+    outcome = _turn_on(cfg, path, usage)
     assert outcome == (REPLY, "STOP", WITH_ROOM), f"the turn of a Gemini that thinks ended with {outcome!r}"
     assert gemini.caps == [CAP, WITH_ROOM]
+    assert usage == _spent(CAP, THOUGHT + _ThinkingModel.tokens_of(REPLY))
 
 
 # -- the evaluations' record ----------------------------------------------------

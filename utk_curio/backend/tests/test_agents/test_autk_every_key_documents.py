@@ -1,7 +1,7 @@
 """The agents' document check takes every key a node runs.
 
 The documents of ``src/tests/fixtures/autk-every-key.json`` write every key of
-autk-grammar 5.5.1's maps, plots, compute passes, data sources and workspaces
+autk-grammar 5.7.2's maps, plots, compute passes, data sources and workspaces
 between them, and an Autark node runs each (``src/tests/adapters/node/autkEveryKey.test.tsx``
 and ``utk_curio/sandbox/tests/test_autk_server_data_keys.py``), and its
 ``checked`` documents write the rest, which this check alone runs: an update

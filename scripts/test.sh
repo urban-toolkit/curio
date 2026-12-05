@@ -89,6 +89,8 @@ while [[ $# -gt 0 ]]; do
 done
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# The recorded portal corpus every stack this script starts answers from.
+DISCOVERY_FIXTURES="$REPO_ROOT/utk_curio/backend/tests/test_discovery/fixtures"
 CURIO_PID=""
 SHARD_PIDS=()   # launchers of the extra backend+sandbox pairs (--parallel > 1)
 
@@ -231,6 +233,7 @@ start_extra_shards() {
       # A COPY, not an empty dir: the catalog tests assert the shipped datasets exist.
       cp -r "$REPO_ROOT/datasets/." "$CURIO_CATALOG_ROOT/"
       export CURIO_NO_OPEN=1 FLASK_USE_RELOADER=0 CURIO_DEV=1
+      export CURIO_DISCOVERY_FIXTURES="$DISCOVERY_FIXTURES"
       "$PYTHON" "$REPO_ROOT/curio.py" start backend --deploy --testing --with-examples \
         --backend-port "$BACKEND_PORT" --sandbox-port "$SANDBOX_PORT" \
         > "$CURIO_STATE_DIR/launch-backend.out" 2>&1 &
@@ -412,9 +415,13 @@ if [[ $USE_EXISTING -eq 0 ]]; then
   # it every E2E test errors in its autouse fixture on a bare 404. It also
   # puts the server on the test DB under .curio/test/, which is where the
   # suite already looks, and it is what lets --deploy run unisolated here.
+  # CURIO_DISCOVERY_FIXTURES: the Discovery Catalog answers from the recorded
+  # corpus, as in CI's compose files and the harness's own start
+  # (test_frontend/fixtures.py), so no spec reaches a live portal.
   set -m
   CURIO_NO_OPEN=1 FLASK_USE_RELOADER=0 CURIO_DEV=1 \
   CURIO_LAUNCH_CWD="$REPO_ROOT" \
+  CURIO_DISCOVERY_FIXTURES="$DISCOVERY_FIXTURES" \
     "$PYTHON" "$REPO_ROOT/curio.py" start --deploy --testing --with-examples \
       --backend-port "$BACKEND_PORT" --sandbox-port "$SANDBOX_PORT" \
       --frontend-port "$FRONTEND_PORT" &

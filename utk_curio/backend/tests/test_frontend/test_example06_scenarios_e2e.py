@@ -39,8 +39,9 @@ The first test drives the example as it ships:
    the rule writes from the two Roads nodes' layers, Twice as tall's minus
    Baseline's, the same roads in the same order with the same columns, types,
    values, shapes and coordinate system. The Autark map after the Sunlight
-   change node draws it, under the title "Sunlight change (minutes)", its
-   legend labelled -360, 0 and 360: a scale centered on no change.
+   change node draws it on a color scale titled "Sunlight change (minutes)",
+   labelled -360, 0 and 360: a scale centered on no change. It shows its layer
+   menu and no legend.
 5. A save and a reopen: the scenarios, their colours, the collapsed ones, the
    widgets and their values, the Map Editor node's code, which holds its edits,
    and the saved outputs come back.
@@ -80,12 +81,12 @@ from .test_scenario_drop_e2e import (
 from .test_scenarios_canvas_e2e import _box, _frame_box
 from .test_widget_tags_e2e import _open_tab, _panel
 from .utils import (
-    _assert_legend_reads,
-    _assert_legend_title,
     _COLOR_PIXELS_JS,
     _OUTPUT_ARTIFACT_JS,
     api_json,
     assert_autark_map_drawn,
+    assert_map_menu_without_legend,
+    assert_map_scale,
     assert_vega_canvas_rendered,
     close_scenario_details,
     close_scenario_drawer,
@@ -674,9 +675,9 @@ def test_example_06_compares_its_three_scenarios_in_the_canvas(
     baseline_roads = _rows(page, B_ROADS)
     frame_nodes(page, [DIFFERENCE, DIFFERENCE_MAP])
     assert_autark_map_drawn(page, DIFFERENCE_MAP, timeout=60000, attach_as="the sunlight change per road")
-    _assert_legend_title(page, DIFFERENCE_MAP, "Sunlight change (minutes)")
     low, high = CHANGE_RANGE
-    _assert_legend_reads(page, DIFFERENCE_MAP, (low, (low + high) / 2, high))
+    assert_map_scale(page, DIFFERENCE_MAP, "Sunlight change (minutes)", (low, (low + high) / 2, high))
+    assert_map_menu_without_legend(page, DIFFERENCE_MAP)
     # The Sunlight change node writes a layer with no layer name or type.
     written = _stored(page, DIFFERENCE)
     assert "metadata" not in written["data"], written["data"].get("metadata")

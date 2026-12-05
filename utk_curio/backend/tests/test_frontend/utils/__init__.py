@@ -135,6 +135,9 @@ from .interactions import (  # noqa: F401
     _LIT_MARKS_JS,
     lit_marks,
     lit_labels,
+    autark_bars,
+    bars_read,
+    wait_for_bars_lit,
     changed_pixels,
     save_interaction_frame,
 )
@@ -291,6 +294,8 @@ from .node_drawings import (  # noqa: F401
     _assert_legend_title,
     MINUS_SIGN,
     _assert_legend_reads,
+    assert_map_scale,
+    assert_map_menu_without_legend,
 )
 from .webgpu import (  # noqa: F401
     PROBE_JS,
@@ -309,6 +314,7 @@ from .offline_install import (  # noqa: F401
     stage_wheelhouse,
     library_installed,
     restore_wheelhouse,
+    offline_libraries,
     planted_package_files,
     plant_catalog_package,
     remove_catalog_package,

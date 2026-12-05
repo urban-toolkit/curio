@@ -1,5 +1,5 @@
 /**
- * Every key of autk-grammar 5.4.0's maps, plots, compute passes and
+ * Every key of autk-grammar 5.7.2's maps, plots, compute passes and
  * workspaces, as a node runs it, from the documents of
  * fixtures/autk-every-key.json, on the tables an upstream Autark node hands
  * on: `lines`, in the default workspace and in `east`, and `towers`, buildings
@@ -8,9 +8,12 @@
  * - A map of every layer key, a map of OpenStreetMap elements in a workspace
  *   `workspaces` sets, a plot of every mark with every plot key and with every
  *   key of its colors, ticks, titles and selection, plots of every mark over
- *   one `colorMapRange`, and a map and a plot laid out and linked by every
- *   layout and link key: the node hands the grammar each key as the document
- *   writes it, whatever it adds (a plot's size, the tables it reads).
+ *   one `colorMapRange`, a map and a plot laid out and linked by every
+ *   layout and link key, a map over a `basemap` with a layer's own
+ *   `colorMapCategoryColors`, plots of every mark of width `'auto'`, and maps
+ *   that hide their legend or their layer menu alone (a `showUi` object): the
+ *   node hands the grammar each key as the document writes it, whatever it
+ *   adds (a plot's size, the tables it reads).
  * - A compute step's GPGPU and render passes with every pass key: they run
  *   through autk-grammar's own compute code, the build the app bundles, and
  *   reach a stand-in autk-compute that records each dispatch
@@ -42,7 +45,7 @@ jest.mock('@urban-toolkit/autk-core', () => require('../../_support/autkComputeS
 jest.mock('@urban-toolkit/autk-map', () => require('../../_support/autkComputeStandIns').autkMapModule, { virtual: true });
 jest.mock('@urban-toolkit/autk-plot', () => require('../../_support/autkComputeStandIns').autkPlotModule, { virtual: true });
 jest.mock('@urban-toolkit/autk-db', () => ({
-  DEFAULT_WORKSPACE_COORDINATE_FORMAT: 'EPSG:3395',
+  DEFAULT_WORKSPACE_CRS: 'EPSG:3395',
   DEFAULT_WORKSPACE_NAME: 'autk',
 }), { virtual: true });
 

@@ -156,7 +156,7 @@ def test_example_06s_loader_runs_on_the_server_as_the_browser_runs_it(client, us
     (load,) = sandbox.bodies("/execJs")
     assert load["code"] == compile_data_spec(_node_content(dataflow, "whatif-data"))
     assert load["code"].startswith(
-        "import { AutkDb, DEFAULT_WORKSPACE_COORDINATE_FORMAT } from '@urban-toolkit/autk-db';"
+        "import { AutkDb, DEFAULT_WORKSPACE_CRS } from '@urban-toolkit/autk-db';"
     )
     assert '"pbfFileUrl":"__CURIO_BACKEND_URL__/file/docs/examples/data/back_bay.osm.pbf"' in load["code"]
     assert f"const __expectedTables = {json.dumps(BACK_BAY_LAYERS, separators=(',', ':'))};" in load["code"]
@@ -205,7 +205,7 @@ def test_example_34s_loader_builds_its_heatmap_on_the_server_as_the_browser_does
     (load,) = sandbox.bodies("/execJs")
     assert load["code"] == compile_data_spec(_node_content(dataflow, "park-access-data"))
     assert load["code"].splitlines()[:2] == [
-        "import { AutkDb, DEFAULT_WORKSPACE_COORDINATE_FORMAT } from '@urban-toolkit/autk-db';",
+        "import { AutkDb, DEFAULT_WORKSPACE_CRS } from '@urban-toolkit/autk-db';",
         "import { createDataAdapter } from '@urban-toolkit/autk-grammar/data';",
     ]
     assert '"pbfFileUrl":"__CURIO_BACKEND_URL__/file/docs/examples/data/lower_mnt.osm.pbf"' in load["code"]
@@ -240,7 +240,7 @@ def _niteroi_load(client, token, sandbox, example, prefix):
     (load,) = sandbox.bodies("/execJs")
     assert load["code"] == compile_data_spec(_node_content(dataflow, f"{prefix}-data"))
     assert load["code"].splitlines()[:2] == [
-        "import { AutkDb, DEFAULT_WORKSPACE_COORDINATE_FORMAT } from '@urban-toolkit/autk-db';",
+        "import { AutkDb, DEFAULT_WORKSPACE_CRS } from '@urban-toolkit/autk-db';",
         "import { createDataAdapter } from '@urban-toolkit/autk-grammar/data';",
     ]
     assert NITEROI_EXTRACT in load["code"]
@@ -559,7 +559,7 @@ def test_a_load_in_a_workspace_runs_on_the_server_and_a_python_node_reads_it(
     (load,) = sandbox.bodies("/execJs")
     assert load["code"] == compile_data_spec(content)
     assert load["code"].splitlines()[:2] == [
-        "import { AutkDb, DEFAULT_WORKSPACE_COORDINATE_FORMAT } from '@urban-toolkit/autk-db';",
+        "import { AutkDb, DEFAULT_WORKSPACE_CRS } from '@urban-toolkit/autk-db';",
         "import { createDataAdapter, enterWorkspace, tableKey } from '@urban-toolkit/autk-grammar/data';",
     ]
     assert 'const __expectedTables = ["east/readings","east/density"];' in load["code"]

@@ -78,10 +78,10 @@ jest.mock("@urban-toolkit/autk-db", () => {
             return this.tables.get(name)!.collection;
         }
         getWorkspaceConfiguration() {
-            return { coordinateFormat: "EPSG:3395" };
+            return { crs: "EPSG:3395" };
         }
     }
-    return { AutkDb, DEFAULT_WORKSPACE_COORDINATE_FORMAT: "EPSG:3395", DEFAULT_WORKSPACE_NAME: "autk" };
+    return { AutkDb, DEFAULT_WORKSPACE_CRS: "EPSG:3395", DEFAULT_WORKSPACE_NAME: "autk" };
 }, { virtual: true });
 
 jest.mock("@urban-toolkit/autk-map", () => {
@@ -90,7 +90,12 @@ jest.mock("@urban-toolkit/autk-map", () => {
         renderInfo: Record<string, Record<string, unknown>> = {};
         events = { on: () => undefined, off: () => undefined };
         style = { setPredefinedStyle: () => undefined };
-        layerManager = { searchByLayerId: () => null };
+        // autk-grammar 5.7.0 draws only a layer the map finds once it loaded it.
+        layerManager = {
+            searchByLayerId: (id: string) => (id in this.types ? { layerRenderInfo: this.renderInfo[id] } : null),
+        };
+        // autk-grammar 5.7.2 configures the map's WebGPU context again just before it draws.
+        renderer = { configureContext: () => undefined };
         constructor() {
             mockMaps.push(this);
         }
@@ -106,7 +111,7 @@ jest.mock("@urban-toolkit/autk-map", () => {
         updateThematic() {}
         draw() {}
     }
-    return { AutkMap, MapEvent: { PICKING: "picking" } };
+    return { AutkMap, MapEvent: { CLICK: "click" } };
 }, { virtual: true });
 
 jest.mock("@urban-toolkit/autk-plot", () => ({

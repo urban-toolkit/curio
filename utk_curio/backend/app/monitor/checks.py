@@ -1,0 +1,242 @@
+"""What /monitor's status row shows, and how each of its items is checked;
+``status.py`` runs the checks every hour and keeps what they found.
+
+The row's first items are Curio's own services, this module's list; the rest
+are the Discovery sources Curio ships, one item per host, which the Discovery
+Catalog lists (``discovery/application/source_checks.py``), so no code names
+a source. A shipped source on the host of one of Curio's own services joins
+that service's item: the Overpass instance OpenStreetMap's loads ask,
+Nominatim, and Hugging Face, whose host is the one a shipped model package
+downloads its weights from (``packages``' ``fetched_weights_probe_url``).
+
+- **Language models** (``llm``): each endpoint of ``--llm-endpoint-file``
+  asked for its models, all at once, with no retry and no token spent
+  (``agents``' ``model_listing_outcome``), on one listing thread per
+  endpoint at most (:func:`check_language_models`). With several, Offline
+  says how many are offline. Not set up without the file.
+- **Web search** (``web_search``): one search, as the agents' web.search asks
+  and reads it. Not set up when web.search can ask no URL.
+- **OpenStreetMap Overpass** (``overpass``): its status page.
+- **OpenStreetMap Nominatim** (``nominatim``): its status endpoint, in the
+  place search's one-per-second slot.
+- **Hugging Face** (``hugging_face``): a HEAD of one file a shipped model
+  package names, with no token, following no redirect (:func:`check_hugging_face`).
+  Left out when no shipped package downloads weights.
+
+Every check runs within ``service_checks.CHECK_SECONDS``, sends Curio's user
+agent, and says what it found in the codes of ``common/service_checks.py``.
+:func:`plan` is the only way to the network's checks, and it refuses under
+``--testing``, so no CI stack and no test reaches an outside site; every
+check takes its transport or its requests as an argument, which a test fills
+with fakes.
+"""
+
+from __future__ import annotations
+
+import functools
+import logging
+import threading
+import time
+from dataclasses import dataclass, field
+from typing import Callable
+from urllib.parse import urlsplit
+
+from utk_curio.backend.app.agents import service as agents_service
+from utk_curio.backend.app.agents.infrastructure import egress
+from utk_curio.backend.app.common import service_checks
+from utk_curio.backend.app.common.service_checks import Outcome
+from utk_curio.backend.app.discovery import service as discovery_service
+from utk_curio.backend.app.packages import service as packages_service
+
+log = logging.getLogger(__name__)
+
+LANGUAGE_MODELS = "llm"
+WEB_SEARCH = "web_search"
+OVERPASS = "overpass"
+NOMINATIM = "nominatim"
+HUGGING_FACE = "hugging_face"
+#: Curio's own services, in the row's order.
+CORE = (LANGUAGE_MODELS, WEB_SEARCH, OVERPASS, NOMINATIM, HUGGING_FACE)
+
+#: The row's two groups: Curio's own services, and the Discovery sources.
+CURIO = "curio"
+DISCOVERY = "discovery"
+
+#: How long past its own limit an endpoint's listing is waited for: an SDK's
+#: timeout bounds each of its waits, not the whole listing, which several
+#: pages or an answer that trickles in can make longer, so a listing still
+#: running then is let go, as timed out.
+LISTING_GRACE_SECONDS = 5
+
+#: Each endpoint's listing thread, by the endpoint's place in the endpoint
+#: file, never by its key. A listing past its wait is let go, not stopped:
+#: while it runs, its endpoint reads timed out and no round starts another,
+#: so an endpoint whose connection hangs holds one thread, not one more each
+#: hour.
+_listings: dict[int, threading.Thread] = {}
+_listings_lock = threading.Lock()
+
+#: Hugging Face's answers to a request with no token that say it answers:
+#: a gated or private repository's.
+_REFUSED_WITHOUT_A_TOKEN = (401, 403)
+
+
+class ChecksRefused(RuntimeError):
+    """Checks asked for under ``--testing``, whose stacks and tests reach no
+    outside site."""
+
+
+@dataclass(frozen=True)
+class Item:
+    """One item of the row: its id, its group, the name it shows (a
+    Discovery item's, its source's or its host; the page names Curio's own
+    by their ids), the shipped sources it stands for, and whether it is set
+    up."""
+
+    id: str
+    group: str
+    name: str | None = None
+    sources: tuple[str, ...] = ()
+    set_up: bool = True
+    #: A Discovery item's sources, which its check asks.
+    source_item: object = field(default=None, repr=False, compare=False)
+
+
+def roster() -> list[Item]:
+    """The row's items, in order: Curio's own services, then the Discovery
+    items by name. Reads the shipped manifests and this Curio's settings;
+    sends nothing."""
+    probe = packages_service.fetched_weights_probe_url()
+    core_hosts = {
+        OVERPASS: _host(discovery_service.overpass_base()),
+        NOMINATIM: _host(discovery_service.place_search_base()),
+        HUGGING_FACE: _host(probe) if probe else "",
+    }
+    discovery = discovery_service.status_roster(core_hosts)
+    items = [
+        Item(LANGUAGE_MODELS, CURIO, set_up=bool(agents_service.deployment_endpoint_configs())),
+        Item(WEB_SEARCH, CURIO, set_up=agents_service.search_provider() is not None),
+        Item(OVERPASS, CURIO, sources=discovery.joined.get(OVERPASS, ())),
+        Item(NOMINATIM, CURIO, sources=discovery.joined.get(NOMINATIM, ())),
+    ]
+    if probe:
+        items.append(Item(HUGGING_FACE, CURIO, sources=discovery.joined.get(HUGGING_FACE, ())))
+    items.extend(
+        Item(each.host, DISCOVERY, name=each.name, sources=each.sources, source_item=each)
+        for each in discovery.items
+    )
+    return items
+
+
+def plan(items: list[Item]) -> list[tuple[Item, Callable[[], Outcome]]]:
+    """Each item of *items* that is set up, with the check that asks its
+    service on the network. Raises :class:`ChecksRefused` under
+    ``--testing``."""
+    from utk_curio.backend.config import _is_testing
+
+    if _is_testing():
+        raise ChecksRefused("the status row's checks never run under --testing")
+    seconds = service_checks.CHECK_SECONDS
+    transport = discovery_service.status_transport()
+    probe = packages_service.fetched_weights_probe_url()
+    checks: dict[str, Callable[[], Outcome]] = {
+        LANGUAGE_MODELS: lambda: check_language_models(
+            agents_service.deployment_endpoint_configs(), listing=agents_service.model_listing_outcome,
+            seconds=seconds,
+        ),
+        WEB_SEARCH: lambda: agents_service.web_search_outcome(seconds=seconds, request_fn=None, resolver=None),
+        OVERPASS: lambda: discovery_service.check_overpass(transport),
+        NOMINATIM: lambda: discovery_service.check_place_search(transport),
+    }
+    if probe:
+        checks[HUGGING_FACE] = lambda: check_hugging_face(probe, seconds=seconds, request_fn=None, resolver=None)
+    planned = []
+    for item in items:
+        if not item.set_up:
+            continue
+        if item.group == DISCOVERY:
+            planned.append((item, functools.partial(discovery_service.check_status_item, item.source_item, transport)))
+        elif item.id in checks:
+            planned.append((item, checks[item.id]))
+    return planned
+
+
+def check_language_models(configs, *, listing: Callable[..., Outcome], seconds: float) -> Outcome:
+    """Each endpoint of *configs* asked for its models through *listing*
+    (``model_listing_outcome``), all at once, each within *seconds*. With one
+    endpoint, its outcome; with several, Offline when any is offline, saying
+    how many of how many, else the worst of them. An endpoint whose listing
+    has not returned :data:`LISTING_GRACE_SECONDS` past *seconds* reads timed
+    out, and so does one whose listing of an earlier round still runs: it is
+    not asked again until that listing ends (:data:`_listings`)."""
+    outcomes: list[Outcome | None] = [None] * len(configs)
+
+    def ask(number: int, config) -> None:
+        try:
+            outcomes[number] = listing(config, seconds=seconds)
+        except Exception as exc:  # noqa: BLE001 - its kind alone is logged, never its text
+            log.warning("An LLM endpoint's status check failed with %s", type(exc).__name__)
+            outcomes[number] = service_checks.offline(service_checks.NO_ANSWER)
+
+    started: list[threading.Thread] = []
+    with _listings_lock:
+        for number, config in enumerate(configs):
+            running = _listings.get(number)
+            if running is not None and running.is_alive():
+                # Still asking since an earlier round: timed out, and no
+                # second thread for it.
+                continue
+            thread = threading.Thread(target=ask, args=(number, config), name="monitor-llm-check", daemon=True)
+            _listings[number] = thread
+            thread.start()
+            started.append(thread)
+    until = time.monotonic() + seconds + LISTING_GRACE_SECONDS
+    for thread in started:
+        thread.join(max(0.0, until - time.monotonic()))
+    found = [outcome or service_checks.offline(service_checks.TIMED_OUT) for outcome in outcomes]
+    if len(found) == 1:
+        return found[0]
+    failed = sum(1 for outcome in found if outcome.state == service_checks.OFFLINE)
+    if failed:
+        return service_checks.offline(service_checks.ENDPOINTS, failed=failed, of=len(found))
+    return service_checks.worst(found)
+
+
+def reset() -> None:
+    """Forget the endpoints' listing threads. For tests only: a listing one
+    test let go is no other test's."""
+    with _listings_lock:
+        _listings.clear()
+
+
+def check_hugging_face(url: str, *, seconds: float, request_fn, resolver) -> Outcome:
+    """A HEAD of *url*, one file a model package Curio ships names, within
+    *seconds*, with no token and following no redirect. Online when Hugging
+    Face answers with a 2xx, a redirect, or 401 or 403, which a gated or
+    private repository answers a request with no token: the host answers all
+    the same, so a gate never reads Offline. Offline for no answer or any
+    other status. *request_fn* and *resolver* are ``egress.fetch``'s, None
+    for the network."""
+    try:
+        result = egress.fetch(
+            url,
+            method="HEAD",
+            headers={"User-Agent": service_checks.USER_AGENT},
+            deadline_s=seconds,
+            follow_redirects=False,
+            request_fn=request_fn,
+            resolver=resolver,
+        )
+    except Exception as exc:  # noqa: BLE001 - every failure is an outcome, read by its kind alone
+        return service_checks.network_outcome(exc)
+    if 200 <= result.status < 400 or result.status in _REFUSED_WITHOUT_A_TOKEN:
+        return service_checks.online()
+    return service_checks.offline(service_checks.HTTP_STATUS, http_status=result.status)
+
+
+def _host(url: str) -> str:
+    """*url*'s host, lowercase, or "" for none."""
+    try:
+        return (urlsplit(url).hostname or "").lower()
+    except ValueError:
+        return ""

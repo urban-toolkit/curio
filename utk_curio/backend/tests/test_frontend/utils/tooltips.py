@@ -38,8 +38,9 @@ _BOX_JS = r"""(selector) => {
 
 #: What a resting pointer must not be on: an element that shows a tooltip, a
 #: control, something to drag, an editor, a handle or a canvas.
-LOUD_SELECTOR = ('[data-tooltip], [title], [aria-describedby], button, a, input, select, textarea, '
-                 '[role="button"], [role="tab"], [draggable="true"], .monaco-editor, .react-flow__handle, canvas')
+LOUD_SELECTOR = ('[data-tooltip], [data-tooltip-content], [title], [aria-describedby], button, a, input, '
+                 'select, textarea, [role="button"], [role="tab"], [draggable="true"], .monaco-editor, '
+                 '.react-flow__handle, canvas')
 
 # A point on the canvas where the pointer rests on nothing that shows a
 # tooltip, away from the element *avoid* finds: the bare pane when some is in
