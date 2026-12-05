@@ -285,14 +285,18 @@ def _stage_artifact(art_id, scratch_dir, *, session_id, slot, saved_paths, read_
     if kind in ("list", "dict"):
         value = _read_json_artifact(v_str) if v_str else json.loads(v_json)
         name = f"{slot}.json"
-        (scratch_dir / name).write_text(
-            json.dumps(codec._json_safe_value(value), ensure_ascii=False,
-                       allow_nan=False),
-            encoding="utf-8",
-        )
+        _write_json(scratch_dir / name, value)
         return _json_spec(name, read_as), value
     return _stage_row(art_id, scratch_dir, kind, v_int, v_float, v_str, v_json, blob,
                       session_id=session_id, slot=slot), None
+
+
+def _write_json(path, value):
+    """Write *value* at *path* as valid JSON (``codec._json_safe_value``)."""
+    path.write_text(
+        json.dumps(codec._json_safe_value(value), ensure_ascii=False, allow_nan=False),
+        encoding="utf-8",
+    )
 
 
 def _stage_row(art_id, scratch_dir, kind, v_int, v_float, v_str, v_json, blob, *, session_id, slot):
@@ -360,20 +364,38 @@ def _stage_row(art_id, scratch_dir, kind, v_int, v_float, v_str, v_json, blob, *
 
 
 def stage_outputs_list(refs, scratch_dir, *, session_id=None, saved_paths=None):
-    """Stage the list of upstream references of a node with several inputs.
+    """Stage the elements of an ``outputs`` input.
 
-    ``/exec`` receives ``dataType == 'outputs'`` with a list of ``{'path': id}``
-    dicts (or bare ids). This is the entry point for that shape. Each is read
-    as one of several inputs (:data:`READ_AS_CIRCLE`), as in process.
+    ``/exec`` receives ``dataType == 'outputs'`` with a list (a node's several
+    inputs, or a Data Pool's several layers), and a persisted wrapper holds
+    one (:func:`read_outputs_wrapper`). Each element is read as in process
+    (``worker._resolve_outputs_elem``): one that names another output, a
+    ``{'path': id}`` dict or a bare id (``stored_inputs.is_ref``), as one of
+    several inputs (:data:`READ_AS_CIRCLE`); one the input holds itself, such
+    as the envelope of a layer a Data Pool hands on, as its value
+    (:func:`_stage_inline`).
     """
+    from utk_curio.sandbox.util.stored_inputs import is_ref, ref_name
+
+    scratch_dir = Path(scratch_dir)
     items = []
     for index, ref in enumerate(refs):
-        art_id = ref.get("path") if isinstance(ref, dict) else ref
-        items.append(
-            stage_input(art_id, scratch_dir, session_id=session_id, slot=f"in_{index}",
-                        saved_paths=saved_paths, read_as=READ_AS_CIRCLE)
-        )
+        slot = f"in_{index}"
+        if is_ref(ref):
+            items.append(stage_input(ref_name(ref), scratch_dir, session_id=session_id, slot=slot,
+                                     saved_paths=saved_paths, read_as=READ_AS_CIRCLE))
+        else:
+            items.append(_stage_inline(ref, scratch_dir, slot=slot))
     return {"kind": "sequence", "container": "tuple", "items": items}
+
+
+def _stage_inline(value, scratch_dir, *, slot):
+    """The input spec of *value*, an element an ``outputs`` input holds
+    itself rather than naming a stored output: written as JSON, for the child
+    to read as the in-process path reads it (``stored_inputs.read_element``)."""
+    name = f"{slot}.json"
+    _write_json(scratch_dir / name, value)
+    return {"kind": "inline", "file": name}
 
 
 def read_outputs_wrapper(art_id, *, session_id=None):

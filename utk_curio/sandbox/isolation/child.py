@@ -524,6 +524,15 @@ def rebuild_input(spec, scratch_dir):
             return read_stored(value)
         return read_stored(value, lambda index, _elem: rebuild_input(refs[index], scratch_dir))
 
+    if kind == "inline":
+        # An element an 'outputs' input holds itself, such as the envelope of
+        # a layer a Data Pool hands on, read as the in-process path reads it
+        # (worker._resolve_outputs_elem).
+        from utk_curio.sandbox.util.stored_inputs import read_element
+
+        with open(os.path.join(scratch_dir, spec["file"]), encoding="utf-8") as handle:
+            return read_element(json.load(handle))
+
     if kind == "dataframe":
         import pandas as pd
         from utk_curio.sandbox.util import codec

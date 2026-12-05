@@ -58,6 +58,12 @@ class ProtocolError(ValueError):
 #                                      a node's one input whose wrapper names
 #                                      outputs, "refs" holds each one's spec,
 #                                      by its place in the wrapper
+#   {"kind": "inline", "file": "in_0.json"}
+#                                      an element an 'outputs' input holds
+#                                      itself rather than naming a stored
+#                                      output, such as the envelope of a layer
+#                                      a Data Pool hands on, read as
+#                                      stored_inputs.read_element reads it
 #   {"kind": "dataframe", "file": "in_0.parquet",
 #    "encoded_object_columns": [...], "frame_metadata": {"partLabel": ...}}
 #                                      the label only when it has one
