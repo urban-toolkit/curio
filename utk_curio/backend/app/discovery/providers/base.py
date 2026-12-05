@@ -17,6 +17,13 @@ hostile or merely broken portal response from steering a request:
    :func:`assert_on_base`, the same check ``packages/builder/deps.py`` holds
    its registry's URLs to. Redirects OFF the base are still fine - CDN-hosted
    files are normal - and each hop is re-checked by the address policy.
+
+A provider may also offer ``check()``: its cheapest real request, read by its
+own parser, which returns when the answer reads and raises otherwise
+(``NoResults`` when a request for one entry gets none). /monitor's status row
+asks it every hour (``application/source_checks.py``); a source whose
+provider has none is left out of the row. A storage provider (``s3``) and a
+service (``overture``) offer it the same way.
 """
 
 from __future__ import annotations

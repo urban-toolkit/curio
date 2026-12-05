@@ -94,6 +94,35 @@ def _serve_files_like_the_backend():
         thread.join()
 
 
+@contextlib.contextmanager
+def _home_seeded_with_duckdb_extensions(**env):
+    """A HOME of the test's own, filled from Curio's copy of DuckDB's
+    extensions, yielding its path. *env* is set beside ``HOME``.
+
+    autk-db's ``init()`` installs DuckDB's spatial extension, which Node's
+    duckdb-wasm reads from ``~/.duckdb`` and downloads from
+    extensions.duckdb.org when it is not there. ``HOME`` and ``Path.home``
+    name this folder while the test runs, and it is seeded as a launch seeds
+    the HOME its servers run under (``dependencies.seed_duckdb_extensions``),
+    so no test downloads it. The seed is checked before Node runs, so one that
+    failed quietly cannot pass on a warm cache.
+    """
+    from pathlib import Path
+
+    from utk_curio.cli import dependencies
+
+    with tempfile.TemporaryDirectory() as home:
+        with unittest.mock.patch.dict(os.environ, {'HOME': home, **env}), \
+                unittest.mock.patch.object(Path, 'home', lambda: Path(home)):
+            dependencies.seed_duckdb_extensions()
+            seeded = list((Path(home) / '.duckdb').rglob('spatial.duckdb_extension.wasm'))
+            assert seeded, (
+                f"no spatial.duckdb_extension.wasm under {home}/.duckdb after "
+                "dependencies.seed_duckdb_extensions(): Node would download it"
+            )
+            yield home
+
+
 class TestSandbox(unittest.TestCase):
 
     @classmethod
@@ -222,9 +251,10 @@ class TestSandbox(unittest.TestCase):
             "return out;"
         )
 
-        result = execute_js_code(
-            code, '', 'AUTK_GRAMMAR', '', launch_dir=_REPO_ROOT, session_id=None,
-        )
+        with _home_seeded_with_duckdb_extensions():
+            result = execute_js_code(
+                code, '', 'AUTK_GRAMMAR', '', launch_dir=_REPO_ROOT, session_id=None,
+            )
         self.assertEqual(result['stderr'], '', msg=result.get('stderr'))
         artifact_id = result['output']['path']
         self.assertNotEqual(artifact_id, '')
@@ -255,9 +285,6 @@ class TestSandbox(unittest.TestCase):
         then returns Node's stderr), so the code calls nothing beyond loadOsm
         and getLayer, which every autk-db has.
         """
-        from pathlib import Path
-
-        from utk_curio.cli import dependencies
         from utk_curio.sandbox.app.worker import execute_js_code, _worker_init
         from utk_curio.sandbox.util.parsers import load_from_duckdb
         _worker_init()
@@ -275,18 +302,12 @@ class TestSandbox(unittest.TestCase):
             "return { buildings: buildings.features.length };"
         )
 
-        with tempfile.TemporaryDirectory() as home, _serve_files_like_the_backend() as port:
-            env = {
-                'HOME': home,
-                'FLASK_BACKEND_HOST': '127.0.0.1',
-                'FLASK_BACKEND_PORT': str(port),
-            }
-            with unittest.mock.patch.dict(os.environ, env), \
-                    unittest.mock.patch.object(Path, 'home', lambda: Path(home)):
-                dependencies.seed_duckdb_extensions()
-                result = execute_js_code(
-                    code, '', 'AUTK_GRAMMAR', '', launch_dir=_REPO_ROOT, session_id=None,
-                )
+        with _serve_files_like_the_backend() as port, _home_seeded_with_duckdb_extensions(
+            FLASK_BACKEND_HOST='127.0.0.1', FLASK_BACKEND_PORT=str(port),
+        ):
+            result = execute_js_code(
+                code, '', 'AUTK_GRAMMAR', '', launch_dir=_REPO_ROOT, session_id=None,
+            )
 
         logs = '\n'.join(result['stdout'] + [result['stderr']])
         for symptom in ('TopologyException', 'union failed'):
@@ -375,10 +396,11 @@ class TestSandbox(unittest.TestCase):
         from utk_curio.sandbox.app.worker import execute_js_code, _worker_init
         _worker_init()
 
-        result = execute_js_code(
-            _CONTRACT_CHECK_JS.format(load_errors="['osm: undici assert(!this.paused)']"),
-            '', 'AUTK_GRAMMAR', '', launch_dir=_REPO_ROOT, session_id=None,
-        )
+        with _home_seeded_with_duckdb_extensions():
+            result = execute_js_code(
+                _CONTRACT_CHECK_JS.format(load_errors="['osm: undici assert(!this.paused)']"),
+                '', 'AUTK_GRAMMAR', '', launch_dir=_REPO_ROOT, session_id=None,
+            )
         self.assertIn('probe_missing', result['stderr'])
         self.assertIn('fewer table(s) than the spec asked for', result['stderr'])
         # The recorded reason travels with the failure - it is the only account
@@ -402,10 +424,11 @@ class TestSandbox(unittest.TestCase):
         from utk_curio.sandbox.util.parsers import load_from_duckdb
         _worker_init()
 
-        result = execute_js_code(
-            _CONTRACT_CHECK_JS.format(load_errors='[]'),
-            '', 'AUTK_GRAMMAR', '', launch_dir=_REPO_ROOT, session_id=None,
-        )
+        with _home_seeded_with_duckdb_extensions():
+            result = execute_js_code(
+                _CONTRACT_CHECK_JS.format(load_errors='[]'),
+                '', 'AUTK_GRAMMAR', '', launch_dir=_REPO_ROOT, session_id=None,
+            )
         self.assertEqual(result['stderr'], '', msg=result.get('stderr'))
         layers = load_from_duckdb(result['output']['path'], session_id=None)
         self.assertEqual([l['name'] for l in layers], ['probe_pts'])

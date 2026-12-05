@@ -182,6 +182,45 @@ its state (`MonitorDrawerProvider`), and only the shown tab's routes poll. The
 toolbar above both (Pause, Copy diagnostics, Download) speaks for the tab
 shown.
 
+The Status tab opens with the status row (`StatusRow`), `/api/monitor`'s
+`status`: whether each outside service Curio relies on answers.
+`monitor/checks.py` lists its items: Curio's own services (`llm`,
+`web_search`, `overpass`, `nominatim`, and `hugging_face` when a shipped model
+package downloads weights), then one item per host of the shipped Discovery
+sources (`discovery/application/source_checks.py`), sorted by name. That list
+leaves out a source whose every request needs a key, one with no fixed host, a
+local folder, an operator's own and one whose provider has no `check`; a source
+on the host of one of Curio's own services joins its item, and sources on one
+host share an item named by the host, so no code names a source. Each check
+runs within `CHECK_SECONDS` (15 s) with Curio's user agent and ends in the codes
+of `common/service_checks.py`: a state (`online`, `offline`, `query_issue`), a
+reason (`no_answer`, `timed_out`, `http_status`, `endpoints`, `unreadable`,
+`no_results`), and an HTTP status or how many endpoints of how many are offline,
+read from what failed by its kind and status, never from its text. The checks:
+each endpoint of `--llm-endpoint-file` lists its models, all at once, with no
+retry and no cached list (`agents`' `model_listing_outcome`); one web search
+through web.search's own request and reading (`web_search_outcome`);
+Overpass's status page; Nominatim's status endpoint, in the place search's
+slot; a `HEAD` of the file a shipped model package names
+(`packages`' `fetched_weights_probe_url`), with no token and following no
+redirect (`egress.fetch`'s `follow_redirects`), online for a 2xx, a redirect,
+401 or 403; and each Discovery source's provider's `check`. `monitor/status.py`
+runs a round every hour in the home process, on a timer `serve()` arms
+(`start`). On every start the first round runs when `/api/monitor` is first
+asked (`mark_visit`), which the deploy's checks do once a hosted stack is up.
+Under `--testing` none runs, and `checks.plan`, the only way to the network's
+checks, refuses. The language models' listings run on a thread per endpoint,
+and an endpoint whose listing of an earlier round still runs reads timed out
+and gets no second one. Each outcome goes to `status.json` in the monitor
+folder as its check ends, under the history lock, with when the item was last
+online, last checked and first checked; a check that raises leaves its item as
+it was, and a file that does not parse is set aside as the histories' are and
+a new one begun. The route reads the
+file at every request and never waits on a check, and a value the file holds
+that is not a code shows as none. The page says the codes in words in one place
+(`statusWords.ts`), the times in the browser's time zone; in the drawer
+(`compact`) the cards stack.
+
 The Usage tab (`MonitorUsage`, with its window switch, lines, deploy marks and
 tiles in `usageSeries.ts`) reads `GET /api/monitor/usage`: the rows
 `monitor/usage.py` keeps of five measures, each recorded once as it ends with
@@ -2999,7 +3038,7 @@ Every Python run has a folder of its own for the files it returns, named after t
 
 - **In process** (`worker.execute_code`) the code writes into the folder itself. A run that stores no output leaves no folder.
 - **In an isolated child** `curio_output_file` gives a flat name in the run's scratch directory, because a RASTER output must be flat-named there, and the child reports each name it gave (`outputFiles` in its result, `protocol._validate_output_files`). When the output is text naming one of those files, the parent moves that one file into the run's folder (`output_files.keep_named_file`): a plain regular file with one name, never a link, and a path value becomes the kept file's path. The store keeps a raster's file as it keeps any file-backed output.
-- **`curio_export(data, name, part=None)`** ([`sandbox/util/exports.py`](../utk_curio/sandbox/util/exports.py)), a Data Export node's code, writes a table as CSV (an index of its own as a column), a GeoDataFrame as GeoJSON, a raster as GeoTIFF (a GeoTIFF on disk copied as it is, any other raster through `rasterio.shutil.copy`), a tuple, list or dict that holds a table or a raster as one zip of its parts, and anything else as JSON, through `curio_output_file`, and returns the file's name. JSON refuses a frame, a raster or any object it cannot hold (`_json_default`), so none is written as its text. `part` writes the one part its label, key or position names (`bundle_zip.pick`). The name is made plain, `data_export` when empty, and ends in the format's extension: a name ending in another data format's (`trees.csv` for a GeoDataFrame) gets the format's in its place.
+- **`curio_export(data, name, part=None)`** ([`sandbox/util/exports.py`](../utk_curio/sandbox/util/exports.py)), a Data Export node's code, writes a table as CSV (an index of its own as its first columns, named as the page names them, `codec.index_column_names`), a GeoDataFrame as GeoJSON, a raster as GeoTIFF (a GeoTIFF on disk copied as it is, any other raster through `rasterio.shutil.copy`), a tuple, list or dict that holds a table or a raster as one zip of its parts, and anything else as JSON, through `curio_output_file`, and returns the file's name. JSON refuses a frame, a raster or any object it cannot hold (`_json_default`), so none is written as its text. `part` writes the one part its label, key or position names (`bundle_zip.pick`). The name is made plain, `data_export` when empty, and ends in the format's extension: a name ending in another data format's (`trees.csv` for a GeoDataFrame) gets the format's in its place.
 - **A zip of a bundle's parts** ([`sandbox/util/bundle_zip.py`](../utk_curio/sandbox/util/bundle_zip.py)) is the one writer of both `curio_export` and the Data Catalog's Export of a bundle, a live output of several parts and a layer group (`datasets/application/bundle_export.py`): each part through `exports.write`, in a temporary folder beside the zip, a JSON value in `bundle.json`, every member dated 1980-01-01. A part's label, which names its file, is `part_label`'s: `metadata["partLabel"]`, the dict key, the frame's `name`, then kind and place; the computed bundle installer labels parts with it too. `partLabel` is set on each frame by `catalog_helpers._read_bundle` and is the one key of a plain table's `metadata` the store keeps (`codec.kept_table_metadata`: `save_to_duckdb` and `load_from_duckdb`, the child's `serialize_output` and `rebuild_input`, staging's frame specs), as a geo table keeps its whole `metadata`, and the canvas envelope and `keep_layer_identity` keep the label beside the layer's name. Import reads such a zip back (`datasets/install/bundle_zip.py`) through `common/safe_archive.py` under Discovery's archive caps, under minted part names.
 - **The download.** A Data Export's Download asks the backend's `/output-file` by the output's artifact id; the backend relays it to the sandbox's `/output-file` under the session `_read_session` gives (`relay_output_file`, with `Content-Disposition` passed through), and a dashboard viewer's read goes through `/api/projects/<id>/dashboard/outputs/output-file` in the kept output's session. The sandbox (`output_files.named_file`) serves the file only when the output is text that this session may read (`parsers.session_may_read`) and names a file inside the folder of the run that made it, once every link on the way is followed: a plain name is a file in that folder, a path must resolve inside it. A Data Export is a sink (`_SINK_BEHAVIORS`, `NON_PRODUCING_BEHAVIORS`), so its output is never a saved output, and the dataflow's own output routes have no such read.
 - **Sweeps.** A run's folder goes with its output's row (`parsers.forget_made_before`, `parsers.forget_session_artifacts`), unless a remaining row names a file in it (a raster a later run returned again), and a folder no row was stored for goes once its time is past the cutoff. `describe_session_artifacts` counts a folder's bytes with its output.
@@ -3015,7 +3054,7 @@ A source's manifest declares the key it sends in its `auth` block: `secretId` na
 
 ### Providers
 
-A provider is one module in [`providers/`](../utk_curio/backend/app/discovery/providers/) implementing `DiscoveryProvider` (`providers/base.py`): `search`, `describe` and `download_url`. To add one:
+A provider is one module in [`providers/`](../utk_curio/backend/app/discovery/providers/) implementing `DiscoveryProvider` (`providers/base.py`): `search`, `describe` and `download_url`, and, for /monitor's status row, `check`: its cheapest real request, read by its own parser, which raises when the answer does not read (`NoResults` when a request for one entry gets none). A source whose provider has no `check` is not in the row ([API Settings and the Monitor](#api-settings-and-the-monitor)). To add one:
 
 1. Write the module, subclassing `BaseProvider`.
 2. Add its type to `PROVIDER_TYPES` (`domain/manifest.py`), to `PROVIDERS` (`providers/__init__.py`), and to the schema's `provider.type` enum.
@@ -3031,10 +3070,11 @@ Every provider keeps two invariants:
 Providers take their transport as a required constructor argument, so a missing fake is a `TypeError` rather than a request, and the suite-wide guard in [CONTRIBUTING.md § Tests do not reach the network](CONTRIBUTING.md#tests-do-not-reach-the-network) catches anything else.
 
 - `tests/test_discovery/fixtures/` is a corpus recorded from the live portals by `scripts/record_discovery_fixtures.py`. Socrata, CKAN and ArcGIS put the page size in the URL and the corpus is keyed on the exact URL, so the recorder searches with the app's `DEFAULT_SEARCH_LIMIT`.
-- `test_provider_contracts.py` (`@pytest.mark.contract`) hits the real portals in CI, asserts only the response shape, and skips on any unreachable, non-2xx or non-JSON answer.
+- `test_provider_contracts.py` asserts that each site's answer, as recorded in `fixtures/contracts/` (with its own index) by the recorder's `--only contracts`, still has the fields its provider reads. It reaches no site, and a recording that is missing, a non-2xx, not the document asked for or empty fails. A re-record is how a changed site is found: read the diff, then let CI run the checks on the new answers.
+- `test_source_checks.py` runs each provider's `check` and the status row's Discovery items on fake answers: Online, Offline by each kind of failure, and a Query issue when a field its parser reads is taken out or no entry comes. The contract recordings read Online, each handed to its check as the answer to the check's own request; Overture's check asks the very URL recorded, so it runs on the recordings themselves.
 - The Playwright specs drive the real backend against the corpus through `CURIO_DISCOVERY_FIXTURES`, which `docker-compose.ci.yml` and `docker-compose.ci-isolated.yml` set for the container.
 - OpenStreetMap downloads run autk-db in Node with its Overpass requests answered from `fixtures/overpass/`: made-up answers for Golf, Illinois, by name, and an empty one for the coastline autk-db asks for in every area (`overpass_mock.py`), and answers recorded for a box in Golf and a box across Chicago's Loop, gzipped.
-- Mapillary's answers (`fixtures/mapillary/`) are recorded with the auth header stripped, every image indexed to a synthetic file. Google Street View's (`fixtures/google-streetview/`) are written, not recorded, from the formats Google documents, by `scripts/write_streetview_fixtures.py` driving the real provider. Hugging Face models' (`fixtures/huggingface-models/`) are the Hub's real answers, every weights file indexed to a synthetic graph or file of the same shape. `test_provider_contracts.py` checks Mapillary live only when `CURIO_MAPILLARY_TOKEN` is set.
+- Mapillary's answers (`fixtures/mapillary/`) are recorded with the auth header stripped, every image indexed to a synthetic file. Google Street View's (`fixtures/google-streetview/`) are written, not recorded, from the formats Google documents, by `scripts/write_streetview_fixtures.py` driving the real provider. Hugging Face models' (`fixtures/huggingface-models/`) are the Hub's real answers, every weights file indexed to a synthetic graph or file of the same shape. `test_provider_contracts.py` checks Mapillary's search and thumbnail answers as recorded here, at the provider's own URLs.
 - Storage sources are tested on folders built in `tmp_path` and on `source.curio.example-storage@1`, whose files `scripts/build_example_storage.py` generates. That script also adds the resources the storage examples read to `datasets/data.curio.storage-*@1` through `StorageAcquire`, with file times pinned so the output is the same on every run. Buckets and Hugging Face run on the recorded corpus, whose `Range` entries are keyed `"<url> bytes=0-65535"`; the recorder stores synthetic heads rather than third-party imagery, and indexes the files of a table resource its plan names to a synthetic stand-in in their real format, so the table's add runs on the corpus too (the SideSeeing source's CSVs and the SAGE-IDOT source's JSON Lines files). A bucket too large to keep whole is kept as one listing page of each folder's first and last files: the SAGE-IDOT source's 168,023 objects, on 169 pages, as 61.
 
 ### Agent tools
@@ -3903,7 +3943,7 @@ such a widget.
 | `src/components/provenance/` | The provenance drawer: `ProvenanceDrawer`, `ProvenanceHistory` (the list), `DataflowProvenance`, `NodeRunsProvenance`; layout in `src/utils/provenanceTree.ts`, versions in `src/utils/dataflowVersions.ts`, runs in `src/utils/nodeRuns.ts` |
 | `src/components/apiSettings/` | API Settings: `ApiSettingsPanel` (the two tabs, on `src/components/layout/TabBar.tsx`), `ApiKeysTab`, `AgentConfigTab`, `SourceKeyForm`, `NodeKeyForm`, `ApiSettingsDrawer`, `ApiSettingsRequestHost` and `apiSettingsRequest.ts` (the `curio:api-settings` request event) |
 | `src/pages/settings/SettingsPage.tsx` | The settings page, `/settings/keys` and `/settings/agents` |
-| `src/pages/monitor/MonitorContent.tsx`, `MonitorDrawer.tsx` | The monitor's content in its two tabs (`monitorTabs.ts`, on `src/components/layout/TabBar.tsx`), rendered by the `/monitor` page, which keeps the tab in its URL, and by its drawer; its Usage tab is `MonitorUsage.tsx` with `usageSeries.ts`, its LLM performance section `LlmPerformanceSection.tsx` with `llmPerformanceSeries.ts`, and its charts are `MonitorCharts.tsx` (the histograms and `LinesOverTime`, with its marks) in the palette of `chartColors.ts` |
+| `src/pages/monitor/MonitorContent.tsx`, `MonitorDrawer.tsx` | The monitor's content in its two tabs (`monitorTabs.ts`, on `src/components/layout/TabBar.tsx`), rendered by the `/monitor` page, which keeps the tab in its URL, and by its drawer; its status row is `StatusRow.tsx` with its words in `statusWords.ts`; its Usage tab is `MonitorUsage.tsx` with `usageSeries.ts`, its LLM performance section `LlmPerformanceSection.tsx` with `llmPerformanceSeries.ts`, and its charts are `MonitorCharts.tsx` (the histograms and `LinesOverTime`, with its marks) in the palette of `chartColors.ts` |
 | `src/components/llmConfigs/` | The LLM configuration editor, the choices of the default and of each agent (with Curio's own models, `curioModels.ts`) and the `llm-config` remedy button, over `src/api/llmConfigsApi.ts` |
 | `src/components/menus/libraries/LibraryManagerWindow.tsx` | "Installed Libraries" modal (per-user pip libs, manifest-derived libs) |
 
@@ -3911,7 +3951,7 @@ such a widget.
 
 | File | Purpose |
 |---|---|
-| `backend/server.py` | Builds the Flask app from `create_app` (`backend/app/__init__.py`); the startup work, done by the home process when it serves, owning every dataflow while it does (the shared guest, the hosted guests' copies dropped, the agents, the packages `--guest-packages` names and the examples put back, the timers, the open-files sampler, the monitor's record of the start with its version and its sessions sampler (`monitor/usage.py`), the bucket mount service's proxy and check; each other process of a start of several samples its own open files); in every process that serves, the monitor's history writer and the write of what it holds on SIGTERM and at exit (`monitor/history.py`); Werkzeug reloader exclude patterns |
+| `backend/server.py` | Builds the Flask app from `create_app` (`backend/app/__init__.py`); the startup work, done by the home process when it serves, owning every dataflow while it does (the shared guest, the hosted guests' copies dropped, the agents, the packages `--guest-packages` names and the examples put back, the timers, the open-files sampler, the monitor's record of the start with its version and its sessions sampler (`monitor/usage.py`), the status row's hourly checks (`monitor/status.py`), the bucket mount service's proxy and check; each other process of a start of several samples its own open files); in every process that serves, the monitor's history writer and the write of what it holds on SIGTERM and at exit (`monitor/history.py`); Werkzeug reloader exclude patterns |
 | `common/backend_processes.py` | Which backend process this is (`CURIO_BACKEND_PROCESS` of `CURIO_BACKEND_PROCESSES`, process 0 the home process), the start's boot id (`CURIO_BOOT_ID`), which the launcher gives every backend of a start, every process's port and the start's secret, `shard_of`, the process a dataflow belongs to among several, `dataflow_id_on`, a new dataflow's id made for a process, and `own_file`, a file of this process's own |
 | `backend/app/api/routes.py` | REST endpoints for sandbox proxies, starters, and file serving |
 | `backend/app/notebooks/analyzer.py` + `charts.py` | The notebook import: what its analysis reads of each cell with `ast`, and the Vega-Lite specs of its Altair cells, made in the sandbox as a node's run |

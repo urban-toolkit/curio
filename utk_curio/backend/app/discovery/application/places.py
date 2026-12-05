@@ -30,6 +30,7 @@ import time
 from typing import Any
 from urllib.parse import quote
 
+from utk_curio.backend.app.agents.infrastructure import egress
 from utk_curio.backend.app.common import shared_budgets
 from utk_curio.backend.app.discovery.domain.errors import ProviderError
 
@@ -107,6 +108,36 @@ def named_areas_box(transport, names: dict[str, Any]) -> list[float] | None:
     if not boxes:
         return None
     return [min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes)]
+
+
+def status_url() -> str:
+    """Nominatim's health endpoint, the one its documentation names for a
+    client that checks it is up."""
+    return f"{NOMINATIM}/status?format=json"
+
+
+def check_status(transport, *, seconds: float) -> None:
+    """Whether Nominatim answers its status endpoint, for /monitor's status
+    row: one request in the shared one-per-second slot (:func:`_take_slot`),
+    with the User-Agent its usage policy asks for, never a search, and within
+    *seconds* from when its slot comes. Returns when the answer says Nominatim
+    is fine (``status`` 0); raises ``ProviderError`` for an answer that does
+    not say so, and what the transport raises."""
+    with _lock:
+        slot = _take_slot()
+    wait = slot - time.monotonic()
+    if wait > 0:
+        time.sleep(wait)
+    with egress.deadline_of(seconds):
+        payload = transport.json_get(status_url(), headers={"User-Agent": USER_AGENT})
+    if isinstance(payload, (str, bytes)):
+        try:
+            payload = json.loads(payload)
+        except ValueError as exc:
+            raise ProviderError("Nominatim's status did not answer with JSON") from exc
+    status = payload.get("status") if isinstance(payload, dict) else None
+    if isinstance(status, bool) or status != 0:
+        raise ProviderError("Nominatim's status does not say it is fine")
 
 
 def reset() -> None:

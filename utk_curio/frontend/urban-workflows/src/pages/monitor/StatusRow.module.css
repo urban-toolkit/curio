@@ -1,0 +1,92 @@
+/* The monitor's status row. Its cards are the page's white cards
+   (MonitorPage's .card and .chipGrid): #fff, with the tokens' border, radius
+   and shadow. Every other color is a token, and the chips are StatTile's,
+   whose tones are the status tokens. */
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px 12px;
+  margin: 0 0 10px;
+}
+
+.headTitle {
+  margin: 0;
+}
+
+.caption {
+  font-size: 12px;
+  color: var(--curio-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The page: the two cards side by side. */
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+
+/* The drawer: one card above the other. */
+.stacked {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+.card {
+  background: #fff;
+  border: 1px solid var(--curio-border);
+  border-radius: var(--curio-radius-lg);
+  box-shadow: var(--curio-shadow-card);
+  padding: 12px 16px 4px;
+  min-width: 0;
+}
+
+.cardTitle {
+  margin: 0 0 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--curio-text-secondary);
+}
+
+/* ── The hover card's content, inside the one Curio tooltip ─────────── */
+
+.hoverCard {
+  max-width: 360px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--curio-text-primary);
+}
+
+.hoverName {
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+
+.hover_good {
+  color: var(--curio-success-text);
+}
+
+.hover_warn {
+  color: var(--curio-warning-text);
+}
+
+.hover_danger {
+  color: var(--curio-danger-text);
+}
+
+.hover_neutral {
+  color: var(--curio-text-secondary);
+}
+
+.hoverQuiet {
+  color: var(--curio-text-secondary);
+}
+
+.hoverUse {
+  margin-top: 4px;
+}

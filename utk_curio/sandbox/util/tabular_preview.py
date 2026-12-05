@@ -219,8 +219,11 @@ def load_parquet_frame(path: Path) -> tuple[Any, int]:
     frame = restore_parquet_sidecar(frame, path, geometry_col=geometry_col)
     if geometry_columns:
         # Drop GeoDataFrame typing and emit WKT strings so parseOutput serializes
-        # the geometry as readable text instead of binary WKB.
-        frame = pd.DataFrame(frame).copy()
+        # the geometry as readable text instead of binary WKB. Drop its index
+        # too: parseOutput shows a plain table's index levels as columns
+        # (codec.index_as_columns), and a geo table's preview never showed
+        # them.
+        frame = pd.DataFrame(frame).reset_index(drop=True)
         for column in geometry_columns:
             frame[column] = gpd.GeoSeries(frame[column]).to_wkt()
 

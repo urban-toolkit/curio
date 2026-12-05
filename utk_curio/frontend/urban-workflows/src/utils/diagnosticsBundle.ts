@@ -23,6 +23,7 @@ import type {
   MonitorUsageStats,
   MonitorUsageView,
 } from "../api/monitorApi";
+import { statusCaption, statusSummary } from "../pages/monitor/statusWords";
 import { MEASURES } from "../pages/monitor/usageSeries";
 
 /** An issue comment nobody wants to scroll past. Older entries are summarised. */
@@ -175,6 +176,19 @@ export function toMarkdown({ monitor, storage, errors, llm, openFiles, usage }: 
       `- accounts ${monitor.accounts.total} (${monitor.accounts.guest} guest) · active sessions ${monitor.accounts.sessions.active}`,
       `- projects ${monitor.content.projects.total} · datasets ${monitor.content.datasets.total}`
     );
+
+    if (monitor.status) {
+      // Its times as the page showed them when the payload was made.
+      const at = new Date(monitor.generatedAt);
+      const now = Number.isNaN(at.getTime()) ? new Date() : at;
+      lines.push(
+        "",
+        "### Status",
+        `_${statusCaption(monitor.status, now)}_`,
+        "",
+        ...statusSummary(monitor.status, now)
+      );
+    }
   } else {
     lines.push("_The monitor payload was unavailable when this was captured._");
   }
