@@ -126,7 +126,8 @@ def test_a_sandbox_started_by_hand_runs_its_nodes_with_no_kernels_from_the_hub(h
     (``docs/ONBOARDING.md``), runs every node itself when isolation is off, a
     local start's default, in the environment its shell gave it. Node code
     run there reads the switch off, whatever the shell held: the server turns
-    it off as it starts, however it is started.
+    it off as it starts when run as its entry point (``python -m``, by the
+    launcher or by hand).
 
     Before, only the launcher turned it off, in the environment it starts
     the server with, so a sandbox started by hand ran its nodes with the

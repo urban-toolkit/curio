@@ -4,10 +4,10 @@
 
 Shared by the launcher (``cli/services.py``), which starts the sandbox server
 with :data:`NODE_CODE_ENVIRONMENT`, and the sandbox, whose server sets it in
-its own environment as it starts, however it is started
-(``sandbox/server.py``), and which starts the zygote, whose environment every
-isolated child inherits, and each JavaScript run's Node in the environment
-:func:`for_node_code` makes of its own.
+its own environment as it starts when run as its entry point (``python -m``,
+by the launcher or by hand; ``sandbox/server.py``), and which starts the
+zygote, whose environment every isolated child inherits, and each JavaScript
+run's Node in the environment :func:`for_node_code` makes of its own.
 """
 
 from __future__ import annotations
