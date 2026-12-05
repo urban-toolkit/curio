@@ -286,9 +286,10 @@ export const useAutkGrammarBehavior = (
     // press guard), cleared and re-populated on
     // each applyGrammar run with a map, and on unmount.
     const pickFixCleanupRef = useRef<(() => void) | null>(null);
-    // Destroys the last run's maps (adapters/node/autkMapDrawing) and ends its
-    // database (autkDbClose): when the next run removes their canvas, and when
-    // the node leaves the page.
+    // Destroys the last run's maps and lets its grammar go, which stops its
+    // plots following their elements (adapters/node/autkMapDrawing), and ends
+    // its database (autkDbClose): when the next run removes their canvas, and
+    // when the node leaves the page.
     const destroyMapsRef = useRef<(() => void) | null>(null);
     const destroyLastMaps = () => {
         destroyMapsRef.current?.();
@@ -934,7 +935,9 @@ export const useAutkGrammarBehavior = (
 
         // Each run draws on canvases of its own. The previous run's maps are
         // destroyed with theirs, their view taken first where the next draw
-        // keeps it, each by its map's key in the document it was drawn from.
+        // keeps it, each by its map's key in the document it was drawn from,
+        // and its grammar is let go, so its plots stop following their
+        // elements before this run draws.
         const keepView = keepsView || editFedRef.current;
         if (keepView && grammarRef.current) keptViewsRef.current = mapViews(grammarRef.current, panesRef.current);
         destroyLastMaps();
@@ -1660,7 +1663,8 @@ export const useAutkGrammarBehavior = (
                 });
                 // The node keeps the grammar's maps, handed over first, so they
                 // are destroyed with the next run or the node even if a step
-                // below fails, and with them the database the run drew from.
+                // below fails, and with them the grammar let go and the
+                // database the run drew from.
                 const destroyMaps = trackMaps(grammar);
                 destroyMapsRef.current = () => {
                     destroyMaps();
