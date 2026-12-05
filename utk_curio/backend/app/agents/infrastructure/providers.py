@@ -23,8 +23,10 @@ slots is sent as its text, as it always was.
 
 **Usage.** ``inputTokens`` counts every input token, cached or not, on every
 provider (Anthropic reports cache reads and writes apart from its input
-count). ``cacheReadTokens`` and ``cacheWriteTokens`` are added when the
-provider reports them.
+count), and ``outputTokens`` every output token, the model's thinking among
+them (Gemini reports its thoughts apart from its reply's tokens).
+``cacheReadTokens`` and ``cacheWriteTokens`` are added when the provider
+reports them. A reply Gemini withheld counts what its request spent too.
 
 **The monitor.** Each request on this Curio's own endpoint
 (``ProviderConfig.on_deployment``) reaches the monitor once, as it ends
@@ -477,13 +479,22 @@ def _openai_usage(usage_out: dict | None, usage) -> None:
 
 
 def _gemini_usage(usage_out: dict | None, meta) -> None:
+    """Gemini's output is its reply's tokens and its thoughts', which Gemini
+    2.5 and later write by default and bill as output. Its API leaves a
+    count of 0 out, so beside the prompt's count a count left out is 0: a
+    reply the cap cut while the model still thought names its thoughts
+    alone, and a prompt Gemini blocked names neither."""
     if meta is None:
         return
-    _capture_usage(
-        usage_out, getattr(meta, "prompt_token_count", None),
-        getattr(meta, "candidates_token_count", None),
-        cache_read=getattr(meta, "cached_content_token_count", None),
-    )
+    prompt = getattr(meta, "prompt_token_count", None)
+    output = None
+    if isinstance(prompt, int):
+        output = sum(
+            count for count in (getattr(meta, "candidates_token_count", None),
+                                getattr(meta, "thoughts_token_count", None))
+            if isinstance(count, int)
+        )
+    _capture_usage(usage_out, prompt, output, cache_read=getattr(meta, "cached_content_token_count", None))
 
 
 def _has_slots(messages: list) -> bool:
@@ -900,14 +911,16 @@ def _gemini_waits(max_retries: int | None) -> tuple:
     return tuple(_RESEND_WAITS_S[min(at, len(_RESEND_WAITS_S) - 1)] for at in range(max(0, max_retries)))
 
 
-def _gemini_begun(stream):
+def _gemini_begun(stream, usage_out: dict | None):
     """*stream*, a Gemini reply as the SDK streams it, once its first chunk
     has come: the SDK sends the request when the stream is first read, so a
     server that turns it down raises here, before anything is yielded, and
-    so does a prompt Gemini blocked (:func:`_gemini_withheld`)."""
+    so does a prompt Gemini blocked (:func:`_gemini_withheld`), once what it
+    spent is in *usage_out*."""
     first = next(stream, None)
     if first is None:
         return iter(())
+    _gemini_usage(usage_out, getattr(first, "usage_metadata", None))
     _gemini_withheld(first, whole=False)
     return itertools.chain((first,), stream)
 
@@ -1245,8 +1258,9 @@ def _one_turn(config, messages, max_output_tokens, usage_out, tools, tool_choice
             response = _gemini_resent(
                 lambda: client.models.generate_content(model=config.model, contents=contents, config=asked)
             )
-        _gemini_withheld(response, whole=True)
+        # What the request spent counts, a reply Gemini withheld too.
         _gemini_usage(usage_out, getattr(response, "usage_metadata", None))
+        _gemini_withheld(response, whole=True)
         return ChatTurn(
             text=_gemini_text(response),
             tool_calls=_gemini_calls(response, tools) if tools else (),
@@ -1657,7 +1671,8 @@ def _one_stream(config, messages, max_output_tokens, usage_out, tools, tool_choi
         # its reader stops.
         with _gemini_client(config, GEMINI_WAIT_S) as client:
             chunks = _gemini_resent(lambda: _gemini_begun(
-                client.models.generate_content_stream(model=config.model, contents=contents, config=asked)
+                client.models.generate_content_stream(model=config.model, contents=contents, config=asked),
+                usage_out,
             ))
             for chunk in chunks:
                 # The usage a chunk reports counts every chunk before it.
