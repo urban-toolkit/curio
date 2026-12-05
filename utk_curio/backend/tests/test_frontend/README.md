@@ -1080,8 +1080,8 @@ endpoint that may be shown.
 ```
 
 Without both an endpoint and a key, both scenes still record: they show the
-panel and the chat, say so in a caption, and skip the call. Filming an agent that visibly errors is worse
-than filming one that admits it is unconfigured. `agentrun` is the only scene
+panel and the chat, say so in a caption, and skip the call. Filming an agent
+that visibly errors is worse than filming one that admits it is unconfigured. `agentrun` is the only scene
 that leaves the machine, which makes it the one most likely to be the scene that
 failed.
 
@@ -1170,8 +1170,10 @@ the recording - `_record` finalizes the video in a `finally`.
   `python curio.py start` still boots afterwards.
 - **The agent chapter needs a provider.** It reads
   `.curio/tour-provider.json` or `CURIO_TOUR_LLM_*`, the same way the feature
-  tour does, so neither the endpoint nor its key is ever committed. Without
-  both it records the surfaces, says so on camera, and skips the turns.
+  tour does, so neither the endpoint nor its key is ever committed. Its API
+  Settings step types the endpoint on camera, so a recording to publish uses
+  an endpoint that may be shown. Without both it records the surfaces, says so
+  on camera, and skips the turns.
 
 The class is listed in `fixtures._SHARED_SESSION_CLASSES`: chapter `access`
 signs one account up through the real form and the other five keep using it, so
