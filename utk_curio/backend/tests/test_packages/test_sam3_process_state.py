@@ -24,7 +24,7 @@ left running may still hold a guard of the last run's copy.
 
 The first two tests run the node's code as the canvas runs it, with the tiny
 SAM 3 of ``tests/_support/tiny_sam3.py``, as ``test_sam3_package.py`` does.
-The last three hold the module's guards of the flag on two threads, with no
+The last four hold the module's guards of the flag on two threads, with no
 SAM 3.
 """
 
@@ -432,3 +432,75 @@ def test_a_frame_never_runs_a_cv_utils_another_thread_stores_while_guards_hold_a
     assert after is STORED, (
         f"once both threads were out, Transformers' flag was {after!r}, not the cv-utils another thread stored "
         "while the guards held it")
+
+
+@pytest.mark.parametrize("first, held", [("frame", None), ("frame", FETCHED), ("frame", NO_FLAG), ("run", None)],
+                         ids=["frame-nothing-looked-for", "frame-fetched", "frame-no-flag", "run-nothing-looked-for"])
+def test_a_runs_guard_that_stays_out_still_sets_aside_a_cv_utils_another_thread_stored(
+        first, held, tmp_path, monkeypatch):
+    """Thread A goes into a guard that holds the flag set aside: a frame's,
+    whatever the flag held, or a run's, where Transformers had looked for
+    nothing yet. Another thread then stores a cv-utils in the flag, as a
+    lookup of Transformers' own SAM 3 that began before A went in stores the
+    one it fetched from the Hub. Thread B goes into a run's guard and comes
+    out while A is still in; then A comes out.
+
+    A run's guard goes in only where Transformers has not looked for the
+    library yet, and the stored cv-utils says it has: B stays out, so the
+    guards' shared count stays at A's 1 while B is in its block and after.
+    Going in, B still sets the stored cv-utils aside, for the frames in, and
+    keeps it for the last guard out: the flag reads False from B going in
+    until A comes out, B's coming out changes nothing, and A, the last guard
+    out, puts back the stored cv-utils, for Transformers' own SAM 3. Both
+    threads end, and the count is 0 again."""
+    with _staged(tmp_path) as module:
+        transformers_module = sys.modules[module.TransformersSam3VideoModel.__module__]
+        if held is NO_FLAG:
+            monkeypatch.delattr(transformers_module, "cv_utils_kernel")
+        else:
+            monkeypatch.setattr(transformers_module, "cv_utils_kernel", held)
+
+        def flag():
+            return vars(transformers_module).get("cv_utils_kernel", NO_FLAG)
+
+        def now():
+            """Transformers' flag, and the guards' shared count."""
+            return flag(), _shared(module)[0]
+
+        a = _Inside(getattr(module, GUARDS[first]), flag)
+        b = _Inside(module._without_the_kernels_library, flag)
+        steps = {}
+        try:
+            a.goes_in()
+            steps["A went in"] = now()
+            transformers_module.cv_utils_kernel = STORED
+            steps["another thread stored a cv-utils"] = now()
+            b.goes_in()
+            steps["B went in"] = now()
+            b.comes_out()
+            steps["B came out"] = now()
+            a.comes_out()
+            steps["A came out"] = now()
+        finally:
+            ended = {"A": a.ends(), "B": b.ends()}
+        shared = _shared(module)
+
+    _ended_and_let_go(ended, shared)
+    assert not a.failed and not b.failed, f"A: {a.failed}, B: {b.failed}"
+    contract = {
+        "A went in": (False, 1),
+        "another thread stored a cv-utils": (STORED, 1),
+        "B went in": (False, 1),
+        "B came out": (False, 1),
+        "A came out": (STORED, 0),
+    }
+    wrong = {step: (seen, contract[step]) for step, seen in steps.items() if seen != contract[step]}
+    assert list(steps) == list(contract) and not wrong, (
+        f"after these steps Transformers' flag and the guards' count were not as the guards' contract says "
+        f"(each step: what the test read, then what it should read): {wrong or steps}")
+    assert b.read == [False, False], (
+        f"B's run read Transformers' flag as {b.read} going in and coming out, not False both times: a run's guard "
+        "that goes in after another thread stored a cv-utils sets it aside, though it stays out")
+    assert a.read == [False, False], (
+        f"A's {first} read Transformers' flag as {a.read} going in and coming out, not False both times: once B "
+        "went in, the stored cv-utils is set aside again")
