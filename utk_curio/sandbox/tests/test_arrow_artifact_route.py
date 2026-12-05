@@ -460,35 +460,41 @@ class IndexColumnsTest(ArrowRouteTestCase):
         })
 
     def tables(self):
-        """``{label: (frame, columns the page shows)}``."""
+        """``{label: (frame, columns the page shows, table the next node
+        gets)}``. The row numbers that a selection leaves, an index with no
+        name of integers, are no column, and the next node gets the rows
+        numbered from 0."""
         trips = self.trips()
+        by_borough = trips.groupby("borough")[["n"]].sum()
+        by_mode = trips.groupby(["borough", "mode"])[["n"]].sum()
+        selection = trips.loc[[0, 1, 3]]
+        named_as_a_column = trips.set_index("borough", drop=False)[["borough", "n"]]
+        empty_name = trips.set_index("borough").rename_axis("")[["n"]]
         return {
-            "a named index": (trips.groupby("borough")[["n"]].sum(), ["borough", "n"]),
-            "a MultiIndex": (
-                trips.groupby(["borough", "mode"])[["n"]].sum(), ["borough", "mode", "n"],
+            "a named index": (by_borough, ["borough", "n"], by_borough),
+            "a MultiIndex": (by_mode, ["borough", "mode", "n"], by_mode),
+            "the index of a selection": (
+                selection, ["borough", "mode", "n"], selection.reset_index(drop=True),
             ),
-            "the index of a selection": (trips.loc[[0, 1, 3]], ["index", "borough", "mode", "n"]),
             "an index named as a column": (
-                trips.set_index("borough", drop=False)[["borough", "n"]], ["level_0", "borough", "n"],
+                named_as_a_column, ["level_0", "borough", "n"], named_as_a_column,
             ),
-            "an index with an empty name": (
-                trips.set_index("borough").rename_axis("")[["n"]], ["index", "n"],
-            ),
+            "an index with an empty name": (empty_name, ["index", "n"], empty_name),
         }
 
     def test_the_next_node_reads_the_index(self):
-        for label, (frame, _columns) in self.tables().items():
+        for label, (frame, _columns, next_node) in self.tables().items():
             with self.subTest(label):
                 art_id = parsers.save_to_duckdb(frame, "node-1")
 
-                pd.testing.assert_frame_equal(parsers.load_from_duckdb(art_id), frame)
+                pd.testing.assert_frame_equal(parsers.load_from_duckdb(art_id), next_node)
 
     def test_both_routes_send_the_index_as_the_first_columns(self):
         """The same columns, cells and schema on both routes, and no name
         pyarrow makes up for a level (``__index_level_0__``)."""
         import pyarrow as pa
 
-        for label, (frame, columns) in self.tables().items():
+        for label, (frame, columns, _next_node) in self.tables().items():
             with self.subTest(label):
                 art_id = parsers.save_to_duckdb(frame, "node-1")
 

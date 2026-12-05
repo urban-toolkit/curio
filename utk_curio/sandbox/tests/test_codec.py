@@ -440,29 +440,45 @@ class TestATablesIndex(unittest.TestCase):
         self.assertEqual(restored.loc[("Queens", "bike"), "n"], 5)
         self.assertEqual(columns, ["borough", "mode", "n"])
 
-    def test_the_index_of_a_selection_reads_back_as_its_index(self):
-        """A selection keeps the labels of its rows, as pandas' ``to_parquet``
-        and GeoParquet keep them, so a next node that aligns on them (a
-        column of another frame of the same rows, ``.loc``) reads the same
-        rows. The rows of a selection evenly apart are a ``RangeIndex`` in
-        pandas 3, which the file keeps as its start, stop and step."""
+    def test_the_row_numbers_of_a_selection_read_back_from_0(self):
+        """A filter, a sort or a slice leaves the numbers of its rows as an
+        index with no name. They are row numbers, not data: the file holds
+        no column for them, and the rows read back in their order, numbered
+        from 0. The rows of a selection evenly apart are a ``RangeIndex`` in
+        pandas 3, and they read back from 0 too."""
         selections = {
             "rows not evenly apart": TRIPS.loc[[0, 1, 3]],
             "a sort": TRIPS.sort_values("borough"),
             "rows from the second": TRIPS.iloc[1:],
             "every second row": TRIPS.iloc[::2],
-            "a named RangeIndex": TRIPS.rename_axis("trip"),
         }
         for label, frame in selections.items():
             with self.subTest(label):
                 restored, columns = self.stored(frame)
 
+                pd.testing.assert_frame_equal(restored, frame.reset_index(drop=True))
+                self.assertIsInstance(restored.index, pd.RangeIndex)
+                self.assertEqual(columns, list(TRIPS.columns))
+
+    def test_the_index_of_a_selection_reads_back_as_its_index(self):
+        """A selection whose index has a name keeps the labels of its rows,
+        as pandas' ``to_parquet`` keeps them, so a next node that aligns on
+        them (a column of another frame of the same rows, ``.loc``) reads
+        the same rows. The file keeps a ``RangeIndex`` as its start, stop,
+        step and name, with no column."""
+        selections = {
+            "a named RangeIndex": (TRIPS.rename_axis("trip"), list(TRIPS.columns)),
+            "named rows not evenly apart": (
+                TRIPS.loc[[0, 1, 3]].rename_axis("trip"), ["trip", *TRIPS.columns],
+            ),
+        }
+        for label, (frame, file_columns) in selections.items():
+            with self.subTest(label):
+                restored, columns = self.stored(frame)
+
                 pd.testing.assert_frame_equal(restored, frame)
-                if isinstance(frame.index, pd.RangeIndex):
-                    self.assertIsInstance(restored.index, pd.RangeIndex)
-                    self.assertEqual(columns, list(TRIPS.columns))
-                else:
-                    self.assertEqual(columns, ["index", *TRIPS.columns])
+                self.assertEqual(type(restored.index), type(frame.index))
+                self.assertEqual(columns, file_columns)
 
     def test_a_default_index_adds_no_column_and_no_key(self):
         """A ``RangeIndex`` from 0 by 1 with no name says nothing: the file
@@ -657,8 +673,10 @@ class TestATablesIndex(unittest.TestCase):
         cases = {
             "a RangeIndex": (frame, []),
             "a named level": (frame.set_axis(pd.Index(["a", "b"], name="zone")), ["zone"]),
-            "an unnamed level": (TRIPS.loc[[0, 1, 3]], ["index"]),
-            "an unnamed level beside a column called Index": (frame.set_axis(pd.Index([5, 9])), ["level_0"]),
+            "row numbers": (TRIPS.loc[[0, 1, 3]], []),
+            "row numbers beside a column called Index": (frame.set_axis(pd.Index([5, 9])), []),
+            "an unnamed level": (frame[["n"]].set_axis(pd.Index(["a", "b"])), ["index"]),
+            "an unnamed level beside a column called Index": (frame.set_axis(pd.Index(["x", "y"])), ["level_0"]),
             "unnamed levels": (
                 frame.set_axis(pd.MultiIndex.from_arrays([["a", "b"], [1, 2]])), ["level_0", "level_1"],
             ),
