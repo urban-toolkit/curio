@@ -195,7 +195,7 @@ host share an item named by the host, so no code names a source. Each check
 runs within `CHECK_SECONDS` (15 s) with Curio's user agent and ends in the codes
 of `common/service_checks.py`: a state (`online`, `offline`, `query_issue`), a
 reason (`no_answer`, `timed_out`, `http_status`, `endpoints`, `unreadable`,
-`no_results`), and an HTTP status or how many endpoints of how many failed,
+`no_results`), and an HTTP status or how many endpoints of how many are offline,
 read from what failed by its kind and status, never from its text. The checks:
 each endpoint of `--llm-endpoint-file` lists its models, all at once, with no
 retry and no cached list (`agents`' `model_listing_outcome`); one web search
@@ -205,13 +205,17 @@ slot; a `HEAD` of the file a shipped model package names
 (`packages`' `fetched_weights_probe_url`), with no token and following no
 redirect (`egress.fetch`'s `follow_redirects`), online for a 2xx, a redirect,
 401 or 403; and each Discovery source's provider's `check`. `monitor/status.py`
-runs a round every hour in the home process, on a timer `serve()` starts
-(`start`): a deployment's first 30 s after it starts, a local start's when
-`/api/monitor` is first asked (`mark_visit`). Under `--testing` neither starts,
-and `checks.plan`, the only way to the network's checks, refuses. Each outcome
-goes to `status.json` in the monitor folder as its check ends, under the
-history lock, with when the item was last online, last checked and first
-checked; a check that raises leaves its item as it was. The route reads the
+runs a round every hour in the home process, on a timer `serve()` arms
+(`start`). On every start the first round runs when `/api/monitor` is first
+asked (`mark_visit`), which the deploy's checks do once a hosted stack is up.
+Under `--testing` none runs, and `checks.plan`, the only way to the network's
+checks, refuses. The language models' listings run on a thread per endpoint,
+and an endpoint whose listing of an earlier round still runs reads timed out
+and gets no second one. Each outcome goes to `status.json` in the monitor
+folder as its check ends, under the history lock, with when the item was last
+online, last checked and first checked; a check that raises leaves its item as
+it was, and a file that does not parse is set aside as the histories' are and
+a new one begun. The route reads the
 file at every request and never waits on a check, and a value the file holds
 that is not a code shows as none. The page says the codes in words in one place
 (`statusWords.ts`), the times in the browser's time zone; in the drawer

@@ -118,13 +118,33 @@ class TestTheStore:
         assert status.read() == {"items": {}, "lastRound": None}
         status.put_outcome("nominatim", ONLINE, at=AT)
         assert list(status.read()["items"]) == ["nominatim"]
+        # Replaced, as a history of another format is: nothing is set aside.
+        assert not list(folder.glob(f"{status.NAME}.json.unreadable-*"))
 
-    def test_a_file_that_does_not_parse_reads_empty_and_the_next_write_starts_over(self):
+    @pytest.mark.parametrize("unread", [
+        b"{not json",
+        b"[1, 2]",
+        json.dumps({"format": status.FORMAT, "items": ["overpass"], "lastRound": AT_STAMP}).encode(),
+    ], ids=["not-json", "not-an-object", "items-not-an-object"])
+    def test_a_file_that_does_not_parse_is_set_aside_named_in_the_errors_and_a_new_one_begun(self, unread):
+        from utk_curio.backend.app.monitor import errors
+
         folder = history._private_folder()
-        (folder / f"{status.NAME}.json").write_bytes(b"{not json")
+        (folder / f"{status.NAME}.json").write_bytes(unread)
+        # A read finds nothing and moves nothing.
         assert status.read() == {"items": {}, "lastRound": None}
+        assert _store_file().read_bytes() == unread
+        assert not list(folder.glob(f"{status.NAME}.json.unreadable-*"))
+
         assert status.put_outcome("nominatim", ONLINE, at=AT) is True
+        [aside] = folder.glob(f"{status.NAME}.json.unreadable-*")
+        assert aside.read_bytes() == unread
         assert json.loads(_store_file().read_text(encoding="utf-8"))["items"]["nominatim"]["state"] == "online"
+        entries = errors.snapshot()["errors"]
+        assert [(entry["source"], entry["summary"]) for entry in entries] == [
+            ("backend", "The monitor's status file could not be read"),
+        ]
+        assert aside.name in entries[0]["detail"]
 
     def test_the_folder_is_its_owners_alone(self):
         status.put_outcome("nominatim", ONLINE, at=AT)
@@ -259,21 +279,36 @@ def _fake_openai(monkeypatch, answers: dict) -> _FakeOpenAI:
     return fake
 
 
-def _sdk_failure(name: str, url: str = "https://llm.example.test/v1/models"):
-    """The failure OpenAI's SDK raises, by *name*, for a request of *url*."""
-    import httpx
+def _sdk_http():
+    """The HTTP library OpenAI's SDK is built on, read off its client class
+    as ``test_providers.TestTheRealSDKs`` reads it: ``httpx``, or ``httpx2``
+    in the releases CI installs (openai 3). The SDK is a required
+    dependency, imported as it is."""
+    import importlib
+
     import openai
 
-    request = httpx.Request("GET", url)
+    return importlib.import_module(openai.DefaultHttpxClient.__mro__[1].__module__.split(".")[0])
+
+
+def _sdk_failure(name: str, url: str = "https://llm.example.test/v1/models"):
+    """The failure OpenAI's SDK raises, by *name*, for a request of *url*: its
+    own exception classes, with the request and the answer of the HTTP
+    library it is built on (:func:`_sdk_http`), so the check is shown to read
+    that library's failures, whichever it is."""
+    import openai
+
+    http = _sdk_http()
+    request = http.Request("GET", url)
     return {
         "connection": lambda: openai.APIConnectionError(message=f"Connection error: {url}", request=request),
         "timeout": lambda: openai.APITimeoutError(request=request),
         "503": lambda: openai.InternalServerError(
-            f"Error code: 503 from {url}", response=httpx.Response(503, request=request), body=None),
+            f"Error code: 503 from {url}", response=http.Response(503, request=request), body=None),
         "401": lambda: openai.AuthenticationError(
-            f"Error code: 401 from {url}", response=httpx.Response(401, request=request), body=None),
+            f"Error code: 401 from {url}", response=http.Response(401, request=request), body=None),
         "unreadable": lambda: openai.APIResponseValidationError(
-            response=httpx.Response(200, request=request), body=None),
+            response=http.Response(200, request=request), body=None),
         "other": lambda: ValueError("the answer was not a list"),
     }[name]()
 
@@ -347,8 +382,10 @@ class TestTheLanguageModelsCheck:
     def test_a_listing_that_never_returns_reads_timed_out(self, monkeypatch):
         monkeypatch.setattr(checks, "LISTING_GRACE_SECONDS", 0)
         released = threading.Event()
+        asked: list[threading.Thread] = []
 
         def stuck(_config, *, seconds):
+            asked.append(threading.current_thread())
             released.wait(30)
             return ONLINE
 
@@ -357,6 +394,72 @@ class TestTheLanguageModelsCheck:
         finally:
             released.set()
         assert outcome == service_checks.offline(service_checks.TIMED_OUT)
+        for thread in asked:
+            thread.join(10)
+
+    def test_an_endpoint_still_listing_since_an_earlier_round_reads_timed_out_and_gets_no_second_thread(
+            self, monkeypatch):
+        """A listing no timeout bounds (Gemini's) is let go at its wait, not
+        stopped. While it runs, each round reads its endpoint timed out and
+        starts no thread for it, so a connection that hangs holds one thread,
+        not one more each hour; once it ends, the endpoint is asked again."""
+        monkeypatch.setattr(checks, "LISTING_GRACE_SECONDS", 0)
+        before = set(threading.enumerate())
+        released = threading.Event()
+        asked: list[threading.Thread] = []
+
+        def stuck(_config, *, seconds):
+            asked.append(threading.current_thread())
+            released.wait(30)
+            return ONLINE
+
+        def listing_threads():
+            # Alive from its start to its end, whether or not it ran yet.
+            return [thread for thread in threading.enumerate()
+                    if thread.name == "monitor-llm-check" and thread not in before]
+
+        endpoint = object()
+        timed_out = service_checks.offline(service_checks.TIMED_OUT)
+        try:
+            assert checks.check_language_models([endpoint], listing=stuck, seconds=0.2) == timed_out
+            assert checks.check_language_models([endpoint], listing=stuck, seconds=0.2) == timed_out
+            # Two rounds, one thread: the first round's, still asking.
+            [thread] = listing_threads()
+        finally:
+            released.set()
+        thread.join(10)
+        assert not thread.is_alive()
+        assert checks.check_language_models([endpoint], listing=stuck, seconds=5) == ONLINE
+        # Asked twice in all: by the first round's thread, then by this round's.
+        assert len(asked) == 2 and asked[0] is thread and asked[1] is not thread
+
+    def test_each_endpoint_has_its_own_listing_thread(self, monkeypatch):
+        """With several endpoints, one whose listing still runs reads timed
+        out, offline among them, and the others are asked each round."""
+        monkeypatch.setattr(checks, "LISTING_GRACE_SECONDS", 0)
+        before = set(threading.enumerate())
+        released = threading.Event()
+        stuck_endpoint, answering = object(), object()
+        asked: list[object] = []
+
+        def listing(config, *, seconds):
+            asked.append(config)
+            if config is stuck_endpoint:
+                released.wait(30)
+            return ONLINE
+
+        offline_one = service_checks.offline(service_checks.ENDPOINTS, failed=1, of=2)
+        try:
+            for _round in range(2):
+                assert checks.check_language_models(
+                    [stuck_endpoint, answering], listing=listing, seconds=2) == offline_one
+        finally:
+            released.set()
+        for thread in threading.enumerate():
+            if thread.name == "monitor-llm-check" and thread not in before:
+                thread.join(10)
+        assert asked.count(stuck_endpoint) == 1
+        assert asked.count(answering) == 2
 
     def test_a_listing_that_raises_reads_offline_and_logs_its_kind_alone(self, caplog):
         def raising(_config, *, seconds):
@@ -442,6 +545,19 @@ class TestTheWebSearchCheck:
     @pytest.mark.parametrize("body", [b"<html><body>Too many requests</body></html>", b"", b'{"answer": 1}'])
     def test_an_answer_web_search_cannot_read_is_a_query_issue(self, monkeypatch, body):
         monkeypatch.setenv("CURIO_SEARCH_URL", self.SEARXNG)
+        outcome, _asked = self._check((200, {}, body))
+        assert outcome == service_checks.query_issue(service_checks.UNREADABLE)
+
+    def test_json_nested_past_what_the_parser_reads_is_a_query_issue(self, monkeypatch):
+        monkeypatch.setenv("CURIO_SEARCH_URL", self.SEARXNG)
+        depth = 100_000
+        body = b"[" * depth + b"]" * depth
+        # Read whole, under the bound egress cuts an answer at.
+        assert len(body) < egress.MAX_BODY_BYTES
+        # Not vacuous: the parser refuses it with a RecursionError, which is
+        # no ValueError.
+        with pytest.raises(RecursionError):
+            json.loads(body)
         outcome, _asked = self._check((200, {}, body))
         assert outcome == service_checks.query_issue(service_checks.UNREADABLE)
 
@@ -585,7 +701,7 @@ def _plan_of(outcomes: dict):
 
 class TestTheSchedule:
     def test_nothing_starts_under_testing(self, timers):
-        assert status.start(deployed=True) is False
+        assert status.start() is False
         assert status.mark_visit() is False
         assert timers.made == []
 
@@ -595,7 +711,16 @@ class TestTheSchedule:
         assert status.run_round() is False
         assert not _store_file().exists()
 
-    def test_a_deployment_begins_soon_after_it_starts_then_every_hour(self, timers, not_testing, monkeypatch):
+    @pytest.mark.parametrize("no_auth", [False, True], ids=["a-deploy-start", "a-local-start"])
+    def test_a_start_sends_nothing_until_the_first_visit_then_checks_every_hour(
+            self, timers, not_testing, monkeypatch, no_auth):
+        """A ``--deploy`` start (``CURIO_NO_AUTH`` off) as a local one: start()
+        arms the rounds and sends nothing, so a stack that never asks
+        ``/api/monitor``, as CI's test-exec-user stack, checks nothing. The
+        first round runs at the first visit, which a deploy makes once its
+        stack is up, in the context of the app start() was handed, then
+        every hour."""
+        monkeypatch.setattr(config, "CURIO_NO_AUTH", no_auth)
         monkeypatch.setattr(checks, "roster", _row(*SMALL_ROW))
         round_app = flask.Flask("status-round")
         apps = []
@@ -606,9 +731,15 @@ class TestTheSchedule:
                              checks.NOMINATIM: service_checks.offline(service_checks.NO_ANSWER)})(items)
 
         monkeypatch.setattr(status, "_checks_of", plan)
-        assert status.start(round_app, deployed=True) is True
+        assert status.start(round_app) is True
+        # Nothing is put off to run, and nothing ran.
+        assert timers.made == []
+        assert apps == []
+        assert not _store_file().exists()
+
+        assert status.mark_visit() is True
         [first] = timers.made
-        assert (first.seconds, first.daemon, first.started) == (status.FIRST_ROUND_AFTER_SECONDS, True, True)
+        assert (first.seconds, first.daemon, first.started) == (0, True, True)
         first.function()
         held = status.read()
         assert held["items"][checks.OVERPASS]["state"] == "online"
@@ -616,23 +747,17 @@ class TestTheSchedule:
         assert held["lastRound"] is not None
         # The round ran in the context of the app start() was handed.
         assert apps == ["status-round"]
-        assert [timer.seconds for timer in timers.made] == [status.FIRST_ROUND_AFTER_SECONDS,
-                                                            status.CHECK_EVERY_SECONDS]
+        assert [timer.seconds for timer in timers.made] == [0, status.CHECK_EVERY_SECONDS]
         assert timers.made[-1].started is True
-
-    def test_a_second_start_arms_nothing_more(self, timers, not_testing):
-        assert status.start(deployed=True) is True
-        assert status.start(deployed=True) is False
-        assert len(timers.made) == 1
-
-    def test_a_local_start_waits_for_the_first_visit(self, timers, not_testing):
-        assert status.start(deployed=False) is True
-        assert timers.made == []
-        assert status.mark_visit() is True
-        [first] = timers.made
-        assert (first.seconds, first.started) == (0, True)
         # A second visit begins nothing more.
         assert status.mark_visit() is False
+        assert len(timers.made) == 2
+
+    def test_a_second_start_arms_nothing_more(self, timers, not_testing):
+        assert status.start() is True
+        assert status.start() is False
+        assert timers.made == []
+        assert status.mark_visit() is True
         assert len(timers.made) == 1
 
     def test_the_monitor_page_is_the_visit(self, client, monkeypatch):
@@ -651,10 +776,10 @@ class TestTheSchedule:
 
         monkeypatch.setattr(checks, "roster", failing)
         caplog.set_level(logging.WARNING)
-        status.start(deployed=True)
+        status.start()
+        status.mark_visit()
         timers.made[0].function()
-        assert [timer.seconds for timer in timers.made] == [status.FIRST_ROUND_AFTER_SECONDS,
-                                                            status.CHECK_EVERY_SECONDS]
+        assert [timer.seconds for timer in timers.made] == [0, status.CHECK_EVERY_SECONDS]
         assert "RuntimeError" in caplog.text
         assert "zqx" not in caplog.text
 

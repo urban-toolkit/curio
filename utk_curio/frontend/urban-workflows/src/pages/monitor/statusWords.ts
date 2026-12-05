@@ -149,7 +149,7 @@ export function stateLine(item: MonitorStatusItem): string {
           return item.httpStatus ? `${OFFLINE}: HTTP ${item.httpStatus}` : OFFLINE;
         case "endpoints":
           return item.failed != null && item.of != null
-            ? `${OFFLINE}: ${item.failed} of ${item.of} endpoints did not answer`
+            ? `${OFFLINE}: ${item.failed} of ${item.of} endpoints offline`
             : OFFLINE;
         default:
           return OFFLINE;

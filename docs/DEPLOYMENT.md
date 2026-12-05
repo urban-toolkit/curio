@@ -787,7 +787,7 @@ It has two tabs. **Status**, `/monitor`, shows:
   it last worked; **Waiting for the first check**; or **Not set up**
   (Language models with no `--llm-endpoint-file`, Web search with no URL it
   can ask). An item's hover card gives the reason (no answer, timed out, the
-  HTTP status, how many endpoints did not answer), when it was last checked,
+  HTTP status, how many endpoints are offline), when it was last checked,
   and what Curio uses it for.
 - **Deployment** - version, the requested and active isolation mode, the
   memory limit isolated nodes run under (**Node memory**: a cgroup limit, or
@@ -830,10 +830,10 @@ most 15 seconds long:
   one result or a listing of one key, read by the source's own code. A host
   of several sources reads Online only when every one does.
 
-A deployment (`--deploy`) runs the first check 30 seconds after it starts. A
-local start sends nothing until its monitor page is first opened, then checks
-every hour from then on. [Outbound requests](#outbound-requests) has the
-traffic.
+A start sends nothing until `/api/monitor` is first asked, then checks every
+hour from then on. The monitor page asks it when opened, and so do the
+[CI/CD](#optional-cicd-with-github-actions--tailscale) workflow's checks once
+a hosted stack is up. [Outbound requests](#outbound-requests) has the traffic.
 
 **Usage**, `/monitor/usage`, shows what this Curio did for the people using
 it, so a slowdown shows as it comes. A switch shows every chart and table of
@@ -888,7 +888,9 @@ alone. Each backend process writes what it counted there at most a minute
 later, and when it stops. The home process counts the sessions seen after
 every 5 minutes, from the time each sign-in was last seen, and writes each
 start with its version. The status row's states and times are kept there too,
-in `status.json`, so "last online" outlives a restart and a deploy. A
+in `status.json`, so "last online" outlives a restart and a deploy; one that
+does not parse is set aside as `status.json.unreadable-<time>`, named in
+Recent errors, and a new one begun. A
 deployment whose deploys delete `.curio` names a
 folder outside it with `--monitor-dir`, as both hosted stacks do
 ([CI/CD](#optional-cicd-with-github-actions--tailscale)).
@@ -962,7 +964,7 @@ flooding it cannot push real errors out of the log.
 | A `docker compose` command stops on `env file .../.secrets/searxng.env not found` | The [web search](#web-search) overlay is in `COMPOSE_FILE` and the checkout has no key for it: make it (step 1). |
 | Nodes fail and you cannot see why | Open `/monitor`. The error log there holds the last failures with their tracebacks, and survives longer than `.curio/messages.log`, which is truncated on every launch. |
 | `/monitor` says the sandbox is unreachable | The sandbox process is down or not answering within 3s. The rest of the page stays current; check `docker compose logs curio`. |
-| `/monitor`'s status row says a service is **Offline** | It did not answer the last hourly check within 15 seconds, or answered with the HTTP status its hover card gives. Check that the server reaches the service; the row changes at the next check. For Language models, the card says how many endpoints of `--llm-endpoint-file` did not answer. |
+| `/monitor`'s status row says a service is **Offline** | It did not answer the last hourly check within 15 seconds, or answered with the HTTP status its hover card gives. Check that the server reaches the service; the row changes at the next check. For Language models, the card says how many endpoints of `--llm-endpoint-file` are offline. |
 | `/monitor`'s status row says a service has a **Query issue** | The service answers, but in a shape Curio cannot read, or with no results; for Language models, the endpoint lists no models. For a Discovery source, re-record the contract answers (`scripts/record_discovery_fixtures.py --only contracts`) and read the diff: its provider needs the change. |
 
 ## Security checklist

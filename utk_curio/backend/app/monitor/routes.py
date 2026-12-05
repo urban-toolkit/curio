@@ -214,7 +214,8 @@ def monitor_route():
     accounts and content. Aggregates. In a start of several backend
     processes, the node runs and the backend's memory are every process's
     that answered."""
-    # On a local start, the status row's first round runs now (status.py).
+    # At the first request of a start, the status row's first round runs now
+    # (status.py).
     status.mark_visit()
     asking = processes.ask("backend")
     sandbox = _sandbox_monitor()

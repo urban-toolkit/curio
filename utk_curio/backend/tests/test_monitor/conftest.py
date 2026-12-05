@@ -37,6 +37,7 @@ def clean_monitor_state(tmp_path, monkeypatch):
     change.
     """
     from utk_curio.backend.app.monitor import (
+        checks,
         counters,
         errors,
         history,
@@ -50,11 +51,11 @@ def clean_monitor_state(tmp_path, monkeypatch):
 
     histories = tmp_path / "monitor"
     monkeypatch.setattr(history, "_folder", lambda: histories)
-    for module in (counters, errors, llm_performance, open_files, status, storage, usage):
+    for module in (checks, counters, errors, llm_performance, open_files, status, storage, usage):
         module.reset()
     routes.reset_rate_limit()
     yield
-    for module in (counters, errors, llm_performance, open_files, status, storage, usage):
+    for module in (checks, counters, errors, llm_performance, open_files, status, storage, usage):
         module.reset()
     routes.reset_rate_limit()
 

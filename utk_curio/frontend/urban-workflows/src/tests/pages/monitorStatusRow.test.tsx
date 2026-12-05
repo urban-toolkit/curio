@@ -265,8 +265,8 @@ describe("the hover cards", () => {
     expect(stateOf({ state: "query_issue", reason: "no_results" })).toBe(
       "Query issue: the site answers, but sends no results"
     );
-    expect(linesOfCard(item({ id: "llm", state: "offline", reason: "endpoints", failed: 1, of: 3 }))[1]).toBe(
-      "Offline: 1 of 3 endpoints did not answer"
+    expect(linesOfCard(item({ id: "llm", state: "offline", reason: "endpoints", failed: 1, of: 2 }))[1]).toBe(
+      "Offline: 1 of 2 endpoints offline"
     );
   });
 

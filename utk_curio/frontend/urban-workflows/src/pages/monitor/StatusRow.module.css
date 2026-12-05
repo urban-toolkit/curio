@@ -1,5 +1,7 @@
-/* The monitor's status row. Tokens only, as the rest of the page: the chips
-   are StatTile's, whose tones are the status tokens. */
+/* The monitor's status row. Its cards are the page's white cards
+   (MonitorPage's .card and .chipGrid): #fff, with the tokens' border, radius
+   and shadow. Every other color is a token, and the chips are StatTile's,
+   whose tones are the status tokens. */
 
 .head {
   display: flex;

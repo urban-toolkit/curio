@@ -11,8 +11,9 @@ downloads its weights from (``packages``' ``fetched_weights_probe_url``).
 
 - **Language models** (``llm``): each endpoint of ``--llm-endpoint-file``
   asked for its models, all at once, with no retry and no token spent
-  (``agents``' ``model_listing_outcome``). With several, Offline says how many
-  did not answer. Not set up without the file.
+  (``agents``' ``model_listing_outcome``), on one listing thread per
+  endpoint at most (:func:`check_language_models`). With several, Offline
+  says how many are offline. Not set up without the file.
 - **Web search** (``web_search``): one search, as the agents' web.search asks
   and reads it. Not set up when web.search can ask no URL.
 - **OpenStreetMap Overpass** (``overpass``): its status page.
@@ -64,6 +65,14 @@ DISCOVERY = "discovery"
 #: How long past its own limit an endpoint's listing is waited for: an SDK
 #: whose waits no timeout bounds (Gemini's) is let go then, as timed out.
 LISTING_GRACE_SECONDS = 5
+
+#: Each endpoint's listing thread, by the endpoint's place in the endpoint
+#: file, never by its key. A listing past its wait is let go, not stopped:
+#: while it runs, its endpoint reads timed out and no round starts another,
+#: so an endpoint whose connection hangs holds one thread, not one more each
+#: hour.
+_listings: dict[int, threading.Thread] = {}
+_listings_lock = threading.Lock()
 
 #: Hugging Face's answers to a request with no token that say it answers:
 #: a gated or private repository's.
@@ -153,10 +162,11 @@ def plan(items: list[Item]) -> list[tuple[Item, Callable[[], Outcome]]]:
 def check_language_models(configs, *, listing: Callable[..., Outcome], seconds: float) -> Outcome:
     """Each endpoint of *configs* asked for its models through *listing*
     (``model_listing_outcome``), all at once, each within *seconds*. With one
-    endpoint, its outcome; with several, Offline when any did not answer,
-    saying how many of how many, else the worst of them. An endpoint whose
-    listing has not returned :data:`LISTING_GRACE_SECONDS` past *seconds*
-    reads timed out."""
+    endpoint, its outcome; with several, Offline when any is offline, saying
+    how many of how many, else the worst of them. An endpoint whose listing
+    has not returned :data:`LISTING_GRACE_SECONDS` past *seconds* reads timed
+    out, and so does one whose listing of an earlier round still runs: it is
+    not asked again until that listing ends (:data:`_listings`)."""
     outcomes: list[Outcome | None] = [None] * len(configs)
 
     def ask(number: int, config) -> None:
@@ -166,14 +176,20 @@ def check_language_models(configs, *, listing: Callable[..., Outcome], seconds: 
             log.warning("An LLM endpoint's status check failed with %s", type(exc).__name__)
             outcomes[number] = service_checks.offline(service_checks.NO_ANSWER)
 
-    threads = [
-        threading.Thread(target=ask, args=(number, config), name="monitor-llm-check", daemon=True)
-        for number, config in enumerate(configs)
-    ]
-    for thread in threads:
-        thread.start()
+    started: list[threading.Thread] = []
+    with _listings_lock:
+        for number, config in enumerate(configs):
+            running = _listings.get(number)
+            if running is not None and running.is_alive():
+                # Still asking since an earlier round: timed out, and no
+                # second thread for it.
+                continue
+            thread = threading.Thread(target=ask, args=(number, config), name="monitor-llm-check", daemon=True)
+            _listings[number] = thread
+            thread.start()
+            started.append(thread)
     until = time.monotonic() + seconds + LISTING_GRACE_SECONDS
-    for thread in threads:
+    for thread in started:
         thread.join(max(0.0, until - time.monotonic()))
     found = [outcome or service_checks.offline(service_checks.TIMED_OUT) for outcome in outcomes]
     if len(found) == 1:
@@ -182,6 +198,13 @@ def check_language_models(configs, *, listing: Callable[..., Outcome], seconds: 
     if failed:
         return service_checks.offline(service_checks.ENDPOINTS, failed=failed, of=len(found))
     return service_checks.worst(found)
+
+
+def reset() -> None:
+    """Forget the endpoints' listing threads. For tests only: a listing one
+    test let go is no other test's."""
+    with _listings_lock:
+        _listings.clear()
 
 
 def check_hugging_face(url: str, *, seconds: float, request_fn, resolver) -> Outcome:

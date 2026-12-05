@@ -2004,7 +2004,8 @@ def web_search_outcome(*, seconds: float, request_fn, resolver) -> service_check
         return service_checks.offline(service_checks.HTTP_STATUS, http_status=result.status)
     try:
         rows = _search_rows_of(json.loads((result.body or "").strip()))
-    except ValueError:
+    except (ValueError, RecursionError):
+        # Not JSON, or JSON nested past what the parser reads.
         return service_checks.query_issue(service_checks.UNREADABLE)
     if rows is None:
         return service_checks.query_issue(service_checks.UNREADABLE)

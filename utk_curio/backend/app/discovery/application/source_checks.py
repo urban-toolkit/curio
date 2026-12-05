@@ -158,7 +158,8 @@ def _check_of(manifest: DiscoverySourceManifest) -> Callable | None:
 
 
 def _provider(manifest: DiscoverySourceManifest, transport):
-    """The provider of *manifest*'s source, asking through *transport*."""
+    """The provider of *manifest*'s source, asking through *transport*: built
+    by its kind, as every registry :func:`_check_of` looks in."""
     from utk_curio.backend.app.discovery import providers
 
     kind = manifest.provider.type
@@ -166,6 +167,8 @@ def _provider(manifest: DiscoverySourceManifest, transport):
         return providers.build_service(manifest, transport)
     if kind in providers.STORAGE_PROVIDERS:
         return providers.build_storage(manifest, transport)
+    if kind in providers.MODEL_PROVIDERS:
+        return providers.build_model_provider(manifest, transport)
     return providers.build_provider(manifest, transport)
 
 

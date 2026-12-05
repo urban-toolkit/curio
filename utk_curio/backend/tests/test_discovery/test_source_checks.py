@@ -4,15 +4,17 @@ row (``application/source_checks.py``).
 No test reaches a site. A check asks a fake transport, or the real transport
 with the egress session's request standing in for the network, as
 ``test_transport.py`` does; the socket guard is armed as for every test. The
-sites' recorded answers (``fixtures/contracts/``) are read here only through
-the parse each check shares with its provider's search, never as the answer
-to a check's own request.
+sites' recorded answers (``fixtures/contracts/``) are read through the parse
+each check shares with its provider's search, and each is handed to its
+check as the answer to the check's own request, which reads Online. Overture's
+check asks the very URL recorded, so it asks the recordings themselves.
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import time
 from dataclasses import replace
 
 import pytest
@@ -30,7 +32,12 @@ from utk_curio.backend.app.discovery.providers import wfs as wfs_module
 from utk_curio.backend.app.discovery.providers.arcgis import SEARCH_FIELDS
 from utk_curio.backend.tests._support.peers import connected_to
 from utk_curio.backend.tests.test_discovery.conftest import SHIPPED_ROOT
-from utk_curio.backend.tests.test_discovery.test_provider_contracts import probe, probe_json
+from utk_curio.backend.tests.test_discovery.test_provider_contracts import (
+    RECORDINGS,
+    probe,
+    probe_json,
+    recorded,
+)
 
 ONLINE = service_checks.online()
 
@@ -41,6 +48,7 @@ WFS = "source.saopaulo.geosampa@1"
 S3 = "source.aws.sentinel-2-chicago@1"
 OVERTURE = "source.overture.maps@1"
 URBANTK = ("source.sage.idot-crossings@1", "source.sideseeing.street-captures@1")
+HUGGING_FACE_MODELS = "source.huggingface.models@1"
 
 #: Each provider's answer to its check, the least it reads.
 ANSWERS = {
@@ -266,6 +274,20 @@ class TestAHostOfSeveralSources:
             service_checks.HTTP_STATUS, http_status=503)
 
 
+class TestAModelSource:
+    """A model source's provider is built by its kind, as the provider of
+    every registry ``_check_of`` looks in is, so a check it offers is asked."""
+
+    def test_its_providers_check_is_asked(self, monkeypatch):
+        from utk_curio.backend.app.discovery.providers.huggingface_models import HuggingFaceModels
+
+        asked = []
+        monkeypatch.setattr(HuggingFaceModels, "check", lambda provider: asked.append(provider), raising=False)
+        assert source_checks._check_of(_manifest(HUGGING_FACE_MODELS)) is not None
+        assert _check(HUGGING_FACE_MODELS, _Answers(AssertionError("no request here"))) == ONLINE
+        assert [type(provider) for provider in asked] == [HuggingFaceModels]
+
+
 class _Wire:
     """The egress session's request for the real transport: answers every
     URL with *answer*, a ``(status, headers, body)`` or a failure to raise,
@@ -328,6 +350,26 @@ class TestThroughTheNetworkTransport:
         wire(requests.exceptions.ReadTimeout("read timed out"))
         outcome = _check(SOCRATA, source_checks.network_transport())
         assert outcome == service_checks.offline(service_checks.TIMED_OUT)
+
+    def test_a_refused_address_is_offline_with_no_answer_and_nothing_is_sent(self, wire, monkeypatch):
+        fake = wire((200, {"Content-Type": "application/json"}, ANSWERS[SOCRATA].encode()))
+        monkeypatch.setattr(egress_policy, "_default_resolver", lambda host: ["10.0.0.7"])
+        outcome = _check(SOCRATA, source_checks.network_transport())
+        assert outcome == service_checks.offline(service_checks.NO_ANSWER)
+        assert fake.sent == []
+
+    def test_an_answer_that_comes_after_the_checks_deadline_is_offline_timed_out(self, wire, monkeypatch):
+        seconds = 0.5
+        fake = wire((200, {"Content-Type": "application/json"}, ANSWERS[SOCRATA].encode()))
+
+        def answers_late(method, url, **kwargs):
+            time.sleep(seconds + 0.2)
+            return fake(method, url, **kwargs)
+
+        monkeypatch.setattr(egress, "_session_request", answers_late)
+        outcome = source_checks.check_item(_item(SOCRATA), source_checks.network_transport(), seconds=seconds)
+        assert outcome == service_checks.offline(service_checks.TIMED_OUT)
+        assert len(fake.sent) == 1
 
     def test_a_check_takes_no_accounts_budget_or_rate_limit(self, wire, monkeypatch):
         charged = []
@@ -498,54 +540,78 @@ class TestTheRoster:
         assert source_checks.roster([hugging_face], {}).items == ()
 
 
-class TestRecordedAnswersReadThroughTheChecksParsers:
+class TestRecordedAnswersReadOnline:
     """The sites' recorded answers, read by the parse each check shares with
-    its provider's search. They stand for no check's request: each check
-    asks its own URL, which the fakes above answer."""
+    its provider's search, and each handed to its check as the answer to the
+    check's own request, which reads Online. Each is whole, under the bound
+    the real transport reads a site's metadata to. Overture's check asks the
+    very URL recorded, so it asks the recordings themselves."""
 
     @staticmethod
     def _provider(dir_name: str):
         return source_checks._provider(_manifest(dir_name), _Answers(AssertionError("no request here")))
 
+    @staticmethod
+    def _whole(url: str) -> str:
+        """The recorded answer to *url*, which the real transport reads whole."""
+        answer = probe(url)
+        assert not answer.truncated, f"the recording of {url} is over the bound the transport reads"
+        return answer.body
+
     def test_socratas_catalog_search(self):
-        provider = self._provider(SOCRATA)
-        results = provider._results_of(probe_json(
+        url = (
             "https://data.cityofchicago.org/api/catalog/v1"
             "?search_context=data.cityofchicago.org&only=dataset&limit=1&q=crimes"
-        ))
+        )
+        provider = self._provider(SOCRATA)
+        results = provider._results_of(probe_json(url))
         assert results and provider._row(results[0]) is not None
+        assert _check(SOCRATA, _Answers(self._whole(url))) == ONLINE
 
     def test_ckans_package_search(self):
+        url = "https://ckan.publishing.service.gov.uk/api/3/action/package_search?rows=1&q=cycling"
         provider = self._provider(CKAN)
-        packages = provider._packages_of(probe_json(
-            "https://ckan.publishing.service.gov.uk/api/3/action/package_search?rows=1&q=cycling"
-        ))
+        packages = provider._packages_of(probe_json(url))
         assert packages and ckan_module._package_id(packages[0])
         assert isinstance(packages[0].get("resources"), list)
+        assert _check(CKAN, _Answers(self._whole(url))) == ONLINE
 
     def test_arcgis_hubs_dataset_list(self):
-        provider = self._provider(ARCGIS)
-        data = provider._datasets_of(probe_json(
+        url = (
             "https://hub.arcgis.com/api/v3/datasets?page[size]=1&q=bike"
             f"&fields[datasets]={','.join(SEARCH_FIELDS)}"
-        ))
+        )
+        provider = self._provider(ARCGIS)
+        data = provider._datasets_of(probe_json(url))
         assert data and provider._row(data[0]) is not None
+        assert _check(ARCGIS, _Answers(self._whole(url))) == ONLINE
 
     def test_geosampas_whole_capabilities_document(self):
-        body = probe(
+        url = (
             "https://wms.geosampa.prefeitura.sp.gov.br/geoserver/ows"
             "?service=WFS&request=GetCapabilities&version=2.0.0"
-        ).body
+        )
+        body = self._whole(url)
         root = wfs_module._capabilities_root(body)
         assert wfs_module._local(root.tag).endswith("Capabilities")
         assert wfs_module._feature_types_of(root)
+        assert _check(WFS, _Answers(body)) == ONLINE
 
     def test_a_bucket_listing(self):
-        provider = self._provider(S3)
-        root = provider._listing(probe(
+        url = (
             "https://sentinel-cogs.s3.us-west-2.amazonaws.com/?list-type=2&max-keys=5"
             "&prefix=sentinel-s2-l2a-cogs%2F16%2FT%2FDM%2F2024%2F7%2F"
-        ).body)
+        )
+        body = self._whole(url)
+        root = self._provider(S3)._listing(body)
         namespace = "{http://s3.amazonaws.com/doc/2006-03-01/}"
         assert root.tag == f"{namespace}ListBucketResult"
         assert any(item.findtext(f"{namespace}Key") for item in root.iter(f"{namespace}Contents"))
+        assert _check(S3, _Answers(body)) == ONLINE
+
+    def test_overtures_catalog_asked_by_the_url_recorded(self):
+        from utk_curio.backend.app.discovery.providers import overture
+
+        transport = recorded(RECORDINGS)
+        assert _check(OVERTURE, transport) == ONLINE
+        assert transport.calls == [f"{overture.STAC_BASE}/catalog.json"]

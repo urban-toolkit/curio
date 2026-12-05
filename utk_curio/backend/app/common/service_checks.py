@@ -43,8 +43,9 @@ TIMED_OUT = "timed_out"
 #: Offline: the site answered with an HTTP status that is no answer
 #: (:attr:`Outcome.http_status`).
 HTTP_STATUS = "http_status"
-#: Offline: of several endpoints checked as one service, some did not answer
-#: (:attr:`Outcome.failed` of :attr:`Outcome.of`).
+#: Offline: of several endpoints checked as one service, some are offline,
+#: whether they gave no answer or an HTTP error (:attr:`Outcome.failed` of
+#: :attr:`Outcome.of`).
 ENDPOINTS = "endpoints"
 #: Query issue: the answer is not one Curio can read.
 UNREADABLE = "unreadable"
@@ -62,7 +63,7 @@ class Outcome:
     reason: str | None = None
     #: The status the site answered with, for :data:`HTTP_STATUS`.
     http_status: int | None = None
-    #: For :data:`ENDPOINTS`: how many endpoints did not answer, of how many.
+    #: For :data:`ENDPOINTS`: how many endpoints are offline, of how many.
     failed: int | None = None
     of: int | None = None
 
@@ -94,9 +95,11 @@ def worst(outcomes: Iterable[Outcome]) -> Outcome:
 
 
 #: The words a kind of failure is named with when it says time ran out: a
-#: timeout (``TimeoutError``, ``requests``' and ``httpx``' timeouts, an SDK's
+#: timeout (``TimeoutError``, the timeouts of ``requests`` and of the HTTP
+#: library an SDK is built on, ``httpx`` or ``httpx2``, an SDK's
 #: ``APITimeoutError``) or a deadline (egress's ``EgressDeadlinePassed``,
-#: Google's ``DeadlineExceeded``).
+#: Google's ``DeadlineExceeded``). Read by name, so no HTTP library is
+#: imported here.
 _TIME_RAN_OUT = ("Timeout", "Deadline")
 
 

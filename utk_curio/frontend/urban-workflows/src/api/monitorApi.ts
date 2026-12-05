@@ -155,7 +155,7 @@ export interface MonitorStatusItem {
   /** Why it is not online, for offline and query_issue. */
   reason: "no_answer" | "timed_out" | "http_status" | "endpoints" | "unreadable" | "no_results" | null;
   httpStatus: number | null;
-  /** For `endpoints`: how many endpoints did not answer, of how many. */
+  /** For `endpoints`: how many endpoints are offline, of how many. */
   failed: number | null;
   of: number | null;
   lastOnline: string | null;

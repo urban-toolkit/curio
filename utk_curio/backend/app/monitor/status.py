@@ -5,16 +5,22 @@ The row's items and their checks are ``checks.py``'s. This module runs them
 and keeps what they found:
 
 - **When.** One round an hour, each item's check in turn, in the home process
-  alone, on a timer thread ``serve()`` starts (:func:`start`): a deployment's
-  first round :data:`FIRST_ROUND_AFTER_SECONDS` after it starts, a local
-  start's when ``/api/monitor`` is first asked (:func:`mark_visit`), so a
-  local Curio sends nothing until someone opens its monitor page. Under
-  ``--testing`` neither starts, and ``checks.plan`` refuses what asks it.
+  alone, on a timer thread ``serve()`` arms (:func:`start`). Every start, a
+  deployment's too, sends nothing until ``/api/monitor`` is first asked
+  (:func:`mark_visit`), and its first round runs then: a local Curio's when
+  someone opens its monitor page, a deployment's when its deploy asks the
+  route, as ``deploy.yml`` does after each deploy of dev and stable. So a
+  stack that starts ``--deploy`` without ``--testing`` and never asks the
+  route, as a CI job's does, sends nothing. Under ``--testing`` nothing is
+  armed, and ``checks.plan`` refuses what asks it.
 - **What is kept.** Each item's state, why it is not online, when it was
   last online, last checked and first checked, and when the last round
   ended: ``status.json`` in the monitor folder (``history.py``'s), written
   as each check ends, under its lock, so a restart keeps "last online". The
-  route reads the file at every request and never waits on a check.
+  route reads the file at every request and never waits on a check. A file
+  of another format reads as empty and the next write replaces it; one that
+  does not parse is set aside by the next write and named in the errors, as
+  a history's is (``history.set_aside``).
 - **What is shown.** Codes and ISO times only (:func:`payload`): the page
   says them in words (``pages/monitor/statusWords.ts``). A value the file
   holds that is not one of the codes is shown as no value, so nothing but
@@ -42,9 +48,6 @@ FORMAT = 1
 
 #: How often the round runs.
 CHECK_EVERY_SECONDS = 60 * 60
-#: How long after a deployment's start its first round runs, once the
-#: startup work has had its time.
-FIRST_ROUND_AFTER_SECONDS = 30
 
 #: An item checked for the first time shows this until its check ends.
 WAITING = "waiting"
@@ -79,12 +82,11 @@ _items_cache: dict = {"at": None, "items": None}
 
 # -- the rounds -------------------------------------------------------------------
 
-def start(app=None, *, deployed: bool) -> bool:
+def start(app=None) -> bool:
     """Arm the rounds in this process, the home process, which ``serve()``
-    calls once as it serves: a deployment's first round
-    :data:`FIRST_ROUND_AFTER_SECONDS` from now, a local start's at the first
-    visit (:func:`mark_visit`), each round in *app*'s context. Off under
-    ``--testing``. Whether it armed them."""
+    calls once as it serves, a deployment's start as a local one's: nothing
+    is sent until the first visit (:func:`mark_visit`), and each round runs
+    in *app*'s context. Off under ``--testing``. Whether it armed them."""
     from utk_curio.backend.config import _is_testing
 
     global _armed, _app
@@ -94,16 +96,14 @@ def start(app=None, *, deployed: bool) -> bool:
         if _armed:
             return False
         _armed, _app = True, app
-        if deployed:
-            _begin(FIRST_ROUND_AFTER_SECONDS)
     return True
 
 
 def mark_visit() -> bool:
-    """``/api/monitor`` was asked. On a local start whose rounds have not
-    begun, the first runs now, the next an hour after it ends. Whether this
-    visit began them; never under ``--testing``, nor in a process
-    :func:`start` did not arm."""
+    """``/api/monitor`` was asked. When this process's rounds are armed and
+    have not begun, the first runs now, the next an hour after it ends.
+    Whether this visit began them; never under ``--testing``, nor in a
+    process :func:`start` did not arm."""
     from utk_curio.backend.config import _is_testing
 
     if _is_testing():
@@ -111,14 +111,15 @@ def mark_visit() -> bool:
     with _lock:
         if not _armed or _began:
             return False
-        _begin(0)
+        _begin()
     return True
 
 
-def _begin(seconds: float) -> None:
+def _begin() -> None:
+    """The first round, now. Called with ``_lock`` held."""
     global _began
     _began = True
-    _put_off(seconds)
+    _put_off(0)
 
 
 def _put_off(seconds: float) -> None:
@@ -218,7 +219,9 @@ def put_items(items: dict, *, last_round: str | None) -> bool:
 
 def read() -> dict:
     """What the store holds, ``{"items": {...}, "lastRound": ...}``, read under
-    its lock; empty when there is no store or it cannot be read."""
+    its lock; empty when there is no store, or one this version does not
+    read, or it cannot be read. A read moves nothing: the next write sets
+    aside a file that does not parse (:func:`_write`)."""
     try:
         folder = history._folder()
         path = folder / f"{NAME}.json"
@@ -229,10 +232,14 @@ def read() -> dict:
     except Exception as exc:  # noqa: BLE001 - the route shows the row as not checked rather than failing
         log.warning("Could not read the monitor's status file: %s", type(exc).__name__)
         return _fresh()
-    return _parsed(data)
+    document = _parsed(data)
+    return _fresh() if document is None else document
 
 
 def _write(change: Callable[[dict], None]) -> bool:
+    """*change* applied to the store, under its lock. A file that does not
+    parse is set aside first, as a history's is (``history.set_aside``),
+    named in the errors, and the store begins anew."""
     try:
         folder = history._private_folder()
         path = folder / f"{NAME}.json"
@@ -242,6 +249,9 @@ def _write(change: Callable[[dict], None]) -> bool:
             except FileNotFoundError:
                 data = b""
             document = _parsed(data)
+            if document is None:
+                history.set_aside(path, "The monitor's status file", _now())
+                document = _fresh()
             change(document)
             history._clear_leftovers(folder, NAME)
             history._replace(path, {"format": FORMAT, **document})
@@ -255,18 +265,25 @@ def _fresh() -> dict:
     return {"items": {}, "lastRound": None}
 
 
-def _parsed(data: bytes) -> dict:
-    """The store's *data*, each entry held to the codes it may carry; empty
-    for no data, or a document this version does not read, which the next
-    write begins anew."""
+def _parsed(data: bytes) -> dict | None:
+    """The store's *data*, each entry held to the codes it may carry: empty
+    for no data, or a document of another format, which the next write
+    replaces; None for data that does not parse as a store, which the next
+    write sets aside."""
+    if not data:
+        return _fresh()
     try:
-        document = json.loads(data) if data else None
-    except ValueError:
-        document = None
-    if not isinstance(document, dict) or document.get("format") != FORMAT:
+        document = json.loads(data)
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(document, dict):
+        return None
+    if document.get("format") != FORMAT:
         return _fresh()
     held = document.get("items")
-    items = {str(key): _entry(value) for key, value in held.items()} if isinstance(held, dict) else {}
+    if not isinstance(held, dict):
+        return None
+    items = {str(key): _entry(value) for key, value in held.items()}
     last_round = document.get("lastRound")
     return {"items": items, "lastRound": last_round if _is_stamp(last_round) else None}
 
