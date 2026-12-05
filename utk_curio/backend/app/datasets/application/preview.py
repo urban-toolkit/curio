@@ -134,13 +134,19 @@ def _first_parquet_rows(path: Path, limit: int) -> list[dict[str, Any]]:
     preview shows it (``parsers.arrow_page_batch``). The import of the
     sandbox's parsers registers pandas' types for them with pyarrow before
     the file opens, so a fresh process gives no month as its number and no
-    interval as a struct of its ends."""
+    interval as a struct of its ends. A table with no columns, whose file
+    holds only its row numbers (``codec.holds_only_row_numbers``), gives
+    rows that hold nothing."""
     import pyarrow.parquet as pq
 
+    from utk_curio.sandbox.util.codec import holds_only_row_numbers
     from utk_curio.sandbox.util.parsers import arrow_page_batch, arrow_page_schema
 
     with open(path, "rb") as handle:
-        batch = next(pq.ParquetFile(handle).iter_batches(batch_size=limit), None)
+        parquet_file = pq.ParquetFile(handle)
+        if holds_only_row_numbers(parquet_file.schema_arrow):
+            return [{} for _ in range(min(parquet_file.metadata.num_rows, limit))]
+        batch = next(parquet_file.iter_batches(batch_size=limit), None)
         if batch is None:
             return []
         return arrow_page_batch(batch, arrow_page_schema(batch.schema)).to_pylist()[:limit]

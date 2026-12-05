@@ -44,6 +44,7 @@ from utk_curio.sandbox.util.codec import (
     cannot_hand_on,
     is_geospatial_frame,
     detect_kind,
+    holds_only_row_numbers,
     index_as_columns,
     index_column_names,
     kept_table_metadata,
@@ -1059,7 +1060,10 @@ def open_tabular_arrow_from_duckdb(art_id, session_id=None, *, allow_geometry=Fa
 
     Raises:
         KeyError: artifact does not exist or belongs to a different session.
-        ValueError: artifact kind is not tabular (caller should map to 415).
+        ValueError: artifact kind is not tabular, or the table has no
+            columns, whose file holds only its row numbers
+            (``codec.holds_only_row_numbers``): the caller maps it to 415,
+            and the page reads the table from the JSON route instead.
     """
     import pyarrow.parquet as pq
     con = get_read_connection()
@@ -1091,6 +1095,12 @@ def open_tabular_arrow_from_duckdb(art_id, session_id=None, *, allow_geometry=Fa
         # pre_buffer off: it reads a whole row group's column chunks ahead,
         # which is most of what a streamed fetch would otherwise hold.
         parquet_file = pq.ParquetFile(_parquet_source(v_str, blob), pre_buffer=False)
+        if holds_only_row_numbers(parquet_file.schema_arrow):
+            # A table with no columns: the stream would carry the row
+            # numbers no reader shows, and the page takes a stream with no
+            # columns for a broken one.
+            parquet_file.close()
+            raise ValueError("Arrow IPC sends no table with no columns")
         frame_metadata, encoded_object_columns = _parse_parquet_meta(v_json)
         return parquet_file, kind, frame_metadata, encoded_object_columns
     finally:

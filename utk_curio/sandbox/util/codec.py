@@ -372,7 +372,14 @@ def _restore_frame_from_parquet(frame, encoded_object_columns, geometry_col=None
 
     With no column named, each ``object`` column that holds JSON objects is
     decoded, as a file written before the decode record had them.
+
+    A plain table with no columns, which the file holds as one column of its
+    row numbers (:data:`ROW_NUMBERS_COLUMN`), reads back from pyarrow with
+    those numbers as an index of integers: it gets a ``RangeIndex`` from 0,
+    as a table of row numbers with columns reads back.
     """
+    if geometry_col is None and frame.shape[1] == 0 and _only_row_numbers(frame.index):
+        frame = frame.set_axis(pd.RangeIndex(len(frame)), axis=0)
     if encoded_object_columns:
         if geometry_col is None:
             wanted = {str(name) for name in encoded_object_columns}
@@ -862,6 +869,15 @@ def _decode_index_levels(frame, encoded_object_columns):
     return frame.set_axis(restored, axis=0)
 
 
+#: The one column of the file of a table with no columns whose index is row
+#: numbers (:func:`_index_as_stored`): its row numbers, under the name that
+#: pyarrow gives an index level it stores with no name. No column of any
+#: other file has this name with the key naming it as the index alone: an
+#: index level is stored under the name the page shows it as, which is never
+#: this one (:func:`_index_names_shown`).
+ROW_NUMBERS_COLUMN = "__index_level_0__"
+
+
 def _index_as_stored(frame, names):
     """``(frame, index_columns, entries)``: *frame* with its columns called
     *names* (:func:`_stored_column_names`) and its index as pandas'
@@ -870,6 +886,15 @@ def _index_as_stored(frame, names):
     ``index_columns`` is ``[]`` for row numbers (:func:`_only_row_numbers`):
     pyarrow gives a file with no key a ``RangeIndex`` from 0 by 1, so the
     rows read back numbered from 0.
+
+    A table with no columns whose index is row numbers (``pd.DataFrame()``,
+    ``df[[]]``) is one column of its row numbers from 0,
+    :data:`ROW_NUMBERS_COLUMN`, which the key names as an index with no
+    name: DuckDB stores no table with no columns ("Need a DataFrame with at
+    least one column"). pyarrow reads that column back as the index, so the
+    table reads back with no columns and its rows, and the readers number
+    them from 0 (:func:`_restore_frame_from_parquet`). The Arrow route
+    sends no such file (:func:`holds_only_row_numbers`).
 
     Any other index, a named ``RangeIndex`` among them, is its levels as the
     first columns of the file, as the Arrow route shows them, under the
@@ -880,6 +905,11 @@ def _index_as_stored(frame, names):
     """
     index = frame.index
     if _only_row_numbers(index):
+        if frame.shape[1] == 0:
+            stored = pd.DataFrame({ROW_NUMBERS_COLUMN: np.arange(len(frame), dtype="int64")})
+            entry = {"name": None, "field_name": ROW_NUMBERS_COLUMN,
+                     "pandas_type": "object", "numpy_type": "object", "metadata": None}
+            return stored, [ROW_NUMBERS_COLUMN], [entry]
         return frame.set_axis(pd.Index(names, dtype=object), axis=1), [], []
     shown = _index_names_shown(list(index.names), names)
     flat = _with_levels_as_columns(frame, shown, names)
@@ -892,6 +922,25 @@ def _index_as_stored(frame, names):
         for name, field in zip(index.names, shown)
     ]
     return flat, shown, entries
+
+
+def holds_only_row_numbers(schema):
+    """Whether *schema*, the Arrow schema of a stored table's file, is that
+    of a table with no columns: its one column is the row numbers that the
+    writer stores in their place (:data:`ROW_NUMBERS_COLUMN`), which its
+    ``pandas`` key names as the index (:func:`_index_as_stored`). A reader
+    of the file's columns shows none of it."""
+    if list(schema.names) != [ROW_NUMBERS_COLUMN]:
+        return False
+    raw = (schema.metadata or {}).get(b"pandas")
+    if not raw:
+        return False
+    try:
+        key = json.loads(raw)
+    except ValueError:
+        # A key that is no JSON names no index: the column is the table's own.
+        return False
+    return isinstance(key, dict) and key.get("index_columns") == [ROW_NUMBERS_COLUMN]
 
 
 def _labels_as_stored(labels, names):
