@@ -292,10 +292,11 @@ def _stage_artifact(art_id, scratch_dir, *, session_id, slot, saved_paths, read_
                       session_id=session_id, slot=slot), None
 
 
-def _write_json(path, value):
-    """Write *value* at *path* as valid JSON (``codec._json_safe_value``)."""
+def _write_json(path, value, *, ensure_ascii=False):
+    """Write *value* at *path* as valid JSON (``codec._json_safe_value``),
+    every character that is not ASCII escaped when *ensure_ascii*."""
     path.write_text(
-        json.dumps(codec._json_safe_value(value), ensure_ascii=False, allow_nan=False),
+        json.dumps(codec._json_safe_value(value), ensure_ascii=ensure_ascii, allow_nan=False),
         encoding="utf-8",
     )
 
@@ -413,7 +414,9 @@ def _stage_inline(value, scratch_dir, *, slot, session_id=None, saved_paths=None
             envelope, scratch_dir, slot=f"{slot}_{index}", session_id=session_id, saved_paths=saved_paths,
         )
     name = f"{slot}.json"
-    _write_json(scratch_dir / name, value)
+    # The value came in the request, whose JSON can hold a lone surrogate,
+    # which UTF-8 cannot: escaped, every character reads back as it came.
+    _write_json(scratch_dir / name, value, ensure_ascii=True)
     return {"kind": "inline", "file": name}
 
 
