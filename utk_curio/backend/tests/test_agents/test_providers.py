@@ -1181,6 +1181,63 @@ class TestTheRealSDKs:
             list_provider_models(_cfg(api_type="gemini", api_key="listing-key"))
         assert len(requests) == 1
 
+    def test_gemini_a_listing_keeps_its_callers_limit_and_resends(self, monkeypatch):
+        """A listing's caller names its limit, and how often a listing the
+        server turned down at once as busy is asked again, as for the other
+        providers: asked once with none, and past the module's two resend
+        waits, the last of them again."""
+        from utk_curio.backend.app.agents.infrastructure import providers
+        from utk_curio.backend.tests._support import gemini_transport as gemini
+
+        monkeypatch.setattr(providers, "_RESEND_WAITS_S", (0.0, 0.0))
+        busy = gemini.refused(503, "UNAVAILABLE", "The model is overloaded.")
+        answers = iter([busy, busy, busy, busy, gemini.listing(("models/gemini-x", ["generateContent"]))])
+        requests = gemini.send_to(monkeypatch, lambda request: next(answers))
+        cfg = _cfg(api_type="gemini", api_key="listing-key")
+        with pytest.raises(providers.ModelListingUnavailable):
+            providers.list_provider_models(cfg, timeout=3, max_retries=0)
+        assert len(requests) == 1
+        assert requests[0].extensions["timeout"] == dict.fromkeys(("connect", "read", "write", "pool"), 3.0)
+        assert requests[0].headers["x-server-timeout"] == "3"
+        assert providers.list_provider_models(cfg, max_retries=3) == ["gemini-x"]
+        assert len(requests) == 5
+        assert requests[-1].extensions["timeout"] == self._GEMINI_LISTING_WAITS
+
+    def test_gemini_the_monitors_check_reads_a_failure_by_its_kind(self, monkeypatch):
+        """/monitor's check of a Gemini endpoint (``model_listing_outcome``)
+        asks once, each wait within its seconds, and reads what failed by its
+        kind and status, as for the other providers: a status the server
+        answered, a wait that ran out, a server not reached."""
+        from utk_curio.backend.app.agents.infrastructure import providers
+        from utk_curio.backend.app.common import service_checks
+        from utk_curio.backend.tests._support import gemini_transport as gemini
+
+        http = gemini.http()
+
+        def timed_out(request):
+            raise http.ReadTimeout("timed out", request=request)
+
+        def unreached(request):
+            raise http.ConnectError("connection refused", request=request)
+
+        answers = iter([
+            lambda request: gemini.listing(("models/gemini-x", ["generateContent"])),
+            lambda request: gemini.refused(503, "UNAVAILABLE", "The model is overloaded."),
+            timed_out,
+            unreached,
+        ])
+        requests = gemini.send_to(monkeypatch, lambda request: next(answers)(request))
+        cfg = _cfg(api_type="gemini", api_key="listing-key")
+        assert [providers.model_listing_outcome(cfg, seconds=3) for _ in range(4)] == [
+            service_checks.online(),
+            service_checks.offline(service_checks.HTTP_STATUS, http_status=503),
+            service_checks.offline(service_checks.TIMED_OUT),
+            service_checks.offline(service_checks.NO_ANSWER),
+        ]
+        assert len(requests) == 4
+        for request in requests:
+            assert request.extensions["timeout"] == dict.fromkeys(("connect", "read", "write", "pool"), 3.0)
+
     def test_gemini_a_call_and_a_native_round(self, monkeypatch):
         from utk_curio.backend.app.agents.infrastructure.providers import run_chat_turn
         from utk_curio.backend.tests._support import gemini_transport as gemini

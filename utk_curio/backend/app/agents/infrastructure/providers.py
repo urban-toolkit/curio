@@ -90,11 +90,12 @@ answer has begun.
 so no request goes out on another's key, as one could when the SDK kept one
 client for the process. Each wait of a request is at most
 :data:`GEMINI_WAIT_S`, which the SDK also sends Google's server as the
-longest the request may take, and a listing's wait at most 20 s, as the
-other providers' listings wait. The SDK sends a request once: one Gemini's
-server turns down at once as busy (a 503) is sent again after each wait of
-:data:`_RESEND_WAITS_S` (:func:`_gemini_resent`), and nothing is sent again
-once its reply has begun. A prompt Gemini blocked raises
+longest the request may take, and a listing's wait at most its caller's
+limit, 20 s unless it names another, as the other providers' listings wait.
+The SDK sends a request once: one Gemini's server turns down at once as busy
+(a 503) is sent again after each wait of :data:`_RESEND_WAITS_S`
+(:func:`_gemini_resent`), or as often as a listing's caller names, and
+nothing is sent again once its reply has begun. A prompt Gemini blocked raises
 :class:`ReplyWithheld`, and so does a whole turn Gemini stopped for another
 reason than the reply's end or the output cap.
 
@@ -860,6 +861,17 @@ def _gemini_resent(send, waits: tuple | None = None):
                 raise
         time.sleep(wait)
     return None
+
+
+def _gemini_waits(max_retries: int | None) -> tuple:
+    """The waits before each new try of a Gemini request its server turned
+    down at once as busy (:func:`_gemini_resent`): :data:`_RESEND_WAITS_S`,
+    or *max_retries* waits when a caller names how often to ask again, as
+    the OpenAI and Anthropic SDKs take ``max_retries``, the last of
+    :data:`_RESEND_WAITS_S` for each try past them."""
+    if max_retries is None:
+        return _RESEND_WAITS_S
+    return tuple(_RESEND_WAITS_S[min(at, len(_RESEND_WAITS_S) - 1)] for at in range(max(0, max_retries)))
 
 
 def _gemini_begun(stream):
@@ -1742,9 +1754,10 @@ def list_provider_models(config: ProviderConfig, *, timeout: float = 20.0,
     Gemini were reported as unlistable when in fact nobody had asked them
     (#241) - both SDKs have had a models endpoint for some time.
 
-    *timeout* bounds each wait of the OpenAI and Anthropic SDKs, and
-    *max_retries*, when given, how often they ask again; both are the SDKs'
-    own otherwise.
+    *timeout* bounds each wait of the listing, whichever the provider, and
+    *max_retries*, when given, how often a listing its server turned down is
+    asked again: otherwise the OpenAI and Anthropic SDKs' own retries, and
+    Gemini's resends of a 503 (:func:`_gemini_waits`).
 
     Raises :class:`ModelListingUnavailable` when the endpoint cannot answer. The
     caller decides what to do about that; ``model_catalog`` holds the fallback.
@@ -1772,9 +1785,9 @@ def list_provider_models(config: ProviderConfig, *, timeout: float = 20.0,
 
         if api_type == "gemini":
             out: set[str] = set()
-            with _gemini_client(config, 20.0) as client:
+            with _gemini_client(config, timeout) as client:
                 # Each page past the first is asked as the listing is read.
-                for m in _gemini_resent(client.models.list):
+                for m in _gemini_resent(client.models.list, _gemini_waits(max_retries)):
                     methods = getattr(m, "supported_actions", None) or []
                     # Embedding and tuning-only models are listed too, and offering
                     # one as the chat model produces a failure at the first agent
