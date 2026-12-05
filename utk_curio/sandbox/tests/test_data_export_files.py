@@ -133,6 +133,18 @@ def test_an_index_with_no_name_is_a_column_named_as_the_page_names_it(tmp_path):
     path = _exported(tmp_path, trees.set_axis(pd.CategoricalIndex([5, 7, 8, 9])), "grouped")
     assert path.read_text(encoding="utf-8") == "tree,height\noak,10\nelm,12\nash,9\nyew,7\n"
 
+    # Judged by the labels it holds, not by a category of text it does not use.
+    unused = pd.CategoricalIndex([5, 7, 8, 9], categories=[5, 7, 8, 9, "other"])
+    path = _exported(tmp_path, trees.set_axis(unused), "categories")
+    assert path.read_text(encoding="utf-8") == "tree,height\noak,10\nelm,12\nash,9\nyew,7\n"
+
+    path = _exported(tmp_path, trees.set_axis(pd.Index(pd.arrays.SparseArray([5, 7, 8, 9], dtype=object))), "sparse")
+    assert path.read_text(encoding="utf-8") == "tree,height\noak,10\nelm,12\nash,9\nyew,7\n"
+
+    # Objects in no row are no row numbers: the page shows them as a column.
+    path = _exported(tmp_path, trees.iloc[:0].set_axis(pd.Index([], dtype=object)), "none")
+    assert path.read_text(encoding="utf-8") == "index,tree,height\n"
+
     path = _exported(tmp_path, trees.loc[[0, 1, 3]].set_axis(pd.Index(["a", "b", "d"])), "labelled")
     assert path.read_text(encoding="utf-8") == "index,tree,height\na,oak,10\nb,elm,12\nd,yew,7\n"
 

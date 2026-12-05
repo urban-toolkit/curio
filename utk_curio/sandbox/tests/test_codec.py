@@ -478,6 +478,8 @@ class TestATablesIndex(unittest.TestCase):
                 restored, columns = self.stored(frame)
 
                 pd.testing.assert_frame_equal(restored, frame)
+                self.assertEqual(str(restored.index.dtype), "int64")
+                self.assertEqual(restored.index.name, "trip")
                 self.assertEqual(codec.index_column_names(frame), ["trip"])
                 self.assertEqual(columns, ["trip", *TRIPS.columns])
 
@@ -655,6 +657,37 @@ class TestATablesIndex(unittest.TestCase):
         pd.testing.assert_frame_equal(restored, frame)
         self.assertEqual(columns, ["level_0", "borough", "n"])
 
+    def test_an_index_named_as_a_column_in_another_case_outside_a_to_z_keeps_its_name(self):
+        """DuckDB tells column names apart by case in A to Z alone, so
+        ``Straße`` beside ``strasse`` is two names in the file, as on the
+        page (:func:`codec.index_column_names`)."""
+        frame = pd.DataFrame({"strasse": [1, 2]}).set_axis(pd.Index(["a", "b"], name="Straße"))
+
+        restored, columns = self.stored(frame)
+
+        pd.testing.assert_frame_equal(restored, frame)
+        self.assertEqual(columns, ["Straße", "strasse"])
+
+    def test_an_unnamed_level_of_objects_with_no_value_reads_back_as_text(self):
+        """An index with no name, of objects with no value, as a filter that
+        keeps no row leaves, or whose values are all missing, is a column of
+        text in the file, and it reads back as an index of text. DuckDB typed
+        it as integers, so the next node, the page's JSON route and a CSV
+        export took it for row numbers, while the Arrow route showed it."""
+        trips = TRIPS[["borough", "n"]]
+        frames = {
+            "no rows": trips.set_axis(pd.Index([1, "a", 3, "b", (5,)], dtype=object)).iloc[:0],
+            "all missing": trips.set_axis(pd.Index([None] * len(trips), dtype=object)),
+        }
+        for label, frame in frames.items():
+            with self.subTest(label):
+                restored, columns = self.stored(frame)
+
+                pd.testing.assert_frame_equal(restored, frame.set_axis(pd.Index([None] * len(frame), dtype="str")))
+                self.assertEqual(columns, ["index", "borough", "n"])
+                self.assertEqual(codec.index_column_names(restored), ["index"])
+                self.assertEqual(codec.index_column_names(frame), ["index"])
+
     def test_a_duration_beside_an_index_reads_back(self):
         """Both keys at once: ``pandas`` for the index and ``ARROW:schema``
         for the duration. pyarrow reads the schema's metadata from the
@@ -678,6 +711,16 @@ class TestATablesIndex(unittest.TestCase):
             "row numbers beside a column called Index": (frame.set_axis(pd.Index([5, 9])), []),
             "row numbers in a category": (frame.set_axis(pd.CategoricalIndex([5, 9])), []),
             "row numbers as objects": (frame.set_axis(pd.Index([5, 9], dtype=object)), []),
+            "row numbers in a category beside a category of text": (
+                frame.set_axis(pd.CategoricalIndex([5, 9], categories=[5, 9, "other"])), [],
+            ),
+            "row numbers as sparse integers": (frame.set_axis(pd.Index(pd.arrays.SparseArray([5, 9]))), []),
+            "row numbers as sparse objects": (
+                frame.set_axis(pd.Index(pd.arrays.SparseArray([5, 9], dtype=object))), [],
+            ),
+            "an unnamed level of objects with no value": (
+                frame[["n"]].iloc[:0].set_axis(pd.Index([], dtype=object)), ["index"],
+            ),
             "a named RangeIndex": (frame.rename_axis("zone"), ["zone"]),
             "a level named as a column in another case outside A to Z": (
                 pd.DataFrame({"strasse": [1, 2]}).set_axis(pd.Index(["a", "b"], name="Straße")), ["Straße"],

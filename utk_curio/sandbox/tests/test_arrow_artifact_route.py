@@ -464,8 +464,11 @@ class IndexColumnsTest(ArrowRouteTestCase):
         gets)}``. Row numbers, an index with no name whose labels are
         integers, as a selection leaves them, are no column, whatever their
         dtype, and the next node gets the rows numbered from 0. An index with
-        a name is a column, a ``RangeIndex`` too."""
+        a name is a column, a ``RangeIndex`` too. An index with no name of
+        objects with no value is a column of text."""
         trips = self.trips()
+        no_rows = trips.set_axis(pd.Index([1, "a", 3, "b"], dtype=object)).iloc[:0]
+        all_missing = trips.set_axis(pd.Index([None] * 4, dtype=object))
         by_borough = trips.groupby("borough")[["n"]].sum()
         by_mode = trips.groupby(["borough", "mode"])[["n"]].sum()
         selection = trips.loc[[0, 1, 3]]
@@ -483,6 +486,20 @@ class IndexColumnsTest(ArrowRouteTestCase):
             ),
             "row numbers as objects": (
                 trips.set_axis(pd.Index([5, 7, 8, 9], dtype=object)), ["borough", "mode", "n"], trips,
+            ),
+            "row numbers in a category beside a category of text": (
+                trips.set_axis(pd.CategoricalIndex([5, 7, 8, 9], categories=[5, 7, 8, 9, "other"])),
+                ["borough", "mode", "n"], trips,
+            ),
+            "row numbers as sparse values": (
+                trips.set_axis(pd.Index(pd.arrays.SparseArray([5, 7, 8, 9]))), ["borough", "mode", "n"], trips,
+            ),
+            "labels of objects in no row": (
+                no_rows, ["index", "borough", "mode", "n"], no_rows.set_axis(pd.Index([], dtype="str")),
+            ),
+            "labels of objects all missing": (
+                all_missing, ["index", "borough", "mode", "n"],
+                all_missing.set_axis(pd.Index([None] * 4, dtype="str")),
             ),
             "a named RangeIndex": (named_range, ["trip", "borough", "mode", "n"], named_range),
             "an index named as a column": (
