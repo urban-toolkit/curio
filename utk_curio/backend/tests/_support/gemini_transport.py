@@ -101,10 +101,21 @@ def answered(answer: dict):
     return http().Response(200, json=answer)
 
 
-def stream_of(*answers: dict):
-    """The response that streams *answers*, one event each."""
-    events = "".join("data: " + json.dumps(answer) + "\r\n\r\n" for answer in answers)
-    return http().Response(200, headers={"content-type": "text/event-stream"}, content=events.encode("utf-8"))
+def stream_of(*answers: dict, then: BaseException | None = None):
+    """The response that streams *answers*, one event each. *then*, when
+    given, is the error reading it raises after the last of them, as a
+    connection that drops in the middle of a reply."""
+    events = ["data: " + json.dumps(answer) + "\r\n\r\n" for answer in answers]
+    headers = {"content-type": "text/event-stream"}
+    if then is None:
+        return http().Response(200, headers=headers, content="".join(events).encode("utf-8"))
+
+    def read():
+        for event in events:
+            yield event.encode("utf-8")
+        raise then
+
+    return http().Response(200, headers=headers, content=read())
 
 
 def refused(code: int, status: str, message: str):
