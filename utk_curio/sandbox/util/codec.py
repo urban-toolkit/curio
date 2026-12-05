@@ -854,7 +854,7 @@ def _decode_index_levels(frame, encoded_object_columns):
                 _as_label(_decode_object_cell_from_parquet(value)) for value in arrays[position]
             ]
         except TypeError:
-            pass
+            pass  # a dict is no label (not hashable): the level stays as its JSON text
     if isinstance(index, pd.MultiIndex):
         restored = pd.MultiIndex.from_arrays(arrays, names=index.names)
     else:
