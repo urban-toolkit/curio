@@ -113,6 +113,23 @@ def _named_output(req_input: dict) -> str | None:
     return None
 
 
+def _element_ref(element):
+    """An element of an ``outputs`` bundle as a run reads it: one that names
+    its stored output only by a ``filename``, as a Data Pool of one layer
+    read from one artifact hands it on to one circle of several, is read by
+    that name, as a run on the server hands it on (``{path}``); any other
+    element is read as it is."""
+    if not isinstance(element, dict):
+        return element
+    path = element.get('path')
+    if isinstance(path, str) and path.strip():
+        return element
+    name = element.get('filename')
+    if not isinstance(name, str) or not name.strip():
+        return element
+    return {'path': name, **({'dataType': element['dataType']} if 'dataType' in element else {})}
+
+
 def parse_input_ref(req_input: dict | None) -> dict:
     """Normalize the input reference field from execution requests.
 
@@ -122,9 +139,10 @@ def parse_input_ref(req_input: dict | None) -> dict:
     server that reuses the pool's output hands them on inline beside it. A
     ``filename`` names it before a ``path``, unless it is blank. An
     ``outputs`` bundle that names none is its ``data``, read element by
-    element, which must be a list (:func:`outputs_data_problem`). A reference
-    that names no type (an output a dataflow saved before outputs carried
-    theirs restores as its path alone) is read by its path, as any is."""
+    element, which must be a list (:func:`outputs_data_problem`), each element
+    by the same rule (:func:`_element_ref`). A reference that names no type
+    (an output a dataflow saved before outputs carried theirs restores as its
+    path alone) is read by its path, as any is."""
     result = {'path': '', 'dataType': ''}
     if not req_input:
         return result
@@ -134,7 +152,8 @@ def parse_input_ref(req_input: dict | None) -> dict:
         result['path'] = name
         result['dataType'] = data_type if data_type != 'outputs' else 'file'
     elif data_type == 'outputs' and 'data' in req_input:
-        result['path'] = req_input['data']
+        data = req_input['data']
+        result['path'] = [_element_ref(element) for element in data] if isinstance(data, list) else data
         result['dataType'] = 'outputs'
     elif 'filename' in req_input:
         result['path'] = req_input['filename']

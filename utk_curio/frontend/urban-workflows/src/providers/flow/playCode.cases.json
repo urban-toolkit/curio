@@ -56,6 +56,13 @@
       "posted": {"filename": "1700000000000_deadbeef", "dataType": "outputs"},
       "engine": {"data": [{"dataType": "geodataframe", "data": {"features": []}, "layerName": "roads"}, {"dataType": "geodataframe", "data": {"features": []}, "layerName": "buildings"}], "dataType": "outputs", "filename": "1700000000000_deadbeef"},
       "identity": {"path": "1700000000000_deadbeef", "dataType": "file"}
+    },
+    {
+      "name": "a layer a Data Pool read from one artifact, on one circle of several",
+      "canvas": {"dataType": "outputs", "data": [{"dataType": "geodataframe", "data": {"features": []}, "layerName": "roads", "filename": "1700000000000_deadbeef"}, {"path": "1700000000001_feedf00d", "dataType": "dataframe"}]},
+      "posted": {"dataType": "outputs", "data": [{"dataType": "geodataframe", "data": {"features": []}, "layerName": "roads", "filename": "1700000000000_deadbeef"}, {"path": "1700000000001_feedf00d", "dataType": "dataframe"}]},
+      "engine": {"dataType": "outputs", "data": [{"path": "1700000000000_deadbeef", "dataType": "geodataframe"}, {"path": "1700000000001_feedf00d", "dataType": "dataframe"}]},
+      "identity": {"path": ["1700000000000_deadbeef", "1700000000001_feedf00d"], "dataType": "outputs"}
     }
   ]
 }
