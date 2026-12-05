@@ -103,6 +103,22 @@ def _heard(tabs, seconds: float = HEARD_FOR_S) -> dict[str, list[dict]]:
         time.sleep(0.05)
 
 
+def _until_the_word_waits_no_more(project: str, tabs, timeout_s: float = 5.0) -> None:
+    """Until the word of *project*'s agents waits no more (``roles.PacedWord``),
+    then each tab's queue emptied: a change made from then on is told at once,
+    and what the tabs hear is the word of what the test does next. A setup's
+    attach starts a wait, and a change made inside it is told only when it
+    ends, with the attach."""
+    from utk_curio.backend.app.collaboration import dataflow_docs
+
+    end = time.monotonic() + timeout_s
+    while project in dataflow_docs._attachments_word._waits:
+        assert time.monotonic() < end, f"the word of {project}'s agents still waits after {timeout_s} s"
+        time.sleep(0.02)
+    for socket in tabs.values():
+        socket.get_received(namespace=NAMESPACE)
+
+
 def _the_editors_are_told_once(flow, tabs) -> None:
     heard = _heard(tabs)
     for name in ("alice", "bob"):
@@ -190,6 +206,7 @@ def test_a_recorded_dataset_selection_is_told_to_the_owners_and_the_editors_tabs
     room = _a_loader_and_its_dataset_finder(flow, monkeypatch)
     tabs = {name: _tab(room, token) for name, token in (("alice", ALICE), ("bob", BOB), ("carol", CAROL))}
     try:
+        _until_the_word_waits_no_more(room.project, tabs)
         r = flow.client.post(
             f"/api/agents/projects/{room.project}/attachments/{room.finder}/dataset-selection",
             json={"picks": [{"lane": "external", "key": ROW["url"]}]}, headers=_auth(BOB),
