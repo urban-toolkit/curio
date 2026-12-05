@@ -300,7 +300,8 @@ def _prepare_frame_for_parquet(frame, geometry_col=None):
                 prepared = frame.copy(deep=False)
             prepared.isetitem(position, column)
 
-    if geometry_col is None and not isinstance(prepared.index, pd.RangeIndex):
+    index = prepared.index
+    if geometry_col is None and not (isinstance(index, pd.RangeIndex) or _only_row_numbers(index)):
         prepared, encoded_levels = _prepare_index_for_parquet(prepared)
         encoded_object_columns.extend(encoded_levels)
 
@@ -655,15 +656,29 @@ def _stored_column_names(labels):
     return names
 
 
+def _only_row_numbers(index):
+    """Whether *index* holds only the numbers of rows: one level, with no
+    name, of integers. A table read from a file numbers its rows from 0,
+    and a filter, a sort, a slice or ``pd.concat`` of it leaves the
+    numbers of the rows it kept. They say nothing about a row but where it was, so no
+    reader shows them, and the next node gets the rows numbered from 0."""
+    return (
+        not isinstance(index, pd.MultiIndex)
+        and index.name is None
+        and pd.api.types.is_integer_dtype(index.dtype)
+    )
+
+
 def index_column_names(frame):
     """The names of *frame*'s index levels as columns: what the page shows
     them as, and what a CSV export writes them as. ``[]`` for a
-    ``RangeIndex``, which says nothing about a row but its position.
+    ``RangeIndex``, which says nothing about a row but its position, and
+    for row numbers (:func:`_only_row_numbers`).
 
     The names come from :func:`_index_names_shown`, beside the names of
     *frame*'s columns in the stored file (:func:`_stored_column_names`).
     """
-    if isinstance(frame.index, pd.RangeIndex):
+    if isinstance(frame.index, pd.RangeIndex) or _only_row_numbers(frame.index):
         return []
     return _index_names_shown(list(frame.index.names), _stored_column_names(frame.columns))
 
@@ -707,7 +722,8 @@ def index_as_columns(frame):
     columns, named by :func:`index_column_names`, then each column under
     its name in the stored file (:func:`_stored_column_names`), and a
     ``RangeIndex`` in place of its index. *frame* itself when its index is
-    a ``RangeIndex`` and each label is the text of its name.
+    a ``RangeIndex`` or row numbers (:func:`_only_row_numbers`), which no
+    reader shows, and each label is the text of its name.
 
     The columns keep their order. A JSON object has no two keys of one
     name, and a key is text, so the page cannot show the labels themselves.
@@ -831,21 +847,22 @@ def _index_as_stored(frame, names):
     *names* (:func:`_stored_column_names`) and its index as pandas'
     ``to_parquet`` stores it, and the ``index_columns`` and the level
     entries of the ``pandas`` key that make pyarrow read the index back.
-    ``index_columns`` is ``[]`` for a ``RangeIndex`` from 0 by 1 with no
-    name, which is what pyarrow gives a file with no key.
+    ``index_columns`` is ``[]`` for row numbers (:func:`_only_row_numbers`):
+    pyarrow gives a file with no key a ``RangeIndex`` from 0 by 1, so the
+    rows read back numbered from 0.
 
-    A ``RangeIndex`` is its start, stop, step and name in the key, and no
-    column. Any other index is its levels as the first columns of the file,
+    A named ``RangeIndex`` is its start, stop, step and name in the key, and
+    no column. Any other index is its levels as the first columns of the file,
     under the names that the page shows (:func:`_index_names_shown`), and
     the key names those columns as the index, under the levels' own names.
     Each level's entry asks pyarrow to restore no type, so a level reads
     back as a column of its values does.
     """
     index = frame.index
+    if _only_row_numbers(index):
+        return frame.set_axis(pd.Index(names, dtype=object), axis=1), [], []
     if isinstance(index, pd.RangeIndex):
         flat = frame.set_axis(pd.Index(names, dtype=object), axis=1)
-        if index.start == 0 and index.step == 1 and index.name is None:
-            return flat, [], []
         descriptor = {
             "kind": "range", "name": _key_value(index.name),
             "start": index.start, "stop": index.stop, "step": index.step,

@@ -127,9 +127,10 @@ def _json_default(value):
 
 def write_csv(frame, path=None):
     """Write the table *frame* as CSV to *path*, or return the text when
-    *path* is None. The CSV has no column for a ``RangeIndex``, which says
-    nothing about a row but its position. Any other index is its first
-    columns, under the names that the page shows
+    *path* is None. The CSV has no column for a ``RangeIndex``, nor for the
+    row numbers that a filter, a sort or a slice leaves, an index with no
+    name of integers: they say nothing about a row but its position. Any
+    other index is its first columns, under the names that the page shows
     (``codec.index_column_names``).
 
     The CSV has one header row, with each column under the name that the
