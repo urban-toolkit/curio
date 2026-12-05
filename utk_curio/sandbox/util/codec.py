@@ -363,8 +363,15 @@ def rows_numbered_from_0(frame):
     from 0 when it has no columns and its index is row numbers
     (:func:`_only_row_numbers`): the file of such a table holds its row
     numbers as its one column (:data:`ROW_NUMBERS_COLUMN`), which pyarrow
-    reads back as an index of integers. Every reader of such a file numbers
-    its rows so, as a table of row numbers with columns reads back."""
+    reads back as an index of integers. These readers number its rows so,
+    as a table of row numbers with columns reads back: the store's
+    (:func:`_restore_frame_from_parquet`), a saved output's read in place
+    (``parsers.load_dataset_parquet``), the one ``curio_load_data`` reads
+    a dataset with (``catalog_helpers._read_parquet``), and the catalog's
+    preview (``tabular_preview.load_parquet_frame``). A dataset's loader
+    line that reads its file by path with ``pd.read_parquet``
+    (``catalog_item.loader_snippet``) gets the same labels, 0 to n-1, as an
+    ``int64`` index."""
     if frame.shape[1] == 0 and _only_row_numbers(frame.index):
         return frame.set_axis(pd.RangeIndex(len(frame)), axis=0)
     return frame
@@ -742,9 +749,13 @@ def index_levels(frame, stored=None):
     tell: an index with no name of ``[1, 2, 'a']`` is a level, and its
     first two rows look like row numbers. It is taken when it fits
     *frame*: as many levels as *frame*'s index has, or none for row
-    numbers. A file an older writer kept can hold an index its key names as
-    no level, such as a ``RangeIndex`` with a name, and *frame* is judged
-    by itself then.
+    numbers. A file another writer made can keep an index its key names as
+    no level, as pandas' own ``to_parquet`` keeps a ``RangeIndex`` with a
+    name, and *frame* is judged by itself then. Of the readers that hand
+    *stored*, only the Data Catalog's preview meets such a file, one
+    uploaded to the catalog: the writer keeps every level but row numbers
+    as a column (:func:`_index_as_stored`), so no file Curio writes
+    reaches that branch.
     """
     if stored is not None:
         levels = stored[0]
