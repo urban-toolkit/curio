@@ -196,6 +196,41 @@ class TestGemini:
         (request,) = requests
         assert gemini.key(request) == "no-key"
 
+    def test_no_setting_of_the_servers_environment_moves_a_request(self, monkeypatch, tmp_path):
+        """Whatever the server's environment sets for google-genai, a
+        request goes to the Gemini API's own address on its configuration's
+        key, and on nothing else: not Vertex AI (or the Gemini platform) with
+        its project and location, not another base URL, and not the
+        application default credentials, which would add an
+        ``authorization`` header. The credentials file holds no credential,
+        so a read of it fails rather than reach Google."""
+        from utk_curio.backend.tests._support import gemini_transport as gemini
+
+        credentials = tmp_path / "credentials.json"
+        credentials.write_text('{"type": "not-a-credential"}', encoding="utf-8")
+        for name, value in {
+            "GOOGLE_GENAI_USE_VERTEXAI": "true",
+            "GOOGLE_GENAI_USE_ENTERPRISE": "true",
+            "GOOGLE_CLOUD_PROJECT": "project-of-the-servers-environment",
+            "GOOGLE_CLOUD_LOCATION": "us-central1",
+            "GOOGLE_GEMINI_BASE_URL": "https://gemini.elsewhere.invalid/",
+            "GOOGLE_APPLICATION_CREDENTIALS": str(credentials),
+            "GOOGLE_API_KEY": "key-of-the-servers-environment",
+            "GEMINI_API_KEY": "key-of-the-servers-environment",
+        }.items():
+            monkeypatch.setenv(name, value)
+        requests = gemini.send_to(monkeypatch, lambda request: gemini.answered(gemini.reply({"text": "ok"})))
+        for key, sent in (("key-of-the-configuration", "key-of-the-configuration"), ("", "no-key")):
+            out = run_chat_completion(_cfg(api_type="gemini", api_key=key, model="gemini-x"),
+                                      [{"role": "user", "content": "hi"}])
+            assert out == "ok"
+            request = requests[-1]
+            assert (request.method, request.url.scheme, request.url.host, request.url.path) == (
+                "POST", "https", "generativelanguage.googleapis.com", "/v1beta/models/gemini-x:generateContent")
+            assert gemini.key(request) == sent
+            assert "authorization" not in request.headers
+        assert len(requests) == 2
+
 
 class TestProviderConfig:
     def test_is_frozen(self):
@@ -904,6 +939,59 @@ class TestNativeToolsOnGemini:
         with pytest.raises(NativeToolsRefused, match="Function calling is not enabled"):
             list(stream_chat_turn(_cfg(api_type="gemini"), go, tools=_TOOLS))
 
+    @pytest.mark.parametrize("path", ["whole", "streamed"])
+    def test_a_calls_thought_signature_goes_back_on_its_part(self, monkeypatch, path):
+        """Gemini 3 refuses a call sent back without the thought signature
+        the part it came in carried (a 400, which a run reads as a refusal
+        of its tools, so the run goes fenced). The call keeps it, the run's
+        conversation carries it to the next request (``tool_rounds``), and
+        that request sends it back on the call's part, as it came; a call
+        whose part carried none goes back with none."""
+        import base64
+
+        from utk_curio.backend.app.agents.application.tool_rounds import _RunConversation
+        from utk_curio.backend.app.agents.infrastructure.providers import run_chat_turn, stream_chat_turn
+        from utk_curio.backend.tests._support import gemini_transport as gemini
+
+        def decoded(text: str) -> bytes:
+            # Base64 in either of its alphabets: an SDK may write either, and Gemini takes both.
+            return base64.b64decode(text.replace("-", "+").replace("_", "/") + "=" * (-len(text) % 4))
+
+        signature = b"\x00the signature of a call\xff\n+/"
+        first = gemini.reply(
+            {"text": "Reading."},
+            {"functionCall": {"name": "node__read", "args": {"nodeId": "n1"}},
+             "thoughtSignature": base64.b64encode(signature).decode("ascii")},
+            {"functionCall": {"name": "delegate", "args": {"capability": "node.content.generate"}}},
+        )
+        answers = iter([
+            gemini.stream_of(first) if path == "streamed" else gemini.answered(first),
+            gemini.answered(gemini.reply({"text": "There is one node."})),
+        ])
+        requests = gemini.send_to(monkeypatch, lambda request: next(answers))
+        cfg = _cfg(api_type="gemini", model="gemini-x")
+        conversation = _RunConversation([{"role": "system", "content": "sys"}, {"role": "user", "content": "go"}],
+                                        {"native_tools": _TOOLS})
+        if path == "streamed":
+            events = list(stream_chat_turn(cfg, conversation.messages, tools=_TOOLS))
+            turn = ChatTurn(text="".join(e for e in events if isinstance(e, str)),
+                            tool_calls=tuple(e for e in events if not isinstance(e, str)), stop_reason="STOP")
+        else:
+            turn = run_chat_turn(cfg, conversation.messages, tools=_TOOLS)
+        assert [call.name for call in turn.tool_calls] == ["node__read", "delegate"]
+        conversation.add_call_round(turn, {"type": "toolRequest", "tool": "node.read", "params": {"nodeId": "n1"}},
+                                    "ok", '{"id": "n1"}', final=False,
+                                    fenced_feedback={"role": "user", "content": "the node"})
+        assert run_chat_turn(cfg, conversation.messages, tools=_TOOLS).text == "There is one node."
+        assert len(requests) == 2
+        model_turn = gemini.body(requests[1])["contents"][1]
+        assert model_turn["role"] == "model"
+        text, read, delegate = model_turn["parts"]
+        assert text == {"text": "Reading."}
+        assert read["functionCall"] == {"name": "node__read", "args": {"nodeId": "n1"}}
+        assert decoded(read.get("thoughtSignature", "")) == signature
+        assert delegate == {"functionCall": {"name": "delegate", "args": {"capability": "node.content.generate"}}}
+
 
 class TestTheRealSDKs:
     """The OpenAI, Anthropic and Gemini SDKs themselves, over a mock HTTP
@@ -1238,6 +1326,33 @@ class TestTheRealSDKs:
         for request in requests:
             assert request.extensions["timeout"] == dict.fromkeys(("connect", "read", "write", "pool"), 3.0)
 
+    def test_gemini_the_monitors_check_reads_a_dropped_connection_as_no_answer(self, monkeypatch):
+        """Gemini's SDK raises the HTTP library's own errors as they are. A
+        server that closed the connection without a whole answer, one that
+        dropped it while it was read, and a proxy that could not reach the
+        server each mean Gemini gave no answer: Offline, as OpenAI's and
+        Anthropic's connection errors read. A request the library would not
+        send, as it was at fault itself, stays a query issue."""
+        from utk_curio.backend.app.agents.infrastructure import providers
+        from utk_curio.backend.app.common import service_checks
+        from utk_curio.backend.tests._support import gemini_transport as gemini
+
+        http = gemini.http()
+        kinds = iter([http.RemoteProtocolError, http.ProxyError, http.ReadError, http.LocalProtocolError])
+
+        def failed(request):
+            raise next(kinds)("the request failed", request=request)
+
+        requests = gemini.send_to(monkeypatch, failed)
+        cfg = _cfg(api_type="gemini", api_key="listing-key")
+        assert [providers.model_listing_outcome(cfg, seconds=3) for _ in range(4)] == [
+            service_checks.offline(service_checks.NO_ANSWER),
+            service_checks.offline(service_checks.NO_ANSWER),
+            service_checks.offline(service_checks.NO_ANSWER),
+            service_checks.query_issue(service_checks.UNREADABLE),
+        ]
+        assert len(requests) == 4
+
     def test_gemini_a_call_and_a_native_round(self, monkeypatch):
         from utk_curio.backend.app.agents.infrastructure.providers import run_chat_turn
         from utk_curio.backend.tests._support import gemini_transport as gemini
@@ -1312,11 +1427,110 @@ class TestTheRealSDKs:
             providers.run_chat_turn(cfg, go)
         assert len(requests) == 7
 
+    def test_gemini_a_stream_that_fails_after_its_first_chunk_is_not_sent_again(self, monkeypatch):
+        """Nothing is sent again once a reply has begun: a stream whose
+        connection drops after its first chunk raises after that piece, and
+        its request went out once."""
+        from utk_curio.backend.app.agents.infrastructure.providers import stream_chat_turn
+        from utk_curio.backend.tests._support import gemini_transport as gemini
+
+        http = gemini.http()
+        requests = gemini.send_to(monkeypatch, lambda request: gemini.stream_of(
+            gemini.reply({"text": "first"}, finish=None),
+            then=http.ReadError("the connection dropped", request=request),
+        ))
+        pieces: list = []
+        with pytest.raises(http.ReadError, match="the connection dropped"):
+            for piece in stream_chat_turn(_cfg(api_type="gemini"), [{"role": "user", "content": "go"}]):
+                pieces.append(piece)
+        assert pieces == ["first"]
+        assert len(requests) == 1
+
+    def test_gemini_each_requests_client_closes_as_it_ends(self, monkeypatch):
+        """Each request's client closes once its request ends: after its
+        reply, after its failure, and once a stream's reader stops after its
+        first piece. Counted where the SDK closes a client used in a
+        ``with`` block (``Client.__exit__``), not on the mock's HTTP client,
+        which the SDK may leave open since its caller made it."""
+        from google.genai import client as sdk_client
+        from google.genai import errors
+
+        from utk_curio.backend.app.agents.infrastructure.providers import run_chat_turn, stream_chat_turn
+        from utk_curio.backend.tests._support import gemini_transport as gemini
+
+        closed: list = []
+        sdk_exit = sdk_client.Client.__exit__
+
+        def exit_counted(client, *raised):
+            closed.append(raised[0])
+            return sdk_exit(client, *raised)
+
+        monkeypatch.setattr(sdk_client.Client, "__exit__", exit_counted)
+        answers = iter([
+            gemini.answered(gemini.reply({"text": "whole"})),
+            gemini.refused(500, "INTERNAL", "An internal error has occurred."),
+            gemini.stream_of(gemini.reply({"text": "first"}, finish=None), gemini.reply({"text": "second"})),
+        ])
+        requests = gemini.send_to(monkeypatch, lambda request: next(answers))
+        cfg = _cfg(api_type="gemini")
+        go = [{"role": "user", "content": "go"}]
+        assert run_chat_turn(cfg, go).text == "whole"
+        assert closed == [None]
+        with pytest.raises(errors.ServerError, match="internal error"):
+            run_chat_turn(cfg, go)
+        assert closed == [None, errors.ServerError]
+        stream = stream_chat_turn(cfg, go)
+        assert next(stream) == "first"
+        assert closed == [None, errors.ServerError]
+        stream.close()
+        assert closed == [None, errors.ServerError, GeneratorExit]
+        assert len(requests) == 3
+
+    def test_gemini_counts_its_thoughts_as_output_and_what_a_withheld_reply_spent(self, monkeypatch):
+        """Gemini 2.5 and later think by default and bill their thoughts as
+        output, so a turn's output tokens are its reply's and its thoughts',
+        on both paths. A reply Gemini withheld spent tokens too, and they
+        count: a whole turn it stopped, and a prompt it blocked, whose usage
+        names the prompt's tokens alone (Gemini's API leaves a count of 0
+        out)."""
+        from utk_curio.backend.app.agents.infrastructure.providers import (
+            ReplyWithheld,
+            run_chat_turn,
+            stream_chat_turn,
+        )
+        from utk_curio.backend.tests._support import gemini_transport as gemini
+
+        spent = {"promptTokenCount": 10, "candidatesTokenCount": 5, "thoughtsTokenCount": 7}
+        answers = iter([
+            gemini.answered(gemini.reply({"text": "whole"}, usage=spent)),
+            gemini.stream_of(gemini.reply({"text": "stre"}, finish=None),
+                             gemini.reply({"text": "amed"}, usage=spent)),
+            gemini.answered(gemini.reply(finish="SAFETY", usage=spent)),
+            gemini.stream_of(gemini.reply(blocked="SAFETY", usage={"promptTokenCount": 10})),
+        ])
+        gemini.send_to(monkeypatch, lambda request: next(answers))
+        cfg = _cfg(api_type="gemini")
+        go = [{"role": "user", "content": "go"}]
+        usage: list[dict] = [{}, {}, {}, {}]
+        assert run_chat_turn(cfg, go, usage_out=usage[0]).text == "whole"
+        assert list(stream_chat_turn(cfg, go, usage_out=usage[1])) == ["stre", "amed"]
+        with pytest.raises(ReplyWithheld):
+            run_chat_turn(cfg, go, usage_out=usage[2])
+        with pytest.raises(ReplyWithheld):
+            list(stream_chat_turn(cfg, go, usage_out=usage[3]))
+        assert usage == [
+            {"inputTokens": 10, "outputTokens": 12},
+            {"inputTokens": 10, "outputTokens": 12},
+            {"inputTokens": 10, "outputTokens": 12},
+            {"inputTokens": 10, "outputTokens": 0},
+        ]
+
     def test_gemini_a_blocked_prompt_or_a_stopped_reply_is_withheld(self, monkeypatch):
         """A prompt Gemini blocked raises, whole or streamed, naming the
-        reason; so does a whole turn Gemini stopped for another reason than
-        the reply's end or the cap. A streamed turn ends with the reason
-        Gemini gave."""
+        reason; so does a turn Gemini stopped for another reason than the
+        reply's end or the cap. A streamed one raises after its last piece,
+        as a stream cut short does: what came is only a part of the reply,
+        and the turn does not end as a whole one."""
         from utk_curio.backend.app.agents.domain import agent_text
         from utk_curio.backend.app.agents.infrastructure.providers import (
             ReplyWithheld,
@@ -1343,9 +1557,14 @@ class TestTheRealSDKs:
         with pytest.raises(ReplyWithheld) as withheld:
             run_chat_turn(cfg, go)
         assert str(withheld.value) == agent_text.message("turn.reply-stopped", reason="SAFETY")
+        pieces: list = []
         finish: dict = {}
-        assert list(stream_chat_turn(cfg, go, finish=finish)) == ["par"]
-        assert finish.get("reason") == "SAFETY"
+        with pytest.raises(ReplyWithheld) as withheld:
+            for piece in stream_chat_turn(cfg, go, finish=finish):
+                pieces.append(piece)
+        assert str(withheld.value) == agent_text.message("turn.reply-stopped", reason="SAFETY")
+        assert pieces == ["par"]
+        assert finish == {}
 
 
 # --- Reply schemas -----------------------------------------------------------

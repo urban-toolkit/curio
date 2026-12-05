@@ -364,9 +364,10 @@ class _Gemini:
     """Gemini 2.5 and later as Gemini's API answers a turn of it, read by
     Gemini's own SDK over a mock transport (``_support/gemini_transport.py``):
     the model thinks first, its thoughts counted against
-    ``max_output_tokens``, and a request that asks for no thoughts is shown
-    none of them, so a reply the cap cut while the model still thought has no
-    part at all."""
+    ``max_output_tokens`` and reported apart (``thoughtsTokenCount``), and a
+    request that asks for no thoughts is shown none of them, so a reply the
+    cap cut while the model still thought has no part at all. The usage
+    leaves out a count of 0, as Gemini's API does."""
 
     def __init__(self, thinking: int, reply: str):
         self.thinking = thinking
@@ -378,13 +379,15 @@ class _Gemini:
 
         self.caps.append(cap)
         whole = _ThinkingModel.tokens_of(self.reply)
+        thought = min(cap, self.thinking)
         if cap < self.thinking + whole:
             written = max(0, cap - self.thinking)
             text = self.reply[:written * _ThinkingModel.CHARS]
             parts, reason, tokens = ([{"text": text}] if text else []), "MAX_TOKENS", written
         else:
             parts, reason, tokens = [{"text": self.reply}], "STOP", whole
-        return gemini.reply(*parts, finish=reason, usage={"promptTokenCount": PROMPT, "candidatesTokenCount": tokens})
+        counts = {"promptTokenCount": PROMPT, "candidatesTokenCount": tokens, "thoughtsTokenCount": thought}
+        return gemini.reply(*parts, finish=reason, usage={name: n for name, n in counts.items() if n})
 
     def serve(self, monkeypatch) -> None:
         """Make each Gemini client answer as this model does, each request
@@ -437,13 +440,16 @@ def test_gemini_that_thinks_past_the_cap_gets_its_whole_reply(monkeypatch, path)
     """Gemini 2.5 and later count their thoughts against
     ``max_output_tokens``: past the cap, the reply had no part, and with
     google-generativeai reading its text raised. A reply the cap cut before
-    a word is asked again with the room."""
+    a word is asked again with the room, and both requests' tokens are
+    counted, their thoughts among them, which Gemini bills as output."""
     gemini = _Gemini(THOUGHT, REPLY)
     gemini.serve(monkeypatch)
     cfg = ProviderConfig(api_key="k", api_type="gemini", base_url="", model="gemini-2.5-pro")
-    outcome = _turn_on(cfg, path, {})
+    usage: dict = {}
+    outcome = _turn_on(cfg, path, usage)
     assert outcome == (REPLY, "STOP", WITH_ROOM), f"the turn of a Gemini that thinks ended with {outcome!r}"
     assert gemini.caps == [CAP, WITH_ROOM]
+    assert usage == _spent(CAP, THOUGHT + _ThinkingModel.tokens_of(REPLY))
 
 
 # -- the evaluations' record ----------------------------------------------------
