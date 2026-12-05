@@ -894,23 +894,26 @@ _MAP_DRAWING_JS = "(id) => typeof window.__curio_mapDrawing === 'function' ? win
 def assert_map_scale(page, node_id: str, title: str, numbers=None) -> None:
     """The node's map colors a layer by value on the scale autk-map keeps for
     its legend, shown or not: the layer titled *title*, the layerRef's title,
-    not the table the layer is read as, its scale labeled with *numbers* in
-    order when given (the ends of the layer's ``colorMapRange``, and its middle
-    on a diverging scheme). Read from autk-map's own objects
-    (``window.__curio_mapDrawing``), as a map whose ``showUi`` hides its legend
-    draws no labels."""
+    not the table the layer is read as, and the labels autk-map computes for
+    that scale (``scale``, which ``mapDrawingOf`` gives only for a layer
+    colored by value), *numbers* in order when given (the ends of the layer's
+    ``colorMapRange``, and its middle on a diverging scheme). Read from
+    autk-map's own objects (``window.__curio_mapDrawing``), as a map whose
+    ``showUi`` hides its legend draws no labels."""
     expected = None if numbers is None else [float(number) for number in numbers]
     deadline = time.time() + 15
     drawn = None
     while time.time() < deadline:
         drawn = page.evaluate(_MAP_DRAWING_JS, node_id)
-        if drawn and drawn.get("legend") == title and (
-                expected is None or _legend_numbers(drawn.get("scale")) == expected):
+        scale = drawn.get("scale") if drawn else None
+        if drawn and drawn.get("legend") == title and isinstance(scale, list) and scale and (
+                expected is None or _legend_numbers(scale) == expected):
             return
         page.wait_for_timeout(250)
     shown = {key: (drawn or {}).get(key) for key in ("legend", "scale")}
     raise AssertionError(
-        f"the map's color scale is {shown!r}, not {title!r}" + ("" if numbers is None else f" over {list(numbers)!r}")
+        f"the map's color scale is {shown!r}, not the labeled scale of a layer colored by value titled {title!r}"
+        + ("" if numbers is None else f" over {list(numbers)!r}")
     )
 
 
