@@ -182,6 +182,41 @@ its state (`MonitorDrawerProvider`), and only the shown tab's routes poll. The
 toolbar above both (Pause, Copy diagnostics, Download) speaks for the tab
 shown.
 
+The Status tab opens with the status row (`StatusRow`), `/api/monitor`'s
+`status`: whether each outside service Curio relies on answers.
+`monitor/checks.py` lists its items: Curio's own services (`llm`,
+`web_search`, `overpass`, `nominatim`, and `hugging_face` when a shipped model
+package downloads weights), then one item per host of the shipped Discovery
+sources (`discovery/application/source_checks.py`), sorted by name. That list
+leaves out a source whose every request needs a key, one with no fixed host, a
+local folder, an operator's own and one whose provider has no `check`; a source
+on the host of one of Curio's own services joins its item, and sources on one
+host share an item named by the host, so no code names a source. Each check
+runs within `CHECK_SECONDS` (15 s) with Curio's user agent and ends in the codes
+of `common/service_checks.py`: a state (`online`, `offline`, `query_issue`), a
+reason (`no_answer`, `timed_out`, `http_status`, `endpoints`, `unreadable`,
+`no_results`), and an HTTP status or how many endpoints of how many failed,
+read from what failed by its kind and status, never from its text. The checks:
+each endpoint of `--llm-endpoint-file` lists its models, all at once, with no
+retry and no cached list (`agents`' `model_listing_outcome`); one web search
+through web.search's own request and reading (`web_search_outcome`);
+Overpass's status page; Nominatim's status endpoint, in the place search's
+slot; a `HEAD` of the file a shipped model package names
+(`packages`' `fetched_weights_probe_url`), with no token and following no
+redirect (`egress.fetch`'s `follow_redirects`), online for a 2xx, a redirect,
+401 or 403; and each Discovery source's provider's `check`. `monitor/status.py`
+runs a round every hour in the home process, on a timer `serve()` starts
+(`start`): a deployment's first 30 s after it starts, a local start's when
+`/api/monitor` is first asked (`mark_visit`). Under `--testing` neither starts,
+and `checks.plan`, the only way to the network's checks, refuses. Each outcome
+goes to `status.json` in the monitor folder as its check ends, under the
+history lock, with when the item was last online, last checked and first
+checked; a check that raises leaves its item as it was. The route reads the
+file at every request and never waits on a check, and a value the file holds
+that is not a code shows as none. The page says the codes in words in one place
+(`statusWords.ts`), the times in the browser's time zone; in the drawer
+(`compact`) the cards stack.
+
 The Usage tab (`MonitorUsage`, with its window switch, lines, deploy marks and
 tiles in `usageSeries.ts`) reads `GET /api/monitor/usage`: the rows
 `monitor/usage.py` keeps of five measures, each recorded once as it ends with
@@ -3016,7 +3051,7 @@ A source's manifest declares the key it sends in its `auth` block: `secretId` na
 
 ### Providers
 
-A provider is one module in [`providers/`](../utk_curio/backend/app/discovery/providers/) implementing `DiscoveryProvider` (`providers/base.py`): `search`, `describe` and `download_url`. To add one:
+A provider is one module in [`providers/`](../utk_curio/backend/app/discovery/providers/) implementing `DiscoveryProvider` (`providers/base.py`): `search`, `describe` and `download_url`, and, for /monitor's status row, `check`: its cheapest real request, read by its own parser, which raises when the answer does not read (`NoResults` when a request for one entry gets none). A source whose provider has no `check` is not in the row ([API Settings and the Monitor](#api-settings-and-the-monitor)). To add one:
 
 1. Write the module, subclassing `BaseProvider`.
 2. Add its type to `PROVIDER_TYPES` (`domain/manifest.py`), to `PROVIDERS` (`providers/__init__.py`), and to the schema's `provider.type` enum.
@@ -3033,6 +3068,7 @@ Providers take their transport as a required constructor argument, so a missing 
 
 - `tests/test_discovery/fixtures/` is a corpus recorded from the live portals by `scripts/record_discovery_fixtures.py`. Socrata, CKAN and ArcGIS put the page size in the URL and the corpus is keyed on the exact URL, so the recorder searches with the app's `DEFAULT_SEARCH_LIMIT`.
 - `test_provider_contracts.py` asserts that each site's answer, as recorded in `fixtures/contracts/` (with its own index) by the recorder's `--only contracts`, still has the fields its provider reads. It reaches no site, and a recording that is missing, a non-2xx, not the document asked for or empty fails. A re-record is how a changed site is found: read the diff, then let CI run the checks on the new answers.
+- `test_source_checks.py` runs each provider's `check` and the status row's Discovery items on fake answers: Online, Offline by each kind of failure, and a Query issue when a field its parser reads is taken out or no entry comes. The contract recordings read Online through each check's own parser.
 - The Playwright specs drive the real backend against the corpus through `CURIO_DISCOVERY_FIXTURES`, which `docker-compose.ci.yml` and `docker-compose.ci-isolated.yml` set for the container.
 - OpenStreetMap downloads run autk-db in Node with its Overpass requests answered from `fixtures/overpass/`: made-up answers for Golf, Illinois, by name, and an empty one for the coastline autk-db asks for in every area (`overpass_mock.py`), and answers recorded for a box in Golf and a box across Chicago's Loop, gzipped.
 - Mapillary's answers (`fixtures/mapillary/`) are recorded with the auth header stripped, every image indexed to a synthetic file. Google Street View's (`fixtures/google-streetview/`) are written, not recorded, from the formats Google documents, by `scripts/write_streetview_fixtures.py` driving the real provider. Hugging Face models' (`fixtures/huggingface-models/`) are the Hub's real answers, every weights file indexed to a synthetic graph or file of the same shape. `test_provider_contracts.py` checks Mapillary's search and thumbnail answers as recorded here, at the provider's own URLs.
@@ -3904,7 +3940,7 @@ such a widget.
 | `src/components/provenance/` | The provenance drawer: `ProvenanceDrawer`, `ProvenanceHistory` (the list), `DataflowProvenance`, `NodeRunsProvenance`; layout in `src/utils/provenanceTree.ts`, versions in `src/utils/dataflowVersions.ts`, runs in `src/utils/nodeRuns.ts` |
 | `src/components/apiSettings/` | API Settings: `ApiSettingsPanel` (the two tabs, on `src/components/layout/TabBar.tsx`), `ApiKeysTab`, `AgentConfigTab`, `SourceKeyForm`, `NodeKeyForm`, `ApiSettingsDrawer`, `ApiSettingsRequestHost` and `apiSettingsRequest.ts` (the `curio:api-settings` request event) |
 | `src/pages/settings/SettingsPage.tsx` | The settings page, `/settings/keys` and `/settings/agents` |
-| `src/pages/monitor/MonitorContent.tsx`, `MonitorDrawer.tsx` | The monitor's content in its two tabs (`monitorTabs.ts`, on `src/components/layout/TabBar.tsx`), rendered by the `/monitor` page, which keeps the tab in its URL, and by its drawer; its Usage tab is `MonitorUsage.tsx` with `usageSeries.ts`, its LLM performance section `LlmPerformanceSection.tsx` with `llmPerformanceSeries.ts`, and its charts are `MonitorCharts.tsx` (the histograms and `LinesOverTime`, with its marks) in the palette of `chartColors.ts` |
+| `src/pages/monitor/MonitorContent.tsx`, `MonitorDrawer.tsx` | The monitor's content in its two tabs (`monitorTabs.ts`, on `src/components/layout/TabBar.tsx`), rendered by the `/monitor` page, which keeps the tab in its URL, and by its drawer; its status row is `StatusRow.tsx` with its words in `statusWords.ts`; its Usage tab is `MonitorUsage.tsx` with `usageSeries.ts`, its LLM performance section `LlmPerformanceSection.tsx` with `llmPerformanceSeries.ts`, and its charts are `MonitorCharts.tsx` (the histograms and `LinesOverTime`, with its marks) in the palette of `chartColors.ts` |
 | `src/components/llmConfigs/` | The LLM configuration editor, the choices of the default and of each agent (with Curio's own models, `curioModels.ts`) and the `llm-config` remedy button, over `src/api/llmConfigsApi.ts` |
 | `src/components/menus/libraries/LibraryManagerWindow.tsx` | "Installed Libraries" modal (per-user pip libs, manifest-derived libs) |
 
@@ -3912,7 +3948,7 @@ such a widget.
 
 | File | Purpose |
 |---|---|
-| `backend/server.py` | Builds the Flask app from `create_app` (`backend/app/__init__.py`); the startup work, done by the home process when it serves, owning every dataflow while it does (the shared guest, the hosted guests' copies dropped, the agents, the packages `--guest-packages` names and the examples put back, the timers, the open-files sampler, the monitor's record of the start with its version and its sessions sampler (`monitor/usage.py`), the bucket mount service's proxy and check; each other process of a start of several samples its own open files); in every process that serves, the monitor's history writer and the write of what it holds on SIGTERM and at exit (`monitor/history.py`); Werkzeug reloader exclude patterns |
+| `backend/server.py` | Builds the Flask app from `create_app` (`backend/app/__init__.py`); the startup work, done by the home process when it serves, owning every dataflow while it does (the shared guest, the hosted guests' copies dropped, the agents, the packages `--guest-packages` names and the examples put back, the timers, the open-files sampler, the monitor's record of the start with its version and its sessions sampler (`monitor/usage.py`), the status row's hourly checks (`monitor/status.py`), the bucket mount service's proxy and check; each other process of a start of several samples its own open files); in every process that serves, the monitor's history writer and the write of what it holds on SIGTERM and at exit (`monitor/history.py`); Werkzeug reloader exclude patterns |
 | `common/backend_processes.py` | Which backend process this is (`CURIO_BACKEND_PROCESS` of `CURIO_BACKEND_PROCESSES`, process 0 the home process), the start's boot id (`CURIO_BOOT_ID`), which the launcher gives every backend of a start, every process's port and the start's secret, `shard_of`, the process a dataflow belongs to among several, `dataflow_id_on`, a new dataflow's id made for a process, and `own_file`, a file of this process's own |
 | `backend/app/api/routes.py` | REST endpoints for sandbox proxies, starters, and file serving |
 | `backend/app/notebooks/analyzer.py` + `charts.py` | The notebook import: what its analysis reads of each cell with `ast`, and the Vega-Lite specs of its Altair cells, made in the sandbox as a node's run |
