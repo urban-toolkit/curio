@@ -70,8 +70,18 @@ def test_the_sandbox_server_starts_with_no_kernels_from_the_hub(monkeypatch, hel
     )
 
 
-#: Node code that prints what it reads of the switch.
-READS_THE_SWITCH = "import os\nprint('SWITCH ' + str(os.environ.get('USE_HUB_KERNELS')))\nreturn 0\n"
+#: Node code that prints what it reads of the switch, and of
+#: ``WERKZEUG_RUN_MAIN``, which only the worker of Werkzeug's reloader holds.
+READS_THE_SWITCH = (
+    "import os\n"
+    "print('SWITCH ' + str(os.environ.get('USE_HUB_KERNELS')))\n"
+    "print('WORKER ' + str(os.environ.get('WERKZEUG_RUN_MAIN')))\n"
+    "return 0\n"
+)
+
+#: What the server says as it exits when another process holds the port it
+#: was given, with Werkzeug's reloader on or off.
+PORT_TAKEN = "Address already in use"
 
 
 def _free_port():
@@ -87,41 +97,76 @@ def _log_tail(path, lines=40):
         return ""
 
 
-@contextlib.contextmanager
-def _started_by_hand(env, log_path):
-    """A sandbox server started as ``python -m utk_curio.sandbox.server``,
-    from a shell holding *env*: its URL, once it answers ``/live``. It is
-    stopped at the end."""
+def _stop(server):
+    """Stop *server*, which with the reloader on kills its worker as it
+    exits."""
+    server.terminate()
+    try:
+        server.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        server.kill()
+        server.wait(timeout=10)
+
+
+def _answers(server, url, log_path):
+    """Whether *server* comes to answer ``/live`` at *url*: False once it
+    exits. Fails, and stops it, when it has not answered after 180 s."""
     import requests
 
-    url = f"http://127.0.0.1:{env['FLASK_SANDBOX_PORT']}"
-    with open(log_path, "wb") as log:
+    deadline = time.monotonic() + 180
+    while server.poll() is None:
+        with contextlib.suppress(requests.RequestException):
+            if requests.get(f"{url}/live", timeout=2).ok:
+                return True
+        if time.monotonic() > deadline:
+            _stop(server)
+            pytest.fail(f"the sandbox never answered /live:\n{_log_tail(log_path)}")
+        time.sleep(0.25)
+    return False
+
+
+def _start(env, cwd, *, again=False):
+    """``python -m utk_curio.sandbox.server`` started in *cwd*, from a shell
+    holding *env* and a free port, its output added to ``sandbox.log``
+    there: the server and its URL, once it answers ``/live``.
+
+    ``_free_port`` lets the port go before the server binds it, so another
+    process may take it in between: the server then exits saying the address
+    is in use. A first start then gives ``(None, None)``, for the caller to
+    start the server *again*, on another port; any other exit fails."""
+    port = _free_port()
+    url = f"http://127.0.0.1:{port}"
+    log_path = cwd / "sandbox.log"
+    with open(log_path, "ab") as log:
         server = subprocess.Popen(
             [sys.executable, "-m", "utk_curio.sandbox.server"],
-            cwd=REPO_ROOT, env=env, stdout=log, stderr=subprocess.STDOUT,
+            cwd=cwd, env={**env, "FLASK_SANDBOX_PORT": str(port)}, stdout=log, stderr=subprocess.STDOUT,
         )
-        try:
-            deadline = time.monotonic() + 180
-            while True:
-                assert server.poll() is None, (
-                    f"the sandbox exited with {server.returncode} as it started:\n{_log_tail(log_path)}")
-                with contextlib.suppress(requests.RequestException):
-                    if requests.get(f"{url}/live", timeout=2).ok:
-                        break
-                assert time.monotonic() < deadline, f"the sandbox never answered /live:\n{_log_tail(log_path)}"
-                time.sleep(0.25)
-            yield url
-        finally:
-            server.terminate()
-            try:
-                server.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                server.kill()
-                server.wait(timeout=10)
+    answered = _answers(server, url, log_path)
+    port_taken = not answered and not again and PORT_TAKEN in log_path.read_text(errors="replace")
+    started = " again, after another process took its first start's port" if again else ""
+    assert answered or port_taken, (
+        f"the sandbox exited with {server.returncode} as it started{started}:\n{_log_tail(log_path)}")
+    return (server, url) if answered else (None, None)
+
+
+@contextlib.contextmanager
+def _started_by_hand(env, cwd):
+    """A sandbox server started by hand in *cwd*, from a shell holding *env*
+    (:func:`_start`): its URL, once it answers ``/live``. It is stopped at
+    the end."""
+    server, url = _start(env, cwd)
+    if server is None:
+        server, url = _start(env, cwd, again=True)
+    try:
+        yield url
+    finally:
+        _stop(server)
 
 
 @pytest.mark.parametrize("held", [None, "YES"], ids=["unset", "YES"])
-def test_a_sandbox_started_by_hand_runs_its_nodes_with_no_kernels_from_the_hub(held, tmp_path):
+@pytest.mark.parametrize("reloader", ["0", "1"], ids=["reloader off", "reloader on"])
+def test_a_sandbox_started_by_hand_runs_its_nodes_with_no_kernels_from_the_hub(reloader, held, tmp_path):
     """A sandbox started by hand, as ``python -m utk_curio.sandbox.server``
     (``docs/ONBOARDING.md``), runs every node itself when isolation is off, a
     local start's default, in the environment its shell gave it. Node code
@@ -129,23 +174,38 @@ def test_a_sandbox_started_by_hand_runs_its_nodes_with_no_kernels_from_the_hub(h
     it off as it starts when run as its entry point (``python -m``, by the
     launcher or by hand).
 
+    A start by hand runs Werkzeug's reloader unless ``FLASK_USE_RELOADER=0``
+    says not to, and its nodes then run in the reloader's worker, a process
+    the server starts from its own environment, which alone holds
+    ``WERKZEUG_RUN_MAIN``. The test starts the server with the reloader off
+    and on, and the node says whether it ran in the worker.
+
+    The server runs in the test's own folder, so nothing it writes there,
+    such as Flask-Caching's ``flask_cache/``, lands in the checkout. It finds
+    Curio through ``PYTHONPATH``, as CI's image holds Curio's source, not an
+    install of it.
+
     Before, only the launcher turned it off, in the environment it starts
     the server with, so a sandbox started by hand ran its nodes with the
     shell's switch: unset, on which Transformers 5.25 and later kernelize a
     model as they load it, or ``YES``."""
     import requests
 
-    env = {name: value for name, value in os.environ.items() if name not in (SWITCH, "CURIO_SANDBOX_TOKEN")}
+    # Werkzeug's own variables are its reloader's to set, and the environment
+    # may hold FLASK_USE_RELOADER=0, as CI's container does, which each case
+    # sets as it says.
+    env = {name: value for name, value in os.environ.items()
+           if name not in (SWITCH, "CURIO_SANDBOX_TOKEN") and not name.startswith("WERKZEUG_")}
     if held is not None:
         env[SWITCH] = held
     env.update({
-        "FLASK_SANDBOX_HOST": "127.0.0.1", "FLASK_SANDBOX_PORT": str(_free_port()), "FLASK_USE_RELOADER": "0",
+        "FLASK_SANDBOX_HOST": "127.0.0.1", "FLASK_USE_RELOADER": reloader,
         "CURIO_ISOLATION": "off", "CURIO_NO_AUTH": "1",
         "CURIO_LAUNCH_CWD": str(tmp_path), "CURIO_SHARED_DATA": str(tmp_path / "data"),
         "PYTHONPATH": REPO_ROOT, "PYTHONUNBUFFERED": "1",
     })
 
-    with _started_by_hand(env, tmp_path / "sandbox.log") as url:
+    with _started_by_hand(env, tmp_path) as url:
         answer = requests.post(f"{url}/exec", json={
             "code": textwrap.indent(READS_THE_SWITCH, "    "), "file_path": "", "nodeType": "PYTHON_COMPUTATION",
             "dataType": "", "session_id": "no-hub-kernels", "save_dataset": False,
@@ -154,11 +214,19 @@ def test_a_sandbox_started_by_hand_runs_its_nodes_with_no_kernels_from_the_hub(h
     assert answer.status_code == 200, f"/exec answered {answer.status_code}: {answer.text[-2000:]}"
     ran = answer.json()
     assert ran.get("stderr") == "", f"the node failed: {ran.get('stderr')}"
-    read = [line.strip()[len("SWITCH "):] for line in ran.get("stdout") or [] if line.strip().startswith("SWITCH ")]
+    printed = [line.strip() for line in ran.get("stdout") or []]
+    in_the_worker = reloader == "1"
+    where = "the reloader's worker" if in_the_worker else "the process started by hand"
+    worker = [line[len("WORKER "):] for line in printed if line.startswith("WORKER ")]
+    assert worker == ["true" if in_the_worker else "None"], (
+        f"with FLASK_USE_RELOADER={reloader}, node code read WERKZEUG_RUN_MAIN as {worker}: it did not run in "
+        f"{where}, so this case tests another process than it names"
+    )
+    read = [line[len("SWITCH "):] for line in printed if line.startswith("SWITCH ")]
     assert read == [OFF], (
-        f"node code in a sandbox started by hand, from a shell holding {SWITCH}={held!r}, reads {read}, not "
-        f"[{OFF!r}]: Transformers 5.25 and later then fetch kernels from the Hugging Face Hub for a model it "
-        "loads onto a GPU"
+        f"node code in {where} of a sandbox started by hand, from a shell holding {SWITCH}={held!r}, reads "
+        f"{read}, not [{OFF!r}]: Transformers 5.25 and later then fetch kernels from the Hugging Face Hub for a "
+        "model it loads onto a GPU"
     )
 
 
