@@ -239,12 +239,23 @@ function featureCollection(table: Table, columns: Record<string, unknown[]>) {
     return collection;
 }
 
+/**
+ * The names of the columns whose cells are JSON text. The sandbox sends a JSON
+ * list, as a name can hold a comma (`Income, median`); a name list split at
+ * its commas is what it sent before.
+ */
+function encodedColumns(headers: ArrowHeaders): string[] {
+    const raw = header(headers, "X-Curio-Encoded-Object-Columns");
+    if (raw === undefined) return [];
+    const parsed = parseJsonHeader(headers, "X-Curio-Encoded-Object-Columns");
+    if (Array.isArray(parsed)) return parsed.map(String);
+    return raw.split(",").filter(Boolean);
+}
+
 /** Turn one Arrow IPC response into the envelope the canvas already reads. */
 export function tableToEnvelope(table: Table, headers: ArrowHeaders): ArtifactEnvelope {
     const kind = header(headers, "X-Curio-Kind");
-    const encoded = (header(headers, "X-Curio-Encoded-Object-Columns") || "")
-        .split(",")
-        .filter(Boolean);
+    const encoded = encodedColumns(headers);
 
     const columns: Record<string, unknown[]> = {};
     for (const name of table.schema.names) {

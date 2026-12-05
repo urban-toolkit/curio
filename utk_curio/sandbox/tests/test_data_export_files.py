@@ -114,6 +114,57 @@ def test_a_table_is_written_as_csv_and_an_index_of_its_own_is_a_column(tmp_path)
     path = _exported(tmp_path, TREES.set_index("tree"), "by_tree")
     assert path.read_text(encoding="utf-8") == TREES_CSV
 
+    numbered = pd.DataFrame({"tree": ["oak", "elm"], "height": [10, 12]}).rename_axis("row")
+    path = _exported(tmp_path, numbered, "numbered")
+    assert path.read_text(encoding="utf-8") == "row,tree,height\n0,oak,10\n1,elm,12\n"
+
+
+def test_an_index_with_no_name_is_a_column_named_as_the_page_names_it(tmp_path):
+    """The CSV names a level as the page shows it (``codec.index_column_names``):
+    a level with no name is ``index``, not an empty header. Row numbers, an
+    index with no name whose labels are integers, as a selection leaves
+    them, are no column, whatever their dtype, as the page shows none."""
+    trees = pd.DataFrame({"tree": ["oak", "elm", "ash", "yew"], "height": [10, 12, 9, 7]})
+
+    # Rows not evenly apart: pandas 3 makes rows evenly apart a RangeIndex.
+    path = _exported(tmp_path, trees.loc[[0, 1, 3]], "some")
+    assert path.read_text(encoding="utf-8") == "tree,height\noak,10\nelm,12\nyew,7\n"
+
+    path = _exported(tmp_path, trees.set_axis(pd.CategoricalIndex([5, 7, 8, 9])), "grouped")
+    assert path.read_text(encoding="utf-8") == "tree,height\noak,10\nelm,12\nash,9\nyew,7\n"
+
+    # Judged by the labels it holds, not by a category of text it does not use.
+    unused = pd.CategoricalIndex([5, 7, 8, 9], categories=[5, 7, 8, 9, "other"])
+    path = _exported(tmp_path, trees.set_axis(unused), "categories")
+    assert path.read_text(encoding="utf-8") == "tree,height\noak,10\nelm,12\nash,9\nyew,7\n"
+
+    path = _exported(tmp_path, trees.set_axis(pd.Index(pd.arrays.SparseArray([5, 7, 8, 9], dtype=object))), "sparse")
+    assert path.read_text(encoding="utf-8") == "tree,height\noak,10\nelm,12\nash,9\nyew,7\n"
+
+    # Objects in no row are no row numbers: the page shows them as a column.
+    path = _exported(tmp_path, trees.iloc[:0].set_axis(pd.Index([], dtype=object)), "none")
+    assert path.read_text(encoding="utf-8") == "index,tree,height\n"
+
+    path = _exported(tmp_path, trees.loc[[0, 1, 3]].set_axis(pd.Index(["a", "b", "d"])), "labelled")
+    assert path.read_text(encoding="utf-8") == "index,tree,height\na,oak,10\nb,elm,12\nd,yew,7\n"
+
+    path = _exported(tmp_path, trees.head(2).set_index(["tree", pd.Index([5, 9])]), "both")
+    assert path.read_text(encoding="utf-8") == "tree,level_1,height\noak,5,10\nelm,9,12\n"
+
+
+def test_a_pivot_table_is_written_with_one_header_row(tmp_path):
+    """pandas writes a header row for each level of a ``MultiIndex`` of
+    labels and one for the name of the labels, which a CSV reader takes as
+    data. The CSV names each column as the page shows it."""
+    trips = pd.DataFrame({"borough": ["Bronx", "Bronx"], "year": [2023, 2024], "value": [1, 2]})
+    pivot = trips.pivot_table(index="borough", columns="year", values=["value"], aggfunc="sum")
+
+    path = _exported(tmp_path, pivot, "by_year")
+
+    assert path.read_text(encoding="utf-8") == (
+        'borough,"(\'value\', 2023)","(\'value\', 2024)"\nBronx,1,2\n'
+    )
+
 
 def test_a_geodataframe_is_written_as_geojson_in_its_own_crs(tmp_path):
     import geopandas as gpd

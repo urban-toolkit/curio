@@ -44,10 +44,13 @@ from utk_curio.sandbox.util.codec import (
     cannot_hand_on,
     is_geospatial_frame,
     detect_kind,
+    index_as_columns,
     kept_table_metadata,
     make_json_safe,
     restore_table_metadata,
     safe_json_loads,
+    periods_and_intervals_as_text,
+    text_of_each_value,
 )
 
 
@@ -285,6 +288,9 @@ def normalize_dataframe_for_json(df):
     normalized = df.copy()
 
     for col in normalized.columns:
+        if isinstance(normalized[col].dtype, (pd.PeriodDtype, pd.IntervalDtype)):
+            # As text, as the Arrow route sends it (arrow_page_batch).
+            normalized[col] = text_of_each_value(normalized[col])
         if _is_duration_column(normalized[col]):
             # A count of its unit, as the Arrow route's int64 cell reads.
             normalized[col] = _duration_ticks(normalized[col])
@@ -454,11 +460,14 @@ def parseOutput(output):
         )
         json_output['dataType'] = type(output).__name__
     elif isinstance(output, pd.DataFrame) and not is_geospatial_frame(output):
-        clean_df = normalize_dataframe_for_json(output)
+        # Its index levels as its first columns, as the Arrow route reads
+        # them from the stored file (codec.index_as_columns).
+        table = index_as_columns(output)
+        clean_df = normalize_dataframe_for_json(table)
         json_output['data'] = clean_df.to_dict(orient='list')
         json_output['dataType'] = 'dataframe'
-        json_output['schema'] = _frame_schema(output)
-        json_output['columns'] = _frame_columns(output)
+        json_output['schema'] = _frame_schema(table)
+        json_output['columns'] = _frame_columns(table)
         # The label of the bundle part it was read from, which a plain table
         # keeps alone (codec.kept_table_metadata), beside its rows: Data
         # Export's Part dropdown names the part by it.
@@ -466,7 +475,9 @@ def parseOutput(output):
         if kept_table:
             json_output['metadata'] = kept_table
     elif is_geospatial_frame(output):
-        gdf = fix_json_strings(output)
+        # A period or an interval as its text, as the Arrow route sends it
+        # (arrow_page_batch): ``to_json`` refuses a Period.
+        gdf = fix_json_strings(periods_and_intervals_as_text(output))
         # `is_geospatial_frame` guarantees an active column, so `.to_json()`,
         # `.crs` and `.geometry` are all safe from here on. A GeoDataFrame
         # without one took the `dataframe` branch above.
@@ -883,8 +894,9 @@ def load_from_duckdb(art_id, session_id=None):
 # same word on both sides, so it passes through.
 #
 # Needed because the two writers disagree: a GeoDataFrame goes through pandas
-# ``to_parquet`` and carries ``b'pandas'`` metadata, while a DataFrame is
-# written by DuckDB's ``COPY TO PARQUET``, which carries none. Rather than
+# ``to_parquet`` and carries ``b'pandas'`` metadata with every dtype, while a
+# DataFrame is written by DuckDB's ``COPY TO PARQUET``, whose ``b'pandas'``
+# key, when it has one, names its index and its column labels alone. Rather than
 # make the client guess from Arrow types -- where a mistake is silent and
 # per-column -- the translation lives here, next to ``_frame_schema``, with a
 # test comparing both kinds against what the JSON path actually sends.
@@ -899,7 +911,54 @@ _ARROW_DTYPE_NAMES = {
 }
 
 
+#: The pyarrow types that pandas gives its periods and intervals, in which a
+#: stored table holds them (``codec._arrow_typed_columns``). Arrow JS reads
+#: such a column as the values that pyarrow stores, a number for a period
+#: and the two ends of an interval, so the Arrow route sends each value as
+#: its text, as the JSON route does.
+_SENT_AS_TEXT = frozenset({"pandas.period", "pandas.interval"})
+
+
+def _sent_as_text(arrow_type):
+    import pyarrow as pa
+
+    return isinstance(arrow_type, pa.ExtensionType) and arrow_type.extension_name in _SENT_AS_TEXT
+
+
+def arrow_page_schema(schema):
+    """*schema*, a stored table's Arrow schema, as the Arrow route sends
+    it: each column of periods or intervals as text
+    (:func:`arrow_page_batch`). The schema's metadata stays."""
+    import pyarrow as pa
+
+    for position, field in enumerate(schema):
+        if _sent_as_text(field.type):
+            schema = schema.set(position, pa.field(field.name, pa.string()))
+    return schema
+
+
+def arrow_page_batch(batch, schema):
+    """*batch*, rows of a stored table, as the Arrow route sends them under
+    *schema* (:func:`arrow_page_schema`): each period or interval as its
+    text, as the JSON route sends it (:func:`normalize_dataframe_for_json`).
+    *batch* itself when it has no such column."""
+    import pyarrow as pa
+
+    if not any(_sent_as_text(field.type) for field in batch.schema):
+        return batch
+    columns = [
+        pa.array(text_of_each_value(column.to_pandas()), type=pa.string())
+        if _sent_as_text(field.type) else column
+        for column, field in zip(batch.columns, batch.schema)
+    ]
+    return pa.RecordBatch.from_arrays(columns, schema=schema)
+
+
 def _dtype_name_for(arrow_type):
+    if _sent_as_text(arrow_type):
+        # period[M], interval[int64, right]: the dtype the column reads back
+        # as, which the JSON route names.
+        return str(arrow_type.to_pandas_dtype())
     name = str(arrow_type)
     if name in _ARROW_DTYPE_NAMES:
         return _ARROW_DTYPE_NAMES[name]
@@ -926,14 +985,17 @@ def arrow_frame_schema(table):
     Two sources, because the two writers differ: a GeoDataFrame reaches
     parquet through pandas ``to_parquet`` and carries ``b'pandas'`` metadata,
     which is authoritative; a DataFrame is written by DuckDB's ``COPY TO
-    PARQUET``, which carries none, so its dtypes are derived from the Arrow
-    types instead.
+    PARQUET``, so its dtypes are derived from the Arrow types instead, its
+    index levels' among them. Its ``b'pandas'`` key names its index levels
+    and its column labels alone, and gives them no dtype
+    (``codec._as_stored``).
     """
     # A pyarrow Schema or anything carrying one (a Table): the streamed route
     # has only the parquet file's schema, and reads no rows to answer this.
     schema = getattr(table, "schema", table)
     named = {}
-    raw = (schema.metadata or {}).get(b"pandas")
+    metadata = schema.metadata or {}
+    raw = metadata.get(b"pandas") if b"geo" in metadata else None
     if raw:
         try:
             named = {

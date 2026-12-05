@@ -355,9 +355,13 @@ def _serialize_parquet_for_export(path: Path) -> tuple[bytes, str, str]:
             "application/geo+json",
         )
 
+    from utk_curio.sandbox.util.exports import write_csv
+
+    # A table Curio stored keeps its index (codec._index_as_stored): its
+    # levels are columns of the CSV, as the preview shows them.
     frame = pd.read_parquet(path)
     frame = restore_parquet_sidecar(frame, path)
-    return frame.to_csv(index=False).encode("utf-8"), ".csv", "text/csv"
+    return write_csv(frame).encode("utf-8"), ".csv", "text/csv"
 
 
 def _download_extension(path: Path, fmt: str | None) -> str:

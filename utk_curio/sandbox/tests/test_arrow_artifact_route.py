@@ -444,6 +444,518 @@ class CategoryCellsTest(ArrowRouteTestCase):
         self.assertEqual(loaded["zone"].iloc[2], "b")
 
 
+class IndexColumnsTest(ArrowRouteTestCase):
+    """A table's index on every read of a stored table: the next node gets
+    it as the index, and the page and a JavaScript node get its levels as
+    the first columns, under one name on both routes. DuckDB's ``COPY``
+    dropped the index, so ``groupby('borough')`` reached the next node and
+    the page with no borough at all.
+    """
+
+    def trips(self):
+        return pd.DataFrame({
+            "borough": ["Bronx", "Queens", "Bronx", "Kings"],
+            "mode": ["bike", "bus", "bus", "bike"],
+            "n": [1, 2, 3, 4],
+        })
+
+    def tables(self):
+        """``{label: (frame, columns the page shows, table the next node
+        gets)}``. Row numbers, an index with no name whose labels are
+        integers, as a selection leaves them, are no column, whatever their
+        dtype, and the next node gets the rows numbered from 0. An index with
+        a name is a column, a ``RangeIndex`` too. An index with no name of
+        objects with no value is a column of text."""
+        trips = self.trips()
+        no_rows = trips.set_axis(pd.Index([1, "a", 3, "b"], dtype=object)).iloc[:0]
+        all_missing = trips.set_axis(pd.Index([None] * 4, dtype=object))
+        by_borough = trips.groupby("borough")[["n"]].sum()
+        by_mode = trips.groupby(["borough", "mode"])[["n"]].sum()
+        selection = trips.loc[[0, 1, 3]]
+        named_range = trips.rename_axis("trip")
+        named_as_a_column = trips.set_index("borough", drop=False)[["borough", "n"]]
+        empty_name = trips.set_index("borough").rename_axis("")[["n"]]
+        return {
+            "a named index": (by_borough, ["borough", "n"], by_borough),
+            "a MultiIndex": (by_mode, ["borough", "mode", "n"], by_mode),
+            "the index of a selection": (
+                selection, ["borough", "mode", "n"], selection.reset_index(drop=True),
+            ),
+            "row numbers in a category": (
+                trips.set_axis(pd.CategoricalIndex([5, 7, 8, 9])), ["borough", "mode", "n"], trips,
+            ),
+            "row numbers as objects": (
+                trips.set_axis(pd.Index([5, 7, 8, 9], dtype=object)), ["borough", "mode", "n"], trips,
+            ),
+            "row numbers in a category beside a category of text": (
+                trips.set_axis(pd.CategoricalIndex([5, 7, 8, 9], categories=[5, 7, 8, 9, "other"])),
+                ["borough", "mode", "n"], trips,
+            ),
+            "row numbers as sparse values": (
+                trips.set_axis(pd.Index(pd.arrays.SparseArray([5, 7, 8, 9]))), ["borough", "mode", "n"], trips,
+            ),
+            "labels of objects in no row": (
+                no_rows, ["index", "borough", "mode", "n"], no_rows.set_axis(pd.Index([], dtype="str")),
+            ),
+            "labels of objects all missing": (
+                all_missing, ["index", "borough", "mode", "n"],
+                all_missing.set_axis(pd.Index([None] * 4, dtype="str")),
+            ),
+            "a named RangeIndex": (named_range, ["trip", "borough", "mode", "n"], named_range),
+            "an index named as a column": (
+                named_as_a_column, ["level_0", "borough", "n"], named_as_a_column,
+            ),
+            "an index with an empty name": (empty_name, ["index", "n"], empty_name),
+        }
+
+    def test_the_next_node_reads_the_index(self):
+        for label, (frame, _columns, next_node) in self.tables().items():
+            with self.subTest(label):
+                art_id = parsers.save_to_duckdb(frame, "node-1")
+
+                pd.testing.assert_frame_equal(parsers.load_from_duckdb(art_id), next_node)
+
+    def test_both_routes_send_the_index_as_the_first_columns(self):
+        """The same columns, cells and schema on both routes, and no name
+        pyarrow makes up for a level (``__index_level_0__``)."""
+        import pyarrow as pa
+
+        for label, (frame, columns, _next_node) in self.tables().items():
+            with self.subTest(label):
+                art_id = parsers.save_to_duckdb(frame, "node-1")
+
+                body = self.get(art_id, arrow=False).get_json()
+                arrow = self.get(art_id)
+                table = pa.ipc.open_stream(arrow.data).read_all()
+
+                self.assertEqual(body["columns"], columns)
+                self.assertEqual(table.column_names, columns)
+                self.assertEqual(table.to_pydict(), body["data"])
+                self.assertEqual(json.loads(arrow.headers["X-Curio-Schema"]), body["schema"])
+                self.assertEqual(sorted(body["schema"]), sorted(columns))
+
+    def test_both_previews_send_the_index(self):
+        """A preview (``maxRows``) reads the first rows of the file, and its
+        index with them."""
+        import pyarrow as pa
+
+        frame = self.trips().groupby("borough")[["n"]].sum()
+        art_id = parsers.save_to_duckdb(frame, "node-1")
+
+        body = self.client.get("/get", query_string={"fileName": art_id, "maxRows": 2}).get_json()
+        arrow = self.client.get(
+            "/get", query_string={"fileName": art_id, "maxRows": 2},
+            headers={"Accept": ARROW_IPC_MIME},
+        )
+        table = pa.ipc.open_stream(arrow.data).read_all()
+
+        self.assertTrue(body["preview"])
+        self.assertEqual(body["data"], {"borough": ["Bronx", "Kings"], "n": [4, 4]})
+        self.assertEqual(table.to_pydict(), body["data"])
+
+    def test_a_datetime_or_duration_index_has_one_schema_on_both_routes(self):
+        trips = self.trips().assign(
+            when=pd.to_datetime(["2024-01-05", "2024-01-06", "2024-02-07", "2024-03-01"]),
+            trip_time=pd.to_timedelta([60, 120, 30, 90], unit="s"),
+        )
+        frames = {
+            "by month": (trips.set_index("when")[["n"]].resample("MS").sum(), "datetime64[us]"),
+            "by trip time": (trips.set_index("trip_time")[["n"]], "timedelta64[us]"),
+        }
+        for label, (frame, dtype) in frames.items():
+            with self.subTest(label):
+                art_id = parsers.save_to_duckdb(frame, "node-1")
+
+                body = self.get(art_id, arrow=False).get_json()
+                arrow = self.get(art_id)
+
+                self.assertEqual(body["columns"], [frame.index.name, "n"])
+                self.assertEqual(body["schema"][frame.index.name], dtype)
+                self.assertEqual(json.loads(arrow.headers["X-Curio-Schema"]), body["schema"])
+
+    def schema(self, art_id, *, arrow):
+        """The schema that a route sends for the stored table *art_id*."""
+        if arrow:
+            return json.loads(self.get(art_id).headers["X-Curio-Schema"])
+        return self.get(art_id, arrow=False).get_json()["schema"]
+
+    def test_an_index_level_has_the_schema_of_a_column_of_its_values(self):
+        """Each route gives an index level the dtype that it gives a column
+        of the same values. The level reads back as such a column does, and
+        the Arrow route sends each integer as the file holds it."""
+        import decimal
+
+        import pyarrow as pa
+
+        big = 2**53 + 1
+        cases = {
+            "nullable integers": pd.array([big, None], dtype="Int64"),
+            "nullable booleans": pd.array([True, None], dtype="boolean"),
+            "zoned times": pd.DatetimeIndex(["2024-01-01", "2024-01-02"], tz="UTC"),
+            "decimals": [decimal.Decimal("1.5"), decimal.Decimal("2.0")],
+            "bytes": [b"a", b"b"],
+        }
+        for label, values in cases.items():
+            with self.subTest(label):
+                as_index = parsers.save_to_duckdb(
+                    pd.DataFrame({"n": [1, 2]}, index=pd.Index(values, name="k")), "node-1",
+                )
+                as_column = parsers.save_to_duckdb(pd.DataFrame({"k": values, "n": [1, 2]}), "node-1")
+
+                for arrow in (False, True):
+                    self.assertEqual(
+                        self.schema(as_index, arrow=arrow), self.schema(as_column, arrow=arrow), f"arrow={arrow}",
+                    )
+                pd.testing.assert_series_equal(
+                    parsers.load_from_duckdb(as_index).index.to_series(index=[0, 1]),
+                    parsers.load_from_duckdb(as_column)["k"],
+                )
+        art_id = parsers.save_to_duckdb(
+            pd.DataFrame({"n": [1, 2]}, index=pd.Index([big, None], dtype="Int64", name="k")), "node-1",
+        )
+        table = pa.ipc.open_stream(self.get(art_id).data).read_all()
+        self.assertEqual(table.column("k").to_pylist(), [big, None])
+
+    def test_labels_with_the_same_text_reach_the_next_node_and_the_page_apart(self):
+        """The labels ``1`` and ``"1"`` are JSON text in the file, as a column
+        of such objects is. The next node and the JSON route get them as they
+        are, and the Arrow route names the column as encoded, so that the
+        page decodes it."""
+        import pyarrow as pa
+
+        frame = pd.DataFrame({"n": [1, 2]}, index=pd.Index([1, "1"], dtype=object, name="m"))
+        art_id = parsers.save_to_duckdb(frame, "node-1")
+
+        pd.testing.assert_index_equal(parsers.load_from_duckdb(art_id).index, frame.index)
+        self.assertEqual(self.get(art_id, arrow=False).get_json()["data"]["m"], [1, "1"])
+        arrow = self.get(art_id)
+        self.assertIn("m", json.loads(arrow.headers["X-Curio-Encoded-Object-Columns"]))
+        table = pa.ipc.open_stream(arrow.data).read_all()
+        self.assertEqual([json.loads(cell) for cell in table.column("m").to_pylist()], [1, "1"])
+
+    def test_an_index_leaves_the_names_of_the_columns_as_they_are(self):
+        """The columns ``x`` and ``X`` reach the next node as ``x`` and
+        ``X``, and the page shows them as ``x`` and ``X_1`` (DuckDB reads
+        names with no case). An index named ``X_1`` takes another name on
+        the page."""
+        frame = pd.DataFrame({"x": [1, 2], "X": [3, 4]}, index=pd.Index(["a", "b"], name="X_1"))
+        art_id = parsers.save_to_duckdb(frame, "node-1")
+
+        loaded = parsers.load_from_duckdb(art_id)
+
+        self.assertEqual(list(loaded.columns), ["x", "X"])
+        self.assertEqual(loaded.index.name, "X_1")
+        self.assertEqual(self.get(art_id, arrow=False).get_json()["columns"], ["level_0", "x", "X_1"])
+
+    def test_a_javascript_node_reads_bytes_and_decimals(self):
+        """Bytes and decimals, as labels or as cells, go to a JavaScript node
+        as the JSON route sends them: as text. ``json.dumps`` refuses both,
+        so such a table stopped the node before Node started."""
+        import decimal
+
+        cases = {
+            "bytes": ([b"a", b"b"], ["a", "b"]),
+            "decimals": ([decimal.Decimal("1.5"), decimal.Decimal("2.0")], ["1.5", "2.0"]),
+        }
+        for label, (values, sent) in cases.items():
+            for frame in (
+                pd.DataFrame({"n": [1, 2]}, index=pd.Index(values, name="k")),
+                pd.DataFrame({"k": values, "n": [1, 2]}),
+            ):
+                with self.subTest(label, index=frame.index.name):
+                    art_id = parsers.save_to_duckdb(frame, "node-1")
+
+                    rows = self.javascript_reads("return input_0;", art_id)
+
+                    self.assertEqual([row["k"] for row in rows], sent)
+
+    def test_a_javascript_node_reads_the_index_as_columns(self):
+        frame = self.trips().groupby("borough")[["n"]].sum()
+        art_id = parsers.save_to_duckdb(frame, "node-1")
+
+        rows = self.javascript_reads("return input_0;", art_id)
+
+        self.assertEqual(rows, [
+            {"borough": "Bronx", "n": 4}, {"borough": "Kings", "n": 4}, {"borough": "Queens", "n": 2},
+        ])
+
+
+class ColumnLabelsTest(ArrowRouteTestCase):
+    """Each column of a stored table on every read: the next node gets it
+    under its own label with its own cells, and the page and a JavaScript
+    node get it under one name on both routes. DuckDB named each column by
+    the text of its label and added ``_1`` to a name that a column before it
+    held with no case, and the decode record named neither, so the label
+    ``0`` and ``status`` beside ``Status`` reached the next node renamed,
+    their objects as JSON text. Two columns of one label did not store.
+    """
+
+    def tables(self):
+        """``{label: table}``: a node's table (``frame``), the table that the
+        next node gets (``next_node``), the names of the columns that both
+        routes send (``columns``), the cells that both send under them
+        (``cells``), and the columns of objects that the Arrow route's
+        header names (``encoded``), whose cells it sends as JSON text."""
+        trips = pd.DataFrame({
+            "borough": ["Bronx", "Queens", "Bronx"], "mode": ["bike", "bus", "bus"], "n": [1, 2, 3],
+        })
+        tables = {
+            "a number beside text": {
+                "frame": pd.DataFrame({0: [{"kind": "A"}, {"kind": "B"}], "t": ["a", "b"]}),
+                "columns": ["0", "t"],
+                "cells": {"0": [{"kind": "A"}, {"kind": "B"}], "t": ["a", "b"]},
+                "encoded": ["0"],
+            },
+            "labels that differ in case alone": {
+                "frame": pd.DataFrame([[{"k": 1}, {"k": 2}], [{"k": 3}, {"k": 4}]], columns=["Status", "status"]),
+                "columns": ["Status", "status_1"],
+                "cells": {"Status": [{"k": 1}, {"k": 3}], "status_1": [{"k": 2}, {"k": 4}]},
+                "encoded": ["Status", "status_1"],
+            },
+            "labels that differ in a case outside ASCII": {
+                "frame": pd.DataFrame([[{"k": 1}, {"k": 2}], [{"k": 3}, {"k": 4}]], columns=["Straße", "Strasse"]),
+                "columns": ["Straße", "Strasse"],
+                "cells": {"Straße": [{"k": 1}, {"k": 3}], "Strasse": [{"k": 2}, {"k": 4}]},
+                "encoded": ["Straße", "Strasse"],
+            },
+            "two columns of one label": {
+                "frame": pd.DataFrame([[{"k": 1}, 2], [{"k": 3}, 4]], columns=["a", "a"]),
+                "columns": ["a", "a_1"],
+                "cells": {"a": [{"k": 1}, {"k": 3}], "a_1": [2, 4]},
+                "encoded": ["a"],
+            },
+            "labels that read back as one label": {
+                "frame": pd.DataFrame([["123", {"k": 2}], ["4", {"k": 5}]], columns=pd.Index([1, 1.0], dtype=object)),
+                "next_node": pd.DataFrame([["123", {"k": 2}], ["4", {"k": 5}]], columns=["1", "1.0"]),
+                "columns": ["1", "1.0"],
+                "cells": {"1": ["123", "4"], "1.0": [{"k": 2}, {"k": 5}]},
+                "encoded": ["1.0"],
+            },
+            "a pivot table": {
+                "frame": trips.pivot_table(index="borough", columns="mode", values=["n"], aggfunc="sum"),
+                "columns": ["borough", "('n', 'bike')", "('n', 'bus')"],
+                "cells": {"borough": ["Bronx", "Queens"], "('n', 'bike')": [1.0, None], "('n', 'bus')": [3.0, 2.0]},
+                "encoded": None,
+            },
+            "a tuple label with a missing part": {
+                "frame": pd.DataFrame(
+                    [[1.0, 2.0], [3.0, 4.0]], columns=pd.MultiIndex.from_tuples([("x", 1), ("y", None)]),
+                ),
+                "columns": ["('x', 1.0)", "('y', nan)"],
+                "cells": {"('x', 1.0)": [1.0, 3.0], "('y', nan)": [2.0, 4.0]},
+                "encoded": None,
+            },
+            "a comma in a label": {
+                "frame": pd.DataFrame({"Income, median": [{"k": 1}, {"k": 2}], "t": ["a", "b"]}),
+                "columns": ["Income, median", "t"],
+                "cells": {"Income, median": [{"k": 1}, {"k": 2}], "t": ["a", "b"]},
+                "encoded": ["Income, median"],
+            },
+        }
+        return tables
+
+    def arrow_cells(self, response, encoded):
+        """The cells of an Arrow route's *response*, each cell of a column in
+        *encoded* decoded from its JSON text, as the page decodes it."""
+        import pyarrow as pa
+
+        table = pa.ipc.open_stream(response.data).read_all()
+        return {
+            name: [json.loads(cell) if name in (encoded or []) else cell for cell in values]
+            for name, values in table.to_pydict().items()
+        }
+
+    def test_the_next_node_reads_each_label_and_its_cells(self):
+        for label, table in self.tables().items():
+            with self.subTest(label):
+                art_id = parsers.save_to_duckdb(table["frame"], "node-1")
+
+                loaded = parsers.load_from_duckdb(art_id)
+
+                if "next_node" in table:
+                    pd.testing.assert_frame_equal(loaded, table["next_node"])
+                elif label == "a tuple label with a missing part":
+                    # NaN is not equal to NaN, so the labels compare as text.
+                    self.assertEqual([str(column) for column in loaded.columns], table["columns"])
+                    self.assertEqual(loaded.values.tolist(), table["frame"].values.tolist())
+                else:
+                    pd.testing.assert_frame_equal(loaded, table["frame"])
+
+    def test_the_arrow_route_names_the_columns_of_objects_as_a_json_list(self):
+        """A name can hold a comma (``Income, median``), so the header is a
+        JSON list of the names of the columns in the file."""
+        for label, table in self.tables().items():
+            with self.subTest(label):
+                art_id = parsers.save_to_duckdb(table["frame"], "node-1")
+
+                header = self.get(art_id).headers.get("X-Curio-Encoded-Object-Columns")
+
+                if table["encoded"] is None:
+                    self.assertIsNone(header)
+                else:
+                    self.assertEqual(json.loads(header), table["encoded"])
+
+    def test_both_routes_send_each_column_and_its_cells(self):
+        for label, table in self.tables().items():
+            with self.subTest(label):
+                art_id = parsers.save_to_duckdb(table["frame"], "node-1")
+
+                body = self.get(art_id, arrow=False).get_json()
+                arrow = self.get(art_id)
+
+                self.assertEqual(body["columns"], table["columns"])
+                self.assertEqual(body["data"], table["cells"])
+                self.assertEqual(self.arrow_cells(arrow, table["encoded"]), table["cells"])
+                self.assertEqual(sorted(json.loads(arrow.headers["X-Curio-Schema"])), sorted(table["columns"]))
+                self.assertEqual(sorted(body["schema"]), sorted(table["columns"]))
+
+    def test_both_previews_send_each_column_and_its_cells(self):
+        for label, table in self.tables().items():
+            with self.subTest(label):
+                art_id = parsers.save_to_duckdb(table["frame"], "node-1")
+                query = {"fileName": art_id, "maxRows": 1}
+                first_row = {name: cells[:1] for name, cells in table["cells"].items()}
+
+                body = self.client.get("/get", query_string=query).get_json()
+                arrow = self.client.get("/get", query_string=query, headers={"Accept": ARROW_IPC_MIME})
+
+                self.assertTrue(body["preview"])
+                self.assertEqual(body["columns"], table["columns"])
+                self.assertEqual(body["data"], first_row)
+                self.assertEqual(self.arrow_cells(arrow, table["encoded"]), first_row)
+
+    def months_and_bins(self):
+        return pd.DataFrame({
+            "month": pd.PeriodIndex(["2024-01", None], freq="M"),
+            "bin": pd.arrays.IntervalArray.from_breaks([0, 2, 5]),
+            "n": [1, 2],
+        })
+
+    def test_the_next_node_reads_periods_and_intervals(self):
+        """DuckDB refuses both types: a table of either did not store."""
+        frame = self.months_and_bins()
+
+        art_id = parsers.save_to_duckdb(frame, "node-1")
+
+        pd.testing.assert_frame_equal(parsers.load_from_duckdb(art_id), frame)
+
+    def test_both_routes_send_a_period_or_an_interval_as_its_text(self):
+        """Arrow JS reads the values that pyarrow stores, the number of a
+        period and the two ends of an interval, so the Arrow route sends the
+        text of each value, as the JSON route does."""
+        import pyarrow as pa
+
+        art_id = parsers.save_to_duckdb(self.months_and_bins(), "node-1")
+
+        body = self.get(art_id, arrow=False).get_json()
+        arrow = self.get(art_id)
+        table = pa.ipc.open_stream(arrow.data).read_all()
+
+        cells = {"month": ["2024-01", None], "bin": ["(0, 2]", "(2, 5]"], "n": [1, 2]}
+        schema = {"month": "period[M]", "bin": "interval[int64, right]", "n": "int64"}
+        self.assertEqual(body["data"], cells)
+        self.assertEqual(table.to_pydict(), cells)
+        self.assertEqual(body["schema"], schema)
+        self.assertEqual(json.loads(arrow.headers["X-Curio-Schema"]), schema)
+
+    def test_a_fresh_sandbox_sends_a_period_or_an_interval_as_its_text(self):
+        """pyarrow reads a period or an interval in its type only when pandas
+        registered the type in the process, and a sandbox that read the file
+        with pyarrow alone had not: the Arrow route and the JSON preview sent
+        January 2024 as ``648`` and ``(0, 2]`` as ``{"left": 0, "right":
+        2}``. A new process reads the file that this process wrote."""
+        import subprocess
+        import sys
+
+        art_id = parsers.save_to_duckdb(self.months_and_bins(), "node-1")
+        release_connection()
+        reader = (
+            "import json, sys\n"
+            "import pyarrow as pa\n"
+            "from utk_curio.sandbox.app import app\n"
+            "from utk_curio.sandbox.app.api import ARROW_IPC_MIME\n"
+            "client = app.test_client()\n"
+            "art_id = sys.argv[1]\n"
+            "arrow = client.get('/get', query_string={'fileName': art_id}, headers={'Accept': ARROW_IPC_MIME})\n"
+            "preview = client.get('/get', query_string={'fileName': art_id, 'maxRows': 1}).get_json()\n"
+            "print(json.dumps({\n"
+            "    'arrow': pa.ipc.open_stream(arrow.data).read_all().to_pydict(),\n"
+            "    'arrow_schema': json.loads(arrow.headers['X-Curio-Schema']),\n"
+            "    'preview': preview['data'], 'preview_schema': preview['schema'],\n"
+            "}))\n"
+        )
+        root = Path(__file__).resolve().parents[3]
+        environment = {**os.environ, "PYTHONPATH": str(root)}
+
+        run = subprocess.run(
+            [sys.executable, "-c", reader, art_id], capture_output=True, text=True,
+            cwd=root, env=environment, timeout=120,
+        )
+
+        self.assertEqual(run.returncode, 0, run.stderr)
+        read = json.loads(run.stdout.strip().splitlines()[-1])
+        schema = {"month": "period[M]", "bin": "interval[int64, right]", "n": "int64"}
+        self.assertEqual(read["arrow"], {"month": ["2024-01", None], "bin": ["(0, 2]", "(2, 5]"], "n": [1, 2]})
+        self.assertEqual(read["arrow_schema"], schema)
+        self.assertEqual(read["preview"], {"month": ["2024-01"], "bin": ["(0, 2]"], "n": [1]})
+        self.assertEqual(read["preview_schema"], schema)
+
+    def test_both_geo_routes_send_a_period_or_an_interval_as_its_text(self):
+        """The GeoJSON route failed with ``Object of type Period is not JSON
+        serializable``, and the Arrow route sent the number of each period
+        and the two ends of each interval."""
+        import geopandas as gpd
+        import pyarrow as pa
+        from shapely.geometry import Point
+
+        frame = gpd.GeoDataFrame(self.months_and_bins(), geometry=[Point(0, 0), Point(1, 1)], crs=4326)
+        art_id = parsers.save_to_duckdb(frame, "node-1")
+
+        body = self.get(art_id, arrow=False)
+        arrow = self.get(art_id, geometry=True)
+
+        self.assertEqual(body.status_code, 200, body.get_data(as_text=True)[:300])
+        self.assertEqual(
+            [feature["properties"] for feature in body.get_json()["data"]["features"]],
+            [{"month": "2024-01", "bin": "(0, 2]", "n": 1}, {"month": None, "bin": "(2, 5]", "n": 2}],
+        )
+        table = pa.ipc.open_stream(arrow.data).read_all()
+        self.assertEqual(table.column("month").to_pylist(), ["2024-01", None])
+        self.assertEqual(table.column("bin").to_pylist(), ["(0, 2]", "(2, 5]"])
+
+    def test_a_javascript_node_reads_each_column_as_the_page_names_it(self):
+        frame = pd.DataFrame({0: [{"kind": "A"}, {"kind": "B"}], "Status": ["a", "b"], "status": ["c", "d"]})
+        frame = frame.join(self.months_and_bins())
+        art_id = parsers.save_to_duckdb(frame, "node-1")
+
+        rows = self.javascript_reads("return input_0;", art_id)
+
+        self.assertEqual(rows, [
+            {"0": {"kind": "A"}, "Status": "a", "status_1": "c", "month": "2024-01", "bin": "(0, 2]", "n": 1},
+            {"0": {"kind": "B"}, "Status": "b", "status_1": "d", "month": None, "bin": "(2, 5]", "n": 2},
+        ])
+
+    def test_a_javascript_node_reads_a_missing_period_or_interval_as_null(self):
+        """A missing interval is a float NaN, which ``json.dumps`` writes as
+        ``NaN``: the node got ``NaN``, and a node that returned it gave
+        ``null``. So the node itself says what it read."""
+        frame = pd.DataFrame({
+            "month": pd.PeriodIndex(["2024-01", None], freq="M"),
+            "bin": pd.arrays.IntervalArray.from_tuples([(0, 2), None]),
+        })
+        art_id = parsers.save_to_duckdb(frame, "node-1")
+
+        rows = self.javascript_reads(
+            "return input_0.map(row => ({month: row.month === null, bin: row.bin === null, text: row.bin}));",
+            art_id,
+        )
+
+        self.assertEqual(rows, [
+            {"month": False, "bin": False, "text": "(0.0, 2.0]"},
+            {"month": True, "bin": True, "text": None},
+        ])
+
+
 class JavaScriptInputTest(ArrowRouteTestCase):
     """What a JavaScript node gets of a table with no time, date or duration
     column is what it got before, to the byte: the inputs line of its script
@@ -593,7 +1105,7 @@ class NonFiniteCellsTest(ArrowRouteTestCase):
 
         response = self.get(art_id)
 
-        self.assertEqual(response.headers["X-Curio-Encoded-Object-Columns"], "ratios")
+        self.assertEqual(json.loads(response.headers["X-Curio-Encoded-Object-Columns"]), ["ratios"])
         table = pa.ipc.open_stream(response.data).read_all()
         self.assertEqual(
             table.column("ratios").to_pylist(), ['[1.0, Infinity]', '["Infinity", -Infinity]']
@@ -701,14 +1213,15 @@ class NonFiniteCellsTest(ArrowRouteTestCase):
 
     def test_a_kept_table_with_a_nan_column_label_still_reads(self):
         """pandas' own Parquet bytes keep a column label of NaN as a float.
-        The route sends it as the key ``"NaN"``, as before, on ``/get`` and
+        The route sends it under the name the page shows a label with no
+        text as (``codec._stored_column_names``), ``C0``, on ``/get`` and
         with ``maxRows``."""
         art_id = keep_as_pandas_parquet(pd.DataFrame([[1, 2.0]], columns=[float("nan"), "a"]))
 
         for query, rows in (({}, [1]), ({"maxRows": 100}, [1]), ({"maxRows": 0}, [])):
             body = self.read(art_id, **query)
-            self.assertEqual(list(body["data"]), ["NaN", "a"], query)
-            self.assertEqual(body["data"]["NaN"], rows, query)
+            self.assertEqual(list(body["data"]), ["C0", "a"], query)
+            self.assertEqual(body["data"]["C0"], rows, query)
 
     def test_a_javascript_node_still_reads_an_infinity_as_infinity(self):
         """A JavaScript node gets its input as a JavaScript literal, where
