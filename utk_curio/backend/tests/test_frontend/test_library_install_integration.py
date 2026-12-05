@@ -19,18 +19,20 @@ Isolating it from the UI is deliberate: when the browser-level version of this
 flow fails, this test says immediately whether the process boundary or the front
 end is at fault.
 
-``inflection`` is the subject because it is pure Python with no dependencies and
-is absent from the sandbox's ``_globals_cache``. Anything in that cache
-(``pandas``, ``geopandas``, the DuckDB helpers, …) is already in ``sys.modules``
+The subject is a test library, ``curio-wheelhouse-library-install``: a wheel of
+a few hundred bytes built for this test, whose one module holds ``MESSAGE``.
+It is absent from the sandbox's ``_globals_cache``. Anything in that cache
+(``pandas``, ``geopandas``, the DuckDB helpers, ...) is already in ``sys.modules``
 for the sandbox's lifetime and could never demonstrate a fresh import.
 
-NOT repeat-safe: teardown pip-uninstalls the library, but
-``sys.modules['inflection']`` stays warm in the still-running sandbox, so the
-negative control cannot be re-armed within one server session. Restart the
-servers between runs.
+The install is real: the same endpoint and the real pip, reading a local
+wheelhouse (``/api/testing/wheelhouse``) and no index, so nothing is
+downloaded. The name exists only in that wheelhouse, and pip is put back
+afterwards whatever happens.
 
-This test really runs pip, so it needs network access to PyPI. It skips rather
-than fails when the index is unreachable.
+NOT repeat-safe: teardown pip-uninstalls the library, but its module stays
+warm in ``sys.modules`` of the still-running sandbox, so the negative control
+cannot be re-armed within one server session. Restart the servers between runs.
 
 Run::
 
@@ -39,14 +41,15 @@ Run::
 from __future__ import annotations
 
 import json
-import re
 import urllib.error
 
 import pytest
 
-from .utils import api_json, load_artifact_as_dict, require_user_auth
+from .utils import api_json, load_artifact_as_dict, offline_libraries, require_user_auth, wheelhouse_library
 
-LIB = "inflection"
+#: The library the test installs, which exists only in the test's wheelhouse.
+LIBRARY = wheelhouse_library("curio-wheelhouse-library-install", "1.0.0")
+LIB = LIBRARY.dist
 
 # The sandbox wraps user code in a ``def userCode(...)`` function and the
 # frontend indents it before posting, so the payload arrives pre-indented.
@@ -55,16 +58,10 @@ LIB = "inflection"
 # wired, which would turn both runs into the same misleading error and quietly
 # void this test.
 PY_CODE = (
-    "    import inflection\n"
-    "    return [inflection.camelize('hello_world')]\n"
+    f"    import {LIBRARY.module}\n"
+    f"    return [{LIBRARY.module}.MESSAGE]\n"
 )
 assert "input_0" not in PY_CODE, "worker.py refuses code that reads input_0 with no input"
-
-_NET_FAIL_RE = re.compile(
-    r"Could not find a version|Temporary failure in name resolution|ProxyError|"
-    r"Network is unreachable|Read timed out|SSLError|No matching distribution",
-    re.I,
-)
 
 
 def _stub_token(backend_url: str, username: str) -> tuple[int, str]:
@@ -139,8 +136,17 @@ def library_teardown(current_server):
     # for the pip uninstall above.
 
 
+@pytest.fixture
+def wheelhouse(current_server):
+    """The library only in a local wheelhouse, which the backend's pip reads
+    instead of an index. pip's settings are put back afterwards whatever
+    happens, after ``library_teardown`` ran."""
+    with offline_libraries(current_server, [LIBRARY]):
+        yield LIBRARY
+
+
 def test_installed_library_becomes_importable_by_the_sandbox(
-    current_server, sandbox_server, sandbox_auth_headers, library_teardown
+    current_server, sandbox_server, sandbox_auth_headers, wheelhouse, library_teardown
 ):
     require_user_auth()
 
@@ -161,7 +167,7 @@ def test_installed_library_becomes_importable_by_the_sandbox(
         f"into this interpreter. Run `pip uninstall {LIB}` and retry."
     )
     assert "ModuleNotFoundError" in before["stderr"], before["stderr"][:400]
-    assert LIB in before["stderr"]
+    assert LIBRARY.module in before["stderr"]
 
     # 2. Install through the same endpoint the Installed-libraries modal calls.
     try:
@@ -174,8 +180,6 @@ def test_installed_library_becomes_importable_by_the_sandbox(
         )
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", "replace")
-        if exc.code == 502 and _NET_FAIL_RE.search(detail):
-            pytest.skip(f"no PyPI access from the backend: {detail[:200]}")
         raise AssertionError(f"library install failed ({exc.code}): {detail[:800]}")
 
     # A first-ever install is deterministic: _is_satisfied raises
@@ -193,9 +197,10 @@ def test_installed_library_becomes_importable_by_the_sandbox(
     )
     assert "ModuleNotFoundError" not in after["stderr"]
 
-    # 4. And it computed *with* the library, not merely imported it.
+    # 4. And it computed *with* the library, not merely imported it: only the
+    #    wheel this test built holds its MESSAGE.
     artifact = load_artifact_as_dict(after["output"]["path"])
-    assert "HelloWorld" in json.dumps(artifact), artifact
+    assert LIBRARY.message in json.dumps(artifact), artifact
 
     # 5. Persistence: the standalone list is its own durable record.
     listing = api_json(f"{current_server}/api/packages/libraries", token)

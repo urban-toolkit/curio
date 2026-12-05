@@ -8,12 +8,12 @@ WHY
     answer the same way twice - the definition of a flaky suite. So the tests
     run against a recorded corpus, and this is what records it.
 
-    It is NOT the drift detector. ``test_provider_contracts.py`` is: those
-    tests hit the real portals, assert only the response SHAPE, and skip
-    whenever anything is unreachable, so they can tell you a portal changed
-    without ever failing a PR for a reason outside our control. This script is
-    how you FIX a drift once one is reported - in one command and a reviewable
-    diff.
+    It is also how a changed portal is found. ``--only contracts`` runs the
+    checks of ``test_provider_contracts.py`` against the real portals and
+    keeps the answers they get in ``fixtures/contracts/``. CI then runs those
+    checks on the recorded answers, and one that fails names the field a
+    provider reads that the portal no longer sends. The fix is one more run
+    of this script, for that provider's slug, and a reviewable diff.
 
 HOW
     Fixtures are recorded by driving the real providers through a recording
@@ -24,6 +24,7 @@ HOW
 USAGE
     conda run -n curio python scripts/record_discovery_fixtures.py
     conda run -n curio python scripts/record_discovery_fixtures.py --only socrata
+    conda run -n curio python scripts/record_discovery_fixtures.py --only contracts
 
     Review the diff before committing. A fixture is test input: if a recorded
     body suddenly halves in size, that is a portal telling you something.
@@ -738,7 +739,139 @@ def record_places(slug_filter: str | None, index: dict) -> None:
         print(f"    {text}: {len(places.search_places(transport, text))} places")
 
 
-def record(slug_filter: str | None) -> None:
+#: The answers ``test_provider_contracts.py`` reads, with an index of their
+#: own, as ``overpass/`` has: the main corpus's Overture answers are a
+#: stand-in (``overture_fixture.py``), and the checks read the real ones.
+CONTRACTS = FIXTURES / "contracts"
+
+#: The contract checks that read no answer of their own: the guard's, and
+#: Mapillary's, which reads the main corpus's (``--only mapillary``).
+CONTRACT_CHECKS_LEFT_OUT = (
+    "test_the_socket_guard_is_armed_here",
+    "test_a_mapillary_search_still_carries_what_the_rows_read",
+)
+
+
+def _contract_suffix(body: str, content_type: str) -> str:
+    """The extension a recorded answer is kept under: its content type's, or
+    else what its body looks like."""
+    kind = content_type.split(";", 1)[0].strip().lower()
+    for word in ("json", "xml", "html"):
+        if word in kind:
+            return word
+    return "xml" if body.lstrip().startswith("<") else "json"
+
+
+class ContractRecordingTransport:
+    """The real transport, keeping each answer the contract checks get, named
+    after its portal's host and its turn there (``<host>-<n>.<ext>``)."""
+
+    def __init__(self) -> None:
+        self.inner = HttpDiscoveryTransport()
+        #: Each URL asked, in order: its file name, body and content type.
+        self.answers: dict[str, tuple[str, str, str]] = {}
+        #: Each request no answer came back to, with why.
+        self.unanswered: list[str] = []
+        self._turns: dict[str, int] = {}
+
+    def get_page(self, url, *, credential=None, headers=None):
+        from urllib.parse import urlsplit
+
+        if url in self.answers:
+            _, body, content_type = self.answers[url]
+            return body, {"Content-Type": content_type}
+        try:
+            body, response_headers = self.inner.get_page(url, credential=credential, headers=headers)
+        except Exception as exc:  # noqa: BLE001 - kept, then raised as the check would see it
+            self.unanswered.append(f"{url}: {type(exc).__name__}: {exc}")
+            raise
+        content_type = next(
+            (value for name, value in response_headers.items() if name.lower() == "content-type"), ""
+        )
+        host = urlsplit(url).hostname or "portal"
+        self._turns[host] = self._turns.get(host, 0) + 1
+        name = f"{host}-{self._turns[host]}.{_contract_suffix(body, content_type)}"
+        self.answers[url] = (name, body, content_type)
+        print(f"    {len(body.encode('utf-8')):>8}B  {name}  <- {url[:96]}")
+        return body, {"Content-Type": content_type}
+
+    def json_get(self, url, *, credential=None, headers=None):
+        return self.get_page(url, credential=credential, headers=headers)[0]
+
+    def download(self, *a, **k):  # pragma: no cover - the checks read metadata only
+        raise NotImplementedError("the contract checks download nothing")
+
+
+def record_contracts() -> int:
+    """Run the contract checks against the real portals and keep the answers
+    they get in ``fixtures/contracts/``, which the checks then read.
+
+    The checks themselves are run, through a transport that records, rather
+    than their URLs listed here, so what is kept is just what they ask:
+    Overture's walk from its catalog to the latest release's first item
+    among it. Nothing is written unless every request was answered, so a
+    portal that did not answer this time leaves the recordings as they were.
+    Otherwise the folder is written anew, and an answer no check asks for any
+    more goes. A check that fails on the new answers is named, and its
+    answers are kept: that is the change CI will report.
+
+    Returns 1 when a request went unanswered or a check fails, else 0.
+    """
+    import shutil
+
+    import pytest  # the checks fail through pytest's outcomes
+
+    from utk_curio.backend.tests.test_discovery import test_provider_contracts as contracts
+
+    checks = {name: check for name, check in vars(contracts).items()
+              if name.startswith("test_") and callable(check)}
+    missing = [name for name in CONTRACT_CHECKS_LEFT_OUT if name not in checks]
+    if missing:
+        raise SystemExit(f"test_provider_contracts.py has no check {', '.join(missing)}: "
+                         f"update CONTRACT_CHECKS_LEFT_OUT")
+    transport = ContractRecordingTransport()
+    recorded = contracts.recorded
+    contracts.recorded = lambda root: transport if root == contracts.RECORDINGS else recorded(root)
+    print("\n==  contract checks  (contracts)")
+    failing = []
+    try:
+        for name, check in checks.items():
+            if name in CONTRACT_CHECKS_LEFT_OUT:
+                continue
+            try:
+                check()
+            except (Exception, pytest.fail.Exception) as exc:  # noqa: BLE001 - reported below
+                first = (str(exc).strip().splitlines() or [""])[0]
+                failing.append(f"{name}: {type(exc).__name__}: {first}")
+    finally:
+        contracts.recorded = recorded
+
+    if transport.unanswered:
+        print(f"\n!!  {CONTRACTS} left as it was: no answer came back to")
+        for request in transport.unanswered:
+            print(f"    {request}")
+        return 1
+    shutil.rmtree(CONTRACTS, ignore_errors=True)
+    CONTRACTS.mkdir(parents=True)
+    index = {}
+    for url, (name, body, content_type) in transport.answers.items():
+        (CONTRACTS / name).write_text(body, encoding="utf-8")
+        index[url] = {"file": name, "status": 200, "headers": {"Content-Type": content_type}}
+    index_path = CONTRACTS / "index.json"
+    index_path.write_text(json.dumps(index, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    print(f"\nwrote {index_path} ({len(index)} entries)")
+    if failing:
+        print("\n!!  these checks fail on the new answers; adjust the provider:")
+        for failure in failing:
+            print(f"    {failure}")
+        return 1
+    return 0
+
+
+def record(slug_filter: str | None) -> int:
+    if slug_filter == "contracts":
+        # The main index is left exactly as it is.
+        return record_contracts()
     index_path = FIXTURES / "index.json"
     index = json.loads(index_path.read_text(encoding="utf-8")) if index_path.is_file() else {}
 
@@ -787,6 +920,7 @@ def record(slug_filter: str | None) -> None:
     FIXTURES.mkdir(parents=True, exist_ok=True)
     index_path.write_text(json.dumps(index, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print(f"\nwrote {index_path} ({len(index)} entries)")
+    return record_contracts() if slug_filter is None else 0
 
 
 if __name__ == "__main__":
@@ -794,6 +928,6 @@ if __name__ == "__main__":
     parser.add_argument(
         "--only",
         help="record one provider slug (socrata, ckan, arcgis, wfs, s3, huggingface, sideseeing, idot, "
-             "mapillary, huggingface-models, nominatim)",
+             "mapillary, huggingface-models, nominatim), or the contract checks' answers (contracts)",
     )
-    record(parser.parse_args().only)
+    sys.exit(record(parser.parse_args().only))

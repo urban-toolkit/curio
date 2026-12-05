@@ -13,10 +13,12 @@ lists the tests no job ran, and exits 1 for any that is not in KNOWN.
 KNOWN holds the tests that still run nowhere, each under the reason it gives.
 Make one run and delete its line; never add a line.
 
-A skip that depends on the world outside the run (RUNTIME: a portal or PyPI
-being reachable, a browser getting a WebGPU adapter, a sandbox already holding
-a library) is reported but does not fail: those tests are written to skip
-rather than fail for exactly that.
+A skip that depends on the state of the run's own stack (RUNTIME: a browser
+getting a WebGPU adapter, a user's store already holding a package, a layout
+whose edge no point resolves to) is reported but does not fail: those tests
+are written to skip rather than fail for exactly that. No skip waits on an
+outside site or PyPI: no test reaches one, so a test that skips for that
+fails the run.
 
 The check needs every job's results: a job that sent none would make every
 test only it runs look unrun. So each <job> named on the command line must
@@ -80,20 +82,15 @@ KNOWN = {
     "utk_curio.sandbox.tests.test_isolation_fallback.TestExecStillWorksWhenIsolationIsUnavailable"
     "::test_requesting_fork_on_an_unsupported_platform_still_runs_the_node",
     "utk_curio.sandbox.tests.test_isolation_hardening.TestWindowsIsANoop::test_harden_reports_that_it_skipped",
-    # Mapillary's live answers, with CURIO_MAPILLARY_TOKEN.
-    "tests.test_discovery.test_provider_contracts::test_a_mapillary_search_still_carries_what_the_rows_read",
 }
 
-#: Skip reasons that depend on the world outside the run, by the words of the
-#: skips that give them.
+#: Skip reasons that depend on the state of the run's own stack, by the words
+#: of the skips that give them. None is about an outside site or PyPI.
 RUNTIME = re.compile("|".join((
-    # test_provider_contracts: a portal down, refusing, or with nothing today.
-    r"\bunreachable\b", r"\banswered \d{3}\b", r"did not answer", r"did not report success",
-    r"\btoday\b", r"\bthis time\b", r"exceeded \d+ bytes",
-    # Installs that need PyPI, and controls a warm sandbox or store cannot arm.
-    r"no PyPI access", r"already importable", r"already in this user's store",
-    # A browser without a WebGPU adapter, a probe or a layout that missed.
-    r"WebGPU adapter", r"could not probe", r"resolves to an edge",
+    # A control a warm store cannot arm.
+    r"already in this user's store",
+    # A browser without a WebGPU adapter, or a layout that missed.
+    r"WebGPU adapter", r"resolves to an edge",
 )), re.IGNORECASE)
 
 #: A later run of a repeated suite (scripts/ci_repeat.sh): e2e.run2.xml, jest.run3.json.

@@ -206,25 +206,6 @@ def _no_open_dataflow_docs(monkeypatch):
     dataflow_docs.reset_for_tests()
 
 
-@pytest.fixture(autouse=True)
-def _no_external_network(request):
-    """Refuse outbound network access for the duration of every test.
-
-    A flag flip rather than a patch per test: ``netguard.install()`` patches
-    socket once per process from ``pytest_configure``, so the per-test cost
-    here is two assignments across a suite of thousands.
-
-    See ``netguard`` for why this exists, why its exception derives from
-    ``BaseException``, and what it cannot cover (the e2e backend subprocess and
-    the browser are separate processes).
-    """
-    netguard.set_allowed(netguard.allowed_by(request.node))
-    try:
-        yield
-    finally:
-        netguard.set_allowed(False)
-
-
 def _find_system_chrome() -> str | None:
     """Locate the system-installed Google Chrome executable.
 
@@ -325,13 +306,6 @@ def browser_type_launch_args(browser_type_launch_args):
 
 def pytest_addoption(parser):
     parser.addoption(
-        "--longrun",
-        action="store_true",
-        dest="longrun",
-        default=False,
-        help="enable longrundecorated tests",
-    )
-    parser.addoption(
         "--videos",
         action="store_true",
         dest="videos",
@@ -408,12 +382,12 @@ def pytest_addoption(parser):
 
 
 def pytest_configure(config):
-    """Exclude the opt-in marks unless their flag was passed.
+    """Arm the socket guard, and exclude the opt-in marks unless their flag
+    was passed.
 
-    Composed rather than assigned. This used to be a bare
-    ``setattr(config.option, "markexpr", "not externalapi")``, which discarded
-    any ``-m`` the caller gave; with a second opt-in mark it would also have
-    dropped whichever exclusion was written last.
+    The exclusions are composed with any ``-m`` the caller gave rather than
+    assigned over it, so neither the caller's expression nor another
+    exclusion is dropped.
     """
     config.addinivalue_line("markers", "video: records a screencast; needs --videos")
     config.addinivalue_line(
@@ -425,20 +399,19 @@ def pytest_configure(config):
         "live_eval: calls a real model and reports on it; needs --live-eval "
         "and CURIO_EVAL_LIVE=1 (memo dev/121 — a report, not a gate)",
     )
-    # Registered here so applying them stops emitting PytestUnknownMarkWarning.
-    # ``externalapi`` has been referenced by the exclusion list below since
-    # before this comment and was never registered or applied to anything;
-    # ``netguard`` gives it its first users. ``contract`` is deliberately NOT
-    # in the exclusion list: those tests run in CI and are written so that an
-    # unreachable endpoint skips rather than fails.
+    # Registered so a test that carries them raises no PytestUnknownMarkWarning.
+    # Neither lifts the socket guard, and no flag deselects them: no test
+    # reaches an outside site (``netguard``).
     config.addinivalue_line(
         "markers",
-        "externalapi: may reach the network; needs --longrun",
+        "externalapi: lifts nothing; the socket guard refuses every outside host",
     )
     config.addinivalue_line(
         "markers",
-        "contract: checks a third party's response SHAPE; runs in CI, skips when unreachable",
+        "contract: checks a site's recorded answer still has the shape a provider reads; "
+        "lifts nothing",
     )
+    # Armed for the whole run: it refuses every host but this machine's.
     netguard.install()
     config.pluginmanager.register(suite_parts.after_deselection(unit_part, unit_listing), "curio-unit-part")
     # Imported only when a flag is passed, so an ordinary run never pays for
@@ -453,8 +426,6 @@ def pytest_configure(config):
         e2e_utils.allow_baseline_writes(mint=mint, remint=remint, force=force, gpu_kind=gpu_kind)
 
     excluded = []
-    if not config.option.longrun:
-        excluded.append("not externalapi")
     if not config.option.videos:
         excluded.append("not video")
     if not config.option.examples:

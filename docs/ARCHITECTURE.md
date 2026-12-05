@@ -1532,6 +1532,22 @@ The sandbox runs as a separate Flask process. It:
   the backend with the same settings, but with its arenas capped at 16 whatever
   the budget, since it runs no node code
   (`sandbox/isolation/lifecycle.py::backend_server_environment`).
+- Starts with `USE_HUB_KERNELS=NO`, as its zygote, and so every isolated child,
+  and each JavaScript run's Node do, whatever the launcher's environment held
+  (`common/llm_endpoint.py::NODE_CODE_ENVIRONMENT`, which
+  `cli/services.py::start_sandbox` and `for_node_code` apply). Transformers 5.25
+  and later kernelize a model as they load it unless that says not to: for a
+  model on a GPU they fetch compiled kernels from the Hugging Face Hub and run
+  them. With it off Transformers fetches no kernel for a model's layers as it
+  loads it, nor one it looks up by name, and the model keeps Transformers' own
+  layers. A few lookups do not ask it: SAM 3's video model's for cv-utils,
+  which Track Objects sets aside itself, those of some quantization methods
+  and model classes, and a flash attention kernel a node asks for. Node code
+  that wants the Hub's kernels sets it to `YES` before it loads a model. With
+  isolation off the sandbox puts the variable back after the run, though a
+  kernel Transformers looked up by name meanwhile stays loaded for the nodes
+  after it in that process; an isolated child, which has no network, cannot
+  fetch one.
 
 > [!WARNING]
 > **By default this is a network boundary, not an execution boundary.** Unless
@@ -3016,10 +3032,10 @@ Every provider keeps two invariants:
 Providers take their transport as a required constructor argument, so a missing fake is a `TypeError` rather than a request, and the suite-wide guard in [CONTRIBUTING.md § Tests do not reach the network](CONTRIBUTING.md#tests-do-not-reach-the-network) catches anything else.
 
 - `tests/test_discovery/fixtures/` is a corpus recorded from the live portals by `scripts/record_discovery_fixtures.py`. Socrata, CKAN and ArcGIS put the page size in the URL and the corpus is keyed on the exact URL, so the recorder searches with the app's `DEFAULT_SEARCH_LIMIT`.
-- `test_provider_contracts.py` (`@pytest.mark.contract`) hits the real portals in CI, asserts only the response shape, and skips on any unreachable, non-2xx or non-JSON answer.
+- `test_provider_contracts.py` asserts that each site's answer, as recorded in `fixtures/contracts/` (with its own index) by the recorder's `--only contracts`, still has the fields its provider reads. It reaches no site, and a recording that is missing, a non-2xx, not the document asked for or empty fails. A re-record is how a changed site is found: read the diff, then let CI run the checks on the new answers.
 - The Playwright specs drive the real backend against the corpus through `CURIO_DISCOVERY_FIXTURES`, which `docker-compose.ci.yml` and `docker-compose.ci-isolated.yml` set for the container.
 - OpenStreetMap downloads run autk-db in Node with its Overpass requests answered from `fixtures/overpass/`: made-up answers for Golf, Illinois, by name, and an empty one for the coastline autk-db asks for in every area (`overpass_mock.py`), and answers recorded for a box in Golf and a box across Chicago's Loop, gzipped.
-- Mapillary's answers (`fixtures/mapillary/`) are recorded with the auth header stripped, every image indexed to a synthetic file. Google Street View's (`fixtures/google-streetview/`) are written, not recorded, from the formats Google documents, by `scripts/write_streetview_fixtures.py` driving the real provider. Hugging Face models' (`fixtures/huggingface-models/`) are the Hub's real answers, every weights file indexed to a synthetic graph or file of the same shape. `test_provider_contracts.py` checks Mapillary live only when `CURIO_MAPILLARY_TOKEN` is set.
+- Mapillary's answers (`fixtures/mapillary/`) are recorded with the auth header stripped, every image indexed to a synthetic file. Google Street View's (`fixtures/google-streetview/`) are written, not recorded, from the formats Google documents, by `scripts/write_streetview_fixtures.py` driving the real provider. Hugging Face models' (`fixtures/huggingface-models/`) are the Hub's real answers, every weights file indexed to a synthetic graph or file of the same shape. `test_provider_contracts.py` checks Mapillary's search and thumbnail answers as recorded here, at the provider's own URLs.
 - Storage sources are tested on folders built in `tmp_path` and on `source.curio.example-storage@1`, whose files `scripts/build_example_storage.py` generates. That script also adds the resources the storage examples read to `datasets/data.curio.storage-*@1` through `StorageAcquire`, with file times pinned so the output is the same on every run. Buckets and Hugging Face run on the recorded corpus, whose `Range` entries are keyed `"<url> bytes=0-65535"`; the recorder stores synthetic heads rather than third-party imagery, and indexes the files of a table resource its plan names to a synthetic stand-in in their real format, so the table's add runs on the corpus too (the SideSeeing source's CSVs and the SAGE-IDOT source's JSON Lines files). A bucket too large to keep whole is kept as one listing page of each folder's first and last files: the SAGE-IDOT source's 168,023 objects, on 169 pages, as 61.
 
 ### Agent tools

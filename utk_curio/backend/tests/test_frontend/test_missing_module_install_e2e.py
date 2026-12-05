@@ -6,24 +6,27 @@ already existed - the import-name to PyPI-name table, the pip runner, the
 per-user library record, and the route the Installed-libraries modal calls - so
 the gap was only that nobody joined them up at the point of failure.
 
-**Offline by construction, except where it says otherwise.** The first three
-tests never reach PyPI: the module they import does not exist and is not meant
-to, and pip's two failure answers are staged deterministically through
-``/api/testing/pip-behaviour`` - which exists precisely because "pip itself
-failed" and "the spec was rejected" cannot be provoked from outside the process
-that runs pip. So the whole chain - detect, offer, call the real route, report
-pip's verdict honestly - is proven with no network.
+**Offline by construction.** No test here reaches an index. The first three
+import a module that does not exist and is not meant to, and pip's two failure
+answers are staged deterministically through ``/api/testing/pip-behaviour`` -
+which exists precisely because "pip itself failed" and "the spec was rejected"
+cannot be provoked from outside the process that runs pip. So the whole chain -
+detect, offer, call the real route, report pip's verdict honestly - is proven
+with no network.
 
-The one test that does install for real is marked and skips when the index is
-unreachable. It uses ``humanize``: ``inflection`` (test_library_install_integration)
-and ``titlecase`` (test_library_manager_e2e) are taken, and those modules'
-docstrings say that separation is deliberate so the three cannot poison each
-other's negative control.
+The one test that installs for real runs the real pip on a local wheelhouse
+(``/api/testing/wheelhouse``) holding the one library it installs,
+``curio-wheelhouse-missing-module``, a wheel built for it. Its module,
+``curio_wheelhouse_missing_module``, is also the name the panel offers. The
+sibling tests install ``curio-wheelhouse-library-install``
+(test_library_install_integration) and ``curio-wheelhouse-library-manager``
+(test_library_manager_e2e), and those modules' docstrings say that separation is
+deliberate so the three cannot poison each other's negative control.
 
 NOT repeat-safe within one server session. The real-install test leaves the
 library importable in the still-running sandbox, so its negative control cannot
-be re-armed; it skips rather than fails when it finds that state. Restart the
-servers to re-run it.
+be re-armed; it fails when it finds that state. Restart the servers to re-run
+it.
 
 Run::
 
@@ -32,7 +35,6 @@ Run::
 from __future__ import annotations
 
 import contextlib
-import re
 import time
 import urllib.error
 
@@ -45,6 +47,7 @@ from .utils import (
     _wait_for_reactflow_ready,
     api_json,
     install_session_cookie,
+    offline_libraries,
     play_node,
     read_node_output_text,
     require_owner_view,
@@ -53,6 +56,7 @@ from .utils import (
     stub_db_user,
     wait_for_node_done,
     wait_for_node_settled,
+    wheelhouse_library,
 )
 
 USERNAME = "missingmodule"
@@ -64,17 +68,15 @@ NODE_ID = "missing-module-node"
 #: accidentally reach an index. The name is not a real project.
 ABSENT_MODULE = "curio_e2e_absent_lib"
 
-#: Pure Python, no dependencies, and absent from the sandbox's _globals_cache -
-#: anything in that cache is already in sys.modules for the sandbox's lifetime
-#: and could never demonstrate a fresh import. Deliberately a third library, so
-#: this cannot poison the two sibling modules' negative controls.
-REAL_LIB = "humanize"
-
-_NET_FAIL_RE = re.compile(
-    r"Could not find a version|Temporary failure in name resolution|ProxyError|"
-    r"Network is unreachable|Read timed out|SSLError|No matching distribution",
-    re.I,
-)
+#: A test library that exists only in the test's wheelhouse, absent from the
+#: sandbox's _globals_cache - anything in that cache is already in sys.modules
+#: for the sandbox's lifetime and could never demonstrate a fresh import.
+#: Deliberately a third library, so this cannot poison the two sibling modules'
+#: negative controls.
+LIBRARY = wheelhouse_library("curio-wheelhouse-missing-module", "1.0.0")
+#: The module the node imports, and the name the panel offers to install: the
+#: detector passes a module it has no PyPI alias for through unchanged.
+REAL_LIB = LIBRARY.module
 
 
 def _node_code(module: str) -> str:
@@ -124,6 +126,15 @@ def pip_behaviour(current_server: str):
 
     yield _set
     _set("normal")
+
+
+@pytest.fixture()
+def wheelhouse(current_server: str):
+    """The real-install test's library only in a local wheelhouse, which the
+    backend's pip reads instead of an index. pip's settings are put back
+    afterwards whatever happens, after ``library_teardown`` ran."""
+    with offline_libraries(current_server, [LIBRARY]):
+        yield LIBRARY
 
 
 def _open_node_dataflow(page, frontend_server, current_server, module: str):
@@ -281,9 +292,9 @@ class TestMissingModuleNotice:
 
 
 def test_installing_from_the_node_panel_then_rerunning_succeeds(
-    workflow_page, frontend_server, current_server, library_teardown
+    workflow_page, frontend_server, current_server, wheelhouse, library_teardown
 ):
-    """The round trip, for real. Needs PyPI; skips when the index is unreachable.
+    """The round trip, for real, from the test's wheelhouse.
 
     The sibling ``test_library_install_integration.py`` owns the claim that pip
     writes into the site-packages the warm sandbox already imports from. This
@@ -306,24 +317,24 @@ def test_installing_from_the_node_panel_then_rerunning_succeeds(
         )
 
     body = _run_the_node(page, token, project_id)
-    if not body.get("missingModule"):
-        pytest.skip(
-            f"{REAL_LIB} is already importable in this sandbox; the negative "
-            f"control cannot be re-armed without restarting the servers"
-        )
+    assert body.get("missingModule"), (
+        f"{REAL_LIB} is already importable in this sandbox; the negative "
+        f"control cannot be re-armed without restarting the servers. Reply: {body}"
+    )
     assert body["missingModule"]["module"] == REAL_LIB
+    # The panel offers the stand-in's own name, the one the wheelhouse holds.
+    assert body["missingModule"]["distribution"] == REAL_LIB, body["missingModule"]
 
+    notice = page.locator(f'[data-curio-missing-module="{REAL_LIB}"]')
+    expect(notice).to_contain_text(f"{REAL_LIB} is not installed.", timeout=20000)
     with page.expect_response(
         lambda r: "/api/packages/libraries" in r.url and r.request.method == "POST",
         timeout=600000,
     ) as info:
         page.get_by_role("button", name=f"Install {REAL_LIB}").click()
     install = info.value
-    if install.status == 502 and _NET_FAIL_RE.search(install.text()):
-        pytest.skip(f"no PyPI access from the backend: {install.text()[:200]}")
     assert install.status == 201, install.text()[:400]
 
-    notice = page.locator(f'[data-curio-missing-module="{REAL_LIB}"]')
     expect(notice.get_by_role("button", name="Run node")).to_be_visible(timeout=600000)
 
     # And the same node now runs. This is the whole point: the user never left

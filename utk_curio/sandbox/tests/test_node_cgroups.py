@@ -181,12 +181,13 @@ def test_a_deadline_is_still_a_deadline_in_a_place():
 def test_under_a_cgroup_the_zygote_leaves_the_servers_allocators():
     """The address-space cap's fitting (the arena cap, Arrow on glibc) is the
     cap's alone: under a cgroup the children keep what the server has, an
-    operator's own pool among it."""
+    operator's own pool among it, with Transformers' kernels from the Hugging
+    Face Hub off, as always (``test_no_hub_kernels.py``)."""
     from utk_curio.sandbox.isolation import lifecycle, node_cgroups
 
     server = {"MALLOC_ARENA_MAX": "96", "ARROW_DEFAULT_MEMORY_POOL": "mimalloc", "PATH": "/bin"}
     env = lifecycle.zygote_environment({"memory_mb": 4096}, server, memory_limit=node_cgroups.CGROUP)
-    assert env == server
+    assert env == {**server, "USE_HUB_KERNELS": "NO"}
     capped = lifecycle.zygote_environment({"memory_mb": 4096}, server,
                                           memory_limit=node_cgroups.ADDRESS_SPACE)
     assert (capped["MALLOC_ARENA_MAX"], capped["ARROW_DEFAULT_MEMORY_POOL"]) == ("16", "system")

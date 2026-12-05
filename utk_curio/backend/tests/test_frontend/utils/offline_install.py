@@ -13,7 +13,9 @@ helpers let a test run those installs with the real pip and no network:
   the way any catalog package is. A test model package's weights travel in
   base64.
 
-``offline_catalog_package`` does all three and undoes them.
+``offline_catalog_package`` does all three and undoes them. ``offline_libraries``
+stages libraries alone, for a test that installs one by its name (Installed
+libraries, a node's Install button), and undoes that.
 
 Each test of an install path has a test package and a library of its own
 (``offline_package``), so each proves its own install from scratch, even after
@@ -125,6 +127,26 @@ def library_installed(backend_url: str, library: WheelLibrary) -> bool:
 def restore_wheelhouse(backend_url: str) -> dict:
     """Put the backend's pip settings back and uninstall the staged libraries."""
     return _testing_post(backend_url, "wheelhouse", {"action": "restore"})
+
+
+@contextmanager
+def offline_libraries(backend_url: str, libraries: Iterable[WheelLibrary]) -> Iterator[None]:
+    """*libraries* only in the wheelhouse, none of them installed, for a test
+    that installs one by its name. pip reads that wheelhouse and no index, so
+    an install can only come from there.
+
+    Undone afterwards whatever happened: pip settings left pointing at the
+    wheelhouse make every later install offline.
+    """
+    libraries = list(libraries)
+    try:
+        installed = stage_wheelhouse(backend_url, libraries)
+        assert not any(installed.values()), (
+            f"the staged libraries are still installed after the stage removed them: {installed}"
+        )
+        yield
+    finally:
+        restore_wheelhouse(backend_url)
 
 
 #: The folder of a model package's weights, which travel as base64.

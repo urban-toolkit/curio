@@ -1,0 +1,72 @@
+{
+  "https://ckan.publishing.service.gov.uk/api/3/action/package_search?rows=1&q=cycling": {
+    "file": "ckan.publishing.service.gov.uk-1.json",
+    "headers": {
+      "Content-Type": "application/json;charset=utf-8"
+    },
+    "status": 200
+  },
+  "https://data.cityofchicago.org/api/catalog/v1?search_context=data.cityofchicago.org&only=dataset&limit=1&q=crimes": {
+    "file": "data.cityofchicago.org-1.json",
+    "headers": {
+      "Content-Type": "application/json;charset=utf-8"
+    },
+    "status": 200
+  },
+  "https://data.cityofchicago.org/api/views/ijzp-q8t2.json": {
+    "file": "data.cityofchicago.org-2.json",
+    "headers": {
+      "Content-Type": "application/json; charset=utf-8"
+    },
+    "status": 200
+  },
+  "https://hub.arcgis.com/api/v3/datasets?page[size]=1&q=bike&fields[datasets]=name,description,owner,orgName,modified": {
+    "file": "hub.arcgis.com-1.json",
+    "headers": {
+      "Content-Type": "application/json; charset=utf-8"
+    },
+    "status": 200
+  },
+  "https://huggingface.co/api/datasets/huggingface/documentation-images/tree/main/transformers/tasks?recursive=true&expand=false": {
+    "file": "huggingface.co-1.json",
+    "headers": {
+      "Content-Type": "application/json; charset=utf-8"
+    },
+    "status": 200
+  },
+  "https://sentinel-cogs.s3.us-west-2.amazonaws.com/?list-type=2&max-keys=5&prefix=sentinel-s2-l2a-cogs%2F16%2FT%2FDM%2F2024%2F7%2F": {
+    "file": "sentinel-cogs.s3.us-west-2.amazonaws.com-1.xml",
+    "headers": {
+      "Content-Type": "application/xml"
+    },
+    "status": 200
+  },
+  "https://stac.overturemaps.org/2026-11-18.0/buildings/building/00000/00000.json": {
+    "file": "stac.overturemaps.org-3.json",
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 200
+  },
+  "https://stac.overturemaps.org/2026-11-18.0/buildings/building/collection.json": {
+    "file": "stac.overturemaps.org-2.json",
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 200
+  },
+  "https://stac.overturemaps.org/catalog.json": {
+    "file": "stac.overturemaps.org-1.json",
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 200
+  },
+  "https://wms.geosampa.prefeitura.sp.gov.br/geoserver/ows?service=WFS&request=GetCapabilities&version=2.0.0": {
+    "file": "wms.geosampa.prefeitura.sp.gov.br-1.xml",
+    "headers": {
+      "Content-Type": "application/xml"
+    },
+    "status": 200
+  }
+}
