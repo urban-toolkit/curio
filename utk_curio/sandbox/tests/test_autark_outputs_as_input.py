@@ -15,6 +15,8 @@ coordinate system its FeatureCollection names, in process and in an isolated
 child alike. A JavaScript node reads each as its FeatureCollection, under its
 layer name. A layer chip finds each layer on both paths. An Autark data
 node's layer array, and a dict a node returned, are read as they are stored.
+A Data Pool hands its layers on inline, each its envelope in an ``outputs``
+input, which both paths read by the same rule, through ``/exec`` too.
 
 Every test imports what it needs itself, as ``test_input_layers.py`` does.
 """
@@ -136,6 +138,7 @@ def _python(last_line):
 
 
 READ_INPUT_0 = _python("return json.dumps(described(input_0), sort_keys=True)")
+READ_TWO_INPUTS = _python("return json.dumps([described(input_0), described(input_1)], sort_keys=True)")
 READ_THREE_INPUTS = _python("return json.dumps([described(input_0), described(input_1), described(input_2)], sort_keys=True)")
 
 JS_DESCRIBED = (
@@ -154,6 +157,23 @@ JS_BUILDINGS = {
     "type": "FeatureCollection", "name": "table_osm_buildings", "crs": CRS_3395_NAME,
     "rows": BUILDINGS_READ["rows"],
 }
+
+
+class _ChildHere:
+    """An isolated run's zygote, whose child runs in this process rather than
+    in a fork: the request as the zygote's socket carries it, run as the
+    child runs it (``child.run_node``), its result left where the parent
+    reads it (``child.write_result``)."""
+
+    def __init__(self, socket_path):
+        self.socket_path = socket_path
+
+    def run(self, request, wall_timeout=None):
+        from utk_curio.sandbox.isolation import child, protocol, zygote
+
+        received = protocol.decode_request(protocol.encode_request(request))
+        child.write_result(child.run_node(received, zygote.build_namespace_template), received["scratch_dir"])
+        return 0, None, False
 
 
 class AutarkOutputsAsInputTestCase(unittest.TestCase):
@@ -227,6 +247,34 @@ class AutarkOutputsAsInputTestCase(unittest.TestCase):
         isolated = self._isolated(code, file_path, data_type, **kwargs)
         self.assertEqual(in_process, isolated, "the isolated child read the input otherwise")
         return in_process
+
+    def _exec(self, code, file_path, data_type, *, isolated, slots=(0,)):
+        """What the node says of its input when the sandbox's ``/exec`` runs
+        it on *file_path*, as the backend posts it: in process, or isolated,
+        staged by ``runner.execute_isolated`` and run by its child here
+        (:class:`_ChildHere`)."""
+        from utk_curio.sandbox.app import api, app
+        from utk_curio.sandbox.isolation import runner, supervisor
+        from utk_curio.sandbox.util.parsers import load_from_duckdb
+
+        state = False
+        if isolated:
+            state = (runner.execute_isolated, runner.IsolationConfig.from_environment({
+                "CURIO_EXEC_PARALLELISM": "1",
+                "CURIO_EXEC_SOCKET": str(Path(self._tmp.name) / "exec-zygote.sock"),
+                "CURIO_LAUNCH_CWD": self._tmp.name,
+            }))
+        with unittest.mock.patch.object(api, "_isolation_state", state), \
+                unittest.mock.patch.object(supervisor, "ZygoteClient", _ChildHere):
+            # Read whole within the patches: the node runs while the reply streams.
+            response = app.test_client().post("/exec", json={
+                "code": code, "file_path": file_path, "nodeType": PYTHON_NODE, "dataType": data_type,
+                "session_id": SESSION, "save_dataset": False, "input_slots": list(slots),
+            })
+            reply = json.loads(response.get_data(as_text=True))
+            response.close()
+        self.assertEqual(reply["stderr"], "", reply["stderr"])
+        return json.loads(load_from_duckdb(reply["output"]["path"], session_id=SESSION))
 
     def _javascript(self, code, output, data_type=None):
         from utk_curio.sandbox.app.worker import execute_js_code
@@ -327,6 +375,33 @@ class AutarkOutputsAsInputTestCase(unittest.TestCase):
         self.assertEqual(
             self._both(READ_THREE_INPUTS, refs, "outputs", slots=(0, 1, 2)),
             [BUILDINGS_READ, {"container": "list", "items": [ROADS_READ, BUILDINGS_READ]}, {"dict": naming}],
+        )
+
+    # -- a Data Pool's layers, handed on inline --
+
+    def test_a_data_pools_several_layers_handed_on_inline_read_as_the_list_of_their_geodataframes(self):
+        """An ``outputs`` input that holds a Data Pool's several layers inline,
+        each layer's envelope as the pool hands it on (``useTableData``), reads
+        through ``/exec`` as the list of their frames, in process and in an
+        isolated child alike."""
+        tabs = [_layer("table_osm_roads", "roads", _roads()), _layer("table_osm_buildings", "buildings", _buildings())]
+
+        in_process = self._exec(READ_INPUT_0, tabs, "outputs", isolated=False)
+        isolated = self._exec(READ_INPUT_0, tabs, "outputs", isolated=True)
+
+        self.assertEqual(in_process, {"container": "list", "items": [ROADS_READ, BUILDINGS_READ]})
+        self.assertEqual(isolated, in_process, "the isolated child read the input otherwise")
+
+    def test_a_circle_holding_a_layer_handed_on_inline_reads_its_geodataframe(self):
+        """A node with several inputs, one circle fed by a Data Pool of one
+        layer, which the bundle holds inline as its envelope, the other by a
+        stored output it names: each circle reads its frame on both paths."""
+        stored = self._stored_by_autark(one_layer())
+        bundle = str([_layer("table_osm_roads", "roads", _roads()), {"path": stored["path"]}])
+
+        self.assertEqual(
+            self._both(READ_TWO_INPUTS, bundle, "outputs", slots=(0, 1)),
+            [ROADS_READ, BUILDINGS_READ],
         )
 
     # -- layer chips --
