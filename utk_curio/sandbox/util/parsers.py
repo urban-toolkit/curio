@@ -2,6 +2,7 @@ import geopandas as gpd
 import pandas as pd
 import contextlib
 import json
+import math
 import re
 import zlib
 import os
@@ -192,8 +193,98 @@ def load_dataset_parquet(path):
     return frame
 
 
+def _json_cell(value):
+    """One cell of a table as the JSON route sends it: as
+    :func:`_make_serializable` gives it, with each NaN and infinity in it
+    as ``None``.
+
+    JSON has no such number, and the page's ``JSON.parse`` refuses the whole
+    body for one bare ``Infinity``. One walk does both steps, so a table of
+    finite cells pays for no second pass. A shapely geometry with a
+    coordinate that is not finite is ``None``, as in a geometry column
+    (:func:`finite_geojson`). A time goes as its ISO text at once. A cell
+    that is not a number, a time, a text or a container goes to
+    :func:`_make_serializable` as before."""
+    if isinstance(value, (str, int)):
+        return value
+    if isinstance(value, (float, np.floating)):
+        return float(value) if math.isfinite(value) else None
+    if isinstance(value, pd.Timestamp):
+        return value.isoformat()
+    if isinstance(value, dict):
+        return {key: _json_cell(sub) for key, sub in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_cell(sub) for sub in value]
+    if isinstance(value, np.ndarray):
+        return [_json_cell(sub) for sub in value.tolist()]
+    if isinstance(value, set):
+        return [_json_cell(sub) for sub in sorted(value, key=repr)]
+    if getattr(value, "__geo_interface__", None) is not None:
+        geometry = _json_cell(dict(value.__geo_interface__))
+        return None if _has_lost_coordinate(geometry) else geometry
+    return _make_serializable(value)
+
+
+#: The GeoJSON geometry types whose ``coordinates`` hold numbers.
+_COORDINATE_TYPES = frozenset({
+    "Point", "MultiPoint", "LineString", "MultiLineString", "Polygon", "MultiPolygon",
+})
+
+
+def _has_lost_coordinate(geometry):
+    """Whether *geometry*, a GeoJSON geometry read with each NaN and
+    infinity as ``None``, has a coordinate that is ``None``. A geometry
+    with such a coordinate is not valid GeoJSON, and a reader such as
+    ``GeoDataFrame.from_features`` refuses it."""
+    if not isinstance(geometry, dict):
+        return False
+    if geometry.get("type") == "GeometryCollection":
+        return any(_has_lost_coordinate(part) for part in geometry.get("geometries") or [])
+    if geometry.get("type") not in _COORDINATE_TYPES:
+        return False
+    pending = [geometry.get("coordinates")]
+    while pending:
+        coordinates = pending.pop()
+        if coordinates is None:
+            return True
+        if isinstance(coordinates, list):
+            pending.extend(coordinates)
+    return False
+
+
+def finite_geojson(text):
+    """The GeoJSON *text* that ``to_json()`` wrote, read as a dict that
+    strict JSON can hold.
+
+    ``to_json()`` writes a bare ``Infinity`` for an infinite property or
+    coordinate, and ``NaN`` for a NaN coordinate. Each one reads as ``None``.
+    A geometry with such a coordinate becomes ``null``: the feature and its
+    properties stay, as for a missing geometry. A property that holds a
+    geometry gets the same rule, whatever its label or its column's dtype:
+    a secondary geometry column, or an ``object`` column of shapely
+    geometries. The check of the geometries runs only when the text holds
+    such a token, so a finite table pays for no pass over its features."""
+    tokens = []
+
+    def not_a_number(token):
+        tokens.append(token)
+        return None
+
+    collection = json.loads(text, parse_constant=not_a_number)
+    if tokens:
+        for feature in collection.get("features") or []:
+            if _has_lost_coordinate(feature.get("geometry")):
+                feature["geometry"] = None
+            properties = feature.get("properties") or {}
+            for name, value in properties.items():
+                if _has_lost_coordinate(value):
+                    properties[name] = None
+    return collection
+
+
 def normalize_dataframe_for_json(df):
-    """Convert DataFrame cells to JSON-safe Python values."""
+    """Convert DataFrame cells to JSON-safe Python values: a NaN or an
+    infinity as ``None``, also inside a list or a dict a cell holds."""
     normalized = df.copy()
 
     for col in normalized.columns:
@@ -205,7 +296,7 @@ def normalize_dataframe_for_json(df):
             normalized[col] = _duration_ticks(normalized[col])
         if normalized[col].dtype == object:
             normalized[col] = normalized[col].apply(safe_json_loads)
-        normalized[col] = normalized[col].apply(_make_serializable)
+        normalized[col] = normalized[col].apply(_json_cell)
 
     return normalized.astype(object).where(pd.notnull(normalized), None)
 
@@ -391,7 +482,7 @@ def parseOutput(output):
         # `.crs` and `.geometry` are all safe from here on. A GeoDataFrame
         # without one took the `dataframe` branch above.
         active = active_geometry_name(output)
-        geojson_dict = json.loads(gdf.to_json())
+        geojson_dict = finite_geojson(gdf.to_json())
         # geopandas ≥1.0 removed the non-standard 'crs' key from to_json() output
         # (deprecated since 0.9, following RFC 7946). Re-inject it so that
         # JavaScript consumers (e.g. the autk-grammar behavior) can determine

@@ -303,6 +303,43 @@ function safeParse(value: string): unknown {
     try {
         return JSON.parse(value);
     } catch {
-        return value;
+        // The store's writer keeps a list or a dict cell as Python's
+        // `json.dumps` writes it, with a bare NaN or Infinity for a float
+        // that is not finite. The JSON route sends each one as null.
+        try {
+            return JSON.parse(nonFiniteAsNull(value));
+        } catch {
+            return value;
+        }
     }
+}
+
+const NON_FINITE_TOKENS = ["-Infinity", "Infinity", "NaN"];
+
+/** *text* with each bare `NaN`, `Infinity` and `-Infinity` outside a string
+ *  as `null`. A token inside a string, such as the text "Infinity", stays. */
+function nonFiniteAsNull(text: string): string {
+    const parts: string[] = [];
+    let start = 0;
+    let inString = false;
+    for (let i = 0; i < text.length; i++) {
+        const ch = text[i];
+        if (inString) {
+            if (ch === "\\") i++;
+            else if (ch === '"') inString = false;
+            continue;
+        }
+        if (ch === '"') {
+            inString = true;
+            continue;
+        }
+        const token = NON_FINITE_TOKENS.find((t) => text.startsWith(t, i));
+        if (token) {
+            parts.push(text.slice(start, i), "null");
+            i += token.length - 1;
+            start = i + 1;
+        }
+    }
+    parts.push(text.slice(start));
+    return parts.join("");
 }

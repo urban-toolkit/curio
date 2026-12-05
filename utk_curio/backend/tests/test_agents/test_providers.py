@@ -936,14 +936,15 @@ class TestTheRealSDKs:
     """The OpenAI and Anthropic SDKs themselves, over a mock HTTP transport:
     they serialize the request this module builds and parse the endpoint's
     answer into their own types, streamed tool calls included. The transport
-    comes from the HTTP library the installed SDK is built on (``httpx``, or
-    ``httpx2`` in the newer releases), read off its client class."""
+    comes from the HTTP library the installed SDK is built on (``httpx2``),
+    read off its client class. Both SDKs are Curio's requirements, so a missing
+    one fails here rather than passing unseen."""
 
     @staticmethod
     def _http(sdk_name: str):
         import importlib
 
-        sdk = pytest.importorskip(sdk_name)
+        sdk = importlib.import_module(sdk_name)
         return importlib.import_module(sdk.DefaultHttpxClient.__mro__[1].__module__.split(".")[0])
 
     @staticmethod

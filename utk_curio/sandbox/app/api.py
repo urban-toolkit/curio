@@ -1,6 +1,7 @@
 from flask import request, abort, jsonify, Response
 from functools import wraps
 import json
+import math
 import sys
 from utk_curio.common import open_files
 from utk_curio.sandbox import metrics, run_place
@@ -42,7 +43,7 @@ def holds_duckdb(view):
             return view(*args, **kwargs)
 
     return wrapper
-from utk_curio.sandbox.util.codec import PARQUET_ROW_GROUP_ROWS
+from utk_curio.sandbox.util.codec import PARQUET_ROW_GROUP_ROWS, _json_safe_value
 from utk_curio.sandbox.util.parsers import (
     arrow_frame_schema,
     arrow_page_batch,
@@ -363,13 +364,53 @@ def get_artifact():
         data['preview'] = True
         data['previewRows'] = min(max_rows, total_rows)
         data['totalRows'] = total_rows
-    # Keys unsorted (jsonify sorts them): a table's columns, a feature's
-    # properties and a dict's keys reach a page in the order the code wrote
-    # them, which a table and a Data Pool show.
     return app.response_class(
-        app.json.dumps(data, sort_keys=False, separators=(",", ":")),
-        status=200, mimetype=app.json.mimetype,
+        _envelope_json(data), status=200, mimetype=app.json.mimetype,
     )
+
+
+def _envelope_json(data):
+    """*data*, the envelope ``/get`` answers, as JSON text that the page's
+    ``JSON.parse`` reads.
+
+    Keys unsorted (jsonify sorts them): a table's columns, a feature's
+    properties and a dict's keys reach a page in the order the code wrote
+    them, which a table and a Data Pool show.
+
+    ``parseOutput`` sends a table's NaN and infinities as ``None``, but a dict
+    or a list it sends as it reads it, and one kept before its writer scrubbed
+    it (``_write_json_artifact``) holds a bare ``Infinity``. One such number
+    makes the page refuse the whole body, so the dump refuses it, and the
+    envelope goes again through :func:`_finite_envelope`. That second pass
+    walks the whole envelope, so it runs only when the first dump fails.
+    """
+    def dumps(value):
+        return app.json.dumps(value, sort_keys=False, separators=(",", ":"), allow_nan=False)
+
+    try:
+        return dumps(data)
+    except ValueError:
+        return dumps(_finite_envelope(data))
+
+
+def _finite_envelope(value):
+    """*value* with each NaN and infinity as ``None``
+    (``codec._json_safe_value``), and with each key that is a NaN or an
+    infinity as the text ``json.dumps`` gives it.
+
+    A table that pandas wrote to Parquet keeps a column label of ``NaN`` as
+    a float, and ``json.dumps`` writes it as the key ``"NaN"``, which is
+    valid JSON. ``allow_nan=False`` refuses that key too, so this pass keeps
+    the key that the route sent before."""
+    if isinstance(value, dict):
+        return {
+            (json.dumps(key) if isinstance(key, float) and not math.isfinite(key) else key):
+            _finite_envelope(sub)
+            for key, sub in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        return [_finite_envelope(sub) for sub in value]
+    return _json_safe_value(value)
 
 
 #: Rows per record batch on the Arrow route: what one fetch holds at a time.
