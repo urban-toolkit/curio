@@ -78,8 +78,10 @@ class ProtocolError(ValueError):
 #
 # 'sequence' with container 'tuple' is how a stored tuple arrives, and with
 # 'list' the elements of an 'outputs' input (several inputs, or a Data Pool's
-# several layers); the child rebuilds the right container so user code sees
-# exactly what the in-process path would have handed it.
+# several layers) and a stored list whose items are stored outputs of their
+# own (a 'list_of_ids' row, staging._stage_row); the child rebuilds the right
+# container so user code sees exactly what the in-process path would have
+# handed it.
 # ---------------------------------------------------------------------------
 
 INPUT_NONE = {"kind": "none"}
