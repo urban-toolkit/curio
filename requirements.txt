@@ -19,8 +19,11 @@ Flask>=3.1.3
 Flask-Caching>=2.4.0
 Flask-Migrate>=4.1.0
 Flask-SQLAlchemy>=3.1.1
-openai>=2.36.0
-anthropic>=0.100.0
+# Both SDKs are built on httpx2 since openai 3.0.0 and anthropic 1.0.0, and no
+# longer install httpx. The floors are the releases CI ran when they were set,
+# so a machine that last installed them before those majors moves up too.
+openai>=3.64.0
+anthropic>=2.17.0
 google-generativeai>=0.8.6
 altair>=6.1.0
 tqdm>=4.67.3

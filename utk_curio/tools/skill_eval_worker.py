@@ -156,7 +156,7 @@ ACCOUNT_HANDLE = "evaluation"
 OPENAI_COMPATIBLE = "openai_compatible"
 EVAL_ENDPOINT_NAME = "Evaluation endpoint"
 #: Loggers that print each request's URL at their INFO level.
-_URL_LOGGERS = ("httpx", "httpcore", "openai", "urllib3")
+_URL_LOGGERS = ("httpx2", "httpx", "httpcore", "openai", "anthropic", "urllib3")
 
 
 class _Config:
