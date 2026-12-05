@@ -33,6 +33,10 @@ browser's Run All asks it too, saying ``reuseKept``.
   second request from what it kept; without it, it runs twice; with it, a
   replaced output and one past its 7 days are not reused, and a JavaScript
   node that saves reuses no output its run did not save;
+- an input that holds its value itself, as a Data Pool of several sources
+  hands its layers on, keys none of it: a request with ``reuseKept`` runs
+  its node again when the value changes, and a run on the server answers no
+  such step from what was kept;
 - ``reset-db`` empties the kept outputs.
 
 The sandbox is a fake behind ``node_exec.sandbox_request``: each run of a node
@@ -652,12 +656,12 @@ def test_the_key_a_step_looks_up_is_the_key_its_run_kept(client, user_and_token,
 # A request of the browser's Run All
 # ---------------------------------------------------------------------------
 
-def _post(client, token, project_id, *, reuse, path="/processPythonCode", save=False):
+def _post(client, token, project_id, *, reuse, path="/processPythonCode", save=False, code=None, input_ref=""):
     python = path == "/processPythonCode"
     body = {
-        "code": "    # node a\n    return 1\n" if python else "// node a\nreturn 1;",
+        "code": code or ("    # node a\n    return 1\n" if python else "// node a\nreturn 1;"),
         "nodeType": f"{CODE}@1" if python else f"{JS}@1", "nodeId": "a", "dataflowId": project_id,
-        "input": "", "saveOutputDataset": save,
+        "input": input_ref, "saveOutputDataset": save,
     }
     if reuse:
         body["reuseKept"] = True
@@ -724,6 +728,46 @@ def test_a_javascript_node_that_saves_reuses_no_output_its_run_did_not_save(clie
     _post(client, token, project_id, reuse=True, path="/processJavaScriptCode", save=True)
 
     assert sandbox.sent() == ["a", "a"], "a JavaScript node that saves reused an output its run did not save"
+
+
+def _holding(value):
+    """An ``outputs`` input that holds its value itself, as a Data Pool of
+    several sources hands its layers on: its key holds none of it."""
+    return {"dataType": "outputs", "data": [{"dataType": "int", "data": value}]}
+
+
+def test_a_request_whose_input_holds_its_value_runs_its_node_again_when_the_value_changes(
+    client, user_and_token, sandbox,
+):
+    _user, token = user_and_token
+    project_id = _create(client, token, [_node("a")])
+    code = "    # node a\n    return input_0\n"
+    _post(client, token, project_id, reuse=True, code=code, input_ref=_holding(1))
+
+    second = _post(client, token, project_id, reuse=True, code=code, input_ref=_holding(2))
+
+    assert sandbox.sent() == ["a", "a"], "the second request was answered with what the first input made"
+    assert not second.get("reused"), second
+
+
+def test_a_run_answers_no_step_whose_input_holds_its_value_from_what_was_kept(client, user_and_token, sandbox):
+    """The server's twin: a step whose input is the canvas's output of the
+    node above it, holding its values itself, is not answered from an output
+    kept under its key, which holds none of them. The first run keeps one, as
+    a run did before such an input was kept no more."""
+    from utk_curio.backend.app.runs import kept
+
+    _user, token = user_and_token
+    project_id = _create(client, token, [_node("a", "return 1"), _node("b"), _node("c")], [_edge("a", "b"), _edge("b", "c")])
+    with pytest.MonkeyPatch.context() as before:
+        before.setattr(kept, "holds_inline", lambda raw: False, raising=False)
+        _run(client, token, project_id, target="c", reuse={"a": _holding(1)})
+    assert "b" in {entry.node_id for entry in _kept(project_id)}, "the first run kept no output of b"
+
+    second = _run(client, token, project_id, target="c", reuse={"a": _holding(2)})
+
+    assert _reused(second)["b"] is None, "b was answered with what its input's other values made"
+    assert sandbox.sent() == ["b", "c", "b", "c"]
 
 
 # ---------------------------------------------------------------------------
