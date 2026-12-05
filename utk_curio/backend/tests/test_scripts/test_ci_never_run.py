@@ -85,12 +85,25 @@ def test_a_known_test_is_a_notice(tmp_path, capsys):
 
 
 def test_a_skip_for_a_runtime_reason_is_a_notice(tmp_path, capsys):
-    """A portal being down is not the test's fault, and it skips for that."""
-    _job(tmp_path, "unit", _case("tests.test_discovery.test_provider_contracts", "test_p",
-                                 skipped="https://example.org unreachable: TimeoutError"))
+    """A browser that gives no WebGPU adapter is not the test's fault, and it
+    skips for that."""
+    _job(tmp_path, "unit", _case("tests.test_frontend.test_webgpu_view", "test_p[chromium]",
+                                 skipped="no WebGPU adapter: the browser offered none"))
     code, out = _check(tmp_path, capsys, "unit")
     assert code == 0, out
-    assert "::notice::ran in no job: tests.test_discovery.test_provider_contracts::test_p" in out
+    assert "::notice::ran in no job: tests.test_frontend.test_webgpu_view::test_p[chromium]" in out
+
+
+def test_a_skip_for_an_outside_site_fails_the_run(tmp_path, capsys):
+    """No test reaches PyPI or any other outside site: what a test needs is
+    made or recorded before the run. A test that skips because one did not
+    answer ran nowhere, and fails the run."""
+    _job(tmp_path, "unit", _case("tests.test_frontend.test_library_install_integration", "test_i",
+                                 skipped="no PyPI access from the backend: Could not find a version"))
+    code, out = _check(tmp_path, capsys, "unit")
+    assert code == 1, out
+    assert ("::error::ran in no job: tests.test_frontend.test_library_install_integration::test_i "
+            "(no PyPI access from the backend: Could not find a version)") in out
 
 
 def test_nothing_is_checked_without_every_jobs_results(tmp_path, capsys):
@@ -179,7 +192,7 @@ def test_a_comparison_lists_the_four_differences(tmp_path, capsys):
     _jest(before, "jest", ("opens", "passed"))
     _job(after, "unit-backend-2",
          _case("tests.test_a", "test_new"),
-         _case("tests.test_a", "test_now_skips", skipped="already importable"),
+         _case("tests.test_a", "test_now_skips", skipped="no WebGPU adapter"),
          _case("tests.test_a", "test_reason", skipped="no auth"),
          _case("tests.test_a", "test_x[curio.builtin@1]"),
          _case("tests.test_a", "test_x[curio.builtin@2]", skipped="needs auth"))
@@ -194,7 +207,7 @@ def test_a_comparison_lists_the_four_differences(tmp_path, capsys):
     changed = _section(out, 2)
     assert "2. Outcome changed: 3" in changed
     # A runtime reason excuses nothing here.
-    assert "[unit-backend] tests.test_a::test_now_skips: passed -> skipped (already importable)" in changed
+    assert "[unit-backend] tests.test_a::test_now_skips: passed -> skipped (no WebGPU adapter)" in changed
     assert "[unit-backend] tests.test_a::test_x[curio.builtin@2]: passed -> skipped (needs auth)" in changed
     assert "[jest] src/tests/a.test.ts::the panel > opens: passed -> skipped (pending)" in changed
     assert "curio.builtin@1" not in out

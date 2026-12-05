@@ -49,7 +49,7 @@ if TYPE_CHECKING:
 #: arranges - the harness passes the flag through to ``curio.py start`` and
 #: ``scripts/test.sh`` turns it on by default. Opt-in because seeding eleven
 #: dataflows costs real boot time, a marker rather than an env var because that
-#: is how ``--longrun`` and ``--videos`` already work.
+#: is how ``--videos`` and ``--live-eval`` already work.
 pytestmark = pytest.mark.examples
 
 #: A handful of the curated examples, by the ``dataflow.name`` the seeder uses

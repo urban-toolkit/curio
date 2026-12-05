@@ -1,12 +1,14 @@
 """This Curio's own LLM endpoints: the file that holds them, the variables
-only the backend may hold, and what node code may not hold.
+only the backend may hold, and what node code may not hold; and what every
+process node code runs in starts with (:data:`NODE_CODE_ENVIRONMENT`).
 
 Shared by the launcher (``cli/environment.py``, ``cli/services.py``), which
-checks the file and keeps these variables out of every child but the backend,
-the backend (``backend/config.py``), which reads the file, and redacts the
-endpoints out of provider errors (``agents/infrastructure/providers.py``), and
-the sandbox, which starts node code without them or its own token
-(:func:`for_node_code`).
+checks the file, keeps these variables out of every child but the backend,
+and starts the sandbox with :data:`NODE_CODE_ENVIRONMENT`, the backend
+(``backend/config.py``), which reads the file, and redacts the endpoints out
+of provider errors (``agents/infrastructure/providers.py``), and the sandbox,
+which starts node code without them or its own token, and with
+:data:`NODE_CODE_ENVIRONMENT` (:func:`for_node_code`).
 
 The endpoint file (``--llm-endpoint-file``) holds one section per endpoint,
 named by the label users see in API Settings ("Provided by <name>")::
@@ -85,6 +87,28 @@ BACKEND_ONLY_VARIABLES = (
 #: backend does, and ``/exec`` stages any absolute path it is sent.
 NOT_FOR_NODE_CODE = ("CURIO_SANDBOX_TOKEN",)
 
+#: What every process node code runs in starts with, whatever the environment
+#: it starts from held: the sandbox server, as the launcher starts it
+#: (``cli/services.py``), and through :func:`for_node_code` the zygote, which
+#: every isolated child inherits its environment from, and a JavaScript run's
+#: Node. Not a setting.
+#:
+#: ``USE_HUB_KERNELS=NO``: Transformers loads a model with no kernels fetched
+#: from the Hugging Face Hub. From 5.25 it kernelizes a model as it loads it
+#: unless this says not to: for a model on a GPU it fetches compiled kernels
+#: from the Hub, such as ``kernels-community/activation`` for a GELU, and runs
+#: them, which fails with no internet access and runs code Curio never
+#: checked. With it off the model keeps Transformers' own layers. 5.25 and
+#: later read it at each load and before each kernel they look up by name,
+#: earlier versions once, as Transformers is imported. It does not reach the
+#: few lookups that fetch a kernel without asking it, such as SAM 3's video
+#: model's for cv-utils. Node code that wants the Hub's kernels sets it to
+#: ``YES`` before it loads a model. With isolation off the sandbox puts the
+#: variable back after the run, though a kernel Transformers looked up by name
+#: meanwhile stays loaded for the nodes after it; an isolated node, which has
+#: no network, cannot fetch one.
+NODE_CODE_ENVIRONMENT = {"USE_HUB_KERNELS": "NO"}
+
 #: The provider kinds an endpoint may name, its default first.
 PROVIDERS = ("openai_compatible", "anthropic", "gemini")
 _KEYS = ("base_url", "api_key", "models", "provider")
@@ -116,12 +140,13 @@ def without_backend_only(environ: Mapping[str, str]) -> dict:
 
 def for_node_code(environ: Mapping[str, str]) -> dict:
     """*environ* without :data:`BACKEND_ONLY_VARIABLES` or
-    :data:`NOT_FOR_NODE_CODE`, for a process node code runs in: the zygote,
-    which every isolated child inherits its environment from
-    (``sandbox/isolation/lifecycle.py``), and a JavaScript run's Node
-    (``sandbox/util/node_runtime.py``)."""
+    :data:`NOT_FOR_NODE_CODE`, and with :data:`NODE_CODE_ENVIRONMENT`, for a
+    process node code runs in: the zygote, which every isolated child
+    inherits its environment from (``sandbox/isolation/lifecycle.py``), and a
+    JavaScript run's Node (``sandbox/util/node_runtime.py``)."""
     withheld = (*BACKEND_ONLY_VARIABLES, *NOT_FOR_NODE_CODE)
-    return {name: value for name, value in environ.items() if name not in withheld}
+    kept = {name: value for name, value in environ.items() if name not in withheld}
+    return {**kept, **NODE_CODE_ENVIRONMENT}
 
 
 def _parser() -> configparser.ConfigParser:
