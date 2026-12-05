@@ -1088,7 +1088,7 @@ class NonFiniteCellsTest(ArrowRouteTestCase):
 
         response = self.get(art_id)
 
-        self.assertEqual(response.headers["X-Curio-Encoded-Object-Columns"], "ratios")
+        self.assertEqual(json.loads(response.headers["X-Curio-Encoded-Object-Columns"]), ["ratios"])
         table = pa.ipc.open_stream(response.data).read_all()
         self.assertEqual(
             table.column("ratios").to_pylist(), ['[1.0, Infinity]', '["Infinity", -Infinity]']
@@ -1196,14 +1196,15 @@ class NonFiniteCellsTest(ArrowRouteTestCase):
 
     def test_a_kept_table_with_a_nan_column_label_still_reads(self):
         """pandas' own Parquet bytes keep a column label of NaN as a float.
-        The route sends it as the key ``"NaN"``, as before, on ``/get`` and
+        The route sends it under the name the page shows a label with no
+        text as (``codec._stored_column_names``), ``C0``, on ``/get`` and
         with ``maxRows``."""
         art_id = keep_as_pandas_parquet(pd.DataFrame([[1, 2.0]], columns=[float("nan"), "a"]))
 
         for query, rows in (({}, [1]), ({"maxRows": 100}, [1]), ({"maxRows": 0}, [])):
             body = self.read(art_id, **query)
-            self.assertEqual(list(body["data"]), ["NaN", "a"], query)
-            self.assertEqual(body["data"]["NaN"], rows, query)
+            self.assertEqual(list(body["data"]), ["C0", "a"], query)
+            self.assertEqual(body["data"]["C0"], rows, query)
 
     def test_a_javascript_node_still_reads_an_infinity_as_infinity(self):
         """A JavaScript node gets its input as a JavaScript literal, where
