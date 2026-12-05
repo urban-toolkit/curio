@@ -4,6 +4,8 @@
  * Monaco itself is not mounted under Jest; these are the pure helpers the
  * editors wire to it.
  */
+import fs from "fs";
+import path from "path";
 import {
   INPUT_REF_MIME,
   SCENARIO_REF_MIME,
@@ -16,8 +18,10 @@ import {
   offsetToPosition,
   referenceMarks,
 } from "../../../components/editing/widgets/monacoCodeReferences";
+import { chipDecorations } from "../../../components/editing/widgets/referenceChips";
 import { referenceText, resolveReferences, type ReferenceScope } from "../../../utils/references/codeReferences";
 import type { WidgetDef } from "../../../utils/widgets/widgetModel";
+import { declaredValue } from "../../_support/cssRules";
 
 function fakeEditor(position: { lineNumber: number; column: number } | null = { lineNumber: 2, column: 5 }) {
   return {
@@ -222,6 +226,41 @@ describe("chips", () => {
     expect(input.hover).toBe("input_0, from Roads (geodataframe)");
     expect(chipClass(input)).toBe("curio-input-ref");
     expect(column.hover).toBe("column length of input_0, from Roads (float64)");
+  });
+
+  test("an index level's chip says so and carries the key mark; a column's chip beside it does not", () => {
+    // trips.groupby(['borough', 'mode'])[['n']].sum() on input_0: the next
+    // node holds borough and mode as its index.
+    const trips = {
+      slot: 0,
+      label: "Trips",
+      dataType: "dataframe",
+      columns: ["borough", "mode", "n"],
+      dtypes: { borough: "str", mode: "str", n: "int64" },
+      indexColumns: ["borough", "mode"],
+    };
+    const grouped: ReferenceScope = { widgets, inputs: [trips] };
+    const [level, column] = referenceMarks("a = [!! input_0.borough !!]\nb = [!! input_0.n !!]", grouped, "python");
+    expect(level.problem).toBeNull();
+    expect(level.hover).toBe("index level borough of input_0, from Trips (str)");
+    expect(level.kindClass).toBe("curio-input-ref curio-index-ref");
+    // The box carries the class, so its first character draws the mark.
+    expect(chipDecorations([level]).map((decoration) => decoration.options.inlineClassName)).toContain(
+      "curio-widget-ref curio-input-ref curio-index-ref",
+    );
+    expect(column.problem).toBeNull();
+    expect(column.hover).toBe("column n of input_0, from Trips (int64)");
+    expect(column.kindClass).toBe("curio-input-ref");
+  });
+
+  test("an index level's chip draws a key mark before its name, in the chip's color", () => {
+    const css = fs.readFileSync(path.resolve(__dirname, "../../../components/editing/widgets/widgetReferences.css"), "utf8");
+    const before = ".monaco-editor .view-line .curio-widget-ref.curio-index-ref.curio-widget-ref-first::before";
+    expect(declaredValue(css, before, "content")).toBe('""');
+    expect(declaredValue(css, before, "width")).toBe("10px");
+    expect(declaredValue(css, before, "margin-right")).toBe("3px");
+    expect(declaredValue(css, before, "background-color")).toBe("currentColor");
+    expect(declaredValue(css, before, "mask")).toMatch(/^url\("data:image\/svg\+xml,/);
   });
 
   test("an input chip with no edge, or for a column the input lacks, is a problem chip", () => {

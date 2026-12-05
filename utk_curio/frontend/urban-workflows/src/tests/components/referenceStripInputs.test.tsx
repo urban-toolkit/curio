@@ -4,11 +4,14 @@
  * widget tags. Each tag drags or inserts its reference once its category is
  * open.
  */
+import fs from "fs";
+import path from "path";
 import React from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { ReferenceStrip } from "../../components/editing/widgets/WidgetTag";
 import { INPUT_REF_MIME, WIDGET_REF_MIME } from "../../components/editing/widgets/monacoCodeReferences";
 import type { InputScope } from "../../utils/references/codeReferences";
+import { declaredValue } from "../_support/cssRules";
 import { openCategory } from "../_support/stripCategories";
 
 function dragData() {
@@ -144,6 +147,89 @@ describe("an input carrying several layers", () => {
     fireEvent.click(view.container.querySelector('[data-input-tag="0"]')!);
     expect(onInsert).toHaveBeenLastCalledWith("input_0");
     expect(screen.queryByText(/This input carries the layers/)).toBeNull();
+  });
+});
+
+describe("an input's index levels", () => {
+  // trips.groupby(['borough', 'mode'])[['n']].sum(): the page shows borough
+  // and mode as its first columns, but the next node holds them as its index,
+  // so input_0['borough'] raises KeyError there.
+  const trips = {
+    slot: 0,
+    label: "Trips",
+    columns: ["borough", "mode", "n"],
+    dtypes: { borough: "str", mode: "str", n: "int64" },
+    indexColumns: ["borough", "mode"],
+  };
+  const grouped: InputScope[] = [trips];
+  const HOW = "Drag into the code, or click to insert it at the cursor";
+
+  function openColumns(inputs: InputScope[], onInsert = jest.fn()) {
+    const view = render(<ReferenceStrip widgets={[]} inputs={inputs} onInsert={onInsert} />);
+    openCategory(view.container, "inputs");
+    fireEvent.click(screen.getByLabelText("Show the columns of input_0"));
+    return (column: string) => view.container.querySelector(`[data-input-columns="0"] [data-column-tag="${column}"]`)!;
+  }
+
+  test("an index level's tag carries a key mark, names it an index level and says how to read it as a column", () => {
+    const onInsert = jest.fn();
+    const tag = openColumns(grouped, onInsert);
+
+    // The columns keep their order and their names.
+    expect(["borough", "mode", "n"].map((column) => tag(column).textContent)).toEqual(["borough", "mode", "n"]);
+    const borough = tag("borough");
+    const mark = borough.querySelector("svg");
+    expect(mark).not.toBeNull();
+    expect(mark!.getAttribute("aria-hidden")).toBe("true");
+    expect(mark!.getAttribute("stroke")).toBe("currentColor");
+    expect(borough.firstElementChild).toBe(mark);
+    expect(borough.getAttribute("aria-label")).toBe("borough, index level of input_0");
+    expect(borough.getAttribute("data-tooltip")).toBe(
+      "Index level of input_0, str. The next node holds it as its index, not as a column: " +
+        `input_0.reset_index() makes it one. ${HOW}`,
+    );
+    expect(tag("mode").querySelector("svg")).not.toBeNull();
+    // It writes the column's chip, as any column's tag does.
+    fireEvent.click(borough);
+    expect(onInsert).toHaveBeenCalledWith("input_0.borough");
+  });
+
+  test("a column's tag beside it carries no mark and keeps its tooltip", () => {
+    const n = openColumns(grouped)("n");
+    expect(n.querySelector("svg")).toBeNull();
+    expect(n.getAttribute("aria-label")).toBeNull();
+    expect(n.getAttribute("data-tooltip")).toBe(`Column of input_0, int64. ${HOW}`);
+  });
+
+  test("with no dtype, its tooltip names it an index level all the same", () => {
+    const noDtypes = { slot: 0, columns: ["borough", "n"], indexColumns: ["borough"] };
+    const borough = openColumns([noDtypes])("borough");
+    expect(borough.querySelector("svg")).not.toBeNull();
+    expect(borough.getAttribute("data-tooltip")).toBe(
+      "Index level of input_0. The next node holds it as its index, not as a column: " +
+        `input_0.reset_index() makes it one. ${HOW}`,
+    );
+  });
+
+  test("the mark sits before the name, 4px apart, the tag 6px from its left edge", () => {
+    const css = fs.readFileSync(path.resolve(__dirname, "../../components/editing/widgets/WidgetTags.module.css"), "utf8");
+    expect(declaredValue(css, ".indexTag", "display")).toBe("inline-flex");
+    expect(declaredValue(css, ".indexTag", "align-items")).toBe("center");
+    expect(declaredValue(css, ".indexTag", "gap")).toBe("4px");
+    expect(declaredValue(css, ".indexTag", "padding-left")).toBe("6px");
+  });
+
+  test("a layer's columns carry no mark", () => {
+    const osm = {
+      slot: 0,
+      label: "OSM",
+      columns: [] as string[],
+      indexColumns: ["highway"],
+      layers: [{ name: "table_osm_roads", columns: ["highway"], dtypes: { highway: "str" } }],
+    };
+    const highway = openColumns([osm])("highway");
+    expect(highway.querySelector("svg")).toBeNull();
+    expect(highway.getAttribute("data-tooltip")).toMatch(/^Column of layer table_osm_roads of input_0, str\. /);
   });
 });
 

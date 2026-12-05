@@ -80,6 +80,37 @@ def test_the_columns_keep_the_frames_own_order_through_json():
     assert [part["columns"] for part in sent["data"]] == [["sensor", "pm25_mean"], ["sensor", "pm25_peak"]]
 
 
+def test_the_envelope_names_the_index_levels_among_the_columns():
+    # trips.groupby(['borough', 'mode'])[['n']].sum() shows borough and mode
+    # as its first columns, beside n, but the next node holds them as its
+    # index: input_0['borough'] raises KeyError there. The envelope names
+    # them, as the page shows them, so their chips can say so.
+    trips = pd.DataFrame({
+        "borough": ["Bronx", "Queens", "Bronx"], "mode": ["bike", "bus", "bus"], "n": [1, 2, 3],
+    })
+
+    by_borough = parseOutput(trips.groupby("borough")[["n"]].sum())
+    by_mode = parseOutput(trips.groupby(["borough", "mode"])[["n"]].sum())
+    by_text = parseOutput(trips.set_axis(pd.Index(["a", "b", "c"])))
+
+    assert by_borough["columns"] == ["borough", "n"]
+    assert by_borough["indexColumns"] == ["borough"]
+    assert by_mode["columns"] == ["borough", "mode", "n"]
+    assert by_mode["indexColumns"] == ["borough", "mode"]
+    # An index with no name is the level the page shows as `index`.
+    assert by_text["columns"] == ["index", "borough", "mode", "n"]
+    assert by_text["indexColumns"] == ["index"]
+
+
+def test_row_numbers_are_no_index_level():
+    # Row numbers show as no column (codec._only_row_numbers), so the
+    # envelope names no level: every column is a column of the next node.
+    trips = pd.DataFrame({"borough": ["Bronx", "Queens", "Bronx"], "n": [1, 2, 3]})
+
+    assert parseOutput(trips)["indexColumns"] == []
+    assert parseOutput(trips[trips.n > 1])["indexColumns"] == []
+
+
 @pytest.mark.parametrize(
     "value, expected",
     [

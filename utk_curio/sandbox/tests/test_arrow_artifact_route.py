@@ -553,6 +553,25 @@ class IndexColumnsTest(ArrowRouteTestCase):
         self.assertEqual(body["data"], {"borough": ["Bronx", "Kings"], "n": [4, 4]})
         self.assertEqual(table.to_pydict(), body["data"])
 
+    def test_the_json_route_names_the_index_levels_on_a_read_and_a_preview(self):
+        """The chips in the next node's header read the preview
+        (``maxRows``), and mark the columns it names as index levels: the
+        next node holds them as its index, so ``input_0['borough']`` raises
+        ``KeyError`` there. Row numbers are no level."""
+        frame = self.trips().groupby(["borough", "mode"])[["n"]].sum()
+        art_id = parsers.save_to_duckdb(frame, "node-1")
+        rows_id = parsers.save_to_duckdb(self.trips(), "node-1")
+
+        whole = self.get(art_id, arrow=False).get_json()
+        preview = self.client.get("/get", query_string={"fileName": art_id, "maxRows": 2}).get_json()
+        rows = self.client.get("/get", query_string={"fileName": rows_id, "maxRows": 2}).get_json()
+
+        self.assertEqual(whole["columns"], ["borough", "mode", "n"])
+        self.assertEqual(whole["indexColumns"], ["borough", "mode"])
+        self.assertTrue(preview["preview"])
+        self.assertEqual(preview["indexColumns"], ["borough", "mode"])
+        self.assertEqual(rows["indexColumns"], [])
+
     def test_a_datetime_or_duration_index_has_one_schema_on_both_routes(self):
         trips = self.trips().assign(
             when=pd.to_datetime(["2024-01-05", "2024-01-06", "2024-02-07", "2024-03-01"]),
@@ -678,6 +697,94 @@ class IndexColumnsTest(ArrowRouteTestCase):
         self.assertEqual(rows, [
             {"borough": "Bronx", "n": 4}, {"borough": "Kings", "n": 4}, {"borough": "Queens", "n": 2},
         ])
+
+
+class NoColumnsTest(ArrowRouteTestCase):
+    """A table with no columns whose index is row numbers, on every read of
+    it. ``pd.DataFrame()``, ``pd.DataFrame(index=range(3))``, ``df[[]]`` and a
+    filter's ``df[[]]`` failed to store: DuckDB stores no table with no
+    columns ("Need a DataFrame with at least one column"). Its file holds its
+    row numbers as its one column, which no reader shows.
+    """
+
+    def tables(self):
+        """``{label: (table, rows)}``."""
+        trips = pd.DataFrame({"n": [1, 2, 3]})
+        return {
+            "no rows": (pd.DataFrame(), 0),
+            "rows with no columns": (pd.DataFrame(index=range(3)), 3),
+            "a table's columns left out": (trips[[]], 3),
+            "a filter's rows with the columns left out": (trips[trips.n > 1][[]], 2),
+        }
+
+    def test_the_next_node_gets_its_rows_with_no_columns_numbered_from_0(self):
+        for label, (frame, rows) in self.tables().items():
+            art_id = parsers.save_to_duckdb(frame, "node-1")
+
+            loaded = parsers.load_from_duckdb(art_id)
+
+            self.assertEqual(loaded.shape, (rows, 0), label)
+            pd.testing.assert_index_equal(loaded.index, pd.RangeIndex(rows), exact=True, obj=label)
+
+    def test_the_json_route_sends_no_columns_and_counts_its_rows(self):
+        """A read and a preview (``maxRows``) send no column, and the
+        preview counts the table's rows."""
+        art_id = parsers.save_to_duckdb(pd.DataFrame(index=range(3)), "node-1")
+
+        whole = self.get(art_id, arrow=False).get_json()
+        preview = self.client.get("/get", query_string={"fileName": art_id, "maxRows": 2}).get_json()
+
+        self.assertEqual(whole["dataType"], "dataframe")
+        self.assertEqual(whole["data"], {})
+        self.assertEqual(whole["columns"], [])
+        self.assertEqual(whole["schema"], {})
+        self.assertEqual(whole["indexColumns"], [])
+        self.assertEqual(preview["columns"], [])
+        self.assertTrue(preview["preview"])
+        self.assertEqual(preview["previewRows"], 2)
+        self.assertEqual(preview["totalRows"], 3)
+
+    def test_the_arrow_route_refuses_it_and_the_page_reads_json(self):
+        """The Arrow stream would carry the row numbers alone, and the page
+        takes a stream with no columns for a broken one: 415, after which
+        the page reads the JSON route (``services/api.ts``)."""
+        art_id = parsers.save_to_duckdb(pd.DataFrame(index=range(3)), "node-1")
+
+        response = self.get(art_id)
+
+        self.assertEqual(response.status_code, 415)
+        self.assertEqual(response.get_json()["error"], "not_acceptable")
+
+    def test_a_table_with_an_index_and_no_columns_sends_its_index_as_before(self):
+        """An index with a name is a column on both routes, with no other
+        column beside it."""
+        import pyarrow as pa
+
+        frame = pd.DataFrame(index=pd.Index(["a", "b"], name="k"))
+        art_id = parsers.save_to_duckdb(frame, "node-1")
+
+        body = self.get(art_id, arrow=False).get_json()
+        table = pa.ipc.open_stream(self.get(art_id).data).read_all()
+        loaded = parsers.load_from_duckdb(art_id)
+
+        self.assertEqual(body["columns"], ["k"])
+        self.assertEqual(table.column_names, ["k"])
+        self.assertEqual(loaded.shape, (2, 0))
+        pd.testing.assert_index_equal(loaded.index, frame.index)
+
+    def test_a_column_named_as_pyarrow_names_a_level_goes_on_both_routes(self):
+        """A table whose column is labelled ``__index_level_0__`` is no table
+        with no columns: both routes send its column."""
+        import pyarrow as pa
+
+        art_id = parsers.save_to_duckdb(pd.DataFrame({"__index_level_0__": [7, 8]}), "node-1")
+
+        body = self.get(art_id, arrow=False).get_json()
+        response = self.get(art_id)
+
+        self.assertEqual(body["data"], {"__index_level_0__": [7, 8]})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(pa.ipc.open_stream(response.data).read_all().to_pydict(), body["data"])
 
 
 class ColumnLabelsTest(ArrowRouteTestCase):

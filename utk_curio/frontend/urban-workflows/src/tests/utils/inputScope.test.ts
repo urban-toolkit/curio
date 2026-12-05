@@ -75,6 +75,12 @@ describe("inputScopeFor", () => {
     const scope = inputScopeFor("t", edges, nodes, () => ({ path: "a", dataType: "outputs" }), labelOf, () => read);
     expect(scope[0]).toMatchObject({ slot: 0, label: "Roads", dataType: "outputs", tuple: 2 });
   });
+
+  test("the index levels read ride along", () => {
+    const read = { columns: ["borough", "n"], dtypes: {}, indexColumns: ["borough"] };
+    const scope = inputScopeFor("t", edges, nodes, () => ({ path: "a" }), labelOf, () => read);
+    expect(scope[0]).toMatchObject({ slot: 0, columns: ["borough", "n"], indexColumns: ["borough"] });
+  });
 });
 
 describe("readInputColumns (#662)", () => {
@@ -134,6 +140,33 @@ describe("readInputColumns (#662)", () => {
     });
     // Not the table's columns: the input is the tuple, not its first value.
     expect(await readInputColumns({ path: "art", dataType: "outputs" })).toMatchObject({ columns: [], tuple: 2 });
+  });
+
+  test("a DataFrame's index levels are named among its columns, as its envelope names them", async () => {
+    // trips.groupby(['borough', 'mode'])[['n']].sum(), as /get-preview sends it.
+    mockFetchPreviewData.mockResolvedValue({
+      dataType: "dataframe",
+      data: { borough: ["Bronx"], mode: ["bike"], n: [1] },
+      schema: { borough: "str", mode: "str", n: "int64" },
+      columns: ["borough", "mode", "n"],
+      indexColumns: ["borough", "mode"],
+    });
+    expect(await readInputColumns({ path: "art", dataType: "dataframe" })).toEqual({
+      columns: ["borough", "mode", "n"],
+      dtypes: { borough: "str", mode: "str", n: "int64" },
+      indexColumns: ["borough", "mode"],
+    });
+  });
+
+  test("row numbers, and a GeoDataFrame, name no index level", async () => {
+    mockFetchPreviewData.mockResolvedValue({
+      dataType: "dataframe", data: { zip: ["a"] }, schema: { zip: "str" }, columns: ["zip"], indexColumns: [],
+    });
+    expect(await readInputColumns({ path: "rows", dataType: "dataframe" })).toEqual({ columns: ["zip"], dtypes: { zip: "str" } });
+    mockFetchPreviewData.mockResolvedValue({
+      dataType: "geodataframe", data: fc({ zip: "a" }), schema: { zip: "str" }, indexColumns: ["zip"],
+    });
+    expect(await readInputColumns({ path: "geo", dataType: "geodataframe" })).toEqual({ columns: ["zip"], dtypes: { zip: "str" } });
   });
 
   test("a tuple of numbers, as `return 3, 4` gives, holds 2 values", async () => {

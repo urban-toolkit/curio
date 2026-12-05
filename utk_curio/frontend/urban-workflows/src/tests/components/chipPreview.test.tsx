@@ -552,6 +552,42 @@ describe("a column", () => {
       "range 1530000000 to 3660000000 in all 3 rows · 1 empty value",
     ]);
   });
+
+  test("an index level: named so, with how the next node reads it as a column; a column beside it as before", async () => {
+    // trips.groupby(['borough', 'mode'])[['n']].sum() as /get-preview sends
+    // it: its index levels first, named among its columns.
+    const grouped = {
+      dataType: "dataframe",
+      data: { borough: ["Bronx", "Bronx", "Kings"], mode: ["bike", "bus", "bike"], n: [1, 3, 4] },
+      schema: { borough: "str", mode: "str", n: "int64" },
+      columns: ["borough", "mode", "n"],
+      indexColumns: ["borough", "mode"],
+    };
+    const preview = await readInputPreview(grouped);
+    const data = { inputs: { 0: state(TRIPS_SOURCE, preview) } };
+    const scope = scopeOf([{ slot: 0, label: "Python Computation", columns: grouped.columns, dtypes: grouped.schema }]);
+
+    const borough = show({ inner: "input_0.borough", scope, data });
+    expect(headOf(borough)).toBe("borough index level of input_0 · str");
+    expect(linesOf(borough)).toEqual([
+      "Bronx, Bronx, Kings",
+      "2 distinct values in all 3 rows · no empty values",
+      "The next node holds it as its index: read it after input_0.reset_index().",
+    ]);
+    cleanup();
+
+    const n = show({ inner: "input_0.n", scope, data });
+    expect(headOf(n)).toBe("n column of input_0 · int64");
+    expect(linesOf(n)).toEqual(["1, 3, 4", "range 1 to 4 in all 3 rows · no empty values"]);
+  });
+
+  test("an index level before its input is read: the input's list names it so", () => {
+    const trips = { slot: 0, label: "Python Computation", columns: ["borough", "n"], indexColumns: ["borough"] };
+    const scope = scopeOf([trips]);
+    const root = show({ inner: "input_0.borough", scope, data: { inputs: { 0: state({ ...TRIPS_SOURCE, status: "not-run" }) } } });
+    expect(headOf(root)).toBe("borough index level of input_0");
+    expect(linesOf(root)).toEqual(["Not run yet. Its type and values come after a run of Trips."]);
+  });
 });
 
 describe("the stacked inputs", () => {

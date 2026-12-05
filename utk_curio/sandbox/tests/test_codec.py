@@ -499,6 +499,54 @@ class TestATablesIndex(unittest.TestCase):
         self.assertEqual(schema.names, ["a", "b"])
         self.assertNotIn(b"pandas", schema.metadata or {})
 
+    def test_a_table_with_no_columns_reads_back_with_its_rows_numbered_from_0(self):
+        """``pd.DataFrame()``, ``pd.DataFrame(index=range(3))``, ``df[[]]``
+        and a filter's ``df[[]]`` did not store: DuckDB stores no table with
+        no columns ("Need a DataFrame with at least one column"). The file
+        holds the table's row numbers as its one column, which the readers
+        of its columns leave out (``codec.holds_only_row_numbers``), and the
+        table reads back with no columns and its rows, numbered from 0."""
+        import pyarrow.parquet as pq
+
+        tables = {
+            "no rows": (pd.DataFrame(), 0),
+            "rows with no columns": (pd.DataFrame(index=range(3)), 3),
+            "a table's columns left out": (TRIPS[[]], 5),
+            "a filter's rows with the columns left out": (TRIPS[TRIPS.n > 3][[]], 2),
+        }
+        for label, (frame, rows) in tables.items():
+            path = self.written(frame)[0]
+            restored = codec._restore_frame_from_parquet(pd.read_parquet(path), [])
+
+            self.assertEqual(restored.shape, (rows, 0), label)
+            pd.testing.assert_index_equal(restored.index, pd.RangeIndex(rows), exact=True, obj=label)
+            self.assertTrue(codec.holds_only_row_numbers(pq.read_schema(path)), label)
+
+    def test_a_table_with_an_index_and_no_columns_reads_back_as_before(self):
+        """An index with a name, or of text, is a column of the file, so a
+        table with no other column stores, and reads back with its index."""
+        tables = {
+            "a named index": pd.DataFrame(index=pd.Index(["a", "b"], name="k")),
+            "an index of text": pd.DataFrame(index=pd.Index(["a", "b"])),
+        }
+        for label, frame in tables.items():
+            restored, columns = self.stored(frame)
+
+            self.assertEqual(restored.shape, frame.shape, label)
+            pd.testing.assert_index_equal(restored.index, frame.index, obj=label)
+            self.assertEqual(columns, codec.index_column_names(frame), label)
+
+    def test_a_column_named_as_pyarrow_names_a_level_stays_a_column(self):
+        """A table whose column is labelled ``__index_level_0__``, the name
+        pyarrow gives an index level with no name, keeps it as a column: the
+        file holds the column and no key that names it as the index."""
+        frame = pd.DataFrame({"__index_level_0__": [7, 8]})
+
+        restored, columns = self.stored(frame)
+
+        pd.testing.assert_frame_equal(restored, frame)
+        self.assertEqual(columns, ["__index_level_0__"])
+
     def test_a_datetime_index_reads_back_as_the_index(self):
         """A table ``resample`` gives, by month."""
         frame = TRIPS.set_index("when")[["n"]].resample("MS").sum()

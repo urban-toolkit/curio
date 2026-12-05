@@ -133,6 +133,23 @@ def test_the_first_rows_that_a_fresh_process_samples_show_periods_and_intervals(
     ]
 
 
+def test_the_first_rows_of_a_saved_table_with_no_columns_hold_nothing(tmp_path, monkeypatch):
+    """A table with no columns (``df[[]]``) did not save: DuckDB stores no
+    table with no columns. Its file holds its row numbers as its one column
+    (``codec.holds_only_row_numbers``), which the agents' sample of its
+    first rows leaves out: each row holds nothing."""
+    from utk_curio.backend.app.datasets.application.preview import DatasetPreviewService
+
+    monkeypatch.setattr(parsers, "_shared_data_dir", lambda: tmp_path)
+    trips = pd.DataFrame({"n": [1, 2, 3]})
+    filename = parsers.save_dataset_parquet(trips[[]], "dataframe")
+    assert filename is not None, "a table with no columns did not save"
+    path = tmp_path / filename
+
+    assert DatasetPreviewService().first_rows(path, "parquet", limit=2) == [{}, {}]
+    assert DatasetPreviewService().first_rows(path, "parquet", limit=5) == [{}, {}, {}]
+
+
 def _installed(frame):
     """The data file of the dataset that a node's run installs for *frame*:
     the stored artifact, linked into the Data Catalog with its decode
