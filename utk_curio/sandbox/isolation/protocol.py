@@ -73,9 +73,10 @@ class ProtocolError(ValueError):
 #   {"kind": "sequence", "container": "list"|"tuple", "items": [spec, ...]}
 #   {"kind": "mapping", "items": {"key": spec, ...}}
 #
-# 'sequence' with container 'tuple' is how several inputs ('outputs') and a
-# stored tuple both arrive; the child rebuilds the right container so user code
-# sees exactly what the in-process path would have handed it.
+# 'sequence' with container 'tuple' is how a stored tuple arrives, and with
+# 'list' the elements of an 'outputs' input (several inputs, or a Data Pool's
+# several layers); the child rebuilds the right container so user code sees
+# exactly what the in-process path would have handed it.
 # ---------------------------------------------------------------------------
 
 INPUT_NONE = {"kind": "none"}

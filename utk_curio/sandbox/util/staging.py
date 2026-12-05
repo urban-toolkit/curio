@@ -373,7 +373,8 @@ def stage_outputs_list(refs, scratch_dir, *, session_id=None, saved_paths=None):
     ``{'path': id}`` dict or a bare id (``stored_inputs.is_ref``), as one of
     several inputs (:data:`READ_AS_CIRCLE`); one the input holds itself, such
     as the envelope of a layer a Data Pool hands on, as its value
-    (:func:`_stage_inline`).
+    (:func:`_stage_inline`). The child rebuilds them as a list, the one the
+    in-process path hands a node's code.
     """
     from utk_curio.sandbox.util.stored_inputs import is_ref, ref_name
 
@@ -386,7 +387,7 @@ def stage_outputs_list(refs, scratch_dir, *, session_id=None, saved_paths=None):
                                      saved_paths=saved_paths, read_as=READ_AS_CIRCLE))
         else:
             items.append(_stage_inline(ref, scratch_dir, slot=slot))
-    return {"kind": "sequence", "container": "tuple", "items": items}
+    return {"kind": "sequence", "container": "list", "items": items}
 
 
 def _stage_inline(value, scratch_dir, *, slot):
