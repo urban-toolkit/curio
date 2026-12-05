@@ -101,15 +101,29 @@ def parse_input_slots(raw) -> tuple[int, ...] | None:
     return slots if all(0 <= s <= 255 for s in slots) else None
 
 
+def _names_its_output(req_input: dict) -> bool:
+    """Whether *req_input* names the stored output it was read from: a
+    ``filename`` or a ``path`` that is not blank, as ``executionInputRef``
+    (``utils/flowOutputRef.ts``) tells one."""
+    return any(isinstance(req_input.get(key), str) and req_input[key].strip() for key in ('filename', 'path'))
+
+
 def parse_input_ref(req_input: dict | None) -> dict:
-    """Normalize the input reference field from execution requests. A reference
-    that names no type (an output a dataflow saved before outputs carried
-    theirs restores as its path alone) is read by its path, as any is."""
+    """Normalize the input reference field from execution requests.
+
+    An input that names its stored output is read by that name, whatever it
+    also holds inline, as a play posts it (``executionInputRef``): a Data
+    Pool's several layers read from one artifact name it, and a run on the
+    server that reuses the pool's output hands them on inline beside it. An
+    ``outputs`` bundle that names none is its ``data``, read element by
+    element. A reference that names no type (an output a dataflow saved
+    before outputs carried theirs restores as its path alone) is read by its
+    path, as any is."""
     result = {'path': '', 'dataType': ''}
     if not req_input:
         return result
     data_type = req_input.get('dataType') or ''
-    if data_type == 'outputs' and 'data' in req_input:
+    if data_type == 'outputs' and 'data' in req_input and not _names_its_output(req_input):
         result['path'] = req_input['data']
         result['dataType'] = 'outputs'
     elif 'filename' in req_input:
@@ -218,7 +232,7 @@ def inline_rows_problem(run: "NodeRun", *, language: str) -> str | None:
     raw = run.input
     if not isinstance(raw, dict) or 'data' not in raw or raw.get('dataType') == 'outputs':
         return None
-    if any(isinstance(raw.get(key), str) and raw[key].strip() for key in ('filename', 'path')):
+    if _names_its_output(raw):
         return None
     read = (input_names_read if language == 'python' else input_names_read_js)(run.code or '')
     return INLINE_ROWS_MESSAGE.format(name=input_name(read[0])) if read else None
