@@ -1333,8 +1333,8 @@ class _Silence:
 
 def _socket_of(stream):
     """The socket an SDK stream reads from, or None: its HTTP response's
-    ``network_stream`` (an HTTP/1.1 connection of httpx, or of httpx2 in the
-    newer SDKs), which a test's fake has none of."""
+    ``network_stream`` (an HTTP/1.1 connection of httpx2, which both SDKs are
+    built on), which a test's fake has none of."""
     try:
         sock = stream.response.extensions.get("network_stream").get_extra_info("socket")
     except Exception:  # noqa: BLE001 - a stream without one is only not watched
@@ -1344,8 +1344,8 @@ def _socket_of(stream):
 
 def _read_timed_out(exc: BaseException | None) -> bool:
     """Whether *exc*, or an error it was raised from, is a read that waited
-    out its timeout: the HTTP library's ``ReadTimeout`` (httpx's, or httpx2's
-    in the newer SDKs), which the SDK raises bare from a stream or wraps in its
+    out its timeout: the HTTP library's ``ReadTimeout`` (httpx2's), which the
+    SDK raises bare from a stream or wraps in its
     ``APITimeoutError``. A connection that could not be made is not one."""
     seen: set[int] = set()
     while exc is not None and id(exc) not in seen:
