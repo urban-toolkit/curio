@@ -111,6 +111,41 @@ def test_row_numbers_are_no_index_level():
     assert parseOutput(trips[trips.n > 1])["indexColumns"] == []
 
 
+def test_the_envelope_names_the_levels_reset_index_makes_columns_of_their_names():
+    # The chips say how the next node reads a level: input_0.reset_index()
+    # when it makes a column of exactly the name the page shows, else by the
+    # level's place in the index. A level kept beside its own column shows as
+    # level_0, and reset_index() raises (borough exists); a level named by a
+    # number makes a column labelled 2023, not "2023".
+    trips = pd.DataFrame({
+        "borough": ["Bronx", "Queens", "Bronx"], "mode": ["bike", "bus", "bus"], "n": [1, 2, 3],
+    })
+
+    by_mode = parseOutput(trips.groupby(["borough", "mode"])[["n"]].sum())
+    kept = parseOutput(trips.set_index("borough", drop=False))
+    by_number = parseOutput(trips.set_index(trips.borough.rename(2023)))
+
+    assert by_mode["resettableIndexColumns"] == ["borough", "mode"]
+    assert kept["indexColumns"] == ["level_0"]
+    assert kept["resettableIndexColumns"] == []
+    assert by_number["indexColumns"] == ["2023"]
+    assert by_number["resettableIndexColumns"] == []
+    assert parseOutput(trips)["resettableIndexColumns"] == []
+
+
+def test_each_table_of_a_dict_names_its_index_levels():
+    # A Python node's dict of tables is its layers, each a table's envelope:
+    # a layer's chips mark its levels as an input's do.
+    trips = pd.DataFrame({"borough": ["Bronx", "Queens"], "n": [1, 2]})
+
+    sent = parseOutput({"trips": trips.groupby("borough")[["n"]].sum(), "rows": trips})
+
+    assert sent["data"]["trips"]["indexColumns"] == ["borough"]
+    assert sent["data"]["trips"]["resettableIndexColumns"] == ["borough"]
+    assert sent["data"]["rows"]["indexColumns"] == []
+    assert sent["data"]["rows"]["resettableIndexColumns"] == []
+
+
 @pytest.mark.parametrize(
     "value, expected",
     [

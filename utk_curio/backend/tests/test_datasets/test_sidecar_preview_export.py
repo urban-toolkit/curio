@@ -150,6 +150,26 @@ def test_the_first_rows_of_a_saved_table_with_no_columns_hold_nothing(tmp_path, 
     assert DatasetPreviewService().first_rows(path, "parquet", limit=5) == [{}, {}, {}]
 
 
+def test_the_first_rows_of_an_uploaded_table_with_an_index_of_text_show_it_as_the_preview_does(tmp_path):
+    """pandas' own ``to_parquet`` of a table with no columns and an index of
+    text with no name, as a file uploaded to the Data Catalog can be, holds
+    that index under the name of the writer's row numbers,
+    ``__index_level_0__``. The agents' sample of its first rows took it for
+    a table with no columns and gave rows that hold nothing; it shows the
+    index as the catalog's preview does."""
+    from utk_curio.backend.app.datasets.application.preview import DatasetPreviewService
+    from utk_curio.sandbox.util.tabular_preview import preview_parquet_file
+
+    path = tmp_path / "uploaded.parquet"
+    pd.DataFrame(index=pd.Index(["a", "b", "c"])).to_parquet(path)
+
+    rows, _total, parsed = preview_parquet_file(path, row_limit=2)
+
+    assert parsed["columns"] == ["index"]
+    assert rows == [{"index": "a"}, {"index": "b"}]
+    assert DatasetPreviewService().first_rows(path, "parquet", limit=2) == rows
+
+
 def _installed(frame):
     """The data file of the dataset that a node's run installs for *frame*:
     the stored artifact, linked into the Data Catalog with its decode

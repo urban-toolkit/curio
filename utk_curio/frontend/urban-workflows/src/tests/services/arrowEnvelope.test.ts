@@ -178,6 +178,38 @@ describe("tableToEnvelope", () => {
         expect(envelope.totalRows).toBe(5000);
     });
 
+    it("carries the index levels the sandbox names, as the JSON envelope does", () => {
+        // trips.groupby('borough')[['n']].sum(): the next node holds borough
+        // as its index, and its reset_index() makes a column borough.
+        const table = roundTrip({ borough: ["Bronx", "Kings"], n: Int32Array.from([4, 4]) });
+
+        const envelope = tableToEnvelope(table, {
+            ...HEADERS,
+            "X-Curio-Index-Columns": '["borough"]',
+            "X-Curio-Resettable-Index-Columns": '["borough"]',
+        });
+
+        expect(envelope.indexColumns).toEqual(["borough"]);
+        expect(envelope.resettableIndexColumns).toEqual(["borough"]);
+    });
+
+    it("names no index level with no headers, or with headers that list no names", () => {
+        const table = roundTrip({ n: Int32Array.from([1]) });
+
+        const plain = tableToEnvelope(table, HEADERS);
+        const malformed = tableToEnvelope(table, {
+            ...HEADERS,
+            "X-Curio-Index-Columns": "{not json",
+            "X-Curio-Resettable-Index-Columns": '{"n": 1}',
+        });
+
+        expect(plain.indexColumns).toBeUndefined();
+        expect(plain.resettableIndexColumns).toBeUndefined();
+        expect(malformed.indexColumns).toBeUndefined();
+        expect(malformed.resettableIndexColumns).toBeUndefined();
+        expect(malformed.data.n).toBeDefined();
+    });
+
     it("reads headers case-insensitively", () => {
         // fetch() lowercases header names; a raw dict may not.
         const table = roundTrip({ n: Int32Array.from([1]) });

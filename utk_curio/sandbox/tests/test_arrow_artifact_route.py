@@ -572,6 +572,125 @@ class IndexColumnsTest(ArrowRouteTestCase):
         self.assertEqual(preview["indexColumns"], ["borough", "mode"])
         self.assertEqual(rows["indexColumns"], [])
 
+    def level_cases(self):
+        """``{label: (frame, levels, resettable)}``: each table of
+        :meth:`tables`, a level whose name clashes with a column's, and an
+        index of numbers and text with no name, with the index levels both
+        routes name (``levels``) and those of them that the next node's
+        ``reset_index()`` turns into a column of exactly that name
+        (``resettable``): none when it raises."""
+        trips = self.trips()
+        tables = self.tables()
+        cases = {label: (frame, [], []) for label, (frame, _columns, _next) in tables.items()}
+        cases.update({
+            "a named index": (tables["a named index"][0], ["borough"], ["borough"]),
+            "a MultiIndex": (tables["a MultiIndex"][0], ["borough", "mode"], ["borough", "mode"]),
+            "labels of objects in no row": (tables["labels of objects in no row"][0], ["index"], ["index"]),
+            "labels of objects all missing": (tables["labels of objects all missing"][0], ["index"], ["index"]),
+            "a named RangeIndex": (tables["a named RangeIndex"][0], ["trip"], ["trip"]),
+            # reset_index() raises: a column borough is there.
+            "an index named as a column": (tables["an index named as a column"][0], ["level_0"], []),
+            # reset_index() makes a column called "", not "index".
+            "an index with an empty name": (tables["an index with an empty name"][0], ["index"], []),
+            "a level kept beside its column": (trips.set_index("borough", drop=False), ["level_0"], []),
+            "a level beside a column of another value": (
+                trips.set_index("borough").assign(borough=[9, 8, 7, 6]), ["level_0"], [],
+            ),
+            # reset_index() makes a column Borough, beside borough.
+            "Borough beside borough": (trips.set_index(trips.borough.rename("Borough")), ["level_0"], []),
+            "text beside a column index": (
+                trips.assign(index=[1, 2, 3, 4]).set_axis(pd.Index(list("abcd"))), ["level_0"], ["level_0"],
+            ),
+            # reset_index() raises: a column level_0 is there.
+            "text beside columns index and level_0": (
+                trips.assign(index=1, level_0=2).set_axis(pd.Index(list("abcd"))), ["level_0_1"], [],
+            ),
+            # reset_index() makes a column called __index_level_0__.
+            "a level named as pyarrow names one": (
+                trips.set_index(trips.borough.rename("__index_level_0__")), ["index"], [],
+            ),
+            # reset_index() makes a column labelled 2023, a number.
+            "a level named by a number": (trips.set_index(trips.borough.rename(2023)), ["2023"], []),
+            # reset_index() raises: the second level is named n, a column.
+            "a level beside one named as a column": (
+                trips.set_index(["borough", trips["mode"].rename("n")]), ["borough", "level_1"], [],
+            ),
+            "a MultiIndex with no names": (
+                trips.set_index(["borough", "mode"]).rename_axis([None, None]),
+                ["level_0", "level_1"], ["level_0", "level_1"],
+            ),
+            "numbers then text, with no name": (
+                pd.DataFrame({"v": [1, 2, 3]}, index=pd.Index([1, 2, "a"], dtype=object)), ["index"], ["index"],
+            ),
+            "text then numbers, with no name": (
+                pd.DataFrame({"v": [1, 2, 3]}, index=pd.Index(["a", 1, 2], dtype=object)), ["index"], ["index"],
+            ),
+        })
+        return cases
+
+    def test_both_routes_name_the_levels_the_file_stores_at_every_read(self):
+        """The index levels, and those that ``reset_index()`` makes columns
+        of, are what the stored file's ``pandas`` key names, on a read and
+        on a read of the first rows alike, and on both routes: the JSON
+        envelope's ``indexColumns`` and ``resettableIndexColumns``, the
+        Arrow route's ``X-Curio-Index-Columns`` and
+        ``X-Curio-Resettable-Index-Columns``. Each level is a column the
+        route sends, and the next node's ``reset_index()`` makes a column of
+        exactly that name of each level named so, and of no other."""
+        import pyarrow as pa
+
+        for label, (frame, levels, resettable) in self.level_cases().items():
+            art_id = parsers.save_to_duckdb(frame, "node-1")
+            for rows in (None, 0, 1, 2):
+                with self.subTest(label, maxRows=rows):
+                    query = {"fileName": art_id} if rows is None else {"fileName": art_id, "maxRows": rows}
+                    body = self.client.get("/get", query_string=query).get_json()
+                    arrow = self.client.get("/get", query_string=query, headers={"Accept": ARROW_IPC_MIME})
+
+                    self.assertEqual(body["indexColumns"], levels)
+                    self.assertEqual(body["resettableIndexColumns"], resettable)
+                    self.assertEqual(body["columns"][:len(levels)], levels)
+                    self.assertEqual(json.loads(arrow.headers["X-Curio-Index-Columns"]), levels)
+                    self.assertEqual(json.loads(arrow.headers["X-Curio-Resettable-Index-Columns"]), resettable)
+                    self.assertEqual(pa.ipc.open_stream(arrow.data).read_all().column_names[:len(levels)], levels)
+            with self.subTest(label, reset_index=True):
+                try:
+                    reset = list(parsers.load_from_duckdb(art_id).reset_index().columns)[:len(levels)]
+                except ValueError:
+                    reset = []
+                self.assertEqual([name for name in levels if name in reset], resettable)
+
+    def test_a_level_whose_first_labels_are_numbers_shows_on_a_read_of_its_first_rows(self):
+        """An index with no name of a number and a text, ``[1, 2, 'a']``, is
+        a level: its labels are not all numbers, so they are no row numbers.
+        A read of its first rows held only numbers, and the JSON route took
+        them for row numbers: it sent no ``index`` column and named no level,
+        where a whole read and the Arrow route send both."""
+        frame = pd.DataFrame({"v": [1, 2, 3]}, index=pd.Index([1, 2, "a"], dtype=object))
+        art_id = parsers.save_to_duckdb(frame, "node-1")
+
+        for rows in (1, 2):
+            body = self.client.get("/get", query_string={"fileName": art_id, "maxRows": rows}).get_json()
+
+            self.assertEqual(body["columns"], ["index", "v"], rows)
+            self.assertEqual(body["data"]["index"], [1, 2][:rows])
+            self.assertEqual(body["indexColumns"], ["index"], rows)
+
+    def test_every_header_the_arrow_route_sends_is_listed(self):
+        """Each ``X-Curio-`` header of a table's stream is in
+        ``ARROW_RESPONSE_HEADERS``, which the backend's CORS list covers."""
+        frame = self.trips().groupby(["borough", "mode"])[["n"]].sum()
+        art_id = parsers.save_to_duckdb(frame, "node-1")
+
+        for query in ({"fileName": art_id}, {"fileName": art_id, "maxRows": 1}):
+            response = self.client.get("/get", query_string=query, headers={"Accept": ARROW_IPC_MIME})
+            sent = [name for name in response.headers.keys() if name.lower().startswith("x-curio-")]
+
+            self.assertIn("X-Curio-Index-Columns", sent)
+            self.assertEqual(
+                [name for name in sent if name.lower() not in {h.lower() for h in ARROW_RESPONSE_HEADERS}], [],
+            )
+
     def test_a_datetime_or_duration_index_has_one_schema_on_both_routes(self):
         trips = self.trips().assign(
             when=pd.to_datetime(["2024-01-05", "2024-01-06", "2024-02-07", "2024-03-01"]),
@@ -754,6 +873,35 @@ class NoColumnsTest(ArrowRouteTestCase):
 
         self.assertEqual(response.status_code, 415)
         self.assertEqual(response.get_json()["error"], "not_acceptable")
+
+    def test_a_read_of_no_rows_counts_them(self):
+        """A read of no rows (``maxRows=0``) sends no column and counts the
+        table's rows; the Arrow route refuses it as a whole read."""
+        art_id = parsers.save_to_duckdb(pd.DataFrame(index=range(3)), "node-1")
+        query = {"fileName": art_id, "maxRows": 0}
+
+        body = self.client.get("/get", query_string=query).get_json()
+        arrow = self.client.get("/get", query_string=query, headers={"Accept": ARROW_IPC_MIME})
+
+        self.assertEqual(body["columns"], [])
+        self.assertEqual(body["previewRows"], 0)
+        self.assertEqual(body["totalRows"], 3)
+        self.assertEqual(arrow.status_code, 415)
+
+    def test_a_javascript_node_gets_one_empty_record_per_row(self):
+        """A JavaScript node reads a table as its records, one per row. A
+        table with no columns gave it none (``to_dict(orient='records')``),
+        so ``input_0.length`` said 0 for 3 rows. It gets an empty record for
+        each row, as the agents' sample of its first rows does
+        (``preview._first_parquet_rows``)."""
+        from utk_curio.sandbox.app.worker import _to_js_value
+
+        for label, (frame, rows) in self.tables().items():
+            art_id = parsers.save_to_duckdb(frame, "node-1")
+
+            self.assertEqual(_to_js_value(parsers.load_artifact(art_id)), [{} for _ in range(rows)], label)
+        art_id = parsers.save_to_duckdb(pd.DataFrame(index=range(3)), "node-1")
+        self.assertEqual(self.javascript_reads("return input_0.length;", art_id), 3)
 
     def test_a_table_with_an_index_and_no_columns_sends_its_index_as_before(self):
         """An index with a name is a column on both routes, with no other
@@ -1395,6 +1543,19 @@ class ExposedHeadersTest(unittest.TestCase):
         }
         missing = [h for h in ARROW_RESPONSE_HEADERS if h.lower() not in exposed]
         self.assertEqual(missing, [], f"not exposed cross-origin: {missing}")
+
+    def test_the_index_level_headers_are_listed_and_exposed(self):
+        """A table's index levels ride the Arrow route in two headers, which
+        the page reads cross-origin (``arrowEnvelope.tableToEnvelope``)."""
+        from utk_curio.backend.app import CORS_HEADERS
+
+        exposed = {
+            name.strip().lower()
+            for name in CORS_HEADERS["Access-Control-Expose-Headers"].split(",")
+        }
+        for name in ("X-Curio-Index-Columns", "X-Curio-Resettable-Index-Columns"):
+            self.assertIn(name, ARROW_RESPONSE_HEADERS)
+            self.assertIn(name.lower(), exposed)
 
 
 if __name__ == "__main__":

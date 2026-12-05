@@ -11,6 +11,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { ReferenceStrip } from "../../components/editing/widgets/WidgetTag";
 import { INPUT_REF_MIME, WIDGET_REF_MIME } from "../../components/editing/widgets/monacoCodeReferences";
 import type { InputScope } from "../../utils/references/codeReferences";
+import { editorInputs } from "../../utils/references/inputScope";
 import { declaredValue } from "../_support/cssRules";
 import { openCategory } from "../_support/stripCategories";
 
@@ -160,6 +161,8 @@ describe("an input's index levels", () => {
     columns: ["borough", "mode", "n"],
     dtypes: { borough: "str", mode: "str", n: "int64" },
     indexColumns: ["borough", "mode"],
+    // The next node's reset_index() makes columns borough and mode.
+    resettableIndexColumns: ["borough", "mode"],
   };
   const grouped: InputScope[] = [trips];
   const HOW = "Drag into the code, or click to insert it at the cursor";
@@ -202,7 +205,7 @@ describe("an input's index levels", () => {
   });
 
   test("with no dtype, its tooltip names it an index level all the same", () => {
-    const noDtypes = { slot: 0, columns: ["borough", "n"], indexColumns: ["borough"] };
+    const noDtypes = { slot: 0, columns: ["borough", "n"], indexColumns: ["borough"], resettableIndexColumns: ["borough"] };
     const borough = openColumns([noDtypes])("borough");
     expect(borough.querySelector("svg")).not.toBeNull();
     expect(borough.getAttribute("data-tooltip")).toBe(
@@ -231,6 +234,103 @@ describe("an input's index levels", () => {
     expect(highway.querySelector("svg")).toBeNull();
     expect(highway.getAttribute("data-tooltip")).toMatch(/^Column of layer table_osm_roads of input_0, str\. /);
   });
+
+  test("a level reset_index makes no column of says how code reads it in place, by its place in the index", () => {
+    // trips.set_index([' m', 'borough']) beside a column borough: the second
+    // level shows as level_1, and reset_index() raises (borough exists). The
+    // first level's name cannot ride a chip, so it has no tag, but it holds
+    // the index's first place.
+    const clash = {
+      slot: 0,
+      label: "Trips",
+      columns: ["level_1", "borough", "n"],
+      dtypes: { level_1: "str", borough: "str", n: "int64" },
+      indexColumns: [" m", "level_1"],
+      resettableIndexColumns: [],
+    };
+    const level = openColumns([clash])("level_1");
+    expect(level.querySelector("svg")).not.toBeNull();
+    expect(level.getAttribute("aria-label")).toBe("level_1, index level of input_0");
+    expect(level.getAttribute("data-tooltip")).toBe(
+      "Index level of input_0, str. The next node holds it as its index, not as a column: " +
+        `input_0.index.get_level_values(1) reads it. ${HOW}`,
+    );
+  });
+
+  test("with no dtype, those words drop the type all the same", () => {
+    // A level named __index_level_0__ shows as index; reset_index() makes a
+    // column __index_level_0__.
+    const renamed = { slot: 0, columns: ["index", "n"], indexColumns: ["index"], resettableIndexColumns: [] };
+    const level = openColumns([renamed])("index");
+    expect(level.getAttribute("data-tooltip")).toBe(
+      "Index level of input_0. The next node holds it as its index, not as a column: " +
+        `input_0.index.get_level_values(0) reads it. ${HOW}`,
+    );
+  });
+
+  test("a layer's index levels carry the mark, and their words read the layer", () => {
+    // A Python node's dict of two tables, its trips a groupby.
+    const tables = {
+      slot: 0,
+      label: "Tables",
+      columns: [] as string[],
+      layers: [
+        {
+          name: "trips",
+          columns: ["borough", "mode", "n"],
+          dtypes: { borough: "str", mode: "str", n: "int64" },
+          indexColumns: ["borough", "mode"],
+          resettableIndexColumns: ["borough"],
+        },
+        { name: "stops", columns: ["stop"], dtypes: { stop: "str" } },
+      ],
+    };
+    const tag = openColumns([tables]);
+    const borough = tag("borough");
+    expect(borough.querySelector("svg")).not.toBeNull();
+    expect(borough.getAttribute("aria-label")).toBe("borough, index level of layer trips of input_0");
+    expect(borough.getAttribute("data-tooltip")).toBe(
+      "Index level of layer trips of input_0, str. The next node holds it as its index, not as a column: " +
+        `curio_layer(input_0, "trips", 0).reset_index() makes it one. ${HOW}`,
+    );
+    expect(tag("mode").getAttribute("data-tooltip")).toBe(
+      "Index level of layer trips of input_0, str. The next node holds it as its index, not as a column: " +
+        `curio_layer(input_0, "trips", 0).index.get_level_values(1) reads it. ${HOW}`,
+    );
+    expect(tag("n").querySelector("svg")).toBeNull();
+    expect(tag("n").getAttribute("data-tooltip")).toBe(`Column of layer trips of input_0, int64. ${HOW}`);
+    expect(tag("stop").querySelector("svg")).toBeNull();
+  });
+
+  test("a column of another input named like an index level carries no mark", () => {
+    const stops = { slot: 1, label: "Stops", columns: ["borough", "stop"], dtypes: { borough: "str", stop: "str" } };
+    const view = render(<ReferenceStrip widgets={[]} inputs={[trips, stops]} onInsert={jest.fn()} />);
+    openCategory(view.container, "inputs");
+    fireEvent.click(screen.getByLabelText("Show the columns of input_0"));
+    fireEvent.click(screen.getByLabelText("Show the columns of input_1"));
+    const tag = (slot: number, column: string) =>
+      view.container.querySelector(`[data-input-columns="${slot}"] [data-column-tag="${column}"]`)!;
+
+    expect(tag(0, "borough").querySelector("svg")).not.toBeNull();
+    expect(tag(1, "borough").querySelector("svg")).toBeNull();
+    expect(tag(1, "borough").getAttribute("data-tooltip")).toBe(`Column of input_1, str. ${HOW}`);
+  });
+
+  test.each(["javascript", "json"] as const)(
+    "in a %s editor an index level's tag is a column's: only a Python node holds it as its index",
+    (language) => {
+      const { inputs: shown } = editorInputs(language, grouped, {});
+      const view = render(<ReferenceStrip widgets={[]} inputs={shown} language={language} onInsert={jest.fn()} />);
+      openCategory(view.container, "inputs");
+      fireEvent.click(screen.getByLabelText("Show the columns of input_0"));
+      const borough = view.container.querySelector('[data-input-columns="0"] [data-column-tag="borough"]')!;
+
+      expect(borough.querySelector("svg")).toBeNull();
+      expect(borough.getAttribute("data-index-level")).toBeNull();
+      expect(borough.getAttribute("aria-label")).toBeNull();
+      expect(borough.getAttribute("data-tooltip")).toBe(`Column of input_0, str. ${HOW}`);
+    },
+  );
 });
 
 describe("widget tags beside the inputs", () => {

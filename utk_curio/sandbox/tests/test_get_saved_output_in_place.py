@@ -193,6 +193,49 @@ class SavedOutputInPlaceTestCase(unittest.TestCase):
         self.assertTrue(body["preview"])
         self.assertEqual(list(body["data"]), ["zone", "area", "mean"])
 
+    def test_a_saved_frames_index_levels_are_what_its_file_stores_on_a_read_of_its_first_rows(self):
+        """An index with no name of a number and a text, ``[1, 2, 'a']``, is
+        a level of the saved file. A read of its first rows held only
+        numbers, which were taken for row numbers: no ``index`` column and no
+        level, where a whole read sends both."""
+        frame = pd.DataFrame({"v": [1, 2, 3]}, index=pd.Index([1, 2, "a"], dtype=object))
+        name = parsers.save_dataset_parquet(frame, "dataframe")
+        saved = self.installed(name)
+
+        for rows in (1, 2):
+            body = self.get(name, saved, maxRows=rows).get_json()
+
+            self.assertEqual(body["columns"], ["index", "v"], rows)
+            self.assertEqual(body["indexColumns"], ["index"], rows)
+            self.assertEqual(body["resettableIndexColumns"], ["index"], rows)
+
+    def test_every_reader_of_a_saved_table_with_no_columns_numbers_its_rows_from_0(self):
+        """A table with no columns is saved as its row numbers
+        (``codec.ROW_NUMBERS_COLUMN``), which pyarrow reads back as an index
+        of numbers. The next node reads a saved output in place
+        (``load_artifact``, then ``load_saved_output``), and the Data Catalog
+        reads a saved dataset, each with a ``RangeIndex`` from 0, as the
+        store's own reader gives it."""
+        from utk_curio.sandbox.util.catalog_helpers import _read_parquet
+        from utk_curio.sandbox.util.tabular_preview import load_parquet_frame
+
+        name = parsers.save_dataset_parquet(pd.DataFrame(index=range(3)), "dataframe")
+        saved = self.installed(name)
+        readers = {
+            "a saved output, read in place": lambda: parsers.load_artifact(
+                name, saved_paths={name: {"path": str(saved)}},
+            ),
+            "load_dataset_parquet": lambda: parsers.load_dataset_parquet(saved),
+            "catalog_helpers._read_parquet": lambda: _read_parquet(str(saved)),
+            "tabular_preview.load_parquet_frame": lambda: load_parquet_frame(saved)[0],
+        }
+        for label, read in readers.items():
+            with self.subTest(label):
+                loaded = read()
+
+                self.assertEqual(loaded.shape, (3, 0))
+                pd.testing.assert_index_equal(loaded.index, pd.RangeIndex(3), exact=True)
+
     # -- precedence and refusals -------------------------------------------
 
     def test_a_duckdb_row_still_wins_over_the_saved_file(self):

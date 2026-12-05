@@ -522,6 +522,23 @@ class TestATablesIndex(unittest.TestCase):
             pd.testing.assert_index_equal(restored.index, pd.RangeIndex(rows), exact=True, obj=label)
             self.assertTrue(codec.holds_only_row_numbers(pq.read_schema(path)), label)
 
+    def test_a_table_with_no_columns_and_an_index_of_text_holds_no_row_numbers(self):
+        """pandas' own ``to_parquet`` of a table with no columns and an index
+        of text with no name, as a file uploaded to the Data Catalog can be,
+        holds that index under the name the writer gives row numbers
+        (``codec.ROW_NUMBERS_COLUMN``), which its key names as the index. Its
+        labels are text: it holds no row numbers, and its readers show it."""
+        from pathlib import Path
+
+        import pyarrow.parquet as pq
+
+        path = Path(self.folder) / "uploaded.parquet"
+        pd.DataFrame(index=pd.Index(["a", "b", "c"])).to_parquet(path)
+        schema = pq.read_schema(path)
+
+        self.assertEqual(schema.names, [codec.ROW_NUMBERS_COLUMN])
+        self.assertFalse(codec.holds_only_row_numbers(schema))
+
     def test_a_table_with_an_index_and_no_columns_reads_back_as_before(self):
         """An index with a name, or of text, is a column of the file, so a
         table with no other column stores, and reads back with its index."""
