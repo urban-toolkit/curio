@@ -45,7 +45,6 @@ from .utils import (
     api_json,
     captured_agent_calls,
     hover_until_tooltip_says,
-    move_pointer_away,
     script_agent_replies,
     stub_db_user,
 )
@@ -147,7 +146,6 @@ def _status_row_says_what_the_checks_found(page, status_route: str) -> None:
         f"Last checked {_shown(page, checked)}",
         "Used for OSM loads in Autark maps and JavaScript nodes",
     ])
-    move_pointer_away(page, '[data-testid="monitor-status"]')
 
 
 def test_monitor_page_shows_stats_errors_and_polls(app_frontend: FrontendPage, page, current_server: str):
