@@ -152,7 +152,7 @@ CARD = 'article:not([role="status"])'
 # The AI provider the tour configures on camera
 # ---------------------------------------------------------------------------
 #
-# Typed into API Settings by ``scene_apisettings`` rather than pre-set with the
+# Typed into API Settings by ``scene_api_settings`` rather than pre-set with the
 # launcher's --llm-* flags, because adding an LLM configuration through the
 # interface is one of the things the video exists to show. The account the tour
 # signs up starts with none, which is also why the panel's "No LLM configuration

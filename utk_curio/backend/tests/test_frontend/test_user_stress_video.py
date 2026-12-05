@@ -1540,7 +1540,7 @@ class TestSessionExtending:
                 )
             scene_api_settings(ctx)
             s.note(f"provider configured: model={LLM_MODEL}" if LIVE_PROVIDER
-                   else "no provider configured")
+                   else f"no provider configured (missing: {MISSING_PROVIDER})")
 
         with s.step("Open a dataflow and build something worth packaging",
                     "A small transformation of my own."):

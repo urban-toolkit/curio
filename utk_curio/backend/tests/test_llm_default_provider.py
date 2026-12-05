@@ -22,8 +22,8 @@ from utk_curio.common.llm_endpoint import ENDPOINT_FILE_VARIABLE, RETIRED_VARIAB
 
 #: Every variable the deployment's LLM settings were or are read from.
 _LLM_VARIABLES = (ENDPOINT_FILE_VARIABLE, *RETIRED_VARIABLES, "CURIO_NO_AUTH", "CURIO_NO_PROJECT")
-#: A variable named like an LLM setting: a key, an address, or anything of an LLM's.
-_LLM_NAMED = re.compile(r"(^|_)(API_KEY|BASE_URL|LLM)(_|$)")
+#: A variable named like an LLM setting: a key, a token, an address, or anything of an LLM's.
+_LLM_NAMED = re.compile(r"(^|_)(API_KEY|TOKEN|API_BASE|BASE_URL|ENDPOINT|LLM)(_|$)")
 
 
 def _without_llm_settings() -> None:
@@ -70,10 +70,9 @@ class TestTheDeploymentKey:
 
     def test_no_other_variable_named_like_an_llm_setting_is_asked_for(self):
         """config.py asks the environment for no variable named like an LLM key,
-        address or setting but the endpoint file's (and the retired ones a start
-        refuses), so no older or undocumented name can set the key. Every read
-        counts: ``get``, ``in`` and ``[]`` are each recorded while it loads, on
-        this thread only."""
+        token, address or setting but the endpoint file's, so no older or
+        undocumented name can set the key. Every read counts: ``get``, ``in``
+        and ``[]`` are each recorded while it loads, on this thread only."""
         asked: set = set()
         environ_type = type(os.environ)
         real = {name: getattr(environ_type, name) for name in ("get", "__contains__", "__getitem__")}
@@ -95,8 +94,8 @@ class TestTheDeploymentKey:
         finally:
             importlib.reload(cfg)
         named = sorted(key for key in asked if isinstance(key, str) and _LLM_NAMED.search(key))
-        assert ENDPOINT_FILE_VARIABLE in named, named
-        assert set(named) <= {ENDPOINT_FILE_VARIABLE, *RETIRED_VARIABLES}, named
+        # The endpoint file's variable among the reads shows the recording works.
+        assert set(named) == {ENDPOINT_FILE_VARIABLE}, named
 
     def test_the_file_sets_it(self, tmp_path):
         with _config_under(**{ENDPOINT_FILE_VARIABLE: _endpoint_file(tmp_path)}) as settings:
