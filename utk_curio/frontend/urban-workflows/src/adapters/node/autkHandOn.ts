@@ -366,12 +366,12 @@ export async function readBackTable(
 /**
  * Each table *after*'s sources (a node's sources after compute) made or
  * changed, read back from *db*, the database the node's run went on, by its
- * key: a raster (a heatmap, a GeoTIFF) as autk-db's raster store holds it,
- * with the grid its cells lie on, as autkLayerMaterialize `grammarRaster`
- * reads one, so in the run's raster turn; any other table as the loaders hand
- * one on (`readBackTable`), in its workspace's CRS (*crsOf*, else the default
- * workspace's). A table a drop dropped is not read. The database is left in
- * the default workspace, where autk-grammar's `data` reads.
+ * key: a raster (a heatmap, a GeoTIFF) as the database's raster store holds
+ * it, with the grid its cells lie on, as autkLayerMaterialize `grammarRaster`
+ * reads one; any other table as the loaders hand one on (`readBackTable`), in
+ * its workspace's CRS (*crsOf*, else the default workspace's). A table a drop
+ * dropped is not read. The database is left in the default workspace, where
+ * autk-grammar's `data` reads.
  */
 export async function readBackAfterCompute(
     db: any,

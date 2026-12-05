@@ -26,7 +26,9 @@
  * jsdom has no WebGPU: autk-compute is a stand-in whose render pipeline
  * answers what each test says (_support/autkComputeStandIns), and a map
  * node's grammar a stand-in that records what the node hands it
- * (_support/autkNodeMocks).
+ * (_support/autkNodeMocks). Where a test reads what the GPU refused of a map
+ * node's pass, that stand-in runs the node's passes on the grammar build's
+ * own compute adapter, as autk-grammar's run does.
  */
 import { act, renderHook, waitFor } from '@testing-library/react';
 
@@ -78,6 +80,7 @@ jest.mock(
 import { useAutkGrammarBehavior } from '../../../adapters/node/autkGrammarBehavior';
 import { autkNeedsInput, documentTableRefs, writtenTables } from '../../../utils/autkInput';
 import {
+  drawnExports,
   grammarComputes,
   grammarRuns as mockRuns,
   inputsByPath,
@@ -212,6 +215,20 @@ function mountStep(nodeId: string, input: unknown = '') {
     handedOn: () => outputCallback.mock.calls.map((call) => call[1]),
     lastOutput: () => setOutput.mock.calls[setOutput.mock.calls.length - 1]?.[0],
   };
+}
+
+/**
+ * A map node's run as autk-grammar's: the stand-in grammar hands each pass to
+ * the grammar build's own compute adapter (`createComputeAdapter`), which runs
+ * it on autk-compute, over a database that exports each table as it was
+ * handed, as autkHandOn's suite runs one. autk-compute's error scopes, not
+ * the node's, then see what the GPU refuses.
+ */
+function passesOnTheGrammarsComputeAdapter(): void {
+  const { createComputeAdapter } = jest.requireMock('@urban-toolkit/autk-grammar');
+  grammarComputes.on = true;
+  grammarComputes.adapter = (sources, cache, types) => createComputeAdapter(cache, types, sources);
+  drawnExports.of = (_table, handed) => handed;
 }
 
 beforeEach(() => {
@@ -414,7 +431,7 @@ describe('a pass the GPU refuses fails its node, named by the table it writes', 
   });
 
   test('a map node\'s render pass', async () => {
-    grammarComputes.on = true;
+    passesOnTheGrammarsComputeAdapter();
     gpuErrors.next = { internal: 'CreateRenderPipeline failed with VK_ERROR_UNKNOWN\n - While initializing [RenderPipeline]' };
     const node = mountCity('refused-map');
 
@@ -427,7 +444,7 @@ describe('a pass the GPU refuses fails its node, named by the table it writes', 
   });
 
   test('a map node\'s GPGPU pass, as a compute step\'s', async () => {
-    grammarComputes.on = true;
+    passesOnTheGrammarsComputeAdapter();
     gpuErrors.next = { validation: 'Binding size is smaller than the minimum binding size' };
     const node = mountAutkNode('refused-gpgpu', towers());
 

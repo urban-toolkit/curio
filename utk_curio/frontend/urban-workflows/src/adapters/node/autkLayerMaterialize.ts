@@ -43,7 +43,6 @@ import {
     workspaceCrsOf,
     writesAfter,
 } from './autkDataCompile';
-import { oneRasterAtATime } from './autkRasters';
 import { featureCount } from './autkRunDescriptions';
 
 /** A table an Autark node loaded or hands on: its name, its autk-db layer type, its
@@ -258,20 +257,19 @@ export function explodeBuildingParts(features: any[]): any[] {
 // loader makes and reads it (compileDataSpecToAutkDbJs): made by the grammar's
 // data adapter (*adapter*'s `resolveSource`), then its raster table read back
 // at once, in the workspace it was made in, with the grid its cells lie on.
-// autk-db keeps a raster's cells in one store for the whole page, so the
-// making and the read are one raster at a time (oneRasterAtATime). A raster
-// in another workspace than the default one keeps it. A compute step's
-// heatmap after compute is made and read the same way (autkComputeDatabase).
+// autk-db keeps a raster's cells in a store of the database that made it, so
+// a raster another node makes at once under the same name stays in that
+// node's database. A raster in another workspace than the default one keeps
+// it. A compute step's heatmap after compute is made and read the same way
+// (autkComputeDatabase).
 export async function grammarRaster(
     db: any,
     source: any,
     adapter: { resolveSource: (db: any, source: any) => Promise<unknown> },
 ): Promise<{ name: string; type: string; geojson: any; workspace?: string }> {
     const name = source.outputTableName;
-    const collection = await oneRasterAtATime(async () => {
-        await adapter.resolveSource(db, source);
-        return db.getRaster(name);
-    });
+    await adapter.resolveSource(db, source);
+    const collection = await db.getRaster(name);
     const crs = db.getWorkspaceConfiguration().crs;
     return {
         name,

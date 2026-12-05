@@ -10,11 +10,15 @@ const mockFetchRaster = jest.fn();
 jest.mock("../../../services/api", () => ({
   fetchRaster: (...args: any[]) => mockFetchRaster(...args),
 }));
+// autk-map 5 requires autk-core's package, whose CommonJS entry loads its ES
+// build: it gets autk-core's own CommonJS build, as the other tests of
+// Autark's builds do.
+jest.mock("@urban-toolkit/autk-core", () => require("../../_support/autkComputeStandIns").autkCoreBuild(), { virtual: true });
 
+import * as path from "path";
 import {
   CURIO_RASTER_SOURCE,
   RASTER_EXPORT_MISSING,
-  framedRaster,
   loadGeoTiffParams,
   bleedIntoClearCells,
   resolveRasterInputs,
@@ -24,6 +28,17 @@ import {
 import cases from "../../../utils/raster/rasterWire.cases.json";
 import { RASTER_MAX_CELLS, RASTER_MAX_SIDE } from "../../../utils/raster/rasterLoad";
 import { grammarThatRan } from "../../_support/autkGrammarMaps";
+
+// The autk-map build the app bundles, as CommonJS: its LayerManager places a
+// map by the first collection it loads, with no WebGPU.
+const { LayerManager } = require(path.resolve(__dirname, "../../../../node_modules/@urban-toolkit/autk-map/dist/autk-map.umd.cjs"));
+
+/** Where autk-map places a map whose first layer is *collection*: its origin and its bounds. */
+function placedBy(collection: any): { origin: number[]; bounds: number[] | undefined } {
+  const layers = new LayerManager();
+  layers.initializeOrigin(collection);
+  return { origin: layers.origin, bounds: layers.bounds };
+}
 
 const META = {
   width: 40,
@@ -126,13 +141,34 @@ describe("withRasterSources", () => {
     bbox: [-9785700, 5106000, -9781700, 5110000],
     features: [{ type: "Feature", geometry: null, properties: { rasterResX: 40, rasterResY: 30, bands: [] } }],
   };
-  // autk-db's getLayer, once a layer with geometry set the workspace extent.
-  const STAMPED = { ...RASTER, bbox: [0, 0, 1, 1] };
-  const fakeDb = () => ({
-    loadGeoTiff: jest.fn().mockResolvedValue({ type: "raster" }),
-    getRaster: jest.fn().mockResolvedValue(RASTER),
-    getLayer: jest.fn().mockResolvedValue(STAMPED),
+  // What getRaster gives a raster of *count* bands loadGeoTiff loaded: each labelled by its id.
+  const asLoaded = (count: number, bbox: number[] = RASTER.bbox) => ({
+    ...RASTER,
+    bbox,
+    features: [{
+      type: "Feature",
+      geometry: null,
+      properties: { rasterResX: 40, rasterResY: 30, bands: Array.from({ length: count }, (_, i) => ({ id: `band_${i + 1}`, label: `band_${i + 1}` })) },
+    }],
   });
+  const bandsOf = (collection: any) => collection.features[0].properties.bands;
+  // autk-db's getLayer of a table with geometry, once a layer set the workspace extent.
+  const STAMPED = { ...RASTER, bbox: [0, 0, 1, 1] };
+  // autk-db 5's database: its getLayer answers a raster table, one loadGeoTiff
+  // made, with the database's own getRaster (autkDbRasterLayer.test.ts).
+  const fakeDb = () => {
+    const rasters = new Set<string>();
+    return {
+      loadGeoTiff: jest.fn(async (params: any) => {
+        rasters.add(params.outputTableName);
+        return { type: "raster" };
+      }),
+      getRaster: jest.fn().mockResolvedValue(RASTER),
+      getLayer: jest.fn(async function (this: any, name: string, ..._rest: any[]): Promise<any> {
+        return rasters.has(name) ? this.getRaster(name) : STAMPED;
+      }),
+    };
+  };
 
   test("a raster source goes into the run's database by loadGeoTiff, with its parameters", async () => {
     const { adapter: grammars, original } = fakeAdapter();
@@ -178,68 +214,65 @@ describe("withRasterSources", () => {
     expect(original).toHaveBeenCalledWith(db, geojson);
   });
 
-  test("the map reads the raster back by getRaster, at its own extent, outlined", async () => {
+  test("the map reads the raster back by getRaster, at its own extent, where autk-map places a map that starts with it", async () => {
     const adapter = withRasterSources(fakeAdapter().adapter);
     const db = fakeDb();
-    const getLayer = db.getLayer;
     const getRaster = db.getRaster;
     await adapter.resolveSource(db, source);
 
+    // autk-db's getLayer answers a raster table with getRaster.
     const layer = await db.getLayer("input_0");
-    expect(getLayer).not.toHaveBeenCalled();
     expect(getRaster).toHaveBeenCalledWith("input_0");
-    expect(layer).toEqual(framedRaster(RASTER));
+    expect(layer).toEqual(RASTER);
     expect(layer.bbox).toEqual(RASTER.bbox);
-    expect(layer.features[1].geometry).not.toBeNull();
+    // A map that starts with the raster is placed at its middle, over its extent, not at (0, 0).
+    expect(placedBy(layer)).toEqual({
+      origin: [-9783700, 5108000],
+      bounds: [-9785700, 5106000, -9781700, 5110000],
+    });
   });
 
   // autk-grammar 5's map reads a raster table with getRaster, not getLayer.
-  test("repro: the map's getRaster of a raster Curio loaded is answered with it framed, as it was read after loading", async () => {
+  test("repro: the map's getRaster of a raster Curio loaded reads it from the database, at its own extent", async () => {
     const adapter = withRasterSources(fakeAdapter().adapter);
     const db = fakeDb();
     const getRaster = db.getRaster;
     await adapter.resolveSource(db, source);
 
     const raster = await db.getRaster("input_0");
-    expect(raster).toEqual(framedRaster(RASTER));
+    expect(raster).toEqual(RASTER);
     expect(raster.bbox).toEqual(RASTER.bbox);
-    expect(raster.features[1].geometry).not.toBeNull();
-    // Read once, right after loading; the map's read is answered with that.
+    expect(placedBy(raster).origin).toEqual([-9783700, 5108000]);
+    // Read once, as the map reads it.
     expect(getRaster.mock.calls).toEqual([["input_0"]]);
   });
 
   // loadGeoTiff labels a band by its id. A heatmap's bands are labelled
   // `<aggregateFn>_<table>`, and a map's getFnv `count.noise` finds its band
-  // by that label, so the map is served the labels the bands were made with.
+  // by that label, so the map reads the labels the bands were made with.
   test("repro: a raster's bands keep the labels they were made with, so a getFnv such as count.noise finds its band", async () => {
     const adapter = withRasterSources(fakeAdapter().adapter);
     const db = fakeDb();
-    const asLoaded = {
-      ...RASTER,
-      features: [{
-        type: "Feature",
-        geometry: null,
-        properties: { rasterResX: 40, rasterResY: 30, bands: [{ id: "band_1", label: "band_1" }, { id: "band_2", label: "band_2" }] },
-      }],
-    };
-    db.getRaster.mockResolvedValueOnce(asLoaded);
+    db.getRaster.mockResolvedValue(asLoaded(2));
     const made = [{ id: "band_1", label: "count_noise" }, { id: "band_2", label: "sum_noise" }];
     await adapter.resolveSource(db, { ...source, bands: made });
 
     const raster = await db.getRaster("input_0");
-    expect(raster.features[0].properties.bands).toEqual(made);
+    expect(bandsOf(raster)).toEqual(made);
     expect(raster.bbox).toEqual(RASTER.bbox);
-    expect(raster.features[1].geometry).not.toBeNull();
+    expect(raster.features).toHaveLength(1);
+    // autk-db's getLayer reads it through the same getRaster.
+    expect(bandsOf(await db.getLayer("input_0"))).toEqual(made);
   });
 
   test("guard: any other table's getRaster is the database's to answer, with all it was asked", async () => {
     const adapter = withRasterSources(fakeAdapter().adapter);
     const db = fakeDb();
     const getRaster = db.getRaster;
-    await adapter.resolveSource(db, source);
+    await adapter.resolveSource(db, { ...source, bands: [{ id: "band_1", label: "heights" }] });
 
     // A heatmap, which the grammar's own data adapter builds.
-    const heat = { ...RASTER, bbox: [1, 2, 3, 4] };
+    const heat = asLoaded(1, [1, 2, 3, 4]);
     getRaster.mockResolvedValueOnce(heat);
     expect(await db.getRaster("noise_density", { a: 1 })).toBe(heat);
     expect(getRaster).toHaveBeenLastCalledWith("noise_density", { a: 1 });
@@ -249,14 +282,15 @@ describe("withRasterSources", () => {
     const adapter = withRasterSources(fakeAdapter().adapter);
     const db = fakeDb();
     const getRaster = db.getRaster;
-    await adapter.resolveSource(db, source);
-    const again = { ...RASTER, bbox: [-9785600, 5106100, -9781600, 5110100] };
-    getRaster.mockResolvedValueOnce(again);
+    getRaster.mockResolvedValue(asLoaded(1));
+    await adapter.resolveSource(db, { ...source, bands: [{ id: "band_1", label: "heights" }] });
+    // The database holds the raster loaded again from then on, made with no labels of its own.
+    const again = asLoaded(1, [-9785600, 5106100, -9781600, 5110100]);
+    getRaster.mockResolvedValue(again);
     await adapter.resolveSource(db, source);
 
-    expect(getRaster).toHaveBeenCalledTimes(2);
-    expect(await db.getRaster("input_0")).toEqual(framedRaster(again));
-    expect(await db.getLayer("input_0")).toEqual(framedRaster(again));
+    expect(await db.getRaster("input_0")).toEqual(again);
+    expect(await db.getLayer("input_0")).toEqual(again);
   });
 
   test("every other table is the database's to answer, with all it was asked", async () => {
@@ -269,17 +303,19 @@ describe("withRasterSources", () => {
     expect(getLayer).toHaveBeenCalledWith("roads", { a: 1 });
   });
 
-  test("a second raster in the same database is served by the same wrapper", async () => {
+  test("a second raster in the same database keeps its own labels, through the same getRaster", async () => {
     const adapter = withRasterSources(fakeAdapter().adapter);
     const db = fakeDb();
     const getRaster = db.getRaster;
-    await adapter.resolveSource(db, source);
-    const wrapped = db.getLayer;
-    await adapter.resolveSource(db, { ...source, outputTableName: "input_1" });
+    getRaster.mockResolvedValue(asLoaded(1));
+    await adapter.resolveSource(db, { ...source, bands: [{ id: "band_1", label: "heights" }] });
+    const wrapped = db.getRaster;
+    await adapter.resolveSource(db, { ...source, outputTableName: "input_1", bands: [{ id: "band_1", label: "shadows" }] });
 
-    expect(db.getLayer).toBe(wrapped);
+    expect(db.getRaster).toBe(wrapped);
+    expect(bandsOf(await db.getRaster("input_0"))).toEqual([{ id: "band_1", label: "heights" }]);
+    expect(bandsOf(await db.getLayer("input_1"))).toEqual([{ id: "band_1", label: "shadows" }]);
     expect(getRaster).toHaveBeenCalledWith("input_1");
-    expect(await db.getLayer("input_1")).toEqual(framedRaster(RASTER));
   });
 
   test("a database with no getRaster is named when the raster is loaded", async () => {
@@ -288,50 +324,57 @@ describe("withRasterSources", () => {
     await expect(adapter.resolveSource(db, source)).rejects.toThrow(RASTER_EXPORT_MISSING);
   });
 
-  test("two maps loading a raster of the same name at once each draw their own", async () => {
-    // autk-db keeps raster cells in one store for the page, keyed by
-    // workspace and table: both nodes' input_0 is "autk.input_0".
+  // autk-db 5 keeps raster cells in a store of each database, keyed by
+  // workspace and table (autkDbRasterStore.test.ts): both nodes' input_0 is
+  // "autk.input_0", each in its own database's store. Each node's database
+  // here keeps them so; *held* holds its load once its cells are stored.
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+  const nodeDb = (cells: string, held: Promise<void> = Promise.resolve()) => {
     const store = new Map<string, any>();
-    const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
-    const pageDb = (cells: string) => ({
-      loadGeoTiff: jest.fn(async () => { await tick(); store.set("autk.input_0", cells); await tick(); }),
+    const db = {
+      loadGeoTiff: jest.fn(async () => { await tick(); store.set("autk.input_0", cells); await held; }),
       // getRaster queries its table first, then reads the store.
-      getRaster: jest.fn(async () => { await tick(); return { ...RASTER, cells: store.get("autk.input_0") }; }),
-      getLayer: jest.fn(),
-    });
-    const heights = pageDb("heights");
-    const shadows = pageDb("shadows");
+      getRaster: jest.fn(async (_table: string) => { await tick(); return { ...RASTER, cells: store.get("autk.input_0") }; }),
+      // autk-db 5's getLayer answers a raster table with its getRaster.
+      getLayer: jest.fn(async (table: string): Promise<any> => db.getRaster(table)),
+    };
+    return db;
+  };
+  /** A gate a test opens: `shut` settles once `open` is called. */
+  const gate = () => {
+    let open: () => void = () => undefined;
+    const shut = new Promise<void>((resolve) => { open = resolve; });
+    return { shut, open };
+  };
+
+  test("two maps loading a raster of the same name at once each draw their own, and neither waits for the other", async () => {
+    const heightsLoaded = gate();
+    const heights = nodeDb("heights", heightsLoaded.shut);
+    const shadows = nodeDb("shadows");
     const first = withRasterSources(fakeAdapter().adapter);
     const second = withRasterSources(fakeAdapter().adapter);
 
-    await Promise.all([
-      first.resolveSource(heights, source),
-      second.resolveSource(shadows, source),
-    ]);
+    const loadingHeights = first.resolveSource(heights, source);
+    // The second map loads its raster while the first's load is under way.
+    await second.resolveSource(shadows, source);
+    heightsLoaded.open();
+    await loadingHeights;
 
     expect((await heights.getLayer("input_0")).cells).toBe("heights");
     expect((await shadows.getLayer("input_0")).cells).toBe("shadows");
   });
 
   test("repro: two maps loading a raster of the same name at once each read their own by getRaster too", async () => {
-    // The same page-wide store as above: a getRaster that went to it would
-    // read whichever raster loaded last.
-    const store = new Map<string, any>();
-    const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
-    const pageDb = (cells: string) => ({
-      loadGeoTiff: jest.fn(async () => { await tick(); store.set("autk.input_0", cells); await tick(); }),
-      getRaster: jest.fn(async (_table: string) => { await tick(); return { ...RASTER, cells: store.get("autk.input_0") }; }),
-      getLayer: jest.fn(),
-    });
-    const heights = pageDb("heights");
-    const shadows = pageDb("shadows");
+    const heightsLoaded = gate();
+    const heights = nodeDb("heights", heightsLoaded.shut);
+    const shadows = nodeDb("shadows");
     const first = withRasterSources(fakeAdapter().adapter);
     const second = withRasterSources(fakeAdapter().adapter);
 
-    await Promise.all([
-      first.resolveSource(heights, source),
-      second.resolveSource(shadows, source),
-    ]);
+    const loadingHeights = first.resolveSource(heights, source);
+    await second.resolveSource(shadows, source);
+    heightsLoaded.open();
+    await loadingHeights;
 
     expect((await heights.getRaster("input_0")).cells).toBe("heights");
     expect((await shadows.getRaster("input_0")).cells).toBe("shadows");
@@ -343,24 +386,20 @@ describe("withRasterSources", () => {
     await expect(adapter.resolveSource(broken, source)).rejects.toThrow("bad tiff");
     const db = fakeDb();
     await adapter.resolveSource(db, source);
-    expect(await db.getLayer("input_0")).toEqual(framedRaster(RASTER));
+    expect(await db.getLayer("input_0")).toEqual(RASTER);
   });
 });
 
-describe("framedRaster", () => {
-  test("keeps the raster as it is and adds an outline of its extent, for autk-map to place it by", () => {
+// autk-map 5 places a map by the first collection it loads, and a raster, which
+// has no geometry, by the extent it declares (autk-core's computeOrigin).
+describe("a map that starts with a raster", () => {
+  test("is placed by the raster's own extent, and the raster is drawn as it is", () => {
     const raster = {
       type: "FeatureCollection",
       bbox: [10, 20, 30, 50],
       features: [{ type: "Feature", geometry: null, properties: { rasterResX: 2, rasterResY: 2, band_1: new Float32Array(4) } }],
     };
-    const framed = framedRaster(raster);
-    expect(framed.bbox).toEqual([10, 20, 30, 50]);
-    expect(framed.features[0]).toBe(raster.features[0]);
-    expect(framed.features[1].geometry).toEqual({
-      type: "Polygon",
-      coordinates: [[[10, 20], [30, 20], [30, 50], [10, 50], [10, 20]]],
-    });
+    expect(placedBy(raster)).toEqual({ origin: [20, 35], bounds: [10, 20, 30, 50] });
     // The raster handed to it is not changed.
     expect(raster.features).toHaveLength(1);
   });

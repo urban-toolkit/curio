@@ -98,7 +98,17 @@ async function expectRefused(spec: object, says: string): Promise<void> {
   expect(mockShowToast).toHaveBeenCalledWith(says, 'error');
 }
 
-/** Run *spec* and expect it drawn as one run: the grammar handed *targets* and the views as written. */
+/**
+ * A plot as the node hands it to the grammar: as written, at the width of its
+ * pane, which autk-plot follows (`'auto'`, utils/autkPlotSizing). jsdom lays
+ * no pane out, so the node hands no height.
+ */
+const handedPlot = (plot: unknown) => ({ ...(plot as object), width: 'auto' });
+
+/**
+ * Run *spec* and expect it drawn as one run: the grammar handed *targets* and
+ * the views as written, each plot at its pane's width.
+ */
 async function expectDrawn(spec: { map?: unknown; plot?: unknown }, targets: object): Promise<void> {
   const node = mountNode();
 
@@ -110,7 +120,10 @@ async function expectDrawn(spec: { map?: unknown; plot?: unknown }, targets: obj
     const written = Array.isArray(spec[view]) && (spec[view] as unknown[]).length === 1
       ? (spec[view] as unknown[])[0]
       : spec[view];
-    expect(mockRuns[0].spec[view]).toEqual(written);
+    const handed = view === 'plot' && written !== undefined
+      ? (Array.isArray(written) ? written.map(handedPlot) : handedPlot(written))
+      : written;
+    expect(mockRuns[0].spec[view]).toEqual(handed);
   }
   expect(node.lastOutput()).toEqual({ code: 'success', content: '' });
   expect(mockMarkNodeErrored).not.toHaveBeenCalled();
@@ -170,7 +183,7 @@ test('a document with one plot runs as before', async () => {
 
   expect(mockRuns).toHaveLength(1);
   expect(mockRuns[0].targets).toEqual({ plot: PANE });
-  expect(mockRuns[0].spec.plot).toEqual(PLOT);
+  expect(mockRuns[0].spec.plot).toEqual(handedPlot(PLOT));
   expect(node.lastOutput()).toEqual({ code: 'success', content: '' });
   expect(mockMarkNodeErrored).not.toHaveBeenCalled();
 });
@@ -203,7 +216,7 @@ test("a list of one plot is that plot: drawn in the node's pane, and its brush n
 
   expect(mockRuns).toHaveLength(1);
   expect(mockRuns[0].targets).toEqual({ plot: PANE });
-  expect(mockRuns[0].spec.plot).toEqual(PLOT);
+  expect(mockRuns[0].spec.plot).toEqual(handedPlot(PLOT));
   expect(node.lastOutput()).toEqual({ code: 'success', content: '' });
 
   // A brush on it names the layer it came from.

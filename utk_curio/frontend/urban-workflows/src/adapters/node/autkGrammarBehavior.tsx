@@ -73,8 +73,8 @@ import {
     type AutkLayer,
 } from './autkLayerMaterialize';
 import {
-    bleedRasterEdges, isCurioRasterSource, makesRasterAfterCompute, rasterSourceOf, resolveRasterInputs,
-    runInRasterTurn, withLayersOverRasters, withOpaqueRasters, withRasterSources, type CurioRasterSource,
+    bleedRasterEdges, isCurioRasterSource, rasterSourceOf, resolveRasterInputs,
+    withLayersOverRasters, withOpaqueRasters, withRasterSources, type CurioRasterSource,
 } from './autkRasters';
 import { applyComputeBlocks } from './autkComputeBlocks';
 import { checkedPasses } from './autkComputeScopes';
@@ -286,9 +286,10 @@ export const useAutkGrammarBehavior = (
     // press guard), cleared and re-populated on
     // each applyGrammar run with a map, and on unmount.
     const pickFixCleanupRef = useRef<(() => void) | null>(null);
-    // Destroys the last run's maps (adapters/node/autkMapDrawing) and ends its
-    // database (autkDbClose): when the next run removes their canvas, and when
-    // the node leaves the page.
+    // Destroys the last run's maps and lets its grammar go, which stops its
+    // plots following their elements (adapters/node/autkMapDrawing), and ends
+    // its database (autkDbClose): when the next run removes their canvas, and
+    // when the node leaves the page.
     const destroyMapsRef = useRef<(() => void) | null>(null);
     const destroyLastMaps = () => {
         destroyMapsRef.current?.();
@@ -934,7 +935,9 @@ export const useAutkGrammarBehavior = (
 
         // Each run draws on canvases of its own. The previous run's maps are
         // destroyed with theirs, their view taken first where the next draw
-        // keeps it, each by its map's key in the document it was drawn from.
+        // keeps it, each by its map's key in the document it was drawn from,
+        // and its grammar is let go, so its plots stop following their
+        // elements before this run draws.
         const keepView = keepsView || editFedRef.current;
         if (keepView && grammarRef.current) keptViewsRef.current = mapViews(grammarRef.current, panesRef.current);
         destroyLastMaps();
@@ -1570,13 +1573,14 @@ export const useAutkGrammarBehavior = (
                 }
 
                 // Each plot the document did not size fills its own pane (see
-                // utils/autkPlotSizing), measured now because the node can be
-                // resized while its data loads.
+                // utils/autkPlotSizing): at the pane's width, which autk-plot
+                // follows (width 'auto'), and at the pane's height, measured
+                // now because the node can be resized while its data loads.
                 const plotPanes = plots.map(({ index }) => laidOut?.element('plot', index) ?? null);
                 if (plots.length > 0) {
                     const fitted = plotEntries(spec).map((plot, at) => {
                         const pane = plotPanes[at];
-                        return pane ? fitPlotToPane(plot, { width: pane.clientWidth, height: pane.clientHeight }) : plot;
+                        return pane ? fitPlotToPane(plot, pane.clientHeight) : plot;
                     });
                     spec = { ...spec, plot: fitted.length === 1 ? fitted[0] : fitted };
                 }
@@ -1604,14 +1608,10 @@ export const useAutkGrammarBehavior = (
                 // state, so only a new one can succeed (#318).
                 const drawsRasters = (spec.data as any[]).some(isCurioRasterSource);
                 const computes = Array.isArray(spec.compute) && spec.compute.length > 0;
-                // A run that makes a raster after its passes holds the page's
-                // raster turn throughout, and its own raster loads are told so
-                // (autkRasters runInRasterTurn).
-                const rasterTurn = { held: makesRasterAfterCompute(afterPasses) };
                 // Each table a source after compute made, which a node that
                 // hands on what it loads and computes hands on: read back from
-                // the run's database by its key as the run ends, in that
-                // turn, before anything else reads the database or it closes.
+                // the run's database by its key as the run ends, before
+                // anything else reads the database or it closes.
                 // A read that fails is named as a compute step names it
                 // (autkHandOn `computeFailure`), and fails the run below once
                 // its maps are drawn.
@@ -1639,10 +1639,11 @@ export const useAutkGrammarBehavior = (
                         // workspace when the document keeps tables in more than
                         // the default one (autkUsesWorkspaces).
                         wrapDataAdapter: (adapter) => database.handedTo(drawsRasters
-                            ? withRasterSources(adapter, autkUsesWorkspaces(spec) ? enterWorkspace : undefined, rasterTurn)
+                            ? withRasterSources(adapter, autkUsesWorkspaces(spec) ? enterWorkspace : undefined)
                             : adapter),
-                        // Each pass the run computes is checked on the GPU's
-                        // device, as a compute step's is (autkComputeScopes). It
+                        // Each pass the run computes is checked, as a compute
+                        // step's is (autkComputeScopes): one the GPU refuses
+                        // fails the run, named by the table it writes. It
                         // runs on the run's database, and reads a fromFeature
                         // table as the GeoJSON the node handed the run, from the
                         // cache of the grammar's own data adapter, which the
@@ -1650,9 +1651,8 @@ export const useAutkGrammarBehavior = (
                         ...(computes ? { wrapComputeAdapter: checkedPasses } : {}),
                     });
                     try {
-                        await runInRasterTurn(g, spec, rasterTurn, handsOnWhatItMakes && afterPasses.length > 0
-                            ? () => readAfterCompute(database.db)
-                            : undefined);
+                        await g.run(spec);
+                        if (handsOnWhatItMakes && afterPasses.length > 0) await readAfterCompute(database.db);
                     } catch (err) {
                         // A failed attempt ends its database, then the maps it
                         // made, which no node keeps.
@@ -1664,7 +1664,8 @@ export const useAutkGrammarBehavior = (
                 });
                 // The node keeps the grammar's maps, handed over first, so they
                 // are destroyed with the next run or the node even if a step
-                // below fails, and with them the database the run drew from.
+                // below fails, and with them the grammar let go and the
+                // database the run drew from.
                 const destroyMaps = trackMaps(grammar);
                 destroyMapsRef.current = () => {
                     destroyMaps();

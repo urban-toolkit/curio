@@ -10,39 +10,34 @@
  * The rule is the Vega-Lite node's (`vegaSpecSizing.ts`): a plot fills its
  * pane where the document did not say otherwise, and a size the document set
  * is kept (the pane scrolls). A document with several views gives each plot a
- * pane of its own, which it is fitted to. One difference: a Vega view lays
- * itself out again when its node is resized, but autk-plot cannot change a
- * plot's size once it is drawn, so an Autark plot is fitted to its pane each
- * time its node runs.
+ * pane of its own, which it fills. A plot the document gave no width gets
+ * autk-grammar's width `'auto'`: autk-plot draws it at the width of the
+ * element it draws in, and again at each new width the element gets, as a Vega
+ * view lays itself out again when its node is resized. autk-plot keeps the
+ * height it drew a plot at, so a plot the document gave no height is drawn at
+ * its pane's height, measured each time its node runs.
  */
 
 /**
- * The smallest size a plot is fitted to. autk-plot keeps 130 px of a plot's
- * height and 60 px of its width for the title and axes, so a pane smaller than
- * this gets a plot this big, and scrolls.
+ * The smallest height a plot is fitted to. autk-plot keeps 130 px of a plot's
+ * height for the title and the x axis, so a pane lower than this gets a plot
+ * this high, and scrolls.
  */
 export const MIN_FITTED_PLOT_PX = 200;
 
-export interface PaneSize {
-  width: number;
-  height: number;
-}
-
-function fitted(declared: unknown, pane: number): number | undefined {
-  if (declared !== undefined || !(pane > 0)) return undefined;
-  return Math.max(Math.floor(pane), MIN_FITTED_PLOT_PX);
-}
-
 /**
- * The plot section with `width` and `height` filled from *pane* wherever the
- * document left them out. A new object: the spec it came from is not changed.
- * A pane that measures 0 (not laid out) leaves that dimension to autk-plot.
+ * The plot section with `width` set to `'auto'` and `height` filled from
+ * *paneHeight* wherever the document left them out. A new object: the spec it
+ * came from is not changed. A pane that measures 0 (not laid out) leaves the
+ * height to autk-plot.
  */
-export function fitPlotToPane<T>(plot: T, pane: PaneSize): T {
+export function fitPlotToPane<T>(plot: T, paneHeight: number): T {
   if (!plot || typeof plot !== "object" || Array.isArray(plot)) return plot;
   const spec = plot as Record<string, unknown>;
-  const width = fitted(spec.width, pane.width);
-  const height = fitted(spec.height, pane.height);
+  const width = spec.width === undefined ? "auto" : undefined;
+  const height = spec.height === undefined && paneHeight > 0
+    ? Math.max(Math.floor(paneHeight), MIN_FITTED_PLOT_PX)
+    : undefined;
   if (width === undefined && height === undefined) return plot;
   return {
     ...spec,

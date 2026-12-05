@@ -4,7 +4,8 @@
  * included. The map its grammar draws is framed on the layers it drew, then
  * turned by that camera through the `applyCamera` the node takes from the
  * grammar module it runs. A node that keeps its view across draws keeps the
- * view the map had, and turns a map whose camera the document changed. The
+ * view the map had, read before it lets the last draw's grammar go, and turns
+ * a map whose camera the document changed. The
  * page reads each map's view through `window.__curio_mapViews`, as the e2e
  * tests read it.
  *
@@ -163,6 +164,25 @@ test('a node that keeps its view keeps the view its map was moved to, and turns 
   await node.run({ map: { camera: { pitch: 20, bearing: 270 }, layerRefs: LAYERS } });
   const third = grammarRuns[2].maps[0];
   expectView(third.camera.view, turned(FRAMED.lookAt, HIGH, 20, 270));
+});
+
+// The node lets the last draw's grammar go before it draws again, and
+// autk-grammar's destroy() destroys the maps of its run and keeps none: the
+// view is read from those maps first.
+test('a node that keeps its view reads it from the last maps before it lets their grammar go', async () => {
+  const node = mountAutkNode('cam-5', undefined, { options: { keepsView: true } });
+  await node.run({ map: { camera: TILTED, layerRefs: LAYERS } });
+  const [last] = grammarRuns;
+  last.destroy.mockImplementation(() => {
+    for (const map of last.maps) map.destroy();
+    last.maps.length = 0;
+  });
+  const moved: View = { eye: [80, -30, 140], lookAt: [90, 10, 0], up: [0, 1, 0] };
+  last.maps[0].camera.resetCamera(moved.up, moved.lookAt, moved.eye);
+
+  await node.run({ map: { camera: TILTED, layerRefs: LAYERS } });
+  expect(last.destroy).toHaveBeenCalledTimes(1);
+  expect(grammarRuns[1].maps[0].camera.view).toEqual(moved);
 });
 
 // At a pitch of 90 the eye would sit on the ground, edge-on to the map's flat

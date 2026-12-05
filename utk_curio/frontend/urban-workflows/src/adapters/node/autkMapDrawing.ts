@@ -15,7 +15,10 @@
  * The node keeps the maps its grammar made (`trackMaps`) and destroys them
  * (autk-map's `destroy()`: the GPU textures, the window listeners and the
  * map's controls) when its next run replaces them and when it leaves the
- * page, a deleted node or a closed dataflow (`autkGrammarBehavior`).
+ * page, a deleted node or a closed dataflow (`autkGrammarBehavior`). Then it
+ * lets the grammar go, with autk-grammar's own `destroy()`: each plot of
+ * width `'auto'` stops following its element's width, and the handlers that
+ * link its plots to its maps are taken off.
  *
  * Every reader of the maps a grammar made takes them from `grammarMaps`.
  *
@@ -51,19 +54,28 @@ function destroy(map: KeptMap): void {
 }
 
 /**
+ * autk-grammar's own `destroy()` of *grammar*, which the warning names as
+ * *what* when it throws: a grammar that cannot be torn down must not fail the
+ * node that lets it go.
+ */
+function destroyGrammar(grammar: unknown, what: string): void {
+    const destroyIt = (grammar as { destroy?: () => void } | null | undefined)?.destroy;
+    if (typeof destroyIt !== 'function') return;
+    try {
+        destroyIt.call(grammar);
+    } catch (error) {
+        console.warn(`[autk-grammar] ${what} failed:`, error);
+    }
+}
+
+/**
  * Destroy the maps a failed run of *grammar* made, which no node keeps:
  * autk-grammar's own `destroy()`, once the node has ended the run's database,
  * its own (autkDbClose `runDatabase`). A grammar that cannot be torn down
  * must not hide the failure that drops it.
  */
 export function destroyFailedGrammar(grammar: unknown): void {
-    const destroyGrammar = (grammar as { destroy?: () => void } | null | undefined)?.destroy;
-    if (typeof destroyGrammar !== 'function') return;
-    try {
-        destroyGrammar.call(grammar);
-    } catch (error) {
-        console.warn('[autk-grammar] destroying a failed run failed:', error);
-    }
+    destroyGrammar(grammar, 'destroying a failed run');
 }
 
 /**
@@ -85,8 +97,17 @@ function stopTours(grammar: unknown): void {
 
 /**
  * Keep each map *grammar* made, for `renderMapsForReading`, until the node
- * drops it. Returns what destroys the maps, their tours stopped first, for
- * the node that drops them.
+ * drops it. Returns what destroys the maps, their tours stopped first, then
+ * lets *grammar* go, for the node that drops them.
+ *
+ * autk-grammar's `destroy()` stops each plot of width `'auto'` the run drew
+ * following its element, which would draw the run's rows in it again at each
+ * new width the element gets. Each run lays out elements of its own (autkViews
+ * `layOutPanes`), so the next run's plots never draw in the last run's. The
+ * grammar's `destroy()` also destroys the run's maps, the same maps as these,
+ * destroyed by then: autk-map's `destroy()` of a destroyed map does nothing.
+ * And since each run's maps draw on canvases of their own, letting them go
+ * unconfigures the WebGPU context of no canvas a later run's map draws on.
  */
 export function trackMaps(grammar: unknown): () => void {
     const maps: KeptMap[] = grammarMaps(grammar).filter((map) => typeof map?.destroy === 'function');
@@ -94,6 +115,7 @@ export function trackMaps(grammar: unknown): () => void {
     return () => {
         stopTours(grammar);
         maps.forEach(destroy);
+        destroyGrammar(grammar, 'letting a run go');
     };
 }
 

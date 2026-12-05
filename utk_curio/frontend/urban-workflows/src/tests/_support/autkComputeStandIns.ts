@@ -3,10 +3,13 @@
  * and the autk-grammar build the app bundles, which runs them: its
  * `runCompute`, `createComputeAdapter` and `tableKey` are the grammar's own.
  * jsdom has no WebGPU, so the stand-in hands each GPGPU dispatch and each
- * render pipeline run to `computeRuns`, which a suite sets, and its device
- * reports in an error scope the GPU error a suite sets in `gpuErrors`. Free of
- * app imports, so a `jest.mock` factory can require it. Autark's packages are
- * mocked virtually, as every suite mocks them (tests/mockKinds.test.ts):
+ * render pipeline run to `computeRuns`, which a suite sets, in the error
+ * scopes autk-compute's own build runs a pass's GPU work in (its
+ * `GpuPipeline`'s `submitInErrorScopes`), on a device that reports in a scope
+ * the GPU error a suite sets in `gpuErrors`: a pass the GPU refused rejects as
+ * autk-compute rejects it. Free of app imports, so a `jest.mock` factory can
+ * require it. Autark's packages are mocked virtually, as every suite mocks
+ * them (tests/mockKinds.test.ts):
  *
  *     jest.mock("@urban-toolkit/autk-grammar", () => require("<this file>").grammarBuild(), { virtual: true });
  *     jest.mock("@urban-toolkit/autk-compute", () => require("<this file>").autkComputeModule, { virtual: true });
@@ -39,7 +42,7 @@ export const gpuErrors: { next: Partial<Record<Scope, string>> } = { next: {} };
 
 const scopes: Scope[] = [];
 
-/** autk-compute's shared device: the error scopes a run pushes and pops. */
+/** autk-compute's shared device: the error scopes a pass's GPU work is run in, pushed and popped. */
 export const computeDevice = {
   pushErrorScope: jest.fn((scope: Scope) => {
     scopes.push(scope);
@@ -51,31 +54,36 @@ export const computeDevice = {
   }),
 };
 
-/** A pipeline of autk-compute: every one runs on its shared device. */
-class StandInPipeline {
-  async getDevice() {
-    return computeDevice;
-  }
+/**
+ * *run*, as autk-compute's pipeline named *label* runs a pass's GPU work: in
+ * the error scopes of autk-compute's own build on its device, rejected with
+ * what they caught. The build, as CommonJS, is read when a pass first runs; it
+ * reads autk-core, which a suite that runs passes stands in with
+ * `autkCoreBuild`.
+ */
+function inErrorScopes(label: string, run: () => Promise<any>): Promise<any> {
+  const { GpuPipeline } = jest.requireActual(`${AUTARK}/autk-compute/dist/autk-compute.umd.cjs`);
+  return new GpuPipeline().submitInErrorScopes(computeDevice, label, run);
 }
 
-/** autk-compute, as the stand-in: its pipelines and its engine. */
+/** autk-compute, as the stand-in: its pipelines and its engine, every one on its shared device. */
 export const autkComputeModule = {
-  ComputeGpgpu: class extends StandInPipeline {
+  ComputeGpgpu: class {
     run(params: any) {
-      return computeRuns.gpgpu(params);
+      return inErrorScopes('ComputeGpgpu', () => computeRuns.gpgpu(params));
     }
   },
-  ComputeRender: class extends StandInPipeline {
+  ComputeRender: class {
     run(params: any) {
-      return computeRuns.render(params);
+      return inErrorScopes('ComputeRender', () => computeRuns.render(params));
     }
   },
   AutkComputeEngine: class {
     gpgpuPipeline(params: any) {
-      return computeRuns.gpgpu(params);
+      return inErrorScopes('ComputeGpgpu', () => computeRuns.gpgpu(params));
     }
     renderPipeline(params: any) {
-      return computeRuns.render(params);
+      return inErrorScopes('ComputeRender', () => computeRuns.render(params));
     }
   },
 };
