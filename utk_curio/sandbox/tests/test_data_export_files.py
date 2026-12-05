@@ -114,17 +114,24 @@ def test_a_table_is_written_as_csv_and_an_index_of_its_own_is_a_column(tmp_path)
     path = _exported(tmp_path, TREES.set_index("tree"), "by_tree")
     assert path.read_text(encoding="utf-8") == TREES_CSV
 
+    numbered = pd.DataFrame({"tree": ["oak", "elm"], "height": [10, 12]}).rename_axis("row")
+    path = _exported(tmp_path, numbered, "numbered")
+    assert path.read_text(encoding="utf-8") == "row,tree,height\n0,oak,10\n1,elm,12\n"
+
 
 def test_an_index_with_no_name_is_a_column_named_as_the_page_names_it(tmp_path):
     """The CSV names a level as the page shows it (``codec.index_column_names``):
-    a level with no name is ``index``, not an empty header. The row numbers
-    that a selection leaves, an index with no name of integers, are no
-    column, as the page shows none."""
+    a level with no name is ``index``, not an empty header. Row numbers, an
+    index with no name whose labels are integers, as a selection leaves
+    them, are no column, whatever their dtype, as the page shows none."""
     trees = pd.DataFrame({"tree": ["oak", "elm", "ash", "yew"], "height": [10, 12, 9, 7]})
 
     # Rows not evenly apart: pandas 3 makes rows evenly apart a RangeIndex.
     path = _exported(tmp_path, trees.loc[[0, 1, 3]], "some")
     assert path.read_text(encoding="utf-8") == "tree,height\noak,10\nelm,12\nyew,7\n"
+
+    path = _exported(tmp_path, trees.set_axis(pd.CategoricalIndex([5, 7, 8, 9])), "grouped")
+    assert path.read_text(encoding="utf-8") == "tree,height\noak,10\nelm,12\nash,9\nyew,7\n"
 
     path = _exported(tmp_path, trees.loc[[0, 1, 3]].set_axis(pd.Index(["a", "b", "d"])), "labelled")
     assert path.read_text(encoding="utf-8") == "index,tree,height\na,oak,10\nb,elm,12\nd,yew,7\n"

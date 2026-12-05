@@ -461,13 +461,15 @@ class IndexColumnsTest(ArrowRouteTestCase):
 
     def tables(self):
         """``{label: (frame, columns the page shows, table the next node
-        gets)}``. The row numbers that a selection leaves, an index with no
-        name of integers, are no column, and the next node gets the rows
-        numbered from 0."""
+        gets)}``. Row numbers, an index with no name whose labels are
+        integers, as a selection leaves them, are no column, whatever their
+        dtype, and the next node gets the rows numbered from 0. An index with
+        a name is a column, a ``RangeIndex`` too."""
         trips = self.trips()
         by_borough = trips.groupby("borough")[["n"]].sum()
         by_mode = trips.groupby(["borough", "mode"])[["n"]].sum()
         selection = trips.loc[[0, 1, 3]]
+        named_range = trips.rename_axis("trip")
         named_as_a_column = trips.set_index("borough", drop=False)[["borough", "n"]]
         empty_name = trips.set_index("borough").rename_axis("")[["n"]]
         return {
@@ -476,6 +478,13 @@ class IndexColumnsTest(ArrowRouteTestCase):
             "the index of a selection": (
                 selection, ["borough", "mode", "n"], selection.reset_index(drop=True),
             ),
+            "row numbers in a category": (
+                trips.set_axis(pd.CategoricalIndex([5, 7, 8, 9])), ["borough", "mode", "n"], trips,
+            ),
+            "row numbers as objects": (
+                trips.set_axis(pd.Index([5, 7, 8, 9], dtype=object)), ["borough", "mode", "n"], trips,
+            ),
+            "a named RangeIndex": (named_range, ["trip", "borough", "mode", "n"], named_range),
             "an index named as a column": (
                 named_as_a_column, ["level_0", "borough", "n"], named_as_a_column,
             ),

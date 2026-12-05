@@ -464,21 +464,22 @@ class TestATablesIndex(unittest.TestCase):
         """A selection whose index has a name keeps the labels of its rows,
         as pandas' ``to_parquet`` keeps them, so a next node that aligns on
         them (a column of another frame of the same rows, ``.loc``) reads
-        the same rows. The file keeps a ``RangeIndex`` as its start, stop,
-        step and name, with no column."""
+        the same rows. The index shows, as the file's first column, however
+        its rows are spaced: pandas 3 makes rows evenly apart a
+        ``RangeIndex``."""
+        named = TRIPS.rename_axis("trip")
         selections = {
-            "a named RangeIndex": (TRIPS.rename_axis("trip"), list(TRIPS.columns)),
-            "named rows not evenly apart": (
-                TRIPS.loc[[0, 1, 3]].rename_axis("trip"), ["trip", *TRIPS.columns],
-            ),
+            "a named RangeIndex": named,
+            "named rows evenly apart": named.iloc[::2],
+            "named rows not evenly apart": named.loc[[0, 1, 3]],
         }
-        for label, (frame, file_columns) in selections.items():
+        for label, frame in selections.items():
             with self.subTest(label):
                 restored, columns = self.stored(frame)
 
                 pd.testing.assert_frame_equal(restored, frame)
-                self.assertEqual(type(restored.index), type(frame.index))
-                self.assertEqual(columns, file_columns)
+                self.assertEqual(codec.index_column_names(frame), ["trip"])
+                self.assertEqual(columns, ["trip", *TRIPS.columns])
 
     def test_a_default_index_adds_no_column_and_no_key(self):
         """A ``RangeIndex`` from 0 by 1 with no name says nothing: the file
@@ -607,7 +608,7 @@ class TestATablesIndex(unittest.TestCase):
                 pd.Index(["x", "y"], name="__index_level_0__"), ["index", "n"],
             ),
             "a number": (pd.Index(["x", "y"], name=7), ["7", "n"]),
-            "a RangeIndex named with a number": (pd.RangeIndex(0, 2, name=7), ["n"]),
+            "a RangeIndex named with a number": (pd.RangeIndex(0, 2, name=7), ["7", "n"]),
         }
         for label, (index, columns) in cases.items():
             with self.subTest(label):
@@ -675,6 +676,12 @@ class TestATablesIndex(unittest.TestCase):
             "a named level": (frame.set_axis(pd.Index(["a", "b"], name="zone")), ["zone"]),
             "row numbers": (TRIPS.loc[[0, 1, 3]], []),
             "row numbers beside a column called Index": (frame.set_axis(pd.Index([5, 9])), []),
+            "row numbers in a category": (frame.set_axis(pd.CategoricalIndex([5, 9])), []),
+            "row numbers as objects": (frame.set_axis(pd.Index([5, 9], dtype=object)), []),
+            "a named RangeIndex": (frame.rename_axis("zone"), ["zone"]),
+            "a level named as a column in another case outside A to Z": (
+                pd.DataFrame({"strasse": [1, 2]}).set_axis(pd.Index(["a", "b"], name="Straße")), ["Straße"],
+            ),
             "an unnamed level": (frame[["n"]].set_axis(pd.Index(["a", "b"])), ["index"]),
             "an unnamed level beside a column called Index": (frame.set_axis(pd.Index(["x", "y"])), ["level_0"]),
             "unnamed levels": (
