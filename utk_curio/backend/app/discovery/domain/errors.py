@@ -53,6 +53,12 @@ class ProviderError(DiscoveryError):
     status = 502
 
 
+class NoResults(ProviderError):
+    """The portal answered a request for one entry with none: what a source's
+    ``check`` raises (``application/source_checks.py``) when its cheapest
+    request, which asks for one entry, gets an answer that holds none."""
+
+
 class CapabilityUnsupported(DiscoveryError):
     """The source's manifest does not declare the capability being asked for."""
 
