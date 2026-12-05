@@ -127,7 +127,8 @@ Nominatim and Hugging Face are asked through the address policy above, web
 search as the agents ask it, and the language models at the endpoints of
 `--llm-endpoint-file`. No check counts against a user's rate limit. GeoSampa's
 capabilities document is up to about 0.4 MB; the other answers are smaller. A
-local start sends none of these until its monitor page is first opened.
+start sends none of these until `/api/monitor` is first asked, as the monitor
+page does when opened.
 
 Rate limiting is per user, per source, and **in-process**; requests to buckets
 and repositories are not counted, and an OpenStreetMap download counts once. Under several
