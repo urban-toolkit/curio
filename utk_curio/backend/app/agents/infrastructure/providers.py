@@ -6,7 +6,7 @@ the plan's module-encapsulation memo). Callers resolve a :class:`ProviderConfig`
 (``provider_config.resolve_llm``: an LLM configuration, Curio's default, a
 pick of one of this Curio's models, or the guest configuration) and hand it
 to :func:`run_chat_turn`; they never
-import ``openai`` / ``anthropic`` / ``google.generativeai`` directly.
+import ``openai`` / ``anthropic`` / ``google.genai`` directly.
 
 A turn is typed (:class:`ChatTurn`), and a run loop takes one from
 :func:`run_chat_turn` or :func:`stream_chat_turn`. :func:`run_chat_completion`
@@ -85,6 +85,19 @@ refused or dropped connection, a 429, a 5xx other than a 504), never after a
 read waited out :data:`FIRST_CHUNK_S`, and nothing is sent again once the
 answer has begun.
 
+**A Gemini request.** Each is asked through a client of its own
+(:func:`_gemini_client`), made with the key of the configuration it runs on,
+so no request goes out on another's key, as one could when the SDK kept one
+client for the process. Each wait of a request is at most
+:data:`GEMINI_WAIT_S`, which the SDK also sends Google's server as the
+longest the request may take, and a listing's wait at most 20 s, as the
+other providers' listings wait. The SDK sends a request once: one Gemini's
+server turns down at once as busy (a 503) is sent again after each wait of
+:data:`_RESEND_WAITS_S` (:func:`_gemini_resent`), and nothing is sent again
+once its reply has begun. A prompt Gemini blocked raises
+:class:`ReplyWithheld`, and so does a whole turn Gemini stopped for another
+reason than the reply's end or the output cap.
+
 **A turn the output cap cut.** A turn carries its provider's stop reason
 (``ChatTurn.stop_reason``), on both paths: :func:`stream_chat_turn` writes it,
 once the stream has ended, into the ``finish`` dict its caller hands it, as
@@ -137,6 +150,7 @@ User-facing overview: ``docs/AGENT-CATALOG.md``.
 
 from __future__ import annotations
 
+import itertools
 import json
 import socket
 import threading
@@ -176,6 +190,13 @@ class ServerStoppedSending(RuntimeError):
     in the error a run answered."""
 
 
+class ReplyWithheld(RuntimeError):
+    """Gemini withheld the model's reply: it blocked the prompt, or it
+    stopped a whole turn for another reason than the reply's end or the
+    output cap, such as ``SAFETY`` or ``RECITATION``. The message names the
+    reason Gemini gave."""
+
+
 #: The stop reasons that say the model stopped because the turn reached its
 #: output cap: an OpenAI-compatible server's ``length``, Anthropic's
 #: ``max_tokens`` and Gemini's ``MAX_TOKENS`` (its finish reason's name).
@@ -201,6 +222,18 @@ _CONNECT_S = 5.0
 _RESEND_WAITS_S = (0.5, 1.0)
 #: The longest wait a server's ``retry-after`` may ask for: the SDK's own.
 _RETRY_AFTER_MAX_S = 60.0
+#: How long each wait of a Gemini request may be: the deadline the old SDK
+#: (google-generativeai) gave each request, and the limit Anthropic's SDK
+#: gives each of its own. Gemini's SDK has none of its own.
+GEMINI_WAIT_S = 600.0
+#: Where a Gemini request goes: the Gemini API's own address, in the version
+#: of its API the old SDK asked, named so no setting of the SDK's
+#: environment moves it.
+_GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/"
+_GEMINI_API_VERSION = "v1beta"
+#: The finish reasons a whole Gemini turn is taken with, by their names: none
+#: given, the reply's end, and the output cap. The old SDK raised on any other.
+_GEMINI_WHOLE_REASONS = frozenset({"", "FINISH_REASON_UNSPECIFIED", "STOP", "MAX_TOKENS"})
 
 #: The endpoints whose model was seen thinking in this process, and those
 #: whose server refused a request given room for it, each as
@@ -644,8 +677,9 @@ def _gemini_arguments(value, schema):
 
 
 def _plain(value):
-    """A protobuf map or list (Gemini's call arguments) as plain Python. A
-    number arrives as a float, so a whole one is read back as an int."""
+    """Gemini's call arguments as plain Python: each map and list in them
+    read through. Gemini keeps every number as a float, so a whole one is
+    read back as an int."""
     if isinstance(value, (str, bytes, bool)) or value is None:
         return value
     if isinstance(value, float):
@@ -659,9 +693,10 @@ def _plain(value):
 
 
 def _gemini_contents(messages: list) -> list:
-    """The conversation as Gemini contents: a call is a ``function_call`` part
-    of its model turn, and one turn's results are the ``function_response``
-    parts of the user turn that follows. Text turns are what they always were."""
+    """The conversation as Gemini contents: a text turn is one ``text``
+    part, a call is a ``function_call`` part of its model turn, and one
+    turn's results are the ``function_response`` parts of the user turn that
+    follows."""
     contents: list = []
     for m in _chat_messages(messages):
         if m.get("role") == "tool":
@@ -676,7 +711,7 @@ def _gemini_contents(messages: list) -> list:
             else:
                 contents.append({"role": "user", "parts": [part]})
         elif m.get("role") == "assistant" and m.get("tool_calls"):
-            parts: list = [m["content"]] if m.get("content") else []
+            parts: list = [{"text": m["content"]}] if m.get("content") else []
             parts.extend(
                 {"function_call": {"name": call["name"], "args": call.get("arguments") or {}}}
                 for call in m["tool_calls"]
@@ -684,20 +719,8 @@ def _gemini_contents(messages: list) -> list:
             contents.append({"role": "model", "parts": parts})
         else:
             role = "user" if m["role"] == "user" else "model"
-            contents.append({"role": role, "parts": [m["content"]]})
+            contents.append({"role": role, "parts": [{"text": m["content"]}]})
     return contents
-
-
-def _gemini_turn(messages: list):
-    """``(history, message)`` for a Gemini chat: every content but the last,
-    and the last as ``send_message`` takes it (its text, for a text turn)."""
-    contents = _gemini_contents(messages)
-    if not contents:
-        return [], ""
-    *history, last = contents
-    if len(last["parts"]) == 1 and isinstance(last["parts"][0], str):
-        return history, last["parts"][0]
-    return history, last
 
 
 def _anthropic_text(resp) -> str:
@@ -739,29 +762,116 @@ def _gemini_parts(response) -> list:
 
 
 def _gemini_text(response) -> str:
-    """The text parts of a Gemini reply. ``response.text`` raises when a part
-    is a function call, so the parts are read one by one when they are there.
-    It raises too on a reply with no part at all, such as one the cap cut
-    while the model still thought (Gemini 2.5 and later think, and their
-    thoughts count against the cap), which holds no text."""
-    parts = _gemini_parts(response)
-    if parts:
-        return "".join(getattr(part, "text", "") or "" for part in parts)
-    try:
-        return getattr(response, "text", "") or ""
-    except ValueError:
-        return ""
+    """The text of a Gemini reply: its parts' text, a call's part holding
+    none, and a part the model thought in left out, which a request that
+    asks for no thoughts never gets. A reply with no part, such as one the
+    cap cut while the model still thought (Gemini 2.5 and later think, and
+    their thoughts count against the cap), holds none."""
+    return "".join(
+        getattr(part, "text", "") or ""
+        for part in _gemini_parts(response)
+        if not getattr(part, "thought", False)
+    )
+
+
+def _reason_name(reason) -> str:
+    """A reason Gemini gives by its name (``MAX_TOKENS``): an enum, whose
+    text is not its name."""
+    return str(getattr(reason, "name", None) or reason)
 
 
 def _gemini_stop_reason(response) -> str:
     """The first candidate's finish reason by its name (``MAX_TOKENS``), or
-    "" when it names none. The reason is an enum whose text is its number, so
-    its name is read."""
+    "" when it names none."""
     candidates = getattr(response, "candidates", None) or []
     reason = getattr(candidates[0], "finish_reason", None) if candidates else None
     if reason is None:
         return ""
-    return str(getattr(reason, "name", None) or reason)
+    return _reason_name(reason)
+
+
+def _gemini_withheld(response, *, whole: bool) -> None:
+    """Raise :class:`ReplyWithheld` for a Gemini reply whose prompt Gemini
+    blocked (its prompt feedback names a block reason), or, for a whole
+    turn, one Gemini stopped for another reason than the reply's end or the
+    output cap (:data:`_GEMINI_WHOLE_REASONS`), as the old SDK raised for
+    both. A streamed turn's stop reason is its finish reason, whatever it
+    is, and only its first chunk says whether the prompt was blocked."""
+    feedback = getattr(response, "prompt_feedback", None)
+    blocked = getattr(feedback, "block_reason", None) if feedback is not None else None
+    if blocked is not None and _reason_name(blocked) not in ("", "BLOCKED_REASON_UNSPECIFIED"):
+        raise ReplyWithheld(agent_text.message("turn.prompt-blocked", reason=_reason_name(blocked)))
+    if whole:
+        reason = _gemini_stop_reason(response)
+        if reason not in _GEMINI_WHOLE_REASONS:
+            raise ReplyWithheld(agent_text.message("turn.reply-stopped", reason=reason))
+
+
+def _gemini_client(config: ProviderConfig, seconds: float):
+    """A client of Gemini's SDK (google-genai) for one request on *config*'s
+    key, to be closed once the request ends: the key goes in that request's
+    own header, never in its URL. Each wait of the request is at most
+    *seconds*. A configuration with no key sends one Google refuses, never
+    a key of the server's environment, which the SDK reads when given none.
+    The request goes to the Gemini API, never Vertex AI, at
+    :data:`_GEMINI_BASE_URL` in :data:`_GEMINI_API_VERSION`."""
+    from google import genai
+    from google.genai import types
+
+    return genai.Client(
+        api_key=(config.api_key or "").strip() or "no-key",
+        vertexai=False,
+        http_options=types.HttpOptions(
+            base_url=_GEMINI_BASE_URL, api_version=_GEMINI_API_VERSION, timeout=round(seconds * 1000),
+        ),
+    )
+
+
+def _gemini_config(messages: list, max_output_tokens, tools, tool_choice) -> dict:
+    """The config of a Gemini request: its system instruction, its output
+    cap, the tools it offers and how. The SDK calls none of the tools
+    itself, and sends the request once: a reply Gemini ends to be continued
+    is not asked for again in pieces (its automatic continuation)."""
+    config: dict = {"automatic_function_calling": {"disable": True}, "automatic_continuation": False}
+    system = _gemini_system(messages)
+    if system is not None:
+        config["system_instruction"] = system
+    if max_output_tokens:
+        config["max_output_tokens"] = max_output_tokens
+    if tools:
+        config["tools"] = _gemini_tools(tools)
+        config["tool_config"] = _gemini_tool_config(tool_choice)
+    return config
+
+
+def _gemini_resent(send, waits: tuple | None = None):
+    """What ``send()`` returns, sent again after each of *waits* (seconds,
+    :data:`_RESEND_WAITS_S` when None) while Gemini's server turns it down at
+    once as busy (a 503), as the old SDK sent such a request again. Nothing
+    else is sent again: not a request that waited out its time, nor one
+    whose reply has begun."""
+    from google.genai import errors
+
+    for wait in (*(_RESEND_WAITS_S if waits is None else waits), None):
+        try:
+            return send()
+        except errors.APIError as exc:
+            if wait is None or exc.code != 503:
+                raise
+        time.sleep(wait)
+    return None
+
+
+def _gemini_begun(stream):
+    """*stream*, a Gemini reply as the SDK streams it, once its first chunk
+    has come: the SDK sends the request when the stream is first read, so a
+    server that turns it down raises here, before anything is yielded, and
+    so does a prompt Gemini blocked (:func:`_gemini_withheld`)."""
+    first = next(stream, None)
+    if first is None:
+        return iter(())
+    _gemini_withheld(first, whole=False)
+    return itertools.chain((first,), stream)
 
 
 def _gemini_calls(response, tools: list | None) -> tuple:
@@ -1085,18 +1195,13 @@ def _one_turn(config, messages, max_output_tokens, usage_out, tools, tool_choice
             thinking=_anthropic_thinking(resp),
         )
     elif api_type == "gemini":
-        import google.generativeai as genai
-        genai.configure(api_key=config.api_key)
-        history, last = _gemini_turn(messages)
-        gen_model = genai.GenerativeModel(config.model, system_instruction=_gemini_system(messages))
-        chat = gen_model.start_chat(history=history)
-        send_kwargs = {}
-        if max_output_tokens:
-            send_kwargs["generation_config"] = {"max_output_tokens": max_output_tokens}
-        if tools:
-            send_kwargs["tools"] = _gemini_tools(tools)
-            send_kwargs["tool_config"] = _gemini_tool_config(tool_choice)
-        response = chat.send_message(last, **send_kwargs)
+        contents = _gemini_contents(messages)
+        asked = _gemini_config(messages, max_output_tokens, tools, tool_choice)
+        with _gemini_client(config, GEMINI_WAIT_S) as client:
+            response = _gemini_resent(
+                lambda: client.models.generate_content(model=config.model, contents=contents, config=asked)
+            )
+        _gemini_withheld(response, whole=True)
         _gemini_usage(usage_out, getattr(response, "usage_metadata", None))
         return ChatTurn(
             text=_gemini_text(response),
@@ -1500,30 +1605,26 @@ def _one_stream(config, messages, max_output_tokens, usage_out, tools, tool_choi
                 if tools:
                     yield from _anthropic_calls(final)
     elif api_type == "gemini":
-        import google.generativeai as genai
-        genai.configure(api_key=config.api_key)
-        history, last = _gemini_turn(messages)
-        gen_model = genai.GenerativeModel(config.model, system_instruction=_gemini_system(messages))
-        chat = gen_model.start_chat(history=history)
-        send_kwargs = {}
-        if max_output_tokens:
-            send_kwargs["generation_config"] = {"max_output_tokens": max_output_tokens}
-        if tools:
-            send_kwargs["tools"] = _gemini_tools(tools)
-            send_kwargs["tool_config"] = _gemini_tool_config(tool_choice)
-        last_chunk = None
+        contents = _gemini_contents(messages)
+        asked = _gemini_config(messages, max_output_tokens, tools, tool_choice)
         calls: list = []
         reason = ""
-        for chunk in chat.send_message(last, stream=True, **send_kwargs):
-            last_chunk = chunk
-            # The last chunk that names a finish reason has the turn's.
-            reason = _gemini_stop_reason(chunk) or reason
-            text = _gemini_text(chunk)
-            if text:
-                yield text
-            if tools:
-                calls.extend(_gemini_calls(chunk, tools))
-        _gemini_usage(usage_out, getattr(last_chunk, "usage_metadata", None))
+        # The client stays open while its stream is read, and closes it when
+        # its reader stops.
+        with _gemini_client(config, GEMINI_WAIT_S) as client:
+            chunks = _gemini_resent(lambda: _gemini_begun(
+                client.models.generate_content_stream(model=config.model, contents=contents, config=asked)
+            ))
+            for chunk in chunks:
+                # The usage a chunk reports counts every chunk before it.
+                _gemini_usage(usage_out, getattr(chunk, "usage_metadata", None))
+                # The last chunk that names a finish reason has the turn's.
+                reason = _gemini_stop_reason(chunk) or reason
+                text = _gemini_text(chunk)
+                if text:
+                    yield text
+                if tools:
+                    calls.extend(_gemini_calls(chunk, tools))
         finish["reason"] = reason
         yield from calls
     else:  # openai_compatible (default)
@@ -1664,21 +1765,20 @@ def list_provider_models(config: ProviderConfig) -> list[str]:
             )
 
         if api_type == "gemini":
-            import google.generativeai as genai
-
-            genai.configure(api_key=config.api_key)
             out: set[str] = set()
-            for m in genai.list_models():
-                methods = getattr(m, "supported_generation_methods", None) or []
-                # Embedding and tuning-only models are listed too, and offering
-                # one as the chat model produces a failure at the first agent
-                # run rather than here.
-                if "generateContent" not in methods:
-                    continue
-                name = getattr(m, "name", "") or ""
-                # The API returns "models/gemini-2.0-flash"; every other place
-                # in Curio names the bare id.
-                out.add(name.split("/", 1)[-1] if name.startswith("models/") else name)
+            with _gemini_client(config, 20.0) as client:
+                # Each page past the first is asked as the listing is read.
+                for m in _gemini_resent(client.models.list):
+                    methods = getattr(m, "supported_actions", None) or []
+                    # Embedding and tuning-only models are listed too, and offering
+                    # one as the chat model produces a failure at the first agent
+                    # run rather than here.
+                    if "generateContent" not in methods:
+                        continue
+                    name = getattr(m, "name", "") or ""
+                    # The API returns "models/gemini-2.0-flash"; every other place
+                    # in Curio names the bare id.
+                    out.add(name.split("/", 1)[-1] if name.startswith("models/") else name)
             return sorted(n for n in out if n)
 
         # openai_compatible (default), which also covers Ollama, vLLM, Groq, ...
@@ -1696,7 +1796,8 @@ def list_provider_models(config: ProviderConfig) -> list[str]:
 
 
 def _status_code_of(exc: Exception) -> int | None:
-    # ``code`` is where Gemini's errors keep it (google.api_core).
+    # ``code`` is where Gemini's errors keep it (google-genai's ``APIError``,
+    # whose ``status`` is a name).
     for attribute in ("status_code", "status", "http_status", "code"):
         value = getattr(exc, attribute, None)
         if isinstance(value, int):

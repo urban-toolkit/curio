@@ -137,34 +137,14 @@ class TestAnthropic:
 
 
 class TestGemini:
-    def test_dispatch_configures_and_sends_last_message(self, monkeypatch):
-        seen = {}
+    """Gemini through its own SDK, google-genai, over a mock transport
+    (``_support/gemini_transport.py``): what each request carries on the
+    wire."""
 
-        def _configure(api_key):
-            seen["api_key"] = api_key
+    def test_dispatch_sends_the_key_the_system_instruction_and_the_conversation(self, monkeypatch):
+        from utk_curio.backend.tests._support import gemini_transport as gemini
 
-        class FakeChat:
-            def send_message(self, msg):
-                seen["last"] = msg
-                return types.SimpleNamespace(text="gemini-reply")
-
-        class FakeModel:
-            def __init__(self, model, system_instruction=None):
-                seen["model"] = model
-                seen["system_instruction"] = system_instruction
-
-            def start_chat(self, history):
-                seen["history"] = history
-                return FakeChat()
-
-        fake = types.ModuleType("google.generativeai")
-        fake.configure = _configure
-        fake.GenerativeModel = FakeModel
-        google_pkg = types.ModuleType("google")
-        google_pkg.generativeai = fake
-        monkeypatch.setitem(sys.modules, "google", google_pkg)
-        monkeypatch.setitem(sys.modules, "google.generativeai", fake)
-
+        requests = gemini.send_to(monkeypatch, lambda request: gemini.answered(gemini.reply({"text": "gemini-reply"})))
         msgs = [
             {"role": "system", "content": "sys"},
             {"role": "user", "content": "first"},
@@ -173,15 +153,48 @@ class TestGemini:
         ]
         out = run_chat_completion(_cfg(api_type="gemini", api_key="gk", model="gemini-x"), msgs)
         assert out == "gemini-reply"
-        assert seen["api_key"] == "gk"
-        assert seen["model"] == "gemini-x"
-        assert seen["system_instruction"] == "sys"
-        assert seen["last"] == "last"
-        # history excludes the trailing user message and maps assistant->model
-        assert seen["history"] == [
-            {"role": "user", "parts": ["first"]},
-            {"role": "model", "parts": ["mid"]},
+        (request,) = requests
+        assert gemini.key(request) == "gk"
+        assert (request.method, str(request.url)) == (
+            "POST", "https://generativelanguage.googleapis.com/v1beta/models/gemini-x:generateContent")
+        sent = gemini.body(request)
+        assert sent["systemInstruction"]["parts"] == [{"text": "sys"}]
+        # The whole conversation, the assistant's turn as the model's.
+        assert sent["contents"] == [
+            {"role": "user", "parts": [{"text": "first"}]},
+            {"role": "model", "parts": [{"text": "mid"}]},
+            {"role": "user", "parts": [{"text": "last"}]},
         ]
+
+    def test_a_request_goes_out_on_its_key_in_its_header_alone(self, monkeypatch):
+        """The key is the request's ``x-goog-api-key`` header and nowhere
+        else: not in its URL, which errors and logs may print, nor in what it
+        sends."""
+        from utk_curio.backend.tests._support import gemini_transport as gemini
+
+        key = "key-that-stays-in-its-header"
+        requests = gemini.send_to(monkeypatch, lambda request: gemini.answered(gemini.reply({"text": "ok"})))
+        run_chat_completion(_cfg(api_type="gemini", api_key=key, model="gemini-x"),
+                            [{"role": "user", "content": "hi"}])
+        (request,) = requests
+        assert gemini.key(request) == key
+        assert key not in str(request.url) and "key" not in request.url.params
+        assert key not in request.content.decode("utf-8")
+        assert [name for name, value in request.headers.items() if key in value] == ["x-goog-api-key"]
+
+    def test_a_configuration_with_no_key_sends_none_of_the_servers(self, monkeypatch):
+        """A configuration with no key goes out on a key Google refuses,
+        never on one of the server's environment, which the SDK reads when
+        it is given none."""
+        from utk_curio.backend.tests._support import gemini_transport as gemini
+
+        monkeypatch.setenv("GOOGLE_API_KEY", "key-of-the-servers-environment")
+        monkeypatch.setenv("GEMINI_API_KEY", "key-of-the-servers-environment")
+        requests = gemini.send_to(monkeypatch, lambda request: gemini.answered(gemini.reply({"text": "ok"})))
+        run_chat_completion(_cfg(api_type="gemini", api_key="", model="gemini-x"),
+                            [{"role": "user", "content": "hi"}])
+        (request,) = requests
+        assert gemini.key(request) == "no-key"
 
 
 class TestProviderConfig:
@@ -535,36 +548,20 @@ class TestTheSystemTurnPerProvider:
         assert sink == {"inputTokens": 910, "outputTokens": 2, "cacheReadTokens": 0, "cacheWriteTokens": 900}
 
     def test_gemini_gets_a_list_of_system_instructions(self, monkeypatch):
-        seen = {}
+        from utk_curio.backend.tests._support import gemini_transport as gemini
 
-        class FakeChat:
-            def send_message(self, msg, **kwargs):
-                # A function-call part has no text; response.text would raise.
-                parts = [types.SimpleNamespace(text="he"), types.SimpleNamespace(text="", function_call=object()),
-                         types.SimpleNamespace(text="llo")]
-                return types.SimpleNamespace(
-                    candidates=[types.SimpleNamespace(content=types.SimpleNamespace(parts=parts))],
-                    usage_metadata=types.SimpleNamespace(prompt_token_count=50, candidates_token_count=3,
-                                                         cached_content_token_count=40),
-                )
-
-        class FakeModel:
-            def __init__(self, model, system_instruction=None):
-                seen["system_instruction"] = system_instruction
-            def start_chat(self, history):
-                return FakeChat()
-
-        fake = types.ModuleType("google.generativeai")
-        fake.configure = lambda api_key: None
-        fake.GenerativeModel = FakeModel
-        google_pkg = types.ModuleType("google")
-        google_pkg.generativeai = fake
-        monkeypatch.setitem(sys.modules, "google", google_pkg)
-        monkeypatch.setitem(sys.modules, "google.generativeai", fake)
+        requests = gemini.send_to(monkeypatch, lambda request: gemini.answered(gemini.reply(
+            # A function-call part has no text: the reply's text is the other parts'.
+            {"text": "he"}, {"functionCall": {"name": "node__read", "args": {}}}, {"text": "llo"},
+            usage={"promptTokenCount": 50, "candidatesTokenCount": 3, "cachedContentTokenCount": 40},
+        )))
         sink = {}
         turn = run_chat_turn(_cfg(api_type="gemini"), _slotted(), usage_out=sink)
         assert turn.text == "hello"
-        assert seen["system_instruction"] == ["PREAMBLE", "INSTRUCTION", "SETTINGS", "TOOLS", "ROSTER"]
+        (request,) = requests
+        assert gemini.body(request)["systemInstruction"]["parts"] == [
+            {"text": "PREAMBLE"}, {"text": "INSTRUCTION"}, {"text": "SETTINGS"}, {"text": "TOOLS"}, {"text": "ROSTER"},
+        ]
         assert sink == {"inputTokens": 50, "outputTokens": 3, "cacheReadTokens": 40}
 
     def test_an_openai_compatible_server_gets_one_joined_system_message(self, monkeypatch):
@@ -838,107 +835,85 @@ class TestNativeToolsOnAnthropic:
 
 
 class TestNativeToolsOnGemini:
-    def _fake(self, monkeypatch, parts):
-        seen = {}
-
-        class FakeChat:
-            def send_message(self, message, **kwargs):
-                seen["sent"], seen["send_kwargs"] = message, kwargs
-                return types.SimpleNamespace(
-                    candidates=[types.SimpleNamespace(content=types.SimpleNamespace(parts=parts))],
-                    usage_metadata=None,
-                )
-
-        class FakeModel:
-            def __init__(self, model, system_instruction=None):
-                pass
-
-            def start_chat(self, history):
-                seen["history"] = history
-                return FakeChat()
-
-        fake = types.ModuleType("google.generativeai")
-        fake.configure = lambda api_key: None
-        fake.GenerativeModel = FakeModel
-        google_pkg = types.ModuleType("google")
-        google_pkg.generativeai = fake
-        monkeypatch.setitem(sys.modules, "google", google_pkg)
-        monkeypatch.setitem(sys.modules, "google.generativeai", fake)
-        return seen
+    """Native tools on Gemini, through its own SDK over a mock transport
+    (``_support/gemini_transport.py``): the declarations, the calls and
+    their results as they go out on the wire, and the calls read back."""
 
     def test_declarations_calls_and_responses_in_gemini_shape(self, monkeypatch):
         from utk_curio.backend.app.agents.infrastructure.providers import run_chat_turn
+        from utk_curio.backend.tests._support import gemini_transport as gemini
 
-        call = types.SimpleNamespace(name="delegate", args={
-            "capability": "node.content.generate", "inputs": '{"intent": "load", "rows": 3.0}'})
-        parts = [types.SimpleNamespace(text="Delegating.", function_call=None),
-                 types.SimpleNamespace(text="", function_call=call)]
-        seen = self._fake(monkeypatch, parts)
+        requests = gemini.send_to(monkeypatch, lambda request: gemini.answered(gemini.reply(
+            {"text": "Delegating."},
+            {"functionCall": {"name": "delegate", "args": {
+                "capability": "node.content.generate", "inputs": '{"intent": "load", "rows": 3.0}'}}},
+        )))
         turn = run_chat_turn(_cfg(api_type="gemini"), _NATIVE_ROUND, tools=_TOOLS, tool_choice="none")
-        (declarations,) = seen["send_kwargs"]["tools"]
-        delegate = declarations["function_declarations"][1]["parameters"]
+        (request,) = requests
+        sent = gemini.body(request)
+        (declarations,) = sent["tools"]
+        delegate = declarations["functionDeclarations"][1]["parameters"]
         # Gemini has no open objects: inputs is offered as a JSON string.
-        assert delegate["properties"]["inputs"]["type"] == "string"
+        assert delegate["properties"]["inputs"]["type"] == "STRING"
         assert delegate["properties"]["capability"] == {
-            "type": "string", "enum": ["node.content.generate"], "format": "enum"}
-        assert seen["send_kwargs"]["tool_config"] == {"function_calling_config": {"mode": "NONE"}}
-        assert seen["history"][-1] == {"role": "model", "parts": ["Reading.",
-            {"function_call": {"name": "node__read", "args": {"nodeId": "n1"}}},
-            {"function_call": {"name": "delegate", "args": {"capability": "node.content.generate"}}}]}
-        assert seen["sent"] == {"role": "user", "parts": [
-            {"function_response": {"name": "node__read", "response": {"result": '{"id": "n1"}'}}},
-            {"function_response": {"name": "delegate", "response": {"error": "not run"}}}]}
+            "type": "STRING", "enum": ["node.content.generate"], "format": "enum"}
+        assert sent["toolConfig"] == {"functionCallingConfig": {"mode": "NONE"}}
+        assert sent["contents"][-2] == {"role": "model", "parts": [{"text": "Reading."},
+            {"functionCall": {"name": "node__read", "args": {"nodeId": "n1"}}},
+            {"functionCall": {"name": "delegate", "args": {"capability": "node.content.generate"}}}]}
+        assert sent["contents"][-1] == {"role": "user", "parts": [
+            {"functionResponse": {"name": "node__read", "response": {"result": '{"id": "n1"}'}}},
+            {"functionResponse": {"name": "delegate", "response": {"error": "not run"}}}]}
         (made,) = turn.tool_calls
         assert turn.text == "Delegating."
         assert (made.name, made.arguments) == (
             "delegate", {"capability": "node.content.generate", "inputs": {"intent": "load", "rows": 3}})
 
-    def test_the_sdk_takes_the_declarations_and_the_conversation(self):
-        """The real SDK's conversion, offline: every tool the registry offers,
-        and a native round, become its protos without complaint."""
-        content_types = pytest.importorskip("google.generativeai.types.content_types")
-        from utk_curio.backend.app.agents.infrastructure import providers
+    def test_the_sdk_takes_every_declaration_and_the_conversation(self, monkeypatch):
+        """The real SDK, offline: every tool the registry offers, and a
+        native round, go out on the wire without complaint, each tool a
+        declaration of its own."""
         from utk_curio.backend.app.agents.application import tools
+        from utk_curio.backend.app.agents.infrastructure.providers import run_chat_turn
+        from utk_curio.backend.tests._support import gemini_transport as gemini
 
+        requests = gemini.send_to(monkeypatch, lambda request: gemini.answered(gemini.reply({"text": "ok"})))
         specs = tools.native_tools(list(tools.REGISTRY), ["node.content.generate"])
-        content_types._make_tools(providers._gemini_tools(specs))
-        history, last = providers._gemini_turn(_NATIVE_ROUND)
-        content_types.to_contents(history)
-        content_types.to_content(last)
-        content_types.to_tool_config(providers._gemini_tool_config("none"))
+        turn = run_chat_turn(_cfg(api_type="gemini"), _NATIVE_ROUND, tools=specs, tool_choice="none")
+        assert turn.text == "ok"
+        (request,) = requests
+        sent = gemini.body(request)
+        (declarations,) = sent["tools"]
+        assert [d["name"] for d in declarations["functionDeclarations"]] == [spec["name"] for spec in specs]
+        assert [content["role"] for content in sent["contents"]] == ["user", "model", "user"]
+        assert sent["toolConfig"] == {"functionCallingConfig": {"mode": "NONE"}}
 
     def test_a_refusal_is_read_from_the_code_gemini_errors_carry(self, monkeypatch):
         from utk_curio.backend.app.agents.infrastructure.providers import (
             NativeToolsRefused,
             run_chat_turn,
+            stream_chat_turn,
         )
+        from utk_curio.backend.tests._support import gemini_transport as gemini
 
-        class InvalidArgument(Exception):
-            code = 400
-
-        class FakeChat:
-            def send_message(self, message, **kwargs):
-                raise InvalidArgument("function calling is not enabled")
-
-        fake = types.ModuleType("google.generativeai")
-        fake.configure = lambda api_key: None
-        fake.GenerativeModel = lambda model, system_instruction=None: types.SimpleNamespace(
-            start_chat=lambda history: FakeChat())
-        google_pkg = types.ModuleType("google")
-        google_pkg.generativeai = fake
-        monkeypatch.setitem(sys.modules, "google", google_pkg)
-        monkeypatch.setitem(sys.modules, "google.generativeai", fake)
-        with pytest.raises(NativeToolsRefused):
-            run_chat_turn(_cfg(api_type="gemini"), [{"role": "user", "content": "go"}], tools=_TOOLS)
+        gemini.send_to(monkeypatch, lambda request: gemini.refused(
+            400, "INVALID_ARGUMENT", "Function calling is not enabled for this model."))
+        go = [{"role": "user", "content": "go"}]
+        with pytest.raises(NativeToolsRefused, match="Function calling is not enabled"):
+            run_chat_turn(_cfg(api_type="gemini"), go, tools=_TOOLS)
+        with pytest.raises(NativeToolsRefused, match="Function calling is not enabled"):
+            list(stream_chat_turn(_cfg(api_type="gemini"), go, tools=_TOOLS))
 
 
 class TestTheRealSDKs:
-    """The OpenAI and Anthropic SDKs themselves, over a mock HTTP transport:
-    they serialize the request this module builds and parse the endpoint's
-    answer into their own types, streamed tool calls included. The transport
-    comes from the HTTP library the installed SDK is built on (``httpx2``),
-    read off its client class. Both SDKs are Curio's requirements, so a missing
-    one fails here rather than passing unseen."""
+    """The OpenAI, Anthropic and Gemini SDKs themselves, over a mock HTTP
+    transport: they serialize the request this module builds and parse the
+    endpoint's answer into their own types, streamed tool calls included. The
+    transport comes from the HTTP library the installed SDK is built on
+    (``httpx2``), read off its client class for OpenAI's and Anthropic's, and
+    put in Gemini's clients by ``_support/gemini_transport.py``. The three SDKs
+    are Curio's requirements, so a missing one fails here rather than passing
+    unseen."""
 
     @staticmethod
     def _http(sdk_name: str):
@@ -1160,6 +1135,160 @@ class TestTheRealSDKs:
             run_chat_turn(_cfg(api_type="anthropic"), [{"role": "user", "content": "go"}], tools=_TOOLS)
         with pytest.raises(NativeToolsRefused, match="bad schema"):
             list(stream_chat_turn(_cfg(api_type="anthropic"), [{"role": "user", "content": "go"}], tools=_TOOLS))
+
+    #: How long each wait of a Gemini request lasts at most, per phase, as
+    #: the request carries it to its transport: a turn's, and a listing's.
+    _GEMINI_TURN_WAITS = dict.fromkeys(("connect", "read", "write", "pool"), 600.0)
+    _GEMINI_LISTING_WAITS = dict.fromkeys(("connect", "read", "write", "pool"), 20.0)
+
+    def test_gemini_a_listing_of_two_pages_on_its_key_within_its_limit(self, monkeypatch):
+        """Gemini's listing goes out on its own key, each page asked as the
+        listing is read, every wait at most 20 s, as the other providers'
+        listings wait, which Google's server is told too. A model that cannot
+        chat is left out."""
+        from utk_curio.backend.app.agents.infrastructure.providers import list_provider_models
+        from utk_curio.backend.tests._support import gemini_transport as gemini
+
+        pages = iter([
+            gemini.listing(("models/gemini-2.0-flash", ["generateContent", "countTokens"]),
+                           ("models/text-embedding-004", ["embedContent"]), next_page="page-2"),
+            gemini.listing(("models/gemini-2.5-pro", ["generateContent"])),
+        ])
+        requests = gemini.send_to(monkeypatch, lambda request: next(pages))
+        assert list_provider_models(_cfg(api_type="gemini", api_key="listing-key")) == [
+            "gemini-2.0-flash", "gemini-2.5-pro"]
+        assert [(r.method, r.url.path, r.url.params.get("pageToken")) for r in requests] == [
+            ("GET", "/v1beta/models", None), ("GET", "/v1beta/models", "page-2")]
+        for request in requests:
+            assert gemini.key(request) == "listing-key"
+            assert request.extensions["timeout"] == self._GEMINI_LISTING_WAITS
+            assert request.headers["x-server-timeout"] == "20"
+
+    def test_gemini_a_listing_that_waits_out_its_limit_ends(self, monkeypatch):
+        """A listing whose wait ran out ends with the reason, asked once:
+        nothing that waited out its time is sent again."""
+        from utk_curio.backend.app.agents.infrastructure.providers import (
+            ModelListingUnavailable,
+            list_provider_models,
+        )
+        from utk_curio.backend.tests._support import gemini_transport as gemini
+
+        def silent(request):
+            raise gemini.http().ReadTimeout("the listing timed out", request=request)
+
+        requests = gemini.send_to(monkeypatch, silent)
+        with pytest.raises(ModelListingUnavailable, match="the listing timed out"):
+            list_provider_models(_cfg(api_type="gemini", api_key="listing-key"))
+        assert len(requests) == 1
+
+    def test_gemini_a_call_and_a_native_round(self, monkeypatch):
+        from utk_curio.backend.app.agents.infrastructure.providers import run_chat_turn
+        from utk_curio.backend.tests._support import gemini_transport as gemini
+
+        requests = gemini.send_to(monkeypatch, lambda request: gemini.answered(gemini.reply(
+            {"text": "Reading."}, {"functionCall": {"name": "node__read", "args": {"nodeId": "n1"}}},
+            usage={"promptTokenCount": 10, "candidatesTokenCount": 5},
+        )))
+        sink: dict = {}
+        turn = run_chat_turn(_cfg(api_type="gemini", model="gemini-x"), _NATIVE_ROUND, usage_out=sink, tools=_TOOLS)
+        (call,) = turn.tool_calls
+        assert (turn.text, call.name, call.arguments) == ("Reading.", "node__read", {"nodeId": "n1"})
+        assert (turn.stop_reason, sink) == ("STOP", {"inputTokens": 10, "outputTokens": 5})
+        (request,) = requests
+        assert request.url.path == "/v1beta/models/gemini-x:generateContent"
+        sent = gemini.body(request)
+        assert sent["toolConfig"] == {"functionCallingConfig": {"mode": "AUTO"}}
+        assert [d["name"] for d in sent["tools"][0]["functionDeclarations"]] == ["node__read", "delegate"]
+        assert [content["role"] for content in sent["contents"]] == ["user", "model", "user"]
+        assert request.extensions["timeout"] == self._GEMINI_TURN_WAITS
+        assert request.headers["x-server-timeout"] == "600"
+
+    def test_gemini_a_streamed_call(self, monkeypatch):
+        from utk_curio.backend.app.agents.infrastructure.providers import (
+            ToolCall,
+            stream_chat_turn,
+        )
+        from utk_curio.backend.tests._support import gemini_transport as gemini
+
+        requests = gemini.send_to(monkeypatch, lambda request: gemini.stream_of(
+            gemini.reply({"text": "Read"}, finish=None),
+            gemini.reply({"text": "ing."}, {"functionCall": {"name": "node__read", "args": {"nodeId": "n1"}}},
+                         usage={"promptTokenCount": 12, "candidatesTokenCount": 5}),
+        ))
+        sink: dict = {}
+        finish: dict = {}
+        events = list(stream_chat_turn(_cfg(api_type="gemini", model="gemini-x"),
+                                       [{"role": "user", "content": "go"}],
+                                       usage_out=sink, tools=_TOOLS, finish=finish))
+        text, (call,) = events[:2], events[2:]
+        assert text == ["Read", "ing."]
+        assert isinstance(call, ToolCall) and (call.name, call.arguments) == ("node__read", {"nodeId": "n1"})
+        assert (finish.get("reason"), sink) == ("STOP", {"inputTokens": 12, "outputTokens": 5})
+        (request,) = requests
+        assert (request.url.path, request.url.params.get("alt")) == (
+            "/v1beta/models/gemini-x:streamGenerateContent", "sse")
+        assert request.extensions["timeout"] == self._GEMINI_TURN_WAITS
+        assert request.headers["x-server-timeout"] == "600"
+
+    def test_gemini_a_busy_server_is_asked_again_twice_at_most(self, monkeypatch):
+        """A request Gemini's server turns down at once as busy (a 503) is
+        sent again after each of the module's resend waits, as the old SDK
+        sent it again; a stream is too, before anything of it was read."""
+        from google.genai import errors
+
+        from utk_curio.backend.app.agents.infrastructure import providers
+        from utk_curio.backend.tests._support import gemini_transport as gemini
+
+        monkeypatch.setattr(providers, "_RESEND_WAITS_S", (0.0, 0.0))
+        busy = gemini.refused(503, "UNAVAILABLE", "The model is overloaded.")
+        answers = iter([
+            busy, gemini.answered(gemini.reply({"text": "whole"})),
+            busy, gemini.stream_of(gemini.reply({"text": "streamed"})),
+            busy, busy, busy,
+        ])
+        requests = gemini.send_to(monkeypatch, lambda request: next(answers))
+        cfg = _cfg(api_type="gemini")
+        go = [{"role": "user", "content": "go"}]
+        assert providers.run_chat_turn(cfg, go).text == "whole"
+        assert list(providers.stream_chat_turn(cfg, go)) == ["streamed"]
+        with pytest.raises(errors.ServerError, match="overloaded"):
+            providers.run_chat_turn(cfg, go)
+        assert len(requests) == 7
+
+    def test_gemini_a_blocked_prompt_or_a_stopped_reply_is_withheld(self, monkeypatch):
+        """A prompt Gemini blocked raises, whole or streamed, naming the
+        reason; so does a whole turn Gemini stopped for another reason than
+        the reply's end or the cap. A streamed turn ends with the reason
+        Gemini gave."""
+        from utk_curio.backend.app.agents.domain import agent_text
+        from utk_curio.backend.app.agents.infrastructure.providers import (
+            ReplyWithheld,
+            run_chat_turn,
+            stream_chat_turn,
+        )
+        from utk_curio.backend.tests._support import gemini_transport as gemini
+
+        answers = iter([
+            gemini.answered(gemini.reply(blocked="PROHIBITED_CONTENT")),
+            gemini.stream_of(gemini.reply(blocked="SAFETY")),
+            gemini.answered(gemini.reply(finish="SAFETY")),
+            gemini.stream_of(gemini.reply({"text": "par"}, finish=None), gemini.reply(finish="SAFETY")),
+        ])
+        gemini.send_to(monkeypatch, lambda request: next(answers))
+        cfg = _cfg(api_type="gemini")
+        go = [{"role": "user", "content": "go"}]
+        with pytest.raises(ReplyWithheld) as withheld:
+            run_chat_turn(cfg, go)
+        assert str(withheld.value) == agent_text.message("turn.prompt-blocked", reason="PROHIBITED_CONTENT")
+        with pytest.raises(ReplyWithheld) as withheld:
+            list(stream_chat_turn(cfg, go))
+        assert str(withheld.value) == agent_text.message("turn.prompt-blocked", reason="SAFETY")
+        with pytest.raises(ReplyWithheld) as withheld:
+            run_chat_turn(cfg, go)
+        assert str(withheld.value) == agent_text.message("turn.reply-stopped", reason="SAFETY")
+        finish: dict = {}
+        assert list(stream_chat_turn(cfg, go, finish=finish)) == ["par"]
+        assert finish.get("reason") == "SAFETY"
 
 
 # --- Reply schemas -----------------------------------------------------------

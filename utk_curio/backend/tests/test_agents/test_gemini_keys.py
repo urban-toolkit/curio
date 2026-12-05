@@ -30,72 +30,24 @@ _WAIT_S = 30.0
 
 
 def _send_through_a_fake_transport(monkeypatch, sent: list, after_the_key_is_set) -> None:
-    """Gemini's SDK, google-generativeai, over a fake of its GAPIC transport.
+    """Gemini's SDK, google-genai, over a mock of the HTTP transport it
+    sends through (``_support/gemini_transport.py``).
 
     Each request appends ``(what it asks, the key it goes out on)`` to
-    *sent*. The key is the header the transport's credentials put on the
-    request, as the gRPC transport puts it on the wire (``x-goog-api-key``).
-    *after_the_key_is_set* runs after each ``genai.configure``, where a
-    request sets its key."""
-    import google.generativeai as genai
-    from google.ai import generativelanguage as glm
-    from google.ai.generativelanguage_v1beta.services.generative_service import GenerativeServiceClient
-    from google.ai.generativelanguage_v1beta.services.model_service import ModelServiceClient
-    from google.generativeai import client as sdk_client
+    *sent*. The key is the header the request leaves the SDK with
+    (``x-goog-api-key``). *after_the_key_is_set* runs each time a client is
+    made, where a request sets its key."""
+    from utk_curio.backend.tests._support import gemini_transport as gemini
 
-    def reply():
-        return glm.GenerateContentResponse(candidates=[glm.Candidate(
-            content=glm.Content(role="model", parts=[glm.Part(text="ok")]),
-            finish_reason=glm.Candidate.FinishReason.STOP)])
+    def answer(request):
+        if request.method == "GET":
+            sent.append(("list models", gemini.key(request)))
+            return gemini.listing(("models/gemini-x", ["generateContent"]))
+        sent.append((gemini.body(request)["contents"][-1]["parts"][0]["text"], gemini.key(request)))
+        ok = gemini.reply({"text": "ok"})
+        return gemini.stream_of(ok) if gemini.streamed(request) else gemini.answered(ok)
 
-    class Transport:
-        """What a GAPIC client sends each call through, made with the
-        client's credentials (the key a request set, as the SDK made them)."""
-
-        def __init__(self, *, credentials=None, host="", **_settings):
-            self._credentials = credentials
-            self._host = host
-            self._wrapped_methods = {
-                self.generate_content: self.generate_content,
-                self.stream_generate_content: self.stream_generate_content,
-                self.list_models: self.list_models,
-            }
-
-        def _key(self):
-            headers: dict = {}
-            self._credentials.before_request(None, "POST", f"https://{self._host}", headers)
-            return headers.get("x-goog-api-key")
-
-        def generate_content(self, request, **_call):
-            sent.append((list(request.contents)[-1].parts[0].text, self._key()))
-            return reply()
-
-        def stream_generate_content(self, request, **_call):
-            sent.append((list(request.contents)[-1].parts[0].text, self._key()))
-            return iter([reply()])
-
-        def list_models(self, request, **_call):
-            sent.append(("list models", self._key()))
-            return glm.ListModelsResponse(models=[glm.Model(
-                name="models/gemini-x", supported_generation_methods=["generateContent"])])
-
-    def transport_class(cls, label=None):
-        return Transport
-
-    monkeypatch.setattr(GenerativeServiceClient, "get_transport_class", classmethod(transport_class))
-    monkeypatch.setattr(ModelServiceClient, "get_transport_class", classmethod(transport_class))
-    # The SDK's one client of the process, as each test starts and back after it.
-    manager = sdk_client._client_manager
-    monkeypatch.setattr(manager, "clients", {})
-    monkeypatch.setattr(manager, "client_config", {})
-    monkeypatch.setattr(manager, "default_metadata", getattr(manager, "default_metadata", ()))
-    configure = genai.configure
-
-    def configured(**settings):
-        configure(**settings)
-        after_the_key_is_set()
-
-    monkeypatch.setattr(genai, "configure", configured)
+    gemini.send_to(monkeypatch, answer, after_made=after_the_key_is_set)
 
 
 def _ask(kind: str, key: str, prompt: str):
