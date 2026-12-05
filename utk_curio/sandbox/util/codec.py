@@ -1089,7 +1089,8 @@ def _arrow_typed_columns(frame):
       pandas' ``to_parquet`` stores it. DuckDB refuses both types, so such
       a table failed to store with "Data type 'period[M]' not recognized".
       An interval whose ends DuckDB does not write back in their type
-      (:func:`_duckdb_keeps`), such as durations, goes as the text of each
+      (:func:`_duckdb_keeps`), such as durations, or that pyarrow cannot
+      convert, such as zoned times on pyarrow 24, goes as the text of each
       interval, as an index level of intervals does.
 
     So every pyarrow read of the file gives these types back, the Arrow

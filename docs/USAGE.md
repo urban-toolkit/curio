@@ -458,7 +458,8 @@ has one header row, with the names that the table shows.
 A column of periods (`dt.to_period('M')`) reads back as periods. A column of
 intervals of numbers, or of times in milliseconds, microseconds or nanoseconds,
 reads back as intervals. A column of intervals of times in seconds, of zoned
-times in milliseconds or of durations reads back as the text of each interval.
+times in milliseconds or of durations reads back as the text of each interval,
+and so does one of zoned times in any unit with pyarrow 24.
 The table, the map's GeoJSON and a JavaScript node show the text of each
 period and interval, such as `2024-01` or `(0, 2]`, and a missing one as
 `null`.
