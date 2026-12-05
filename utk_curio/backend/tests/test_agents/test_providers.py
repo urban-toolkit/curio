@@ -1566,6 +1566,36 @@ class TestTheRealSDKs:
         assert pieces == ["par"]
         assert finish == {}
 
+    def test_gemini_a_stream_that_ends_with_no_finish_reason_was_cut_short(self, monkeypatch):
+        """A Gemini stream whose pieces name no finish reason ended before the
+        model finished, as when a proxy before the server ends a long request:
+        it raises :class:`ReplyCutShort` after its last piece, as an
+        OpenAI-compatible stream does, and the turn does not end as a whole
+        one. A finish reason the API leaves unspecified is none."""
+        from utk_curio.backend.app.agents.infrastructure.providers import (
+            ReplyCutShort,
+            stream_chat_turn,
+        )
+        from utk_curio.backend.tests._support import gemini_transport as gemini
+
+        answers = iter([
+            gemini.stream_of(gemini.reply({"text": "par"}, finish=None),
+                             gemini.reply({"text": "t"}, finish=None)),
+            gemini.stream_of(gemini.reply({"text": "par"}, finish=None),
+                             gemini.reply({"text": "t"}, finish="FINISH_REASON_UNSPECIFIED")),
+        ])
+        gemini.send_to(monkeypatch, lambda request: next(answers))
+        cfg = _cfg(api_type="gemini")
+        go = [{"role": "user", "content": "go"}]
+        for _ending in ("no finish reason", "an unspecified one"):
+            pieces: list = []
+            finish: dict = {}
+            with pytest.raises(ReplyCutShort):
+                for piece in stream_chat_turn(cfg, go, finish=finish):
+                    pieces.append(piece)
+            assert pieces == ["par", "t"], _ending
+            assert finish == {}, _ending
+
 
 # --- Reply schemas -----------------------------------------------------------
 
