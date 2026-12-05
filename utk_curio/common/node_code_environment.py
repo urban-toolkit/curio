@@ -3,9 +3,11 @@
 (:data:`NOT_FOR_NODE_CODE` and ``llm_endpoint.BACKEND_ONLY_VARIABLES``).
 
 Shared by the launcher (``cli/services.py``), which starts the sandbox server
-with :data:`NODE_CODE_ENVIRONMENT`, and the sandbox, which starts the zygote,
-whose environment every isolated child inherits, and each JavaScript run's
-Node in the environment :func:`for_node_code` makes of its own.
+with :data:`NODE_CODE_ENVIRONMENT`, and the sandbox, whose server sets it in
+its own environment as it starts, however it is started
+(``sandbox/server.py``), and which starts the zygote, whose environment every
+isolated child inherits, and each JavaScript run's Node in the environment
+:func:`for_node_code` makes of its own.
 """
 
 from __future__ import annotations
@@ -20,8 +22,9 @@ from utk_curio.common.llm_endpoint import BACKEND_ONLY_VARIABLES
 NOT_FOR_NODE_CODE = ("CURIO_SANDBOX_TOKEN",)
 
 #: What every process node code runs in starts with, whatever the environment
-#: it starts from held: the sandbox server, as the launcher starts it
-#: (``cli/services.py``), and through :func:`for_node_code` the zygote, which
+#: it starts from held: the sandbox server, which the launcher starts with it
+#: (``cli/services.py``) and which sets it as it starts, started by hand too
+#: (``sandbox/server.py``), and through :func:`for_node_code` the zygote, which
 #: every isolated child inherits its environment from, and a JavaScript run's
 #: Node. Not a setting.
 #:

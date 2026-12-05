@@ -1533,9 +1533,11 @@ The sandbox runs as a separate Flask process. It:
   the budget, since it runs no node code
   (`sandbox/isolation/lifecycle.py::backend_server_environment`).
 - Starts with `USE_HUB_KERNELS=NO`, as its zygote, and so every isolated child,
-  and each JavaScript run's Node do, whatever the launcher's environment held
+  and each JavaScript run's Node do, whatever the environment it was started in
+  held, the launcher's or, started by hand, a shell's
   (`common/node_code_environment.py::NODE_CODE_ENVIRONMENT`, which
-  `cli/services.py::start_sandbox` and `for_node_code` apply). Transformers 5.25
+  `cli/services.py::start_sandbox`, the server itself as it starts
+  (`sandbox/server.py`) and `for_node_code` apply). Transformers 5.25
   and later kernelize a model as they load it unless that says not to: for a
   model on a GPU they fetch compiled kernels from the Hugging Face Hub and run
   them. With it off Transformers fetches no kernel for a model's layers as it
