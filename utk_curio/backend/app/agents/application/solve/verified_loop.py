@@ -132,10 +132,8 @@ class VerifiedRounds:
         recorded_failure=None,
         node_budget_s=None,
         budget_stop="budget",
-        carry_forward=None,
-        result_summary_fn=None,
-        acting_user=None,
-        artifact_session: str | None = None,
+        carry_forward=None, result_summary_fn=None,
+        acting_user=None, artifact_session: str | None = None,
         download_failures: dict | None = None,
         start_source: str = "current content", stopped=None,
     ):
@@ -157,11 +155,9 @@ class VerifiedRounds:
         # its run, which no round downloads again (``left_out_files.keeping``).
         self.download_failures = download_failures
         self.exec_user_key = exec_user_key
-        # #485: the account's User row, captured in the request; validation
-        # runs on a thread of its own, where the request's user is gone.
+        # #485: the account's User row and the asker's session, captured in the
+        # request; validation runs on a thread of its own, where the request is gone.
         self.acting_user = acting_user
-        # The session of whoever asked, captured in the request beside the
-        # account: every round's run carries it, as Run node's do.
         self.artifact_session = artifact_session
         self.secrets_fn = secrets_fn
         self.prior_outputs_fn = prior_outputs_fn
