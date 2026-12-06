@@ -1649,6 +1649,30 @@ class TestSameBatchReuse:
         assert outcome["attempts"][0]["reuseRetried"] is True
         assert "reusedNodes" not in outcome["attempts"][0]  # the counted result ran whole
 
+    def test_a_retried_slice_carries_the_askers_session(self, app, tmp_curio):
+        """When a reused output is gone, the round runs its whole slice again:
+        the first attempt's run and both runs of the retry carry the asker's
+        session, as Run node's do."""
+        node_t, spec = self._chain()
+        calls: list[dict] = []
+
+        def _exec(endpoint, payload):
+            calls.append(payload)
+            if payload["file_path"] == "art-gone":
+                return {"stdout": [], "stderr": "KeyError: artifact 'art-gone' could not be loaded",
+                        "output": {"path": "", "dataType": "str"}}
+            return {"stdout": [], "stderr": "", "output": {"path": "art-x", "dataType": "dataframe"}}
+
+        _, outcome, _ = _rounds(
+            app, node_t, replies=["df = input_0[0]\nreturn df.describe()"], exec_fn=_exec, spec=spec,
+            prior_outputs_fn=lambda: {"a": {"path": "art-gone", "dataType": "dataframe"}},
+            artifact_session="tok",
+        )
+        assert outcome["verdict"] == "pass" and outcome["attempts"][0]["reuseRetried"] is True
+        # The target alone against the vanished output, then the whole slice.
+        assert [c["file_path"] for c in calls] == ["art-gone", "", "art-x"]
+        assert [c.get("session_id") for c in calls] == ["tok", "tok", "tok"]
+
     def test_a_real_failure_with_reuse_is_the_candidates_own(self, app, tmp_curio):
         node_t, spec = self._chain()
         exec_fn = _Exec(fail_markers=("bad_stats",), stderr="NameError: bad_stats")
