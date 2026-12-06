@@ -68,11 +68,15 @@ def make_json_safe(obj):
     return obj  # Fallback for str, bool, etc.
 
 def safe_json_loads(val):
+    """*val* parsed as JSON when it is text that starts with ``{``, past its
+    white space, and is JSON, else *val* itself. Text that starts with ``{``
+    and is no JSON, such as a template, stays as it is, and nothing is
+    printed for it: a table can hold it in thousands of cells."""
     try:
         if isinstance(val, str) and val.strip().startswith('{'):
             return json.loads(val)
-    except Exception as e:
-        print("Exception in safe_json_loads", e)
+    except Exception:  # noqa: BLE001 - text that is no JSON stays as it is
+        return val
     return val
 
 def active_geometry_name(frame):
