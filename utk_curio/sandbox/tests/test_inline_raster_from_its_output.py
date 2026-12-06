@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import textwrap
 from pathlib import Path
 
@@ -329,17 +330,25 @@ def test_an_isolated_run_refuses_an_output_whose_value_holds_a_raster_by_its_nam
 def test_an_isolated_run_reads_a_raster_held_inline_from_the_file_staged_for_it(workspace, scratch):
     """The raster an inline element holds is read from the file staged for it
     in the run's scratch directory, which its envelope names
-    (``staging._stage_inline``)."""
+    (``staging._stage_inline``); an envelope that names no file staged there
+    fails the input."""
     from utk_curio.sandbox.isolation import child
 
-    (scratch / "in_0.json").write_text(json.dumps({"dataType": "raster", "data": NAME}), encoding="utf-8")
+    _raster(scratch, "dem.tif", 4).close()
+    for slot, data in (("in_0", NAME), ("in_1", "dem.tif")):
+        (scratch / f"{slot}.json").write_text(json.dumps({"dataType": "raster", "data": data}), encoding="utf-8")
 
     with _opened() as opened:
         refused = _refused(lambda: child.rebuild_input({"kind": "inline", "file": "in_0.json"}, scratch))
         names = _names(opened)
+    with _opened() as opened:
+        width = child.rebuild_input({"kind": "inline", "file": "in_1.json"}, scratch).width
+        read = _names(opened)
 
     assert names == []
-    assert refused is not None
+    assert refused is not None and refused.args == (child.NOT_STAGED,), refused
+    assert read == [os.path.realpath(scratch / "dem.tif")]
+    assert width == 4
 
 
 # ---------------------------------------------------------------------------
