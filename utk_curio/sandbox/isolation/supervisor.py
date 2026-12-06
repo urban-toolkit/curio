@@ -40,6 +40,7 @@ from utk_curio.sandbox.isolation import exec_folders, protocol
 from utk_curio.sandbox.isolation.child import RESULT_FILENAME
 from utk_curio.sandbox.util import output_files
 
+
 # Scratch directories sit BESIDE the shared data dir, not inside it.
 #
 # Same filesystem either way, which is what lets input staging use a hardlink
@@ -55,13 +56,10 @@ from utk_curio.sandbox.util import output_files
 # denied by the *path* instead -- the store is unreachable, the scratch
 # directory is the child's own -- which is a property of the directories, not
 # of the file. See hardening.HARDLINK_SOURCES.
-SCRATCH_SUBDIR = "exec-scratch"
-
-
 def scratch_root(shared_data_dir):
-    """The directory holding every execution's scratch directory."""
-    return os.path.join(os.path.dirname(os.path.abspath(shared_data_dir)),
-                        SCRATCH_SUBDIR)
+    """The directory holding every execution's scratch directory
+    (``exec_folders.scratch_base``)."""
+    return exec_folders.scratch_base(shared_data_dir)
 
 DEFAULT_LIMITS = {
     "memory_mb": 4096,
@@ -265,13 +263,10 @@ def user_work_dir(shared_data_dir, user_key):
     per user, persistent, writable, owned by the execution user, and nothing
     else is reachable through it.
     """
-    return os.path.join(
-        os.path.dirname(os.path.abspath(shared_data_dir)),
-        SCRATCH_SUBDIR, "users", str(user_key),
-    )
+    return os.path.join(scratch_root(shared_data_dir), exec_folders.USERS, str(user_key))
 
 
-#: #332: the per-user node-library tree, sibling to SCRATCH_SUBDIR. The backend
+#: #332: the per-user node-library tree, sibling to ``exec-scratch``. The backend
 #: writes it; an isolated child reads it and nothing more. Spelled in
 #: ``packages.backend_runtime`` too - one of the two has to be the definition
 #: and the backend owns overlay paths, but the sandbox must not import the
@@ -356,7 +351,7 @@ def prepare_user_work_dir(path, *, exec_uid=None):
 
     All of it by descriptor, from ``exec-scratch/users``, following no link
     (``exec_folders.prepare_account``): a link, or anything else that is not
-    a folder, where the work directory belongs is moved aside, and a work
+    a folder, where the work directory belongs is removed, and a work
     directory made in its place.
     """
     if sys.platform == "win32":

@@ -227,7 +227,7 @@ def media_file_status(user_key: str, *names: str) -> os.stat_result | None:
     *folders, name = names
     try:
         with media_folder(user_key, *folders) as folder:
-            status = folder.stat(name)
+            status = folder.stat_entry(name)
     except (FileNotFoundError, NotADirectoryError, exec_folders.LinkRefused, PathTraversalError):
         return None
     return status if status is not None and stat.S_ISREG(status.st_mode) else None
@@ -237,7 +237,7 @@ def open_media_file(user_key: str, *names: str):
     """The file *names*, its folders then its name, below *user_key*'s
     media folder, open to read as a binary file: reached by descriptor,
     following no link, and only a regular file of the execution user's or
-    one with a single name (``exec_folders.Folder.open``). Anything else
+    one with a single name (``exec_folders.Folder.open_fd``). Anything else
     raises FileNotFoundError, as a file that is not there does."""
     from utk_curio.sandbox.isolation import exec_folders
 
@@ -473,4 +473,4 @@ def forget_run_folder(account: str, folder) -> bool:
             return False
         with home:
             home.remove(parts[-1])
-            return home.stat(parts[-1]) is None
+            return home.stat_entry(parts[-1]) is None

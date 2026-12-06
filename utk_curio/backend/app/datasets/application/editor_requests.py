@@ -356,7 +356,7 @@ def _copy_cached_files(from_key: str, to_key: str, dataset_id: str) -> list[Path
                 for name, size in todo:
                     part = name + ".part"
                     if _copy_file(source, name, target, part):
-                        cache_collection.land(functools.partial(target.rename, part, target, name), to_key,
+                        cache_collection.land(functools.partial(target.rename_entry, part, target, name), to_key,
                                               dataset_id, size)
                         copied.append(name)
                 whole = True

@@ -11,7 +11,7 @@ through this module:
   one before it (:class:`Folder`), never through a link, on the base's
   filesystem, at most :data:`DEPTH` folders deep;
 - a file there is opened only when it is a regular file of the account the
-  folder is handed to, or a file with one name (:meth:`Folder.open`);
+  folder is handed to, or a file with one name (:meth:`Folder.open_fd`);
 - what the module makes there is made by descriptor, and handed to the
   folder's account before a byte is written in it.
 
@@ -33,6 +33,7 @@ import contextlib
 import errno
 import os
 import stat
+import tempfile
 import uuid
 
 #: The most folders a walk passes through below its base.
@@ -72,7 +73,7 @@ class LinkRefused(OSError):
 
 
 class NotARegularFile(OSError):
-    """What :func:`open_regular_file` and :meth:`Folder.open` raise for a
+    """What :func:`open_regular_file` and :meth:`Folder.open_fd` raise for a
     path that is not a regular file, or not one the module opens."""
 
 
@@ -128,8 +129,7 @@ def open_regular_file(path, mode="rb", **options):
 
 def account_uid() -> int | None:
     """The uid of the account ``CURIO_EXEC_USER`` names, when this process
-    can hand files to it (it runs as uid 0 on a system that has the
-    account); else None."""
+    can hand files to it and the system has that account; else None."""
     user = (os.environ.get("CURIO_EXEC_USER") or "").strip()
     if not user or not hasattr(os, "geteuid") or os.geteuid() != 0:
         return None
@@ -192,6 +192,19 @@ def plain_name(name) -> str:
     return name
 
 
+def _set_mode(fd, mode, path, *, strict) -> None:
+    """Give the folder *fd* holds, *path*, the mode *mode*. With *strict*,
+    where an execution account is set, a mode that cannot be set raises an
+    ``OSError`` that names the folder; else the folder keeps the mode it has,
+    as before."""
+    try:
+        os.fchmod(fd, mode)
+    except OSError as error:
+        if strict:
+            raise OSError(error.errno, f"cannot set the mode of {path}: {error.strerror}") from None
+        # No execution account: the folder keeps the mode it has.
+
+
 # -- the folders ----------------------------------------------------------
 
 
@@ -205,8 +218,9 @@ class Folder:
     *path* names it in messages. *owner*, and *group*, are who what the
     module makes in it is handed to: None for this process's own. *account*
     is the execution account its files are checked against
-    (:meth:`open`), None where none confines node code. *dev* is its base's
-    filesystem, *depth* how many folders below its base it is.
+    (:meth:`open_fd`), None where none confines node code; where it is set,
+    a folder made in it that cannot be given its mode raises. *dev* is its
+    base's filesystem, *depth* how many folders below its base it is.
     """
 
     def __init__(self, fd, path, *, owner=None, group=None, account=None, dev=None, depth=0):
@@ -270,30 +284,35 @@ class Folder:
     def child(self, name, *, create=False, mode=None, owner=_SAME, group=_SAME) -> "Folder":
         """The folder *name* in this one. With *create*, made when it is not
         there, handed to *owner* and *group* (this folder's by default), at
-        *mode* when one is given. A link, anything that is not a folder, and a
-        folder on another filesystem raise :class:`LinkRefused`."""
+        *mode*, ``0755`` when none is given, whatever the creation mask. A
+        link, anything that is not a folder, and a folder on another
+        filesystem raise :class:`LinkRefused`."""
         name = plain_name(name)
         owner = self.owner if owner is _SAME else owner
         group = self.group if group is _SAME else group
+        mode = 0o755 if mode is None else mode
         if self.fd is None:
             path = self.at(name)
             if create:
-                os.makedirs(path, exist_ok=True)
+                os.makedirs(path, mode, exist_ok=True)
             if not os.path.isdir(path):
                 raise LinkRefused(errno.ENOTDIR, f"not a folder: {path}")
             return Folder(None, path, owner=owner, group=group, account=self.account, depth=self.depth + 1)
         made = False
         if create:
             try:
-                os.mkdir(name, 0o700 if mode is not None else 0o777, dir_fd=self.fd)
+                os.mkdir(name, 0o700, dir_fd=self.fd)
                 made = True
             except FileExistsError:
                 made = False  # there already: opened as it is
         fd = self._open_folder(name)
         if made:
-            self._hand_over(fd, owner, group)
-            if mode is not None:
-                os.fchmod(fd, mode)
+            try:
+                self._hand_over(fd, owner, group)
+                _set_mode(fd, mode, self.at(name), strict=self.account is not None)
+            except OSError:
+                os.close(fd)
+                raise
         return Folder(fd, self.at(name), owner=owner, group=group, account=self.account, dev=self.dev,
                       depth=self.depth + 1)
 
@@ -317,7 +336,7 @@ class Folder:
             if not done and current is not self:
                 current.close()
 
-    def open(self, name) -> int:
+    def open_fd(self, name) -> int:
         """A descriptor of the file *name* in this folder, to read: only a
         regular file, opened without following a link and without waiting on
         a named pipe, of the account the folder is checked against
@@ -345,7 +364,7 @@ class Folder:
             if not stat.S_ISREG(status.st_mode):
                 raise NotARegularFile(errno.EINVAL, f"not a regular file: {self.at(name)}")
             if status.st_uid != account and status.st_nlink != 1:
-                raise NotARegularFile(errno.EPERM, f"a second name of a file of another account: {self.at(name)}")
+                raise NotARegularFile(errno.EPERM, f"a file of several names that is not the account's: {self.at(name)}")
             kept = True
             return fd
         finally:
@@ -353,8 +372,8 @@ class Folder:
                 os.close(fd)
 
     def open_file(self, name):
-        """:meth:`open`, as a binary file object to read."""
-        return os.fdopen(self.open(name), "rb")
+        """:meth:`open_fd`, as a binary file object to read."""
+        return os.fdopen(self.open_fd(name), "rb")
 
     def create(self, name, mode=0o644) -> int:
         """A descriptor of a new file *name* in this folder, to write: made
@@ -367,7 +386,7 @@ class Folder:
         self._hand_over(fd, self.owner, self.group)
         return fd
 
-    def stat(self, name) -> os.stat_result | None:
+    def stat_entry(self, name) -> os.stat_result | None:
         """The status of *name* itself in this folder, a link's own for a
         link; None when nothing has that name."""
         name = plain_name(name)
@@ -384,7 +403,7 @@ class Folder:
         with os.scandir(self.path if self.fd is None else self.fd) as listing:
             return sorted(listing, key=lambda entry: entry.name)
 
-    def rename(self, name, into: "Folder", new_name) -> None:
+    def rename_entry(self, name, into: "Folder", new_name) -> None:
         """Move *name* of this folder into the folder *into* as *new_name*,
         in place of what has that name there."""
         name, new_name = plain_name(name), plain_name(new_name)
@@ -396,48 +415,53 @@ class Folder:
     def move_in(self, path, new_name) -> None:
         """The file *path*, in a folder only this process writes, moved into
         this folder as *new_name*: handed to this folder's owner first, then
-        renamed in; copied in where the two folders are on different
-        filesystems."""
+        renamed in with no descriptor of it open; copied in where the two
+        folders are on different filesystems."""
         folder, name = os.path.split(os.fspath(path))
         with open_base(folder) as source:
-            fd = source.open(name)
+            fd = source.open_fd(name)
             try:
                 self._hand_over(fd, self.owner, self.group)
-                try:
-                    source.rename(name, self, new_name)
-                    return
-                except OSError as error:
-                    if error.errno != errno.EXDEV:
-                        raise
-                with os.fdopen(os.dup(fd), "rb") as handle:
-                    self.copy_in(handle, new_name)
-                source.remove(name)
             finally:
                 os.close(fd)
+            try:
+                source.rename_entry(name, self, new_name)
+                return
+            except OSError as error:
+                if error.errno != errno.EXDEV:
+                    raise
+            with source.open_file(name) as handle:
+                self.copy_in(handle, new_name)
+            source.remove(name)
 
     def link_in(self, source: "Folder", name, new_name) -> None:
         """The file *name* of the folder *source* given the second name
-        *new_name* in this one: exactly the file :meth:`open` checked, or a
-        copy of it where the two cannot share one. Raises
-        :class:`NotARegularFile` for a file :meth:`open` refuses."""
+        *new_name* in this one: exactly the file :meth:`open_fd` checked, or
+        a copy of it where the two cannot share one. Raises
+        :class:`NotARegularFile` for a file :meth:`open_fd` refuses."""
         name, new_name = plain_name(name), plain_name(new_name)
-        fd = source.open(name)
+        fd = source.open_fd(name)
         try:
             checked = os.fstat(fd)
             linked = None
-            if self.fd is not None and source.fd is not None:
-                try:
+            try:
+                if self.fd is None or source.fd is None:
+                    os.link(source.at(name), self.at(new_name))
+                else:
                     os.link(name, new_name, src_dir_fd=source.fd, dst_dir_fd=self.fd, follow_symlinks=False)
-                except OSError as error:
-                    if error.errno == errno.EEXIST:
-                        raise
-                    # No second name here (another filesystem, or none allowed): copied below.
+            except OSError as error:
+                if error.errno == errno.EEXIST:
+                    raise
+                # No second name here (another filesystem, or none allowed): copied below.
+            else:
+                if self.fd is None:
+                    linked = os.lstat(self.at(new_name))
                 else:
                     linked = os.stat(new_name, dir_fd=self.fd, follow_symlinks=False)
-                if linked is not None and (linked.st_dev, linked.st_ino) == (checked.st_dev, checked.st_ino):
-                    return
-                if linked is not None:
-                    os.unlink(new_name, dir_fd=self.fd)
+            if linked is not None and (linked.st_dev, linked.st_ino) == (checked.st_dev, checked.st_ino):
+                return
+            if linked is not None:
+                self._unlink(new_name)
             with os.fdopen(os.dup(fd), "rb") as handle:
                 handle.seek(0)
                 self.copy_in(handle, new_name)
@@ -461,7 +485,7 @@ class Folder:
                     if not chunk:
                         break
                     target.write(chunk)
-            self.rename(part, self, new_name)
+            self.rename_entry(part, self, new_name)
             done = True
         finally:
             if not done:
@@ -480,7 +504,7 @@ class Folder:
         What cannot be removed stays, as ``shutil.rmtree(ignore_errors=True)``
         leaves it."""
         name = plain_name(name)
-        status = self.stat(name)
+        status = self.stat_entry(name)
         if status is None:
             return
         if not stat.S_ISDIR(status.st_mode):
@@ -511,16 +535,16 @@ class Folder:
         stopped partway leaves none. Whether it put one: not when *new_name*
         is there already."""
         new_name = plain_name(new_name)
-        if self.stat(new_name) is not None:
+        if self.stat_entry(new_name) is not None:
             return False
         staging = f".{new_name}.{uuid.uuid4().hex[:8]}.partial"
         done = False
         try:
             with self.child(staging, create=True) as built:
                 _link_entries(source, built)
-            if self.stat(new_name) is not None:
+            if self.stat_entry(new_name) is not None:
                 return False
-            self.rename(staging, self, new_name)
+            self.rename_entry(staging, self, new_name)
             done = True
             return True
         finally:
@@ -531,9 +555,9 @@ class Folder:
         """Make *name* of this folder, and everything in it, this process's
         own, with no write for group or others, by descriptor: a folder before
         it is listed, then what it holds. A link, anything that is neither a
-        folder nor a regular file, and a file :meth:`open` refuses are
+        folder nor a regular file, and a file :meth:`open_fd` refuses are
         removed."""
-        status = self.stat(name)
+        status = self.stat_entry(name)
         if status is None:
             return
         uid, gid = os.geteuid(), os.getegid()
@@ -556,7 +580,7 @@ class Folder:
         if self.fd is None:
             return
         try:
-            fd = self.open(name)
+            fd = self.open_fd(name)
         except NotARegularFile:
             self.remove(name)
             return
@@ -579,7 +603,7 @@ def _again(folder: Folder) -> Folder:
 def _link_entries(source: Folder, target: Folder) -> None:
     """Each regular file of *source* linked into *target* (:meth:`Folder.link_in`),
     each folder made there and filled the same way; links, anything else,
-    and files :meth:`Folder.open` refuses left out."""
+    and files :meth:`Folder.open_fd` refuses left out."""
     for entry in source.entries():
         if entry.is_dir(follow_symlinks=False):
             try:
@@ -604,12 +628,29 @@ def open_base(path, *, account=None, create=False, owner=None, group=None) -> Fo
     folder on the way, and the folder itself, must be closed to that account
     (:func:`why_open_to`): else :class:`LinkRefused` says which folder and
     why. Without one it is opened as it is named. With *create* it is made
-    first when it is not there. *owner* and *group* are who what is made
-    below it is handed to.
+    first when it is not there, ``0755`` whatever the creation mask. *owner*
+    and *group* are who what is made below it is handed to.
     """
     path = os.fspath(path)
+    made = False
     if create:
-        os.makedirs(path, exist_ok=True)
+        try:
+            os.makedirs(path, 0o755)
+            made = True
+        except FileExistsError:
+            made = False  # there already: opened as it is
+    base = _opened_base(path, account=account, owner=owner, group=group)
+    if made and base.fd is not None:
+        try:
+            _set_mode(base.fd, 0o755, path, strict=account is not None)
+        except OSError:
+            base.close()
+            raise
+    return base
+
+
+def _opened_base(path, *, account, owner, group) -> Folder:
+    """The folder *path*, there already, opened as :func:`open_base` says."""
     if not BY_DESCRIPTOR:
         if not os.path.isdir(path):
             raise FileNotFoundError(errno.ENOENT, f"no folder {path}")
@@ -648,15 +689,63 @@ def open_base(path, *, account=None, create=False, owner=None, group=None) -> Fo
             os.close(fd)
 
 
+#: The base of the folders node code writes, beside the shared data folder.
+SCRATCH_SUBDIR = "exec-scratch"
+
+
 def scratch_base(shared_data_dir) -> str:
     """``exec-scratch``, beside the shared data folder: the base of every
-    account's work folder, of runs' scratch folders and of pip's."""
-    return os.path.join(os.path.dirname(os.path.abspath(shared_data_dir)), "exec-scratch")
+    account's work folder, of runs' scratch folders and of pip's where node
+    code runs confined."""
+    return os.path.join(os.path.dirname(os.path.abspath(shared_data_dir)), SCRATCH_SUBDIR)
 
 
 #: The folder of the base :func:`scratch_base` that holds every account's
 #: work folder.
 USERS = "users"
+
+
+def prepare_holders(shared_data_dir, *, account=None, take=False) -> str:
+    """Make the folders that hold every account's work folder and node
+    libraries, beside the shared data folder: ``exec-scratch`` and its
+    ``users`` (``0711``), and ``exec-overlays`` and its ``users`` (``0755``),
+    at those modes whatever the creation mask, and, with *take*, this
+    process's own. The folder that holds the shared data folder is reached
+    first, as :func:`open_base` walks to it for the execution account
+    *account*; each of these is then made or opened in it by descriptor,
+    following no link, and a link or anything else that is not a folder
+    raises :class:`LinkRefused`. With *account*, a mode or an owner that
+    cannot be set raises an ``OSError`` that names the folder; without one
+    the folder keeps the one it has. Returns the path of ``exec-scratch``."""
+    from utk_curio.sandbox.isolation.supervisor import OVERLAY_SUBDIR
+
+    scratch = scratch_base(shared_data_dir)
+    if not BY_DESCRIPTOR:
+        os.makedirs(scratch, exist_ok=True)
+        return scratch
+    holders = ((SCRATCH_SUBDIR, USERS, 0o711), (OVERLAY_SUBDIR, "users", 0o755))
+    with open_base(os.path.dirname(scratch), account=account, create=True) as curio:
+        for name, inner, mode in holders:
+            with curio.child(name, create=True, mode=mode, owner=None, group=None) as holder:
+                _settle(holder, mode, take=take)
+                with holder.child(inner, create=True, mode=mode, owner=None, group=None) as held:
+                    _settle(held, mode, take=take)
+    return scratch
+
+
+def _settle(folder: Folder, mode, *, take) -> None:
+    """Give *folder* the mode *mode* and, with *take*, make it this process's
+    own, as :func:`prepare_holders` says."""
+    strict = folder.account is not None
+    _set_mode(folder.fd, mode, folder.path, strict=strict)
+    if not take:
+        return
+    try:
+        os.fchown(folder.fd, 0, -1)
+    except OSError as error:
+        if strict:
+            raise OSError(error.errno, f"cannot make {folder.path} the server's own: {error.strerror}") from None
+        # No execution account: the folder keeps the owner it has.
 
 
 def users_folder(base_path, *, account=_SAME) -> Folder:
@@ -686,9 +775,10 @@ def prepare_account(path, *, owner=None, docs=None) -> str:
     """Make the work folder *path* (``exec-scratch/users/<key>``) ready for a
     run: made when it is not there, ``0700``, handed to *owner*, and holding a
     ``docs`` link to *docs*, all by descriptor. A link, or anything else that
-    is not a folder, where the folder belongs is moved aside and a folder
-    made in its place. A ``docs`` of the account's own that is not a link is
-    left as it is. Returns *path*."""
+    is not a folder, where the folder belongs is removed and a folder made in
+    its place. A ``docs`` of the account's own that is not a link is left as
+    it is. Where an execution account is set, a mode that cannot be set
+    raises an ``OSError`` that names the folder. Returns *path*."""
     path = os.fspath(path)
     users_path, key = os.path.split(os.path.abspath(path))
     if os.path.basename(users_path) != USERS:
@@ -697,12 +787,11 @@ def prepare_account(path, *, owner=None, docs=None) -> str:
         try:
             work = users.child(key, create=True, mode=0o700, owner=owner)
         except LinkRefused:
-            aside = f".{key}.{uuid.uuid4().hex[:8]}.aside"
-            users.rename(key, users, aside)
+            users.remove(key)
             work = users.child(key, create=True, mode=0o700, owner=owner)
         with work:
             if work.fd is not None:
-                os.fchmod(work.fd, 0o700)
+                _set_mode(work.fd, 0o700, work.path, strict=users.account is not None)
                 if owner is not None and owner != os.geteuid():
                     with contextlib.suppress(OSError):  # stays the server's
                         os.fchown(work.fd, owner, -1)
@@ -715,7 +804,7 @@ def _link_docs(work: Folder, target) -> None:
     """A ``docs`` link to *target* in *work*, unless something that is not a
     link holds the name. A link to elsewhere is replaced in one rename, so a
     run reading through it never finds it missing."""
-    status = work.stat("docs")
+    status = work.stat_entry("docs")
     if status is not None and not stat.S_ISLNK(status.st_mode):
         return
     if work.fd is None:
@@ -764,20 +853,33 @@ def new_folder(base_path, prefix, *, owner=None, group=None) -> tuple[Folder, st
     raise FileExistsError(errno.EEXIST, f"no new folder in {base_path}")
 
 
-def take_tree(source: Folder, target_path) -> list:
-    """Move each entry of *source*, a folder another account wrote, into the
-    folder *target_path*, which only this process writes, by descriptor, and
-    make what moved this process's own with no write for group or others
-    (:meth:`Folder.take`). An entry the target holds already stays as it is,
+def pip_folder(shared_data_dir, *, owner=None, group=None) -> tuple[Folder, str]:
+    """A new folder for pip to install into as *owner* and *group*
+    (:func:`new_folder`): in ``exec-scratch``, beside the shared data folder
+    and on the filesystem of the trees pip installs for, where node code
+    runs confined (:func:`confined_uid`); in the system's temporary folder
+    anywhere else."""
+    if confined_uid() is not None:
+        return new_folder(scratch_base(shared_data_dir), "pip-", owner=owner, group=group)
+    return new_folder(tempfile.gettempdir(), "curio-pip-target-", owner=owner, group=group)
+
+
+def take_tree(source: Folder, target_path, *, account=None) -> list:
+    """Move each entry of *source*, a folder the account *account* wrote,
+    into the folder *target_path*, which only this process writes, by
+    descriptor, and make what moved this process's own with no write for
+    group or others (:meth:`Folder.take`), a file of several names only when
+    it is that account's. An entry the target holds already stays as it is,
     and the one from *source* is left there. Returns the names left."""
     left = []
     with open_base(target_path, create=True) as target:
+        target.account = account
         for entry in source.entries():
-            if target.stat(entry.name) is not None:
+            if target.stat_entry(entry.name) is not None:
                 left.append(entry.name)
                 continue
             try:
-                source.rename(entry.name, target, entry.name)
+                source.rename_entry(entry.name, target, entry.name)
             except OSError as error:
                 if error.errno != errno.EXDEV:
                     raise
@@ -790,7 +892,7 @@ def _copy_entry(source: Folder, target: Folder, name) -> None:
     """*name* of *source* copied into *target*, where the two are on
     different filesystems: folders made, regular files copied, anything else
     left out."""
-    status = source.stat(name)
+    status = source.stat_entry(name)
     if status is None:
         return
     if stat.S_ISDIR(status.st_mode):

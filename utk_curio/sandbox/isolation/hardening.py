@@ -35,7 +35,6 @@ scoping in the parent is what keeps artifacts apart, and that is not something a
 child can reach at all.
 """
 
-import contextlib
 import glob
 import os
 import stat as stat_module
@@ -231,33 +230,16 @@ def prepare_scratch_root(shared_data_dir, *, exec_uid=None):
     The folders that hold every account's work directory
     (``exec-scratch/users``, 0711) and node libraries (``exec-overlays`` and
     ``exec-overlays/users``, 0755) are made here too, at those modes whatever
-    the creation mask, and the server's own where an execution user is set:
-    by descriptor, following no link (``exec_folders``). One that is a link,
-    or not a folder, raises ``exec_folders.LinkRefused``, which refuses the
-    start (:func:`apply_and_report`).
+    the creation mask, and the server's own where an execution user is set.
+    All of them are made or opened by descriptor from the folder that holds
+    the shared data folder, which is walked to first, following no link
+    (``exec_folders.prepare_holders``). One that is a link, or not a folder,
+    raises ``exec_folders.LinkRefused``, and with an execution user a mode or
+    an owner that cannot be set raises an ``OSError`` naming the folder: each
+    refuses the start (:func:`apply_and_report`).
     """
-    from utk_curio.sandbox.isolation.supervisor import OVERLAY_SUBDIR, scratch_root
-
-    root = scratch_root(shared_data_dir)
-    os.makedirs(root, exist_ok=True)
-    if sys.platform == "win32":
-        return root
-    take = exec_uid is not None and os.getuid() == 0
-    with contextlib.suppress(OSError):
-        os.chmod(root, 0o711)
-        if take:
-            os.chown(root, 0, -1)
-    holders = ((root, (exec_folders.USERS,), 0o711), (os.path.dirname(root), (OVERLAY_SUBDIR, "users"), 0o755))
-    with contextlib.ExitStack() as held:
-        for base, names, mode in holders:
-            folder = held.enter_context(exec_folders.open_base(base))
-            for name in names:
-                folder = held.enter_context(folder.child(name, create=True, mode=mode, owner=None, group=None))
-                if folder.fd is not None:
-                    os.fchmod(folder.fd, mode)
-                    if take:
-                        os.fchown(folder.fd, 0, -1)
-    return root
+    take = exec_uid is not None and hasattr(os, "getuid") and os.getuid() == 0
+    return exec_folders.prepare_holders(shared_data_dir, account=exec_uid, take=take)
 
 
 def audit_node_overlays(shared_data_dir, *, uid, gid):
@@ -472,8 +454,9 @@ def apply_and_report(launch_dir, shared_data_dir, *, uid, gid, hosted, model_wei
     It is True too, hosted or not, when the server cannot reach the folders
     node code writes safely (``exec_folders.anchor_findings``): a folder on
     the way to them, or one that holds them, that the execution user owns or
-    could write, or one :func:`prepare_scratch_root` cannot make. Every run
-    would be refused there.
+    could write, or one :func:`prepare_scratch_root` cannot make or give its
+    mode and owner. Every run would be refused there. The finding names the
+    folder.
     """
     if uid is None:
         # No execution user configured, so the child runs as the sandbox's own
@@ -497,10 +480,11 @@ def apply_and_report(launch_dir, shared_data_dir, *, uid, gid, hosted, model_wei
     try:
         prepare_scratch_root(shared_data_dir, exec_uid=uid)
         unreached = exec_folders.anchor_findings(shared_data_dir, uid)
-    except exec_folders.LinkRefused as refused:
+    except OSError as refused:
+        named = f"{refused.strerror}: {refused.filename}" if refused.filename else refused.strerror or str(refused)
         unreached = [
-            f"{refused.strerror or refused}. Curio starts only when each folder that holds the "
-            "accounts' work folders or node libraries is a folder it can make or open."
+            f"{named}. Curio starts only when each folder that holds the accounts' work folders or node "
+            "libraries is a folder it can make or open, and give its mode and owner."
         ]
     findings = audit(launch_dir, uid=uid, gid=gid)
     # #332: the node-library trees, Node's packages and the model weights

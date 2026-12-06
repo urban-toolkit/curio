@@ -240,7 +240,7 @@ def _cache(user_key, dataset, provider, *, items, progress, cancelled, describe)
         _drop_parts(target)
         todo = []
         for row in index[["file_id", "relpath", "ext", "bytes"]].itertuples(index=False):
-            existing = target.stat(cached_name(row.file_id, row.ext))
+            existing = target.stat_entry(cached_name(row.file_id, row.ext))
             if existing is not None and stat.S_ISREG(existing.st_mode) and existing.st_size == int(row.bytes):
                 continue
             todo.append(row)
@@ -266,7 +266,7 @@ def _cache(user_key, dataset, provider, *, items, progress, cancelled, describe)
                             max_bytes=int(row.bytes) + 1024 * 1024,
                             ceiling=ceiling,
                         )
-                    land(functools.partial(target.rename, part, target, name), user_key, dataset["id"],
+                    land(functools.partial(target.rename_entry, part, target, name), user_key, dataset["id"],
                          int(row.bytes))
                     landed = True
                 finally:
@@ -572,7 +572,7 @@ def _cached_files_folder(user_key: str, dataset_id: str):
 def _probe_cached(folder, row) -> dict[str, Any] | None:
     """What the cached file of *row* in the folder *folder* says of itself
     (``probe.probe``), read from the file opened by descriptor
-    (``exec_folders.Folder.open``) when it is whole; None when it is not
+    (``exec_folders.Folder.open_fd``) when it is whole; None when it is not
     there, not whole, or not a file the server opens."""
     from utk_curio.sandbox.isolation import exec_folders
 
