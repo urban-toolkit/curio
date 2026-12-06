@@ -233,12 +233,21 @@ def load_parquet_frame(path: Path) -> tuple[Any, int]:
     return frame, len(frame)
 
 
+def is_geoparquet(schema) -> bool:
+    """Whether the parquet file whose Arrow schema is *schema* is GeoParquet,
+    which the preview reads as a geo table and shows with no index
+    (:func:`load_parquet_frame`). The agents' first rows of a dataset leave
+    a geo table's index out by the same test
+    (``preview._first_parquet_rows``)."""
+    return b"geo" in (schema.metadata or {})
+
+
 def _stored_levels(path: Path):
     """The index levels of the plain table at *path* as its file stores them
     (``codec.stored_index_levels``, with the file's statistics), which a
     page of its rows cannot tell. None for a geo table, whose preview shows
-    no index (:func:`load_parquet_frame`), and for a file whose schema or
-    key does not read: the page is judged by itself then."""
+    no index (:func:`is_geoparquet`), and for a file whose schema or key
+    does not read: the page is judged by itself then."""
     import pyarrow.parquet as pq
 
     from utk_curio.sandbox.util.codec import stored_index_levels
@@ -246,7 +255,7 @@ def _stored_levels(path: Path):
     try:
         with pq.ParquetFile(path) as parquet_file:
             schema = parquet_file.schema_arrow
-            return None if b"geo" in (schema.metadata or {}) else stored_index_levels(schema, parquet_file.metadata)
+            return None if is_geoparquet(schema) else stored_index_levels(schema, parquet_file.metadata)
     except Exception:  # noqa: BLE001 - a schema or key that does not read: the page is judged by itself
         return None
 
