@@ -99,7 +99,7 @@ def _read_stored_part(part) -> Any:
             return codec._restore_frame_from_parquet(frame, encoded, geometry_col=codec.active_geometry_name(frame))
         import pandas as pd
 
-        return codec._restore_frame_from_parquet(pd.read_parquet(source), encoded)
+        return codec._restore_frame_from_parquet(pd.read_parquet(source), encoded, source=source)
     if part.kind == "raster":
         import rasterio
 

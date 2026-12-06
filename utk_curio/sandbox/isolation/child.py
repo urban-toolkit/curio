@@ -528,9 +528,10 @@ def rebuild_input(spec, scratch_dir):
         import pandas as pd
         from utk_curio.sandbox.util import codec
 
-        frame = pd.read_parquet(os.path.join(scratch_dir, spec["file"]))
+        path = os.path.join(scratch_dir, spec["file"])
+        frame = pd.read_parquet(path)
         frame = codec._restore_frame_from_parquet(
-            frame, spec.get("encoded_object_columns") or []
+            frame, spec.get("encoded_object_columns") or [], source=path
         )
         return codec.restore_table_metadata(frame, spec.get("frame_metadata"))
 

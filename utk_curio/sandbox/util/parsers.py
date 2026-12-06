@@ -168,7 +168,7 @@ def restore_parquet_sidecar(frame, path, *, geometry_col=None):
     _frame_metadata, encoded_object_columns = _read_parquet_sidecar_meta(path)
     if encoded_object_columns:
         frame = _restore_frame_from_parquet(
-            frame, encoded_object_columns, geometry_col=geometry_col
+            frame, encoded_object_columns, geometry_col=geometry_col, source=path
         )
     return frame
 
@@ -863,9 +863,10 @@ def load_from_duckdb(art_id, session_id=None):
         elif kind == 'dict':
             result = _read_json_artifact(v_str) if v_str else json.loads(v_json)
         elif kind == 'dataframe':
-            result = pd.read_parquet(_parquet_source(v_str, blob))
+            source = _parquet_source(v_str, blob)
+            result = pd.read_parquet(source)
             frame_meta, encoded_object_columns = _parse_parquet_meta(v_json)
-            result = _restore_frame_from_parquet(result, encoded_object_columns)
+            result = _restore_frame_from_parquet(result, encoded_object_columns, source=source)
             result = restore_table_metadata(result, frame_meta)
         elif kind == 'geodataframe':
             result = gpd.read_parquet(_parquet_source(v_str, blob))
@@ -1155,7 +1156,9 @@ def load_tabular_preview_from_duckdb(art_id, max_rows, session_id=None):
         table = pa.Table.from_batches(batches, schema=parquet_file.schema_arrow)
         preview = table.to_pandas()
         _, encoded_object_columns = _parse_parquet_meta(v_json)
-        preview = _restore_frame_from_parquet(preview, encoded_object_columns)
+        preview = _restore_frame_from_parquet(
+            preview, encoded_object_columns, source=parquet_file.schema_arrow,
+        )
         return preview, total_rows
     finally:
         try:

@@ -376,7 +376,7 @@ def rows_numbered_from_0(frame):
         return frame.set_axis(pd.RangeIndex(len(frame)), axis=0)
     return frame
 
-def _restore_frame_from_parquet(frame, encoded_object_columns, geometry_col=None):
+def _restore_frame_from_parquet(frame, encoded_object_columns, geometry_col=None, source=None):
     """*frame*, a table read back from its file, with each column that the
     file holds as JSON text (:func:`_prepare_frame_for_parquet`) as its
     values again.
@@ -386,7 +386,10 @@ def _restore_frame_from_parquet(frame, encoded_object_columns, geometry_col=None
     get again from the labels that pyarrow reads back. A label that is not
     text was named by itself before the file kept the labels: the name of
     its column in the file is its text, so such a file decodes too. A geo
-    table names such a column by its label.
+    table names such a column by its label. An index level is named by its
+    column in the file too, which the ``pandas`` key of *source*, the file
+    (a path, a file object or its Arrow schema), names
+    (:func:`_decode_index_levels`).
 
     With no column named, each ``object`` column that holds JSON objects is
     decoded, as a file written before the decode record had them.
@@ -399,10 +402,8 @@ def _restore_frame_from_parquet(frame, encoded_object_columns, geometry_col=None
     if encoded_object_columns:
         if geometry_col is None:
             wanted = {str(name) for name in encoded_object_columns}
-            positions = [
-                position for position, name in enumerate(_stored_column_names(frame.columns))
-                if name in wanted
-            ]
+            names = _stored_column_names(frame.columns)
+            positions = [position for position, name in enumerate(names) if name in wanted]
         else:
             positions = [
                 position for position, label in enumerate(frame.columns)
@@ -411,7 +412,8 @@ def _restore_frame_from_parquet(frame, encoded_object_columns, geometry_col=None
         for position in positions:
             frame.isetitem(position, frame.iloc[:, position].apply(_decode_object_cell_from_parquet))
         if geometry_col is None:
-            frame = _decode_index_levels(frame, encoded_object_columns)
+            # No level is called as a column is (_index_names_shown).
+            frame = _decode_index_levels(frame, wanted.difference(names), source)
         return frame
 
     for position, dtype in enumerate(frame.dtypes):
@@ -1245,15 +1247,42 @@ def _prepare_index_for_parquet(frame):
     return frame, [names[position] for position in encoded_positions]
 
 
-def _decode_index_levels(frame, encoded_object_columns):
+def _level_fields(source):
+    """The names of the columns that the parquet file *source* (a path, a
+    file object or its Arrow schema) holds its index levels in, in the
+    index's order, from its ``pandas`` key: ``[]`` when the key names none.
+    None when its schema does not read."""
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    try:
+        schema = source if isinstance(source, pa.Schema) else pq.read_schema(source)
+    except Exception:  # noqa: BLE001 - a schema that does not read names no column: the levels are found by name
+        return None
+    key = _pandas_key(schema)
+    return [] if key is None else _index_fields(schema, key)
+
+
+def _decode_index_levels(frame, encoded_levels, source=None):
     """*frame*, a table read back from its file, with each index level that
     the file holds as JSON text (:func:`_prepare_index_for_parquet`) as its
-    values again: the name of the level's column in the file
-    (:func:`index_column_names`) is in *encoded_object_columns*. A list
-    comes back as a tuple. A level that holds a dict stays as its JSON
-    text, because an index label must be hashable."""
-    names = index_column_names(frame)
-    positions = [position for position, name in enumerate(names) if name in encoded_object_columns]
+    values again: the name of the level's column in the file is in
+    *encoded_levels*, as the decode record lists it. *source*, that file (a
+    path, a file object or its Arrow schema), names the column of each
+    level (:func:`_level_fields`), and the key is read only when the record
+    lists a level. Without it, each level is named as a reader of *frame*
+    shows it (:func:`index_column_names`), which is the name of its column
+    but for a level named by a numpy float: the writer keeps a level named
+    ``np.float32(0.1)`` in a column ``0.1``, which reads back named
+    ``0.10000000149011612``. A list comes back as a tuple. A level that
+    holds a dict stays as its JSON text, because an index label must be
+    hashable."""
+    if not encoded_levels:
+        return frame
+    names = None if source is None else _level_fields(source)
+    if names is None or len(names) != frame.index.nlevels:
+        names = index_column_names(frame)
+    positions = [position for position, name in enumerate(names) if name in encoded_levels]
     if not positions:
         return frame
     index = frame.index

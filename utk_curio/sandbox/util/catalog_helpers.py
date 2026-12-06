@@ -116,7 +116,9 @@ def _read_parquet(path: str):
             # share one.
             from utk_curio.sandbox.util.codec import _restore_frame_from_parquet, active_geometry_name
 
-            frame = _restore_frame_from_parquet(frame, encoded, geometry_col=active_geometry_name(frame))
+            frame = _restore_frame_from_parquet(
+                frame, encoded, geometry_col=active_geometry_name(frame), source=path,
+            )
         if isinstance(meta.get("frame_metadata"), dict):
             # In ``__dict__``: an attribute set on a table names a column.
             frame.__dict__["metadata"] = dict(meta["frame_metadata"])
