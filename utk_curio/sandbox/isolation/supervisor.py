@@ -40,7 +40,6 @@ from utk_curio.sandbox.isolation import exec_folders, protocol
 from utk_curio.sandbox.isolation.child import RESULT_FILENAME
 from utk_curio.sandbox.util import output_files
 
-
 # Scratch directories sit BESIDE the shared data dir, not inside it.
 #
 # Same filesystem either way, which is what lets input staging use a hardlink

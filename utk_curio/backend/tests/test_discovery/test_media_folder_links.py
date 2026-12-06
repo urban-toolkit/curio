@@ -339,15 +339,14 @@ def test_a_second_name_of_a_file_the_account_does_not_own_is_not_served(
 ):
     """A file of a run's folder that has a second name is served only when
     it is the execution account's: a second name there of a file the
-    account does not own answers 404."""
+    account does not own answers 404. The ``confined`` fixture makes the
+    server think it can hand files over: node code then runs confined as
+    the execution account, which does not own the test's file."""
     user, token = user_and_token
     _dataset, row = _a_derived_row(client, user, token)
     other = tmp_path / "elsewhere.png"
     _png(other, RED)
     os.link(other, row["path"])
-    # Made to think it can hand files over, as ``folder_links.confined`` does:
-    # node code then runs confined as the execution account, which does not
-    # own the test's file.
 
     res = client.get(row["image_url"], headers=_auth(token))
 
