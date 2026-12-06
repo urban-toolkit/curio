@@ -145,11 +145,11 @@ def _stored_with_rasters(value, session_id, *rasters):
             raster.close()
 
 
-def _pool_raster(art_id, part, named_file):
+def _pool_raster(art_id, part, data):
     """A Python node's raster as a Data Pool of several sources hands it on
-    (``useTableData``): its envelope, naming *named_file* as its file, and
-    the output it was read from, with its part there."""
-    return {"dataType": "raster", "data": str(named_file), "artifact": art_id, "part": part, "layerName": "dem"}
+    (``useTableData``): its envelope, holding *data* as its ``data``, and the
+    output it was read from, with its part there."""
+    return {"dataType": "raster", "data": str(data), "artifact": art_id, "part": part, "layerName": "dem"}
 
 
 def _rebuilt_rasters(spec, scratch):
