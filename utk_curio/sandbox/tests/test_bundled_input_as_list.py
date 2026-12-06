@@ -96,6 +96,13 @@ def _output(result):
     return load_from_duckdb(result["output"]["path"], session_id=SESSION)
 
 
+def _exact(value):
+    """*value* as JSON, its keys sorted: the same only for values of the same
+    JSON types (True is not 1), whatever order a dict's keys came in. The test
+    client sends a list's dicts with their keys sorted, its text as written."""
+    return json.dumps(value, sort_keys=True)
+
+
 @pytest.fixture
 def store(tmp_path, monkeypatch):
     """A sandbox on a data folder of its own, the worker's namespace loaded:
@@ -187,7 +194,7 @@ def test_in_process_a_bundle_sent_as_a_list_is_read_without_parsing_text(bundle,
 
     monkeypatch.setattr(api, "_isolation_state", False)
     value, read = BUNDLES[bundle]()
-    code = textwrap.indent("return repr(input_0)\n", "    ")
+    code = textwrap.indent("return json.dumps(input_0, sort_keys=True)\n", "    ")
 
     as_text = _post("/exec", code, PYTHON_NODE, str(value))
     assert parsed == [str(value)], "the text of the list was not parsed"
@@ -195,7 +202,7 @@ def test_in_process_a_bundle_sent_as_a_list_is_read_without_parsing_text(bundle,
 
     assert parsed == [str(value)], "the list was parsed as text"
     assert (as_text["stderr"], as_list["stderr"]) == ("", "")
-    assert _output(as_list) == _output(as_text) == repr(read)
+    assert _output(as_list) == _output(as_text) == _exact(read)
 
 
 @pytest.mark.parametrize("bundle", list(BUNDLES))
@@ -212,4 +219,4 @@ def test_javascript_reads_a_bundle_sent_as_a_list_without_parsing_text(bundle, s
 
     assert parsed == [str(value)], "the list was parsed as text"
     assert (as_text["stderr"], as_list["stderr"]) == ("", "")
-    assert _output(as_list) == _output(as_text) == read
+    assert _exact(_output(as_list)) == _exact(_output(as_text)) == _exact(read)
