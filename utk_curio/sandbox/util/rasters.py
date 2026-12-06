@@ -27,7 +27,6 @@ import math
 import os
 import re
 import sys
-import tempfile
 from pathlib import Path
 
 #: The response header the raster route describes the raster in, as JSON.
@@ -198,27 +197,6 @@ def write_geotiff(dataset, target) -> None:
     from utk_curio.sandbox.reads import geo_open
 
     geo_open.copy_raster(dataset, target, driver="GTiff", COMPRESS="DEFLATE")
-
-
-def geotiff_bytes(dataset) -> bytes:
-    """The raster as GeoTIFF bytes (:func:`write_geotiff`)."""
-    with tempfile.TemporaryDirectory(prefix="curio-raster-") as folder:
-        target = os.path.join(folder, "raster.tif")
-        write_geotiff(dataset, target)
-        with open(target, "rb") as handle:
-            return handle.read()
-
-
-def serve_raster(art_id, *, session_id=None, part=None, max_cells=None, max_side=None,
-                 saved_paths=None):
-    """``(bytes, meta)`` for the raster route, or :class:`RasterRefused`: what
-    the read ``artifact.raster`` writes (``reads/kinds.py``), as bytes."""
-    dataset = raster_artifact(art_id, session_id=session_id, part=part, saved_paths=saved_paths)
-    try:
-        meta = checked_meta(dataset, max_cells=max_cells, max_side=max_side)
-        return geotiff_bytes(dataset), meta
-    finally:
-        dataset.close()
 
 
 def meta_header(meta: dict) -> str:
