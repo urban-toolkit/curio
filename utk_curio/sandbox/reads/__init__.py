@@ -336,14 +336,11 @@ def _read_in_a_child(kind, inputs, options, config) -> ReadResult:
             limits=limits, wall_timeout=config.wall_timeout,
         )
         try:
-            exit_code, signal_number, timed_out, memory = runner.execute_read(request, config=config)
+            died = runner.execute_read(request, config=config)
         except supervisor.IsolatedExecutionError as exc:
             raise ReadFailed(f"This read could not be made in a process of its own: {exc}") from exc
-        if timed_out or exit_code not in (0, None) or signal_number is not None:
-            raise ReadFailed(describe_read_death(
-                exit_code, signal_number, timed_out,
-                wall_timeout=config.wall_timeout, limits=limits, memory=memory,
-            ))
+        if died is not None:
+            raise ReadFailed(died)
         result = _result(folder, read_result(folder))
         done = True
         return result
@@ -400,33 +397,22 @@ def _saved_output(item):
     return {item["artifact"]: {"path": str(path), "dataType": "raster" if saved_output_is_raster(path) else ""}}
 
 
-def describe_read_death(exit_code, signal_number, timed_out, *, wall_timeout, limits, memory=None) -> str:
-    """What a read whose child died answers, by the branch
-    ``supervisor.classify_child_death`` names, as a node run is told."""
-    from utk_curio.sandbox.isolation import supervisor
-
-    reason = supervisor.classify_child_death(exit_code, signal_number, timed_out, memory=memory)
-    memory_mb = limits.get("memory_mb")
-    if reason == "timeout":
-        return f"Reading this output was stopped after {wall_timeout} s."
-    if reason == "oom" and memory is not None:
-        peak = memory.get("peak_bytes")
-        said = f" Its peak was {peak // (1024 * 1024)} MB." if isinstance(peak, int) else ""
-        return f"Reading this output used more than its memory budget of {memory_mb} MB, so it was stopped.{said}"
-    if reason == "oom":
-        return (
-            "Reading this output was stopped by the operating system. The usual cause is going "
-            f"over its memory budget of {memory_mb} MB."
-        )
-    if reason == "cpu":
-        return f"Reading this output used up its CPU allowance of {limits.get('cpu_seconds')} s."
-    if reason == "signal":
-        return f"Reading this output ended with signal {signal_number}."
-    if reason == "refused":
-        return (
-            "The sandbox could not confine this read, so it did not make it. Check the sandbox "
-            "log for the failing step."
-        )
-    if reason == "exit":
-        return f"Reading this output ended with status {exit_code} without a result."
-    return "Reading this output ended without a result."
+#: What a read whose child died answers, by the branch a node run's death
+#: takes (``supervisor.NODE_DEATH_WORDS``), filled as a node run's words are
+#: (``supervisor.describe_death``).
+READ_DEATH_WORDS = {
+    "timeout": "Reading this output was stopped after {wall_timeout} s.",
+    "budget": "Reading this output used more than its memory budget of {memory_mb} MB, so it was stopped.{peak}",
+    "oom": (
+        "Reading this output was stopped by the operating system. The usual cause is going "
+        "over its memory budget of {memory_mb} MB."
+    ),
+    "cpu": "Reading this output used up its CPU allowance of {cpu_seconds} s.",
+    "signal": "Reading this output ended with signal {signal_number}.",
+    "refused": (
+        "The sandbox could not confine this read, so it did not make it. Check the sandbox "
+        "log for the failing step."
+    ),
+    "exit": "Reading this output ended with status {exit_code} without a result.",
+    "unknown": "Reading this output ended without a result.",
+}

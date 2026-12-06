@@ -423,13 +423,28 @@ def read_limits(config):
 def execute_read(request, *, config):
     """Make the read *request* asks for (``protocol.build_read_request``) in
     a child of its own, forked by the zygote and confined as a node run is,
-    once a read slot is free. Returns ``(exit_code, signal_number,
-    timed_out, memory)`` as the zygote reports the child; the child's result
-    is in its scratch directory (``reads.read_result``)."""
+    once a read slot is free. Returns None when the child ended as it should,
+    its result in its scratch directory (``reads.read_result``); else what a
+    read whose child died answers (``reads.READ_DEATH_WORDS``), counted in
+    the monitor as a node run's death is."""
+    from utk_curio.sandbox.reads import READ_DEATH_WORDS
+
     client = supervisor.ZygoteClient(config.socket_path)
     with config.read_slot():
         exit_code, signal_number, timed_out = client.run(request, wall_timeout=config.wall_timeout)
-    return exit_code, signal_number, timed_out, getattr(client, "memory", None)
+    if not (timed_out or exit_code not in (0, None) or signal_number is not None):
+        return None
+    memory = getattr(client, "memory", None)
+    sentence = supervisor.describe_death(
+        exit_code, signal_number, timed_out, wall_timeout=config.wall_timeout, limits=request["limits"],
+        memory=memory, words=READ_DEATH_WORDS,
+    )
+    metrics.record_child_death(
+        supervisor.classify_child_death(exit_code, signal_number, timed_out, memory=memory),
+        detail=sentence,
+        context={"read": request["read"]["kind"]},
+    )
+    return sentence
 
 
 def _default_parallelism() -> int:

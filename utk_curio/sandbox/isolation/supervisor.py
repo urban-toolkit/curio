@@ -454,63 +454,79 @@ def classify_child_death(exit_code, signal_number, timed_out, *, memory=None):
     return "unknown"
 
 
+#: What a node run whose child died is told, by the branch
+#: :func:`classify_child_death` names, and ``budget`` for an ``oom`` its place
+#: stopped at its budget. A bare "killed by signal 9" tells a data scientist
+#: nothing, so each names the limit that fired and what to do next. Filled by
+#: :func:`describe_death`.
+NODE_DEATH_WORDS = {
+    "timeout": (
+        "This node was stopped after {wall_timeout}s. It is still counted "
+        "as a failure rather than a partial result. If the work genuinely "
+        "needs longer, raise --exec-timeout; if it is stuck, look for an "
+        "unbounded loop or a wait on something that never arrives."
+    ),
+    "budget": (
+        "This node used more than its memory budget of {memory_mb} MB "
+        "(--exec-memory-mb), so it was stopped.{peak} Try selecting fewer "
+        "columns or filtering rows before returning."
+    ),
+    "oom": (
+        "This node was killed by the operating system. The usual cause is "
+        "exceeding the memory limit of {memory_mb} MB. Try selecting fewer "
+        "columns or filtering rows before returning, or raise "
+        "--exec-memory-mb."
+    ),
+    "cpu": (
+        "This node used up its CPU allowance of {cpu_seconds}s "
+        "of CPU time, which counts the time of all its threads. Raise "
+        "--exec-timeout if the work is genuinely this heavy."
+    ),
+    "signal": "This node was killed by signal {signal_number}.",
+    "refused": (
+        "The sandbox could not confine this execution, so it refused to run "
+        "the node rather than run it unprotected. Check the sandbox log for "
+        "the failing step."
+    ),
+    "exit": (
+        "This node's process exited with status {exit_code} without "
+        "reporting a result. If it called os._exit or crashed a C "
+        "extension, that would do it."
+    ),
+    "unknown": "This node's process ended without reporting a result.",
+}
+
+
+def describe_death(exit_code, signal_number, timed_out, *, wall_timeout, limits, memory=None, words):
+    """The sentence *words* give a child that died without a result, by the
+    branch :func:`classify_child_death` names, ``budget`` in place of ``oom``
+    when the run's place said it stopped the child at its budget: one table
+    of words per kind of run (:data:`NODE_DEATH_WORDS`, a read's in
+    ``sandbox/reads``). Each is filled with the run's ``wall_timeout``, the
+    ``memory_mb`` and ``cpu_seconds`` of its *limits*, the ``signal_number``
+    and ``exit_code`` it ended with, and ``peak``, the peak its place reached
+    where the kernel can say it, as a sentence of its own. *memory* is what
+    the run's place said of it, as for :func:`classify_child_death`."""
+    reason = classify_child_death(exit_code, signal_number, timed_out, memory=memory)
+    if reason == "oom" and memory is not None:
+        reason = "budget"
+    peak_bytes = memory.get("peak_bytes") if memory is not None else None
+    return words[reason].format(
+        wall_timeout=wall_timeout, memory_mb=limits.get("memory_mb"), cpu_seconds=limits.get("cpu_seconds"),
+        signal_number=signal_number, exit_code=exit_code,
+        peak=f" Its peak was {peak_bytes // (1024 * 1024)} MB." if isinstance(peak_bytes, int) else "",
+    )
+
+
 def describe_child_death(exit_code, signal_number, timed_out, *, wall_timeout,
                          limits, memory=None):
-    """Turn an abnormal child exit into a sentence a user can act on.
-
-    A bare "killed by signal 9" tells a data scientist nothing. Each branch
-    names the limit that fired and what to do next. *memory* is what the
-    run's place said of it, as for :func:`classify_child_death`.
+    """Turn an abnormal exit of a node run's child into a sentence a user can
+    act on (:data:`NODE_DEATH_WORDS`). *memory* is what the run's place said
+    of it, as for :func:`classify_child_death`.
     """
-    reason = classify_child_death(exit_code, signal_number, timed_out, memory=memory)
-    if reason == "timeout":
-        return (
-            f"This node was stopped after {wall_timeout}s. It is still counted "
-            "as a failure rather than a partial result. If the work genuinely "
-            "needs longer, raise --exec-timeout; if it is stuck, look for an "
-            "unbounded loop or a wait on something that never arrives."
-        )
-    if reason == "oom" and memory is not None:
-        return _over_its_budget(limits.get("memory_mb"), memory.get("peak_bytes"))
-    if reason == "oom":
-        memory_mb = limits.get("memory_mb")
-        return (
-            "This node was killed by the operating system. The usual cause is "
-            f"exceeding the memory limit of {memory_mb} MB. Try selecting fewer "
-            "columns or filtering rows before returning, or raise "
-            "--exec-memory-mb."
-        )
-    if reason == "cpu":
-        return (
-            f"This node used up its CPU allowance of {limits.get('cpu_seconds')}s "
-            "of CPU time, which counts the time of all its threads. Raise "
-            "--exec-timeout if the work is genuinely this heavy."
-        )
-    if reason == "signal":
-        return f"This node was killed by signal {signal_number}."
-    if reason == "refused":
-        return (
-            "The sandbox could not confine this execution, so it refused to run "
-            "the node rather than run it unprotected. Check the sandbox log for "
-            "the failing step."
-        )
-    if reason == "exit":
-        return (
-            f"This node's process exited with status {exit_code} without "
-            "reporting a result. If it called os._exit or crashed a C "
-            "extension, that would do it."
-        )
-    return "This node's process ended without reporting a result."
-
-
-def _over_its_budget(memory_mb, peak_bytes):
-    """What a node stopped at its memory budget is told: the budget, and the
-    peak its place reached where the kernel can say it."""
-    peak = f" Its peak was {peak_bytes // (1024 * 1024)} MB." if isinstance(peak_bytes, int) else ""
-    return (
-        f"This node used more than its memory budget of {memory_mb} MB "
-        f"(--exec-memory-mb), so it was stopped.{peak} Try selecting fewer "
-        "columns or filtering rows before returning."
+    return describe_death(
+        exit_code, signal_number, timed_out, wall_timeout=wall_timeout, limits=limits, memory=memory,
+        words=NODE_DEATH_WORDS,
     )
 
 

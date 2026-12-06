@@ -161,5 +161,54 @@ class MetricsErrorWindowTests(unittest.TestCase):
         self.assertNotIn("_at", metrics.errors()[0])
 
 
+class _StoppedAtItsBudget:
+    """A zygote whose read's child its place stopped at its budget, at a
+    peak of 70 MB."""
+
+    def __init__(self, socket_path):
+        self.memory = {"budget_hit": True, "peak_bytes": 70 * 1024 * 1024}
+
+    def run(self, request, wall_timeout=None):
+        return None, supervisor.SIGKILL, False
+
+
+class ReadDeathTests(unittest.TestCase):
+    """A read whose child died is told what stopped it in a read's words, by
+    the branch a node run's death takes, and the monitor counts it as it
+    counts a node run's."""
+
+    def setUp(self):
+        metrics.reset()
+
+    def test_every_branch_has_a_reads_words_and_a_node_runs(self):
+        from utk_curio.sandbox.reads import READ_DEATH_WORDS
+
+        branches = set(supervisor.DEATH_REASONS) | {"budget"}
+        self.assertEqual(set(supervisor.NODE_DEATH_WORDS), branches)
+        self.assertEqual(set(READ_DEATH_WORDS), branches)
+
+    def test_a_read_stopped_at_its_budget_is_told_so_and_counted(self):
+        from unittest import mock
+
+        from utk_curio.sandbox.isolation import protocol, runner
+
+        config = runner.IsolationConfig.from_environment({"CURIO_EXEC_SOCKET": "unused.sock"})
+        request = protocol.build_read_request(
+            kind="artifact.raster", inputs=[], options={}, scratch_dir="unused",
+            limits={**config.limits, "memory_mb": 64}, wall_timeout=WALL,
+        )
+
+        with mock.patch.object(supervisor, "ZygoteClient", _StoppedAtItsBudget):
+            told = runner.execute_read(request, config=config)
+
+        self.assertEqual(
+            told, "Reading this output used more than its memory budget of 64 MB, so it was stopped. Its peak was 70 MB.",
+        )
+        self.assertEqual(metrics.snapshot()["childDeaths"], {"oom": 1})
+        [error] = metrics.errors()
+        self.assertEqual(error["detail"], told)
+        self.assertEqual(error["context"], {"read": "artifact.raster"})
+
+
 if __name__ == "__main__":
     unittest.main()
