@@ -53,10 +53,8 @@ import logging
 import os
 import re
 import shutil
-import stat
 import subprocess
 import sys
-import tempfile
 import threading
 import uuid
 from dataclasses import dataclass
@@ -171,39 +169,6 @@ def _pip_account() -> tuple[int, int] | None:
         return None
     drop = (_pip_bounds() or {}).get("drop")
     return (int(drop[0]), int(drop[1])) if drop else None
-
-
-def _place_installed(staging: Path, target: Path) -> None:
-    """Move what pip installed into *staging* into *target*, item by item, as
-    pip's own ``--target`` moves them: an item *target* already holds stays
-    as it is, since pip replaces one only with ``--upgrade``, which Curio
-    never passes. Each item moved becomes this process's, with no write for
-    group or others (:func:`_make_own`), so the account pip ran as cannot
-    write it."""
-    target.mkdir(parents=True, exist_ok=True)
-    for name in sorted(os.listdir(staging)):
-        placed = target / name
-        if os.path.lexists(placed):
-            log.warning("%s already exists; left as it is, as pip's --target leaves it", placed)
-            continue
-        shutil.move(str(staging / name), str(placed))
-        _make_own(placed)
-
-
-def _make_own(path: Path) -> None:
-    """*path*, and everything under it, this process's, with no write for
-    group or others. A link is given to it as a link, never followed."""
-    uid, gid = os.getuid(), os.getgid()
-    paths = [str(path)]
-    if path.is_dir() and not path.is_symlink():
-        for root, dirs, files in os.walk(path):
-            paths.extend(os.path.join(root, name) for name in dirs + files)
-    for current in paths:
-        os.chown(current, uid, gid, follow_symlinks=False)
-        if not os.path.islink(current):
-            mode = stat.S_IMODE(os.lstat(current).st_mode)
-            if mode & 0o022:
-                os.chmod(current, mode & ~0o022)
 
 
 def _looks_like_no_wheel(output: str) -> bool:
@@ -1171,7 +1136,7 @@ def install_python_deps_to_target(
     them (``backend_runtime.user_node_overlay_dir``), and a package's handler
     overlay sits in the account's own 0700 store. pip then installs into a
     folder the account owns, and this process moves what it installed into
-    *target_dir* and makes it its own (:func:`_place_installed`).
+    *target_dir* and makes it its own (:func:`_install_into`).
 
     With *in_front*, *target_dir* is a tree node code imports in front of this
     interpreter, an account's own node libraries, and the image's libraries
@@ -1190,20 +1155,40 @@ def install_python_deps_to_target(
 def _install_into(
     deps: Mapping[str, str], target_dir: str, on_line: Optional[Callable[[str], None]], *, no_deps: bool = False,
 ) -> InstallReport:
-    """:func:`_install_to_target` into *target_dir*, through a folder of the
-    execution account's where pip runs as that account, for
-    :func:`install_python_deps_to_target`, which holds the tree's lock."""
+    """:func:`_install_to_target` into *target_dir*, for
+    :func:`install_python_deps_to_target`, which holds the tree's lock.
+
+    Where pip runs as the execution account (:func:`_pip_account`), it
+    installs into a new folder of that account's in ``exec-scratch``, beside
+    the shared data folder (``backend_runtime.shared_data_dir``), where the
+    accounts' work folders are, on the filesystem of the trees it installs
+    for (``exec_folders.new_folder``). What it put there is then moved into
+    *target_dir* and made this process's own, with no write for group or
+    others, by descriptor, following no link (``exec_folders.take_tree``): an
+    item *target_dir* already holds stays as it is, as pip's own ``--target``
+    leaves it, since pip replaces one only with ``--upgrade``, which Curio
+    never passes, and a link or anything else that is neither a folder nor a
+    regular file is left out. The folder is removed after."""
     account = _pip_account()
     if account is None:
         return _install_to_target(deps, target_dir, on_line, no_deps=no_deps)
-    staging = tempfile.mkdtemp(prefix="curio-pip-target-")
+    from utk_curio.sandbox.isolation import exec_folders
+
+    from .backend_runtime import shared_data_dir
+
+    base = exec_folders.scratch_base(shared_data_dir())
+    folder, staging = exec_folders.new_folder(base, "pip-", owner=account[0], group=account[1])
     try:
-        os.chown(staging, *account)
-        report = _install_to_target(deps, staging, on_line, no_deps=no_deps)
-        _place_installed(Path(staging), Path(target_dir))
+        with folder:
+            report = _install_to_target(deps, staging, on_line, no_deps=no_deps)
+            for name in exec_folders.take_tree(folder, target_dir):
+                log.warning("%s already exists; left as it is, as pip's --target leaves it",
+                            os.path.join(target_dir, name))
         return report
     finally:
-        shutil.rmtree(staging, ignore_errors=True)
+        with contextlib.suppress(OSError):  # what stays is the account's own folder, in exec-scratch
+            with exec_folders.open_base(base, account=exec_folders.confined_uid()) as scratch:
+                scratch.remove(os.path.basename(staging))
 
 
 def _install_in_front(

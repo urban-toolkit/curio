@@ -69,8 +69,10 @@ def world_traversable_dir():
 @pytest.fixture
 def pip_as_the_execution_account(monkeypatch, world_traversable_dir):
     """pip as a deployment runs it: as ``curio-exec`` from root, offline,
-    reading wheels from a wheelhouse that account can read. Returns a function
-    that puts a library's wheel there."""
+    reading wheels from a wheelhouse that account can read, and installing
+    into a folder beside the shared data folder (``pip_runner._install_into``),
+    which here is in a folder that account may enter, as a deployment's
+    ``.curio`` is. Returns a function that puts a library's wheel there."""
     if os.getuid() == 0:
         # Root in the CI image: pip must really drop, or these tests prove nothing.
         import pwd
@@ -78,6 +80,7 @@ def pip_as_the_execution_account(monkeypatch, world_traversable_dir):
         account = pwd.getpwnam(EXEC_USER)
         monkeypatch.setenv("CURIO_EXEC_USER", EXEC_USER)
         assert (pip_runner._pip_bounds() or {}).get("drop") == [account.pw_uid, account.pw_gid]
+    monkeypatch.setenv("CURIO_SHARED_DATA", str(world_traversable_dir() / ".curio" / "data"))
     wheelhouse = world_traversable_dir()
     monkeypatch.setenv("PIP_NO_INDEX", "1")
     monkeypatch.setenv("PIP_FIND_LINKS", str(wheelhouse))
@@ -163,6 +166,8 @@ def test_a_library_lands_in_a_tree_the_execution_account_cannot_enter(
     assert (target / f"{CLOSED_LIB.module}.py").read_text(encoding="utf-8") == f"MESSAGE = {CLOSED_LIB.message!r}\n"
     _assert_the_backends(sorted(target.iterdir()))
     assert os.listdir(temporary) == [], "what pip installed outside the target was left behind"
+    scratch = Path(os.environ["CURIO_SHARED_DATA"]).parent / "exec-scratch"
+    assert not scratch.exists() or os.listdir(scratch) == [], "pip's folder was left behind"
 
 
 def test_an_item_the_tree_already_holds_stays_as_pips_target_leaves_it(
