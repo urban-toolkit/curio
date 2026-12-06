@@ -656,6 +656,29 @@ def test_a_file_that_cannot_be_taken_fails_the_persist_and_goes(workspace, scrat
     assert get_connection().execute("SELECT count(*) FROM artifacts").fetchone() == (0,)
 
 
+def test_a_named_file_that_cannot_be_taken_leaves_no_folder_behind(workspace, scratch, monkeypatch):
+    """A file a run's text output names that cannot be taken from the child
+    fails as any file that cannot be taken does, and leaves no empty folder
+    of the run's files behind."""
+    from utk_curio.sandbox.util import output_files
+    from utk_curio.sandbox.util.parsers import _make_id
+
+    def refuse(*_args):
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(staging.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(staging.os, "fchown", refuse)
+    (scratch / "trees.csv").write_text("tree\noak\n", encoding="utf-8")
+    art_id = _make_id()
+
+    with pytest.raises(staging.StagingError, match="could not take trees.csv from the child"):
+        output_files.keep_named_file(
+            {"kind": "str", "value": "trees.csv"}, str(scratch), ["trees.csv"], art_id, exec_uid=1000,
+        )
+
+    assert not os.path.lexists(output_files.run_output_dir(art_id))
+
+
 @pytest.mark.parametrize("make", [os.mkfifo, os.mkdir], ids=["a-named-pipe", "a-folder"])
 def test_a_file_to_take_that_is_not_a_regular_file_fails_the_persist_and_goes(scratch, monkeypatch, make):
     """With an execution account, a file the store would take from a child
