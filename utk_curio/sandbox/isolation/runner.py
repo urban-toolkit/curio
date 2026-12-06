@@ -139,14 +139,16 @@ def _build_input_spec(file_path, data_type, scratch_dir, session_id, saved_paths
     *data_type* names, a stored list or dict is read as the in-process path
     reads it (``staging.stage_input``, ``stored_inputs.read_stored``): one
     Autark layer as its frame, an ``outputs`` wrapper as the list it holds.
-    Each raster staged is named in *names* (``staging.stage_input``)."""
+    Each raster staged is named in *names* (``staging.stage_input``), when
+    the caller passes one."""
     from utk_curio.sandbox.util import staging
 
+    named = {} if names is None else {"names": names}
     if data_type == "outputs":
         refs = _parse_outputs_refs(file_path)
         if refs is not None:
             return staging.stage_outputs_list(
-                refs, scratch_dir, session_id=session_id, saved_paths=saved_paths, names=names,
+                refs, scratch_dir, session_id=session_id, saved_paths=saved_paths, **named,
             )
         # The reloaded shape. What is stored under this id is the whole
         # ``{'dataType': 'outputs', 'data': [refs]}`` wrapper, so expand it to
@@ -167,14 +169,14 @@ def _build_input_spec(file_path, data_type, scratch_dir, session_id, saved_paths
 
             refuse_rasters_by_name(wrapper)
             return staging.stage_outputs_list(
-                wrapper, scratch_dir, session_id=session_id, saved_paths=saved_paths, names=names,
+                wrapper, scratch_dir, session_id=session_id, saved_paths=saved_paths, **named,
             )
         # Tagged 'outputs' but holding something else. Stage it as it is rather
         # than failing: the in-process path is equally permissive here.
     if file_path:
         return staging.stage_input(
             file_path, scratch_dir, session_id=session_id, slot="in_0",
-            saved_paths=saved_paths, names=names,
+            saved_paths=saved_paths, **named,
         )
     return dict(protocol.INPUT_NONE)
 
