@@ -186,8 +186,7 @@ class SolveBatch:
         self.retry_of = retry_of
         self.catalog_rows = catalog_rows
         self.acting_user = acting_user
-        # The session of whoever asked (read in the request), which every
-        # node's runs carry, as Run node's do.
+        # The asker's session, read in the request: every node's runs carry it.
         self.artifact_session = artifact_session
 
         self.results: dict[str, dict] = {}
