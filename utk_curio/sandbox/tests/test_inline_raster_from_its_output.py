@@ -112,17 +112,33 @@ def store(workspace):
     return workspace
 
 
+def _rasters_in(value):
+    """Each rasterio dataset *value* holds, in dicts, lists and tuples at any
+    depth, in order."""
+    import rasterio
+
+    if isinstance(value, rasterio.io.DatasetReader):
+        return [value]
+    if isinstance(value, dict):
+        value = list(value.values())
+    if not isinstance(value, (list, tuple)):
+        return []
+    return [raster for item in value for raster in _rasters_in(item)]
+
+
 @pytest.fixture
 def node_starts(monkeypatch):
-    """Each JavaScript run that starts Node: a spy on ``worker.run_js_script``."""
+    """Each JavaScript run that starts Node, as the rasters among the inputs
+    it hands Node, ``(file, width)`` each, read as Node starts: a spy on
+    ``worker.run_js_script``."""
     from utk_curio.sandbox.app import worker
 
     started = []
     real_run = worker.run_js_script
 
-    def recorded(*args, **kwargs):
-        started.append(args[0])
-        return real_run(*args, **kwargs)
+    def recorded(code, inputs, **kwargs):
+        started.append([(raster.name, raster.width) for raster in _rasters_in(inputs)])
+        return real_run(code, inputs, **kwargs)
 
     monkeypatch.setattr(worker, "run_js_script", recorded)
     return started
@@ -143,7 +159,7 @@ def test_javascript_reads_a_raster_held_inline_from_the_output_it_names(store, n
 
     assert names == [str(store / "dem.tif")]
     assert result["stderr"] == "", result
-    assert len(node_starts) == 1
+    assert node_starts == [[(str(store / "dem.tif"), 4)]]
 
 
 def test_javascript_refuses_a_raster_held_inline_that_names_no_output(store, node_starts):
@@ -189,6 +205,7 @@ def test_javascript_reads_a_raster_held_inline_from_the_kept_output_the_backend_
 
     assert names == [str(store / "dem.tif")]
     assert result["stderr"] == "", result
+    assert node_starts == [[(str(store / "dem.tif"), 4)]]
 
 
 def test_javascript_refuses_an_output_whose_value_holds_a_raster_by_its_name(store, node_starts):
@@ -209,35 +226,35 @@ def test_javascript_refuses_an_output_whose_value_holds_a_raster_by_its_name(sto
 
 
 @pytest.mark.parametrize("shape", ["tuple", "dict"])
-def test_javascript_reads_the_raster_at_an_outputs_part_as_an_isolated_run_reads_it(store, scratch, shape):
+def test_javascript_reads_the_raster_at_an_outputs_part_as_an_isolated_run_reads_it(store, scratch, node_starts, shape):
     """Both count ``part`` as the canvas counts an output's parts: a
-    tuple's items, and a dict's values in the order a page reads its keys.
-    The raster the JavaScript node is handed is the one an isolated run
-    stages, byte for byte."""
+    tuple's items, and a dict's values in the order a page reads its keys,
+    which at the dict's part 0 is not the order it holds them in. The raster
+    Node is handed is the one an isolated run stages, byte for byte."""
     from utk_curio.sandbox.util import staging
 
     if shape == "tuple":
-        art_id = _dem_output(store)
+        art_id, part, width = _dem_output(store), 1, 4
         files = [str(store / "dem.tif")]
     else:
         later, earlier = _raster(store, "2021.tif", 4), _raster(store, "2020.tif", 3)
         art_id = _stored_with_rasters(
             {"roads": pd.DataFrame({"a": [1]}), "2021": later, "2020": earlier}, SESSION, later, earlier,
         )
+        part, width = 0, 3
         files = [str(store / "2021.tif"), str(store / "2020.tif")]
-    element = _pool_raster(art_id, 1, NAME)
+    element = _pool_raster(art_id, part, NAME)
 
     with _opened() as opened:
         result = _run("/execJs", JS_CODE, JS_NODE, [element])
         names = _names(opened)
-        handed_on = [(dataset.width, name) for name, dataset in opened if dataset is not None and not dataset.closed]
     spec = staging.stage_outputs_list([element], scratch, session_id=SESSION)
     [(staged, staged_width, _metadata)] = _rebuilt_rasters(spec, scratch)
 
     assert result["stderr"] == "", result
     assert sorted(names) == sorted(files)
-    [(width, file)] = handed_on
-    assert width == staged_width == 4
+    [[(file, handed_width)]] = node_starts
+    assert handed_width == staged_width == width
     assert Path(file).read_bytes() == Path(staged).read_bytes()
 
 
