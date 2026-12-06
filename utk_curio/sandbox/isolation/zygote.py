@@ -294,6 +294,11 @@ class Zygote:
 
     def warm_up(self):
         self.namespace_template = build_namespace_template()
+        # tmp/confined-read-bench only: a zygote whose geo readers are warm.
+        if os.environ.get("CURIO_BENCH_WARM_READERS") == "1":
+            import pyogrio  # noqa: F401
+            import rasterio  # noqa: F401
+            import rasterio.shutil  # noqa: F401
         _import_pyseccomp()
         _release_import_time_duckdb()
 
