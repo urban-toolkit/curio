@@ -57,7 +57,8 @@ reader forms among them.
 
 It does not follow a function reached through ``importlib``,
 ``__import__``, ``sys.modules`` or ``getattr``, nor code that ``eval`` or
-``exec`` runs.
+``exec`` runs, nor a name that an import binds to a module :data:`NAMESAKES`
+names and an assignment then binds to another module.
 """
 from __future__ import annotations
 
