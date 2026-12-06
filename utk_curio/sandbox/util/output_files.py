@@ -26,8 +26,15 @@ import contextlib
 import os
 import re
 import shutil
-import stat
 from pathlib import Path
+
+# One definition each, in the module that reaches the folders node code
+# writes; the store's readers and the supervisor take them from here.
+from utk_curio.sandbox.isolation.exec_folders import (  # noqa: F401
+    NotARegularFile,
+    open_regular_file,
+    regular_file,
+)
 
 #: The folder, in the sandbox's shared data directory, that holds every run's.
 OUTPUTS_DIRNAME = "outputs"
@@ -123,52 +130,6 @@ def _scratch_entry(value, scratch_dir) -> str | None:
     if os.path.realpath(os.path.dirname(value)) != os.path.realpath(scratch_dir):
         return None
     return os.path.basename(value)
-
-
-class NotARegularFile(OSError):
-    """What :func:`open_regular_file` raises for a path that is not a regular file."""
-
-
-def regular_file(path) -> os.stat_result | None:
-    """The status of *path* itself (``os.lstat``) when it is a regular file,
-    else None: a link, a folder, a named pipe or a device is not one, nor is
-    a path where nothing is."""
-    try:
-        status = os.lstat(path)
-    except OSError:
-        return None
-    return status if stat.S_ISREG(status.st_mode) else None
-
-
-#: How :func:`open_regular_file` opens a file: to read, in binary on Windows,
-#: without waiting, and not through a link.
-_READ_FLAGS = (
-    os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
-)
-
-
-def open_regular_file(path, mode="rb", **options):
-    """*path* opened to read, as ``open`` opens it with *mode* and *options*,
-    when it is a regular file itself: a link is not followed, and what was
-    opened is checked before a byte is read. Anything else raises
-    :class:`NotARegularFile`, an ``OSError``.
-
-    It opens without waiting, so a named pipe with no writer does not block
-    the open. On Linux that has no effect on a regular file's reads. A *mode*
-    or an option ``open`` refuses leaves no descriptor open.
-    """
-
-    def regular_only(name, _flags):
-        descriptor = os.open(name, _READ_FLAGS)
-        try:
-            if stat.S_ISREG(os.fstat(descriptor).st_mode):
-                return descriptor
-            raise NotARegularFile(f"not a regular file: {path}")
-        except BaseException:
-            os.close(descriptor)
-            raise
-
-    return open(path, mode, opener=regular_only, **options)
 
 
 def keep_named_file(descriptor, scratch_dir, names, art_id, *, exec_uid=None) -> Path | None:
