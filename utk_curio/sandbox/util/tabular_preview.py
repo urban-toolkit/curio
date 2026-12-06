@@ -196,8 +196,9 @@ def load_parquet_frame(path: Path) -> tuple[Any, int]:
     import pyarrow.parquet as pq
 
     try:
-        geo = is_geoparquet(pq.read_schema(path))
-    except Exception:  # noqa: BLE001 - a schema that does not read: pandas' read below says why
+        with pq.ParquetFile(path) as parquet_file:
+            geo = is_geoparquet(parquet_file)
+    except Exception:  # noqa: BLE001 - a file that does not read: pandas' read below says why
         geo = False
     try:
         if not geo:
@@ -246,18 +247,32 @@ def load_parquet_frame(path: Path) -> tuple[Any, int]:
     return frame, len(frame)
 
 
-def is_geoparquet(schema) -> bool:
-    """Whether the parquet file whose Arrow schema is *schema* is GeoParquet,
-    which the preview reads with geopandas and shows with no index
+def is_geoparquet(parquet_file) -> bool:
+    """Whether *parquet_file*, a ``pq.ParquetFile``, is GeoParquet, which the
+    preview reads with geopandas and shows with no index
     (:func:`load_parquet_frame`): its ``geo`` key is a JSON object whose
     ``columns`` names a column the file holds, and whose ``primary_column``
     is one of them, as geopandas asks. pyarrow keeps the key of a file
-    whose geometry column it drops, which geopandas refuses. The agents'
-    first rows of a dataset leave a geo table's index out by this test
-    (``preview._first_parquet_rows``). geopandas can still refuse a file
-    this test passes, such as one whose key names an encoding it does not
-    read: the preview then shows its index, and the first rows do not."""
-    raw = (schema.metadata or {}).get(b"geo")
+    whose geometry column it drops, which geopandas refuses.
+
+    The key is read where geopandas reads it: from the Arrow schema's
+    metadata, else, when that holds no ``geo`` key, from the file's footer.
+    pyarrow takes the schema's metadata from a stored ``ARROW:schema``, and
+    leaves out a key that a writer added to the footer after it
+    (``ParquetWriter.add_key_value_metadata``), as one that knows the key
+    only once every row is written does.
+
+    The preview's pages take no stored level of a file this test passes
+    (:func:`_stored_levels`), and the agents' first rows of a dataset leave
+    its index out (``preview._first_parquet_rows``). geopandas can still
+    refuse a file this test passes, such as one whose key names an encoding
+    it does not read: the preview then shows its index, and the first rows
+    do not."""
+    schema = parquet_file.schema_arrow
+    metadata = schema.metadata
+    if not metadata or b"geo" not in metadata:
+        metadata = parquet_file.metadata.metadata
+    raw = (metadata or {}).get(b"geo")
     if not raw:
         return False
     try:
@@ -283,8 +298,9 @@ def _stored_levels(path: Path):
 
     try:
         with pq.ParquetFile(path) as parquet_file:
-            schema = parquet_file.schema_arrow
-            return None if is_geoparquet(schema) else stored_index_levels(schema, parquet_file.metadata)
+            if is_geoparquet(parquet_file):
+                return None
+            return stored_index_levels(parquet_file.schema_arrow, parquet_file.metadata)
     except Exception:  # noqa: BLE001 - a schema or key that does not read: the page is judged by itself
         return None
 

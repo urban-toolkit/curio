@@ -196,7 +196,7 @@ def _first_parquet_rows(path: Path, limit: int) -> list[dict[str, Any]]:
         metadata = parquet_file.metadata
         if holds_only_row_numbers(schema, metadata):
             return [{} for _ in range(min(metadata.num_rows, limit))]
-        geo = is_geoparquet(schema)
+        geo = is_geoparquet(parquet_file)
         index = {} if geo else stored_index_columns(schema, metadata)
         columns = stored_column_names(schema)
         range_level = None if geo else stored_range_level(schema, metadata.num_rows)
