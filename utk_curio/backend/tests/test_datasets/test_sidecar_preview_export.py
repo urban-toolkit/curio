@@ -244,10 +244,15 @@ def test_every_page_of_a_saved_table_shows_the_index_levels_its_file_stores(tmp_
     assert [list(row) for row in first] == [list(row) for row in first_page]
 
 
+#: Labels that pandas writes as the text ``"True"`` and ``"False"``, which
+#: pyarrow casts back to booleans: both ``True``, which a reader calls
+#: ``True`` and ``True_1``.
+_FLAGS = pd.DataFrame([[1, 2]] * 4, columns=[True, False])
 #: ``{label: (table, levels, columns)}``: a table uploaded to the Data
 #: Catalog as pandas' own ``to_parquet`` writes it, whose index is named as
-#: a reader calls one of its columns, and the levels and the columns that
-#: the catalog's preview shows.
+#: a reader calls one of its columns, or whose labels a reader reads back as
+#: other labels than their text in the file, and the levels and the columns
+#: that the catalog's preview shows.
 RENAMED = {
     "Status beside status, a level named status_1": (
         _TWINS.set_axis(pd.Index(list("abcd"), name="status_1")), ["level_0"], ["level_0", "Status", "status_1"],
@@ -269,6 +274,19 @@ RENAMED = {
     "Status beside status, a RangeIndex named status_1": (
         _TWINS.set_axis(pd.RangeIndex(4, name="status_1")), ["level_0"], ["level_0", "Status", "status_1"],
     ),
+    "labels True and False, a level named True_1": (
+        _FLAGS.set_axis(pd.Index(list("abcd"), name="True_1")), ["level_0"], ["level_0", "True", "True_1"],
+    ),
+    "labels True and False, a level named False": (
+        _FLAGS.set_axis(pd.Index(list("abcd"), name="False")), ["False"], ["False", "True", "True_1"],
+    ),
+    "labels True and False, no level": (_FLAGS, [], ["True", "True_1"]),
+    "a pivot table by year": (
+        pd.DataFrame({"borough": list("wxyzwxyz"), "year": [2023] * 4 + [2024] * 4, "n": range(8)}).pivot_table(
+            index="borough", columns="year", values=["n"], aggfunc="sum",
+        ),
+        ["borough"], ["borough", "('n', 2023)", "('n', 2024)"],
+    ),
 }
 
 
@@ -283,7 +301,13 @@ def test_every_page_of_an_uploaded_table_whose_level_is_named_as_a_reader_calls_
     name, and every page of the catalog's preview failed with "'DataFrame'
     object has no attribute 'dtype'". Every page shows the same levels and
     columns, as a reader of the whole file names them, and the agents'
-    first rows hold the first page."""
+    first rows hold the first page.
+
+    Labels a reader reads back cast by their type, the text ``"False"`` as
+    ``True`` and ``"('n', '2023')"`` as ``('n', 2023)``, were named by
+    their text in the file: the first rows called a column ``False`` where
+    the preview calls it ``True_1``, and a level named ``True_1`` failed
+    every page."""
     from utk_curio.backend.app.datasets.application.preview import DatasetPreviewService
     from utk_curio.sandbox.util.codec import index_column_names
     from utk_curio.sandbox.util.tabular_preview import preview_parquet_file
@@ -312,6 +336,29 @@ DECODED = {
     "a column of dicts": (pd.DataFrame({"n": [1, 2], "d": [{"x": 1}, {"y": [1, 2]}]}), 2),
     "an index of 50 numbers, then 'a'": (
         pd.DataFrame({"v": range(51)}, index=pd.Index([*range(50), "a"], dtype=object)), 2,
+    ),
+    "an index of lists": (pd.DataFrame({"n": [1, 2]}, index=pd.Index([[1, 2], [3]], dtype=object, name="tag")), 2),
+    "a MultiIndex with a level of numbers and text": (
+        pd.DataFrame({"n": [1, 2]}, index=pd.MultiIndex.from_arrays(
+            [["x", "y"], pd.Index([1, "a"], dtype=object)], names=["s", "m"],
+        )),
+        2,
+    ),
+    # A dict is no index label, so every reader keeps a level that holds
+    # one as its JSON text, the whole level: the first rows decoded each
+    # cell by itself.
+    "an index of dicts": (pd.DataFrame({"n": [1, 2]}, index=pd.Index([{"k": 1}, {"j": 2}], dtype=object, name="tag")), 2),
+    "an index of a dict and a number": (
+        pd.DataFrame({"n": [1, 2]}, index=pd.Index([{"k": 1}, 2], dtype=object, name="tag")), 2,
+    ),
+    "an index of a dict and text": (
+        pd.DataFrame({"n": [1, 2]}, index=pd.Index([{"k": 1}, "a"], dtype=object, name="tag")), 2,
+    ),
+    "an index of lists of dicts": (
+        pd.DataFrame({"n": [1, 2]}, index=pd.Index([[{"a": 1}], [{"b": 2}]], dtype=object, name="tag")), 2,
+    ),
+    "an index of numbers, then a dict past the first rows": (
+        pd.DataFrame({"n": [1, 2, 3]}, index=pd.Index([1, 2, {"k": 1}], dtype=object, name="tag")), 2,
     ),
 }
 
@@ -498,6 +545,44 @@ def test_the_first_rows_of_a_saved_geo_table_show_no_index_as_the_preview_does(t
     rows, _total, _parsed = preview_parquet_file(path, row_limit=3)
     first = DatasetPreviewService().first_rows(path, "parquet", limit=3)
 
+    assert [list(row) for row in first] == [list(row) for row in rows]
+    assert [{k: v for k, v in row.items() if k != "geometry"} for row in first] == [
+        {k: v for k, v in row.items() if k != "geometry"} for row in rows
+    ]
+
+
+@pytest.mark.parametrize("damage", ["the geometry column dropped", "a geo key that is no JSON"])
+def test_the_first_rows_of_a_parquet_whose_geo_key_geopandas_refuses_show_its_index_as_the_preview_does(
+    tmp_path, damage,
+):
+    """pyarrow keeps a GeoParquet's ``geo`` key when it drops the geometry
+    column, and geopandas refuses a file whose key names no column it
+    holds, or does not parse: the catalog's preview reads it as a plain
+    table and shows its index. The agents' first rows took the key alone
+    for a geo table and left the index out."""
+    import geopandas as gpd
+    import pyarrow.parquet as pq
+    from shapely.geometry import Point
+
+    from utk_curio.backend.app.datasets.application.preview import DatasetPreviewService
+    from utk_curio.sandbox.util.tabular_preview import preview_parquet_file
+
+    places = gpd.GeoDataFrame(
+        {"name": ["a", "b", "c"], "n": [1, 2, 3]}, geometry=[Point(0, 0), Point(1, 1), Point(2, 2)], crs="EPSG:4326",
+    ).set_index("name")
+    places.to_parquet(tmp_path / "places.parquet")
+    table = pq.read_table(tmp_path / "places.parquet")
+    if damage == "the geometry column dropped":
+        table = table.drop_columns(["geometry"])
+    else:
+        table = table.replace_schema_metadata({**table.schema.metadata, b"geo": b"{not json"})
+    path = tmp_path / "damaged.parquet"
+    pq.write_table(table, path)
+
+    rows, _total, parsed = preview_parquet_file(path, row_limit=2)
+    first = DatasetPreviewService().first_rows(path, "parquet", limit=2)
+
+    assert parsed["indexColumns"] == ["name"]
     assert [list(row) for row in first] == [list(row) for row in rows]
     assert [{k: v for k, v in row.items() if k != "geometry"} for row in first] == [
         {k: v for k, v in row.items() if k != "geometry"} for row in rows

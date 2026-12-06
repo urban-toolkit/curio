@@ -900,6 +900,17 @@ class TestStoredIndexLevels(unittest.TestCase):
                 ),
                 True,
             ),
+            # pandas writes the labels True and False as "True" and "False",
+            # which pyarrow casts back to booleans: both True, which a reader
+            # calls True and True_1.
+            "labels of booleans, a level named True_1": (
+                pd.DataFrame([[1, 2]] * 5, columns=[True, False]).set_axis(pd.Index(list("abcde"), name="True_1")),
+                True,
+            ),
+            "labels of booleans, a level named False": (
+                pd.DataFrame([[1, 2]] * 5, columns=[True, False]).set_axis(pd.Index(list("abcde"), name="False")),
+                True,
+            ),
         }
 
     def files(self):
@@ -961,7 +972,6 @@ class TestStoredIndexLevels(unittest.TestCase):
     def test_a_key_with_two_entries_for_one_column_names_its_level_by_the_last(self):
         """pyarrow names a column by the last of its entries in the
         ``pandas`` key; the level was named by the first."""
-        import json
         from pathlib import Path
 
         import pyarrow as pa
@@ -981,6 +991,26 @@ class TestStoredIndexLevels(unittest.TestCase):
 
         self.assertEqual(pd.read_parquet(path).index.name, "last")
         self.assertEqual(codec.stored_index_levels(pq.read_schema(path))[0], ["last"])
+
+    def test_stored_levels_named_as_a_column_of_the_table_read_name_none_of_its_levels(self):
+        """A page takes the levels its file stores (``codec.index_levels``)
+        beside its columns, named as a reader of its rows names them
+        (``codec.index_as_columns``). When the file and the reader named a
+        column apart, a stored level took that column's name, the page held
+        two columns of one name, and every page of the catalog's preview
+        failed with "'DataFrame' object has no attribute 'dtype'". Stored
+        levels that meet a column's name, with no ASCII case as DuckDB
+        compares names, or each other's, are not taken: the table read is
+        judged by itself. Any others are."""
+        frame = pd.DataFrame({"a": [1, 2], "B": [3, 4]}, index=pd.Index(["x", "y"], name="k"))
+        two = frame.set_axis(pd.MultiIndex.from_arrays([["x", "y"], ["v", "w"]], names=["k", "m"]), axis=0)
+
+        self.assertEqual(codec.index_levels(frame, (["a"], ["a"])), (["k"], ["k"]))
+        self.assertEqual(codec.index_levels(frame, (["b"], [])), (["k"], ["k"]))
+        self.assertEqual(codec.index_levels(two, (["j", "J"], [])), (["k", "m"], ["k", "m"]))
+        self.assertEqual(list(codec.index_as_columns(frame, codec.index_levels(frame, (["a"], ["a"]))[0]).columns), ["k", "a", "B"])
+        self.assertEqual(codec.index_levels(frame, (["level_0"], [])), (["level_0"], []))
+        self.assertEqual(codec.index_levels(two, (["j", "l"], ["j"])), (["j", "l"], ["j"]))
 
 
 class TestAColumnsLabels(unittest.TestCase):
