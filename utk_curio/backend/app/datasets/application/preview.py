@@ -153,9 +153,9 @@ def _first_parquet_rows(path: Path, limit: int) -> list[dict[str, Any]]:
     with open(path, "rb") as handle:
         parquet_file = pq.ParquetFile(handle)
         schema = parquet_file.schema_arrow
-        if holds_only_row_numbers(schema):
+        if holds_only_row_numbers(schema, parquet_file.metadata):
             return [{} for _ in range(min(parquet_file.metadata.num_rows, limit))]
-        index = stored_index_columns(schema)
+        index = stored_index_columns(schema, parquet_file.metadata)
         range_level = stored_range_level(schema, parquet_file.metadata.num_rows)
         batch = next(parquet_file.iter_batches(batch_size=limit), None)
         if batch is None:
