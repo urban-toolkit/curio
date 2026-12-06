@@ -145,8 +145,9 @@ def _parts(value):
 def part_at(value, part):
     """The part *part* counts to in *value* (:func:`_parts`), else None. A
     Python node's raster an input holds inline is read at its ``part`` so,
-    in the sandbox (``stored_inputs.raster_from_output``) and as an isolated
-    run stages it (``staging._staged_raster_part``)."""
+    in the sandbox (:func:`raster_artifact`, through
+    ``stored_inputs.raster_from_output``) and as an isolated run stages it
+    (``staging._staged_raster_part``)."""
     parts = _parts(value)
     return parts[part] if parts is not None and 0 <= part < len(parts) else None
 
@@ -157,7 +158,9 @@ def raster_artifact(art_id, *, session_id=None, part=None, saved_paths=None):
     ``part`` picks one item of a Python tuple, or one value of a dict, counted
     as the canvas counts them (:func:`_parts`). The store first, then a saved
     output's own file (*saved_paths*, ``parsers.load_artifact``), as ``/get``
-    reads.
+    reads. Each other raster the artifact holds is closed, and so is each one
+    when it is refused. A Python node's raster an input holds inline is read
+    by it too (``stored_inputs.raster_from_output``).
     """
     from utk_curio.sandbox.util.parsers import load_artifact
 

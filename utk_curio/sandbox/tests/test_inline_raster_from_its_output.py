@@ -226,6 +226,27 @@ def test_javascript_refuses_an_output_whose_value_holds_a_raster_by_its_name(sto
     assert result["stderr"] == _failed(STORED_RASTER_BY_NAME)
 
 
+@pytest.mark.parametrize("holds", ["a-lone-raster", "a-table", "fewer-parts"])
+def test_javascript_refuses_a_raster_held_inline_whose_output_holds_none_at_its_part(store, node_starts, holds):
+    """The output is read, each raster it holds is closed, and the input
+    fails naming the part, before Node starts."""
+    if holds == "a-lone-raster":
+        slope = _raster(store, "slope.tif", 5)
+        art_id, part, files = _stored_with_rasters(slope, SESSION, slope), 1, [str(store / "slope.tif")]
+    else:
+        art_id, part, files = _dem_output(store), {"a-table": 0, "fewer-parts": 2}[holds], [str(store / "dem.tif")]
+
+    with _opened() as opened:
+        result = _run("/execJs", JS_CODE, JS_NODE, [_pool_raster(art_id, part, NAME)])
+        still_open = [name for name, dataset in opened if dataset is not None and not dataset.closed]
+        names = _names(opened)
+
+    assert names == files
+    assert still_open == []
+    assert node_starts == [], "Node started"
+    assert result["stderr"] == _failed(f"part {part} of artifact {art_id} is not a raster")
+
+
 @pytest.mark.parametrize("shape", ["tuple", "dict"])
 def test_javascript_reads_the_raster_at_an_outputs_part_as_an_isolated_run_reads_it(store, scratch, node_starts, shape):
     """Both count ``part`` as the canvas counts an output's parts: a

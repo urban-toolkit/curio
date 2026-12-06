@@ -155,28 +155,22 @@ def raster_from_output(*, session_id=None, saved_paths=None):
     """The reader a request's input reads each Python node's raster it holds
     inline with (``parsers.parseInput``'s *raster_from*): the raster the
     output it was read from holds (``artifact``), or holds at ``part``,
-    counted as the canvas counts a tuple's items and a dict's values
-    (``rasters.part_at``), read as a named input is (``parsers.load_artifact``):
-    under *session_id*, or the session or saved file the backend names for it
-    in *saved_paths*. An isolated run reads the same raster, staged
-    (``staging._staged_raster_part``), and refuses an envelope in the same
-    words (``staging.raster_source``)."""
+    counted as the canvas counts a tuple's items and a dict's values, read
+    with the run's *session_id* and *saved_paths* as a named input is, by
+    the one reader of an output's raster (``rasters.raster_artifact``),
+    which closes each other raster it read. An isolated run reads the same
+    raster, staged (``staging._staged_raster_part``), and refuses an envelope
+    in the same words (``staging.raster_source``)."""
 
     def read(envelope):
-        from utk_curio.sandbox.util.parsers import load_artifact
-        from utk_curio.sandbox.util.rasters import _parts, close_datasets, is_dataset, part_at
+        from utk_curio.sandbox.util.rasters import RasterRefused, raster_artifact
         from utk_curio.sandbox.util.staging import raster_source
 
         artifact, part, where = raster_source(envelope)
-        value = load_artifact(artifact, session_id=session_id, saved_paths=saved_paths)
-        if part is not None:
-            chosen = part_at(value, part)
-            close_datasets([item for item in _parts(value) or () if item is not chosen])
-            value = chosen
-        if not is_dataset(value):
-            close_datasets(value)
-            raise KeyError(f"{where} is not a raster")
-        return value
+        try:
+            return raster_artifact(artifact, session_id=session_id, part=part, saved_paths=saved_paths)
+        except RasterRefused:
+            raise KeyError(f"{where} is not a raster") from None
 
     return read
 
