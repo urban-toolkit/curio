@@ -502,6 +502,11 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
     """
     Execute user code in-process using pre-loaded library globals.
 
+    file_path:  the node's input: an output's id, or for a bundled input
+                (*data_type* ``outputs``) the list of its references and
+                inline values, taken as it is, or the text of that list, read
+                as the literal it is (``stored_inputs.read_bundle``).
+
     session_id: Bearer token of the requesting session. Artifacts are stored and
                 loaded scoped to this session so concurrent sessions never share
                 execution state - even if they share the same user account.
@@ -638,9 +643,11 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
                 # Load input from DuckDB.
                 input_data = ''
                 if data_type == 'outputs':
-                    # The text of a list, read as the literal it is
-                    # (stored_inputs.read_bundle), never as an expression.
-                    file_path_list = read_bundle(file_path)
+                    # The list the request carries, taken as it is. The text
+                    # of a list, from a caller that sends it as text, is read
+                    # as the literal it is (stored_inputs.read_bundle), never
+                    # as an expression.
+                    file_path_list = file_path if isinstance(file_path, list) else read_bundle(file_path)
                     input_data = [
                         _resolve_outputs_elem(elem, session_id=session_id, saved_paths=saved_paths)
                         for elem in file_path_list
@@ -1430,6 +1437,8 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
     """
     Execute user JavaScript code in an isolated Node.js subprocess.
 
+    file_path: the node's input, as :func:`execute_code` takes it.
+
     input_slots: the wired circles, in circle order: the value on circle k is
     the code's ``input_k``, as in :func:`execute_code`.
 
@@ -1465,9 +1474,10 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
     try:
         # Load input from Python DuckDB (same pattern as execute_code).
         input_data = None
-        if data_type == 'outputs' and file_path:
-            # Read as a literal, as execute_code reads it.
-            file_path_list = read_bundle(file_path)
+        if data_type == 'outputs' and (isinstance(file_path, list) or file_path):
+            # The list as it comes, an empty one included, and text read as a
+            # literal, as execute_code reads them.
+            file_path_list = file_path if isinstance(file_path, list) else read_bundle(file_path)
             input_data = [_resolve_outputs_elem(elem, session_id=session_id, saved_paths=saved_paths)
                           for elem in file_path_list]
         elif file_path:

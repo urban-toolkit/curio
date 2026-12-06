@@ -109,9 +109,10 @@ def _parse_outputs_refs(file_path):
     A bundle of several inputs reaches a node in two shapes, both documented on
     ``worker._expand_outputs_wrapper``:
 
-    * **live** -- a list literal of ``{'path': id}`` dicts, read as the
-      literal it is (``stored_inputs.read_bundle``). Text that is not a
-      literal raises ``stored_inputs.NotALiteral``, which fails the node.
+    * **live** -- the list of ``{'path': id}`` dicts the request carries,
+      taken as it is. A caller that sends it as text, a list literal, has it
+      read as the literal it is (``stored_inputs.read_bundle``). Text that is
+      not a literal raises ``stored_inputs.NotALiteral``, which fails the node.
     * **reloaded** -- when the upstream bundle was persisted (a project
       save, or the JS-node round trip through DuckDB), the node receives a
       single bare ref to it instead.
@@ -122,6 +123,8 @@ def _parse_outputs_refs(file_path):
     running. Returning None says "this is one ref, not a list" and lets the
     caller load it the way the in-process path does.
     """
+    if isinstance(file_path, list):
+        return file_path
     text = (file_path or "").strip()
     if not text.startswith("["):
         return None
