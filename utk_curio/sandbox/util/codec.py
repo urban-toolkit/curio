@@ -1310,6 +1310,20 @@ def _level_fields(source):
     return [] if key is None else _index_fields(schema, key)
 
 
+def _decoded_level(values):
+    """*values*, all of an index level that the writer keeps as JSON text
+    (:func:`_index_level_for_parquet`), decoded as index labels: a list as
+    a tuple. None when any of them is no label, a dict or a list that holds
+    one: the whole level stays as its JSON text, because an index label
+    must be hashable. Every reader of such a level asks this of all of it
+    (:func:`_decode_index_levels`), and so do the agents' first rows of a
+    dataset (``preview._first_parquet_rows``)."""
+    try:
+        return [_as_label(_decode_object_cell_from_parquet(value)) for value in values]
+    except TypeError:
+        return None
+
+
 def _decode_index_levels(frame, encoded_levels, source=None):
     """*frame*, a table read back from its file, with each index level that
     the file holds as JSON text (:func:`_prepare_index_for_parquet`) as its
@@ -1322,8 +1336,8 @@ def _decode_index_levels(frame, encoded_levels, source=None):
     but for a level named by a numpy float: the writer keeps a level named
     ``np.float32(0.1)`` in a column ``0.1``, which reads back named
     ``0.10000000149011612``. A list comes back as a tuple. A level that
-    holds a dict stays as its JSON text, because an index label must be
-    hashable."""
+    holds a dict stays as its JSON text, all of it, because an index label
+    must be hashable (:func:`_decoded_level`)."""
     if not encoded_levels:
         return frame
     names = None if source is None else _level_fields(source)
@@ -1335,12 +1349,9 @@ def _decode_index_levels(frame, encoded_levels, source=None):
     index = frame.index
     arrays = [_level_values(index, position) for position in range(index.nlevels)]
     for position in positions:
-        try:
-            arrays[position] = [
-                _as_label(_decode_object_cell_from_parquet(value)) for value in arrays[position]
-            ]
-        except TypeError:
-            pass  # a dict is no label (not hashable): the level stays as its JSON text
+        labels = _decoded_level(arrays[position])
+        if labels is not None:
+            arrays[position] = labels
     if isinstance(index, pd.MultiIndex):
         restored = pd.MultiIndex.from_arrays(arrays, names=index.names)
     else:

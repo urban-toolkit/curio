@@ -166,6 +166,7 @@ def _first_parquet_rows(path: Path, limit: int) -> list[dict[str, Any]]:
 
     from utk_curio.sandbox.util.codec import (
         _decode_object_cell_from_parquet,
+        _decoded_level,
         holds_only_row_numbers,
         stored_column_names,
         stored_index_columns,
@@ -174,6 +175,8 @@ def _first_parquet_rows(path: Path, limit: int) -> list[dict[str, Any]]:
     from utk_curio.sandbox.util.parsers import _read_parquet_sidecar_meta, arrow_page_batch, arrow_page_schema
     from utk_curio.sandbox.util.tabular_preview import is_geoparquet
 
+    _frame_metadata, encoded = _read_parquet_sidecar_meta(path)
+    decoded = {str(name) for name in encoded or []}
     with open(path, "rb") as handle:
         parquet_file = pq.ParquetFile(handle)
         schema = parquet_file.schema_arrow
@@ -188,8 +191,12 @@ def _first_parquet_rows(path: Path, limit: int) -> list[dict[str, Any]]:
         if batch is None:
             return []
         rows = arrow_page_batch(batch, arrow_page_schema(batch.schema)).to_pylist()[:limit]
-    _frame_metadata, encoded = _read_parquet_sidecar_meta(path)
-    decoded = {str(name) for name in encoded or []}
+        # The readers decode a listed level all or nothing, by all its values.
+        kept_as_text = {
+            column for column, name in index.items()
+            if name is not None and column in decoded
+            and _decoded_level(parquet_file.read(columns=[column]).column(0).to_pylist()) is None
+        }
     shown = [
         *((column, name) for column, name in index.items() if name is not None),
         *columns.items(),
@@ -197,7 +204,7 @@ def _first_parquet_rows(path: Path, limit: int) -> list[dict[str, Any]]:
 
     def cell(row, column):
         value = row[column]
-        return _decode_object_cell_from_parquet(value) if column in decoded else value
+        return _decode_object_cell_from_parquet(value) if column in decoded and column not in kept_as_text else value
 
     named = [{name: cell(row, column) for column, name in shown} for row in rows]
     if range_level is None:
