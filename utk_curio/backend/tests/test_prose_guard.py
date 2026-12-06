@@ -69,6 +69,8 @@ USERS = {
     ("utk_curio/cli/environment.py", "set_environment_variables",
      "--exec-memory-mb  is below the MB floor "): "a warning on the command line",
     ("utk_curio/sandbox/isolation/hardening.py", "apply_and_report",
+     ". Curio starts only when no folder on th"): "the sandbox's start-up report to the operator",
+    ("utk_curio/sandbox/isolation/hardening.py", "apply_and_report",
      "No execution user is configured, so isol"): "the sandbox's start-up report to the operator",
     ("utk_curio/sandbox/isolation/mode.py", "resolve_mode",
      "Isolation is explicitly disabled on an i"): "the sandbox's start-up report to the operator",
