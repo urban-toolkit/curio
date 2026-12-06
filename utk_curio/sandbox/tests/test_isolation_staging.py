@@ -311,6 +311,32 @@ def test_a_raster_held_inline_whose_part_holds_no_raster_is_refused(workspace, s
         staging.stage_outputs_list([_pool_raster(art_id, part, workspace / "dem.tif")], scratch, session_id="mine")
 
 
+def test_a_raster_in_an_envelope_held_inline_is_staged_and_the_request_keeps_what_it_sent(workspace, scratch):
+    """A raster in an ``outputs`` envelope the input holds is staged from its
+    output too, written in a copy of its envelope: the request's element
+    still names the file it named, and the child never reads that file."""
+    dem = _raster(workspace, "dem.tif", 4)
+    other = _raster(workspace, "other.tif", 3)
+    other.close()
+    art_id = _stored_with_rasters((pd.DataFrame({"a": [1]}), dem), "mine", dem)
+    element = {"dataType": "outputs", "data": [{"dataType": "int", "data": 7},
+                                               _pool_raster(art_id, 1, workspace / "other.tif")]}
+    sent = json.loads(json.dumps(element))
+
+    spec = staging.stage_outputs_list([element], scratch, session_id="mine")
+
+    assert element == sent
+    written = (scratch / spec["items"][0]["file"]).read_text(encoding="utf-8")
+    assert "other.tif" not in written, written
+    [(number, raster)] = child.rebuild_input(spec, scratch)
+    try:
+        assert number == 7
+        assert os.path.dirname(os.path.realpath(raster.name)) == os.path.realpath(scratch)
+        assert raster.width == 4
+    finally:
+        raster.close()
+
+
 # ---------------------------------------------------------------------------
 # A value an input holds inline reaches the child as it came
 # ---------------------------------------------------------------------------

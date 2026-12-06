@@ -24,7 +24,6 @@ reach it: ``stage_input`` refuses an artifact belonging to another session, the
 same rule ``load_from_duckdb`` enforces.
 """
 
-import copy
 import json
 import os
 import shutil
@@ -405,19 +404,38 @@ def _stage_inline(value, scratch_dir, *, slot, session_id=None, saved_paths=None
     to read as the in-process path reads it (``stored_inputs.read_element``).
     Each Python node's raster it holds (``stored_inputs.python_rasters``)
     names the staged file of the raster it was read from
-    (:func:`_staged_raster_part`) in place of the file it named."""
+    (:func:`_staged_raster_part`) in place of the file it named, in a copy of
+    its envelope (:func:`_with_envelopes`): the request's value is left as it
+    came, and nothing else of it is copied."""
     from utk_curio.sandbox.util.stored_inputs import python_rasters
 
-    value = copy.deepcopy(value)
-    for index, envelope in enumerate(python_rasters(value)):
-        envelope["data"] = _staged_raster_part(
+    staged = {
+        id(envelope): {**envelope, "data": _staged_raster_part(
             envelope, scratch_dir, slot=f"{slot}_{index}", session_id=session_id, saved_paths=saved_paths,
-        )
+        )}
+        for index, envelope in enumerate(python_rasters(value))
+    }
     name = f"{slot}.json"
     # The value came in the request, whose JSON can hold a lone surrogate,
     # which UTF-8 cannot: escaped, every character reads back as it came.
-    _write_json(scratch_dir / name, value, ensure_ascii=True)
+    _write_json(scratch_dir / name, _with_envelopes(value, staged), ensure_ascii=True)
     return {"kind": "inline", "file": name}
+
+
+def _with_envelopes(value, staged):
+    """*value*, an inline element, with each envelope that *staged* holds by
+    its ``id`` in place of it: only the ``outputs`` and ``list`` envelopes on
+    the way to one, which ``stored_inputs.python_rasters`` walks, are copied."""
+    if not staged or not isinstance(value, dict):
+        return value
+    if id(value) in staged:
+        return staged[id(value)]
+    data = value.get("data")
+    if value.get("dataType") in ("outputs", "list") and isinstance(data, list):
+        elements = [_with_envelopes(element, staged) for element in data]
+        if any(new is not old for new, old in zip(elements, data)):
+            return {**value, "data": elements}
+    return value
 
 
 def _staged_raster_part(envelope, scratch_dir, *, slot, session_id, saved_paths):
