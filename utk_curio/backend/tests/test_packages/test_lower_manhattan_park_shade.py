@@ -103,7 +103,7 @@ MARGIN_M = 300
 PARK_DISTANCE_M = 75
 TALL_HEIGHT_M = 60
 
-#: What the data node hands on: autk-db 5.0.0-rc.3's parks of the parks' box, and
+#: What the data node hands on: autk-db 5.0.0's parks of the parks' box, and
 #: the buildings of the buildings' box, a row for each building and each part
 #: of one, in 423 clusters of buildings that overlap (``building_id``).
 PARK_FEATURES = 215

@@ -1,6 +1,6 @@
 /**
  * autk-map colors numbers under a categorical color map by their category
- * (urban-toolkit/autark#122, released in autk-map 5.0.0-rc.2).
+ * (urban-toolkit/autark#122, in autk-map 5.0.0).
  *
  * The shader reads a categorical thematic value as the index of its category
  * among the legend's labels. autk-map 4.1.1 gave a number its own value
