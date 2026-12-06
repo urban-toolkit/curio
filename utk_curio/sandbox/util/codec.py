@@ -590,8 +590,14 @@ def _duration_positions(frame):
     ]
 
 
-#: The names pyarrow gives the index levels it stores with no name. pyarrow
-#: reads a level stored under such a name back with no name.
+#: The names pyarrow gives the columns of the index levels it stores with no
+#: name, and pandas' own ``to_parquet`` the column of a level named as a
+#: column (``set_index('borough', drop=False)``). A level kept in such a
+#: column reads back with no name when the ``name`` of its entry in the
+#: ``pandas`` key is the column's name or None, and under that ``name``,
+#: its own, otherwise (:func:`_level_name`). A ``RangeIndex`` kept in the key
+#: alone reads back under its name, such a name among them, and
+#: :func:`_index_names_shown` shows a level named so as one with no name.
 _GENERATED_INDEX_NAME = re.compile(r"^__index_level_\d+__$")
 
 
