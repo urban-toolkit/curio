@@ -494,6 +494,73 @@ def test_persist_refuses_a_descriptor_naming_a_missing_file(workspace, scratch):
         )
 
 
+@pytest.mark.parametrize("make,kind,name", [
+    (os.mkfifo, "dataframe", "out.parquet"),
+    (os.mkdir, "list", "out.json"),
+], ids=["a-named-pipe-as-a-frame", "a-folder-as-a-list"])
+def test_a_run_output_that_is_not_a_regular_file_is_refused(workspace, scratch, make, kind, name):
+    """A named pipe named as a frame's file, or a folder named as a list's,
+    fails the persist as a file that is not there does: no row names it, and
+    it stays where the child left it."""
+    import stat
+
+    from utk_curio.sandbox.util.db import get_connection
+
+    source = scratch / name
+    make(source)
+    made = stat.S_IFMT(os.lstat(source).st_mode)
+
+    with pytest.raises(staging.StagingError, match="child named an output that is not a regular file"):
+        staging.persist_output({"kind": kind, "file": name, "path": str(source), "meta": {}})
+
+    assert get_connection().execute("SELECT count(*) FROM artifacts").fetchone() == (0,)
+    assert stat.S_IFMT(os.lstat(source).st_mode) == made
+
+
+def _on_a_thread(call, pipe, *, seconds=5.0):
+    """What *call* returned or raised, run on a thread of its own, and
+    whether *pipe* was opened to write before it ended."""
+    import contextlib
+    import threading
+    import time
+
+    outcome = {}
+
+    def run():
+        try:
+            outcome["returned"] = call()
+        except Exception as error:  # noqa: BLE001 - the test reads what it raised
+            outcome["raised"] = error
+
+    worker = threading.Thread(target=run, daemon=True)
+    worker.start()
+    worker.join(seconds)
+    opened = False
+    until = time.monotonic() + seconds
+    while worker.is_alive() and time.monotonic() < until:
+        with contextlib.suppress(OSError):
+            os.close(os.open(pipe, os.O_WRONLY | os.O_NONBLOCK))
+            opened = True
+        worker.join(0.1)
+    return outcome, opened
+
+
+@pytest.mark.parametrize("make", [os.mkfifo, os.mkdir], ids=["a-named-pipe", "a-folder"])
+def test_a_result_manifest_that_is_not_a_regular_file_is_refused(scratch, make):
+    """A child whose result manifest is not a regular file fails with a clear
+    message, as one that left none does."""
+    from utk_curio.sandbox.isolation import supervisor
+
+    path = scratch / child.RESULT_FILENAME
+    make(path)
+
+    outcome, opened = _on_a_thread(lambda: supervisor.read_child_manifest(str(scratch)), path)
+
+    assert isinstance(outcome.get("raised"), supervisor.IsolatedExecutionError), outcome
+    assert "result manifest is not a regular file" in str(outcome["raised"])
+    assert not opened
+
+
 def _child_file(scratch, kind, *, mode=0o666):
     """The descriptor of a file a child left for *kind*, at *mode*: 0o666 is
     what a child's file is under ``umask 000``."""
@@ -571,6 +638,26 @@ def test_a_file_that_cannot_be_taken_fails_the_persist_and_goes(workspace, scrat
 
     assert _stored_files(workspace) == []
     assert get_connection().execute("SELECT count(*) FROM artifacts").fetchone() == (0,)
+
+
+@pytest.mark.parametrize("make", [os.mkfifo, os.mkdir], ids=["a-named-pipe", "a-folder"])
+def test_a_file_to_take_that_is_not_a_regular_file_fails_the_persist_and_goes(scratch, monkeypatch, make):
+    """With an execution account, a file the store would take from a child
+    that is not a regular file is not taken: it fails the persist as a file
+    that cannot be taken does, and goes."""
+    taken = []
+    monkeypatch.setattr(staging.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(staging.os, "fchown", lambda *args: taken.append(args))
+    path = scratch / "taken.parquet"
+    make(path)
+
+    outcome, opened = _on_a_thread(lambda: staging._take_from_child(str(path)), path)
+
+    assert isinstance(outcome.get("raised"), staging.StagingError), outcome
+    assert "could not take taken.parquet from the child: not a regular file" in str(outcome["raised"])
+    assert not opened
+    assert taken == []
+    assert not os.path.lexists(path)
 
 
 def test_persist_moves_the_childs_file_and_copies_nothing(workspace, scratch):
