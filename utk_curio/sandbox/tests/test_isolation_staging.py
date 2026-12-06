@@ -556,14 +556,26 @@ def test_persist_refuses_a_descriptor_naming_a_missing_file(workspace, scratch):
         )
 
 
+def _a_link_to(text):
+    """What makes a link at a path, to a file of its own that holds *text*."""
+
+    def make(path):
+        target = path.parent.parent / f"linked-{path.name}"
+        target.write_text(text, encoding="utf-8")
+        os.symlink(target, path)
+
+    return make
+
+
 @pytest.mark.parametrize("make,kind,name", [
     (os.mkfifo, "dataframe", "out.parquet"),
     (os.mkdir, "list", "out.json"),
-], ids=["a-named-pipe-as-a-frame", "a-folder-as-a-list"])
+    (_a_link_to("[1, 2]"), "list", "out.json"),
+], ids=["a-named-pipe-as-a-frame", "a-folder-as-a-list", "a-link-as-a-list"])
 def test_a_run_output_that_is_not_a_regular_file_is_refused(workspace, scratch, make, kind, name):
-    """A named pipe named as a frame's file, or a folder named as a list's,
-    fails the persist as a file that is not there does: no row names it, and
-    it stays where the child left it."""
+    """A named pipe named as a frame's file, or a folder or a link named as a
+    list's, fails the persist as a file that is not there does: no row names
+    it, and it stays where the child left it."""
     import stat
 
     from utk_curio.sandbox.util.db import get_connection
@@ -581,7 +593,8 @@ def test_a_run_output_that_is_not_a_regular_file_is_refused(workspace, scratch, 
 
 def _on_a_thread(call, pipe, *, seconds=5.0):
     """What *call* returned or raised, run on a thread of its own, and
-    whether *pipe* was opened to write before it ended."""
+    whether *pipe* was opened to write before it ended: *pipe* itself, never
+    through a link."""
     import contextlib
     import threading
     import time
@@ -601,16 +614,19 @@ def _on_a_thread(call, pipe, *, seconds=5.0):
     until = time.monotonic() + seconds
     while worker.is_alive() and time.monotonic() < until:
         with contextlib.suppress(OSError):
-            os.close(os.open(pipe, os.O_WRONLY | os.O_NONBLOCK))
+            os.close(os.open(pipe, os.O_WRONLY | os.O_NONBLOCK | os.O_NOFOLLOW))
             opened = True
         worker.join(0.1)
     return outcome, opened
 
 
-@pytest.mark.parametrize("make", [os.mkfifo, os.mkdir], ids=["a-named-pipe", "a-folder"])
+@pytest.mark.parametrize("make", [
+    os.mkfifo, os.mkdir, _a_link_to(json.dumps({"ok": True, "output": {"kind": "int", "value": 7}})),
+], ids=["a-named-pipe", "a-folder", "a-link"])
 def test_a_result_manifest_that_is_not_a_regular_file_is_refused(scratch, make):
-    """A child whose result manifest is not a regular file fails with a clear
-    message, as one that left none does."""
+    """A child whose result manifest is a named pipe, a folder or a link,
+    even a link to a manifest, fails with a clear message, as one that left
+    none does."""
     from utk_curio.sandbox.isolation import supervisor
 
     path = scratch / child.RESULT_FILENAME
