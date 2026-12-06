@@ -1,40 +1,54 @@
 /**
  * An Autark map opens framed on the layers it draws (#773), not 10,000 world
- * units above its origin whatever they hold.
+ * units above its origin whatever they hold. The node frames it with
+ * autk-map's own `fitBounds`, which the stand-in maps here take from
+ * _support/autkMapFit (held to autk-map by autkMapFitBounds.test.ts).
  */
-import { drawnExtent, frameMaps, framingCamera, keepMapViews, mapViews } from "../../../adapters/node/autkMapView";
+import { drawnExtent, frameMaps, keepMapViews, mapViews } from "../../../adapters/node/autkMapView";
 import { grammarThatRan } from "../../_support/autkGrammarMaps";
+import { fittedCamera, resizedWithTheWindow, withFitBounds } from "../../_support/autkMapFit";
 
 const FOVY = (45 * Math.PI) / 180;
-const FAR = 5e5;
+/** Where the stand-in maps draw their layers from, in the world's coordinates. */
+const ORIGIN = [1000, 2000];
 
 // A document of one map with one layer.
 const ONE_MAP = { map: { layerRefs: [{ dataRef: "input_0" }] } };
 
-// autk-map's camera as frameMaps uses it.
+type View = { eye: number[]; lookAt: number[]; up: number[] };
+
+// autk-map's camera as frameMaps uses it: the view `resetCamera` sets, which its getters read.
 function fakeCamera() {
-  return {
-    resetCamera: jest.fn(),
-    resize: jest.fn(),
+  const camera: any = {
+    view: { eye: [0, 0, 10000], lookAt: [0, 0, 0], up: [0, 1, 0] } as View,
+    getEye: () => [...camera.view.eye],
+    getLookAt: () => [...camera.view.lookAt],
+    getUp: () => [...camera.view.up],
     getFovyRadians: () => FOVY,
-    getFar: () => FAR,
+    resize: jest.fn(),
   };
+  camera.resetCamera = jest.fn((up: number[], lookAt: number[], eye: number[]) => {
+    camera.view = { eye: [...eye], lookAt: [...lookAt], up: [...up] };
+  });
+  return camera;
 }
 
-// An AutkMap with its layers, its camera and a canvas laid out at width by height.
+// An AutkMap with its layers drawn from ORIGIN, its camera, its fitBounds and a
+// canvas laid out at width by height, which its renderer follows on a window
+// resize, as autk-map's does.
 function fakeMap(layers: any[], width = 480, height = 300) {
   const canvas = document.createElement("canvas");
   Object.defineProperty(canvas, "offsetWidth", { get: () => width, configurable: true });
   Object.defineProperty(canvas, "offsetHeight", { get: () => height, configurable: true });
   const ownReset = jest.fn();
-  const map: any = {
+  const map: any = resizedWithTheWindow(withFitBounds({
     canvas,
     camera: fakeCamera(),
     renderer: { pixelWidth: width * 2, pixelHeight: height * 2 },
-    layerManager: { layers },
+    layerManager: { layers, hasOrigin: true, origin: ORIGIN },
     resetCamera: ownReset,
     requestRender: jest.fn(),
-  };
+  }));
   return { map, ownReset, canvas };
 }
 
@@ -43,6 +57,16 @@ function flatLayer(cx: number, cy: number, w: number, h: number) {
   return {
     position: new Float32Array([cx - w / 2, cy - h / 2, cx + w / 2, cy - h / 2, cx + w / 2, cy + h / 2, cx - w / 2, cy + h / 2]),
     _dimension: 2,
+  };
+}
+
+// A buildings layer's mesh, x, y and a height per vertex, around (cx, cy), w by h, its tallest roof top high.
+function buildingsLayer(cx: number, cy: number, w: number, h: number, top: number) {
+  return {
+    position: new Float32Array([
+      cx - w / 2, cy - h / 2, 0, cx + w / 2, cy - h / 2, top, cx + w / 2, cy + h / 2, top / 2, cx - w / 2, cy + h / 2, 0,
+    ]),
+    _dimension: 3,
   };
 }
 
@@ -60,9 +84,19 @@ describe("drawnExtent", () => {
   });
 });
 
-describe("framingCamera", () => {
-  test("autk-map's terrain fit: straight down on the middle, the extent's limiting side over the view with 8% to spare", () => {
-    const { lookAt, eye } = framingCamera({ minX: 100, minY: -50, maxX: 1300, maxY: 650, top: 0 }, 1.6, FOVY);
+describe("the framing", () => {
+  /** What framing a map that drew *layers* gave its camera: up, look-at, eye and far plane. */
+  function framedOn(layers: any[]) {
+    const { map } = fakeMap(layers);
+    frameMaps(grammarThatRan(ONE_MAP, map));
+    expect(map.camera.resetCamera).toHaveBeenCalledTimes(1);
+    const [up, lookAt, eye, far] = map.camera.resetCamera.mock.calls[0];
+    return { up, lookAt, eye, far };
+  }
+
+  test("looks straight down on the middle of the layers, the extent's limiting side over the view with 8% to spare", () => {
+    const { up, lookAt, eye } = framedOn([flatLayer(700, 300, 1200, 700)]);
+    expect(up).toEqual([0, 1, 0]);
     expect(lookAt).toEqual([700, 300, 0]);
     expect(eye[0]).toBe(700);
     expect(eye[1]).toBe(300);
@@ -73,19 +107,21 @@ describe("framingCamera", () => {
   });
 
   test("a tall extent fits by its height", () => {
-    const { eye } = framingCamera({ minX: 0, minY: 0, maxX: 100, maxY: 2000, top: 0 }, 1.6, FOVY);
+    const { eye } = framedOn([flatLayer(50, 1000, 100, 2000)]);
     expect(2 * Math.tan(FOVY / 2) * eye[2]).toBeCloseTo(2000 * 1.08, 6);
   });
 
   test("buildings lift the camera by the tallest, so the roofs fit as the ground would", () => {
-    const flat = framingCamera({ minX: 0, minY: 0, maxX: 1200, maxY: 700, top: 0 }, 1.6, FOVY);
-    const tall = framingCamera({ minX: 0, minY: 0, maxX: 1200, maxY: 700, top: 234 }, 1.6, FOVY);
+    const flat = framedOn([flatLayer(600, 350, 1200, 700)]);
+    const tall = framedOn([buildingsLayer(600, 350, 1200, 700, 234)]);
+    expect(tall.lookAt).toEqual(flat.lookAt);
     expect(tall.eye[2] - flat.eye[2]).toBeCloseTo(234, 6);
   });
 
-  test("never past half of the far plane, where a country-sized extent would be clipped away", () => {
-    const { eye } = framingCamera({ minX: 0, minY: 0, maxX: 4.5e6, maxY: 3e6, top: 0 }, 1.6, FOVY, FAR);
-    expect(eye[2]).toBe(FAR / 2);
+  test("a country-sized extent is framed whole, and its ground lies within the camera's far plane", () => {
+    const { eye, far } = framedOn([flatLayer(2.25e6, 1.5e6, 4.5e6, 3e6)]);
+    expect(2 * Math.tan(FOVY / 2) * 1.6 * eye[2]).toBeGreaterThanOrEqual(4.5e6);
+    expect(far).toBeGreaterThan(eye[2]);
   });
 });
 
@@ -99,7 +135,7 @@ describe("frameMaps", () => {
     const [up, lookAt, eye] = map.camera.resetCamera.mock.calls[0];
     expect(up).toEqual([0, 1, 0]);
     expect(lookAt).toEqual([40, -10, 0]);
-    expect(eye).toEqual(framingCamera({ minX: -560, minY: -360, maxX: 640, maxY: 340, top: 0 }, 1.6, FOVY, FAR).eye);
+    expect(eye).toEqual(fittedCamera([-560, -360, 640, 340], 0, 1.6, FOVY).eye);
     // autk-map's own default is 10,000 units up: this is about 7 times closer.
     expect(eye[2]).toBeLessThan(10000 / 6);
     expect(map.camera.resize).toHaveBeenCalledWith(960, 600);
@@ -153,7 +189,8 @@ describe("frameMaps", () => {
     window.dispatchEvent(new Event("resize"));
     expect(map.camera.resetCamera).toHaveBeenCalledTimes(1);
     const eye = map.camera.resetCamera.mock.calls[0][2];
-    expect(eye).toEqual(framingCamera({ minX: -600, minY: -350, maxX: 600, maxY: 350, top: 0 }, 0.5, FOVY, FAR).eye);
+    // autk-map sized its renderer to the canvas on that resize, before the node framed it.
+    expect(eye).toEqual(fittedCamera([-600, -350, 600, 350], 0, 0.5, FOVY).eye);
 
     // Once only: a later resize keeps whatever view the map has by then.
     window.dispatchEvent(new Event("resize"));
@@ -198,13 +235,9 @@ describe("frameMaps", () => {
 // A map drawn again after an edit (the Map Editor node's) keeps its view.
 describe("mapViews and keepMapViews", () => {
   /** A map whose camera stands at *view*, its layers drawn relative to *origin*. */
-  function viewedMap(view: { eye: number[]; lookAt: number[]; up: number[] }, origin: number[] | null) {
+  function viewedMap(view: View, origin: number[] | null) {
     const made = fakeMap([flatLayer(0, 0, 1200, 700)]);
-    Object.assign(made.map.camera, {
-      getEye: () => [...view.eye],
-      getLookAt: () => [...view.lookAt],
-      getUp: () => [...view.up],
-    });
+    made.map.camera.view = { eye: [...view.eye], lookAt: [...view.lookAt], up: [...view.up] };
     made.map.layerManager = {
       layers: made.map.layerManager.layers,
       hasOrigin: origin !== null,

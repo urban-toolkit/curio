@@ -3,22 +3,20 @@
  * the `camera` its document writes for it.
  *
  * autk-map's flat camera starts 10,000 world units straight above the map's
- * origin whatever its layers hold (`FlatMapRenderPath.resetCamera`), and its
- * R key puts it back there: about 8 km of ground across the map's height. A
- * few blocks were a speck in the middle of the map, and a city ran past every
- * edge. autk-map fits its camera to what it shows only in terrain mode
- * (`fitCameraToTerrainBounds`).
+ * origin whatever its layers hold (`FlatMapRenderPath.resetCamera`): about
+ * 8 km of ground across the map's height. A few blocks were a speck in the
+ * middle of the map, and a city ran past every edge.
  *
- * `frameMaps` does for each flat map of a grammar what terrain mode does, with
- * the same arithmetic, through the camera's own `resetCamera` and `resize`:
- * the camera looks straight down on the middle of the layers' extent, from as
- * high as fits that extent with 8% to spare. The extent is that of the
- * geometry each layer drew, which autk-map keeps relative to the map's origin,
- * the space its camera is in. Buildings lift the camera by the tallest one,
- * so their roofs fit as flat ground would. The map's R key frames it the same
- * way, and a framed map is asked for a frame (`requestRender`), since it draws
- * on demand (`autkMapDrawing`). Every map the grammar drew is framed
- * (`grammarMaps`).
+ * `frameMaps` frames each flat map of a grammar on what its layers drew with
+ * autk-map's own `fitBounds`: the camera looks straight down on the middle of
+ * their extent, from as high as fits it on the map's canvas with 8% to spare,
+ * and its far plane reaches past the ground however high that is. The extent
+ * is that of the geometry each layer drew, which autk-map keeps relative to
+ * the map's origin and `fitBounds` takes in the world's coordinates.
+ * Buildings lift the camera by the tallest one (`fitBounds`' `height`), so
+ * their roofs fit as flat ground would. The map's R key frames it the same
+ * way, and `fitBounds` asks the map for a frame, since it draws on demand
+ * (`autkMapDrawing`). Every map the grammar drew is framed (`grammarMaps`).
  *
  * A framed map is then turned by the `camera` of its own `map` entry, as
  * autk-grammar turns the maps it draws by itself, through the grammar's own
@@ -229,27 +227,6 @@ export function drawnExtent(layers: any[]): MapExtent | null {
     return Number.isFinite(minX) ? { minX, minY, maxX, maxY, top } : null;
 }
 
-/**
- * Where autk-map's terrain mode would put the camera for *extent* on a view of
- * *aspect* (width over height) and vertical field of view *fovy*: looking
- * straight down on its middle, from the height that fits it, never past half
- * of the camera's far plane *far*, where the ground would be clipped.
- */
-export function framingCamera(
-    extent: MapExtent, aspect: number, fovy: number, far: number = Infinity,
-): { lookAt: number[]; eye: number[] } {
-    const width = Math.max(extent.maxX - extent.minX, 1);
-    const height = Math.max(extent.maxY - extent.minY, 1);
-    const centerX = (extent.minX + extent.maxX) * 0.5;
-    const centerY = (extent.minY + extent.maxY) * 0.5;
-    const halfFovTangent = Math.tan(fovy * 0.5);
-    const distanceForHeight = height / (2 * halfFovTangent);
-    const distanceForWidth = width / (2 * halfFovTangent * aspect);
-    const distance = Math.max(distanceForHeight, distanceForWidth) * 1.08;
-    const eyeZ = Math.min(extent.top + distance, far * 0.5);
-    return { lookAt: [centerX, centerY, 0], eye: [centerX, centerY, eyeZ] };
-}
-
 /** The canvas a map draws into, when it is laid out. */
 function shownCanvas(map: any): HTMLCanvasElement | null {
     const canvas = map?.canvas;
@@ -257,25 +234,23 @@ function shownCanvas(map: any): HTMLCanvasElement | null {
 }
 
 /**
- * Frame *map* on its layers, then turn it by its camera; false when it drew
- * nothing to frame or is not shown.
+ * Frame *map* on its layers with autk-map's `fitBounds`, then turn it by its
+ * camera; false when it drew nothing to frame or is not shown.
  */
 function frameMap(map: any): boolean {
     const camera = map?.camera;
-    const canvas = shownCanvas(map);
-    if (!canvas || typeof camera?.resetCamera !== 'function' || !map.renderer) return false;
+    if (!shownCanvas(map) || typeof map.fitBounds !== 'function' || typeof camera?.getEye !== 'function') return false;
     const extent = drawnExtent(map.layerManager?.layers ?? []);
     // One point has no extent to fit: autk-map's own view stays.
     if (!extent || (extent.maxX <= extent.minX && extent.maxY <= extent.minY)) return false;
-    const aspect = Math.max(canvas.offsetWidth / canvas.offsetHeight, 1e-6);
-    const { lookAt, eye } = framingCamera(extent, aspect, camera.getFovyRadians(), camera.getFar());
-    camera.resetCamera([0, 1, 0], lookAt, eye);
-    const framed: FramedView = { eye: [...eye], lookAt: [...lookAt], up: [0, 1, 0] };
+    const origin = originOf(map);
+    if (!origin) return false;
+    const [x, y] = origin;
+    map.fitBounds([extent.minX + x, extent.minY + y, extent.maxX + x, extent.maxY + y], { height: extent.top });
+    const framed: FramedView = { eye: [...camera.getEye()], lookAt: [...camera.getLookAt()], up: [...camera.getUp()] };
     map[FRAMED_VIEW] = framed;
-    turnBySpecCamera(map);
-    camera.resize(map.renderer.pixelWidth, map.renderer.pixelHeight);
-    // A map that draws on demand draws the camera it was given.
-    map.requestRender?.();
+    // fitBounds built the camera's matrices and asked for a frame: a turn needs both again.
+    if (turnBySpecCamera(map)) drawGivenCamera(map);
     map[VIEWED] = true;
     return true;
 }
@@ -336,7 +311,8 @@ function frameOnReset(map: any): void {
  * play its tour, now or, for a map drawn while hidden (a collapsed scenario's
  * member), when it is first shown:
  * Curio resizes a map that is shown with a window resize, which autk-map
- * handles before this listener, added later, runs. A map in terrain mode
+ * handles before this listener, added later, runs, so `fitBounds` fits the
+ * map to the size it is shown at. A map in terrain mode
  * keeps the view its run gave it; its R key fits and turns it again. What
  * fails now fails the run; what fails later, on the R key or once a hidden
  * map is shown, goes to *report*, the node's.
