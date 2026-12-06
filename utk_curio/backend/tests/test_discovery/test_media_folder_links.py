@@ -411,3 +411,22 @@ def test_a_served_file_answers_a_range_and_a_matching_etag(confined, client, use
     assert (again.status_code, again.data) == (304, b"")
     assert (seek.status_code, seek.data) == (206, body[tail:])
     assert seek.headers.get("Content-Range") == f"bytes {tail}-{len(body) - 1}/{len(body)}"
+
+
+def test_a_caches_size_counts_no_file_a_link_leads_to(confined, tmp_path):
+    """A collection's cached files, and all of an account's, are counted and
+    sized from the regular files of its own media folder: a link in a
+    collection's folder, or in place of one, counts nothing of what it leads
+    to."""
+    from utk_curio.backend.app.discovery.application import cache_collection
+
+    folder = elsewhere(tmp_path)
+    cached = _media() / "objects" / COLLECTION
+    cached.mkdir(parents=True)
+    (cached / "a.png").write_bytes(b"cached")
+    (cached / "b.png").symlink_to(folder / "file")
+    _a_link_at(("media", "objects", "imported.x0123456789ac"), folder)
+
+    assert cache_collection.cached_count(KEY, COLLECTION) == (1, len(b"cached"))
+    assert cache_collection.cached_count(KEY, "imported.x0123456789ac") == (0, 0)
+    assert cache_collection.used_bytes(KEY) == len(b"cached")

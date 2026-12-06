@@ -161,6 +161,80 @@ class TestLinkedFiles:
         assert body["userStores"]["totalBytes"] == 4096
 
 
+class TestFoldersReplacedByLinks:
+    """What node code writes can change while the walk reads it."""
+
+    def test_the_storage_tab_walks_no_link_into_another_folder(self, client, state_root, tmp_path, monkeypatch):
+        """A folder replaced by a link right after the folder that holds it is
+        listed is not walked: the files of the folder the link leads to count
+        nothing."""
+        data = tmp_path / "shared" / "data"
+        data.mkdir(parents=True)
+        monkeypatch.setenv("CURIO_SHARED_DATA", str(data))
+        runs = tmp_path / "shared" / "exec-scratch" / "users" / "7" / "media" / "kept"
+        run = runs / ("k" + "0" * 31 + "2")
+        run.mkdir(parents=True)
+        (run / "frame.png").write_bytes(b"x" * 10)
+        other = tmp_path / "other"
+        other.mkdir()
+        (other / "big.bin").write_bytes(b"y" * 4096)
+        _replace_after_listing(monkeypatch, runs, run, other)
+        storage.reset()
+
+        body = client.get("/api/monitor/storage").get_json()
+
+        rows = {row["area"]: row for row in body["breakdown"]}
+        assert (rows["exec-scratch"]["bytes"], rows["exec-scratch"]["files"]) == (0, 0), (
+            "the walk counted the files of a folder a link leads to"
+        )
+
+
+class _Listed:
+    """What ``os.scandir`` listed of a folder, read in full before the
+    folder changed."""
+
+    def __init__(self, entries):
+        self._entries = entries
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        return None
+
+    def __iter__(self):
+        return iter(self._entries)
+
+    def close(self):
+        return None
+
+
+def _replace_after_listing(monkeypatch, parent, folder, to):
+    """Each ``os.scandir`` of the folder *parent*, by path or by descriptor,
+    read in full, and then, once, its folder *folder* replaced by a link to
+    the folder *to*."""
+    real_scandir, real_stat, real_fstat = os.scandir, os.stat, os.fstat
+    held = real_stat(parent)
+    done = []
+
+    def scandir(path="."):
+        listing = real_scandir(path)
+        try:
+            status = real_fstat(path) if isinstance(path, int) else real_stat(path)
+        except (OSError, TypeError, ValueError):
+            return listing
+        if done or (status.st_dev, status.st_ino) != (held.st_dev, held.st_ino):
+            return listing
+        with listing:
+            entries = list(listing)
+        os.rename(folder, folder.with_name("moved"))
+        os.symlink(to, folder, target_is_directory=True)
+        done.append(folder)
+        return _Listed(entries)
+
+    monkeypatch.setattr(os, "scandir", scandir)
+
+
 def _fake_walk():
     return {
         "computedAt": "2026-09-22T00:00:00Z",

@@ -128,3 +128,26 @@ def test_a_fifo_where_a_runs_folder_belongs_holds_up_no_removal(confined, tmp_pa
     assert outcome == {"returned": None}
     assert not opened, "the removal waited on the named pipe until it was opened to write"
     assert not os.path.lexists(runs / RUN)
+
+
+def test_a_runs_last_write_reads_no_time_through_a_link(confined, tmp_path):
+    """A run's folder goes once nothing in it has been written for the days a
+    kept output lives: the time of a file a link in it leads to is not the
+    folder's, and that file stays as it was."""
+    from utk_curio.backend.app.runs import kept
+
+    recent = tmp_path / "recent.txt"
+    recent.write_bytes(ELSEWHERE_BYTES)
+    run = _media() / "kept" / RUN
+    run.mkdir(parents=True)
+    (run / "frame.png").write_bytes(b"frame")
+    (run / "latest").symlink_to(recent)
+    old = time.time() - 30 * 24 * 3600
+    os.utime(run / "latest", (old, old), follow_symlinks=False)
+    os.utime(run / "frame.png", (old, old))
+    os.utime(run, (old, old))
+
+    kept.sweep_kept_media()
+
+    assert not os.path.lexists(run), "the sweep kept a run's folder whose only recent time is a file a link leads to"
+    assert recent.read_bytes() == ELSEWHERE_BYTES

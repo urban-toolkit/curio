@@ -1835,6 +1835,36 @@ class TestWhatAViewersRunDerives:
             f"the viewer's kept output counts {entry.size_bytes} bytes: its table is 100 and its overlay {derived}"
         )
 
+    def test_a_runs_folder_size_counts_no_file_a_link_leads_to(self, client, user_and_token, sandbox, saved, tmp_path):
+        """A kept output's size counts the regular files of its run's own
+        folder: where a link stands in place of that folder, the files of the
+        folder it leads to count nothing, and the size is the table's alone."""
+        import os
+        from pathlib import Path
+
+        from utk_curio.backend.app.runs.models import KeptStepOutput
+
+        elsewhere = tmp_path / "elsewhere"
+        elsewhere.mkdir()
+        (elsewhere / "frames.bin").write_bytes(b"x" * 4096)
+
+        def draw(body):
+            run = Path(body["media_dir"])
+            run.mkdir(parents=True)
+            (run / "overlay.png").write_bytes(b"overlay")
+            os.rename(run, run.with_name("moved"))
+            run.symlink_to(elsewhere, target_is_directory=True)
+
+        sandbox.derive["grid"] = draw
+        _user, token = user_and_token
+        pid = _create(client, token)
+        _month(client, pid)
+
+        entry = KeptStepOutput.query.filter_by(project_id=pid, node_id="grid").one()
+        assert entry.size_bytes == 100, (
+            f"the viewer's kept output counts {entry.size_bytes} bytes: its table is 100, and its run's folder a link"
+        )
+
     def test_a_viewer_with_no_account_sees_the_overlay_its_run_drew(
         self, client, user_and_token, sandbox, saved, survey, monkeypatch,
     ):

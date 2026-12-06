@@ -537,3 +537,65 @@ def test_every_operation_works_by_path_where_there_are_no_descriptor_calls(tree,
     with exec_folders.open_base(tree / "base") as base, base.reach(["a", "b"]) as folder:
         assert (base.fd, folder.fd) == (None, None)
         BY_PATH[operation](folder, tree)
+
+
+# -- what a folder holds, and the folders and paths made for runs -------------
+
+
+def _walked(folder, **options):
+    """``{names: kind}`` of what a walk of *folder* gives."""
+    return {names: stat.S_IFMT(status.st_mode) for names, status in exec_folders.walk(folder, **options)}
+
+
+def test_a_walk_gives_folders_and_regular_files_and_follows_no_link(tree):
+    """A walk gives the folder itself, then each folder and regular file
+    below it, read without following a link: a link to a folder or to a
+    file and a named pipe are left out, with nothing of what a link leads
+    to, and nothing is opened or waited on."""
+    base = tree / "base"
+    (base / "a" / "to-folder").symlink_to(tree / "canary", target_is_directory=True)
+    (base / "a" / "to-file").symlink_to(tree.joinpath(*CANARY_FILE))
+    os.mkfifo(base / "a" / "pipe")
+
+    def walk():
+        with exec_folders.open_base(base) as folder:
+            return _walked(folder)
+
+    outcome, opened = _on_a_thread(walk, str(base / "a" / "pipe"), seconds=10.0)
+
+    assert outcome == {"returned": {
+        (): stat.S_IFDIR, ("a",): stat.S_IFDIR, ("a", "b"): stat.S_IFDIR, ("a", "b", "f.txt"): stat.S_IFREG,
+    }}
+    assert not opened
+
+
+def test_a_walk_leaves_out_a_folder_replaced_by_a_link_after_it_was_listed(tree, monkeypatch):
+    """A folder replaced by a link between the listing of the folder that
+    holds it and the walk into it is left out, with what the link leads to."""
+    listed = exec_folders.Folder.entries
+
+    def entries(folder):
+        found = listed(folder)
+        if os.path.basename(folder.path) == "a" and not os.path.islink(tree / "base" / "a" / "b"):
+            os.rename(tree / "base" / "a" / "b", tree / "base" / "a" / "moved-b")
+            os.symlink(tree / "canary" / "a" / "b", tree / "base" / "a" / "b", target_is_directory=True)
+        return found
+
+    monkeypatch.setattr(exec_folders.Folder, "entries", entries)
+    with exec_folders.open_base(tree / "base") as folder:
+        walked = _walked(folder)
+
+    assert walked == {(): stat.S_IFDIR, ("a",): stat.S_IFDIR}
+
+
+def test_a_walk_ends_once_its_budget_is_spent(tree):
+    """A walk counts each entry it looks at against its budget, which walks
+    may share, and ends once the budget is spent."""
+    budget = [2]
+    with exec_folders.open_base(tree / "base") as folder:
+        first = list(_walked(folder, budget=budget))
+        second = list(_walked(folder, budget=budget))
+
+    assert first == [(), ("a",), ("a", "b")]
+    assert budget[0] < 0
+    assert second == [()]
