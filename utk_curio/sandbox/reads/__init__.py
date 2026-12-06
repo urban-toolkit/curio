@@ -104,6 +104,10 @@ class ReadResult:
     def files(self) -> list:
         return list(self._files)
 
+    def media_type(self, name) -> str:
+        """The media type of the file *name* the read made."""
+        return self._files[name]["media_type"]
+
     def open(self, name):
         """The file *name* the read made, opened to read (:func:`_open_result`)."""
         entry = self._files.get(name)
@@ -286,6 +290,8 @@ def _loaded(item, folder):
     from utk_curio.sandbox.util.parsers import load_artifact
 
     if "path" in item:
+        if not os.path.exists(item["path"]):
+            raise ReadRefused(404, "not-found", f"{os.path.basename(item['path'])} is not there.")
         return item["path"]
     if "artifact" in item:
         saved = {item["artifact"]: {"path": item["saved"]}} if item.get("saved") else None

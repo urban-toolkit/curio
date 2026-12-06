@@ -12,6 +12,7 @@ answers.
 """
 from __future__ import annotations
 
+import json
 import os
 
 
@@ -69,9 +70,105 @@ def js_inputs(values, options, folder):
     return None, [(INPUTS_FILE, "application/json")]
 
 
+def dataset_extent(values, options, folder):
+    """A dataset's extent, ``[west, south, east, north]`` in WGS84, or None:
+    the file *values* holds, of the format ``format`` names
+    (``reads/extent.py``)."""
+    from utk_curio.sandbox.reads import extent
+
+    return extent.dataset_extent(values[0], options.get("format")), []
+
+
+def bundle_zip(values, options, folder):
+    """The zip of a dataset of several parts, as the Data Catalog's Export
+    gives it (``bundle_zip.write_zip``), of the parts ``of`` says:
+
+    - ``saved``: the bundle whose ``bundle.json`` *values* holds, its parts
+      as it lists and labels them (``bundle_zip.saved_bundle_parts``);
+    - ``layers``: a layer group, a dict of its ``layers`` by name, each read
+      as ``curio_load_data`` reads its id from the file *values* holds at
+      its place (``catalog_helpers.read_dataset``);
+    - ``live``: a node's output of several ``parts`` in its ``container``,
+      each a value the read is given, or read from the file *values* holds
+      at its ``input`` as a node reads it (:func:`_stored_part`).
+
+    A part the zip cannot hold is refused, 400, saying which."""
+    import functools
+
+    from utk_curio.sandbox.reads import ZIP_FILE, ReadRefused
+    from utk_curio.sandbox.util import bundle_zip as zips
+
+    def layers():
+        from utk_curio.sandbox.util.catalog_helpers import read_dataset
+
+        return "dict", [
+            zips.Part(index=index, label=layer["name"], key=layer["name"], read=functools.partial(
+                read_dataset, values[index], layer.get("format"), layer_type=layer.get("layerType"),
+            ))
+            for index, layer in enumerate(options.get("layers") or [])
+        ]
+
+    def live():
+        return options.get("container"), [
+            zips.Part(index=index, label=part["label"], key=part.get("key"),
+                      read=functools.partial(_stored_part, part, values))
+            for index, part in enumerate(options.get("parts") or [])
+        ]
+
+    parts_of = {"saved": lambda: zips.saved_bundle_parts(values[0]), "layers": layers, "live": live}.get(options.get("of"))
+    if parts_of is None:
+        raise ReadRefused(400, "unknown-zip", f"there is no zip of {options.get('of')!r}")
+    try:
+        zips.write_zip(os.path.join(folder, ZIP_FILE), *parts_of())
+    except ValueError as exc:
+        raise ReadRefused(400, "not-a-zip", f"This dataset cannot be exported as a zip: {exc}") from exc
+    return None, [(ZIP_FILE, "application/zip")]
+
+
+def _stored_part(part, values):
+    """The value a part of a node's output holds, as a node reads it
+    (``parsers.load_from_duckdb``): the value the read is given
+    (``value_json``), or the file *values* holds at its ``input``, read as
+    ``read_as`` says: a frame from its Parquet with its encoded object
+    columns (``encoded``) restored, a raster, or a list or dict from its
+    JSON, compressed when its name ends in ``.zlib``."""
+    from pathlib import Path
+
+    from utk_curio.sandbox.reads import geo_open
+    from utk_curio.sandbox.util import codec
+
+    if "value_json" in part:
+        return json.loads(part["value_json"])
+    path = Path(values[part["input"]])
+    read_as = part.get("read_as")
+    if read_as == "geodataframe":
+        frame = geo_open.geoframe(path)
+        return codec._restore_frame_from_parquet(
+            frame, part.get("encoded") or [], geometry_col=codec.active_geometry_name(frame),
+        )
+    if read_as == "dataframe":
+        import pandas as pd
+
+        return codec._restore_frame_from_parquet(pd.read_parquet(path), part.get("encoded") or [], source=path)
+    if read_as == "raster":
+        return geo_open.raster(path)
+    if read_as != "json":
+        from utk_curio.sandbox.reads import ReadRefused
+
+        raise ReadRefused(400, "not-a-zip", f"A part of this output is a {read_as}, which a zip cannot hold.")
+    raw = path.read_bytes()
+    if path.name.endswith(".zlib"):
+        import zlib
+
+        raw = zlib.decompress(raw)
+    return json.loads(raw.decode("utf-8"))
+
+
 #: Each kind of read by its name.
 KINDS = {
     "artifact.raster": artifact_raster,
     "artifact.envelope": artifact_envelope,
     "js.inputs": js_inputs,
+    "dataset.extent": dataset_extent,
+    "bundle.zip": bundle_zip,
 }

@@ -1295,6 +1295,59 @@ def exec_js():
     return _reply_when_run('/execJs', node_type, run)
 
 
+#: The reads the backend asks this sandbox for (``backend/app/reads.py``).
+BACKEND_READS = frozenset({"dataset.extent", "bundle.zip"})
+#: The header ``/read`` sends a read's answer in, as JSON, when it answers
+#: with the file the read wrote.
+READ_ANSWER_HEADER = "X-Curio-Read"
+
+
+@app.route('/read', methods=['POST'])
+@require_sandbox_token
+def read_for_the_backend():
+    """A read the backend asks for (``backend/app/reads.py``): ``{kind,
+    files: [{path}], options}``, a kind of :data:`BACKEND_READS` of the
+    files at those paths, made in a process of its own when this sandbox's
+    isolation is on, else in this one (``reads.read``).
+
+    Answers ``{json}``, the read's answer, or the file the read wrote,
+    streamed, with its answer in the ``X-Curio-Read`` header. A read that
+    answered with a refusal is answered with its status and ``{error,
+    message, meta}``; one that ended without a result, 500.
+    """
+    from utk_curio.sandbox import reads
+
+    body = request.get_json(silent=True)
+    kind = body.get('kind') if isinstance(body, dict) else None
+    if kind not in BACKEND_READS:
+        return jsonify({'error': 'unknown-read', 'message': f'there is no read of the kind {kind!r}', 'meta': None}), 400
+    files, options = body.get('files'), body.get('options') or {}
+    if (not isinstance(files, list) or not isinstance(options, dict) or not all(
+            isinstance(entry, dict) and isinstance(entry.get('path'), str) and entry['path'] for entry in files)):
+        return jsonify({
+            'error': 'bad-read', 'message': 'a read names its files by their paths, and its options as an object',
+            'meta': None,
+        }), 400
+    try:
+        result = _read(kind, [reads.file(entry['path']) for entry in files], options, _read_isolation())
+    except reads.ReadRefused as refused:
+        return jsonify({'error': refused.code, 'message': str(refused), 'meta': refused.meta}), refused.status
+    except reads.ReadFailed as failed:
+        return jsonify({'error': 'read-failed', 'message': str(failed), 'meta': None}), 500
+    except Exception as e:  # noqa: BLE001 - the backend is told what failed
+        import traceback as _tb
+
+        print(f"[sandbox /read] failed  kind={kind}\n{_tb.format_exc()}", file=sys.__stderr__, flush=True)
+        return jsonify({'error': type(e).__name__, 'message': str(e), 'meta': None}), 500
+    if not result.files:
+        result.close()
+        return jsonify({'json': result.json})
+    name = result.files[0]
+    return _streamed(
+        result, name, mimetype=result.media_type(name), headers={READ_ANSWER_HEADER: json.dumps(result.json)},
+    )
+
+
 def _no_read_made_here(view):
     """*view*, answering 500 when it reaches a read that this sandbox makes
     only in a process of its own (``geo_open.ReadInAChild``) rather than
