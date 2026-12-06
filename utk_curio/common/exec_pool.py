@@ -1,11 +1,13 @@
 """How many node runs the sandbox runs at once: isolated children, and
-JavaScript nodes' Node processes.
+JavaScript nodes' Node processes; and how many reads of stored files it makes
+at once, each in a process of its own.
 
 The sandbox sizes its pool of isolated children with this
 (``sandbox/isolation/runner.py``), and the backend reads the same number to
 keep a dashboard viewer's runs to part of that pool (``runs/viewer.py``). The
-sandbox's Node slots are :func:`js_parallelism` (``app/worker.py``), and the
-thread budget the execution account's processes share counts both pools
+sandbox's Node slots are :func:`js_parallelism` (``app/worker.py``), its read
+slots :func:`read_parallelism` (``sandbox/reads``), and the thread budget the
+execution account's processes share counts the three pools
 (``runner.IsolationConfig.from_environment``).
 """
 
@@ -67,3 +69,35 @@ def js_parallelism(env=None) -> int:
     except (TypeError, ValueError):
         configured = 0
     return configured if configured > 0 else default_js_parallelism()
+
+
+def _usable_cpus() -> int:
+    """The CPUs this process may run on: its affinity mask, else the host's
+    count."""
+    affinity = getattr(os, "sched_getaffinity", None)
+    if affinity is not None:
+        try:
+            return max(1, len(affinity(0)))
+        except OSError:
+            pass
+    return os.cpu_count() or 1
+
+
+def default_read_parallelism() -> int:
+    """How many reads of stored files may run at once when nobody says
+    otherwise: one per usable CPU, at least 2 and at most 8. A read waits for
+    its file and then for the CPU, so fewer slots than CPUs leaves CPUs idle
+    while reads queue; eight matches the node runs' ceiling, whose memory
+    each read's budget is beside."""
+    return max(2, min(_usable_cpus(), 8))
+
+
+def read_parallelism(env=None) -> int:
+    """The read slots: ``CURIO_READ_PARALLELISM`` (``--read-parallelism``)
+    when it is a positive number, else :func:`default_read_parallelism`."""
+    env = os.environ if env is None else env
+    try:
+        configured = int(env.get("CURIO_READ_PARALLELISM", ""))
+    except (TypeError, ValueError):
+        configured = 0
+    return configured if configured > 0 else default_read_parallelism()
