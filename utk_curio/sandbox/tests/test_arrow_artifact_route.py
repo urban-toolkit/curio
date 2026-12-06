@@ -705,6 +705,24 @@ class IndexColumnsTest(ArrowRouteTestCase):
             self.assertEqual(body["indexColumns"], ["0.1"], rows)
             self.assertEqual(body["data"]["0.1"], [1, "a", 2][:rows], rows)
 
+    def test_a_read_of_the_first_rows_keeps_a_level_as_text_for_a_dict_past_them(self):
+        """A dict is no index label, so a whole read keeps a level of ``[1, 2,
+        {'k': 1}]`` as its JSON text, all of it, as the next node does. A read
+        of its first rows on the JSON route (``maxRows``) decided by the rows
+        it read, and sent ``1`` and ``2``. It decides by the level's whole
+        column in the file, as the whole read does."""
+        frame = pd.DataFrame({"n": [1, 2, 3]}, index=pd.Index([1, 2, {"k": 1}], dtype=object, name="tag"))
+        art_id = parsers.save_to_duckdb(frame, "node-1")
+
+        whole = self.client.get("/get", query_string={"fileName": art_id}).get_json()
+        self.assertEqual(whole["data"]["tag"], ["1", "2", '{"k": 1}'])
+        self.assertEqual(list(parsers.load_from_duckdb(art_id).index), ["1", "2", '{"k": 1}'])
+        for rows in (1, 2):
+            body = self.client.get("/get", query_string={"fileName": art_id, "maxRows": rows}).get_json()
+
+            self.assertEqual(body["indexColumns"], ["tag"], rows)
+            self.assertEqual(body["data"]["tag"], ["1", "2"][:rows], rows)
+
     def test_every_header_the_arrow_route_sends_is_listed(self):
         """Each ``X-Curio-`` header of a table's stream is in
         ``ARROW_RESPONSE_HEADERS``, which the backend's CORS list covers."""

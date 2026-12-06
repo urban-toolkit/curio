@@ -386,6 +386,69 @@ def test_the_first_rows_of_a_saved_table_decode_what_its_record_lists_as_the_pre
     assert DatasetPreviewService().first_rows(path, "parquet", limit=limit) == rows
 
 
+@pytest.mark.parametrize(
+    "labels, decodes",
+    [
+        ([*range(999), "a"], 3),
+        ([*range(998), "{x}", "a"], 4),
+        ([*range(997), {"k": 1}, {"j": 2}, 5], 1),
+    ],
+    ids=["no label holds a brace", "a text holds a brace", "two dicts"],
+)
+def test_the_first_rows_decode_no_label_of_a_listed_level_past_their_rows_but_those_that_hold_a_brace(
+    tmp_path, monkeypatch, labels, decodes,
+):
+    """The writer keeps a level of 1,000 numbers and texts as JSON text, which
+    the file's ``.decode.json`` record lists. The readers keep such a level
+    as its text, all of it, when any label is a dict. The agents' first rows
+    decoded every label of the level's column to tell, one ``json.loads``
+    a row in Python. Only a label whose text holds ``{`` can be a dict, so
+    they decode their own 3 rows and those labels, up to the first dict, and
+    no row of a level kept as text."""
+    from utk_curio.backend.app.datasets.application.preview import DatasetPreviewService
+    from utk_curio.sandbox.util import codec
+    from utk_curio.sandbox.util.tabular_preview import preview_parquet_file
+
+    monkeypatch.setattr(parsers, "_shared_data_dir", lambda: tmp_path)
+    frame = pd.DataFrame({"n": range(len(labels))}, index=pd.Index(labels, dtype=object, name="zip"))
+    filename = parsers.save_dataset_parquet(frame, "dataframe")
+    assert filename is not None
+    path = tmp_path / filename
+    rows, _total, _parsed = preview_parquet_file(path, row_limit=3)
+    decode = codec._decode_object_cell_from_parquet
+    decoded = []
+
+    def counted(value):
+        decoded.append(value)
+        return decode(value)
+
+    monkeypatch.setattr(codec, "_decode_object_cell_from_parquet", counted)
+
+    first = DatasetPreviewService().first_rows(path, "parquet", limit=3)
+
+    assert first == rows
+    assert len(decoded) == decodes
+
+
+def test_the_first_rows_keep_a_listed_level_as_text_for_a_dict_past_the_first_batch(tmp_path, monkeypatch):
+    """A level of 20,000 numbers, then a dict: its column in the file is read
+    a batch at a time, and the dict in the last batch keeps the whole level
+    as its text in the first rows, as in the catalog's preview."""
+    from utk_curio.backend.app.datasets.application.preview import DatasetPreviewService
+    from utk_curio.sandbox.util.tabular_preview import preview_parquet_file
+
+    monkeypatch.setattr(parsers, "_shared_data_dir", lambda: tmp_path)
+    labels = pd.Index([*range(20_000), {"k": 1}], dtype=object, name="zip")
+    filename = parsers.save_dataset_parquet(pd.DataFrame({"n": range(len(labels))}, index=labels), "dataframe")
+    assert filename is not None
+    path = tmp_path / filename
+
+    rows, _total, _parsed = preview_parquet_file(path, row_limit=3)
+
+    assert [row["zip"] for row in rows] == ["0", "1", "2"]
+    assert DatasetPreviewService().first_rows(path, "parquet", limit=3) == rows
+
+
 def test_an_uploaded_index_of_integers_with_a_missing_value_is_named_by_every_reader(tmp_path):
     """pandas' own ``to_parquet`` keeps an index with no name of nullable
     integers (``Int64``) as a column ``__index_level_0__`` of integers, as
@@ -583,6 +646,54 @@ def test_the_first_rows_of_a_parquet_whose_geo_key_geopandas_refuses_show_its_in
     first = DatasetPreviewService().first_rows(path, "parquet", limit=2)
 
     assert parsed["indexColumns"] == ["name"]
+    assert [list(row) for row in first] == [list(row) for row in rows]
+    assert [{k: v for k, v in row.items() if k != "geometry"} for row in first] == [
+        {k: v for k, v in row.items() if k != "geometry"} for row in rows
+    ]
+
+
+@pytest.mark.parametrize("stored", ["the pandas key", "no metadata"])
+@pytest.mark.parametrize("index", ["a RangeIndex", "a named index"])
+def test_the_preview_reads_a_geoparquet_whose_geo_key_is_in_its_footer_alone_as_geopandas_does(
+    tmp_path, index, stored,
+):
+    """A writer that knows the ``geo`` key only once every row is written, as
+    one that adds a bounding box does, adds it to the file's footer after
+    the ``ARROW:schema`` (``ParquetWriter.add_key_value_metadata``). pyarrow
+    then takes the schema's metadata from the stored schema, which holds the
+    ``pandas`` key or nothing, and leaves the ``geo`` key out; geopandas reads
+    it from the footer. The catalog's preview read such a file as a plain
+    table, and showed its geometry as the text of its WKB bytes. It shows
+    WKT and no index, as for any GeoParquet, and the agents' first rows show
+    its columns."""
+    import geopandas as gpd
+    import pyarrow.parquet as pq
+    from shapely.geometry import Point
+
+    from utk_curio.backend.app.datasets.application.preview import DatasetPreviewService
+    from utk_curio.sandbox.util.tabular_preview import preview_parquet_file
+
+    places = gpd.GeoDataFrame(
+        {"name": ["a", "b", "c"], "n": [1, 2, 3]}, geometry=[Point(0, 0), Point(1, 1), Point(2, 2)], crs="EPSG:4326",
+    )
+    if index == "a named index":
+        places = places.set_index("name")
+    places.to_parquet(tmp_path / "places.parquet")
+    table = pq.read_table(tmp_path / "places.parquet")
+    geo = table.schema.metadata[b"geo"]
+    kept = {} if stored == "no metadata" else {k: v for k, v in table.schema.metadata.items() if k != b"geo"}
+    path = tmp_path / "footer.parquet"
+    with pq.ParquetWriter(path, table.schema.with_metadata(kept)) as writer:
+        writer.write_table(table.replace_schema_metadata(kept))
+        writer.add_key_value_metadata({"geo": geo.decode()})
+    assert b"geo" not in (pq.read_schema(path).metadata or {})
+    assert pq.read_metadata(path).metadata[b"geo"] == geo
+
+    rows, _total, parsed = preview_parquet_file(path, row_limit=2)
+    first = DatasetPreviewService().first_rows(path, "parquet", limit=2)
+
+    assert parsed["indexColumns"] == []
+    assert [row["geometry"] for row in rows] == ["POINT (0 0)", "POINT (1 1)"]
     assert [list(row) for row in first] == [list(row) for row in rows]
     assert [{k: v for k, v in row.items() if k != "geometry"} for row in first] == [
         {k: v for k, v in row.items() if k != "geometry"} for row in rows

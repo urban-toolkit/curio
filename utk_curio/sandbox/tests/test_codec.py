@@ -992,6 +992,34 @@ class TestStoredIndexLevels(unittest.TestCase):
         self.assertEqual(pd.read_parquet(path).index.name, "last")
         self.assertEqual(codec.stored_index_levels(pq.read_schema(path))[0], ["last"])
 
+    def test_schemas_alike_but_for_their_key_are_each_named_by_their_own_read_in_turn(self):
+        """The table with no rows that pyarrow reads from a file is kept for
+        the schema it was read from, so the names of a file's columns and of
+        its levels read it once. pandas' own ``to_parquet`` of the labels
+        ``True`` and ``False`` keeps their text, which pyarrow casts back to
+        booleans; the same schema with a key that calls the labels text reads
+        them as text. Read in turn, each is named by its own key."""
+        from pathlib import Path
+
+        import pyarrow.parquet as pq
+
+        path = Path(self.folder) / "flags.parquet"
+        pd.DataFrame([[1, 2]] * 2, columns=[True, False]).set_axis(pd.Index(["a", "b"], name="k")).to_parquet(path)
+        flags = pq.read_schema(path)
+        key = json.loads(flags.metadata[b"pandas"])
+        key["column_indexes"][0].update(pandas_type="unicode", numpy_type="object")
+        text = flags.with_metadata({**flags.metadata, b"pandas": json.dumps(key).encode()})
+        expected = {
+            "flags": codec._stored_column_names(flags.empty_table().to_pandas().columns),
+            "text": codec._stored_column_names(text.empty_table().to_pandas().columns),
+        }
+
+        named = [(label, list(codec.stored_column_names(schema).values()))
+                 for label, schema in (("flags", flags), ("text", text), ("flags", flags), ("text", text))]
+
+        self.assertNotEqual(expected["flags"], expected["text"])
+        self.assertEqual(named, [(label, expected[label]) for label, _names in named])
+
     def test_stored_levels_named_as_a_column_of_the_table_read_name_none_of_its_levels(self):
         """A page takes the levels its file stores (``codec.index_levels``)
         beside its columns, named as a reader of its rows names them
