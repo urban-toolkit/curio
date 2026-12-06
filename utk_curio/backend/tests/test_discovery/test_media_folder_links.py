@@ -11,7 +11,9 @@ import pytest
 from utk_curio.backend.tests._support import folder_links
 from utk_curio.backend.tests._support.folder_links import Reached, elsewhere, refused_or_done, snapshot
 
+from .test_acquire import acquire, wait_for
 from .test_cache_collection import _Bucket, _index
+from .test_mapillary import RECORDED, SECRET, SOURCE
 
 #: The account whose media folder the tests use.
 KEY = "7"
@@ -124,5 +126,45 @@ def test_a_cached_file_is_handed_over_before_it_lands(confined, tmp_path, monkey
     cache_collection.cache(KEY, dataset, _Bucket())
 
     assert swapped, "the cached file never landed"
+    assert snapshot(folder) == before
+    assert not reached.into(folder)
+
+
+def test_a_services_files_are_fetched_outside_the_media_folder(
+    confined, client, user_and_token, shipped_root, fixture_corpus, tmp_path, monkeypatch,
+):
+    """A service's images are fetched into a folder of the server's own,
+    then moved into the collection's folder: where a link stands in place of
+    a folder in the media folder, nothing is written in the folder it leads
+    to, and the collection is added."""
+    from utk_curio.backend.app.discovery.application import index_collection
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+
+    user, token = user_and_token
+    auth = {"Authorization": f"Bearer {token}"}
+    saved = client.patch("/api/auth/me", headers=auth, json={"source_keys": {"mapillary.token": SECRET}})
+    assert saved.status_code == 200, saved.get_data(as_text=True)
+    folder = elsewhere(tmp_path)
+    media = media_dirs.media_work_root(str(user.id))
+    media.mkdir(parents=True)
+    (media / "incoming").symlink_to(folder, target_is_directory=True)
+    before = snapshot(folder)
+    while_indexed = []
+    build_rows = index_collection.build_rows
+
+    def indexed(*args, **kwargs):
+        while_indexed.append(snapshot(folder))
+        return build_rows(*args, **kwargs)
+
+    monkeypatch.setattr(index_collection, "build_rows", indexed)
+    reached = Reached(monkeypatch)
+
+    res = acquire(client, auth, SOURCE, "images", parameters=RECORDED)
+    assert res.status_code == 202, res.get_data(as_text=True)
+    job = wait_for(client, auth, res.get_json()["jobId"], timeout=60)
+
+    assert job["status"] == "completed", job
+    assert job["dataset"]["collection"]["fileCount"] == 6
+    assert while_indexed == [before]
     assert snapshot(folder) == before
     assert not reached.into(folder)
