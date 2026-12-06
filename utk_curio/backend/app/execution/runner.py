@@ -232,8 +232,11 @@ def _resolve_input(spec: WorkflowSpec, node_id: str, outputs: dict) -> tuple[str
     """Mirror ``process_python_code``'s input resolution (single upstream =
     direct ref; fan-in = the outputs list itself, which the sandbox takes as
     it is, as Play sends it). One upstream that hands on a bundle sends the
-    list a pass-through node gathered, or the id of the output that holds
-    one, as text."""
+    list a pass-through node gathered, or names the output that holds one (a
+    tuple its node returned) by its id, as a file, as Play names a reference
+    to a stored output (``node_exec.parse_input_ref``): the sandbox reads it
+    by its id on every path, and an ``outputs`` wrapper it holds as the list
+    it holds."""
     upstreams = spec.upstream_nodes(node_id)
     if not upstreams:
         return "", ""
@@ -241,7 +244,12 @@ def _resolve_input(spec: WorkflowSpec, node_id: str, outputs: dict) -> tuple[str
         up = outputs.get(upstreams[0]) or {}
         if up.get("dataType") == "outputs":
             path = up.get("path")
-            return (path if isinstance(path, list) else str(path)), "outputs"
+            if isinstance(path, list):
+                return path, "outputs"
+            from utk_curio.backend.app.execution.node_exec import parse_input_ref
+
+            ref = parse_input_ref({"path": path, "dataType": "outputs"})
+            return ref["path"], ref["dataType"]
         return up.get("path", ""), up.get("dataType", "")
     return [outputs[uid] for uid in upstreams if uid in outputs], "outputs"
 
