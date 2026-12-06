@@ -336,6 +336,78 @@ def test_a_raster_in_an_envelope_held_inline_is_staged_and_the_request_keeps_wha
         raster.close()
 
 
+def test_a_requests_list_holding_a_raster_inline_is_staged_from_the_output_it_names(workspace, scratch):
+    """An ``outputs`` input the request carries as a list reaches
+    ``runner._build_input_spec`` as that list: a Python node's raster it
+    holds inline is read from the output it names."""
+    from utk_curio.sandbox.isolation import runner
+
+    dem = _raster(workspace, "dem.tif", 4)
+    other = _raster(workspace, "other.tif", 3)
+    other.close()
+    art_id = _stored_with_rasters((pd.DataFrame({"a": [1]}), dem), "mine", dem)
+
+    spec = runner._build_input_spec(
+        str([_pool_raster(art_id, 1, workspace / "other.tif")]), "outputs", str(scratch), "mine",
+    )
+
+    [(name, width, _metadata)] = _rebuilt_rasters(spec, scratch)
+    assert os.path.dirname(os.path.realpath(name)) == os.path.realpath(scratch)
+    assert width == 4
+
+
+def _stored_bundle(element):
+    """A bundle stored whole under the session "mine": a reference to a
+    stored table, then *element*. Its wrapper's id."""
+    table_id = save_to_duckdb(pd.DataFrame({"b": [2]}), session_id="mine")
+    return save_to_duckdb({"dataType": "outputs", "data": [{"path": table_id}, element]}, session_id="mine")
+
+
+@pytest.mark.parametrize("in_an_envelope", [False, True], ids=["raster", "raster-in-an-envelope"])
+def test_an_isolated_run_refuses_a_stored_bundle_whose_raster_names_an_output(
+    workspace, scratch, monkeypatch, in_an_envelope,
+):
+    """A bundle stored whole reaches a node as its wrapper's one id
+    (``runner._build_input_spec``). A Python node's raster one of its
+    elements holds, itself or in an ``outputs`` envelope, fails the input
+    with ``STORED_RASTER_BY_NAME`` before anything of the bundle is staged,
+    and the node's run gives that message without starting its child."""
+    from utk_curio.sandbox.isolation import runner, supervisor
+
+    dem = _raster(workspace, "dem.tif", 4)
+    other = _raster(workspace, "other.tif", 3)
+    other.close()
+    art_id = _stored_with_rasters((pd.DataFrame({"a": [1]}), dem), "mine", dem)
+    element = _pool_raster(art_id, 1, workspace / "other.tif")
+    if in_an_envelope:
+        element = {"dataType": "outputs", "data": [{"dataType": "int", "data": 7}, element]}
+    bundle_id = _stored_bundle(element)
+
+    try:
+        runner._build_input_spec(bundle_id, "outputs", str(scratch), "mine")
+    except KeyError as error:
+        refused = error
+    else:
+        refused = None
+
+    staged = sorted(path.name for path in scratch.iterdir())
+    assert staged == [], f"the stored bundle was staged: {staged}"
+    from utk_curio.sandbox.util.stored_inputs import STORED_RASTER_BY_NAME
+
+    assert refused is not None and refused.args == (STORED_RASTER_BY_NAME,), refused
+
+    started = []
+    monkeypatch.setattr(supervisor, "ZygoteClient", lambda socket_path: started.append(socket_path))
+    config = runner.IsolationConfig(socket_path=str(workspace / "exec.sock"), limits={}, wall_timeout=5)
+    result = runner.execute_isolated(
+        "    return input_0\n", bundle_id, "curio.builtin/python-computation", "outputs",
+        session_id="mine", config=config,
+    )
+
+    assert started == [], "the run started its child"
+    assert result["stderr"] == f"This node's input could not be loaded: {KeyError(STORED_RASTER_BY_NAME)}"
+
+
 # ---------------------------------------------------------------------------
 # A value an input holds inline reaches the child as it came
 # ---------------------------------------------------------------------------
