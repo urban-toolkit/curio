@@ -143,10 +143,15 @@ def _first_parquet_rows(path: Path, limit: int) -> list[dict[str, Any]]:
     struct of its ends.
 
     A column or an index level that the file's ``.decode.json`` record
-    lists, which the writer keeps as JSON text, is decoded as every reader
-    decodes it (``codec._decode_object_cell_from_parquet``), found by the
-    name of its column in the file: only a file Curio wrote has a record,
-    and its columns are called as the record lists them.
+    lists, which the writer keeps as JSON text, is decoded by the cell
+    decoder the preview's reader uses
+    (``codec._decode_object_cell_from_parquet``), found by the name of its
+    column in the file: only a file Curio wrote has a record, and its
+    columns are called as the record lists them. A level is decoded all or
+    nothing, as that reader decodes it: when any value in the file's whole
+    column is no index label, a dict or a list that holds one, every value
+    stays as its JSON text (``codec._decoded_level``). The values are not
+    made fit for JSON, as the preview's are: a NaN in a list stays NaN.
 
     Each column is called as the preview shows it. The index levels come
     first, under ``codec.stored_index_columns``: pandas' own ``to_parquet``
@@ -155,13 +160,17 @@ def _first_parquet_rows(path: Path, limit: int) -> list[dict[str, Any]]:
     column, which it shows as ``level_0``. A ``RangeIndex`` with a name,
     which pandas' own ``to_parquet`` keeps in the key alone, comes first
     too, from its start, stop and step (``codec.stored_range_level``). Any
-    other column is called as a reader of the file calls it
+    other column is called as ``pd.read_parquet`` calls it
     (``codec.stored_column_names``): ``status`` beside ``Status`` is
-    ``status_1``. A geo table's index, which the preview never shows
-    (``tabular_preview.is_geoparquet``), is left out, and so are row
-    numbers, which no reader shows: a table with no columns, whose file
-    holds only its row numbers (``codec.holds_only_row_numbers``), gives
-    rows that hold nothing."""
+    ``status_1``. A geo table's index, which the preview does not show, is
+    left out, by the test the preview asks (``tabular_preview.is_geoparquet``),
+    and so are row numbers, which the preview does not show: a table with no
+    columns, whose file holds only its row numbers
+    (``codec.holds_only_row_numbers``), gives rows that hold nothing. The
+    names are those the preview shows on Curio's files and on the shapes of
+    pandas' and geopandas' files that ``test_sidecar_preview_export.py``
+    pins. A file whose key names its labels otherwise than its reader does,
+    as a key made by hand can, can be called otherwise."""
     import pyarrow.parquet as pq
 
     from utk_curio.sandbox.util.codec import (

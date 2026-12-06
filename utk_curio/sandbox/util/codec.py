@@ -1315,8 +1315,9 @@ def _decoded_level(values):
     (:func:`_index_level_for_parquet`), decoded as index labels: a list as
     a tuple. None when any of them is no label, a dict or a list that holds
     one: the whole level stays as its JSON text, because an index label
-    must be hashable. Every reader of such a level asks this of all of it
-    (:func:`_decode_index_levels`), and so do the agents' first rows of a
+    must be hashable. The Python readers of such a level ask this of all of
+    it through :func:`_decode_index_levels` (the next node, the catalog's
+    preview, ``curio_load_data``), and so do the agents' first rows of a
     dataset (``preview._first_parquet_rows``)."""
     try:
         return [_as_label(_decode_object_cell_from_parquet(value)) for value in values]
