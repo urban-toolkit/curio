@@ -8,11 +8,11 @@ shapes, both documented on ``worker._expand_outputs_wrapper``:
   or the JS-node round trip through DuckDB), the node receives a single bare ref
   to the stored ``{'dataType': 'outputs', 'data': [refs]}`` envelope.
 
-``_build_input_spec`` handled only the first. It ``eval``'d the second as a
-Python expression, so an artifact id like ``1787698132616_820e772c`` -- a
-decimal literal followed by a name -- raised ``SyntaxError: invalid decimal
-literal`` and the node failed before running. Found by the isolated CI job
-running Merge.json (now multi-input.json), which no unit test covered.
+``_build_input_spec`` handled only the first. It read the second as Python,
+so an artifact id like ``1787698132616_820e772c`` -- a decimal literal
+followed by a name -- raised ``SyntaxError: invalid decimal literal`` and the
+node failed before running. Found by the isolated CI job running Merge.json
+(now multi-input.json), which no unit test covered.
 
 Run:  pytest utk_curio/sandbox/tests/test_isolation_input_shapes.py -v
 """
@@ -35,7 +35,7 @@ class TestParseOutputsRefs(unittest.TestCase):
         )
 
     def test_a_bare_artifact_id_is_not(self):
-        """The regression: this used to raise SyntaxError from eval."""
+        """The regression: read as Python, this used to raise SyntaxError."""
         self.assertIsNone(runner._parse_outputs_refs(RELOADED))
 
     def test_an_id_that_looks_like_a_number_is_not_evaluated(self):
