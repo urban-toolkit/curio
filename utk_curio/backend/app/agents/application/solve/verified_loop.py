@@ -135,6 +135,7 @@ class VerifiedRounds:
         carry_forward=None,
         result_summary_fn=None,
         acting_user=None,
+        artifact_session: str | None = None,
         download_failures: dict | None = None,
         start_source: str = "current content", stopped=None,
     ):
@@ -159,6 +160,9 @@ class VerifiedRounds:
         # #485: the account's User row, captured in the request; validation
         # runs on a thread of its own, where the request's user is gone.
         self.acting_user = acting_user
+        # The session of whoever asked, captured in the request beside the
+        # account: every round's run carries it, as Run node's do.
+        self.artifact_session = artifact_session
         self.secrets_fn = secrets_fn
         self.prior_outputs_fn = prior_outputs_fn
         self.resolve_source = resolve_source
@@ -848,6 +852,7 @@ class VerifiedRounds:
                     )
                 result = agents_validation.validate_candidate(
                     self.user_key, self.project_id, self.spec, self.node_id, candidate_text,
+                    session_id=self.artifact_session,
                     exec_fn=self.exec_fn,
                     available_templates=self.available,
                     dataset_paths=self.dataset_paths,
