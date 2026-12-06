@@ -1,6 +1,6 @@
 """With isolation on, the backend asks the sandbox's ``/read`` for a dataset's
-extent and for the zip of a bundle or of a layer group, and answers what it
-answers with isolation off.
+extent and for the zip of a bundle, of a node's live output of several parts
+or of a layer group, and answers what it answers with isolation off.
 
 The sandbox here is this process's: a recording client stands in for the
 backend's HTTP client and answers each call with the sandbox's own route, run
@@ -97,6 +97,47 @@ def test_a_saved_bundles_zip_is_written_by_the_sandbox(monkeypatch, sandbox_call
     finally:
         shutil.rmtree(made["cleanup"], ignore_errors=True)
         shutil.rmtree(through_the_sandbox["cleanup"], ignore_errors=True)
+    assert _reads(sandbox_calls) == [("post", "/read", "bundle.zip")]
+
+
+def test_a_live_outputs_zip_is_written_by_the_sandbox(client, user_and_token, monkeypatch, sandbox_calls):
+    """A node's live output of a table, a geo table and a number exports
+    through ``/read``, the zip it gives with isolation off."""
+    import base64
+    import json
+
+    import geopandas as gpd
+    import pandas as pd
+    from shapely.geometry import Point
+
+    from utk_curio.backend.app.datasets.install.installer import computed_dataset_id
+    from utk_curio.backend.tests.test_datasets.computed_test_helpers import create_project
+    from utk_curio.sandbox.util.parsers import save_to_duckdb
+
+    _, token = user_and_token
+    project_id = create_project(client, token, name="Several outputs")
+    stations = gpd.GeoDataFrame(
+        {"name": ["Clark/Lake", "Grand"]},
+        geometry=[Point(447000, 4637000), Point(447500, 4637800)], crs="EPSG:32616",
+    )
+    trees = pd.DataFrame({"tree": ["oak", "elm"], "height": [10, 12]})
+    live = save_to_duckdb((trees, stations, 3), node_id="live", session_id=token)
+    entry = {"node_id": "live", "filename": live, "data_type": "outputs"}
+    params = {
+        "dataflowId": project_id,
+        "liveOutputs": base64.b64encode(json.dumps([entry]).encode()).decode(),
+    }
+    download = f"/api/datasets/{computed_dataset_id('live', project_id)}/download"
+
+    monkeypatch.setenv("CURIO_ISOLATION", "off")
+    made = client.get(download, headers=auth_headers(token), query_string=params)
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    through_the_sandbox = client.get(download, headers=auth_headers(token), query_string=params)
+
+    assert made.status_code == 200, made.get_data(as_text=True)
+    assert through_the_sandbox.status_code == 200, through_the_sandbox.get_data(as_text=True)
+    assert through_the_sandbox.mimetype == "application/zip"
+    assert through_the_sandbox.data == made.data
     assert _reads(sandbox_calls) == [("post", "/read", "bundle.zip")]
 
 
