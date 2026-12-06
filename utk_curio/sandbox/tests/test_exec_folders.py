@@ -542,6 +542,26 @@ def test_every_operation_works_by_path_where_there_are_no_descriptor_calls(tree,
 # -- what a folder holds, and the folders and paths made for runs -------------
 
 
+def test_the_folders_in_a_folder_are_listed_and_a_link_is_not(tree):
+    """The folders in a folder are listed by name: a link to a folder, a
+    file and a named pipe are not, and nothing is opened or waited on. A
+    folder that is not there, a file, and a folder whose way is open to the
+    execution account asked for list none."""
+    base = tree / "base"
+    (base / "c").mkdir()
+    (base / "to-folder").symlink_to(tree / "canary", target_is_directory=True)
+    (base / "file.txt").write_text("file", encoding="utf-8")
+    os.mkfifo(base / "pipe")
+
+    outcome, opened = _on_a_thread(lambda: exec_folders.folders_in(base), str(base / "pipe"), seconds=10.0)
+
+    assert outcome == {"returned": ["a", "c"]}
+    assert not opened
+    assert exec_folders.folders_in(tree / "not-there") == []
+    assert exec_folders.folders_in(tree / "server.txt") == []
+    assert exec_folders.folders_in(base, account=os.stat(base).st_uid) == []
+
+
 def _walked(folder, **options):
     """``{names: kind}`` of what a walk of *folder* gives."""
     return {names: stat.S_IFMT(status.st_mode) for names, status in exec_folders.walk(folder, **options)}

@@ -151,3 +151,33 @@ def test_a_runs_last_write_reads_no_time_through_a_link(confined, tmp_path):
 
     assert not os.path.lexists(run), "the sweep kept a run's folder whose only recent time is a file a link leads to"
     assert recent.read_bytes() == ELSEWHERE_BYTES
+
+
+#: A hosted guest's folder in the account's media folder.
+VISITOR = "v0123456789abcdef"
+
+#: A second account, whose media folder holds a run's folder of its own.
+OTHER_KEY = "8"
+
+
+@pytest.mark.parametrize("names", [
+    ("media",), ("media", "kept"), ("media", "visitors"), ("media", "visitors", VISITOR),
+], ids=["media", "runs", "visitors", "a-visitors"])
+def test_the_runs_folders_listed_are_the_accounts_own(confined, tmp_path, names):
+    """The sweep lists the runs' folders of each account's own media folder:
+    where a link stands in place of the media folder, of its folder of runs'
+    folders, or of the hosted guests' folders or one of them, none of the
+    folders it leads to is listed, and the run's folder of a second account,
+    with no link on its way, still is."""
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+
+    below = {
+        ("media",): ("kept", RUN),
+        ("media", "kept"): (RUN,),
+        ("media", "visitors"): (VISITOR, "kept", RUN),
+        ("media", "visitors", VISITOR): ("kept", RUN),
+    }[names]
+    _a_link_at(names, _a_folder_holding(tmp_path, *below))
+    (media_dirs.media_work_root(OTHER_KEY) / "kept" / RUN).mkdir(parents=True)
+
+    assert [account for account, _folder in media_dirs.run_folders()] == [OTHER_KEY]
