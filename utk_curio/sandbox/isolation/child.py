@@ -493,6 +493,23 @@ def _add_overlay_to_path(overlay_dir):
 # Rebuilding the node's input
 # ---------------------------------------------------------------------------
 
+#: What an input fails with when a raster it holds inline names no file
+#: staged for it (:func:`_staged_raster`).
+NOT_STAGED = "a raster this input holds is read from the file staged for it"
+
+
+def _staged_raster(scratch_dir, name):
+    """The raster the parent staged in *scratch_dir* as *name*
+    (``staging._stage_inline``), opened: a file in that directory."""
+    import rasterio
+
+    folder = os.path.realpath(scratch_dir)
+    path = os.path.realpath(os.path.join(folder, name))
+    if os.path.dirname(path) != folder or not os.path.isfile(path):
+        raise KeyError(NOT_STAGED)
+    return rasterio.open(path)
+
+
 def rebuild_input(spec, scratch_dir):
     """Turn a parent-authored input spec back into the object user code expects.
 
@@ -528,14 +545,13 @@ def rebuild_input(spec, scratch_dir):
         # An element an 'outputs' input holds itself, such as the envelope of
         # a layer a Data Pool hands on, read as the in-process path reads it
         # (worker._resolve_outputs_elem). Each Python node's raster in it
-        # names the file the parent staged it as (staging._stage_inline).
-        from utk_curio.sandbox.util.stored_inputs import python_rasters, read_element
+        # names the file the parent staged it as (staging._stage_inline),
+        # which is read from the scratch directory (_staged_raster).
+        from utk_curio.sandbox.util.stored_inputs import read_element
 
         with open(os.path.join(scratch_dir, spec["file"]), encoding="utf-8") as handle:
             value = json.load(handle)
-        for envelope in python_rasters(value):
-            envelope["data"] = os.path.join(scratch_dir, envelope["data"])
-        return read_element(value)
+        return read_element(value, raster_from=lambda envelope: _staged_raster(scratch_dir, envelope["data"]))
 
     if kind == "dataframe":
         import pandas as pd

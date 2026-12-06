@@ -439,35 +439,39 @@ def _with_envelopes(value, staged):
     return value
 
 
-def _staged_raster_part(envelope, scratch_dir, *, slot, session_id, saved_paths):
-    """The name of the file in *scratch_dir* that *envelope*, a Python node's
-    raster an input holds inline, is read from: the raster the output it was
-    read from holds (``artifact``), or holds at ``part``, counted as the
-    canvas counts a tuple's items and a dict's values (``rasters._parts``).
-    That output is staged as a node's input is (:func:`_stage_artifact`):
-    under the run's session, or the session or saved file the backend names
-    for it (*saved_paths*). Raises ``KeyError`` for an envelope that names no
-    output, and for an output that is not there for the session or holds no
-    raster there."""
-    from utk_curio.sandbox.util.rasters import page_order
-
+def raster_source(envelope):
+    """``(artifact, part, where)`` for *envelope*, a Python node's raster an
+    input holds inline: the output it was read from, its part there, and how
+    the words of a refusal name them. Raises ``KeyError`` for an envelope that
+    names no output, and for a part that is not a whole number."""
     artifact, part = envelope.get("artifact"), envelope.get("part")
     if not isinstance(artifact, str) or not artifact.strip():
         raise KeyError(INLINE_RASTER_UNNAMED)
     where = f"artifact {artifact}" if part is None else f"part {part} of artifact {artifact}"
     if part is not None and (isinstance(part, bool) or not isinstance(part, int)):
         raise KeyError(f"{where} is not a raster")
+    return artifact, part, where
+
+
+def _staged_raster_part(envelope, scratch_dir, *, slot, session_id, saved_paths):
+    """The name of the file in *scratch_dir* that *envelope*, a Python node's
+    raster an input holds inline, is read from: the raster the output it was
+    read from holds (``artifact``), or holds at ``part``, counted as the
+    canvas counts a tuple's items and a dict's values (``rasters.part_at``).
+    That output is staged as a node's input is (:func:`_stage_artifact`):
+    under the run's session, or the session or saved file the backend names
+    for it (*saved_paths*). Raises ``KeyError`` for an envelope that names no
+    output (:func:`raster_source`), and for an output that is not there for
+    the session or holds no raster there."""
+    from utk_curio.sandbox.util.rasters import part_at
+
+    artifact, part, where = raster_source(envelope)
     spec, _value = _stage_artifact(
         artifact, scratch_dir, session_id=session_id, slot=slot, saved_paths=saved_paths, read_as=None,
     )
     if part is not None:
-        if spec.get("kind") == "sequence":
-            parts = spec["items"]
-        elif spec.get("kind") == "mapping":
-            parts = [spec["items"][key] for key in page_order(spec["items"])]
-        else:
-            parts = []
-        spec = parts[part] if 0 <= part < len(parts) else {}
+        items = spec.get("items") if spec.get("kind") in ("sequence", "mapping") else None
+        spec = part_at(items, part) or {}
     if spec.get("kind") != "raster":
         raise KeyError(f"{where} is not a raster")
     return spec["file"]

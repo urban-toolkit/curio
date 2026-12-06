@@ -150,14 +150,45 @@ def refuse_rasters_by_name(elements) -> None:
             raise KeyError(STORED_RASTER_BY_NAME)
 
 
-def read_element(item):
+def raster_from_output(*, session_id=None, saved_paths=None):
+    """The reader a request's input reads each Python node's raster it holds
+    inline with (``parsers.parseInput``'s *raster_from*): the raster the
+    output it was read from holds (``artifact``), or holds at ``part``,
+    counted as the canvas counts a tuple's items and a dict's values
+    (``rasters.part_at``), read as a named input is (``parsers.load_artifact``):
+    under *session_id*, or the session or saved file the backend names for it
+    in *saved_paths*. An isolated run reads the same raster, staged
+    (``staging._staged_raster_part``), and refuses an envelope in the same
+    words (``staging.raster_source``)."""
+
+    def read(envelope):
+        from utk_curio.sandbox.util.parsers import load_artifact
+        from utk_curio.sandbox.util.rasters import _parts, close_datasets, is_dataset, part_at
+        from utk_curio.sandbox.util.staging import raster_source
+
+        artifact, part, where = raster_source(envelope)
+        value = load_artifact(artifact, session_id=session_id, saved_paths=saved_paths)
+        if part is not None:
+            chosen = part_at(value, part)
+            close_datasets([item for item in _parts(value) or () if item is not chosen])
+            value = chosen
+        if not is_dataset(value):
+            close_datasets(value)
+            raise KeyError(f"{where} is not a raster")
+        return value
+
+    return read
+
+
+def read_element(item, *, raster_from=None):
     """An inline element of a wrapper as the value it holds: an envelope
-    ``{dataType, data}`` as ``parseInput`` reads it, a frame keeping its
-    layer's name, type and coordinate system; anything else as it is."""
+    ``{dataType, data}`` as ``parseInput`` reads it, each Python node's raster
+    in it read by *raster_from*, a frame keeping its layer's name, type and
+    coordinate system; anything else as it is."""
     if isinstance(item, dict) and "dataType" in item and "data" in item:
         from utk_curio.sandbox.util.parsers import parseInput
 
-        return keep_layer_identity(_in_declared_crs(parseInput(item), item), item)
+        return keep_layer_identity(_in_declared_crs(parseInput(item, raster_from=raster_from), item), item)
     return item
 
 
@@ -186,6 +217,15 @@ NOT_A_LITERAL = (
 
 class NotALiteral(ValueError):
     """The text of a bundled input is not a Python literal (:data:`NOT_A_LITERAL`)."""
+
+
+class InputNotLoaded(Exception):
+    """A node's input whose read raised *refused*, a ``KeyError``: the node
+    fails with these words before its code runs, as an isolated run fails
+    (``runner.execute_isolated``)."""
+
+    def __init__(self, refused):
+        super().__init__(f"This node's input could not be loaded: {refused}")
 
 
 def read_bundle(text):

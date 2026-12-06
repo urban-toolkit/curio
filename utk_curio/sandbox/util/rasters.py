@@ -138,6 +138,15 @@ def _parts(value):
     return None
 
 
+def part_at(value, part):
+    """The part *part* counts to in *value* (:func:`_parts`), else None. A
+    Python node's raster an input holds inline is read at its ``part`` so,
+    in the sandbox (``stored_inputs.raster_from_output``) and as an isolated
+    run stages it (``staging._staged_raster_part``)."""
+    parts = _parts(value)
+    return parts[part] if parts is not None and 0 <= part < len(parts) else None
+
+
 def raster_artifact(art_id, *, session_id=None, part=None, saved_paths=None):
     """The rasterio dataset an artifact holds, by the one reader rule.
 
