@@ -187,6 +187,53 @@ class TestPreparingIt(unittest.TestCase):
             with open(mine, encoding="utf-8") as handle:
                 self.assertEqual(handle.read(), "mine")
 
+    @posix_only
+    def test_the_work_folders_parent_has_a_fixed_mode_whatever_the_umask(self):
+        """``exec-scratch/users/``, which holds every account's work folder,
+        is 0711 whatever the creation mask, as ``exec-scratch`` is: a run
+        enters its own work folder, and lists none."""
+        import tempfile
+
+        from utk_curio.sandbox.isolation import hardening
+
+        previous = os.umask(0)
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                hardening.prepare_scratch_root(os.path.join(tmp, "data"))
+                path = self._prepare(tmp)
+                mode = stat.S_IMODE(os.stat(os.path.dirname(path)).st_mode)
+        finally:
+            os.umask(previous)
+        self.assertEqual(mode, 0o711, f"0o{mode:03o}")
+
+    @posix_only
+    def test_a_work_folder_that_is_a_link_is_not_followed(self):
+        """A link where an account's work folder belongs is moved aside and a
+        work folder made in its place: the folder the link leads to keeps its
+        mode and its owner, and gets no ``docs``."""
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            elsewhere = os.path.join(tmp, "elsewhere")
+            os.makedirs(elsewhere)
+            os.chmod(elsewhere, 0o755)
+            path = supervisor.user_work_dir(os.path.join(tmp, "data"), "7")
+            os.makedirs(os.path.dirname(path))
+            os.symlink(elsewhere, path)
+            before = os.stat(elsewhere)
+
+            self._prepare(tmp, exec_uid=4242)
+
+            after = os.stat(elsewhere)
+            self.assertEqual(
+                (stat.S_IMODE(after.st_mode), after.st_uid), (stat.S_IMODE(before.st_mode), before.st_uid),
+                "the folder the link leads to was changed",
+            )
+            self.assertEqual(os.listdir(elsewhere), [])
+            self.assertFalse(os.path.islink(path))
+            self.assertEqual(stat.S_IMODE(os.lstat(path).st_mode), 0o700)
+            self.assertTrue(os.path.islink(os.path.join(path, "docs")))
+
 
 if __name__ == "__main__":
     unittest.main()

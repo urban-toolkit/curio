@@ -171,6 +171,31 @@ class TestApplyAndReport(unittest.TestCase):
             )
         self.assertIn("Resource limits", findings[0])
 
+    @posix_only
+    def test_a_start_refuses_a_way_to_the_work_folders_the_execution_account_could_change(self):
+        """Every folder node code writes is reached from ``exec-scratch``,
+        beside the shared data folder. A folder on the way there that the
+        execution account owns, or could write, refuses the start, hosted or
+        not, and the finding names it."""
+        import tempfile
+
+        changes = [("written by every account", lambda folder: os.chmod(folder, 0o777))]
+        if os.getuid() == 0:
+            changes.append(("owned by the execution account", lambda folder: os.chown(folder, 4242, 4242)))
+        for case, change in changes:
+            with self.subTest(case), tempfile.TemporaryDirectory() as tmp:
+                curio = os.path.join(tmp, ".curio")
+                shared = os.path.join(curio, "data")
+                os.makedirs(shared)
+                change(curio)
+
+                findings, fatal = hardening.apply_and_report(tmp, shared, uid=4242, gid=4242, hosted=False)
+
+                self.assertTrue(fatal, findings)
+                self.assertTrue(
+                    [finding for finding in findings if os.path.realpath(curio) in finding], findings,
+                )
+
 
 class TestTheModelWeightsAreNeverWritableByNodeCode(unittest.TestCase):
     """The folder ``--model-weights-dir`` names, where the server downloads
