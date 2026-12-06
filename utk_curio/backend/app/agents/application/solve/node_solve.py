@@ -137,6 +137,8 @@ def solve_node_stream(
         catalog_rows=agents_grounding._catalog_rows_for_discovery(user_key, project_id),
         templates=templates,
         acting_user=agents_spec_reads._acting_user(),
+        # The session of whoever asked, read here too: each run carries it.
+        artifact_session=agents_spec_reads._acting_token(),
         # Who asked, as the room names them, read here: the job's thread holds no request.
         room_asker=agents_room.asker(),
     )
@@ -182,6 +184,7 @@ def _solve_node_events(
     templates: dict | None = None,
     catalog_rows: list | None = None,
     acting_user=None,
+    artifact_session: str | None = None,
     room_asker: agents_room.Asker | None = None,
 ):
     """The per-node Solve (dev/115 A2): its agent at work in the dataflow's
@@ -193,7 +196,7 @@ def _solve_node_events(
             user_key, project_id, attachment_id, config, spec, node, resolution, coord, session_id,
             execution_id, exec_fn, manifest=manifest, grounding_base=grounding_base,
             dataset_paths=dataset_paths, collections=collections, templates=templates, catalog_rows=catalog_rows,
-            acting_user=acting_user, room_asker=room_asker, peer=peer,
+            acting_user=acting_user, artifact_session=artifact_session, room_asker=room_asker, peer=peer,
         )
     for landed in done.pop("landed", None) or []:
         yield "change", landed
@@ -236,6 +239,7 @@ def _solved_node(
     templates: dict | None = None,
     catalog_rows: list | None = None,
     acting_user=None,
+    artifact_session: str | None = None,
     room_asker: agents_room.Asker | None = None,
     peer: agent_peers.Peer | None = None,
 ):
@@ -269,7 +273,7 @@ def _solved_node(
             user_key, project_id, attachment_id, config, spec, node, resolution, coord, session_id,
             execution_id, exec_fn, manifest=manifest, grounding_base=grounding_base,
             dataset_paths=dataset_paths, collections=collections, catalog_rows=catalog_rows,
-            acting_user=acting_user,
+            acting_user=acting_user, artifact_session=artifact_session,
         )
     verdict = outcome["verdict"]
     attempts = outcome["attempts"]
@@ -373,7 +377,7 @@ def _not_executable_outcome(node: dict, label: str, kind: str) -> dict:
 def _run_node_loop(
     user_key, project_id, attachment_id, config, spec, node, resolution, coord, session_id,
     execution_id, exec_fn, *, manifest, grounding_base, dataset_paths, catalog_rows, acting_user,
-    collections=None,
+    collections=None, artifact_session=None,
 ):
     """The per-node Solve's rounds: the ONE verified-content loop, started from the node's current
     content, with the traced delegate runner (the trace lands in this node's own home). While
@@ -447,6 +451,7 @@ def _run_node_loop(
         result_summary_fn=agents_session._artifact_summary_fn(keys),
         exec_user_key=user_key,
         acting_user=acting_user,
+        artifact_session=artifact_session,
         # The datasets the loader it builds reads join its dataflow.
         joins_the_dataflow=True,
         secrets_fn=agents_grounding._exec_secrets_resolver(keys),

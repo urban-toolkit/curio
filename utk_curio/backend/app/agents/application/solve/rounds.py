@@ -648,6 +648,7 @@ def _verified_content_rounds(
     carry_forward=None,
     result_summary_fn=None,
     acting_user=None,
+    artifact_session: str | None = None,
     download_failures: dict | None = None,
     start_source: str = "current content",
     joins_the_dataflow: bool = False,
@@ -695,7 +696,9 @@ def _verified_content_rounds(
       round that failed: once it answers yes, a Stop ended the rounds there
       (``verified_loop.STOPPED``), with nothing written (Build & validate's
       Stop, ``simulation.SimulationDriver._cancelled``, and a Solve's of the
-      whole plan, ``batch.SolveBatch``).
+      whole plan, ``batch.SolveBatch``);
+    - every round's run carries *artifact_session*, the session of whoever
+      asked, captured in the request with *acting_user*, as Run node's do.
 
     A generator: yields ``("generation_round", …)``, ``("node_executed", …)``,
     ``("node_download", …)`` and ``("round_verdict", …)`` exactly as the
@@ -730,7 +733,8 @@ def _verified_content_rounds(
         recorded_failure=recorded_failure, node_budget_s=node_budget_s,
         budget_stop=budget_stop,
         carry_forward=carry_forward, result_summary_fn=result_summary_fn,
-        acting_user=acting_user, download_failures=download_failures, start_source=start_source,
+        acting_user=acting_user, artifact_session=artifact_session,
+        download_failures=download_failures, start_source=start_source,
         stopped=stopped,
     )
     if not joins_the_dataflow:
