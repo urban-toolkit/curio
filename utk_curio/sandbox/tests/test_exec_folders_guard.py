@@ -1,0 +1,587 @@
+"""Where the server builds a path into the folders node code writes, where it
+hands something there to an account, and how the module that reaches those
+folders by descriptor (``isolation/exec_folders.py``) calls the filesystem.
+
+The scan reads every module of ``utk_curio/backend/app``, ``utk_curio/sandbox``
+and ``utk_curio/common`` but their tests, and checks three rules:
+
+1. **Paths are built in listed functions only.** A reference, called or not,
+   to a function that builds a path into an account's work or media folder,
+   a run's scratch folder or Node's home (:data:`BUILDERS`) is made outside
+   the module only in the functions :data:`ALLOWED` lists, each with the
+   number of references it holds and what it does, and in those
+   :data:`NOT_YET_MOVED` lists. A function :data:`ALLOWED` lists makes no
+   filesystem call of its own: no call of ``os``, ``shutil``, ``glob`` or
+   ``tempfile`` that reaches a file or a folder (:data:`PURE` lists those
+   that do not), no pathlib method that does (:data:`PATHLIB`), no ``open``,
+   no ``send_file``, and no reader of a raster or a dataset as
+   ``test_raster_and_crs_readers`` finds them. It names a path for a run's
+   request, or for the module to walk.
+2. **Hand-overs.** ``os.chown``, ``os.fchown``, ``os.lchown`` and
+   ``shutil.chown`` are referred to only in the module and in the functions
+   :data:`HAND_OVERS` and :data:`NOT_YET_MOVED` list.
+3. **The module's own calls.** Each of its functions makes the filesystem
+   calls :data:`MODULE_CALLS` lists, as many as listed. Each ``os.open``
+   passes ``O_NOFOLLOW``; each ``stat``, ``chown``, ``chmod`` and ``utime``
+   passes ``follow_symlinks=False`` or works on a descriptor; each ``mkdir``,
+   ``unlink``, ``rmdir``, ``rename``, ``replace``, ``link``, ``symlink``,
+   ``readlink`` and ``scandir`` is relative to a descriptor; ``os.link`` is
+   called only in ``Folder.link_in``, before a check of what it linked; and
+   there is no ``shutil``, no ``pathlib``, no ``open`` and no pathlib method
+   but with ``follow_symlinks=False``. The branches for a folder with no
+   descriptor (``if folder.fd is None``, ``if not BY_DESCRIPTOR``), which run
+   only where Python has no descriptor-relative calls, are left out of these
+   checks; :data:`MODULE_EXCEPTIONS` lists the other calls that differ, each
+   with what it does.
+
+:data:`NOT_YET_MOVED` lists the sites the next change moves into the module.
+A listed function that is gone, or holds another count, fails the scan, so
+the list only shrinks.
+
+A reference to a builder counts through its module's name, an alias of that
+module, an import of the builder by its name or another, relative imports
+among them, and the builder's own module. A reference to ``os`` or
+``shutil`` counts through the same forms ``test_raster_and_crs_readers``
+follows. :func:`test_the_guard_finds_every_alias_form` checks each form,
+that module's reader forms among them.
+
+It does not follow a function reached through ``importlib``,
+``__import__``, ``sys.modules`` or ``getattr``, nor code that ``eval`` or
+``exec`` runs.
+"""
+from __future__ import annotations
+
+import ast
+import functools
+from collections import Counter
+from pathlib import Path
+
+import pytest
+
+from .test_raster_and_crs_readers import FORMS, _bindings, _qualified, _references
+
+PACKAGE = Path(__file__).resolve().parents[2]
+
+#: The folders of the package the scan reads, tests left out.
+SCOPES = ("backend/app", "sandbox", "common")
+
+#: The module that reaches the folders node code writes.
+MODULE = "sandbox/isolation/exec_folders.py"
+
+#: The functions that build a path into those folders, by name.
+BUILDERS = frozenset({
+    "user_work_dir", "make_scratch_dir", "prepare_user_work_dir",
+    "media_work_root", "media_work_dir", "derived_root",
+    "_homes", "_run_folders", "_media_roots", "run_folders", "run_folder_beside",
+    "objects_dir", "cached_file", "media_dir_for",
+    "run_folder", "_incoming_dir",
+})
+
+#: The calls that hand a file or a folder to an account.
+HAND_OVER_CALLS = frozenset({"os.chown", "os.fchown", "os.lchown", "shutil.chown"})
+
+#: The names of ``os`` that reach no file or folder: path strings, ids,
+#: descriptors already open, and constants (a name in capitals is one too).
+PURE = frozenset({
+    "os.path.join", "os.path.dirname", "os.path.basename", "os.path.split", "os.path.splitext",
+    "os.path.abspath", "os.path.normpath", "os.path.isabs", "os.fspath", "os.getuid", "os.geteuid",
+    "os.getgid", "os.getegid", "os.getgrouplist", "os.getpid", "os.getenv", "os.environ", "os.environ.get",
+    "os.strerror", "os.close", "os.dup", "os.cpu_count", "os.sep", "os.altsep", "os.pathsep", "os.curdir",
+    "os.pardir", "os.extsep", "os.linesep", "os.devnull", "os.name", "os.path.sep",
+})
+
+#: The pathlib methods that reach a file or a folder, known by name. ``open``,
+#: ``stat`` and ``rename`` are left out: the module's folders have methods of
+#: those names.
+PATHLIB = frozenset({
+    "exists", "is_dir", "is_file", "is_symlink", "is_mount", "is_socket", "is_fifo", "is_block_device",
+    "is_char_device", "iterdir", "glob", "rglob", "walk", "mkdir", "touch", "unlink", "rmdir", "replace",
+    "resolve", "samefile", "readlink", "symlink_to", "hardlink_to", "chmod", "lchmod", "lstat", "owner",
+    "group", "read_text", "read_bytes", "write_text", "write_bytes",
+})
+
+#: In the module: the calls that pass ``follow_symlinks=False``, unless they
+#: work on a descriptor (``os.fstat``) or never follow (``os.lstat``).
+NOT_FOLLOWING = frozenset({"os.stat", "os.chown", "os.chmod", "os.utime"})
+
+#: In the module: the calls that are relative to a descriptor.
+RELATIVE = frozenset({
+    "os.mkdir", "os.makedirs", "os.unlink", "os.remove", "os.rmdir", "os.removedirs", "os.rename",
+    "os.renames", "os.replace", "os.link", "os.symlink", "os.readlink", "os.scandir", "os.listdir",
+    "os.walk",
+})
+
+#: Each function outside the module that refers to a builder, by its module
+#: and its name in it, with the number of references it holds and what it does.
+ALLOWED = {
+    ("backend/app/agents/application/turns/grounding.py", "_session_collections"): (
+        1, "names the media folder of an agent's run in the run's request",
+    ),
+    ("backend/app/discovery/application/cache_collection.py", "cached_file"): (
+        1, "names a cached file the module found, as a node's run names it",
+    ),
+    ("backend/app/discovery/application/cache_collection.py", "objects_dir"): (
+        1, "names a collection's cached files as a node's run names them, the folder made first by the module",
+    ),
+    ("backend/app/discovery/application/exec_collections.py", "media_dir_for"): (
+        1, "names a run's media folder for the run's request",
+    ),
+    ("backend/app/discovery/application/exec_collections.py", "resolve_collections"): (
+        1, "names a collection's cached files in a run's request",
+    ),
+    ("backend/app/discovery/application/exec_collections.py", "resolve_exec_collections"): (
+        1, "names a run's media folder in its request",
+    ),
+    ("backend/app/discovery/infrastructure/media_dirs.py", "derived_root"): (
+        1, "names a run's own folder in an account's media folder",
+    ),
+    ("backend/app/discovery/infrastructure/media_dirs.py", "forget_run_folder"): (
+        1, "turns a listed run's folder into names below its account's media folder, which the module removes",
+    ),
+    ("backend/app/discovery/infrastructure/media_dirs.py", "media_work_root"): (
+        1, "names an account's media folder, in its work folder",
+    ),
+    ("backend/app/execution/runner.py", "run_through_node"): (
+        1, "names a fresh run's folder for the next node of a slice",
+    ),
+}
+
+#: The sites the next change moves into the module, by module and function:
+#: the references to a builder each holds, its hand-overs, and what it does.
+NOT_YET_MOVED = {
+    ("backend/app/datasets/install/carry.py", "point_paths_at"): (
+        1, 0, "writes the path of a run's file in an account's media folder into the rows of that account's copy",
+    ),
+    ("backend/app/discovery/application/cache_collection.py", "cached_count"): (
+        1, 0, "counts a collection's cached files by path",
+    ),
+    ("backend/app/discovery/application/cache_collection.py", "used_bytes"): (
+        1, 0, "sizes an account's cached files by path",
+    ),
+    ("backend/app/discovery/infrastructure/media_dirs.py", "_media_roots"): (
+        1, 0, "lists the accounts' media folders by path",
+    ),
+    ("backend/app/discovery/infrastructure/media_dirs.py", "_run_folders"): (
+        1, 0, "lists the runs' folders of a media folder by path",
+    ),
+    ("backend/app/discovery/infrastructure/media_dirs.py", "forget_gone_runs_thumbnails"): (
+        2, 0, "lists the runs' folders still there by path",
+    ),
+    ("backend/app/discovery/infrastructure/media_dirs.py", "run_folders"): (
+        2, 0, "lists every run's folder by path",
+    ),
+    ("backend/app/runs/kept.py", "sweep_kept_media"): (
+        1, 0, "lists the runs' folders and their last writes by path",
+    ),
+    ("backend/app/runs/viewer.py", "_run_events.execute"): (
+        1, 0, "sizes a run's folder by path",
+    ),
+    ("sandbox/app/worker.py", "_node_home"): (
+        1, 0, "makes Node's home by path",
+    ),
+    ("sandbox/app/worker.py", "_stage_package_modules"): (
+        1, 0, "makes a folder for a run's package modules by path",
+    ),
+    ("sandbox/isolation/runner.py", "execute_isolated"): (
+        3, 0, "makes a run's scratch folder by path, and names its work folder",
+    ),
+    ("sandbox/isolation/supervisor.py", "make_scratch_dir"): (
+        0, 1, "makes a run's scratch folder by path and hands it to the execution account",
+    ),
+    ("sandbox/util/node_runtime.py", "link_duckdb_extensions"): (
+        0, 1, "makes the extensions' folders in Node's home by path and hands them to the execution account",
+    ),
+}
+
+#: Each function outside the module that hands something to an account, with
+#: the number of hand-overs it holds and what it does.
+HAND_OVERS = {
+    ("sandbox/isolation/hardening.py", "prepare_scratch_root"): (
+        2, "makes the folders that hold the accounts' work folders and libraries the server's own, by descriptor below",
+    ),
+    ("sandbox/util/staging.py", "_take_from_child"): (
+        1, "makes a file a run left the server's own, on the descriptor it opened without following",
+    ),
+}
+
+#: Each function of the module, with the filesystem calls it makes.
+MODULE_CALLS = {
+    "Folder._hand_over": {"os.fchown": 1},
+    "Folder._open_folder": {"os.fstat": 1, "os.open": 1},
+    "Folder._unlink": {"os.unlink": 2},
+    "Folder.child": {"os.fchmod": 1, "os.makedirs": 1, "os.mkdir": 1, "os.path.isdir": 1},
+    "Folder.copy_in": {"os.fdopen": 1},
+    "Folder.create": {"os.open": 2},
+    "Folder.entries": {"os.scandir": 1},
+    "Folder.link_in": {"os.fdopen": 1, "os.fstat": 1, "os.link": 1, "os.stat": 1, "os.unlink": 1},
+    "Folder.move_in": {"os.fdopen": 1},
+    "Folder.open": {"os.fstat": 1, "os.open": 1},
+    "Folder.open_file": {"os.fdopen": 1},
+    "Folder.remove": {"os.rmdir": 2},
+    "Folder.rename": {"os.replace": 2},
+    "Folder.stat": {"os.lstat": 1, "os.stat": 1},
+    "Folder.take": {"os.fchmod": 2, "os.fchown": 2, "os.fstat": 2},
+    "_link_docs": {"os.readlink": 2, "os.remove": 1, "os.replace": 1, "os.symlink": 4, "os.unlink": 1},
+    "_link_entries": {".is_dir": 1, ".is_file": 1},
+    "new_folder": {"os.mkdir": 2},
+    "open_base": {"os.fstat": 3, "os.makedirs": 1, "os.open": 3, "os.path.isdir": 1, "os.path.realpath": 1},
+    "open_regular_file": {"open": 1},
+    "open_regular_file.regular_only": {"os.fstat": 1, "os.open": 1},
+    "prepare_account": {"os.fchmod": 1, "os.fchown": 1},
+    "regular_file": {"os.lstat": 1},
+    "users_folder": {"os.fstat": 1},
+}
+
+#: The module's calls that differ from rule 3, by function and call, with how
+#: many there are and what they do.
+MODULE_EXCEPTIONS = {
+    ("open_base", "os.makedirs"): (1, "makes the base, a folder of this process's own, when asked to"),
+    ("open_base", "os.open"): (1, "opens the base as it is named where no execution account is set"),
+    ("open_regular_file", "open"): (
+        1, "opens a file a run left through an opener that follows no link and refuses anything but a regular file",
+    ),
+}
+
+#: Each form of a reference to a builder the scan finds, in a function ``f``.
+BUILDER_FORMS = {
+    "module-name": (
+        "from utk_curio.sandbox.isolation import supervisor\n\ndef f(data):\n"
+        "    return supervisor.user_work_dir(data, 'key')\n"
+    ),
+    "import-as": (
+        "from utk_curio.sandbox.isolation import supervisor as work\n\ndef f(data):\n"
+        "    return work.user_work_dir(data, 'key')\n"
+    ),
+    "from-import-as": (
+        "from utk_curio.sandbox.isolation.supervisor import user_work_dir as work\n\ndef f(data):\n"
+        "    return work(data, 'key')\n"
+    ),
+    "relative-import": "from .media_dirs import derived_root\n\ndef f(key):\n    return derived_root(key, kept='k')\n",
+    "lazy-import": "def f(key):\n    from .media_dirs import media_work_root\n\n    return media_work_root(key)\n",
+    "not-called": "from .cache_collection import objects_dir\n\ndef f():\n    return objects_dir\n",
+    "own-module": "def run_folders():\n    return []\n\n\ndef f():\n    return run_folders()\n",
+}
+
+#: Each form of a hand-over the scan finds, in a function ``f``.
+HAND_OVER_FORMS = {
+    "module-name": "import os\n\ndef f(path):\n    os.chown(path, 0, 0)\n",
+    "import-as": "import os as system\n\ndef f(fd):\n    system.fchown(fd, 0, 0)\n",
+    "from-import-as": "from os import lchown as give\n\ndef f(path):\n    give(path, 0, 0)\n",
+    "not-called": "import os\n\ndef f():\n    return os.fchown\n",
+    "shutil": "import shutil\n\ndef f(path):\n    shutil.chown(path, 'nobody')\n",
+}
+
+#: Each form of a filesystem call the scan finds, in a function ``f``.
+CALL_FORMS = {
+    "module-name": "import os\n\ndef f(path):\n    return os.listdir(path)\n",
+    "submodule": "import os.path\n\ndef f(path):\n    return os.path.isdir(path)\n",
+    "from-import-as": "from os import scandir as entries\n\ndef f(path):\n    return entries(path)\n",
+    "shutil-import-as": "import shutil as files\n\ndef f(path):\n    files.rmtree(path)\n",
+    "passed-not-called": (
+        "import functools\nimport os\n\ndef f(path):\n    return functools.partial(os.replace, path)\n"
+    ),
+    "pathlib-method": "def f(folder):\n    return list(folder.iterdir())\n",
+    "open": "def f(path):\n    return open(path, 'rb')\n",
+    "send-file": "from flask import send_file\n\ndef f(path):\n    return send_file(path)\n",
+    "glob": "import glob\n\ndef f(pattern):\n    return glob.glob(pattern)\n",
+}
+
+#: Each form by what the scan finds it as: a builder, a hand-over or a call.
+ALIAS_FORMS = {
+    "builder": BUILDER_FORMS,
+    "hand_over": HAND_OVER_FORMS,
+    "call": {**CALL_FORMS, **{f"reader-{name}": source for name, source in FORMS.items()}},
+}
+
+
+def _builders_bound(tree):
+    """The names in *tree* that stand for a builder: a builder its module
+    defines, and what an import of one binds, a relative import among them."""
+    bound = {
+        node.name: node.name
+        for node in tree.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in BUILDERS
+    }
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            bound.update({alias.asname or alias.name: alias.name for alias in node.names if alias.name in BUILDERS})
+    return bound
+
+
+def _reaches_files(name):
+    if name.startswith("os."):
+        return name not in PURE and not name.rsplit(".", 1)[1].isupper()
+    return name.startswith(("shutil.", "glob.", "tempfile.")) or name in {"io.open", "codecs.open"}
+
+
+def _filesystem_calls(call, bound):
+    """The filesystem calls the call *call* makes, by name; a function of
+    ``os`` or ``shutil`` passed to it as an argument counts as one."""
+    func = call.func
+    qualified = _qualified(func, bound)
+    names = [name for name in qualified if _reaches_files(name)]
+    if isinstance(func, ast.Name) and func.id == "open" and "open" not in bound:
+        names.append("open")
+    if getattr(func, "id", None) == "send_file" or getattr(func, "attr", None) == "send_file":
+        names.append("send_file")
+    if isinstance(func, ast.Attribute) and func.attr in PATHLIB and not qualified:
+        names.append(f".{func.attr}")
+    for argument in [*call.args, *(keyword.value for keyword in call.keywords)]:
+        if isinstance(argument, (ast.Name, ast.Attribute)):
+            names += [name for name in _qualified(argument, bound) if _reaches_files(name)]
+    return names
+
+
+def _scan(source, module):
+    """What each function of *source* holds, by kind and by ``(module,
+    function)``, the function named with those it is nested in and
+    ``<module>`` outside any: ``builder``, its references to a builder;
+    ``hand_over``, its hand-overs; ``call``, its filesystem calls, a reader
+    among them. Each is a :class:`Counter` by name."""
+    tree = ast.parse(source)
+    bound = _bindings(tree)
+    builders = _builders_bound(tree)
+    found = {"builder": {}, "hand_over": {}, "call": {}}
+
+    def count(kind, scope, name):
+        found[kind].setdefault((module, ".".join(scope) or "<module>"), Counter())[name] += 1
+
+    def visit(node, scope):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            scope = [*scope, node.name]
+        elif isinstance(node, ast.Attribute) and node.attr in BUILDERS:
+            count("builder", scope, node.attr)
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and node.id in builders:
+            count("builder", scope, builders[node.id])
+        if isinstance(node, (ast.Name, ast.Attribute)):
+            for name in _qualified(node, bound) & HAND_OVER_CALLS:
+                count("hand_over", scope, name)
+        if isinstance(node, ast.Call):
+            for name in _filesystem_calls(node, bound):
+                count("call", scope, name)
+        for child in ast.iter_child_nodes(node):
+            visit(child, scope)
+
+    visit(tree, [])
+    for where, held in _references(source, module).items():
+        found["call"].setdefault(where, Counter())["a reader"] += held
+    return found
+
+
+def _modules():
+    return sorted(
+        path
+        for scope in SCOPES
+        for path in (PACKAGE / scope).rglob("*.py")
+        if "tests" not in path.relative_to(PACKAGE).parts
+    )
+
+
+@functools.lru_cache(maxsize=None)
+def _found():
+    """:func:`_scan` of every module the scan reads."""
+    found = {"builder": {}, "hand_over": {}, "call": {}}
+    for path in _modules():
+        for kind, held in _scan(path.read_text(encoding="utf-8"), path.relative_to(PACKAGE).as_posix()).items():
+            found[kind].update(held)
+    return found
+
+
+def _by_path(test):
+    """Whether *test* chooses the branch for a folder with no descriptor."""
+    if isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
+        return isinstance(test.operand, ast.Name) and test.operand.id == "BY_DESCRIPTOR"
+    return any(
+        isinstance(node, ast.Compare)
+        and isinstance(node.left, ast.Attribute)
+        and node.left.attr == "fd"
+        and [type(op) for op in node.ops] == [ast.Is]
+        and isinstance(node.comparators[0], ast.Constant)
+        and node.comparators[0].value is None
+        for node in ast.walk(test)
+    )
+
+
+def _on_a_descriptor(node):
+    """Whether *node* is a folder's descriptor, or one where it has one."""
+    if isinstance(node, ast.Attribute):
+        return node.attr == "fd"
+    return isinstance(node, ast.IfExp) and _by_path(node.test) and _on_a_descriptor(node.orelse)
+
+
+def _carries_nofollow(node, constants, seen=frozenset()):
+    """Whether the flags *node* hold ``O_NOFOLLOW``, through the module's
+    constants *constants* too."""
+    for part in ast.walk(node):
+        if isinstance(part, ast.Attribute) and part.attr == "O_NOFOLLOW":
+            return True
+        if isinstance(part, ast.Constant) and part.value == "O_NOFOLLOW":
+            return True
+        if isinstance(part, ast.Name) and part.id in constants and part.id not in seen:
+            if _carries_nofollow(constants[part.id], constants, seen | {part.id}):
+                return True
+    return False
+
+
+def _relative(name, call, keywords):
+    if name in {"os.rename", "os.replace", "os.link"}:
+        return "src_dir_fd" in keywords and "dst_dir_fd" in keywords
+    if name in {"os.scandir", "os.listdir"}:
+        return bool(call.args) and _on_a_descriptor(call.args[0])
+    return name not in {"os.makedirs", "os.removedirs", "os.renames", "os.walk"} and "dir_fd" in keywords
+
+
+def _broken_rules(source):
+    """The calls of the module's *source* that differ from rule 3, by
+    ``(function, call)``, the branches for a folder with no descriptor left
+    out."""
+    tree = ast.parse(source)
+    bound = _bindings(tree)
+    constants = {
+        target.id: node.value
+        for node in tree.body
+        if isinstance(node, ast.Assign)
+        for target in node.targets
+        if isinstance(target, ast.Name)
+    }
+    broken = Counter()
+    lines = {}
+
+    def check(call, function):
+        keywords = {keyword.arg: keyword.value for keyword in call.keywords}
+        follows = keywords.get("follow_symlinks")
+        not_following = isinstance(follows, ast.Constant) and follows.value is False
+        qualified = _qualified(call.func, bound)
+        for name in qualified:
+            lines.setdefault((function, name), []).append(call.lineno)
+            if name.startswith(("shutil.", "pathlib.")):
+                broken[function, name] += 1
+            elif name == "os.open":
+                flags = call.args[1] if len(call.args) > 1 else keywords.get("flags")
+                broken[function, name] += flags is None or not _carries_nofollow(flags, constants)
+            elif name in NOT_FOLLOWING:
+                broken[function, name] += not not_following
+            elif name in RELATIVE:
+                broken[function, name] += not _relative(name, call, keywords)
+        if isinstance(call.func, ast.Name) and call.func.id == "open" and "open" not in bound:
+            broken[function, "open"] += 1
+        if isinstance(call.func, ast.Attribute) and call.func.attr in PATHLIB and not qualified:
+            broken[function, f".{call.func.attr}"] += not not_following
+
+    def visit(node, scope, by_path):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            scope, by_path = [*scope, node.name], False
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            for alias in node.names:
+                module = getattr(node, "module", None) or alias.name
+                if module.split(".")[0] in {"shutil", "pathlib"}:
+                    broken[".".join(scope) or "<module>", f"import {module}"] += 1
+        elif isinstance(node, ast.Call) and not by_path:
+            check(node, ".".join(scope) or "<module>")
+        if isinstance(node, ast.If) and _by_path(node.test):
+            visit(node.test, scope, by_path)
+            for statement in node.body:
+                visit(statement, scope, True)
+            for statement in node.orelse:
+                visit(statement, scope, by_path)
+            return
+        for child in ast.iter_child_nodes(node):
+            visit(child, scope, by_path)
+
+    visit(tree, [], False)
+    for (function, name), at in lines.items():
+        if name == "os.link":
+            checked = [line for line in lines.get((function, "os.stat"), []) if line > max(at)]
+            broken[function, name] += (function != "Folder.link_in") + (not checked)
+    return +broken
+
+
+def _differ(found, listed):
+    return sorted(
+        (where, found.get(where, 0), listed.get(where, 0))
+        for where in set(found) | set(listed)
+        if found.get(where, 0) != listed.get(where, 0)
+    )
+
+
+@pytest.mark.parametrize(("kind", "form"), [(kind, form) for kind, forms in ALIAS_FORMS.items() for form in forms])
+def test_the_guard_finds_every_alias_form(kind, form):
+    found = _scan(ALIAS_FORMS[kind][form], "form.py")[kind]
+
+    assert {where: sum(names.values()) for where, names in found.items()} == {("form.py", "f"): 1}
+
+
+def test_the_guard_counts_each_reference():
+    source = (
+        "import os\n"
+        "from .media_dirs import derived_root, media_work_root\n\n"
+        "def f(key, path):\n"
+        "    first = derived_root(key, kept='k')\n"
+        "    os.chown(path, 0, 0)\n"
+        "    return first, media_work_root(key), os.listdir(path)\n"
+    )
+
+    found = _scan(source, "form.py")
+
+    assert found["builder"] == {("form.py", "f"): Counter({"derived_root": 1, "media_work_root": 1})}
+    assert found["hand_over"] == {("form.py", "f"): Counter({"os.chown": 1})}
+    assert found["call"] == {("form.py", "f"): Counter({"os.chown": 1, "os.listdir": 1})}
+
+
+def test_the_module_checks_find_each_call_that_follows_a_link():
+    source = (
+        "import os\n\n"
+        "def f(folder, name, path):\n"
+        "    os.open(name, os.O_RDONLY, dir_fd=folder.fd)\n"
+        "    os.stat(name, dir_fd=folder.fd)\n"
+        "    os.mkdir(path)\n"
+        "    os.link(name, name, src_dir_fd=folder.fd, dst_dir_fd=folder.fd, follow_symlinks=False)\n"
+        "    if folder.fd is None:\n"
+        "        os.mkdir(path)\n"
+    )
+
+    assert _broken_rules(source) == {
+        ("f", "os.open"): 1, ("f", "os.stat"): 1, ("f", "os.mkdir"): 1, ("f", "os.link"): 2,
+    }
+
+
+def test_paths_into_the_folders_node_code_writes_are_built_only_in_listed_functions():
+    scanned = {path.relative_to(PACKAGE).as_posix() for path in _modules()}
+    for module in {MODULE, *(module for module, _function in [*ALLOWED, *NOT_YET_MOVED, *HAND_OVERS])}:
+        assert module in scanned, f"the scan must reach {module}"
+    assert all(references or hand_overs for references, hand_overs, _does in NOT_YET_MOVED.values())
+
+    found = {where: sum(names.values()) for where, names in _found()["builder"].items() if where[0] != MODULE}
+    listed = {where: count for where, (count, _does) in ALLOWED.items()}
+    listed.update({where: count for where, (count, _hand_overs, _does) in NOT_YET_MOVED.items() if count})
+
+    assert found == listed, f"(function, references found, references listed): {_differ(found, listed)}"
+
+
+def test_the_listed_functions_make_no_filesystem_call():
+    calls = _found()["call"]
+
+    made = {where: dict(calls[where]) for where in ALLOWED if calls.get(where)}
+
+    assert made == {}, f"filesystem calls in functions ALLOWED lists: {made}"
+
+
+def test_hand_overs_are_made_only_in_the_module_and_listed_functions():
+    found = {where: sum(names.values()) for where, names in _found()["hand_over"].items() if where[0] != MODULE}
+    listed = {where: count for where, (count, _does) in HAND_OVERS.items()}
+    listed.update({where: count for where, (_builders, count, _does) in NOT_YET_MOVED.items() if count})
+
+    assert found == listed, f"(function, hand-overs found, hand-overs listed): {_differ(found, listed)}"
+
+
+def test_the_module_makes_only_its_listed_calls():
+    found = {function: dict(names) for (module, function), names in _found()["call"].items() if module == MODULE}
+
+    assert found == MODULE_CALLS
+
+
+def test_the_module_follows_no_link_where_it_has_a_descriptor():
+    broken = _broken_rules((PACKAGE / MODULE).read_text(encoding="utf-8"))
+    listed = {where: count for where, (count, _does) in MODULE_EXCEPTIONS.items()}
+
+    assert dict(broken) == listed, f"(call, found, listed): {_differ(dict(broken), listed)}"
