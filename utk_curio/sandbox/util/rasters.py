@@ -102,12 +102,16 @@ def described(dataset) -> dict:
 
 
 def close_datasets(value) -> None:
-    """Close the rasterio dataset *value* is, or each one it holds as a list,
-    a tuple or a dict; anything else is left as it is."""
-    if isinstance(value, dict):
-        value = list(value.values())
-    for item in value if isinstance(value, (list, tuple)) else (value,):
-        if is_dataset(item):
+    """Close the rasterio dataset *value* is, and each one it holds in lists,
+    tuples and dicts, at any depth; anything else is left as it is."""
+    pending, walked = [value], set()
+    while pending:
+        item = pending.pop()
+        if isinstance(item, (dict, list, tuple)):
+            if id(item) not in walked:
+                walked.add(id(item))
+                pending.extend(item.values() if isinstance(item, dict) else item)
+        elif is_dataset(item):
             item.close()
 
 

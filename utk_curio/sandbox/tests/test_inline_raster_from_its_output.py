@@ -258,6 +258,29 @@ def test_javascript_reads_the_raster_at_an_outputs_part_as_an_isolated_run_reads
     assert Path(file).read_bytes() == Path(staged).read_bytes()
 
 
+@pytest.mark.parametrize("code", [JS_CODE, "throw new Error('stopped');"], ids=["returns", "throws"])
+def test_javascript_closes_each_raster_read_for_the_run_once_node_has_ended(store, node_starts, code):
+    """The raster of an output the input names, and one an element holds
+    inline in an ``outputs`` envelope, are closed once Node has ended,
+    whether the code returns or throws."""
+    slope = _raster(store, "slope.tif", 5)
+    slope_id = _stored_with_rasters(slope, SESSION, slope)
+    held = {"dataType": "outputs", "data": [_pool_raster(_dem_output(store), 1, NAME)]}
+
+    with _opened() as opened:
+        result = _run("/execJs", code, JS_NODE, [slope_id, held])
+        still_open = [name for name, dataset in opened if dataset is not None and not dataset.closed]
+        names = _names(opened)
+
+    assert still_open == []
+    assert names == [str(store / "slope.tif"), str(store / "dem.tif")]
+    assert node_starts == [[(str(store / "slope.tif"), 5), (str(store / "dem.tif"), 4)]]
+    if code == JS_CODE:
+        assert result["stderr"] == "", result
+    else:
+        assert "stopped" in result["stderr"], result
+
+
 # ---------------------------------------------------------------------------
 # A Python node run in process
 # ---------------------------------------------------------------------------

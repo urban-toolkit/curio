@@ -1460,7 +1460,8 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
     Input is loaded from Python DuckDB, serialized to JSON, and embedded directly
     in the script piped to `node --input-type=module` via stdin - no temp files.
     The result arrives as a specially-prefixed stdout line and is stored in Python
-    DuckDB, mirroring execute_code()'s behaviour exactly.
+    DuckDB, mirroring execute_code()'s behaviour exactly. Each raster read for
+    the run is closed once Node has ended, whatever the run ends with.
 
     Returns {'stdout': [str, ...], 'stderr': str, 'output': {'path': str, 'dataType': str}}
     """
@@ -1483,24 +1484,23 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
     # below so the substituted code is what gets parsed and run.
     code = code.replace(_SANDBOX_BACKEND_URL_TOKEN, backend_base_url())
 
+    input_data = None
     try:
         # Load input from Python DuckDB (same pattern as execute_code), and
         # fail as it fails on a KeyError from the read: Node never starts.
-        input_data = None
         try:
             if data_type == 'outputs' and (isinstance(file_path, list) or file_path):
                 # The list as it comes, an empty one included, and text read
                 # as a literal, each Python node's raster an element holds
                 # read from the output it was read from, as execute_code
-                # reads them.
+                # reads them. Each element joins the list as it is read.
                 file_path_list = file_path if isinstance(file_path, list) else read_bundle(file_path)
                 raster_from = raster_from_output(session_id=session_id, saved_paths=saved_paths)
-                input_data = [
-                    _resolve_outputs_elem(
+                input_data = []
+                for elem in file_path_list:
+                    input_data.append(_resolve_outputs_elem(
                         elem, session_id=session_id, saved_paths=saved_paths, raster_from=raster_from,
-                    )
-                    for elem in file_path_list
-                ]
+                    ))
             elif file_path:
                 input_data = load_artifact(file_path, session_id=session_id, saved_paths=saved_paths)
             input_data = _expand_outputs_wrapper(input_data, session_id=session_id, saved_paths=saved_paths)
@@ -1577,6 +1577,12 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
                 'output': {'path': '', 'dataType': 'str'}}
     except Exception:
         return {'stdout': [], 'stderr': traceback.format_exc(), 'output': {'path': '', 'dataType': 'str'}}
+    finally:
+        # Node has ended, or never started: each raster read for the run is
+        # closed, at any depth of its input.
+        from utk_curio.sandbox.util.rasters import close_datasets
+
+        close_datasets(input_data)
     # No release here either: see the note in execute_code. The JS path is the
     # one where dropping the connection mid-flight actually bit, since several
     # Autark loads finish at once.
