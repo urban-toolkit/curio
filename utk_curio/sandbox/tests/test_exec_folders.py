@@ -619,3 +619,68 @@ def test_a_walk_ends_once_its_budget_is_spent(tree):
     assert first == [(), ("a",), ("a", "b")]
     assert budget[0] < 0
     assert second == [()]
+
+
+def test_a_link_is_made_in_the_folder_asked_for_in_place_of_nothing(tree):
+    """A link is made in the folder it is asked for, under a plain name,
+    never in place of what has that name, and leads where it was asked to."""
+    target = str(tree / "source" / "s.txt")
+    with exec_folders.open_base(tree / "base") as base, base.reach(["a", "b"]) as folder:
+        exec_folders.make_link(folder, "s.txt", target)
+        with pytest.raises(FileExistsError):
+            exec_folders.make_link(folder, "f.txt", target)
+        with pytest.raises(exec_folders.LinkRefused):
+            exec_folders.make_link(folder, "../s.txt", target)
+
+    assert os.readlink(tree / "base" / "a" / "b" / "s.txt") == target
+    assert (tree / "base" / "a" / "b" / "f.txt").read_text(encoding="utf-8") == "kept"
+    assert not os.path.lexists(tree / "base" / "a" / "s.txt")
+
+
+def test_a_runs_scratch_folder_is_a_new_closed_folder_beside_the_work_folders(tmp_path):
+    """Each run's scratch folder is a new, empty folder beside the accounts'
+    work folders, 0700, never one that was there."""
+    from utk_curio.sandbox.isolation import supervisor
+
+    shared = tmp_path / ".curio" / "data"
+    shared.mkdir(parents=True)
+
+    first = supervisor.make_scratch_dir(str(shared))
+    second = supervisor.make_scratch_dir(str(shared))
+
+    assert first != second
+    for folder in (first, second):
+        assert os.path.realpath(os.path.dirname(folder)) == os.path.realpath(tmp_path / ".curio" / "exec-scratch")
+        assert stat.S_IMODE(os.lstat(folder).st_mode) == 0o700
+        assert os.listdir(folder) == []
+
+
+def test_nodes_home_holds_a_link_to_each_extension_in_folders_of_the_account(tmp_path, monkeypatch):
+    """Node's HOME is a new folder of the account's, 0700, beside the work
+    folders; it holds a link to each of Curio's DuckDB extensions where
+    duckdb-wasm looks, in folders of the account's, 0700, and it goes once
+    the run is over."""
+    from utk_curio.sandbox.app import worker
+    from utk_curio.sandbox.util import node_runtime
+
+    extensions = tmp_path / "extensions"
+    (extensions / "v1.4.0" / "linux_amd64").mkdir(parents=True)
+    wasm = extensions / "v1.4.0" / "linux_amd64" / "spatial.duckdb_extension.wasm"
+    wasm.write_bytes(b"wasm")
+    shared = tmp_path / ".curio" / "data"
+    shared.mkdir(parents=True)
+    monkeypatch.setenv("CURIO_SHARED_DATA", str(shared))
+    monkeypatch.setattr(node_runtime, "duckdb_extensions_dir", lambda: extensions)
+    account = (os.getuid(), os.getgid())
+
+    parts = (".duckdb", "extensions", "extensions.duckdb.org", "v1.4.0", "linux_amd64")
+    with worker._node_home(account) as home:
+        folders = [os.path.join(home, *parts[:depth]) for depth in range(len(parts) + 1)]
+        held = [(stat.S_IMODE(os.lstat(folder).st_mode), os.lstat(folder).st_uid) for folder in folders]
+        link = os.path.join(folders[-1], wasm.name)
+        led_to = os.readlink(link)
+
+    assert os.path.realpath(os.path.dirname(home)) == os.path.realpath(tmp_path / ".curio" / "exec-scratch")
+    assert held == [(0o700, account[0])] * len(folders)
+    assert led_to == os.path.abspath(wasm)
+    assert not os.path.lexists(home)
