@@ -1010,3 +1010,14 @@ def make_link(folder: Folder, name, target) -> None:
         os.symlink(target, folder.at(name))
         return
     os.symlink(target, name, dir_fd=folder.fd)
+
+
+# -- paths named for a run -------------------------------------------------
+
+
+def path_for_child(folder, *names) -> str:
+    """The path of *names*, one below the other, in the folder *folder*, for
+    a process that runs node code to open: a string named with no filesystem
+    call. Each of *names* is one plain name (:func:`plain_name`); anything
+    else raises :class:`LinkRefused`."""
+    return os.path.join(os.fspath(folder), *(plain_name(name) for name in names))
