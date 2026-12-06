@@ -157,12 +157,14 @@ def test_reads_of_rasters_run_side_by_side(read_children):
 
 def test_a_read_over_its_budget_says_what_stopped_it(read_children, monkeypatch):
     """A read held to 64 MB that needs more is stopped there, and ``/raster``
-    answers 500 with the budget it went over."""
+    answers 500 with the budget it went over. The raster is one strip of
+    128 MiB, every cell filled, so serving it holds the whole strip at once."""
     from utk_curio.sandbox.isolation import node_cgroups, runner
 
     if read_children.memory_limit != node_cgroups.CGROUP:
         pytest.fail("the zygote's children have no cgroup here; CI's containers give them one")
     monkeypatch.setattr(runner, "READ_MEMORY_MB", 64, raising=False)
+    import numpy as np
     import rasterio
     from rasterio.transform import from_origin
 
@@ -170,9 +172,9 @@ def test_a_read_over_its_budget_says_what_stopped_it(read_children, monkeypatch)
     with rasterio.open(
         path, "w", driver="GTiff", width=4096, height=4096, count=1, dtype="float64",
         crs="EPSG:32618", transform=from_origin(580000.0, 4520000.0, 1.0, 1.0),
-        tiled=True, blockxsize=256, blockysize=256, compress="deflate", sparse_ok=True,
-    ):
-        pass
+        tiled=False, blockysize=4096, compress="deflate",
+    ) as target:
+        target.write(np.full((1, 4096, 4096), 1.5, dtype="float64"))
     art_id = _stored(path)
 
     status, payload = _raster(art_id)
