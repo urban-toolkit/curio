@@ -318,17 +318,17 @@ def test_a_raster_held_inline_whose_part_holds_no_raster_is_refused(workspace, s
 def test_a_value_held_inline_with_a_lone_surrogate_reaches_the_child_as_it_came(workspace, scratch):
     """A request's JSON can hold a lone surrogate, which UTF-8 cannot: the
     element is staged all the same, and the child reads it as the in-process
-    path reads it (``stored_inputs.read_element``)."""
+    path reads it (``stored_inputs.read_element``). A list keeps its items as
+    they came on both paths; a table cannot hold one on either."""
     from utk_curio.sandbox.util.stored_inputs import read_element
 
     name = "Caf" + chr(0xD800)
-    element = {"dataType": "dataframe", "data": {"name": [name, "Bar"]}}
+    element = {"dataType": "list", "data": [name, "Bar"]}
 
     spec = staging.stage_outputs_list([element], scratch)
 
     [rebuilt] = child.rebuild_input(spec, scratch)
-    assert rebuilt["name"].tolist() == [name, "Bar"]
-    pd.testing.assert_frame_equal(rebuilt, read_element(json.loads(json.dumps(element))))
+    assert rebuilt == [name, "Bar"] == read_element(json.loads(json.dumps(element)))
 
 
 # ---------------------------------------------------------------------------
