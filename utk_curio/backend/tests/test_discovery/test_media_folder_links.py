@@ -66,7 +66,7 @@ def _a_link_at(names, to):
 def test_a_link_where_the_media_folder_belongs_is_not_followed(confined, tmp_path, monkeypatch):
     """The folder of a collection's cached files is made in the account's
     media folder only: where a link stands in place of the media folder,
-    the folder it leads to gets no folder and keeps its owner."""
+    the folder it leads to is left as it was."""
     from utk_curio.backend.app.discovery.application import cache_collection
 
     folder = elsewhere(tmp_path)
@@ -85,7 +85,7 @@ def test_a_link_where_the_media_folder_belongs_is_not_followed(confined, tmp_pat
 def test_a_link_inside_the_media_folder_is_not_followed(confined, tmp_path, monkeypatch, names):
     """The same where a link stands in place of a folder in the media
     folder, the cached files' or a collection's own: the folder it leads to
-    gets nothing and keeps its owner."""
+    is left as it was."""
     from utk_curio.backend.app.discovery.application import cache_collection
 
     folder = elsewhere(tmp_path)
@@ -120,7 +120,7 @@ def test_a_cached_file_lands_only_in_its_collections_folder(confined, tmp_path, 
 def test_a_cached_file_is_handed_over_before_it_lands(confined, tmp_path, monkeypatch):
     """A cached file is the execution account's before it is in place, and
     nothing changes its owner once it lands: a link that takes its name
-    right after leads to a file that keeps its owner."""
+    right after leads to a file that is left as it was."""
     from utk_curio.backend.app.discovery.application import cache_collection
     from utk_curio.backend.app.discovery.application.index_collection import file_id
 
@@ -335,7 +335,7 @@ def test_a_thumbnail_is_drawn_from_the_checked_file(
 
 
 def test_a_second_name_of_a_file_the_account_does_not_own_is_not_served(
-    confined, client, user_and_token, shipped_root, tmp_path, monkeypatch,
+    confined, client, user_and_token, shipped_root, tmp_path,
 ):
     """A file of a run's folder that has a second name is served only when
     it is the execution account's: a second name there of a file the
@@ -345,11 +345,9 @@ def test_a_second_name_of_a_file_the_account_does_not_own_is_not_served(
     other = tmp_path / "elsewhere.png"
     _png(other, RED)
     os.link(other, row["path"])
-    if os.geteuid() != 0:
-        # Made to think it runs as uid 0, as ``folder_links.confined`` makes
-        # it think it can hand files over: node code then runs confined as
-        # the execution account, which does not own the test's file.
-        monkeypatch.setattr(os, "geteuid", lambda: 0)
+    # Made to think it can hand files over, as ``folder_links.confined`` does:
+    # node code then runs confined as the execution account, which does not
+    # own the test's file.
 
     res = client.get(row["image_url"], headers=_auth(token))
 

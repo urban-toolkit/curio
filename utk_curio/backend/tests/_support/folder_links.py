@@ -44,8 +44,9 @@ def confined(monkeypatch):
         uid = MADE_UP_UID
         entry = pwd.struct_passwd((EXEC_USER, "x", uid, uid, "", "/nonexistent", "/usr/sbin/nologin"))
         monkeypatch.setattr(pwd, "getpwnam", lambda name: entry if name == EXEC_USER else real(name))
-    if os.getuid() != 0:
-        monkeypatch.setattr(os, "getuid", lambda: 0)
+    for name in ("getuid", "geteuid"):
+        if getattr(os, name)() != 0:
+            monkeypatch.setattr(os, name, lambda: 0)
     previous = os.umask(0o022)
     try:
         shared = os.environ["CURIO_SHARED_DATA"]
