@@ -446,7 +446,7 @@ class TestHardenPaths(unittest.TestCase):
         import tempfile
 
         with tempfile.TemporaryDirectory() as tmp:
-            root = hardening.prepare_scratch_root(tmp, exec_uid=None)
+            root = hardening.prepare_scratch_root(os.path.join(tmp, "data"), exec_uid=None)
             mode = stat.S_IMODE(os.stat(root).st_mode)
         self.assertEqual(mode, 0o711)
 
