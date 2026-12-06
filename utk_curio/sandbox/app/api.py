@@ -434,10 +434,23 @@ def _envelope_read_in_a_child(art_id, session_id, isolation):
 def _streamed(result, name, *, mimetype, headers=None):
     """A response of the file *name* the read *result* made
     (``reads.ReadResult``), streamed from the read's folder, which goes when
-    the response ends."""
+    the response ends. A file the read did not make, or that cannot be
+    opened, is answered 500 ``read-failed``, and the folder goes at once."""
+    from utk_curio.sandbox import reads
+
     done = False
     try:
-        response = Response(result.stream(name), mimetype=mimetype, headers=headers)
+        try:
+            body = result.stream(name)
+        except reads.ReadFailed as failed:
+            return jsonify({'error': 'read-failed', 'message': str(failed), 'meta': None}), 500
+        except OSError as unopened:
+            return jsonify({
+                'error': 'read-failed',
+                'message': f"Could not open what this read made: {unopened.strerror or unopened}",
+                'meta': None,
+            }), 500
+        response = Response(body, mimetype=mimetype, headers=headers)
         response.call_on_close(result.close)
         done = True
         return response

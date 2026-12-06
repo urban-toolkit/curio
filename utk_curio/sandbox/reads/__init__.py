@@ -257,7 +257,8 @@ STAGED_FILE = "staged-file"
 
 def _read_here(kind, inputs, options) -> ReadResult:
     """:func:`read` with isolation off: the kind's function in this process,
-    on the inputs as this process reads them."""
+    on the inputs as this process reads them. An input that cannot be read is
+    the read's refusal, as it is in a child (:func:`run_in_a_child`)."""
     from utk_curio.sandbox.isolation import supervisor
     from utk_curio.sandbox.util.parsers import _shared_data_dir
     from utk_curio.sandbox.util.rasters import close_datasets
@@ -268,7 +269,12 @@ def _read_here(kind, inputs, options) -> ReadResult:
         values, loaded = [], False
         try:
             for item in inputs:
-                values.append(_loaded(item, folder))
+                try:
+                    values.append(_loaded(item, folder))
+                except (ReadRefused, KeyError):
+                    raise
+                except Exception as exc:  # noqa: BLE001 - a value that cannot be read is the read's answer
+                    raise ReadRefused(**refusal_of(exc)) from exc
             loaded = True
         finally:
             if not loaded:

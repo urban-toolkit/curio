@@ -7,10 +7,12 @@ conftest.py), whose zygote notes what each child it forks reads. Nothing this
 change adds is imported before a test reads, so a checkout without it fails
 each test on its own.
 
-The last three test the reader itself (``sandbox/reads``): a read runs its
-kind's function in a child and in the server's own process alike, and a
+The tests after them test the reader itself (``sandbox/reads``): a read runs
+its kind's function in a child and in the server's own process alike, a
 sandbox whose isolation is on opens no raster itself, nor lets a route open
-one. The last marks the sandbox's isolation on without a zygote.
+one, a raster GDAL cannot open is refused alike with isolation off, and a
+file a read made that cannot be opened is answered as a failed read. The
+last three need no zygote.
 """
 from __future__ import annotations
 
@@ -285,3 +287,44 @@ def test_a_route_that_would_open_a_raster_itself_answers_an_error(monkeypatch, t
     assert status == 500
     assert response.get_json()["error"] == "read-in-a-child"
     assert opened == []
+
+
+def test_a_stored_raster_gdal_cannot_open_answers_422_with_isolation_off_too(workspace, monkeypatch):
+    """With isolation off, ``/raster`` of a stored raster whose file holds no
+    raster any more answers 422 ``unreadable`` with GDAL's words, as a read
+    in a child answers it."""
+    from utk_curio.sandbox.app import api
+
+    monkeypatch.setattr(api, "_isolation_state", False)
+    path = _cells_tif(workspace / "cells.tif")
+    art_id = _stored(path)
+    path.write_bytes(b"no cells here")
+
+    status, payload = _raster(art_id)
+
+    assert status == 422, payload[:500]
+    assert json.loads(payload)["error"] == "unreadable", payload[:500]
+
+
+@pytest.mark.parametrize("made", ["no-file", "a-link"])
+def test_a_reads_file_that_cannot_be_opened_answers_read_failed(tmp_path, made):
+    """A route's answer of a file its read did not make, or made as a link,
+    is 500 ``read-failed``, and the read's folder goes at once."""
+    from utk_curio.sandbox import reads
+    from utk_curio.sandbox.app import api
+
+    folder = tmp_path / "read"
+    folder.mkdir()
+    files = []
+    if made == "a-link":
+        (tmp_path / "elsewhere.tif").write_bytes(b"cells")
+        os.symlink(tmp_path / "elsewhere.tif", folder / reads.RASTER_FILE)
+        files = [{"name": reads.RASTER_FILE, "size": 5, "media_type": "image/tiff"}]
+    result = reads.ReadResult(str(folder), None, files)
+
+    with api.app.test_request_context("/raster"):
+        response, status = api._streamed(result, reads.RASTER_FILE, mimetype="image/tiff")
+
+    assert status == 500
+    assert response.get_json()["error"] == "read-failed"
+    assert not folder.exists(), "the read's folder is still there"
