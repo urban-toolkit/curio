@@ -524,6 +524,35 @@ class TestStreamedSolve:
         for item in done["appliedContents"]:
             assert nodes[item["nodeId"]]["content"] == item["content"]
 
+    def test_a_plans_solve_runs_carry_the_askers_session(self, client, user_and_token, tmp_curio, alice_project, monkeypatch):
+        """Each run of a plan's Solve carries the session of whoever asked, as
+        Run node's do, the run of a node that reads the output an earlier run
+        of the Solve made among them."""
+        from utk_curio.backend.app.projects import storage as projects_storage
+        from utk_curio.backend.app.projects.services import _user_dir_key
+
+        user, token = user_and_token
+        att_id, _applied, _ = TestSolve()._applied_plan(client, user, token, alice_project, monkeypatch)
+        sent = []
+
+        def _exec(endpoint, payload):
+            sent.append(payload)
+            return {"stdout": [], "stderr": "", "output": {"path": "art-1", "dataType": "dataframe"}}
+
+        monkeypatch.setattr("utk_curio.backend.app.execution.runner._http_exec", _exec)
+        (edge,) = projects_storage.read_spec(_user_dir_key(user), alice_project)["dataflow"]["edges"]
+        r = client.post(
+            f"/api/agents/projects/{alice_project}/attachments/{att_id}/solve/stream",
+            json={}, headers=_auth(token),
+        )
+        assert r.status_code == 200
+        results = self._sse_events(r)[-1][1]["results"]
+        assert {result["status"] for result in results.values()} == {"solved"}, results
+        # The second node ran alone, on the output the first node's run made.
+        assert results[edge["target"]]["attempts"][0]["reusedNodes"] == [edge["source"]]
+        assert len(sent) == 2
+        assert [payload.get("session_id") for payload in sent] == [token, token]
+
     def test_preflight_errors_stay_json(self, client, user_and_token, tmp_curio, alice_project, monkeypatch):
         user, token = user_and_token
         helper = TestDataflowPlanMint()
@@ -1165,6 +1194,31 @@ class TestBuildAndValidate:
             ).get_json()["turns"]
             assert any(p.get("changeId") == entry["changeId"] for t in home for p in t.get("content") or [])
 
+    def test_build_and_validate_runs_carry_the_askers_session(
+        self, client, user_and_token, tmp_curio, alice_project, monkeypatch,
+    ):
+        """Each run of Build & validate carries the session of whoever asked,
+        as Run node's do, the run of a node before the one it checks among
+        them."""
+        user, token = user_and_token
+        helper = TestDataflowPlanMint()
+        sent = []
+
+        def _exec(endpoint, payload):
+            sent.append(payload)
+            return {"stdout": [], "stderr": "", "output": {"path": "art", "dataType": "dataframe"}}
+
+        monkeypatch.setattr("utk_curio.backend.app.execution.runner._http_exec", _exec)
+        att_id, _card, _ids, _ = self._setup(
+            client, user, token, alice_project, monkeypatch,
+            replies=["Plan.\n" + helper._plan_tail(), "print('generated')"],
+        )
+        done = self._simulate(client, token, alice_project, att_id, "auto")[-1][1]
+        assert done["status"] == "completed", done
+        # Load alone, then Load again before Analyze.
+        assert len(sent) == 3
+        assert [payload.get("session_id") for payload in sent] == [token, token, token]
+
     def test_a_build_that_builds_the_whole_plan_ends_with_one_sentence(
         self, client, user_and_token, tmp_curio, alice_project, monkeypatch,
     ):
@@ -1707,6 +1761,21 @@ class TestValidateNode:
         assert '"previousAttempt"' in correction and "bad_attempt" in correction
         assert "ValueError bad column" in correction
         assert _saved_nodes(user, alice_project)[node_id]["content"] == "good_attempt()"
+
+    def test_a_rows_solve_runs_carry_the_askers_session(self, client, user_and_token, tmp_curio, alice_project, monkeypatch):
+        """Each run of a row's Solve carries the session of whoever asked, as
+        Run node's do, the run of its correction among them."""
+        user, token = user_and_token
+        helper = TestDataflowPlanMint()
+        runs = self._fake_exec(monkeypatch, fail_markers=("bad_attempt",))
+        att_id, ref, _node_id, _ = self._setup_plan_node(
+            client, user, token, alice_project, monkeypatch,
+            replies=["Plan.\n" + helper._plan_tail(), "bad_attempt()", "good_attempt()"],
+        )
+        done = self._validate(client, token, alice_project, att_id, {"ref": ref})[-1][1]
+        assert done["verdict"] == "pass" and done["rounds"] == 2, done
+        assert len(runs) == 2  # the round that failed, then its correction
+        assert [payload.get("session_id") for _endpoint, payload in runs] == [token, token]
 
     def test_exhaustion_fails_loudly_and_writes_nothing(self, client, user_and_token, tmp_curio, alice_project, monkeypatch):
         user, token = user_and_token

@@ -2751,6 +2751,18 @@ class TestSolveNode:
         assert client.post(base, json={}, headers=_auth(token)).status_code == 400
         assert client.post(base, json={"nodeId": "ghost"}, headers=_auth(token)).status_code == 404
 
+    def test_solve_this_node_runs_carry_the_askers_session(self, client, user_and_token, tmp_curio, monkeypatch):
+        """Each run of Solve this node carries the session of whoever asked,
+        as Run node's do, the run of its correction among them."""
+        user, token = user_and_token
+        bad = 'import pandas as pd\ndataset_path = curio_data_path("{DATASET}")\ndf = pd.read_csv(dataset_path, sep="|||")\nbad_sep()\nreturn df'
+        ctx = self._setup(client, user, token, monkeypatch, content=bad, child_replies=[self.LOADER],
+                          exec_outcomes={"bad_sep": "Traceback: ParserError: bad separator"})
+        done = self._solve_node(client, token, ctx)[-1][1]
+        assert done["verdict"] == "pass" and done["rounds"] == 2, done
+        assert len(ctx["payloads"]) == 2  # the current code, then its correction
+        assert [payload.get("session_id") for payload in ctx["payloads"]] == [token, token]
+
 
 class TestValidationKnowsTheAccount:
     """#485, #597: Solve validates a candidate on a thread of its own, where
