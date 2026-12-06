@@ -129,6 +129,22 @@ def python_rasters(item) -> list:
     return []
 
 
+#: What an input fails with when an output read from the store holds a
+#: Python node's raster by its name (:func:`refuse_rasters_by_name`).
+STORED_RASTER_BY_NAME = "an output this input reads holds a raster by its name, which is not read as an input"
+
+
+def refuse_rasters_by_name(elements) -> None:
+    """Raise ``KeyError(STORED_RASTER_BY_NAME)`` when one of *elements*, a
+    wrapper's elements read from the store, holds a Python node's raster
+    (:func:`python_rasters`) rather than naming an output (:func:`is_ref`).
+    A raster held inline is read from the output its ``artifact`` names in a
+    request's list (``staging.stage_outputs_list``)."""
+    for item in elements:
+        if not is_ref(item) and python_rasters(item):
+            raise KeyError(STORED_RASTER_BY_NAME)
+
+
 def read_element(item):
     """An inline element of a wrapper as the value it holds: an envelope
     ``{dataType, data}`` as ``parseInput`` reads it, a frame keeping its

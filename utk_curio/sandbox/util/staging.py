@@ -374,9 +374,11 @@ def stage_outputs_list(refs, scratch_dir, *, session_id=None, saved_paths=None):
     ``{'path': id}`` dict or a bare id (``stored_inputs.is_ref``), as one of
     several inputs (:data:`READ_AS_CIRCLE`); one the input holds itself, such
     as the envelope of a layer a Data Pool hands on, as its value
-    (:func:`_stage_inline`), a Python node's raster in it read from the
-    output it was read from. The child rebuilds them as a list, the one the
-    in-process path hands a node's code.
+    (:func:`_stage_inline`), a Python node's raster in a request's list read
+    from the output it was read from. A persisted wrapper's element that holds
+    one fails the input first (``stored_inputs.refuse_rasters_by_name``, in
+    ``runner._build_input_spec``). The child rebuilds them as a list, the one
+    the in-process path hands a node's code.
     """
     from utk_curio.sandbox.util.stored_inputs import is_ref, ref_name
 

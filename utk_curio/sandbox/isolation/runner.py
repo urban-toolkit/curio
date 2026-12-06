@@ -155,6 +155,12 @@ def _build_input_spec(file_path, data_type, scratch_dir, session_id, saved_paths
             # its own file, as ``parsers.load_artifact`` reads one in process.
             wrapper = None
         if wrapper is not None:
+            # A Python node's raster an element of the stored wrapper holds
+            # fails the input; a request's list reads one from the output its
+            # ``artifact`` names (``stored_inputs.refuse_rasters_by_name``).
+            from utk_curio.sandbox.util.stored_inputs import refuse_rasters_by_name
+
+            refuse_rasters_by_name(wrapper)
             return staging.stage_outputs_list(
                 wrapper, scratch_dir, session_id=session_id, saved_paths=saved_paths
             )
