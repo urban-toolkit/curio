@@ -1127,6 +1127,11 @@ def load_tabular_preview_from_duckdb(art_id, max_rows, session_id=None):
 
     Returns ``(preview_df, total_rows)`` for DataFrame artifacts, ``None`` for
     non-DataFrame artifacts so callers can fall back to the full loader.
+
+    An index level the file keeps as JSON text is decoded, or kept as its
+    text, as its whole column in the file decides
+    (``codec.level_holds_labels``), as a read of the whole table does: a
+    dict past the first rows keeps it as text.
     """
     import pyarrow as pa
     import pyarrow.parquet as pq
@@ -1157,7 +1162,7 @@ def load_tabular_preview_from_duckdb(art_id, max_rows, session_id=None):
         preview = table.to_pandas()
         _, encoded_object_columns = _parse_parquet_meta(v_json)
         preview = _restore_frame_from_parquet(
-            preview, encoded_object_columns, source=parquet_file.schema_arrow,
+            preview, encoded_object_columns, source=parquet_file.schema_arrow, whole=parquet_file,
         )
         return preview, total_rows
     finally:

@@ -130,7 +130,9 @@ def _missing_as_none(value: Any) -> Any:
 
 def _first_parquet_rows(path: Path, limit: int) -> list[dict[str, Any]]:
     """The first *limit* rows of a Parquet file, by Arrow, reading no batch
-    past the first, so a large file costs one batch. Each value is as Arrow
+    of rows past the first, so a large file costs one batch, plus one scan of
+    the column of each index level the decode record lists, a batch at a
+    time (below). Each value is as Arrow
     holds it: a date, a time, a duration, bytes, a decimal, an integer
     beside a missing value and an infinity as themselves, where the
     catalog's preview, which reads the whole file into pandas, gives the
@@ -150,7 +152,9 @@ def _first_parquet_rows(path: Path, limit: int) -> list[dict[str, Any]]:
     columns are called as the record lists them. A level is decoded all or
     nothing, as that reader decodes it: when any value in the file's whole
     column is no index label, a dict or a list that holds one, every value
-    stays as its JSON text (``codec._decoded_level``). The values are not
+    stays as its JSON text. Its column is scanned to tell, a batch at a
+    time, and only its values whose text holds ``{`` are decoded, up to the
+    first dict (``codec.level_holds_labels``). The values are not
     made fit for JSON, as the preview's are: a NaN in a list stays NaN.
 
     Each column is called as the preview shows it. The index levels come
@@ -175,8 +179,8 @@ def _first_parquet_rows(path: Path, limit: int) -> list[dict[str, Any]]:
 
     from utk_curio.sandbox.util.codec import (
         _decode_object_cell_from_parquet,
-        _decoded_level,
         holds_only_row_numbers,
+        level_holds_labels,
         stored_column_names,
         stored_index_columns,
         stored_range_level,
@@ -203,8 +207,7 @@ def _first_parquet_rows(path: Path, limit: int) -> list[dict[str, Any]]:
         # The readers decode a listed level all or nothing, by all its values.
         kept_as_text = {
             column for column, name in index.items()
-            if name is not None and column in decoded
-            and _decoded_level(parquet_file.read(columns=[column]).column(0).to_pylist()) is None
+            if name is not None and column in decoded and not level_holds_labels(parquet_file, column)
         }
     shown = [
         *((column, name) for column, name in index.items() if name is not None),
@@ -284,8 +287,10 @@ class DatasetPreviewService:
         """The first *limit* rows of the dataset file at *path*, each a dict
         of its columns with a missing value as None: what the data itself
         holds there, as a loader that reads the file gets it. A Parquet file's
-        are read by Arrow and a CSV file's by pandas, neither past those rows;
-        a GeoJSON or JSON file's as its preview shows them. *fmt* is how the
+        are read by Arrow and a CSV file's by pandas, neither past those rows,
+        but for one scan of the column of each index level a Parquet file
+        keeps as JSON text (``_first_parquet_rows``); a GeoJSON or JSON
+        file's as its preview shows them. *fmt* is how the
         dataset is read (``parquet``, ``csv``, ``geojson`` or ``json``), else
         the file's suffix says. None for any other format, or for a file that
         cannot be read."""

@@ -376,7 +376,7 @@ def rows_numbered_from_0(frame):
         return frame.set_axis(pd.RangeIndex(len(frame)), axis=0)
     return frame
 
-def _restore_frame_from_parquet(frame, encoded_object_columns, geometry_col=None, source=None):
+def _restore_frame_from_parquet(frame, encoded_object_columns, geometry_col=None, source=None, whole=None):
     """*frame*, a table read back from its file, with each column that the
     file holds as JSON text (:func:`_prepare_frame_for_parquet`) as its
     values again.
@@ -389,7 +389,9 @@ def _restore_frame_from_parquet(frame, encoded_object_columns, geometry_col=None
     table names such a column by its label. An index level is named by its
     column in the file too, which the ``pandas`` key of *source*, the file
     (a path, a file object or its Arrow schema), names
-    (:func:`_decode_index_levels`).
+    (:func:`_decode_index_levels`). *whole*, when *frame* holds the file's
+    first rows alone, is the file as a ``pq.ParquetFile``, by whose whole
+    column a level is decoded or kept as its text.
 
     With no column named, each ``object`` column that holds JSON objects is
     decoded, as a file written before the decode record had them.
@@ -413,7 +415,7 @@ def _restore_frame_from_parquet(frame, encoded_object_columns, geometry_col=None
             frame.isetitem(position, frame.iloc[:, position].apply(_decode_object_cell_from_parquet))
         if geometry_col is None:
             # No level is called as a column is (_index_names_shown).
-            frame = _decode_index_levels(frame, wanted.difference(names), source)
+            frame = _decode_index_levels(frame, wanted.difference(names), source, whole)
         return frame
 
     for position, dtype in enumerate(frame.dtypes):
@@ -1321,17 +1323,47 @@ def _decoded_level(values):
     (:func:`_index_level_for_parquet`), decoded as index labels: a list as
     a tuple. None when any of them is no label, a dict or a list that holds
     one: the whole level stays as its JSON text, because an index label
-    must be hashable. The Python readers of such a level ask this of all of
-    it through :func:`_decode_index_levels` (the next node, the catalog's
-    preview, ``curio_load_data``), and so do the agents' first rows of a
-    dataset (``preview._first_parquet_rows``)."""
+    must be hashable. The Python readers that hold all of such a level ask
+    this of it through :func:`_decode_index_levels` (the next node, the
+    catalog's preview, ``curio_load_data``); a reader of its first rows
+    asks :func:`level_holds_labels` of its column in the file."""
     try:
         return [_as_label(_decode_object_cell_from_parquet(value)) for value in values]
     except TypeError:
         return None
 
 
-def _decode_index_levels(frame, encoded_levels, source=None):
+def level_holds_labels(parquet_file, column):
+    """Whether the column *column* of *parquet_file*, a ``pq.ParquetFile``
+    that keeps an index level there as JSON text, holds index labels alone:
+    what :func:`_decoded_level` decides of all its values, decided without
+    holding them. The agents' first rows of a dataset
+    (``preview._first_parquet_rows``) and the JSON route's read of a stored
+    table's first rows (``parsers.load_tabular_preview_from_duckdb``) ask
+    this, and keep the level as its JSON text when it is False, as a reader
+    of the whole level does.
+
+    The column is read a batch at a time, never whole. Only a value whose
+    text holds ``{`` can decode to a dict, or to a list that holds one, in
+    JSON as in :func:`safe_json_loads`, which decodes only text that starts
+    with ``{``: each batch of text is filtered so by ``pyarrow.compute``,
+    and only the values it keeps are decoded, by :func:`_decoded_level`. The
+    scan stops at the first value that is no label. A column of any other
+    type, which the writer does not make, has each of its values decoded,
+    batch by batch: a struct reads as a dict with no text to filter."""
+    import pyarrow as pa
+    import pyarrow.compute as pc
+
+    for batch in parquet_file.iter_batches(batch_size=PARQUET_ROW_GROUP_ROWS, columns=[column]):
+        values = batch.column(0)
+        if pa.types.is_string(values.type) or pa.types.is_large_string(values.type):
+            values = values.filter(pc.match_substring(values, "{"))
+        if len(values) and _decoded_level(values.to_pylist()) is None:
+            return False
+    return True
+
+
+def _decode_index_levels(frame, encoded_levels, source=None, whole=None):
     """*frame*, a table read back from its file, with each index level that
     the file holds as JSON text (:func:`_prepare_index_for_parquet`) as its
     values again: the name of the level's column in the file is in
@@ -1344,7 +1376,12 @@ def _decode_index_levels(frame, encoded_levels, source=None):
     ``np.float32(0.1)`` in a column ``0.1``, which reads back named
     ``0.10000000149011612``. A list comes back as a tuple. A level that
     holds a dict stays as its JSON text, all of it, because an index label
-    must be hashable (:func:`_decoded_level`)."""
+    must be hashable (:func:`_decoded_level`).
+
+    *whole*, when *frame* holds the first rows of the file alone, is the
+    file as a ``pq.ParquetFile``: a level found by its column then stays as
+    its text when the column holds a dict past those rows
+    (:func:`level_holds_labels`), as a read of the whole file keeps it."""
     if not encoded_levels:
         return frame
     names = None if source is None else _level_fields(source)
@@ -1355,7 +1392,10 @@ def _decode_index_levels(frame, encoded_levels, source=None):
         return frame
     index = frame.index
     arrays = [_level_values(index, position) for position in range(index.nlevels)]
+    columns = set() if whole is None else set(whole.schema_arrow.names)
     for position in positions:
+        if names[position] in columns and not level_holds_labels(whole, names[position]):
+            continue
         labels = _decoded_level(arrays[position])
         if labels is not None:
             arrays[position] = labels
