@@ -39,6 +39,7 @@ import uuid
 from utk_curio import shipped
 from utk_curio.sandbox.isolation import protocol
 from utk_curio.sandbox.isolation.child import RESULT_FILENAME
+from utk_curio.sandbox.util import output_files
 
 # Scratch directories sit BESIDE the shared data dir, not inside it.
 #
@@ -412,15 +413,20 @@ def read_child_manifest(scratch_dir):
 
     Anything here is attacker-controlled, so it goes through
     ``protocol.parse_child_result`` with the scratch directory supplied, which
-    is what makes the containment check run against real paths.
+    is what makes the containment check run against real paths. It is read
+    only as a regular file (``output_files.open_regular_file``).
     """
     path = os.path.join(scratch_dir, RESULT_FILENAME)
-    if not os.path.exists(path):
+    if not os.path.lexists(path):
         raise IsolatedExecutionError(
             "the child produced no result manifest, which usually means it was "
             "killed before it finished"
         )
-    with open(path, "rb") as handle:
+    try:
+        handle = output_files.open_regular_file(path)
+    except OSError as exc:
+        raise IsolatedExecutionError("the child's result manifest is not a regular file") from exc
+    with handle:
         raw = handle.read(protocol.MAX_MANIFEST_BYTES + 1)
     return protocol.parse_child_result(raw, scratch_dir=scratch_dir)
 
