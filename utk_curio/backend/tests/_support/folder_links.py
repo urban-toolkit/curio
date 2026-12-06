@@ -106,6 +106,36 @@ def holds(folder, data) -> bool:
     return any(entry[4] == data for entry in snapshot(folder).values())
 
 
+def on_a_thread(call, pipe, *, seconds=10.0):
+    """What *call* returned or raised, run on a thread of its own, and
+    whether the named pipe *pipe* had to be opened to write before it ended:
+    a call that waits on the pipe is let go so, and no test hangs. The
+    sandbox suite's ``test_isolation_staging._on_a_thread``, for the
+    backend's tests."""
+    import threading
+    import time
+
+    outcome = {}
+
+    def run():
+        try:
+            outcome["returned"] = call()
+        except Exception as error:  # noqa: BLE001 - the test reads what it raised
+            outcome["raised"] = error
+
+    worker = threading.Thread(target=run, daemon=True)
+    worker.start()
+    worker.join(seconds)
+    opened = False
+    until = time.monotonic() + seconds
+    while worker.is_alive() and time.monotonic() < until:
+        with contextlib.suppress(OSError):
+            os.close(os.open(pipe, os.O_WRONLY | os.O_NONBLOCK | os.O_NOFOLLOW))
+            opened = True
+        worker.join(0.1)
+    return outcome, opened
+
+
 def refused_or_done(call):
     """What *call* returned, or the error it raised refusing a link
     (:data:`REFUSALS`); any other error is raised."""
