@@ -257,8 +257,7 @@ def apply(flow, request: dict[str, Any]) -> dict[str, Any]:
             cached = _copy_cached_files(store, flow.owner_key, str(request["datasetId"]))
         item = DatasetCatalogService(flow.user).install_dataset(flow.project_id, str(request["datasetId"]))
     except Exception:
-        for path in cached:
-            path.unlink(missing_ok=True)
+        _forget_cached_files(flow.owner_key, str(request.get("datasetId")), cached)
         for target in copied:
             _forget_copy(flow.owner_key, target)
         raise
@@ -325,41 +324,103 @@ def _copy_cached_files(from_key: str, to_key: str, dataset_id: str) -> list[Path
     A collection of a folder holds none: its files are read where they are.
     Returns the files copied.
 
+    Both folders are reached by descriptor, following no link
+    (``media_dirs.media_folder``), and only a regular file is copied, from
+    the file that was opened: a link among the files is left out.
+
     The copy is the one writer of the collection's files in that cache
     (``cache_collection.writing``), and holds their room until each lands: a
     cache of it waits for the copy, and no cache or add started meanwhile, in
     any backend process, passes the cap with it."""
     from utk_curio.backend.app.discovery.application import cache_collection
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
+    from utk_curio.sandbox.isolation import exec_folders
 
-    source = cache_collection.objects_dir(from_key, dataset_id, create=False)
-    if not source.is_dir():
+    try:
+        source = media_dirs.media_folder(from_key, "objects", dataset_id)
+    except (FileNotFoundError, exec_folders.LinkRefused):  # no cached files to copy
         return []
-    with cache_collection.writing(to_key, dataset_id):
-        held = cache_collection.objects_dir(to_key, dataset_id, create=False)
-        todo = [path for path in sorted(source.iterdir())
-                if path.is_file() and not path.name.endswith(".part") and not (held / path.name).is_file()]
+    with source, cache_collection.writing(to_key, dataset_id):
+        held = _cached_names(to_key, dataset_id)
+        todo = [
+            (entry.name, entry.stat(follow_symlinks=False).st_size) for entry in source.entries()
+            if entry.is_file(follow_symlinks=False) and not entry.name.endswith(".part") and entry.name not in held
+        ]
         if not todo:
             return []
-        sizes = [path.stat().st_size for path in todo]
-        cache_collection.check_room(to_key, sum(sizes), caching=dataset_id)
-        target = cache_collection.objects_dir(to_key, dataset_id)
-        copied: list[Path] = []
-        whole = False
+        cache_collection.check_room(to_key, sum(size for _name, size in todo), caching=dataset_id)
+        with media_dirs.media_folder(to_key, "objects", dataset_id, create=True) as target:
+            copied: list[str] = []
+            whole = False
+            try:
+                for name, size in todo:
+                    part = name + ".part"
+                    if _copy_file(source, name, target, part):
+                        cache_collection.land(functools.partial(target.rename, part, target, name), to_key,
+                                              dataset_id, size)
+                        copied.append(name)
+                whole = True
+            finally:
+                if not whole:  # stopped partway: what it copied goes, and the failure goes on
+                    for name in copied:
+                        target.remove(name)
+            return [Path(target.at(name)) for name in copied]
+
+
+def _cached_names(user_key: str, dataset_id: str) -> set[str]:
+    """The names of the regular files the media cache of *user_key* holds of
+    the collection *dataset_id*, reached by descriptor."""
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+    from utk_curio.sandbox.isolation import exec_folders
+
+    try:
+        folder = media_dirs.media_folder(user_key, "objects", dataset_id)
+    except (FileNotFoundError, exec_folders.LinkRefused):  # holds none
+        return set()
+    with folder:
+        return {entry.name for entry in folder.entries() if entry.is_file(follow_symlinks=False)}
+
+
+def _copy_file(source, name: str, target, part: str) -> bool:
+    """The regular file *name* of the folder *source* copied into the folder
+    *target* as *part*, made anew there, the node's before a byte is
+    written; both folders open by descriptor. False, copying nothing, when
+    *name* is not a file the server opens (``exec_folders``)."""
+    from utk_curio.sandbox.isolation import exec_folders
+
+    try:
+        handle = source.open_file(name)
+    except (exec_folders.NotARegularFile, FileNotFoundError):  # left out
+        return False
+    with handle:
+        target.remove(part)
+        done = False
         try:
-            for path, size in zip(todo, sizes):
-                final = target / path.name
-                part = final.with_name(final.name + ".part")
-                shutil.copyfile(path, part)
-                cache_collection.land(functools.partial(os.replace, part, final), to_key, dataset_id, size)
-                media_dirs.grant_to_child(final)
-                copied.append(final)
-            whole = True
+            with os.fdopen(target.create(part), "wb") as out:
+                shutil.copyfileobj(handle, out)
+            done = True
         finally:
-            if not whole:  # stopped partway: what it copied goes, and the failure goes on
-                for path in copied:
-                    path.unlink(missing_ok=True)
-    return copied
+            if not done:
+                target.remove(part)
+    return True
+
+
+def _forget_cached_files(user_key: str, dataset_id: str, copied: list[Path]) -> None:
+    """Remove the files *copied* (:func:`_copy_cached_files`) from the media
+    cache of *user_key*, by name in the collection's folder, reached by
+    descriptor."""
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+    from utk_curio.sandbox.isolation import exec_folders
+
+    if not copied:
+        return
+    try:
+        folder = media_dirs.media_folder(user_key, "objects", dataset_id)
+    except (FileNotFoundError, exec_folders.LinkRefused):  # nothing of it is left
+        return
+    with folder:
+        for path in copied:
+            folder.remove(path.name)
 
 
 def _forget_copy(owner_key: str, target: Path) -> None:

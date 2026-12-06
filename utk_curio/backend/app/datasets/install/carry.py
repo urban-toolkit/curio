@@ -10,7 +10,9 @@ them (:func:`into_account`): an add of a published dataset
 (``projects/services._copy_saved_outputs``) and an owner's Apply of an invited
 editor's dataset (``datasets/application/editor_requests``). It links the
 runs' folders the rows name into the target's media folder under the same
-names; it puts each collection they name that the shared catalog does not hold
+names, their regular files only, by descriptor (``exec_folders``): a link in
+a run's folder is left out; it puts each collection they name that the shared
+catalog does not hold
 in the target's store under its own id, with only the files they name; and it
 points each row's ``path`` at the target's copy of its file
 (:func:`point_paths_at`).
@@ -64,10 +66,13 @@ class Account:
 
     key: str
 
-    def run_folder(self, name: str) -> Path:
+    def open_run_folder(self, name: str):
+        """The account's run folder *name* (``media_dirs.derived_root``),
+        open by descriptor (``media_dirs.media_folder``)."""
         from utk_curio.backend.app.discovery.infrastructure import media_dirs
+        from utk_curio.sandbox.util.collections import KEPT_MEDIA
 
-        return media_dirs.derived_root(self.key, kept=name)
+        return media_dirs.media_folder(self.key, KEPT_MEDIA, name)
 
     def collection(self, dataset_id: str) -> Path | None:
         return held(self.key, dataset_id)
@@ -80,10 +85,17 @@ class Companion:
 
     root: Path
 
-    def run_folder(self, name: str) -> Path:
+    def open_run_folder(self, name: str):
+        """The run folder *name* publishing kept, open by descriptor: its
+        files are second names of the files node code wrote, the execution
+        user's where it runs confined."""
+        from utk_curio.sandbox.isolation import exec_folders
         from utk_curio.sandbox.util.collections import KEPT_MEDIA
 
-        return self.root / KEPT_MEDIA / name
+        with exec_folders.open_base(self.root) as root:
+            folder = root.reach([KEPT_MEDIA, name])
+        folder.account = exec_folders.confined_uid()
+        return folder
 
     def collection(self, dataset_id: str) -> Path | None:
         return _held(self.root / COLLECTIONS, dataset_id)
@@ -160,28 +172,23 @@ def _needs(data_files: Iterable[Path]) -> _Needs:
     return needs
 
 
-def _link_folder(source: Path, target: Path, *, grant_up_to: Path | None = None) -> bool:
-    """*source*'s files linked into *target*, a folder that does not exist
-    yet, each a second name of the same file (``media_dirs._link_or_copy``),
-    built under a temporary name and then renamed, so a copy stopped partway
-    leaves none. Its folders are handed to the execution user up to
-    *grant_up_to*. Whether it put one."""
-    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+def _link_folder(source, name: str, into) -> bool:
+    """The run's folder *name* of *source* (an :class:`Account` or a
+    :class:`Companion`) linked into the folder *into*, open by descriptor,
+    under the same name: each regular file a second name of the same file,
+    its folders made anew and handed to *into*'s owner, links and anything
+    else left out, built under a temporary name and then renamed, so a copy
+    stopped partway leaves none (``exec_folders.Folder.link_tree_in``).
+    Whether it put one: not when *into* holds it already, or *source* has no
+    such folder it reaches without a link."""
+    from utk_curio.sandbox.isolation import exec_folders
 
-    if not source.is_dir() or target.exists():
-        return False
-    target.parent.mkdir(parents=True, exist_ok=True)
-    staging = target.with_name(f".{target.name}.{uuid.uuid4().hex[:8]}.partial")
     try:
-        shutil.copytree(source, staging, copy_function=media_dirs._link_or_copy, symlinks=False)
-        os.replace(staging, target)
-    finally:
-        if staging.exists():
-            shutil.rmtree(staging, ignore_errors=True)
-    if grant_up_to is not None:
-        for folder in [target, *(path for path in target.rglob("*") if path.is_dir())]:
-            media_dirs.grant_to_child(folder, up_to=grant_up_to)
-    return True
+        folder = source.open_run_folder(name)
+    except (FileNotFoundError, exec_folders.LinkRefused):  # nothing to link
+        return False
+    with folder:
+        return into.link_tree_in(folder, name)
 
 
 def _write_over(path: Path, table) -> None:
@@ -321,6 +328,7 @@ def into_account(source, target_key: str, folders: Iterable[Path]) -> None:
     from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir, user_datasets_dir
     from utk_curio.backend.app.datasets.repositories import index as index_repo
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
+    from utk_curio.sandbox.util.collections import KEPT_MEDIA
 
     data_files = [file for folder in folders for file in _data_files(Path(folder))]
     needs = _needs(data_files)
@@ -329,9 +337,12 @@ def into_account(source, target_key: str, folders: Iterable[Path]) -> None:
     store = user_datasets_dir(target_key)
     store.mkdir(parents=True, exist_ok=True)
     with exclusive_lock(store / _LOCK_NAME, namespace=_LOCK_NAMESPACE, key=target_key):
-        up_to = media_dirs.media_work_root(target_key).parent
-        for name in sorted(needs.folders):
-            _link_folder(source.run_folder(name), media_dirs.derived_root(target_key, kept=name), grant_up_to=up_to)
+        if needs.folders:
+            # The folder of its runs' folders, made and handed to the
+            # execution user as a node finds it, reached following no link.
+            with media_dirs.media_folder(target_key, KEPT_MEDIA, create=True) as kept:
+                for name in sorted(needs.folders):
+                    _link_folder(source, name, kept)
         for dataset_id, wanted in sorted(needs.files.items()):
             held = None if _shared(dataset_id) else source.collection(dataset_id)
             if held is None:
@@ -353,6 +364,7 @@ def publish(publisher_key: str | None, entry: Path) -> None:
     With no publisher, an entry no account's runs made, only the records. It
     replaces what an earlier publish of it kept."""
     from utk_curio.backend.app.datasets.install import media_records
+    from utk_curio.sandbox.isolation import exec_folders
     from utk_curio.sandbox.util.collections import KEPT_MEDIA
 
     data_files = _data_files(entry)
@@ -363,8 +375,10 @@ def publish(publisher_key: str | None, entry: Path) -> None:
     target = companion(entry.name)
     staging = target.with_name(f".{target.name}.{uuid.uuid4().hex[:8]}.partial")
     try:
-        for name in sorted(needs.folders):
-            _link_folder(source.run_folder(name), staging / KEPT_MEDIA / name)
+        if needs.folders:
+            with exec_folders.open_base(staging / KEPT_MEDIA, create=True) as kept:
+                for name in sorted(needs.folders):
+                    _link_folder(source, name, kept)
         for dataset_id, wanted in sorted(needs.files.items()):
             held = None if _shared(dataset_id) else source.collection(dataset_id)
             if held is not None:

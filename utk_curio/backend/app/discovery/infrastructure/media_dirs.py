@@ -326,20 +326,6 @@ def run_folder_beside(media_dir: str | None) -> str | None:
     return str(Path(media_dir).parent / kept_media_name(new_session_id()))
 
 
-def _link_or_copy(source, target):
-    """*target* as a second name of *source*'s file, or a copy of it where
-    the two cannot share one (another filesystem): a run writes its files
-    once, so a link is safe. A copy into another account links a run's files
-    with it (``datasets/install/carry.py``)."""
-    import shutil
-
-    try:
-        os.link(source, target)
-    except OSError:
-        shutil.copy2(source, target)
-    return target
-
-
 def last_written(folder: Path) -> float:
     """When anything in *folder*, or the folder itself, was last written: a
     step writes deep in its folder, which leaves the folder's own time alone."""
@@ -358,22 +344,3 @@ def forget_visitors(user_key: str) -> None:
     import shutil
 
     shutil.rmtree(media_work_root(user_key) / VISITORS, ignore_errors=True)
-
-
-def grant_to_child(path: Path, *, up_to: Path | None = None) -> None:
-    """Hand *path* (and its parents below *up_to*) to the execution user.
-
-    A no-op unless this process is root with an execution user to hand it to,
-    which is exactly the isolated deployment's shape.
-    """
-    uid = _exec_uid()
-    if uid is None:
-        return
-    current = Path(path)
-    stop = Path(up_to) if up_to else current
-    with contextlib.suppress(OSError):
-        while True:
-            os.chown(current, uid, -1)
-            if current == stop or current.parent == current:
-                break
-            current = current.parent
