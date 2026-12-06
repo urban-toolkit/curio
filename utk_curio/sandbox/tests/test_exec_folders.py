@@ -368,6 +368,29 @@ def test_a_work_folder_at_its_mode_is_not_given_it_again(tmp_path, monkeypatch):
         exec_folders.prepare_account(work)
 
 
+def test_a_take_removes_a_file_of_several_names_whoever_its_owner(tree):
+    """A take makes a file of one name this process's own, with no write
+    for group or others, and removes a file of several names, this
+    process's own too, leaving its other name as it was."""
+    folder = tree / "base" / "a" / "b"
+    other = tree / "source" / "other.txt"
+    os.link(folder / "f.txt", other)
+    (folder / "g.txt").write_text("one name", encoding="utf-8")
+    os.chmod(folder / "g.txt", 0o666)
+    before = os.lstat(other)
+
+    with exec_folders.open_base(tree / "base") as base:
+        base.take("a")
+
+    assert sorted(os.listdir(folder)) == ["g.txt"]
+    assert stat.S_IMODE(os.lstat(folder / "g.txt").st_mode) == 0o644
+    after = os.lstat(other)
+    assert (after.st_uid, stat.S_IMODE(after.st_mode), after.st_nlink) == (
+        before.st_uid, stat.S_IMODE(before.st_mode), 1,
+    )
+    assert other.read_text(encoding="utf-8") == "kept"
+
+
 # -- where Python has no descriptor-relative calls ----------------------------
 
 

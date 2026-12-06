@@ -556,8 +556,8 @@ class Folder:
         """Make *name* of this folder, and everything in it, this process's
         own, with no write for group or others, by descriptor: a folder before
         it is listed, then what it holds. A link, anything that is neither a
-        folder nor a regular file, and a file :meth:`open_fd` refuses are
-        removed."""
+        folder nor a regular file, a file :meth:`open_fd` refuses, and a file
+        of several names, whoever's it is, are removed."""
         status = self.stat_entry(name)
         if status is None:
             return
@@ -586,8 +586,12 @@ class Folder:
             self.remove(name)
             return
         try:
+            opened = os.fstat(fd)
+            if opened.st_nlink != 1:
+                self.remove(name)
+                return
             os.fchown(fd, uid, gid)
-            os.fchmod(fd, stat.S_IMODE(os.fstat(fd).st_mode) & ~0o022)
+            os.fchmod(fd, stat.S_IMODE(opened.st_mode) & ~0o022)
         finally:
             os.close(fd)
 
@@ -867,16 +871,15 @@ def pip_folder(shared_data_dir, *, owner=None, group=None) -> tuple[Folder, str]
     return new_folder(tempfile.gettempdir(), "curio-pip-target-", owner=owner, group=group)
 
 
-def take_tree(source: Folder, target_path, *, account=None) -> list:
-    """Move each entry of *source*, a folder the account *account* wrote,
+def take_tree(source: Folder, target_path) -> list:
+    """Move each entry of *source*, a folder the execution account wrote,
     into the folder *target_path*, which only this process writes, by
     descriptor, and make what moved this process's own with no write for
-    group or others (:meth:`Folder.take`), a file of several names only when
-    it is that account's. An entry the target holds already stays as it is,
-    and the one from *source* is left there. Returns the names left."""
+    group or others (:meth:`Folder.take`): a file of several names is
+    removed. An entry the target holds already stays as it is, and the one
+    from *source* is left there. Returns the names left."""
     left = []
     with open_base(target_path, create=True) as target:
-        target.account = account
         for entry in source.entries():
             if target.stat_entry(entry.name) is not None:
                 left.append(entry.name)

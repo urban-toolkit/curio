@@ -1168,8 +1168,9 @@ def _install_into(
     others, by descriptor, following no link (``exec_folders.take_tree``): an
     item *target_dir* already holds stays as it is, as pip's own ``--target``
     leaves it, since pip replaces one only with ``--upgrade``, which Curio
-    never passes, and a link or anything else that is neither a folder nor a
-    regular file is left out. The folder is removed after."""
+    never passes, and a link, a file of several names, or anything else that
+    is neither a folder nor a regular file is left out. The folder is removed
+    after."""
     account = _pip_account()
     if account is None:
         return _install_to_target(deps, target_dir, on_line, no_deps=no_deps)
@@ -1181,7 +1182,7 @@ def _install_into(
     try:
         with folder:
             report = _install_to_target(deps, staging, on_line, no_deps=no_deps)
-            for name in exec_folders.take_tree(folder, target_dir, account=account[0]):
+            for name in exec_folders.take_tree(folder, target_dir):
                 log.warning("%s already exists; left as it is, as pip's --target leaves it",
                             os.path.join(target_dir, name))
         return report
