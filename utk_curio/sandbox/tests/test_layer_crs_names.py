@@ -1,9 +1,12 @@
 """A layer's coordinate system is read from the authority code its
-FeatureCollection names (``crs.properties.name``): ``AUTH:CODE``, such as
-``EPSG:4326``, or its OGC urn, such as ``urn:ogc:def:crs:EPSG::3395`` as
-Autark writes it. A layer that names it any other way is read with no
-coordinate system, as one that names an unknown system already is. An Autark
-raster's grid is read in the coordinate system of its EPSG code.
+FeatureCollection names (``crs.properties.name``), with any white space around
+it: ``AUTH:CODE``, such as ``EPSG:4326``, or a compound one, such as
+``EPSG:4326+5703``; its OGC urn, such as ``urn:ogc:def:crs:EPSG::3395`` as
+Autark writes it, or ``urn:x-ogc:def:crs:EPSG:6.6:4326``; or its OGC URI,
+such as ``http://www.opengis.net/def/crs/EPSG/0/4326``. A layer that names it
+any other way is read with no coordinate system, as one that names an unknown
+system already is. An Autark raster's grid is read in the coordinate system of
+its EPSG code.
 """
 from __future__ import annotations
 
@@ -11,14 +14,29 @@ import copy
 
 import pytest
 
-#: Names a layer's coordinate system is read from.
+#: Names a layer's coordinate system is read from, without the white space
+#: around them.
 CODES = [
     "EPSG:4326",
     "urn:ogc:def:crs:EPSG::3395",
     "urn:ogc:def:crs:EPSG:6.6:4326",
+    "urn:ogc:def:crs:EPSG:4326",
     "OGC:CRS84",
     "urn:ogc:def:crs:OGC:1.3:CRS84",
     "ESRI:102003",
+    "urn:x-ogc:def:crs:EPSG:6.6:4326",
+    "urn:x-ogc:def:crs:EPSG::4326",
+    "urn:x-ogc:def:crs:EPSG:4326",
+    "http://www.opengis.net/def/crs/EPSG/0/4326",
+    "http://www.opengis.net/def/crs/OGC/1.3/CRS84",
+    "https://www.opengis.net/def/crs/EPSG/0/3395",
+    "EPSG:4326+5703",
+    "EPSG:4326+EPSG:5703",
+    "EPSG:4326 ",
+    " EPSG:4326",
+    "EPSG:4326\n",
+    "\turn:ogc:def:crs:EPSG::3395\n",
+    " http://www.opengis.net/def/crs/EPSG/0/4326 ",
 ]
 
 PROJ_STRING = "+proj=longlat +datum=WGS84 +no_defs"
@@ -28,7 +46,15 @@ WKT_4326 = (
 )
 
 #: Names a layer is read with no coordinate system for.
-OTHERS = [PROJ_STRING, WKT_4326, "EPSG:4326 +over", "EPSG:4326 ", "EPSG:4326\n", ""]
+OTHERS = [
+    PROJ_STRING,
+    WKT_4326,
+    "EPSG:4326 +over",
+    "EPSG:4326+",
+    "EPSG:4326+5703+5714",
+    "http://www.opengis.net/def/crs/EPSG/4326",
+    "",
+]
 
 URN_3395 = "urn:ogc:def:crs:EPSG::3395"
 
@@ -71,7 +97,7 @@ def _epsg(crs):
 def test_a_layer_takes_its_coordinate_system_from_an_authority_code(named_by):
     read = {name: named_by(name) for name in CODES + OTHERS}
 
-    assert read == {**{name: name for name in CODES}, **{name: None for name in OTHERS}}
+    assert read == {**{name: name.strip() for name in CODES}, **{name: None for name in OTHERS}}
 
 
 def test_rows_kept_from_a_page_take_their_coordinate_system_from_an_authority_code(workspace):

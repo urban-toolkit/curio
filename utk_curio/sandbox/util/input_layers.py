@@ -101,31 +101,47 @@ def _key_of(item, name: str) -> str:
     return f"{workspace}/{name}" if workspace else name
 
 
-#: A coordinate system's authority code: ``AUTH:CODE`` (``EPSG:4326``,
-#: ``OGC:CRS84``), or its OGC urn, ``urn:ogc:def:crs:AUTH:[version]:CODE``
-#: (``urn:ogc:def:crs:EPSG::3395``).
-_AUTHORITY_CODE = re.compile(
-    r"(?:urn:ogc:def:crs:(?P<urn_authority>[a-z][a-z0-9_]*):[0-9.]*:|(?P<authority>[a-z][a-z0-9_]*):)"
-    r"(?P<code>[a-z0-9_]+)",
-    re.IGNORECASE | re.ASCII,
+_AUTHORITY = r"(?P<authority>[a-z][a-z0-9_]*)"
+_CODE = r"[a-z0-9_]+"
+
+#: The forms a coordinate system's authority code is written in:
+#: ``AUTH:CODE`` (``EPSG:4326``, ``OGC:CRS84``) and a compound one,
+#: ``AUTH:CODE+CODE`` or ``AUTH:CODE+AUTH:CODE`` (``EPSG:4326+5703``); its
+#: OGC urn, ``urn:ogc:def:crs:AUTH:[version]:CODE``
+#: (``urn:ogc:def:crs:EPSG::3395``), also written ``urn:x-ogc:``; and its OGC
+#: URI, ``http://www.opengis.net/def/crs/AUTH/VERSION/CODE``.
+_AUTHORITY_CODES = tuple(
+    re.compile(form, re.IGNORECASE | re.ASCII)
+    for form in (
+        rf"{_AUTHORITY}:(?P<code>{_CODE}(?:\+(?:[a-z][a-z0-9_]*:)?{_CODE})?)",
+        rf"urn:(?:x-)?ogc:def:crs:{_AUTHORITY}:(?:[0-9.]*:)?(?P<code>{_CODE})",
+        rf"https?://www\.opengis\.net/def/crs/{_AUTHORITY}/[0-9.]+/(?P<code>{_CODE})",
+    )
 )
 
 
 def authority_code(name):
-    """``(authority, code)`` when *name* is a coordinate system's authority
-    code, ``AUTH:CODE`` or its OGC urn (:data:`_AUTHORITY_CODE`), else None."""
-    match = _AUTHORITY_CODE.fullmatch(name) if isinstance(name, str) else None
-    return (match["urn_authority"] or match["authority"], match["code"]) if match else None
+    """``(authority, code)`` when *name*, with any white space around it, is
+    a coordinate system's authority code in one of the forms
+    :data:`_AUTHORITY_CODES` lists, else None. A compound code is its two
+    codes, ``4326+5703``."""
+    if not isinstance(name, str):
+        return None
+    for form in _AUTHORITY_CODES:
+        match = form.fullmatch(name.strip())
+        if match:
+            return match["authority"], match["code"]
+    return None
 
 
 def _crs_named_by(fc):
     """The authority code a FeatureCollection names its CRS by
     (``crs.properties.name``, as Autark writes ``urn:ogc:def:crs:EPSG::3395``;
-    :func:`authority_code`), or None."""
+    :func:`authority_code`), without the white space around it, or None."""
     crs = fc.get("crs") if isinstance(fc, dict) else None
     properties = crs.get("properties") if isinstance(crs, dict) else None
     name = properties.get("name") if isinstance(properties, dict) else None
-    return name if authority_code(name) else None
+    return name.strip() if authority_code(name) else None
 
 
 def _frame_of_record(record):
