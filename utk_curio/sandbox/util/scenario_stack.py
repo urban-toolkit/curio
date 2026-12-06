@@ -135,11 +135,25 @@ def _is_column(value) -> bool:
     return isinstance(value, (list, tuple, np.ndarray, pd.Series))
 
 
+def _a_raster(label: str) -> ValueError:
+    """What the stacking says of an input that is a raster."""
+    return ValueError(
+        f"{_INPUTS}: {label} is a raster. A chart compares tables and values; "
+        "compute the numbers to compare from the raster in a node before this one."
+    )
+
+
 def _rows_of(label: str, value):
     """``(kind, frame)``: the rows *value* adds to the stacked table."""
     import pandas as pd
 
-    value = _unwrap(_one_layer(label, value))
+    from utk_curio.sandbox.util.stored_inputs import python_rasters
+
+    value = _one_layer(label, value)
+    if python_rasters(value):
+        # A Python node's raster held by its name, as a Data Pool hands one on.
+        raise _a_raster(label)
+    value = _unwrap(value)
     if value is None:
         raise ValueError(
             f"{_INPUTS}: {label} has no value. Run the node that feeds it, "
@@ -179,10 +193,7 @@ def _rows_of(label: str, value):
             "(one dict per row) or values."
         )
     if _is_raster(value):
-        raise ValueError(
-            f"{_INPUTS}: {label} is a raster. A chart compares tables and values; "
-            "compute the numbers to compare from the raster in a node before this one."
-        )
+        raise _a_raster(label)
     if _is_scalar(value):
         return _VALUE, pd.DataFrame({VALUE_COLUMN: [_plain(value)]})
     raise ValueError(
