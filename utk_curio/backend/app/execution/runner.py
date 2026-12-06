@@ -228,19 +228,30 @@ def _http_exec(endpoint: str, payload: dict) -> dict:
     return body
 
 
-def _resolve_input(spec: WorkflowSpec, node_id: str, outputs: dict) -> tuple[str, str]:
+def _resolve_input(spec: WorkflowSpec, node_id: str, outputs: dict) -> tuple[str | list, str]:
     """Mirror ``process_python_code``'s input resolution (single upstream =
-    direct ref; fan-in = stringified outputs list the worker reads back as a
-    literal)."""
+    direct ref; fan-in = the outputs list itself, which the sandbox takes as
+    it is, as Play sends it). One upstream that hands on a bundle sends the
+    list a pass-through node gathered, or names the output that holds one (a
+    tuple its node returned) by its id, as a file, as Play names a reference
+    to a stored output (``node_exec.parse_input_ref``): the sandbox reads it
+    by its id on every path, and an ``outputs`` wrapper it holds as the list
+    it holds."""
     upstreams = spec.upstream_nodes(node_id)
     if not upstreams:
         return "", ""
     if len(upstreams) == 1:
         up = outputs.get(upstreams[0]) or {}
         if up.get("dataType") == "outputs":
-            return str(up.get("path")), "outputs"
+            path = up.get("path")
+            if isinstance(path, list):
+                return path, "outputs"
+            from utk_curio.backend.app.execution.node_exec import parse_input_ref
+
+            ref = parse_input_ref({"path": path, "dataType": "outputs"})
+            return ref["path"], ref["dataType"]
         return up.get("path", ""), up.get("dataType", "")
-    return str([outputs[uid] for uid in upstreams if uid in outputs]), "outputs"
+    return [outputs[uid] for uid in upstreams if uid in outputs], "outputs"
 
 
 def _picked_values(spec: WorkflowSpec, node, outputs: dict, session_id: str | None) -> dict:

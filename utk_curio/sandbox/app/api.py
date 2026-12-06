@@ -1022,6 +1022,15 @@ def _json_body(result):
         return jsonify(result).get_data()
 
 
+def _node_input(file_path, data_type):
+    """A run's input as the runners take it. A bundled input (``dataType:
+    'outputs'``) the request carries as a list is that list, which no runner
+    then parses as text; any other input is its text, as it always was."""
+    if str(data_type) == 'outputs' and isinstance(file_path, list):
+        return file_path
+    return str(file_path)
+
+
 @app.route('/exec', methods=['POST'])
 @require_sandbox_token
 def exec():
@@ -1127,7 +1136,7 @@ def exec():
             # child's working directory, so node code addressing a file relatively
             # finds it where the in-process path would.
             return run_isolated(
-                code, str(file_path), str(node_type), str(data_type), launch_dir,
+                code, _node_input(file_path, data_type), str(node_type), str(data_type), launch_dir,
                 session_id=session_id, save_dataset=bool(save_dataset),
                 dataset_paths=dataset_paths, user_key=user_key, config=config,
                 secrets=secrets, collections=collections, media_dir=media_dir, models=models,
@@ -1137,7 +1146,7 @@ def exec():
                 **({"model_weights": model_weights} if model_weights else {}),
             )
         return execute_code(
-            code, str(file_path), str(node_type), str(data_type), launch_dir,
+            code, _node_input(file_path, data_type), str(node_type), str(data_type), launch_dir,
             session_id=session_id, save_dataset=bool(save_dataset),
             dataset_paths=dataset_paths, secrets=secrets, collections=collections, media_dir=media_dir,
             models=models, dataset_formats=dataset_formats, package_modules=package_modules,
@@ -1176,7 +1185,7 @@ def exec_js():
 
     def run():
         return execute_js_code(
-            code, str(file_path), str(node_type), str(data_type), launch_dir,
+            code, _node_input(file_path, data_type), str(node_type), str(data_type), launch_dir,
             session_id=session_id, save_dataset=bool(save_dataset), input_slots=input_slots,
             saved_paths=saved_paths,
         )

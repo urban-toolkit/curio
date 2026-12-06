@@ -1,8 +1,8 @@
 """A node's bundled input is read as a literal, never as an expression.
 
 A node with several inputs gets them as one bundled input (``dataType:
-'outputs'``): the list of their references and inline values, which reaches
-the sandbox as text, ``str()`` of that list. The isolated parent
+'outputs'``): the list of their references and inline values, which a caller
+may send as text, ``str()`` of that list. The isolated parent
 (``runner._parse_outputs_refs``), the in-process worker (``execute_code``) and
 the JavaScript path (``/execJs``) read that text as the Python literal it is.
 Text that is not a literal is refused: the node fails with one clear message,
