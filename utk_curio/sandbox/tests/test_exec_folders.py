@@ -316,6 +316,58 @@ def test_a_folder_made_with_no_mode_is_0755_whatever_the_creation_mask(tmp_path,
     assert stat.S_IMODE(os.stat(tmp_path / "made" / "new").st_mode) == 0o755
 
 
+def test_a_folder_made_for_an_account_gets_its_mode_before_it_is_handed_over(tmp_path, monkeypatch):
+    """A folder the module makes and hands to an account is given its mode
+    while it is still this process's, then handed over, so setting the mode
+    needs no right over a folder this process does not own."""
+    owners = {}
+    real_fchmod = os.fchmod
+
+    def hand_over(fd, uid, _gid):
+        status = os.fstat(fd)
+        owners[status.st_dev, status.st_ino] = uid
+
+    def set_mode(fd, mode):
+        status = os.fstat(fd)
+        if owners.get((status.st_dev, status.st_ino), os.geteuid()) != os.geteuid():
+            raise PermissionError(errno.EPERM, "Operation not permitted")
+        real_fchmod(fd, mode)
+
+    monkeypatch.setattr(os, "fchown", hand_over)
+    monkeypatch.setattr(os, "fchmod", set_mode)
+    with exec_folders.open_base(tmp_path) as base:
+        base.account = NOBODY
+        with base.child("work", create=True, mode=0o700, owner=NOBODY):
+            pass
+
+    made = os.stat(tmp_path / "work")
+    assert stat.S_IMODE(made.st_mode) == 0o700
+    assert owners == {(made.st_dev, made.st_ino): NOBODY}
+
+
+def test_a_work_folder_at_its_mode_is_not_given_it_again(tmp_path, monkeypatch):
+    """A run's work folder that is ``0700`` already is not given its mode
+    again, which would need a right over a folder this process does not
+    own; one at another mode that cannot be given it fails the run, naming
+    the folder, where node code runs confined."""
+    scratch = tmp_path / "exec-scratch"
+    work = scratch / "users" / "7"
+    work.mkdir(parents=True)
+    for folder, mode in ((scratch, 0o711), (scratch / "users", 0o711), (work, 0o700)):
+        os.chmod(folder, mode)
+
+    def refused(_fd, _mode):
+        raise PermissionError(errno.EPERM, "Operation not permitted")
+
+    monkeypatch.setattr(exec_folders, "confined_uid", lambda: NOBODY)
+    monkeypatch.setattr(os, "fchmod", refused)
+
+    assert exec_folders.prepare_account(work) == str(work)
+    os.chmod(work, 0o755)
+    with pytest.raises(OSError, match=re.escape(f"cannot set the mode of {work}")):
+        exec_folders.prepare_account(work)
+
+
 # -- where Python has no descriptor-relative calls ----------------------------
 
 

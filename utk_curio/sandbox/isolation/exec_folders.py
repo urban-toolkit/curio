@@ -283,10 +283,11 @@ class Folder:
 
     def child(self, name, *, create=False, mode=None, owner=_SAME, group=_SAME) -> "Folder":
         """The folder *name* in this one. With *create*, made when it is not
-        there, handed to *owner* and *group* (this folder's by default), at
-        *mode*, ``0755`` when none is given, whatever the creation mask. A
-        link, anything that is not a folder, and a folder on another
-        filesystem raise :class:`LinkRefused`."""
+        there, at *mode*, ``0755`` when none is given, whatever the creation
+        mask where the platform has descriptor-relative calls, then handed to
+        *owner* and *group* (this folder's by default). A link, anything that
+        is not a folder, and a folder on another filesystem raise
+        :class:`LinkRefused`."""
         name = plain_name(name)
         owner = self.owner if owner is _SAME else owner
         group = self.group if group is _SAME else group
@@ -308,8 +309,8 @@ class Folder:
         fd = self._open_folder(name)
         if made:
             try:
-                self._hand_over(fd, owner, group)
                 _set_mode(fd, mode, self.at(name), strict=self.account is not None)
+                self._hand_over(fd, owner, group)
             except OSError:
                 os.close(fd)
                 raise
@@ -777,8 +778,9 @@ def prepare_account(path, *, owner=None, docs=None) -> str:
     ``docs`` link to *docs*, all by descriptor. A link, or anything else that
     is not a folder, where the folder belongs is removed and a folder made in
     its place. A ``docs`` of the account's own that is not a link is left as
-    it is. Where an execution account is set, a mode that cannot be set
-    raises an ``OSError`` that names the folder. Returns *path*."""
+    it is. The folder is given its mode only when it has another: where an
+    execution account is set, a mode that cannot be set then raises an
+    ``OSError`` that names the folder. Returns *path*."""
     path = os.fspath(path)
     users_path, key = os.path.split(os.path.abspath(path))
     if os.path.basename(users_path) != USERS:
@@ -791,7 +793,8 @@ def prepare_account(path, *, owner=None, docs=None) -> str:
             work = users.child(key, create=True, mode=0o700, owner=owner)
         with work:
             if work.fd is not None:
-                _set_mode(work.fd, 0o700, work.path, strict=users.account is not None)
+                if stat.S_IMODE(os.fstat(work.fd).st_mode) != 0o700:
+                    _set_mode(work.fd, 0o700, work.path, strict=users.account is not None)
                 if owner is not None and owner != os.geteuid():
                     with contextlib.suppress(OSError):  # stays the server's
                         os.fchown(work.fd, owner, -1)

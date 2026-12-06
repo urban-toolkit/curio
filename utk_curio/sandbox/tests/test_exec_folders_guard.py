@@ -258,7 +258,7 @@ MODULE_CALLS = {
     "open_regular_file": {"open": 1},
     "open_regular_file.regular_only": {"os.fstat": 1, "os.open": 1},
     "pip_folder": {"tempfile.gettempdir": 1},
-    "prepare_account": {"os.fchown": 1},
+    "prepare_account": {"os.fchown": 1, "os.fstat": 1},
     "prepare_holders": {"os.makedirs": 1},
     "regular_file": {"os.lstat": 1},
     "users_folder": {"os.fstat": 1},
