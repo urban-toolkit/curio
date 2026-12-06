@@ -189,7 +189,8 @@ EXEC_ACCOUNT = "curio-exec"
 #: notes in ``forks.log`` the read its request asks for, None for a node run.
 #: While ``gate`` names a count, a read's child waits, before it reads, until
 #: that many reads are in their children, for up to 20 s, and then notes in
-#: its file in ``gate.in`` how many it saw.
+#: its file in ``gate.in`` how many it saw. Its children also know a read of
+#: the kind ``probe``, which answers the process it ran in, ``{"pid": ...}``.
 _READS_PRELUDE = """
 import json as _json
 import os as _os
@@ -227,6 +228,19 @@ def _noted_main(request, *args, **kwargs):
 
 
 _child.main = _noted_main
+
+
+def _probe(values, options, folder):
+    return {{"pid": _os.getpid()}}, []
+
+
+try:
+    from utk_curio.sandbox.reads import kinds as _kinds
+except ImportError:
+    # A checkout without the reader has no kinds to add to.
+    _kinds = None
+if _kinds is not None:
+    _kinds.KINDS["probe"] = _probe
 """
 
 

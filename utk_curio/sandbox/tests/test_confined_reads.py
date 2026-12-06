@@ -6,6 +6,11 @@ Each test takes a sandbox whose isolation is on (``read_children`` in
 conftest.py), whose zygote notes what each child it forks reads. Nothing this
 change adds is imported before a test reads, so a checkout without it fails
 each test on its own.
+
+The last three test the reader itself (``sandbox/reads``): a read runs its
+kind's function in a child and in the server's own process alike, and a
+sandbox whose isolation is on opens no raster itself, nor lets a route open
+one. The last marks the sandbox's isolation on without a zygote.
 """
 from __future__ import annotations
 
@@ -202,3 +207,79 @@ def test_get_describes_a_raster_from_a_child(read_children):
         },
     }
     assert read_children.reads() == ["artifact.envelope"], "no child described the raster"
+
+
+def test_every_read_kind_runs_the_same_function_in_a_child_and_in_process(read_children, monkeypatch):
+    """A read runs the function ``kinds.KINDS`` names for its kind both
+    ways: in a child the zygote forks when it is given the isolation, and in
+    this process when it is not. The kind ``probe`` answers the process it
+    ran in; the suite's zygote knows it too (conftest.py)."""
+    from utk_curio.sandbox import reads
+    from utk_curio.sandbox.reads import kinds
+
+    monkeypatch.setitem(kinds.KINDS, "probe", lambda values, options, folder: ({"pid": os.getpid()}, []))
+
+    in_a_child = reads.read("probe", [], isolation=read_children.config)
+    here = reads.read("probe", [])
+    try:
+        assert read_children.reads() == ["probe"], "no child made the read"
+        assert isinstance(in_a_child.json.get("pid"), int), in_a_child.json
+        assert in_a_child.json["pid"] != os.getpid(), "the read was made in this process"
+        assert here.json == {"pid": os.getpid()}
+        assert in_a_child.files == here.files == []
+    finally:
+        in_a_child.close()
+        here.close()
+
+
+def test_a_server_with_isolation_on_opens_no_raster_itself(read_children):
+    """With its isolation on, the sandbox's own opening of a raster is
+    refused (``geo_open.ReadInAChild``), while the read ``artifact.raster``
+    serves the raster's cells from a child."""
+    from utk_curio.sandbox import reads
+    from utk_curio.sandbox.reads import geo_open
+
+    path = _cells_tif(read_children.folder / "cells.tif")
+    art_id = _stored(path)
+
+    with pytest.raises(geo_open.ReadInAChild):
+        geo_open.raster(str(path))
+    result = reads.read(
+        "artifact.raster", [reads.artifact(art_id)], {"name": art_id}, isolation=read_children.config,
+    )
+    try:
+        with result.open(reads.RASTER_FILE) as handle:
+            payload = handle.read()
+    finally:
+        result.close()
+
+    assert _cells(payload) == [[CELL] * 4] * 3
+    assert read_children.reads() == ["artifact.raster"], "no child read the raster"
+
+
+def test_a_route_that_would_open_a_raster_itself_answers_an_error(monkeypatch, tmp_path):
+    """Every route of the sandbox answers 500 ``read-in-a-child``, and opens
+    nothing, when it reaches a raster's opening outside ``reads.read`` while
+    the sandbox's isolation is on."""
+    from utk_curio.sandbox.app import api
+    from utk_curio.sandbox.reads import geo_open
+
+    answering = api._no_read_made_here(lambda: None).__code__
+    routes = {
+        endpoint: view for endpoint, view in api.app.view_functions.items()
+        if getattr(view, "__module__", None) == api.__name__
+    }
+    assert {"get_artifact", "get_raster"} <= set(routes), sorted(routes)
+    unanswered = sorted(endpoint for endpoint, view in routes.items() if view.__code__ is not answering)
+    assert unanswered == [], f"routes that would open a raster themselves: {unanswered}"
+
+    path = _cells_tif(tmp_path / "cells.tif")
+    monkeypatch.setattr(api, "_isolation_state", ("isolation", "on"))
+    opened = []
+    view = api._no_read_made_here(lambda: opened.append(geo_open.raster(str(path))))
+    with api.app.test_request_context("/a-route"):
+        response, status = view()
+
+    assert status == 500
+    assert response.get_json()["error"] == "read-in-a-child"
+    assert opened == []
