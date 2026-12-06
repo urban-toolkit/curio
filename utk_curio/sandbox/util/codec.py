@@ -1092,25 +1092,36 @@ def _resettable_levels(schema, key, fields, levels):
     return [] if empty is None else _made_columns(empty, levels)
 
 
-#: ``(schema, table)``: the schema :func:`_empty_frame` read last, and its
-#: answer, so the names of a file's columns and its levels read the table
-#: once.
-_LAST_EMPTY_FRAME = (None, None)
+class _LastEmptyFrame:
+    """The schema :func:`_empty_frame` read last, and its answer, so the
+    names of a file's columns and of its levels read the table once. Both
+    are one tuple, ``last``, swapped whole, so a thread that reads it gets a
+    schema with that schema's own answer. The schema is the key itself,
+    compared by ``is``: the tuple holds it, so no other schema takes its id,
+    and its metadata, the ``pandas`` key among it, is part of it."""
+
+    def __init__(self):
+        self.last = (None, None)
+
+
+_EMPTY_FRAMES = _LastEmptyFrame()
 
 
 def _empty_frame(schema):
     """The table with no rows that pyarrow reads from a file whose Arrow
     schema is *schema*, or None when it cannot read its ``pandas`` key.
-    Its callers ask it of its columns alone."""
-    global _LAST_EMPTY_FRAME
-    last_schema, last = _LAST_EMPTY_FRAME
+    The same table goes to each caller that asks of the same schema
+    (:class:`_LastEmptyFrame`), so no caller changes it: they ask it of its
+    column labels, and :func:`_made_columns` of its index too, through
+    ``nlevels`` and ``reset_index()``, which makes a new table."""
+    last_schema, last = _EMPTY_FRAMES.last
     if last_schema is schema:
         return last
     try:
         empty = schema.empty_table().to_pandas()
     except Exception:  # noqa: BLE001 - pyarrow cannot read the key: no table to ask
         empty = None
-    _LAST_EMPTY_FRAME = (schema, empty)
+    _EMPTY_FRAMES.last = (schema, empty)
     return empty
 
 
