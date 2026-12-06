@@ -196,6 +196,42 @@ class TestApplyAndReport(unittest.TestCase):
                     [finding for finding in findings if os.path.realpath(curio) in finding], findings,
                 )
 
+    @posix_only
+    def test_a_link_where_exec_scratch_belongs_is_not_followed(self):
+        """The start makes ``exec-scratch`` and the folders in it from
+        ``.curio``, by descriptor: where a link stands in place of
+        ``exec-scratch``, the folder it leads to is left as it was, and the
+        start is refused with a finding that names ``exec-scratch``."""
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = os.path.realpath(tmp)
+            launch = os.path.join(tmp, "launch")
+            curio = os.path.join(launch, ".curio")
+            shared = os.path.join(curio, "data")
+            os.makedirs(shared)
+            for folder in (launch, curio, shared):
+                os.chmod(folder, 0o755)
+            elsewhere = os.path.join(tmp, "elsewhere")
+            os.mkdir(elsewhere)
+            with open(os.path.join(elsewhere, "file"), "wb") as handle:
+                handle.write(b"elsewhere")
+            os.chmod(elsewhere, 0o750)
+            os.symlink(elsewhere, os.path.join(curio, "exec-scratch"))
+
+            def described():
+                status = os.lstat(elsewhere)
+                return stat.S_IMODE(status.st_mode), status.st_uid, status.st_gid, sorted(os.listdir(elsewhere))
+
+            before = described()
+
+            findings, fatal = hardening.apply_and_report(launch, shared, uid=4242, gid=4242, hosted=False)
+
+            self.assertEqual(described(), before, "the start changed the folder the link leads to")
+            self.assertTrue(fatal, findings)
+            scratch = os.path.join(curio, "exec-scratch")
+            self.assertTrue([finding for finding in findings if scratch in finding], findings)
+
 
 class TestTheModelWeightsAreNeverWritableByNodeCode(unittest.TestCase):
     """The folder ``--model-weights-dir`` names, where the server downloads
