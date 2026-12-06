@@ -35,11 +35,13 @@ it for the days a kept output lives when nothing ever named it
 from __future__ import annotations
 
 import contextlib
+import errno
 import hashlib
 import os
+import stat
 from pathlib import Path
 
-from utk_curio.backend.app.common.safe_paths import validate_component
+from utk_curio.backend.app.common.safe_paths import PathTraversalError, validate_component
 from utk_curio.backend.app.common.user_storage import user_key_segment, users_base
 
 
@@ -215,10 +217,58 @@ def media_folder(user_key: str, *parts: str, create: bool = False):
         return account.reach(names, create=create)
 
 
+def media_file_status(user_key: str, *names: str) -> os.stat_result | None:
+    """The status of the file *names*, its folders then its name, below
+    *user_key*'s media folder, read by descriptor without following a link
+    (:func:`media_folder`), when it is a regular file there; None when it is
+    not there, is anything else, or is not reached without following one."""
+    from utk_curio.sandbox.isolation import exec_folders
+
+    *folders, name = names
+    try:
+        with media_folder(user_key, *folders) as folder:
+            status = folder.stat(name)
+    except (FileNotFoundError, NotADirectoryError, exec_folders.LinkRefused, PathTraversalError):
+        return None
+    return status if status is not None and stat.S_ISREG(status.st_mode) else None
+
+
+def open_media_file(user_key: str, *names: str):
+    """The file *names*, its folders then its name, below *user_key*'s
+    media folder, open to read as a binary file: reached by descriptor,
+    following no link, and only a regular file of the execution user's or
+    one with a single name (``exec_folders.Folder.open``). Anything else
+    raises FileNotFoundError, as a file that is not there does."""
+    from utk_curio.sandbox.isolation import exec_folders
+
+    *folders, name = names
+    try:
+        with media_folder(user_key, *folders) as folder:
+            return folder.open_file(name)
+    except (NotADirectoryError, exec_folders.LinkRefused, exec_folders.NotARegularFile,
+            PathTraversalError) as refused:
+        raise FileNotFoundError(errno.ENOENT, f"no file {'/'.join(names)} in a media folder") from refused
+
+
 #: In the shared guest account's media folder: a folder of each hosted
 #: guest's own, holding the folders of the runs that serve them
 #: (:func:`derived_root`).
 VISITORS = "visitors"
+
+
+def derived_names(visitor: str | None = None, *, kept: str) -> tuple[str, ...]:
+    """The folders below a media folder that lead to one run's own folder
+    (:func:`derived_root`): ``kept/<kept>``, or, for a run that serves the
+    hosted guest *visitor*, ``visitors/<visitor>/kept/<kept>``. *kept* is
+    the folder's name (:func:`kept_media_name`); a name of any other shape
+    raises ValueError."""
+    from utk_curio.sandbox.util.collections import KEPT_MEDIA, KEPT_NAME_RE
+
+    if not isinstance(kept, str) or not KEPT_NAME_RE.match(kept):
+        raise ValueError("not the name of a run's folder")
+    if visitor:
+        return (VISITORS, validate_component(visitor, field="visitor"), KEPT_MEDIA, kept)
+    return (KEPT_MEDIA, kept)
 
 
 def derived_root(user_key: str, visitor: str | None = None, *, kept: str) -> Path:
@@ -227,17 +277,10 @@ def derived_root(user_key: str, visitor: str | None = None, *, kept: str) -> Pat
     *user_key*'s media folder, or in *visitor*'s own folder in it,
     ``<media>/visitors/<visitor>/kept/<kept>/``, for a run that serves a
     hosted guest, named as ``visitor_copies.visitor_of`` names them, never by
-    the sign-in. *kept* is the folder's name (:func:`kept_media_name`); a name
-    of any other shape raises ValueError. A node makes the folder as it writes
+    the sign-in (:func:`derived_names`). A node makes the folder as it writes
     there, so under isolation it is the execution user's."""
-    from utk_curio.sandbox.util.collections import KEPT_MEDIA, KEPT_NAME_RE
-
-    if not isinstance(kept, str) or not KEPT_NAME_RE.match(kept):
-        raise ValueError("not the name of a run's folder")
-    root = media_work_root(user_key)
-    if visitor:
-        root = root / VISITORS / validate_component(visitor, field="visitor")
-    return root / KEPT_MEDIA / kept
+    names = derived_names(visitor, kept=kept)
+    return media_work_root(user_key).joinpath(*names)
 
 
 def kept_media_name(session_id: str) -> str:
