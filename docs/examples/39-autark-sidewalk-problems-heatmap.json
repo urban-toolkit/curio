@@ -56,7 +56,7 @@
         "type": "curio.builtin/autk-grammar",
         "x": 1935,
         "y": 0,
-        "content": "{\n  \"map\": {\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"problems\",\n        \"getFnv\": \"count.input_0\",\n        \"colorMapInterpolator\": \"interpolateReds\",\n        \"title\": \"Problem labels within about 100 m\"\n      },\n      {\n        \"dataRef\": \"loop_roads\",\n        \"color\": \"#4d4d4d\",\n        \"title\": \"Roads\"\n      }\n    ],\n    \"showUi\": {\n      \"legend\": false\n    }\n  }\n}",
+        "content": "{\n  \"map\": {\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"problems\",\n        \"getFnv\": \"count.input_0\",\n        \"colorMapInterpolator\": \"interpolateReds\",\n        \"title\": \"Problem labels within about 100 m\"\n      },\n      {\n        \"dataRef\": \"loop_roads\",\n        \"color\": \"#4d4d4d\",\n        \"title\": \"Roads\"\n      }\n    ]\n  }\n}",
         "out": "DEFAULT",
         "in": "DEFAULT",
         "goal": "Draw the heatmap's counts under the Loop's roads.",

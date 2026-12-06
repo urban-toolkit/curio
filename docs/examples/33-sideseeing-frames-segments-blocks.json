@@ -349,7 +349,7 @@
         "y": 430,
         "width": 759,
         "height": 640,
-        "content": "{\n  \"map\": {\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"[!! input_1:table_osm_surface !!]\"\n      },\n      {\n        \"dataRef\": \"[!! input_1:table_osm_roads !!]\"\n      },\n      {\n        \"dataRef\": \"[!! input_1:table_osm_buildings !!]\"\n      },\n      {\n        \"dataRef\": \"[!! input_0 !!]\",\n        \"getFnv\": \"curb_cut_pct\",\n        \"getFnvType\": \"quantitative\",\n        \"defaultFnv\": 0,\n        \"isPick\": true,\n        \"isColorMap\": true,\n        \"pointSize\": 4,\n        \"title\": \"Curb cut (% of the frame)\"\n      }\n    ],\n    \"showUi\": {\n      \"legend\": false\n    }\n  }\n}",
+        "content": "{\n  \"map\": {\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"[!! input_1:table_osm_surface !!]\"\n      },\n      {\n        \"dataRef\": \"[!! input_1:table_osm_roads !!]\"\n      },\n      {\n        \"dataRef\": \"[!! input_1:table_osm_buildings !!]\"\n      },\n      {\n        \"dataRef\": \"[!! input_0 !!]\",\n        \"getFnv\": \"curb_cut_pct\",\n        \"getFnvType\": \"quantitative\",\n        \"defaultFnv\": 0,\n        \"isPick\": true,\n        \"isColorMap\": true,\n        \"pointSize\": 4,\n        \"title\": \"Curb cut (% of the frame)\"\n      }\n    ]\n  }\n}",
         "out": "DEFAULT",
         "in": "DEFAULT",
         "goal": "Map the frames on the walk, colored by how much of each a curb cut covers.",

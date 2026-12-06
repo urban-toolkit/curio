@@ -6916,10 +6916,6 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[maps that hide their legend or their layer menu alone, of autk-grammar 5.7.2]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
-      },
-      {
-        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_the_loops_problem_labels_are_binned_drawn_and_listed_by_cell",
-        "document": "docs/examples/39-autark-sidewalk-problems-heatmap.json"
       }
     ],
     "map[].showUi.legend": [
@@ -6930,10 +6926,6 @@
       {
         "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[maps that hide their legend or their layer menu alone, of autk-grammar 5.7.2]",
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
-      },
-      {
-        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_the_loops_problem_labels_are_binned_drawn_and_listed_by_cell",
-        "document": "docs/examples/39-autark-sidewalk-problems-heatmap.json"
       }
     ],
     "map[].showUi.menu": [

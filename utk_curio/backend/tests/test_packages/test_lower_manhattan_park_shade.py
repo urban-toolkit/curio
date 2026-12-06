@@ -240,7 +240,7 @@ def _map(get_fnv, interpolator, color_range, title, *, quantitative=False, cente
     if center is not None:
         layer["colorMapCenter"] = center
     layer["title"] = title
-    return {"map": {"layerRefs": [layer], "showUi": {"legend": False}}}
+    return {"map": {"layerRefs": [layer]}}
 
 
 def _dataflow() -> dict:
