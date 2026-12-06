@@ -208,9 +208,9 @@ class TestPreparingIt(unittest.TestCase):
 
     @posix_only
     def test_a_work_folder_that_is_a_link_is_not_followed(self):
-        """A link where an account's work folder belongs is moved aside and a
-        work folder made in its place: the folder the link leads to keeps its
-        mode and its owner, and gets no ``docs``."""
+        """A link where an account's work folder belongs is removed and a
+        work folder made in its place: the folder the link leads to is left
+        as it was, and gets no ``docs``."""
         import tempfile
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -233,6 +233,7 @@ class TestPreparingIt(unittest.TestCase):
             self.assertFalse(os.path.islink(path))
             self.assertEqual(stat.S_IMODE(os.lstat(path).st_mode), 0o700)
             self.assertTrue(os.path.islink(os.path.join(path, "docs")))
+            self.assertEqual(os.listdir(os.path.dirname(path)), ["7"], "the link was kept beside the work folder")
 
 
 if __name__ == "__main__":

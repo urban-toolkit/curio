@@ -232,6 +232,33 @@ class TestApplyAndReport(unittest.TestCase):
             scratch = os.path.join(curio, "exec-scratch")
             self.assertTrue([finding for finding in findings if scratch in finding], findings)
 
+    @posix_only
+    def test_a_mode_the_start_cannot_set_refuses_it_and_names_the_folder(self):
+        """With an execution account set, a folder that holds the accounts'
+        work folders or libraries and cannot be given its mode refuses the
+        start, hosted or not, with a finding that names the folder, and
+        nothing is raised."""
+        import errno
+        import tempfile
+
+        def refused(_fd, _mode):
+            raise PermissionError(errno.EPERM, "Operation not permitted")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = os.path.realpath(tmp)
+            curio = os.path.join(tmp, ".curio")
+            shared = os.path.join(curio, "data")
+            os.makedirs(shared)
+            for folder in (curio, shared):
+                os.chmod(folder, 0o755)
+
+            with unittest.mock.patch.object(os, "fchmod", refused):
+                findings, fatal = hardening.apply_and_report(tmp, shared, uid=4242, gid=4242, hosted=False)
+
+        self.assertTrue(fatal, findings)
+        scratch = os.path.join(curio, "exec-scratch")
+        self.assertTrue([finding for finding in findings if scratch in finding], findings)
+
 
 class TestTheModelWeightsAreNeverWritableByNodeCode(unittest.TestCase):
     """The folder ``--model-weights-dir`` names, where the server downloads

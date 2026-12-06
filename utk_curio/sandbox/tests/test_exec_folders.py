@@ -1,10 +1,12 @@
 """The module that reaches the folders node code writes
 (``isolation/exec_folders.py``): each operation walks by descriptor from its
 base and follows no link, opens only a regular file of the folder's account
-or of one name, and never waits on a named pipe."""
+or of one name, and never waits on a named pipe; where Python has no
+descriptor-relative calls, each works by path."""
 
 from __future__ import annotations
 
+import errno
 import io
 import os
 import re
@@ -98,7 +100,7 @@ def _link_a_tree_in(folder, tree):
 
 OPERATIONS = {
     "make-a-folder": _make_a_folder,
-    "open-a-file": _in_b(lambda folder, _tree: os.close(folder.open("f.txt"))),
+    "open-a-file": _in_b(lambda folder, _tree: os.close(folder.open_fd("f.txt"))),
     "create-a-file": _in_b(lambda folder, _tree: os.close(folder.create("g.txt"))),
     "copy-in": _in_b(lambda folder, _tree: folder.copy_in(io.BytesIO(b"copied"), "h.txt")),
     "link-in": _in_b(_link_in),
@@ -172,7 +174,7 @@ def test_a_fifo_is_neither_opened_nor_waited_on(tree):
         refused = []
         with exec_folders.open_base(tree / "base") as base, base.reach(["a", "b"]) as folder:
             calls = (
-                lambda: folder.open("pipe"),
+                lambda: folder.open_fd("pipe"),
                 lambda: folder.open_file("pipe"),
                 lambda: folder.child("pipe"),
                 lambda: folder.link_in(folder, "pipe", "second"),
@@ -278,10 +280,10 @@ def test_a_hard_link_to_a_file_the_account_does_not_own_is_refused(tree):
     with exec_folders.open_base(folder_path) as folder:
         folder.account = NOBODY
         with pytest.raises(exec_folders.NotARegularFile):
-            folder.open("second.txt")
-        os.close(folder.open("f.txt"))
+            folder.open_fd("second.txt")
+        os.close(folder.open_fd("f.txt"))
         folder.account = os.stat(folder_path / "second.txt").st_uid
-        os.close(folder.open("second.txt"))
+        os.close(folder.open_fd("second.txt"))
 
 
 def test_isolation_off_runs_the_same_functions(tree, monkeypatch):
@@ -297,3 +299,148 @@ def test_isolation_off_runs_the_same_functions(tree, monkeypatch):
             base.reach(["a", "c", "b"])
     assert (tree / "base" / "a" / "b" / "new" / "x.txt").is_file()
     assert sorted(os.listdir(tree / "canary" / "a" / "b")) == ["f.txt"]
+
+
+@pytest.mark.parametrize("mask", [0o000, 0o077], ids=["umask-000", "umask-077"])
+def test_a_folder_made_with_no_mode_is_0755_whatever_the_creation_mask(tmp_path, mask):
+    """A folder the module makes with no mode given, a base or a folder in
+    one, is ``0755`` whatever the creation mask."""
+    previous = os.umask(mask)
+    try:
+        with exec_folders.open_base(tmp_path / "made", create=True) as base, base.child("new", create=True):
+            pass
+    finally:
+        os.umask(previous)
+
+    assert stat.S_IMODE(os.stat(tmp_path / "made").st_mode) == 0o755
+    assert stat.S_IMODE(os.stat(tmp_path / "made" / "new").st_mode) == 0o755
+
+
+# -- where Python has no descriptor-relative calls ----------------------------
+
+
+def _held(path) -> bool:
+    """Whether this process holds a descriptor of the file *path*."""
+    wanted = os.stat(path)
+    listing = "/proc/self/fd" if os.path.isdir("/proc/self/fd") else "/dev/fd"
+    for name in os.listdir(listing):
+        try:
+            status = os.fstat(int(name))
+        except (OSError, ValueError):
+            continue  # closed since it was listed
+        if stat.S_ISREG(status.st_mode) and (status.st_dev, status.st_ino) == (wanted.st_dev, wanted.st_ino):
+            return True
+    return False
+
+
+def _replace_as_windows(monkeypatch):
+    """``os.replace`` by path as Windows does it: a file this process holds
+    open is not renamed."""
+    real = os.replace
+
+    def replace(source, target, *args, **kwargs):
+        if "src_dir_fd" not in kwargs and os.path.isfile(source) and _held(source):
+            raise PermissionError(errno.EACCES, "the file is open in this process", os.fspath(source))
+        return real(source, target, *args, **kwargs)
+
+    monkeypatch.setattr(os, "replace", replace)
+
+
+def _same_file(first, second) -> bool:
+    one, other = os.stat(first), os.stat(second)
+    return (one.st_dev, one.st_ino) == (other.st_dev, other.st_ino)
+
+
+def _made_by_path(folder, tree):
+    with folder.child("new", create=True) as made:
+        assert made.fd is None
+    assert (tree / "base" / "a" / "b" / "new").is_dir()
+
+
+def _opened(folder, _tree):
+    with folder.open_file("f.txt") as handle:
+        assert handle.read() == b"kept"
+    fd = folder.open_fd("f.txt")
+    try:
+        assert os.read(fd, 4) == b"kept"
+    finally:
+        os.close(fd)
+
+
+def _created(folder, tree):
+    with os.fdopen(folder.create("g.txt"), "wb") as handle:
+        handle.write(b"made")
+    assert folder.stat_entry("g.txt").st_size == 4
+    assert folder.stat_entry("missing") is None
+    folder.rename_entry("g.txt", folder, "g2.txt")
+    assert (tree / "base" / "a" / "b" / "g2.txt").read_bytes() == b"made"
+    assert [entry.name for entry in folder.entries()] == ["f.txt", "g2.txt"]
+
+
+def _copied_in(folder, tree):
+    folder.copy_in(io.BytesIO(b"copied"), "h.txt")
+    assert (tree / "base" / "a" / "b" / "h.txt").read_bytes() == b"copied"
+    assert not os.path.lexists(tree / "base" / "a" / "b" / "h.txt.part")
+
+
+def _linked_in(folder, tree):
+    with exec_folders.open_base(tree / "source") as source:
+        folder.link_in(source, "s.txt", "s.txt")
+        assert folder.link_tree_in(source, "tree")
+    assert _same_file(tree / "base" / "a" / "b" / "s.txt", tree / "source" / "s.txt")
+    assert _same_file(tree / "base" / "a" / "b" / "tree" / "s.txt", tree / "source" / "s.txt")
+
+
+def _moved_in(folder, tree):
+    folder.move_in(tree / "server.txt", "m.txt")
+    assert (tree / "base" / "a" / "b" / "m.txt").read_bytes() == b"server"
+    assert not os.path.lexists(tree / "server.txt")
+
+
+def _removed(folder, tree):
+    folder.remove("f.txt")
+    assert not os.path.lexists(tree / "base" / "a" / "b" / "f.txt")
+    with exec_folders.open_base(tree / "base") as base:
+        base.take("a")
+        base.remove("a")
+    assert not os.path.lexists(tree / "base" / "a")
+
+
+def _bases(_folder, tree):
+    scratch = exec_folders.prepare_holders(tree / "curio" / "data")
+    assert os.path.isdir(scratch)
+    assert os.path.isdir(exec_folders.prepare_account(os.path.join(scratch, "users", "7")))
+    pips, path = exec_folders.new_folder(scratch, "pip-")
+    with pips:
+        with open(os.path.join(path, "lib.py"), "w", encoding="utf-8") as handle:
+            handle.write("lib")
+        assert exec_folders.take_tree(pips, tree / "libraries") == []
+    assert (tree / "libraries" / "lib.py").read_text(encoding="utf-8") == "lib"
+
+
+#: Each operation's plain case, in ``base/a/b`` opened by path.
+BY_PATH = {
+    "make-a-folder": _made_by_path,
+    "open-a-file": _opened,
+    "create-stat-rename-list": _created,
+    "copy-in": _copied_in,
+    "link-in": _linked_in,
+    "move-in": _moved_in,
+    "remove-and-take": _removed,
+    "bases": _bases,
+}
+
+
+@pytest.mark.parametrize("operation", list(BY_PATH))
+def test_every_operation_works_by_path_where_there_are_no_descriptor_calls(tree, monkeypatch, operation):
+    """Where Python has no descriptor-relative calls, as on Windows, each
+    operation works by path: a second name is made where the folders allow
+    one, and a file is renamed with no descriptor of it open, as Windows
+    does not rename a file this process holds open."""
+    monkeypatch.setenv("CURIO_ISOLATION", "off")
+    monkeypatch.setattr(exec_folders, "BY_DESCRIPTOR", False)
+    _replace_as_windows(monkeypatch)
+
+    with exec_folders.open_base(tree / "base") as base, base.reach(["a", "b"]) as folder:
+        assert (base.fd, folder.fd) == (None, None)
+        BY_PATH[operation](folder, tree)
