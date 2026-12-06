@@ -15,8 +15,9 @@ the chip names one by its key, ``<workspace>/<name>``
 workspace). What an input may carry:
 
 - the layer array an Autark node with a data section hands on: a list of
-  ``{name, type, geojson}``, its features in the coordinate system the
-  FeatureCollection names; the layer comes back as a GeoDataFrame in it;
+  ``{name, type, geojson}``, its features in the coordinate system whose
+  authority code the FeatureCollection names; the layer comes back as a
+  GeoDataFrame in it;
 - the layers an Autark compute step hands on together, an ``outputs``
   envelope of ``{dataType, data, layerName}`` layers, or one such layer;
 - frames that carry their name in ``metadata`` (``gdf.metadata = {"name":
@@ -35,6 +36,8 @@ gives. Otherwise a name the input does not have fails the node with a message
 naming the input and the layers it has.
 """
 from __future__ import annotations
+
+import re
 
 #: What a layer chip in Python or JavaScript code calls. Kept in sync with
 #: ``LAYER_HELPER`` in ``execution/code_references.py`` and ``codeReferences.ts``.
@@ -98,13 +101,31 @@ def _key_of(item, name: str) -> str:
     return f"{workspace}/{name}" if workspace else name
 
 
+#: A coordinate system's authority code: ``AUTH:CODE`` (``EPSG:4326``,
+#: ``OGC:CRS84``), or its OGC urn, ``urn:ogc:def:crs:AUTH:[version]:CODE``
+#: (``urn:ogc:def:crs:EPSG::3395``).
+_AUTHORITY_CODE = re.compile(
+    r"(?:urn:ogc:def:crs:(?P<urn_authority>[a-z][a-z0-9_]*):[0-9.]*:|(?P<authority>[a-z][a-z0-9_]*):)"
+    r"(?P<code>[a-z0-9_]+)",
+    re.IGNORECASE | re.ASCII,
+)
+
+
+def authority_code(name):
+    """``(authority, code)`` when *name* is a coordinate system's authority
+    code, ``AUTH:CODE`` or its OGC urn (:data:`_AUTHORITY_CODE`), else None."""
+    match = _AUTHORITY_CODE.fullmatch(name) if isinstance(name, str) else None
+    return (match["urn_authority"] or match["authority"], match["code"]) if match else None
+
+
 def _crs_named_by(fc):
-    """The CRS a FeatureCollection names (``crs.properties.name``, as Autark
-    writes ``urn:ogc:def:crs:EPSG::3395``), or None."""
+    """The authority code a FeatureCollection names its CRS by
+    (``crs.properties.name``, as Autark writes ``urn:ogc:def:crs:EPSG::3395``;
+    :func:`authority_code`), or None."""
     crs = fc.get("crs") if isinstance(fc, dict) else None
     properties = crs.get("properties") if isinstance(crs, dict) else None
     name = properties.get("name") if isinstance(properties, dict) else None
-    return name if isinstance(name, str) and name else None
+    return name if authority_code(name) else None
 
 
 def _frame_of_record(record):

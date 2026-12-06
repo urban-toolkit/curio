@@ -72,13 +72,12 @@ def _one_layer(label: str, value):
 
 
 def _declared_crs(envelope):
-    """The CRS a layer's FeatureCollection names (``crs.properties.name``, as
-    Autark writes ``urn:ogc:def:crs:EPSG::3395``), or None."""
-    data = envelope.get("data")
-    crs = data.get("crs") if isinstance(data, dict) else None
-    properties = crs.get("properties") if isinstance(crs, dict) else None
-    name = properties.get("name") if isinstance(properties, dict) else None
-    return name if isinstance(name, str) and name else None
+    """The authority code a layer's FeatureCollection names its CRS by
+    (``crs.properties.name``, as Autark writes ``urn:ogc:def:crs:EPSG::3395``;
+    ``input_layers._crs_named_by``), or None."""
+    from utk_curio.sandbox.util.input_layers import _crs_named_by
+
+    return _crs_named_by(envelope.get("data"))
 
 
 def _unwrap(value):

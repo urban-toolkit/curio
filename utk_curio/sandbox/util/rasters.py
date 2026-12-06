@@ -264,11 +264,17 @@ def band_labels(envelope, ids):
 def raster_from_envelope(envelope, directory):
     """The rasterio dataset an Autark raster envelope describes, opened from a
     GeoTIFF written into *directory* (named after its content, so the same
-    raster is written once), each band described by its label."""
+    raster is written once), each band described by its label, in the
+    coordinate system of the EPSG code its grid names (``EPSG:32616``), else
+    none."""
     rasterio = _rasterio()
     from rasterio.crs import CRS
 
+    from utk_curio.sandbox.util.input_layers import authority_code
+
     grid, ids, values = envelope_arrays(envelope)
+    named = authority_code(grid.get("crs"))
+    epsg = int(named[1]) if named and named[0].upper() == "EPSG" and named[1].isdigit() else None
     labels = band_labels(envelope, ids)
     digest = hashlib.sha256(
         json.dumps({key: grid[key] for key in sorted(grid)}, sort_keys=True).encode("utf-8")
@@ -284,7 +290,7 @@ def raster_from_envelope(envelope, directory):
         with rasterio.open(
             partial, "w", driver="GTiff",
             width=int(grid["width"]), height=int(grid["height"]), count=len(ids),
-            dtype="float32", crs=CRS.from_user_input(grid["crs"]),
+            dtype="float32", crs=None if epsg is None else CRS.from_epsg(epsg),
             transform=envelope_transform(grid), nodata=float("nan"),
         ) as target:
             target.write(values)
