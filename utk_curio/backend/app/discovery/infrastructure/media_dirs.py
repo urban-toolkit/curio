@@ -6,13 +6,15 @@ Two places, for two readers:
   and serves. Only the backend reads them, so they sit in the user's own store,
   ``.curio/users/<key>/media-cache/<datasetId>/``, those of a run's files in a
   folder named after the run's (``<datasetId>/<name>/``).
-- ``media_work_dir``: files a node must read or write as well as the backend,
-  a bucket collection's cached objects and the files a node derives from a
-  collection's files (frames, videos, audio windows, overlays). Under fork
-  isolation a node runs as the execution user and ``.curio/users`` is closed
-  to it, so these sit in the user's execution scratch,
+- ``media_work_root``: files a node must read or write as well as the
+  backend, a bucket collection's cached objects and the files a node derives
+  from a collection's files (frames, videos, audio windows, overlays). Under
+  fork isolation a node runs as the execution user and ``.curio/users`` is
+  closed to it, so these sit in the user's execution scratch,
   ``.curio/exec-scratch/users/<key>/media/``, the one place an isolated node
-  may write. With isolation off they sit in the user's store.
+  may write. With isolation off they sit in the user's store. The server
+  reaches what is in it by descriptor, following no link
+  (:func:`media_folder`).
 
 Every run derives in a folder of its own, ``<media>/kept/<name>/``
 (:func:`derived_root`), named after its kept session or a fresh one
@@ -356,17 +358,6 @@ def forget_visitors(user_key: str) -> None:
     import shutil
 
     shutil.rmtree(media_work_root(user_key) / VISITORS, ignore_errors=True)
-
-
-def media_work_dir(user_key: str, *parts: str) -> Path:
-    """``media_work_root(user_key)/<parts...>``, created, and reachable by a
-    node when isolation is on."""
-    path = media_work_root(user_key)
-    for part in parts:
-        path = path / validate_component(part, field="media folder")
-    path.mkdir(parents=True, exist_ok=True)
-    grant_to_child(path, up_to=media_work_root(user_key).parent)
-    return path
 
 
 def grant_to_child(path: Path, *, up_to: Path | None = None) -> None:
