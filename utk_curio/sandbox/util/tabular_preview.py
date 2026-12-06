@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from pathlib import Path
 from typing import Any
@@ -187,8 +188,20 @@ def load_parquet_frame(path: Path) -> tuple[Any, int]:
     replacement characters. We therefore read with geopandas (decoding WKB into
     shapely geometries) and convert geometry columns to human-readable WKT
     (e.g. ``POLYGON ((...))``) before serialization.
+
+    Only a file :func:`is_geoparquet` calls GeoParquet is read so, by the
+    test the agents' first rows of a dataset ask too: any other file is
+    read as a plain table, whose index the preview shows.
     """
+    import pyarrow.parquet as pq
+
     try:
+        geo = is_geoparquet(pq.read_schema(path))
+    except Exception:  # noqa: BLE001 - a schema that does not read: pandas' read below says why
+        geo = False
+    try:
+        if not geo:
+            raise ValueError("not GeoParquet")
         # Import inside the try so a deployment without geopandas still previews
         # plain parquet via the pandas fallback below (an unguarded import would
         # break previews of EVERY parquet, even non-geo ones).
@@ -235,11 +248,27 @@ def load_parquet_frame(path: Path) -> tuple[Any, int]:
 
 def is_geoparquet(schema) -> bool:
     """Whether the parquet file whose Arrow schema is *schema* is GeoParquet,
-    which the preview reads as a geo table and shows with no index
-    (:func:`load_parquet_frame`). The agents' first rows of a dataset leave
-    a geo table's index out by the same test
-    (``preview._first_parquet_rows``)."""
-    return b"geo" in (schema.metadata or {})
+    which the preview reads with geopandas and shows with no index
+    (:func:`load_parquet_frame`): its ``geo`` key is a JSON object whose
+    ``columns`` names a column the file holds, and whose ``primary_column``
+    is one of them, as geopandas asks. pyarrow keeps the key of a file
+    whose geometry column it drops, which geopandas refuses. The agents'
+    first rows of a dataset leave a geo table's index out by this test
+    (``preview._first_parquet_rows``). geopandas can still refuse a file
+    this test passes, such as one whose key names an encoding it does not
+    read: the preview then shows its index, and the first rows do not."""
+    raw = (schema.metadata or {}).get(b"geo")
+    if not raw:
+        return False
+    try:
+        geo = json.loads(raw)
+    except ValueError:
+        # A key that is no JSON, which geopandas refuses: a plain table.
+        return False
+    columns = geo.get("columns") if isinstance(geo, dict) else None
+    if not isinstance(columns, dict) or not isinstance(geo.get("primary_column"), str):
+        return False
+    return geo["primary_column"] in columns and any(name in columns for name in schema.names)
 
 
 def _stored_levels(path: Path):
