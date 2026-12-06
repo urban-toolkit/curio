@@ -136,7 +136,7 @@ def python_rasters(item) -> list:
 
 #: What an input fails with when an output read from the store holds a
 #: Python node's raster by its name (:func:`refuse_rasters_by_name`).
-STORED_RASTER_BY_NAME = "an output this input reads holds a raster by its name, which is not read as an input"
+STORED_RASTER_BY_NAME = "an output this input reads holds a raster by its name"
 
 
 def refuse_rasters_by_name(elements) -> None:
