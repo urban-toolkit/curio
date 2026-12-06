@@ -1,5 +1,6 @@
 """Where the sandbox opens a raster or a dataset, or builds a coordinate
-system: in the functions :data:`ALLOWED` lists, each with what it does.
+system: in the functions :data:`ALLOWED` lists, each with the number of
+references it holds and what it does.
 
 The scan walks every module of ``utk_curio/sandbox`` but its tests, and finds
 each reference, called or not, to:
@@ -13,9 +14,12 @@ each reference, called or not, to:
 
 A reference counts through the module's own name, through an alias of the
 module or of the reader (``import rasterio as rio``, ``from rasterio import
-open as opened``), and through a variable named after the module
-(``rasterio = _rasterio()``). :func:`test_the_guard_finds_every_alias_form`
-checks each form.
+open as opened``), through a variable named after the module
+(``rasterio = _rasterio()``), and through a call of a function named after
+the module (``_rasterio().open``). A listed function holds as many references
+as it is listed with: one more in it fails the scan.
+:func:`test_the_guard_finds_every_alias_form` checks each form, and
+:func:`test_the_guard_counts_each_reference` the count.
 
 It does not follow a module reached through ``importlib``, ``__import__``,
 ``sys.modules`` or ``getattr``, nor code that ``eval`` or ``exec`` runs.
@@ -23,6 +27,7 @@ It does not follow a module reached through ``importlib``, ``__import__``,
 from __future__ import annotations
 
 import ast
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -50,7 +55,8 @@ READERS = frozenset({
 #: A coordinate system's classes: built, or through their ``from_`` methods.
 CRS_CLASSES = frozenset({"pyproj.CRS", "pyproj.crs.CRS", "rasterio.CRS", "rasterio.crs.CRS"})
 
-#: The modules a variable of the same name is taken to be.
+#: The modules a variable of the same name is taken to be, and a call of a
+#: function of that name, its leading underscores left out (``_rasterio()``).
 MODULES = frozenset({"rasterio", "fiona", "pyogrio", "geopandas", "osgeo", "pyproj"})
 
 #: The modules that read a node's input, which the scan must reach.
@@ -64,35 +70,48 @@ CORE = (
 )
 
 #: Each function that refers to a reader, by its module and its name in it,
-#: and what it does.
+#: with the number of references it holds and what it does.
 ALLOWED = {
-    ("app/api.py", "stored_frame"):
-        "sets the rows' coordinate system to the authority code their FeatureCollection names",
-    ("isolation/child.py", "rebuild_input"):
-        "opens a raster staged for the run in its scratch directory",
-    ("isolation/child.py", "_staged_raster"):
-        "opens a raster an input holds inline, from the file staged for it in the run's scratch directory",
-    ("util/catalog_helpers.py", "read_dataset"):
-        "reads a catalog dataset for node code (curio_load_data)",
-    ("util/catalog_helpers.py", "install_catalog_helpers.read_one"):
-        "reads a window of a catalog raster for node code (curio_load_data)",
-    ("util/feature_edits.py", "_geojson_crs"):
-        "names the EPSG code of a layer's coordinate system for node code (curio_edit_features)",
-    ("util/input_layers.py", "_frame_of_record"):
-        "sets a layer's coordinate system to the authority code its FeatureCollection names",
-    ("util/parsers.py", "load_from_duckdb"):
-        "opens the raster file a store row names",
-    ("util/parsers.py", "_decode_output_file"):
-        "opens a saved output's own raster file",
-    ("util/rasters.py", "raster_from_envelope"):
-        "writes an Autark raster to a file of its own, in the coordinate system of its grid's EPSG code, "
-        "and opens it",
-    ("util/rasters.py", "read_window"):
-        "writes a window of an open raster to a file of its own and opens it",
-    ("util/scenario_stack.py", "_unwrap"):
-        "sets a layer's coordinate system to the authority code its FeatureCollection names",
-    ("util/stored_inputs.py", "_in_declared_crs"):
-        "sets a frame's coordinate system to the authority code its FeatureCollection names",
+    ("app/api.py", "stored_frame"): (
+        1, "sets the rows' coordinate system to the authority code their FeatureCollection names",
+    ),
+    ("isolation/child.py", "rebuild_input"): (
+        1, "opens a raster staged for the run in its scratch directory",
+    ),
+    ("isolation/child.py", "_staged_raster"): (
+        1, "opens a raster an input holds inline, from the file staged for it in the run's scratch directory",
+    ),
+    ("util/catalog_helpers.py", "read_dataset"): (
+        2, "reads a catalog dataset for node code (curio_load_data): a layer's file, or a raster's",
+    ),
+    ("util/catalog_helpers.py", "install_catalog_helpers.read_one"): (
+        1, "reads a window of a catalog raster for node code (curio_load_data)",
+    ),
+    ("util/feature_edits.py", "_geojson_crs"): (
+        1, "names the EPSG code of a layer's coordinate system for node code (curio_edit_features)",
+    ),
+    ("util/input_layers.py", "_frame_of_record"): (
+        1, "sets a layer's coordinate system to the authority code its FeatureCollection names",
+    ),
+    ("util/parsers.py", "load_from_duckdb"): (
+        1, "opens the raster file a store row names",
+    ),
+    ("util/parsers.py", "_decode_output_file"): (
+        1, "opens a saved output's own raster file",
+    ),
+    ("util/rasters.py", "raster_from_envelope"): (
+        3, "builds the coordinate system of an Autark raster's grid from its EPSG code, writes the raster "
+        "to a file of its own in it, and opens that file",
+    ),
+    ("util/rasters.py", "read_window"): (
+        2, "writes a window of an open raster to a file of its own and opens that file",
+    ),
+    ("util/scenario_stack.py", "_unwrap"): (
+        1, "sets a layer's coordinate system to the authority code its FeatureCollection names",
+    ),
+    ("util/stored_inputs.py", "_in_declared_crs"): (
+        1, "sets a frame's coordinate system to the authority code its FeatureCollection names",
+    ),
 }
 
 #: Each form of a reference the scan finds, in a function ``f``.
@@ -110,6 +129,13 @@ FORMS = {
     "pyproj-from": "from pyproj import CRS\n\ndef f(name):\n    return CRS.from_user_input(name)\n",
     "rasterio-from": "from rasterio.crs import CRS as GridCRS\n\ndef f(name):\n    return GridCRS.from_string(name)\n",
     "set-crs": "def f(frame, name):\n    return frame.set_crs(name)\n",
+    "lazy-import": (
+        "def _rasterio():\n    import rasterio\n\n    return rasterio\n\n\n"
+        "def f(path):\n    return _rasterio().open(path)\n"
+    ),
+    "lazy-import-from-a-module": (
+        "from utk_curio.sandbox.util import rasters\n\ndef f(path):\n    return rasters._rasterio().open(path)\n"
+    ),
 }
 
 
@@ -132,11 +158,16 @@ def _bindings(tree):
 
 
 def _qualified(node, bound):
-    """The qualified names *node*, a name or an attribute, may stand for."""
+    """The qualified names *node*, a name, an attribute or a call, may stand
+    for; a call stands for the module its function is named after
+    (:data:`MODULES`)."""
     if isinstance(node, ast.Name):
         return bound.get(node.id, set()) | ({node.id} if node.id in MODULES else set())
     if isinstance(node, ast.Attribute):
         return {f"{name}.{node.attr}" for name in _qualified(node.value, bound)}
+    if isinstance(node, ast.Call):
+        called = node.func.id if isinstance(node.func, ast.Name) else getattr(node.func, "attr", "")
+        return {called.lstrip("_")} & MODULES
     return set()
 
 
@@ -147,12 +178,12 @@ def _refers_to_a_reader(node, bound):
 
 
 def _references(source, module):
-    """``(module, function)`` for each function of *source* that refers to a
-    reader, the function named with those it is nested in, and ``<module>``
-    for a reference outside any function."""
+    """How many references to a reader each function of *source* holds, by
+    ``(module, function)``: the function named with those it is nested in,
+    and ``<module>`` for references outside any function."""
     tree = ast.parse(source)
     bound = _bindings(tree)
-    found = set()
+    found = Counter()
 
     def visit(node, scope):
         for child in ast.iter_child_nodes(node):
@@ -160,7 +191,7 @@ def _references(source, module):
                 visit(child, [*scope, child.name])
                 continue
             if isinstance(child, (ast.Name, ast.Attribute)) and _refers_to_a_reader(child, bound):
-                found.add((module, ".".join(scope) or "<module>"))
+                found[module, ".".join(scope) or "<module>"] += 1
             visit(child, scope)
 
     visit(tree, [])
@@ -169,7 +200,18 @@ def _references(source, module):
 
 @pytest.mark.parametrize("form", list(FORMS))
 def test_the_guard_finds_every_alias_form(form):
-    assert _references(FORMS[form], "form.py") == {("form.py", "f")}
+    assert _references(FORMS[form], "form.py") == {("form.py", "f"): 1}
+
+
+def test_the_guard_counts_each_reference():
+    source = (
+        "import rasterio\n\n"
+        "def f(paths):\n"
+        "    first = rasterio.open(paths[0])\n"
+        "    return first, rasterio.open(paths[1])\n"
+    )
+
+    assert _references(source, "form.py") == {("form.py", "f"): 2}
 
 
 def test_rasters_and_coordinate_systems_are_opened_only_in_listed_functions():
@@ -179,11 +221,14 @@ def test_rasters_and_coordinate_systems_are_opened_only_in_listed_functions():
         assert module in scanned, f"the scan must reach {module}"
     assert len(modules) > 40, "the scan found too few modules to cover the sandbox"
 
-    found = set()
+    found = Counter()
     for path in modules:
-        found |= _references(path.read_text(encoding="utf-8"), path.relative_to(SANDBOX).as_posix())
+        found.update(_references(path.read_text(encoding="utf-8"), path.relative_to(SANDBOX).as_posix()))
 
-    listed = set(ALLOWED)
-    assert found == listed, (
-        f"not listed: {sorted(found - listed)}; listed but not found: {sorted(listed - found)}"
+    listed = {function: count for function, (count, _does) in ALLOWED.items()}
+    differ = sorted(
+        (function, found.get(function, 0), listed.get(function, 0))
+        for function in set(found) | set(listed)
+        if found.get(function, 0) != listed.get(function, 0)
     )
+    assert dict(found) == listed, f"(function, references found, references listed): {differ}"
