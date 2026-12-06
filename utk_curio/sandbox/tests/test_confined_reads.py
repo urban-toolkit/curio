@@ -124,6 +124,114 @@ def test_a_raster_layer_reads_its_sources_with_the_execution_accounts_rights(
     assert json.loads(payload)["error"] == "unreadable", payload[:500]
 
 
+def _the_backend_asks_this_sandbox(monkeypatch):
+    """The backend's calls of the sandbox (``sandbox_client.sandbox_request``)
+    answered by this sandbox's own routes, its isolation as it is: the kind
+    of each read the backend asked for, in order."""
+    import requests
+
+    from utk_curio.backend.app.execution import sandbox_auth, sandbox_client
+    from utk_curio.sandbox.app import api
+
+    asked = []
+
+    def answer(method, path, *, label=None, timeout=None, **kwargs):
+        body = kwargs.get("json")
+        asked.append(body.get("kind") if isinstance(body, dict) else path)
+        response = api.app.test_client().open(
+            path, method=method.upper(), json=body, query_string=kwargs.get("params"),
+            headers=sandbox_auth.sandbox_headers(kwargs.get("headers")),
+        )
+        try:
+            answered = requests.models.Response()
+            answered.status_code = response.status_code
+            answered.headers.update(dict(response.headers))
+            answered._content = response.get_data()
+            answered._content_consumed = True
+            answered.url = path
+        finally:
+            response.close()
+        return answered
+
+    monkeypatch.setattr(sandbox_client, "sandbox_request", answer)
+    return asked
+
+
+def _zipped_cells(made):
+    """The cells of the one GeoTIFF the zip *made* (``bundle_export``'s
+    answer) holds, a list of rows."""
+    import zipfile
+
+    with zipfile.ZipFile(made["path"]) as archive:
+        [name] = [name for name in archive.namelist() if name.endswith(".tif")]
+        return _cells(archive.read(name))
+
+
+@pytest.mark.parametrize(
+    "sources_mode", [0o755, 0o700], ids=["sources-a-node-run-may-read", "sources-a-node-run-may-not-read"],
+)
+def test_the_backends_reads_are_made_in_children(read_children_as_the_execution_account, monkeypatch, sources_mode):
+    """With isolation on, the backend's Export of a saved bundle whose one
+    part is a layer whose cells come from another file is made in a child
+    with the rights a node run has: a source a node run may read is zipped,
+    and one it may not is refused, 422, as a raster that could not be read.
+    The extent of that file is read in a child too, the box it has with
+    isolation off. Each read is one child of its own."""
+    import shutil
+
+    from utk_curio.backend.app.datasets.application.bundle_export import saved_bundle_zip
+    from utk_curio.backend.app.datasets.application.extent import dataset_extent
+    from utk_curio.backend.app.datasets.domain.errors import DatasetCatalogError
+    from utk_curio.sandbox.app import api
+
+    children = read_children_as_the_execution_account
+    datasets = children.folder / "datasets"
+    sources = datasets / "sources"
+    data = datasets / "layer@1" / "data"
+    data.mkdir(parents=True)
+    sources.mkdir()
+    for folder in (datasets, data.parent, data):
+        os.chmod(folder, 0o755)
+    source = _cells_tif(sources / "cells.tif")
+    os.chmod(sources, sources_mode)
+    (data / "layer.vrt").write_text(LAYER.format(source=escape(str(source))), encoding="utf-8")
+    (data / "bundle.json").write_text(json.dumps({"parts": [
+        {"index": 0, "label": "Layer", "kind": "raster", "format": "geotiff", "file": "data/layer.vrt"},
+    ]}), encoding="utf-8")
+    for name in ("layer.vrt", "bundle.json"):
+        os.chmod(data / name, 0o644)
+    with monkeypatch.context() as off:
+        off.setenv("CURIO_ISOLATION", "off")
+        off.setattr(api, "_isolation_state", False)
+        box_with_isolation_off = dataset_extent(source, "geotiff")
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    asked = _the_backend_asks_this_sandbox(monkeypatch)
+
+    made, refused = None, None
+    try:
+        made = saved_bundle_zip("Layer", str(data / "bundle.json"))
+    except DatasetCatalogError as error:
+        refused = error
+    try:
+        cells = _zipped_cells(made) if made else None
+    finally:
+        if made:
+            shutil.rmtree(made["cleanup"], ignore_errors=True)
+    box = dataset_extent(source, "geotiff")
+
+    if sources_mode == 0o755:
+        assert refused is None, f"{refused.status}: {refused}"
+        assert cells == [[CELL] * 4] * 3
+    else:
+        assert made is None, f"the zip holds the cells {sorted({cell for row in cells for cell in row})}"
+        assert refused.status == 422, f"{refused.status}: {refused}"
+        assert "could not be read" in str(refused), str(refused)
+    assert box_with_isolation_off is not None
+    assert box == box_with_isolation_off
+    assert asked == ["bundle.zip", "dataset.extent"], f"the backend asked the sandbox for {asked}"
+    assert children.reads() == ["bundle.zip", "dataset.extent"], "each read was not made in a child of its own"
+
+
 def test_a_raster_layer_is_read_in_a_child(read_children):
     """``/raster`` serves a stored GeoTIFF's cells, read by one child."""
     art_id = _stored(_cells_tif(read_children.folder / "cells.tif"))
