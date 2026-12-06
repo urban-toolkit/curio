@@ -178,7 +178,9 @@ def keep_named_file(descriptor, scratch_dir, names, art_id, *, exec_uid=None) ->
     Only a file ``curio_output_file`` gave the child (*names*), and only a
     plain file: not a link, and not a second name of another file. The output
     then names the kept file: a plain name stays as it is, and a path becomes
-    the kept file's path. Returns the kept file, or None.
+    the kept file's path. Returns the kept file, or None. A file that cannot be
+    moved or taken from the child raises, and the folder goes when it holds
+    nothing.
     """
     from utk_curio.sandbox.isolation import protocol
 
@@ -196,11 +198,16 @@ def keep_named_file(descriptor, scratch_dir, names, art_id, *, exec_uid=None) ->
     folder = run_output_dir(art_id)
     folder.mkdir(parents=True, exist_ok=True)
     target = folder / name
-    shutil.move(entry, target)
-    if exec_uid is not None:
-        from utk_curio.sandbox.util.staging import _take_from_child
+    try:
+        shutil.move(entry, target)
+        if exec_uid is not None:
+            from utk_curio.sandbox.util.staging import _take_from_child
 
-        _take_from_child(target)
+            _take_from_child(target)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            folder.rmdir()
+        raise
     if os.path.isabs(value):
         descriptor["value"] = str(target)
     return target
