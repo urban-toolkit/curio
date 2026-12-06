@@ -42,12 +42,18 @@ the list only shrinks.
 
 A reference to a builder counts through its module's name, an alias of that
 module, an import of the builder by its name or another, relative imports
-among them, and the builder's own module. A reference to a walker counts the
-same ways, only when it names the walker's own module: another module's
-function of the same name is not one. A reference to ``os`` or
-``shutil`` counts through the same forms ``test_raster_and_crs_readers``
-follows. :func:`test_the_guard_finds_every_alias_form` checks each form,
-that module's reader forms among them.
+among them, and the builder's own module. A reference to a walker counts by
+its name, whatever it is reached through: its module, another module that
+imports it again, a star import, or an attribute of any name. So does a name
+any module of the package gives a walker, by an import with ``as`` or an
+assignment at its top level, followed from module to module. Only a
+reference that is certainly another function of a walker's name is left
+out: one :data:`NAMESAKES` lists, through its module's name or an import
+from its module, and a module's own function of that name. A reference to
+``os`` or ``shutil`` counts through the same forms
+``test_raster_and_crs_readers`` follows.
+:func:`test_the_guard_finds_every_alias_form` checks each form, that module's
+reader forms among them.
 
 It does not follow a function reached through ``importlib``,
 ``__import__``, ``sys.modules`` or ``getattr``, nor code that ``eval`` or
@@ -57,6 +63,7 @@ from __future__ import annotations
 
 import ast
 import functools
+import os
 from collections import Counter
 from pathlib import Path
 
@@ -88,6 +95,13 @@ WALKERS = {
     "folder_bytes": "backend/app/discovery/infrastructure/media_dirs.py",
     "last_written": "backend/app/discovery/infrastructure/media_dirs.py",
     "_measure": "backend/app/monitor/storage.py",
+}
+
+#: The functions of other modules that have a walker's name, by module and
+#: name, with what each does: a reference that is certainly one of them is
+#: not a reference to a walker.
+NAMESAKES = {
+    ("sandbox/util/output_files.py", "folder_bytes"): "sizes a run's files in the store, by its artifact id",
 }
 
 #: The calls that hand a file or a folder to an account.
@@ -357,10 +371,56 @@ WALKER_FORMS = {
     "own-module": ("backend/app/monitor/storage.py", (
         "def _measure(path, budget):\n    return 0\n\n\ndef f(path):\n    return _measure(path, [1])\n"
     )),
+    "star-import": ("backend/app/runs/form.py", (
+        "from ..discovery.infrastructure.media_dirs import *\n\ndef f(folder):\n    return last_written(folder)\n"
+    )),
+    "an-unlisted-function-of-its-name": ("backend/app/runs/form.py", (
+        "from .elsewhere import folder_bytes\n\ndef f(folder):\n    return folder_bytes(folder)\n"
+    )),
 }
 
-#: Functions of other modules that have a walker's name, which the scan
-#: leaves out, in a function ``f`` of ``backend/app/runs/form.py``.
+#: Each form of a walker reached through other modules of the package that
+#: import it again, in a function ``f`` of ``backend/app/runs/form.py``, with
+#: those modules, by path, and their source.
+RE_EXPORT_FORMS = {
+    "by-its-name": (
+        "from .relay import folder_bytes\n\ndef f(folder):\n    return folder_bytes(folder)\n",
+        {"backend/app/runs/relay.py": "from ..discovery.infrastructure.media_dirs import folder_bytes\n"},
+    ),
+    "renamed-there": (
+        "from .relay import size\n\ndef f(folder):\n    return size(folder)\n",
+        {"backend/app/runs/relay.py": "from ..discovery.infrastructure.media_dirs import folder_bytes as size\n"},
+    ),
+    "assigned-there": (
+        "from .relay import size\n\ndef f(folder):\n    return size(folder)\n",
+        {"backend/app/runs/relay.py": (
+            "from ..discovery.infrastructure import media_dirs\n\nsize = media_dirs.folder_bytes\n"
+        )},
+    ),
+    "its-module-imported-there": (
+        "from .relay import media_dirs\n\ndef f(folder):\n    return media_dirs.last_written(folder)\n",
+        {"backend/app/runs/relay.py": "from ..discovery.infrastructure import media_dirs\n"},
+    ),
+    "an-attribute-of-that-module": (
+        "from . import relay\n\ndef f(folder):\n    return relay.last_written(folder)\n",
+        {"backend/app/runs/relay.py": "from ..discovery.infrastructure.media_dirs import last_written\n"},
+    ),
+    "a-star-import-of-that-module": (
+        "from .relay import *\n\ndef f(path):\n    return measure(path, [1])\n",
+        {"backend/app/runs/relay.py": "from ..monitor.storage import _measure as measure\n"},
+    ),
+    "through-two-modules": (
+        "from .outer import size\n\ndef f(folder):\n    return size(folder)\n",
+        {
+            "backend/app/runs/inner.py": "from ..discovery.infrastructure.media_dirs import folder_bytes as length\n",
+            "backend/app/runs/outer.py": "from .inner import length as size\n",
+        },
+    ),
+}
+
+#: Functions that have a walker's name and are certainly not one, which the
+#: scan leaves out, in a function ``f`` of ``backend/app/runs/form.py``: one
+#: :data:`NAMESAKES` lists, and the module's own.
 NOT_WALKER_FORMS = {
     "module-name": (
         "from utk_curio.sandbox.util import output_files\n\ndef f(art_id):\n"
@@ -371,6 +431,14 @@ NOT_WALKER_FORMS = {
         "    return folder_bytes(art_id)\n"
     ),
     "own-function": "def _measure(path):\n    return 0\n\n\ndef f(path):\n    return _measure(path)\n",
+    "import-as": (
+        "import utk_curio.sandbox.util.output_files as stored\n\ndef f(art_id):\n"
+        "    return stored.folder_bytes(art_id)\n"
+    ),
+    "dotted": (
+        "import utk_curio.sandbox.util.output_files\n\ndef f(art_id):\n"
+        "    return utk_curio.sandbox.util.output_files.folder_bytes(art_id)\n"
+    ),
 }
 
 
@@ -411,29 +479,103 @@ def _imported_from(node, module):
     return ".".join([*package, *([node.module] if node.module else [])])
 
 
-def _walkers_bound(tree, module):
-    """The names in *tree*, the module *module*, that stand for a walker
-    (:data:`WALKERS`), and those that stand for a walker's module, with the
-    dotted name of that module."""
-    defining = {name: _dotted(path) for name, path in WALKERS.items()}
-    walkers = {
-        node.name: node.name
-        for node in tree.body
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and WALKERS.get(node.name) == module
+def _namesake(module, name):
+    """Whether *name* of the module *module*, a dotted name, is a function
+    :data:`NAMESAKES` lists."""
+    return any(_dotted(path) == module and listed == name for path, listed in NAMESAKES)
+
+
+def _alias_bindings(tree, module):
+    """The names *tree*, the module *module*, gives a function under another
+    name: each import with ``as``, as (the dotted name of the module it
+    imports from, the name it imports, the name it binds), and each
+    assignment of a name or an attribute at the module's top level, as
+    (None, the name assigned, the name it binds)."""
+    found = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            source = _imported_from(node, module)
+            found.update((source, alias.name, alias.asname) for alias in node.names
+                         if alias.asname and alias.asname != alias.name)
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and isinstance(node.value, (ast.Name, ast.Attribute)):
+            held = node.value.id if isinstance(node.value, ast.Name) else node.value.attr
+            found.update((None, held, target.id) for target in node.targets if isinstance(target, ast.Name))
+    return found
+
+
+def _package_paths():
+    """Every module of the package but its tests, by its path in it."""
+    found = []
+    for root, folders, files in os.walk(PACKAGE):
+        folders[:] = sorted(
+            folder for folder in folders
+            if folder not in {"tests", "node_modules", "frontend", "__pycache__"} and not folder.startswith(".")
+        )
+        found += [(Path(root) / name).relative_to(PACKAGE).as_posix() for name in sorted(files) if name.endswith(".py")]
+    return found
+
+
+@functools.lru_cache(maxsize=None)
+def _package_bindings():
+    """:func:`_alias_bindings` of every module of the package but its tests."""
+    found = set()
+    for path in _package_paths():
+        found |= _alias_bindings(ast.parse((PACKAGE / path).read_text(encoding="utf-8")), path)
+    return frozenset(found)
+
+
+@functools.lru_cache(maxsize=None)
+def _walker_names(extra=frozenset()):
+    """The names that stand for a walker: each walker's own, and each name a
+    module of the package, or *extra*, gives one of them
+    (:func:`_alias_bindings`), followed from name to name until no new one
+    comes; a function :data:`NAMESAKES` lists, imported from its module,
+    gives none."""
+    bindings = _package_bindings() | extra
+    names = set(WALKERS)
+    while True:
+        found = {
+            bound for source, held, bound in bindings
+            if held in names and not (source is not None and _namesake(source, held))
+        }
+        if found <= names:
+            return frozenset(names)
+        names |= found
+
+
+def _namesakes_bound(tree, module, names):
+    """What in *tree*, the module *module*, is certainly not a walker though
+    it has a walker's name (*names*): the names an import binds to a
+    function :data:`NAMESAKES` lists, and the module's own functions of a
+    walker's name where it is not that walker's module, unless another
+    import there binds the name too; and the names that stand for the module
+    of a function :data:`NAMESAKES` lists in every import that binds them,
+    with its dotted name."""
+    homes = {_dotted(path) for path, _name in NAMESAKES}
+    namesakes = {
+        node.name for node in tree.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and node.name in names and WALKERS.get(node.name) != module
     }
-    modules = {}
+    others, targets = set(), {}
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
-            modules.update({alias.asname: alias.name for alias in node.names
-                            if alias.asname and alias.name in defining.values()})
+            for alias in node.names:
+                bound = alias.asname or alias.name.split(".")[0]
+                targets.setdefault(bound, set()).add(alias.name if alias.asname else bound)
         elif isinstance(node, ast.ImportFrom):
             source = _imported_from(node, module)
             for alias in node.names:
-                if defining.get(alias.name) == source:
-                    walkers[alias.asname or alias.name] = alias.name
-                elif f"{source}.{alias.name}" in defining.values():
-                    modules[alias.asname or alias.name] = f"{source}.{alias.name}"
-    return walkers, modules
+                if alias.name == "*":
+                    others |= names  # it may bind any of them
+                    continue
+                bound = alias.asname or alias.name
+                targets.setdefault(bound, set()).add(f"{source}.{alias.name}")
+                if bound in names:
+                    (namesakes if _namesake(source, alias.name) else others).add(bound)
+    modules = {bound: next(iter(held)) for bound, held in targets.items() if len(held) == 1 and held <= homes}
+    return namesakes - others, modules
 
 
 def _written(node):
@@ -447,13 +589,15 @@ def _written(node):
     return None
 
 
-def _walks(node, modules):
-    """Whether the attribute *node* is a walker of the walker's own module,
-    *modules* being what :func:`_walkers_bound` found."""
-    if node.attr not in WALKERS:
+def _walks(node, names, homes):
+    """Whether the attribute *node* is a reference to a walker: by its name
+    (*names*), unless what it is an attribute of is certainly the module of
+    a function :data:`NAMESAKES` lists of that name, by a name *homes* binds
+    to that module or by the module's dotted name."""
+    if node.attr not in names:
         return False
     written = _written(node.value)
-    return written is not None and modules.get(written, written) == _dotted(WALKERS[node.attr])
+    return written is None or not _namesake(homes.get(written, written), node.attr)
 
 
 def _reaches_files(name):
@@ -480,17 +624,22 @@ def _filesystem_calls(call, bound):
     return names
 
 
-def _scan(source, module):
+def _scan(source, module, others=None):
     """What each function of *source* holds, by kind and by ``(module,
     function)``, the function named with those it is nested in and
     ``<module>`` outside any: ``builder``, its references to a builder or a
     walker; ``hand_over``, its hand-overs; ``call``, its filesystem calls, a
-    reader among them. Each is a :class:`Counter` by name."""
+    reader among them. Each is a :class:`Counter` by name. *source* and
+    *others*, modules of the package by path with their source, give names
+    to walkers as the package's own modules do (:func:`_walker_names`)."""
     tree = ast.parse(source)
     bound = _bindings(tree)
     builders = _builders_bound(tree)
-    walkers, walker_modules = _walkers_bound(tree, module)
-    builders.update(walkers)
+    given = _alias_bindings(tree, module)
+    for path, text in (others or {}).items():
+        given |= _alias_bindings(ast.parse(text), path)
+    names = _walker_names(frozenset(given - _package_bindings()))
+    namesakes, homes = _namesakes_bound(tree, module, names)
     found = {"builder": {}, "hand_over": {}, "call": {}}
 
     def count(kind, scope, name):
@@ -499,10 +648,13 @@ def _scan(source, module):
     def visit(node, scope):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             scope = [*scope, node.name]
-        elif isinstance(node, ast.Attribute) and (node.attr in BUILDERS or _walks(node, walker_modules)):
+        elif isinstance(node, ast.Attribute) and (node.attr in BUILDERS or _walks(node, names, homes)):
             count("builder", scope, node.attr)
         elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and node.id in builders:
             count("builder", scope, builders[node.id])
+        elif (isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and node.id in names
+              and node.id not in namesakes):
+            count("builder", scope, node.id)
         if isinstance(node, (ast.Name, ast.Attribute)):
             for name in _qualified(node, bound) & HAND_OVER_CALLS:
                 count("hand_over", scope, name)
@@ -670,14 +822,30 @@ def test_the_guard_finds_every_reference_to_a_walker(form):
     assert {where: sum(names.values()) for where, names in found.items()} == {(module, "f"): 1}
 
 
+@pytest.mark.parametrize("form", list(RE_EXPORT_FORMS))
+def test_the_guard_finds_a_walker_through_other_modules(form):
+    source, others = RE_EXPORT_FORMS[form]
+
+    found = _scan(source, "backend/app/runs/form.py", others)["builder"]
+
+    assert {where: sum(names.values()) for where, names in found.items()} == {("backend/app/runs/form.py", "f"): 1}
+
+
 @pytest.mark.parametrize("form", list(NOT_WALKER_FORMS))
-def test_a_function_of_another_module_with_a_walkers_name_is_not_one(form):
+def test_a_listed_namesake_or_a_modules_own_function_is_not_a_walker(form):
     assert _scan(NOT_WALKER_FORMS[form], "backend/app/runs/form.py")["builder"] == {}
 
 
 @pytest.mark.parametrize("name", sorted(WALKERS))
 def test_each_walker_is_a_function_of_its_module(name):
     tree = ast.parse((PACKAGE / WALKERS[name]).read_text(encoding="utf-8"))
+
+    assert name in {node.name for node in tree.body if isinstance(node, ast.FunctionDef)}
+
+
+@pytest.mark.parametrize(("module", "name"), sorted(NAMESAKES))
+def test_each_namesake_is_a_function_of_its_module(module, name):
+    tree = ast.parse((PACKAGE / module).read_text(encoding="utf-8"))
 
     assert name in {node.name for node in tree.body if isinstance(node, ast.FunctionDef)}
 
