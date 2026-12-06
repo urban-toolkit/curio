@@ -102,12 +102,16 @@ def described(dataset) -> dict:
 
 
 def close_datasets(value) -> None:
-    """Close the rasterio dataset *value* is, or each one it holds as a list,
-    a tuple or a dict; anything else is left as it is."""
-    if isinstance(value, dict):
-        value = list(value.values())
-    for item in value if isinstance(value, (list, tuple)) else (value,):
-        if is_dataset(item):
+    """Close the rasterio dataset *value* is, and each one it holds in lists,
+    tuples and dicts, at any depth; anything else is left as it is."""
+    pending, walked = [value], set()
+    while pending:
+        item = pending.pop()
+        if isinstance(item, (dict, list, tuple)):
+            if id(item) not in walked:
+                walked.add(id(item))
+                pending.extend(item.values() if isinstance(item, dict) else item)
+        elif is_dataset(item):
             item.close()
 
 
@@ -138,13 +142,25 @@ def _parts(value):
     return None
 
 
+def part_at(value, part):
+    """The part *part* counts to in *value* (:func:`_parts`), else None. A
+    Python node's raster an input holds inline is read at its ``part`` so,
+    in the sandbox (:func:`raster_artifact`, through
+    ``stored_inputs.raster_from_output``) and as an isolated run stages it
+    (``staging._staged_raster_part``)."""
+    parts = _parts(value)
+    return parts[part] if parts is not None and 0 <= part < len(parts) else None
+
+
 def raster_artifact(art_id, *, session_id=None, part=None, saved_paths=None):
     """The rasterio dataset an artifact holds, by the one reader rule.
 
     ``part`` picks one item of a Python tuple, or one value of a dict, counted
     as the canvas counts them (:func:`_parts`). The store first, then a saved
     output's own file (*saved_paths*, ``parsers.load_artifact``), as ``/get``
-    reads.
+    reads. Each other raster the artifact holds is closed, and so is each one
+    when it is refused. A Python node's raster an input holds inline is read
+    by it too (``stored_inputs.raster_from_output``).
     """
     from utk_curio.sandbox.util.parsers import load_artifact
 
@@ -255,11 +271,17 @@ def band_labels(envelope, ids):
 def raster_from_envelope(envelope, directory):
     """The rasterio dataset an Autark raster envelope describes, opened from a
     GeoTIFF written into *directory* (named after its content, so the same
-    raster is written once), each band described by its label."""
+    raster is written once), each band described by its label, in the
+    coordinate system of the EPSG code its grid names (``EPSG:32616``), else
+    none."""
     rasterio = _rasterio()
     from rasterio.crs import CRS
 
+    from utk_curio.sandbox.util.input_layers import authority_code
+
     grid, ids, values = envelope_arrays(envelope)
+    named = authority_code(grid.get("crs"))
+    epsg = int(named[1]) if named and named[0].upper() == "EPSG" and named[1].isdigit() else None
     labels = band_labels(envelope, ids)
     digest = hashlib.sha256(
         json.dumps({key: grid[key] for key in sorted(grid)}, sort_keys=True).encode("utf-8")
@@ -275,7 +297,7 @@ def raster_from_envelope(envelope, directory):
         with rasterio.open(
             partial, "w", driver="GTiff",
             width=int(grid["width"]), height=int(grid["height"]), count=len(ids),
-            dtype="float32", crs=CRS.from_user_input(grid["crs"]),
+            dtype="float32", crs=None if epsg is None else CRS.from_epsg(epsg),
             transform=envelope_transform(grid), nodata=float("nan"),
         ) as target:
             target.write(values)

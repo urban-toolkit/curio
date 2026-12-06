@@ -76,11 +76,11 @@ def parse_primitive(data_type, data_value):
     except (ValueError, SyntaxError):
         return data_value
 
-def parse_list(data_type, data_value):
+def parse_list(data_type, data_value, *, raster_from=None):
     values = []
     for elem in data_value:
         if type(elem) == dict and 'dataType' in elem:
-            values.append(parseInput(elem))
+            values.append(parseInput(elem, raster_from=raster_from))
         else:
             values.append(elem)
     return values
@@ -107,14 +107,8 @@ def parse_geodataframe(data_value):
 
     return gdf
 
-def parse_raster(data_value):
-    # rasterio is optional — provided by raster-capable packages
-    # (curio.weather, ai.utk.uhvi), not by curio.builtin.
-    import rasterio
-    return rasterio.open(data_value)
-
 # Parsing Functions
-def parseInput(parsed_json):
+def parseInput(parsed_json, *, raster_from=None):
     # parsed_json = json.loads(input_str)
 
     data_type = parsed_json.get('dataType')
@@ -123,22 +117,28 @@ def parseInput(parsed_json):
     if data_type in ['int', 'float', 'bool', 'dict', 'str']:
         return parse_primitive(data_type, data_value)
     elif data_type == 'list':
-        return parse_list(data_type, data_value)
+        return parse_list(data_type, data_value, raster_from=raster_from)
     elif data_type == 'dataframe':
         # With the part label its envelope carries beside its rows (parseOutput).
         return restore_table_metadata(parse_dataframe(data_value), parsed_json.get('metadata'))
     elif data_type == 'geodataframe':
         return parse_geodataframe(data_value)
     elif data_type == 'raster':
-        # A path is a Python node's raster. Anything else is the collection an
-        # Autark node hands on, kept as its envelope: a Python node gets it as
-        # a rasterio dataset (util/rasters.rasters_for_python), a JavaScript
-        # node as the JSON it is.
+        # A file's name is a Python node's raster, which raster_from reads
+        # from the output the envelope names (stored_inputs.raster_from_output)
+        # or from the file staged for it (child.rebuild_input). Anything else
+        # is the collection an Autark node hands on, kept as its envelope: a
+        # Python node gets it as a rasterio dataset
+        # (util/rasters.rasters_for_python), a JavaScript node as the JSON it is.
         if isinstance(data_value, str):
-            return parse_raster(data_value)
+            if raster_from is None:
+                from utk_curio.sandbox.util.stored_inputs import STORED_RASTER_BY_NAME
+
+                raise KeyError(STORED_RASTER_BY_NAME)
+            return raster_from(parsed_json)
         return parsed_json
     elif data_type == 'outputs':
-        return tuple(parseInput(elem) for elem in data_value)
+        return tuple(parseInput(elem, raster_from=raster_from) for elem in data_value)
 
     return None
 
@@ -880,7 +880,7 @@ def load_from_duckdb(art_id, session_id=None):
             if frame_meta:
                 result.__dict__['metadata'] = frame_meta
         elif kind == 'raster':
-            import rasterio  # optional dep — see parse_raster
+            import rasterio  # optional, as rasters._rasterio imports it
             result = rasterio.open(v_str)
         elif kind == 'list_of_ids':
             child_ids = json.loads(v_json)
@@ -1234,7 +1234,7 @@ def _decode_output_file(path, name, missing):
     # A raster, by its first bytes: what load_from_duckdb returns for one.
     if header[:4] in _TIFF_SIGNATURES or header.lstrip().startswith(_VRT_START):
         try:
-            import rasterio  # optional dep - see parse_raster
+            import rasterio  # optional, as rasters._rasterio imports it
 
             return rasterio.open(str(path))
         except Exception:

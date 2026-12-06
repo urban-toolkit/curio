@@ -805,7 +805,9 @@ STORABLE_KINDS = ('dataframe', 'geodataframe')
 def stored_frame(value):
     """The frame *value* holds, ``{dataType, data}`` as a node hands rows on:
     rebuilt as an input layer is (``parsers.parseInput``), with the columns'
-    own types and the coordinate system its FeatureCollection names."""
+    own types and the coordinate system its FeatureCollection names. Rows
+    that name a system pyproj does not know are read with none, as an input
+    layer's are (``input_layers._frame_of_record``)."""
     from utk_curio.sandbox.util.input_layers import _crs_named_by
     from utk_curio.sandbox.util.parsers import parseInput
 
@@ -815,7 +817,11 @@ def stored_frame(value):
         return frame.infer_objects()
     declared = _crs_named_by(value['data'])
     if declared and frame.crs is None and 'geometry' in frame.columns:
-        frame = frame.set_crs(declared)
+        try:
+            frame = frame.set_crs(declared)
+        except Exception:  # noqa: BLE001 - a name pyproj does not know
+            # The rows are read with no coordinate system.
+            pass
     return frame
 
 

@@ -1172,6 +1172,23 @@ class TestTheStepsLeftToThePage:
             assert _keep_step(client, gpu, run_id, token, value=named).status_code == 422, named
         assert [stored["value"] for stored in sandbox.stored] == [layers]
 
+    def test_a_pages_result_holds_its_layers_not_a_python_raster(self, client, gpu, sandbox):
+        """A Python node's raster in a page's result, itself or in an
+        ``outputs`` envelope, gets the words a result that names an output
+        gets."""
+        started = _month(client, gpu)
+        run_id, token = started["runId"], started["token"]
+        raster = {"dataType": "raster", "data": "dem.tif", "artifact": "1700000000000_deadbeef", "part": 1}
+
+        for held in (
+            {"dataType": "outputs", "data": [LAYER, raster]},
+            {"dataType": "outputs", "data": [LAYER, {"dataType": "outputs", "data": [raster]}]},
+        ):
+            sent = _keep_step(client, gpu, run_id, token, value=held)
+            assert sent.status_code == 422, held
+            assert sent.get_json()["error"] == "A page's result of a step must hold its layers, not name outputs."
+        assert sandbox.stored == []
+
     def test_the_next_start_runs_the_steps_below_on_what_the_page_sent(self, client, gpu, sandbox):
         from utk_curio.backend.app.runs import kept, viewer
         from utk_curio.backend.app.runs.models import KeptStepOutput

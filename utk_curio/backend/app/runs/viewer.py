@@ -731,14 +731,17 @@ def _tab_result_problem(value) -> Optional[str]:
     layer itself. A layer named by an output's id is refused: the steps below
     read the result in a kept session, which reads what any kept run made,
     and the sandbox reads each output such a result names
-    (``worker._expand_outputs_wrapper``)."""
+    (``worker._expand_outputs_wrapper``). So is a Python node's raster, which
+    a layer holds by its name (``stored_inputs.python_rasters``)."""
+    from utk_curio.sandbox.util.stored_inputs import python_rasters
+
     if not isinstance(value, dict) or value.get("dataType") not in TAB_RESULT_KINDS:
         kinds = " or ".join(sorted(TAB_RESULT_KINDS))
         return f"A page's result of a step must be an object whose dataType is {kinds}."
     if not isinstance(value.get("data"), (dict, list)):
         return "A page's result of a step must carry its data."
     if value.get("dataType") == "outputs" and isinstance(value["data"], list) and not all(
-        isinstance(layer, dict) and "path" not in layer for layer in value["data"]
+        isinstance(layer, dict) and "path" not in layer and not python_rasters(layer) for layer in value["data"]
     ):
         return "A page's result of a step must hold its layers, not name outputs."
     return None

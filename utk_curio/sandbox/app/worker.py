@@ -39,7 +39,7 @@ from utk_curio.sandbox.util.node_runtime import (
     resolve_pkg_entry_url,
 )
 from utk_curio.sandbox.util.secrets import make_curio_secret
-from utk_curio.sandbox.util.stored_inputs import NotALiteral, read_bundle
+from utk_curio.sandbox.util.stored_inputs import InputNotLoaded, NotALiteral, raster_from_output, read_bundle
 
 _globals_cache: dict = {}
 
@@ -371,7 +371,7 @@ def _worker_init():
     }
 
 
-def _resolve_outputs_elem(elem, session_id=None, saved_paths=None):
+def _resolve_outputs_elem(elem, session_id=None, saved_paths=None, *, raster_from=None):
     """Resolve one element of an 'outputs' bundle to its concrete Python value.
 
     An 'outputs' input - from a node's several input circles, or a Data Pool's
@@ -384,7 +384,9 @@ def _resolve_outputs_elem(elem, session_id=None, saved_paths=None):
       * an inline `{'dataType', 'data'}` envelope (e.g. a Data Pool layer
         `{'dataType':'geodataframe','data':<FeatureCollection>,'layerName':...}`
         wired straight into a code node): reconstructed with `parseInput`
-        (``stored_inputs.read_element``);
+        (``stored_inputs.read_element``), each Python node's raster in it
+        read by *raster_from*, which a request's list is read with
+        (``stored_inputs.raster_from_output``);
       * any other already-concrete value, used as-is.
     Distinguishing on the keys keeps refs loading while letting inline values flow
     through instead of raising KeyError('path'). A ref that is a saved output
@@ -398,7 +400,7 @@ def _resolve_outputs_elem(elem, session_id=None, saved_paths=None):
 
     if is_ref(elem):
         return read_stored(load_artifact(ref_name(elem), session_id=session_id, saved_paths=saved_paths))
-    return read_element(elem)
+    return read_element(elem, raster_from=raster_from)
 
 
 def _expand_outputs_wrapper(input_data, session_id=None, saved_paths=None):
@@ -640,23 +642,32 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
                 # the file Curio ships (util/user_code.py).
                 exec(compile_user_code(code, os.getcwd()), ns)
 
-                # Load input from DuckDB.
+                # Load input from DuckDB. What its read raises as a KeyError
+                # fails the node with that message alone, before its code runs.
                 input_data = ''
-                if data_type == 'outputs':
-                    # The list the request carries, taken as it is. The text
-                    # of a list, from a caller that sends it as text, is read
-                    # as the literal it is (stored_inputs.read_bundle), never
-                    # as an expression.
-                    file_path_list = file_path if isinstance(file_path, list) else read_bundle(file_path)
-                    input_data = [
-                        _resolve_outputs_elem(elem, session_id=session_id, saved_paths=saved_paths)
-                        for elem in file_path_list
-                    ]
-                elif file_path:
-                    # The store, or a saved output of the dataflow, read in
-                    # place (#407).
-                    input_data = load_artifact(file_path, session_id=session_id, saved_paths=saved_paths)
-                input_data = _expand_outputs_wrapper(input_data, session_id=session_id, saved_paths=saved_paths)
+                try:
+                    if data_type == 'outputs':
+                        # The list the request carries, taken as it is. The
+                        # text of a list, from a caller that sends it as text,
+                        # is read as the literal it is
+                        # (stored_inputs.read_bundle), never as an expression.
+                        # Each Python node's raster an element holds is read
+                        # from the output it was read from.
+                        file_path_list = file_path if isinstance(file_path, list) else read_bundle(file_path)
+                        raster_from = raster_from_output(session_id=session_id, saved_paths=saved_paths)
+                        input_data = [
+                            _resolve_outputs_elem(
+                                elem, session_id=session_id, saved_paths=saved_paths, raster_from=raster_from,
+                            )
+                            for elem in file_path_list
+                        ]
+                    elif file_path:
+                        # The store, or a saved output of the dataflow, read in
+                        # place (#407).
+                        input_data = load_artifact(file_path, session_id=session_id, saved_paths=saved_paths)
+                    input_data = _expand_outputs_wrapper(input_data, session_id=session_id, saved_paths=saved_paths)
+                except KeyError as refused:
+                    raise InputNotLoaded(refused) from None
                 # A raster an Autark node handed on arrives as a rasterio
                 # dataset, as a Python node's raster does.
                 from utk_curio.sandbox.util.rasters import python_raster_dir, rasters_for_python
@@ -695,9 +706,10 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
                 result = {'path': result_path, 'dataType': out_kind}
                 t_save = time.perf_counter()
 
-        except NotALiteral as refused:
-            # A bundled input whose text is not a literal: the node fails with
-            # the message alone, as on the isolated path, before its code runs.
+        except (NotALiteral, InputNotLoaded) as refused:
+            # A bundled input whose text is not a literal, or an input whose
+            # read raised a KeyError: the node fails with the message alone, as
+            # on the isolated path, before its code runs.
             captured_stderr.write(str(refused))
         except BaseException:
             captured_stderr.write(traceback.format_exc())
@@ -1452,7 +1464,8 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
     Input is loaded from Python DuckDB, serialized to JSON, and embedded directly
     in the script piped to `node --input-type=module` via stdin - no temp files.
     The result arrives as a specially-prefixed stdout line and is stored in Python
-    DuckDB, mirroring execute_code()'s behaviour exactly.
+    DuckDB, mirroring execute_code()'s behaviour exactly. Each raster read for
+    the run is closed once Node has ended, whatever the run ends with.
 
     Returns {'stdout': [str, ...], 'stderr': str, 'output': {'path': str, 'dataType': str}}
     """
@@ -1475,18 +1488,28 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
     # below so the substituted code is what gets parsed and run.
     code = code.replace(_SANDBOX_BACKEND_URL_TOKEN, backend_base_url())
 
+    input_data = None
     try:
-        # Load input from Python DuckDB (same pattern as execute_code).
-        input_data = None
-        if data_type == 'outputs' and (isinstance(file_path, list) or file_path):
-            # The list as it comes, an empty one included, and text read as a
-            # literal, as execute_code reads them.
-            file_path_list = file_path if isinstance(file_path, list) else read_bundle(file_path)
-            input_data = [_resolve_outputs_elem(elem, session_id=session_id, saved_paths=saved_paths)
-                          for elem in file_path_list]
-        elif file_path:
-            input_data = load_artifact(file_path, session_id=session_id, saved_paths=saved_paths)
-        input_data = _expand_outputs_wrapper(input_data, session_id=session_id, saved_paths=saved_paths)
+        # Load input from Python DuckDB (same pattern as execute_code), and
+        # fail as it fails on a KeyError from the read: Node never starts.
+        try:
+            if data_type == 'outputs' and (isinstance(file_path, list) or file_path):
+                # The list as it comes, an empty one included, and text read
+                # as a literal, each Python node's raster an element holds
+                # read from the output it was read from, as execute_code
+                # reads them. Each element joins the list as it is read.
+                file_path_list = file_path if isinstance(file_path, list) else read_bundle(file_path)
+                raster_from = raster_from_output(session_id=session_id, saved_paths=saved_paths)
+                input_data = []
+                for elem in file_path_list:
+                    input_data.append(_resolve_outputs_elem(
+                        elem, session_id=session_id, saved_paths=saved_paths, raster_from=raster_from,
+                    ))
+            elif file_path:
+                input_data = load_artifact(file_path, session_id=session_id, saved_paths=saved_paths)
+            input_data = _expand_outputs_wrapper(input_data, session_id=session_id, saved_paths=saved_paths)
+        except KeyError as refused:
+            raise InputNotLoaded(refused) from None
 
         # Each wired circle k is the code's input_k (util/input_names.py), as
         # in a Python node; old names and old chips are told the new ones.
@@ -1546,8 +1569,9 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
             'output': output,
         }
 
-    except NotALiteral as refused:
-        # A bundled input whose text is not a literal: Node never starts.
+    except (NotALiteral, InputNotLoaded) as refused:
+        # A bundled input whose text is not a literal, or an input whose read
+        # raised a KeyError: Node never starts.
         return {'stdout': [], 'stderr': str(refused), 'output': {'path': '', 'dataType': 'str'}}
     except subprocess.TimeoutExpired:
         return {'stdout': [], 'stderr': f'JavaScript execution timed out ({JS_TIMEOUT_SECONDS} s)',
@@ -1557,6 +1581,12 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
                 'output': {'path': '', 'dataType': 'str'}}
     except Exception:
         return {'stdout': [], 'stderr': traceback.format_exc(), 'output': {'path': '', 'dataType': 'str'}}
+    finally:
+        # Node has ended, or never started: each raster read for the run is
+        # closed, at any depth of its input.
+        from utk_curio.sandbox.util.rasters import close_datasets
+
+        close_datasets(input_data)
     # No release here either: see the note in execute_code. The JS path is the
     # one where dropping the connection mid-flight actually bit, since several
     # Autark loads finish at once.
