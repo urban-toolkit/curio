@@ -837,19 +837,22 @@ def _names_read(schema, key, held=()):
     """The names that a reader of the file whose Arrow schema is *schema*
     and whose ``pandas`` key is *key* gives its columns but *held*, those of
     its index levels: :func:`_stored_column_names` of the label the key
-    gives each column back. They are the names :func:`index_as_columns`
-    gives the columns of the table read: the label ``status`` beside
-    ``Status`` is ``status_1``, and an empty or missing label at position n
-    is ``C<n>``. The writer calls each column so, so a file it made gives
-    the columns' own names.
+    gives each column back, as :func:`index_as_columns` names the columns
+    of the table read: the label ``status`` beside ``Status`` is
+    ``status_1``, and an empty or missing label at position n is ``C<n>``.
+    The writer calls each column so, so a file it made gives the columns'
+    own names.
 
-    A label of text is the ``name`` of its column's entry, else the
-    column's own name. pyarrow casts any other label from that text by the
-    key's ``column_indexes`` (:func:`_labels_read_as_text`): the text
-    ``"False"`` of pandas' own ``to_parquet`` is the label ``True``, as
-    ``bool("False")`` is, and ``"('n', '2023')"`` is ``('n', 2023)``. Such
-    labels are taken from the table with no rows that pyarrow reads from
-    the file, and from the entries when pyarrow cannot read it."""
+    When the key's ``column_indexes`` says the labels are text
+    (:func:`_labels_read_as_text`), each label is the ``name`` of its
+    column's entry, else the column's own name. Any other labels are taken
+    from the table with no rows that pyarrow reads from the file, which
+    casts them by that ``column_indexes``: the text ``"False"`` of pandas'
+    own ``to_parquet`` is the label ``True``, as ``bool("False")`` is, and
+    ``"('n', '2023')"`` is ``('n', 2023)``. When pyarrow cannot read the
+    file, they come from the entries. These are a reader's names on
+    Curio's files and on the pandas files the tests pin; a key made by hand
+    can give a column a label otherwise."""
     names = [name for name in schema.names if name not in held]
     if isinstance(key, dict) and not _labels_read_as_text(key):
         empty = _empty_frame(schema)
@@ -977,10 +980,11 @@ def stored_index_columns(schema, metadata=None):
 def stored_column_names(schema):
     """``{column: name}`` for each column of the file whose Arrow schema is
     *schema* that holds no index level, in the file's order: the name a
-    reader of the file's rows shows it by (:func:`_names_read`), as the
-    catalog's preview does. ``status`` beside ``Status`` is ``status_1``,
-    and an empty label at position n is ``C<n>``. A file the writer made
-    gives each column its own name."""
+    reader of the file's rows shows it by (:func:`_names_read`), which the
+    catalog's preview shows on the files :func:`_names_read` names.
+    ``status`` beside ``Status`` is ``status_1``, and an empty label at
+    position n is ``C<n>``. A file the writer made gives each column its
+    own name."""
     key = _pandas_key(schema) or {}
     held = set(_index_fields(schema, key)) if key else set()
     others = [name for name in schema.names if name not in held]
@@ -1041,13 +1045,15 @@ _TEXT_LABEL_NUMPY_TYPES = frozenset({"str", "string", "object"})
 
 
 def _labels_read_as_text(key):
-    """Whether pyarrow reads the column labels of a file whose ``pandas``
-    key is *key* back as their entries' ``name`` itself: the key's
-    ``column_indexes`` is ``[]``, or one level of text. pyarrow casts
-    labels of one level of any other type (booleans, numbers, dates) from
-    that text to the type, and reads the labels of several levels, a
-    ``pivot_table``'s, as the tuples the text holds, each part cast by its
-    level's type."""
+    """Whether the key's ``column_indexes`` is ``[]`` or one level of text,
+    so that pyarrow reads the column labels of a file whose ``pandas`` key
+    is *key* back as their entries' ``name`` itself. Labels of any other
+    key are read back from pyarrow: it casts labels of one level of another
+    type (booleans, numbers, dates) from that text to the type, and reads
+    the labels of several levels, a ``pivot_table``'s, as the tuples the
+    text holds, each part cast by its level's type. Some of those keys are
+    read as their text all the same, such as labels of numbers and text,
+    which pyarrow does not cast."""
     column_indexes = key.get("column_indexes", [])
     if not isinstance(column_indexes, list) or len(column_indexes) > 1:
         return False
