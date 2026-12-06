@@ -131,7 +131,7 @@
     {
       "bidirectional": true,
       "category": "data",
-      "description": "Shows its input as a table and marks in an interacted column the rows selected in the views linked to it by interaction edges. The views it feeds receive the marked rows. A Python or JavaScript node below it reads the stored output its rows came from, as stored and without the marks, or, when they came from several outputs, the pool's own tables, marks included. A raster it passes on as it came. Linked to another Data Pool, it passes that pool the marks of the rows its linked column names.",
+      "description": "Shows its input as a table and marks in an interacted column the rows selected in the views linked to it by interaction edges. The views it feeds receive the marked rows. A raster it passes on as it came. Linked to another Data Pool, it passes that pool the marks of the rows its linked column names.",
       "editor": "none",
       "engine": "python",
       "hasCode": false,
