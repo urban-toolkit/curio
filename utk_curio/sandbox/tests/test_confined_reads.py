@@ -213,6 +213,67 @@ def test_get_describes_a_raster_from_a_child(read_children):
     assert read_children.reads() == ["artifact.envelope"], "no child described the raster"
 
 
+def _js_run(file_path, input_slots):
+    """What ``/execJs`` answers for a JavaScript node whose circles get the
+    outputs *file_path* lists."""
+    from utk_curio.sandbox.app import app
+
+    response = app.test_client().post("/execJs", json={
+        "code": "return 1;", "file_path": file_path, "nodeType": "curio.builtin/js-computation",
+        "dataType": "outputs", "session_id": "mine", "save_dataset": False, "input_slots": input_slots,
+    })
+    try:
+        assert response.status_code == 200, response.get_data(as_text=True)
+        return json.loads(response.get_data(as_text=True))
+    finally:
+        response.close()
+
+
+def test_a_javascript_node_is_handed_the_same_inputs_with_isolation_on_and_off(read_children, monkeypatch):
+    """A JavaScript node whose first circle holds a table and whose second
+    holds a raster is handed the same inputs with isolation on as with it
+    off. With it on, its whole input is read once, in one child: the sandbox
+    reads no table itself."""
+    import pandas as pd
+
+    from utk_curio.sandbox.app import api, worker
+    from utk_curio.sandbox.util import js_inputs
+    from utk_curio.sandbox.util.parsers import save_to_duckdb
+
+    from .conftest import _raster, _stored_with_rasters
+
+    worker._worker_init()
+    table_id = save_to_duckdb(pd.DataFrame({"a": [1, 2]}), session_id="mine")
+    dem = _raster(read_children.folder, "dem.tif", 4)
+    raster_id = _stored_with_rasters(dem, "mine", dem)
+    handed, tables_read_here = [], []
+    real_run, real_read_parquet = worker.run_js_script, pd.read_parquet
+
+    def recorded_run(code, inputs, **kwargs):
+        handed.append(kwargs.get("inputs_json") or js_inputs.inputs_json(inputs))
+        return real_run(code, inputs, **kwargs)
+
+    def recorded_read_parquet(*args, **kwargs):
+        tables_read_here.append(args)
+        return real_read_parquet(*args, **kwargs)
+
+    monkeypatch.setattr(worker, "run_js_script", recorded_run)
+    monkeypatch.setattr(pd, "read_parquet", recorded_read_parquet)
+    circles = [{"path": table_id}, {"path": raster_id}]
+
+    isolated = _js_run(circles, [0, 1])
+    read_here_while_isolated = list(tables_read_here)
+    monkeypatch.setattr(api, "_isolation_state", False)
+    in_process = _js_run(circles, [0, 1])
+
+    assert isolated["stderr"] == "", isolated
+    assert in_process["stderr"] == "", in_process
+    assert read_here_while_isolated == [], "with isolation on, the sandbox read the table itself"
+    assert len(handed) == 2, handed
+    assert handed[0] == handed[1], "the node was handed other inputs with isolation on"
+    assert read_children.reads() == ["js.inputs"], "no one child prepared the node's inputs"
+
+
 def test_every_read_kind_runs_the_same_function_in_a_child_and_in_process(read_children, monkeypatch):
     """A read runs the function ``kinds.KINDS`` names for its kind both
     ways: in a child the zygote forks when it is given the isolation, and in

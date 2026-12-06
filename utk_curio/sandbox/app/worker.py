@@ -1426,10 +1426,10 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
     in place as :func:`execute_code` reads them.
 
     read_isolation: what gives the ``runner.IsolationConfig`` this sandbox
-    reads rasters with in processes of their own, or None. An input that holds
-    a raster or a bundle, which a sandbox whose isolation is on reads only in
-    a process of its own (``reads/geo_open.py``), is prepared there
-    (:func:`_js_inputs_in_a_child`), before Node starts.
+    reads rasters with in processes of their own, or None. When it gives one,
+    the node's whole input is prepared in one such process
+    (:func:`_js_inputs_in_a_child`), before Node starts, and none of it is
+    read here.
 
     Input is loaded from Python DuckDB, serialized to JSON, and embedded directly
     in the script piped to `node --input-type=module` via stdin - no temp files.
@@ -1460,9 +1460,7 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
 
     input_data = None
     try:
-        from utk_curio.sandbox.reads.geo_open import ReadInAChild
         from utk_curio.sandbox.util import input_names
-        from utk_curio.sandbox.util.rasters import close_datasets
 
         def load():
             # Load input from Python DuckDB (same pattern as execute_code).
@@ -1484,25 +1482,17 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
             input_data = _expand_outputs_wrapper(input_data, session_id=session_id, saved_paths=saved_paths)
 
         # A read's KeyError fails the run as execute_code's does: Node never
-        # starts.
+        # starts. With isolation on, the whole input is read once, in one
+        # process of its own; else here, as this sandbox runs nodes here.
+        isolation = read_isolation() if read_isolation is not None and file_path else None
         prepared = None
         try:
-            try:
+            if isolation is not None:
+                prepared = _js_inputs_in_a_child(
+                    file_path, data_type, input_slots, session_id, saved_paths, isolation,
+                )
+            else:
                 load()
-            except ReadInAChild:
-                if read_isolation is None:
-                    raise
-                isolation = read_isolation()
-                if isolation is not None:
-                    prepared = _js_inputs_in_a_child(
-                        file_path, data_type, input_slots, session_id, saved_paths, isolation,
-                    )
-                else:
-                    # The zygote could not be started after all, so this
-                    # sandbox reads in its own process, as it runs nodes there.
-                    close_datasets(input_data)
-                    input_data = None
-                    load()
         except KeyError as refused:
             raise InputNotLoaded(refused) from None
 
