@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import stat
 import threading
 import time
 from pathlib import Path
@@ -84,7 +85,7 @@ def _roots() -> dict:
     that moved one and not the other.
     """
     from utk_curio.backend.app.common import user_storage
-    from utk_curio.sandbox.isolation import supervisor
+    from utk_curio.sandbox.isolation import exec_folders
 
     root = user_storage.curio_root()
     shared_data = os.environ.get("CURIO_SHARED_DATA") or str(root / "data")
@@ -92,7 +93,7 @@ def _roots() -> dict:
         "users": root / "users",
         "data": Path(shared_data),
         "exec-overlays": root / "exec-overlays",
-        "exec-scratch": Path(supervisor.scratch_root(shared_data)),
+        "exec-scratch": Path(exec_folders.scratch_base(shared_data)),
     }
 
 
@@ -108,7 +109,7 @@ def _walk_everything() -> dict:
     # walked that holds it, users first.
     seen: set = set()
     for area in AREAS:
-        total, files, hit_cap = _measure(roots[area], budget, seen)
+        total, files, hit_cap = _measure(roots[area], budget, seen, account=_account_of(area))
         truncated = truncated or hit_cap
         breakdown.append({"area": area, "bytes": total, "files": files})
 
@@ -125,65 +126,88 @@ def _walk_everything() -> dict:
     }
 
 
-def _measure(path: Path, budget: list, seen: set | None = None) -> tuple:
-    """(bytes, files, hit_cap) for one tree. An unreadable dir is skipped.
+def _account_of(area: str):
+    """The execution account the way to *area* must be closed to: node code
+    writes in ``exec-scratch``, so it is walked to as every reach of the
+    folders node code writes is (``exec_folders.open_base``)."""
+    from utk_curio.sandbox.isolation import exec_folders
+
+    return exec_folders.confined_uid() if area == "exec-scratch" else None
+
+
+def _measure(path: Path, budget: list, seen: set | None = None, *, account=None) -> tuple:
+    """(bytes, files, hit_cap) for one tree, walked by descriptor from *path*
+    without following a link (``exec_folders.walk``), *account* as for
+    ``exec_folders.open_base``. A missing area is normal (no exec-overlays
+    without isolation), and a folder that cannot be read is skipped: neither
+    fails the response.
 
     A file with more than one name (a hard link) counts once: *seen* holds the
     ``(device, inode)`` of each such file already counted, here or in a tree
     walked before with the same set.
     """
+    from utk_curio.sandbox.isolation import exec_folders
+
+    try:
+        base = exec_folders.open_base(path, account=account)
+    except (OSError, ValueError):
+        return 0, 0, False
+    with base:
+        return _measure_folder(base, budget, seen)
+
+
+def _measure_folder(folder, budget: list, seen: set | None = None) -> tuple:
+    """:func:`_measure` of the folder *folder*, open by descriptor."""
+    from utk_curio.sandbox.isolation import exec_folders
+
     seen = set() if seen is None else seen
     total = 0
     files = 0
-    hit_cap = False
-    stack = [str(path)]
-    while stack:
-        current = stack.pop()
-        try:
-            with os.scandir(current) as entries:
-                for entry in entries:
-                    if budget[0] <= 0:
-                        return total, files, True
-                    budget[0] -= 1
-                    try:
-                        if entry.is_dir(follow_symlinks=False):
-                            stack.append(entry.path)
-                        elif entry.is_file(follow_symlinks=False):
-                            # follow_symlinks=False so a link into a shared
-                            # tree is not counted as a copy of it.
-                            stat = entry.stat(follow_symlinks=False)
-                            if stat.st_nlink > 1:
-                                name = (stat.st_dev, stat.st_ino)
-                                if name in seen:
-                                    continue
-                                seen.add(name)
-                            total += stat.st_size
-                            files += 1
-                    except OSError:
-                        continue
-        except (OSError, ValueError):
-            # A missing area is normal (no exec-overlays without isolation) and
-            # an unreadable one must not fail the response.
+    for _names, status in exec_folders.walk(folder, budget=budget):
+        # Regular files only, read without following a link, so a link into
+        # a shared tree is not counted as a copy of it.
+        if not stat.S_ISREG(status.st_mode):
             continue
-    return total, files, hit_cap
+        if status.st_nlink > 1:
+            name = (status.st_dev, status.st_ino)
+            if name in seen:
+                continue
+            seen.add(name)
+        total += status.st_size
+        files += 1
+    return total, files, budget[0] < 0
 
 
 def _user_store_sizes(users_root: Path, budget: list) -> tuple:
-    """One size per store directory. The NAMES stay in this function."""
+    """One size per store directory, each walked by descriptor. The NAMES
+    stay in this function."""
+    from utk_curio.sandbox.isolation import exec_folders
+
     sizes = []
-    truncated = False
     try:
-        with os.scandir(str(users_root)) as entries:
-            for entry in entries:
-                if not entry.is_dir(follow_symlinks=False):
-                    continue
-                # Each store counts each of its own files once.
-                total, _files, hit_cap = _measure(Path(entry.path), budget, set())
-                truncated = truncated or hit_cap
-                sizes.append(total)
+        users = exec_folders.open_base(users_root)
     except (OSError, ValueError):
-        return [], truncated
-    return sizes, truncated
+        return [], False
+    with users:
+        try:
+            entries = users.entries()
+        except OSError:
+            return [], False
+        for entry in entries:
+            if not entry.is_dir(follow_symlinks=False):
+                continue
+            try:
+                store = users.child(entry.name)
+            except exec_folders.LinkRefused:
+                continue  # no longer a folder there
+            except OSError:
+                sizes.append(0)  # a store that cannot be opened counts as empty
+                continue
+            with store:
+                # Each store counts each of its own files once.
+                total, _files, _hit_cap = _measure_folder(store, budget, set())
+            sizes.append(total)
+    return sizes, budget[0] < 0
 
 
 def _summarise_stores(sizes: list) -> dict:

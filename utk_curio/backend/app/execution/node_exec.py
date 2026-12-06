@@ -927,6 +927,7 @@ def _keep_run_output(user, run: NodeRun, kept_run: _KeptRun, output, *,
     *saved*, ``kept.folders_named_by``), since its rows may hand on theirs."""
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
     from utk_curio.backend.app.runs import kept
+    from utk_curio.sandbox.util.collections import kept_of
 
     if not (isinstance(output, dict) and output.get("path")):
         _forget_kept_run(kept_run)
@@ -942,7 +943,7 @@ def _keep_run_output(user, run: NodeRun, kept_run: _KeptRun, output, *,
             kept_on, run.node_id, key, kept_run.session_id, output,
             private_to=private_to, made_by=kept_run.made_by,
             media_folders=kept.folders_named_by(kept_on, names, saved=saved),
-            media_bytes=media_dirs.folder_bytes(media_dir),
+            media_bytes=media_dirs.kept_bytes(exec_user_key(user), kept_of(media_dir)),
         )
     except Exception as e:  # noqa: BLE001 - the run's reply goes out either way
         print(f"[node_exec] could not keep the output of node {run.node_id}: "

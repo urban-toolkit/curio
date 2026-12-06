@@ -931,3 +931,56 @@ def anchor_findings(shared_data_dir, account) -> list:
             f"{scratch_base(shared_data_dir)}, and no folder in it that holds the accounts' work "
             "folders, is the execution account's or can be written by it."
         ]
+
+
+# -- what a folder holds --------------------------------------------------
+
+
+def walk(folder: Folder, *, budget=None):
+    """*folder* and each folder and regular file below it, every level down,
+    as ``(names, status)``: its names below *folder*, ``()`` for *folder*
+    itself, which comes first, and its status, read without following a
+    link and without opening a file.
+
+    Each folder is opened by descriptor from the one above it
+    (:meth:`Folder.child`), so a link, anything that is neither a folder nor
+    a regular file, a folder on another filesystem or more than
+    :data:`DEPTH` folders deep, and a folder that cannot be opened or listed
+    are left out, with what is in them. *budget*, a list of one number,
+    counts the entries looked at, so walks may share it: once it is spent,
+    below zero, the walk ends.
+    """
+    if folder.fd is None:
+        own = os.stat(folder.path)
+    else:
+        own = os.fstat(folder.fd)
+    yield (), own
+    yield from _walk_below(folder, (), budget)
+
+
+def _walk_below(folder: Folder, names, budget):
+    """:func:`walk` below *folder*, whose names are *names*."""
+    try:
+        entries = folder.entries()
+    except OSError:
+        return  # a folder that cannot be listed is left out
+    for entry in entries:
+        if budget is not None:
+            budget[0] -= 1
+            if budget[0] < 0:
+                return
+        try:
+            status = entry.stat(follow_symlinks=False)
+        except OSError:
+            continue  # gone since it was listed
+        found = (*names, entry.name)
+        if stat.S_ISREG(status.st_mode):
+            yield found, status
+        elif stat.S_ISDIR(status.st_mode):
+            try:
+                inner = folder.child(entry.name)
+            except OSError:
+                continue  # no longer a folder there, or not one a walk takes
+            with inner:
+                yield found, status
+                yield from _walk_below(inner, found, budget)

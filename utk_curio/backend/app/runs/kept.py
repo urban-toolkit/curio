@@ -956,7 +956,10 @@ def sweep_kept_media(now: Optional[float] = None) -> int:
             continue
         if account not in saved:
             saved[account] = media_records.account_folders(account)
-        if folder.name in saved[account] or media_dirs.last_written(folder) > cutoff:
+        if folder.name in saved[account]:
+            continue
+        written = media_dirs.last_written(account, folder)
+        if written is None or written > cutoff:
             continue
         if media_dirs.forget_run_folder(account, folder):
             gone += 1

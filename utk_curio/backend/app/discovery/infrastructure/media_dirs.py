@@ -34,7 +34,6 @@ it for the days a kept output lives when nothing ever named it
 
 from __future__ import annotations
 
-import contextlib
 import errno
 import hashlib
 import os
@@ -404,16 +403,34 @@ def forget_gone_runs_thumbnails() -> int:
     return gone
 
 
-def folder_bytes(folder) -> int:
-    """The bytes of the files in *folder*, every level down; 0 for no folder."""
-    total = 0
-    path = Path(folder) if folder else None
-    if path is None or not path.is_dir():
+def kept_bytes(user_key: str | None, name) -> int:
+    """The bytes of the regular files in the run's folder *name*
+    (:func:`kept_media_name`) of *user_key*'s media folder, the account's own
+    or a hosted guest's, every level down: read by descriptor, following no
+    link (``exec_folders.walk``), so a link and what it leads to count
+    nothing. 0 when there is no such folder, or none reached without
+    following a link."""
+    from utk_curio.sandbox.isolation import exec_folders
+    from utk_curio.sandbox.util.collections import KEPT_MEDIA, KEPT_NAME_RE
+
+    if not user_key or not isinstance(name, str) or not KEPT_NAME_RE.match(name):
         return 0
-    for item in path.rglob("*"):
-        with contextlib.suppress(OSError):
-            if item.is_file() and not item.is_symlink():
-                total += item.stat().st_size
+    try:
+        media = _open_media(user_key)
+    except ValueError:  # no account's key: no media folder
+        return 0
+    if media is None:
+        return 0
+    total = 0
+    with media:
+        for home in _open_homes(media):
+            folder = _folder_of(media, [*home, KEPT_MEDIA, name])
+            if folder is None:
+                continue
+            with folder:
+                total += sum(
+                    status.st_size for _names, status in exec_folders.walk(folder) if stat.S_ISREG(status.st_mode)
+                )
     return total
 
 
@@ -431,14 +448,28 @@ def run_folder_beside(media_dir: str | None) -> str | None:
     return str(Path(media_dir).parent / kept_media_name(new_session_id()))
 
 
-def last_written(folder: Path) -> float:
-    """When anything in *folder*, or the folder itself, was last written: a
-    step writes deep in its folder, which leaves the folder's own time alone."""
-    newest = folder.stat().st_mtime
-    for path in folder.rglob("*"):
-        with contextlib.suppress(OSError):
-            newest = max(newest, path.stat().st_mtime)
-    return newest
+def last_written(account: str, folder) -> float | None:
+    """When anything in the run's folder *folder*, one :func:`run_folders`
+    lists in the media folder of the account whose storage key is *account*,
+    or the folder itself, was last written: a step writes deep in its folder,
+    which leaves the folder's own time alone. Read by descriptor from that
+    media folder, following no link (``exec_folders.walk``), so a link and
+    what it leads to count no time. None when the folder is not there, or is
+    not reached without following a link."""
+    from utk_curio.sandbox.isolation import exec_folders
+
+    names = _listed_names(account, folder)
+    if not names:
+        return None
+    media = _open_media(account)
+    if media is None:
+        return None
+    with media:
+        run = _folder_of(media, list(names))
+    if run is None:
+        return None
+    with run:
+        return max(status.st_mtime for _names, status in exec_folders.walk(run))
 
 
 def forget_visitors(user_key: str) -> None:
@@ -453,15 +484,22 @@ def forget_visitors(user_key: str) -> None:
             media.remove(VISITORS)
 
 
+def _listed_names(account: str, folder) -> tuple[str, ...]:
+    """The names below the media folder of the account *account* of the
+    run's folder *folder* :func:`run_folders` lists; none for a folder that
+    is not in it."""
+    try:
+        return Path(folder).relative_to(media_work_root(account)).parts
+    except ValueError:  # not in that account's media folder
+        return ()
+
+
 def forget_run_folder(account: str, folder) -> bool:
     """Remove the run's folder *folder*, one :func:`run_folders` lists in
     the media folder of the account whose storage key is *account*, with
     everything in it, by descriptor from that media folder, following no
     link (:func:`media_folder`). Whether it is gone."""
-    try:
-        parts = Path(folder).relative_to(media_work_root(account)).parts
-    except ValueError:  # not in that account's media folder
-        return False
+    parts = _listed_names(account, folder)
     if not parts:
         return False
     media = _open_media(account)

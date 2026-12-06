@@ -112,21 +112,45 @@ def cached_file(user_key: str, dataset_id: str, file_id: str, ext: str) -> Path 
 
 
 def cached_count(user_key: str, dataset_id: str) -> tuple[int, int]:
-    """How many of a collection's files are on this machine, and their bytes."""
-    folder = objects_dir(user_key, dataset_id, create=False)
-    if not folder.is_dir():
+    """How many of a collection's files are on this machine, and their bytes:
+    the regular files of its folder, read by descriptor without following a
+    link (``media_dirs.media_folder``), a file still being fetched (a
+    ``.part``) left out. Both are 0 when the folder is not there, or is not
+    reached without following a link."""
+    try:
+        folder = media_dirs.media_folder(user_key, "objects", dataset_id)
+    except (OSError, ValueError):  # no folder of its cached files
         return 0, 0
-    files = [p for p in folder.iterdir() if p.is_file() and not p.name.endswith(".part")]
-    return len(files), sum(p.stat().st_size for p in files)
+    sizes = []
+    with folder:
+        for entry in folder.entries():
+            if entry.name.endswith(".part"):
+                continue
+            try:
+                status = entry.stat(follow_symlinks=False)
+            except OSError:
+                continue  # gone since it was listed
+            if stat.S_ISREG(status.st_mode):
+                sizes.append(status.st_size)
+    return len(sizes), sum(sizes)
 
 
 def used_bytes(user_key: str) -> int:
-    """What this account's cached files take. A file still being fetched (a
-    ``.part``) counts in its cache's pending bytes instead (:func:`check_room`)."""
-    root = media_dirs.media_work_root(user_key) / "objects"
-    if not root.is_dir():
+    """What this account's cached files take: the regular files below its
+    media folder's ``objects``, read by descriptor without following a link
+    (``exec_folders.walk``). A file still being fetched (a ``.part``) counts
+    in its cache's pending bytes instead (:func:`check_room`)."""
+    from utk_curio.sandbox.isolation import exec_folders
+
+    try:
+        objects = media_dirs.media_folder(user_key, "objects")
+    except (OSError, ValueError):  # no cached files
         return 0
-    return sum(p.stat().st_size for p in root.rglob("*") if p.is_file() and not p.name.endswith(".part"))
+    with objects:
+        return sum(
+            status.st_size for names, status in exec_folders.walk(objects)
+            if stat.S_ISREG(status.st_mode) and not names[-1].endswith(".part")
+        )
 
 
 def check_room(user_key: str, needed: int, *, caching: str | None = None) -> None:
