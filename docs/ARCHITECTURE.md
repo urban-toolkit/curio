@@ -1686,8 +1686,9 @@ Five design points worth knowing:
   data folder, then makes `exec-scratch/` and `exec-scratch/users/` `0711`,
   and `exec-overlays/` and `exec-overlays/users/` `0755`, in it by
   descriptor, whatever the creation mask (`exec_folders.prepare_holders`).
-  The start is refused, hosted or not, while one of them is a link or cannot
-  be given its mode, or a folder on the way to `exec-scratch`, or
+  With an execution account set, the start is refused, hosted or not, while
+  one of them is a link, is on another filesystem, or cannot be given its
+  mode or owner, or a folder on the way to `exec-scratch`, or
   `exec-scratch/users/`, is the execution account's or one it could write
   (`exec_folders.anchor_findings`); the message names the folder.
 - **No pickle in either direction.** A child's manifest carries a kind tag,
