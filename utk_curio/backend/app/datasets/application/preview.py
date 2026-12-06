@@ -152,9 +152,10 @@ def _first_parquet_rows(path: Path, limit: int) -> list[dict[str, Any]]:
     nothing, as that reader decodes it: when any value in the file's whole
     column is no index label, a dict or a list that holds one, every value
     stays as its JSON text. Its column is scanned to tell, a batch at a
-    time, and only its values whose text holds ``{`` are decoded, up to the
-    first that is no label (``codec.level_holds_labels``). The values are
-    not made fit for JSON, as the preview's are: a NaN in a list stays NaN.
+    time, and only its values whose text starts with ``{``, or starts with
+    ``[`` and holds ``{``, are decoded, up to the first that is no label
+    (``codec.level_holds_labels``). The values are not made fit for JSON,
+    as the preview's are: a NaN in a list stays NaN.
 
     Each column is called as the preview shows it. The index levels come
     first, under ``codec.stored_index_columns``: pandas' own ``to_parquet``

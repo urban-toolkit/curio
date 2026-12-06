@@ -1344,6 +1344,12 @@ def _decoded_level(values):
         return None
 
 
+#: The JSON text that can decode to a dict, or to a list that holds one:
+#: text that starts with ``{``, or starts with ``[`` and holds ``{``, after
+#: the white space ``json.loads`` skips (:func:`level_holds_labels`).
+_MAY_HOLD_A_DICT = r"^[ \t\n\r]*(\{|\[[\s\S]*\{)"
+
+
 def level_holds_labels(parquet_file, column):
     """Whether the column *column* of *parquet_file*, a ``pq.ParquetFile``
     that keeps an index level there as JSON text, holds index labels alone:
@@ -1354,23 +1360,32 @@ def level_holds_labels(parquet_file, column):
     this, and keep the level as its JSON text when it is False, as a reader
     of the whole level does.
 
-    The column is read a batch at a time, never whole. Only a value whose
-    text holds ``{`` can decode to a dict, or to a list that holds one, in
-    JSON as in :func:`safe_json_loads`, which decodes only text that starts
-    with ``{``: each batch of text is filtered so by ``pyarrow.compute``,
-    and only the values it keeps are decoded, by :func:`_decoded_level`. A
-    missing value, which the filter drops, is a label to
-    :func:`_decoded_level` too. The scan stops at the first value that is no
-    label. A column of any other type, which the writer does not make, has
-    each of its values decoded, batch by batch: a struct reads as a dict
-    with no text to filter."""
+    The column is read a batch at a time, never whole. Only text that
+    starts with ``{``, or starts with ``[`` and holds ``{``, after JSON's
+    white space, can decode to a dict or to a list that holds one, in JSON
+    as in :func:`safe_json_loads`, which decodes only text that starts with
+    ``{``; the writer's text of a text label starts with a quote. Each batch
+    of text is filtered so by ``pyarrow.compute`` (``_MAY_HOLD_A_DICT``),
+    after a cheaper pass that keeps only the text that holds ``{``, and
+    only the values it keeps are decoded, by :func:`_decoded_level`. Text
+    of any type but ``string``, such as ``string_view`` or a dictionary of
+    text, is read as ``large_string`` first. A missing value, which the
+    filters drop, is a label to :func:`_decoded_level` too. The scan stops
+    at the first value that is no label. A column of any other type, which
+    the writer does not make, has each of its values decoded, batch by
+    batch: a struct reads as a dict with no text to filter."""
     import pyarrow as pa
     import pyarrow.compute as pc
 
     for batch in parquet_file.iter_batches(batch_size=PARQUET_ROW_GROUP_ROWS, columns=[column]):
         values = batch.column(0)
-        if pa.types.is_string(values.type) or pa.types.is_large_string(values.type):
+        held = values.type.value_type if pa.types.is_dictionary(values.type) else values.type
+        if pa.types.is_string(held) or pa.types.is_large_string(held) or pa.types.is_string_view(held):
+            if values.type != pa.string():
+                values = values.cast(pa.large_string())
             values = values.filter(pc.match_substring(values, "{"))
+            if len(values):
+                values = values.filter(pc.match_substring_regex(values, _MAY_HOLD_A_DICT))
         if len(values) and _decoded_level(values.to_pylist()) is None:
             return False
     return True
