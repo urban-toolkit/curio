@@ -132,13 +132,12 @@ def _first_parquet_rows(path: Path, limit: int) -> list[dict[str, Any]]:
     """The first *limit* rows of a Parquet file, by Arrow, reading no batch
     of rows past the first, so a large file costs one batch, plus one scan of
     the column of each index level the decode record lists, a batch at a
-    time (below). Each value is as Arrow
-    holds it: a date, a time, a duration, bytes, a decimal, an integer
-    beside a missing value and an infinity as themselves, where the
-    catalog's preview, which reads the whole file into pandas, gives the
-    text of a date or a time, a count of a duration's unit, text for bytes,
-    a float for such an integer and None for an infinity. A period or an
-    interval is its text, as the preview shows it
+    time (below). Each value is as Arrow holds it: a date, a time, a
+    duration, bytes, a decimal, an integer beside a missing value and an
+    infinity as themselves, where the catalog's preview, which reads the
+    whole file into pandas, gives the text of a date or a time, a count of a
+    duration's unit, text for bytes, a float for such an integer and None for
+    an infinity. A period or an interval is its text, as the preview shows it
     (``parsers.arrow_page_batch``). The import of the sandbox's parsers
     registers pandas' types for them with pyarrow before the file opens, so
     a fresh process gives no month as its number and no interval as a
@@ -154,8 +153,8 @@ def _first_parquet_rows(path: Path, limit: int) -> list[dict[str, Any]]:
     column is no index label, a dict or a list that holds one, every value
     stays as its JSON text. Its column is scanned to tell, a batch at a
     time, and only its values whose text holds ``{`` are decoded, up to the
-    first dict (``codec.level_holds_labels``). The values are not
-    made fit for JSON, as the preview's are: a NaN in a list stays NaN.
+    first that is no label (``codec.level_holds_labels``). The values are
+    not made fit for JSON, as the preview's are: a NaN in a list stays NaN.
 
     Each column is called as the preview shows it. The index levels come
     first, under ``codec.stored_index_columns``: pandas' own ``to_parquet``

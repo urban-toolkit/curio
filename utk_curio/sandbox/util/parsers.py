@@ -1130,8 +1130,9 @@ def load_tabular_preview_from_duckdb(art_id, max_rows, session_id=None):
 
     An index level the file keeps as JSON text is decoded, or kept as its
     text, as its whole column in the file decides
-    (``codec.level_holds_labels``), as a read of the whole table does: a
-    dict past the first rows keeps it as text.
+    (``codec.level_holds_labels``, which scans that column a batch at a
+    time), as a read of the whole table does: a dict past the first rows
+    keeps it as text.
     """
     import pyarrow as pa
     import pyarrow.parquet as pq

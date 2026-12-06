@@ -1358,10 +1358,12 @@ def level_holds_labels(parquet_file, column):
     text holds ``{`` can decode to a dict, or to a list that holds one, in
     JSON as in :func:`safe_json_loads`, which decodes only text that starts
     with ``{``: each batch of text is filtered so by ``pyarrow.compute``,
-    and only the values it keeps are decoded, by :func:`_decoded_level`. The
-    scan stops at the first value that is no label. A column of any other
-    type, which the writer does not make, has each of its values decoded,
-    batch by batch: a struct reads as a dict with no text to filter."""
+    and only the values it keeps are decoded, by :func:`_decoded_level`. A
+    missing value, which the filter drops, is a label to
+    :func:`_decoded_level` too. The scan stops at the first value that is no
+    label. A column of any other type, which the writer does not make, has
+    each of its values decoded, batch by batch: a struct reads as a dict
+    with no text to filter."""
     import pyarrow as pa
     import pyarrow.compute as pc
 
