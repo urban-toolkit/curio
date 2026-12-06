@@ -26,7 +26,7 @@ import collections
 import os
 import threading
 
-from utk_curio.common.exec_pool import js_parallelism, read_parallelism
+from utk_curio.common.exec_pool import js_parallelism, read_parallelism, usable_cpus
 from utk_curio.sandbox import metrics, run_place
 from utk_curio.sandbox.isolation import protocol, supervisor
 from utk_curio.sandbox.isolation.protocol import ProtocolError
@@ -511,7 +511,7 @@ class IsolationConfig:
         # stops a node, and this is a backstop behind it. Equal to the wall
         # allowance, it killed example 10's Image Segmentation after 9 s of
         # its 300 on the 64-CPU deploy host.
-        limits["cpu_seconds"] = wall_timeout * supervisor.usable_cpus()
+        limits["cpu_seconds"] = wall_timeout * usable_cpus()
 
         return cls(
             socket_path=env.get("CURIO_EXEC_SOCKET")

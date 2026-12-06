@@ -71,9 +71,10 @@ def js_parallelism(env=None) -> int:
     return configured if configured > 0 else default_js_parallelism()
 
 
-def _usable_cpus() -> int:
-    """The CPUs this process may run on: its affinity mask, else the host's
-    count."""
+def usable_cpus() -> int:
+    """How many CPUs this process may run on: its affinity mask, else the
+    host's count. A node run's CPU allowance counts them too
+    (``runner.IsolationConfig``)."""
     affinity = getattr(os, "sched_getaffinity", None)
     if affinity is not None:
         try:
@@ -89,7 +90,7 @@ def default_read_parallelism() -> int:
     its file and then for the CPU, so fewer slots than CPUs leaves CPUs idle
     while reads queue; eight matches the node runs' ceiling, whose memory
     each read's budget is beside."""
-    return max(2, min(_usable_cpus(), 8))
+    return max(2, min(usable_cpus(), 8))
 
 
 def read_parallelism(env=None) -> int:

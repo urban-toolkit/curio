@@ -92,17 +92,6 @@ MIN_EXEC_MEMORY_MB = 64
 # I/O burns no CPU and would otherwise hang until the backend's own deadline.
 DEFAULT_WALL_TIMEOUT_SECONDS = 300
 
-def usable_cpus():
-    """How many CPUs this process may run on: its affinity mask, else the
-    host's count."""
-    affinity = getattr(os, "sched_getaffinity", None)
-    if affinity is not None:
-        try:
-            return max(1, len(affinity(0)))
-        except OSError:
-            pass
-    return os.cpu_count() or 1
-
 # How long past the child's own deadline the parent waits before deciding
 # the zygote itself has stopped responding. Only a liveness backstop: the
 # zygote enforces the real deadline, so this should never fire.
