@@ -248,8 +248,10 @@ def _node(node_id, body="return input_0", **fields):
     return {"id": node_id, "type": CODE, "content": f"# node {node_id}\n{body}", **fields}
 
 
-def _edge(source, target):
-    return {"id": f"{source}-{target}", "source": source, "target": target, "targetHandle": "in"}
+def _edge(source, target, handle="in"):
+    """An edge into *target*'s circle *handle* (``in``, ``in_1``, ...)."""
+    edge_id = f"{source}-{target}" if handle == "in" else f"{source}-{target}-{handle}"
+    return {"id": edge_id, "source": source, "target": target, "targetHandle": handle}
 
 
 def _chain(draw="return input_0", **draw_fields):
@@ -659,13 +661,16 @@ def test_the_key_a_step_looks_up_is_the_key_its_run_kept(client, user_and_token,
 # A request of the browser's Run All
 # ---------------------------------------------------------------------------
 
-def _post(client, token, project_id, *, reuse, path="/processPythonCode", save=False, code=None, input_ref=""):
+def _post(client, token, project_id, *, reuse, path="/processPythonCode", save=False, code=None, input_ref="",
+          slots=None):
     python = path == "/processPythonCode"
     body = {
         "code": code or ("    # node a\n    return 1\n" if python else "// node a\nreturn 1;"),
         "nodeType": f"{CODE}@1" if python else f"{JS}@1", "nodeId": "a", "dataflowId": project_id,
         "input": input_ref, "saveOutputDataset": save,
     }
+    if slots is not None:
+        body["inputSlots"] = list(slots)
     if reuse:
         body["reuseKept"] = True
     resp = client.post(path, data=json.dumps(body), headers=auth_headers(token))
@@ -784,18 +789,23 @@ def test_a_request_whose_circles_read_one_output_on_another_circle_runs_its_node
 ):
     """Circles that read x, y and x, and then x, y and y, are two inputs, so
     the second request runs its node. The same circles again reuse what the
-    first request kept: the outputs they read are the dataflow's own."""
+    first request kept: the outputs they read are the dataflow's own. Each
+    request names its three wired circles, as the page posts them."""
     _user, token = user_and_token
-    project_id = _create(client, token, [_node("x", "return 1"), _node("y", "return 2"), _node("a")])
+    project_id = _create(
+        client, token, [_node("x", "return 1"), _node("y", "return 2"), _node("a")],
+        [_edge("x", "a"), _edge("y", "a", "in_1"), _edge("x", "a", "in_2")],
+    )
     made = _outputs(_run(client, token, project_id))
     x, y = made["x"], made["y"]
     ran = len(sandbox.sent())
     code = "    # node a\n    return input_2\n"
-    _post(client, token, project_id, reuse=True, code=code, input_ref=_circles(x, y, x))
-    again = _post(client, token, project_id, reuse=True, code=code, input_ref=_circles(x, y, x))
+    circles = (0, 1, 2)
+    _post(client, token, project_id, reuse=True, code=code, input_ref=_circles(x, y, x), slots=circles)
+    again = _post(client, token, project_id, reuse=True, code=code, input_ref=_circles(x, y, x), slots=circles)
     assert (again.get("reused") or {}).get("madeAt"), again
 
-    other = _post(client, token, project_id, reuse=True, code=code, input_ref=_circles(x, y, y))
+    other = _post(client, token, project_id, reuse=True, code=code, input_ref=_circles(x, y, y), slots=circles)
 
     assert not other.get("reused"), other
     assert sandbox.sent()[ran:] == ["a", "a"], "the circles x, y and y were answered with what x, y and x made"
