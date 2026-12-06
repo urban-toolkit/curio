@@ -684,3 +684,18 @@ def test_nodes_home_holds_a_link_to_each_extension_in_folders_of_the_account(tmp
     assert held == [(0o700, account[0])] * len(folders)
     assert led_to == os.path.abspath(wasm)
     assert not os.path.lexists(home)
+
+
+def test_a_path_named_for_a_run_joins_plain_names_only(tmp_path):
+    """A path named for a run's process is its folder's path and plain
+    names, named with nothing made; a name that is not one plain name is
+    refused."""
+    folder = tmp_path / "not-there"
+
+    named = exec_folders.path_for_child(folder, "kept", "k1", "0.jpg")
+
+    assert named == os.path.join(str(folder), "kept", "k1", "0.jpg")
+    assert not os.path.lexists(folder)
+    for name in ["", ".", "..", "a/b", "a\\b", "a\x00b"]:
+        with pytest.raises(exec_folders.LinkRefused):
+            exec_folders.path_for_child(folder, "kept", name)

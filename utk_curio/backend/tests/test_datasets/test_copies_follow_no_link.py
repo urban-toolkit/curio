@@ -1,6 +1,7 @@
 """Copies of an account's cached files and of its runs' folders take only
 regular files: a link among the files copied is left out, and a link where a
-copy lands is not followed."""
+copy lands is not followed. A copy's rows are pointed at its files through
+plain names only."""
 
 from __future__ import annotations
 
@@ -153,3 +154,26 @@ def test_publishing_takes_no_link_into_the_published_copy(confined, tmp_path, mo
     assert not reached.into(folder)
     assert not holds(kept, ELSEWHERE_BYTES)
     assert sorted(snapshot(kept / "kept" / RUN)) == CARRIED
+
+
+def test_a_rows_path_is_pointed_at_the_copy_through_plain_names_only(app, tmp_path):
+    """A copy points a row's path in a run's folder at the same file of the
+    folder it brought in; a path whose place in the run's folder is not
+    plain names, a ``..`` among them, is left as it was."""
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    from utk_curio.backend.app.datasets.install import carry
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+
+    run = _media(FROM) / "kept" / RUN
+    inside = str(run / "frames" / COLLECTION / "0.jpg")
+    outside = str(run / ".." / ".." / "objects" / COLLECTION / "0.jpg")
+    data = tmp_path / "rows.parquet"
+    pq.write_table(pa.table({"path": [inside, outside]}), data)
+
+    assert carry.point_paths_at(data, TO)
+
+    assert pq.read_table(data).column("path").to_pylist() == [
+        str(media_dirs.derived_root(TO, kept=RUN) / "frames" / COLLECTION / "0.jpg"), outside,
+    ]
