@@ -37,6 +37,9 @@ browser's Run All asks it too, saying ``reuseKept``.
   hands its layers on, keys none of it: a request with ``reuseKept`` runs
   its node again when the value changes, and a run on the server answers no
   such step from what was kept;
+- a node's circles are keyed each by the output it reads, in its place: a
+  request with ``reuseKept`` whose circles read x, y and y runs its node
+  again after one whose circles read x, y and x;
 - ``reset-db`` empties the kept outputs.
 
 The sandbox is a fake behind ``node_exec.sandbox_request``: each run of a node
@@ -768,6 +771,34 @@ def test_a_run_answers_no_step_whose_input_holds_its_value_from_what_was_kept(cl
 
     assert _reused(second)["b"] is None, "b was answered with what its input's other values made"
     assert sandbox.sent() == ["b", "c", "b", "c"]
+
+
+def _circles(*names):
+    """An ``outputs`` input whose circles each name the stored output they
+    read, as the page posts a node's several inputs."""
+    return {"dataType": "outputs", "data": [{"path": name, "dataType": "dataframe"} for name in names]}
+
+
+def test_a_request_whose_circles_read_one_output_on_another_circle_runs_its_node_again(
+    client, user_and_token, sandbox,
+):
+    """Circles that read x, y and x, and then x, y and y, are two inputs, so
+    the second request runs its node. The same circles again reuse what the
+    first request kept: the outputs they read are the dataflow's own."""
+    _user, token = user_and_token
+    project_id = _create(client, token, [_node("x", "return 1"), _node("y", "return 2"), _node("a")])
+    made = _outputs(_run(client, token, project_id))
+    x, y = made["x"], made["y"]
+    ran = len(sandbox.sent())
+    code = "    # node a\n    return input_2\n"
+    _post(client, token, project_id, reuse=True, code=code, input_ref=_circles(x, y, x))
+    again = _post(client, token, project_id, reuse=True, code=code, input_ref=_circles(x, y, x))
+    assert (again.get("reused") or {}).get("madeAt"), again
+
+    other = _post(client, token, project_id, reuse=True, code=code, input_ref=_circles(x, y, y))
+
+    assert not other.get("reused"), other
+    assert sandbox.sent()[ran:] == ["a", "a"], "the circles x, y and y were answered with what x, y and x made"
 
 
 # ---------------------------------------------------------------------------

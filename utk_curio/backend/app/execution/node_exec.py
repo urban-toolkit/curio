@@ -170,14 +170,22 @@ MAX_SAVED_INPUTS = 64
 
 def input_names(input_ref: dict) -> list[str]:
     """The output names a run's input ref reads: its one name, or, for a node
-    with several inputs (``outputs``), each element's."""
+    with several inputs (``outputs``), each element's, once."""
     path = (input_ref or {}).get('path')
     if isinstance(path, str):
         return [path] if path else []
+    return list(dict.fromkeys(element_names(input_ref)))
+
+
+def element_names(input_ref: dict) -> list[str]:
+    """The output name each element of a run's ``outputs`` input ref reads,
+    in its place: a name two elements read is there twice, and an element
+    that names none adds none."""
+    path = (input_ref or {}).get('path')
     names = []
     for elem in path if isinstance(path, (list, tuple)) else []:
         name = elem.get('path') if isinstance(elem, dict) else elem
-        if isinstance(name, str) and name and name not in names:
+        if isinstance(name, str) and name:
             names.append(name)
     return names
 

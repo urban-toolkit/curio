@@ -200,13 +200,16 @@ def input_identity(raw) -> dict:
     """What a step's key holds of its input: the names it reads and its data
     type, as the run reads them (``node_exec.parse_input_ref``), whichever
     shape the input came in. A play sends the canvas's reference, a run on
-    the server the engine's; the same input keys the same."""
+    the server the engine's; the same input keys the same. A node's several
+    inputs are keyed by each one's name in its place
+    (``node_exec.element_names``), so [x, y, x] and [x, y, y] key apart,
+    while its run is granted each name once (``node_exec.input_names``)."""
     from utk_curio.backend.app.execution import node_exec
 
     ref = node_exec.parse_input_ref(raw)
     path = ref["path"]
     if not isinstance(path, str):
-        path = node_exec.input_names(ref)
+        path = node_exec.element_names(ref)
     return {"path": path, "dataType": ref["dataType"]}
 
 
