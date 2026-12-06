@@ -170,17 +170,20 @@ def test_a_library_lands_in_a_tree_the_execution_account_cannot_enter(
     assert not scratch.exists() or os.listdir(scratch) == [], "pip's folder was left behind"
 
 
-def test_a_library_lands_with_isolation_off_where_curio_is_closed_to_the_execution_account(
+def test_a_package_overlay_lands_with_isolation_off_where_curio_is_closed_to_the_execution_account(
     monkeypatch, pip_as_the_execution_account, world_traversable_dir,
 ):
     """With isolation off, as a local start runs it, pip still runs as the
-    execution account, and installs into a folder of the system's temporary
-    folder: a library lands where the folder that holds the shared data
-    folder is closed to that account, and nothing is left behind."""
+    execution account and installs into a folder of the system's temporary
+    folder: a package's library lands in a tree under ``.curio``, as a
+    handler overlay does, where ``.curio`` is closed to that account, and
+    nothing is left behind, in the temporary folder or in ``exec-scratch``."""
     monkeypatch.setenv("CURIO_ISOLATION", "off")
     launch = world_traversable_dir()
     curio = launch / ".curio"
     (curio / "data").mkdir(parents=True)
+    target = curio / "users" / "42" / "overlay"
+    target.mkdir(parents=True)
     os.chmod(curio, 0o700)
     monkeypatch.setenv("CURIO_LAUNCH_CWD", str(launch))
     monkeypatch.setenv("CURIO_SHARED_DATA", "./.curio/data/")
@@ -190,16 +193,14 @@ def test_a_library_lands_with_isolation_off_where_curio_is_closed_to_the_executi
     monkeypatch.setattr(tempfile, "tempdir", str(temporary))
     pip_as_the_execution_account(CLOSED_CURIO_LIB)
 
-    failures: dict[str, str] = {}
-    installed = provisioning.provision_user_node_deps("42", {CLOSED_CURIO_LIB.dist: ""}, failures)
+    report = pip_runner.install_python_deps_to_target({CLOSED_CURIO_LIB.dist: ""}, str(target))
 
-    overlay = backend_runtime.user_node_overlay_dir("42")
-    assert installed == [CLOSED_CURIO_LIB.dist], failures
-    assert failures == {}, f"the account's nodes cannot import it: {failures}"
-    module = overlay / f"{CLOSED_CURIO_LIB.module}.py"
+    assert report.installed == [CLOSED_CURIO_LIB.dist]
+    module = target / f"{CLOSED_CURIO_LIB.module}.py"
     assert module.read_text(encoding="utf-8") == f"MESSAGE = {CLOSED_CURIO_LIB.message!r}\n"
-    _assert_the_backends(sorted(overlay.iterdir()))
+    _assert_the_backends(sorted(target.iterdir()))
     assert os.listdir(temporary) == [], "pip's folder was left behind"
+    assert not (curio / "exec-scratch").exists(), "pip's folder was made in exec-scratch"
 
 
 def test_an_item_the_tree_already_holds_stays_as_pips_target_leaves_it(
