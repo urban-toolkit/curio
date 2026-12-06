@@ -15,6 +15,9 @@ downloaded by its artifact id (:func:`named_file`, behind the sandbox's
 lie inside it, whatever links it passes through. The store's sweeps remove a
 folder with its artifact (``parsers.forget_made_before``,
 ``parsers.forget_session_artifacts``).
+
+A file an isolated child leaves is kept, stored or read only when it is a
+regular file itself (:func:`regular_file`, :func:`open_regular_file`).
 """
 
 from __future__ import annotations
@@ -122,6 +125,33 @@ def _scratch_entry(value, scratch_dir) -> str | None:
     return os.path.basename(value)
 
 
+class NotARegularFile(OSError):
+    """What :func:`open_regular_file` raises for a path that is not a regular file."""
+
+
+def regular_file(path) -> os.stat_result | None:
+    """The status of *path* itself (``os.lstat``) when it is a regular file,
+    else None: a link, a folder, a named pipe or a device is not one, nor is
+    a path where nothing is."""
+    try:
+        status = os.lstat(path)
+    except OSError:
+        return None
+    return status if stat.S_ISREG(status.st_mode) else None
+
+
+def open_regular_file(path, mode="rb", **options):
+    """*path* opened to read, as ``open`` takes *mode* and *options*, when
+    it is a regular file itself: a link is not followed, and what was opened
+    is checked before a byte is read. Anything else raises
+    :class:`NotARegularFile`, an ``OSError``."""
+    descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0))
+    if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+        os.close(descriptor)
+        raise NotARegularFile(f"not a regular file: {path}")
+    return os.fdopen(descriptor, mode, **options)
+
+
 def keep_named_file(descriptor, scratch_dir, names, art_id, *, exec_uid=None) -> Path | None:
     """Move the file an isolated run's text output names out of its scratch
     directory into the folder of *art_id*, the id the output is stored as.
@@ -141,11 +171,8 @@ def keep_named_file(descriptor, scratch_dir, names, art_id, *, exec_uid=None) ->
         return None
     protocol.validate_scratch_filename(name)
     entry = os.path.join(scratch_dir, name)
-    try:
-        status = os.lstat(entry)
-    except OSError:
-        return None
-    if not stat.S_ISREG(status.st_mode) or status.st_nlink != 1:
+    status = regular_file(entry)
+    if status is None or status.st_nlink != 1:
         return None
     folder = run_output_dir(art_id)
     folder.mkdir(parents=True, exist_ok=True)

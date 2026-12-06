@@ -30,7 +30,7 @@ import shutil
 from pathlib import Path
 
 from utk_curio.sandbox.util.db import get_connection, get_read_connection, init_db
-from utk_curio.sandbox.util import codec
+from utk_curio.sandbox.util import codec, output_files
 from utk_curio.sandbox.util.parsers import (
     session_may_read,
     _make_id,
@@ -710,7 +710,9 @@ def persist_output(descriptor, *, node_id=None, session_id=None, exec_uid=None, 
     File-backed payloads are **moved**, not parsed. The parent never reads a
     parquet a child wrote; it only relocates the bytes and records where they
     went. With an execution account (*exec_uid*), each moved file is then
-    taken from the child (:func:`_take_from_child`).
+    taken from the child (:func:`_take_from_child`). A file the child names
+    that is not there, or is not a regular file, fails the persist before
+    any file is opened or moved.
     """
     init_db()
     con = get_connection()
@@ -730,20 +732,21 @@ def _take_from_child(path):
     Staged for a later run, as a hardlink sharing its inode, it would let that
     run's node code change an output that other runs and readers take as it
     was made. Only the sandbox running as root can take it, and only then does
-    a child run as another account. A file that cannot be taken fails the
+    a child run as another account. A file that cannot be taken, or that is
+    not a regular file (``output_files.open_regular_file``), fails the
     persist rather than stay writable, and is removed: no row names it yet.
     """
     if os.geteuid() != 0:
         return
     try:
-        descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
-        try:
-            os.fchown(descriptor, os.geteuid(), os.getegid())
-            os.fchmod(descriptor, STORED_FILE_MODE)
-        finally:
-            os.close(descriptor)
+        with output_files.open_regular_file(path) as handle:
+            os.fchown(handle.fileno(), os.geteuid(), os.getegid())
+            os.fchmod(handle.fileno(), STORED_FILE_MODE)
     except OSError as exc:
-        Path(path).unlink(missing_ok=True)
+        if os.path.isdir(path) and not os.path.islink(path):
+            shutil.rmtree(path, ignore_errors=True)
+        else:
+            Path(path).unlink(missing_ok=True)
         raise StagingError(f"could not take {Path(path).name} from the child: {exc}") from exc
 
 
@@ -799,13 +802,20 @@ def _persist(con, descriptor, *, node_id, session_id, exec_uid=None, art_id=None
         return art_id
 
     source = descriptor.get("path")
-    if not source or not os.path.exists(source):
+    if not source or not os.path.lexists(source):
         raise StagingError(f"child named an output file that is not there: {source!r}")
+    not_regular = f"child named an output that is not a regular file: {source!r}"
+    if output_files.regular_file(source) is None:
+        raise StagingError(not_regular)
 
     if kind in ("list", "dict"):
         # These arrive as plain JSON. Re-encode through the store's own writer
         # so the compression and NaN scrubbing match every other artifact.
-        with open(source, encoding="utf-8") as handle:
+        try:
+            handle = output_files.open_regular_file(source, "r", encoding="utf-8")
+        except OSError as exc:
+            raise StagingError(not_regular) from exc
+        with handle:
             value = json.load(handle)
         rel_path = _write_json_artifact(art_id, value)
         _insert_row(con, art_id, kind, node_id=node_id, session_id=session_id,
