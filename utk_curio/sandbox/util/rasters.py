@@ -50,12 +50,6 @@ class RasterRefused(Exception):
         self.meta = meta
 
 
-def _rasterio():
-    import rasterio  # an optional library: curio.builtin declares it
-
-    return rasterio
-
-
 def is_dataset(value) -> bool:
     """Whether *value* is an open rasterio dataset, without importing rasterio."""
     module = sys.modules.get("rasterio")
@@ -156,52 +150,72 @@ def raster_artifact(art_id, *, session_id=None, part=None, saved_paths=None):
     """The rasterio dataset an artifact holds, by the one reader rule.
 
     ``part`` picks one item of a Python tuple, or one value of a dict, counted
-    as the canvas counts them (:func:`_parts`). The store first, then a saved
-    output's own file (*saved_paths*, ``parsers.load_artifact``), as ``/get``
-    reads. Each other raster the artifact holds is closed, and so is each one
-    when it is refused. A Python node's raster an input holds inline is read
-    by it too (``stored_inputs.raster_from_output``).
+    as the canvas counts them (:func:`raster_part`). The store first, then a
+    saved output's own file (*saved_paths*, ``parsers.load_artifact``), as
+    ``/get`` reads. A Python node's raster an input holds inline is read by it
+    too (``stored_inputs.raster_from_output``).
     """
     from utk_curio.sandbox.util.parsers import load_artifact
 
     value = load_artifact(art_id, session_id=session_id, saved_paths=saved_paths)
+    return raster_part(value, part, art_id)
+
+
+def raster_part(value, part, name):
+    """The rasterio dataset *value*, the value of the artifact *name*, is, or
+    holds at ``part``: one item of a Python tuple, or one value of a dict,
+    counted as the canvas counts them (:func:`_parts`). Each other raster
+    *value* holds is closed, and so is each one when it is refused."""
     if part is not None:
         parts = _parts(value)
         if parts is None or not 0 <= part < len(parts):
             close_datasets(value)
-            raise RasterRefused(404, "not-found", f"artifact {art_id} has no part {part}")
+            raise RasterRefused(404, "not-found", f"artifact {name} has no part {part}")
         chosen = parts[part]
         close_datasets([item for index, item in enumerate(parts) if index != part])
         value = chosen
     if not is_dataset(value):
         close_datasets(value)
-        raise RasterRefused(422, "not-a-raster", f"artifact {art_id} is not a raster")
+        raise RasterRefused(422, "not-a-raster", f"artifact {name} is not a raster")
     return value
 
 
-def geotiff_bytes(dataset) -> bytes:
-    """The raster as GeoTIFF bytes, written by GDAL with its nodata in the file."""
-    _rasterio()
-    from rasterio.shutil import copy as copy_raster
+def checked_meta(dataset, *, max_cells=None, max_side=None) -> dict:
+    """What the raster route's header says of *dataset* (:func:`raster_meta`),
+    or :class:`RasterRefused` with it when the raster is larger than the
+    caller can load: more cells than *max_cells*, or a side longer than
+    *max_side*."""
+    meta = raster_meta(dataset)
+    width, height = meta["width"], meta["height"]
+    if (max_cells and width * height > max_cells) or (max_side and max(width, height) > max_side):
+        raise RasterRefused(413, "too-large", f"the raster is {width} by {height} cells", meta)
+    return meta
 
+
+def write_geotiff(dataset, target) -> None:
+    """Write the raster to the file *target* as a GeoTIFF, by GDAL, with its
+    nodata in the file."""
+    from utk_curio.sandbox.reads import geo_open
+
+    geo_open.copy_raster(dataset, target, driver="GTiff", COMPRESS="DEFLATE")
+
+
+def geotiff_bytes(dataset) -> bytes:
+    """The raster as GeoTIFF bytes (:func:`write_geotiff`)."""
     with tempfile.TemporaryDirectory(prefix="curio-raster-") as folder:
         target = os.path.join(folder, "raster.tif")
-        copy_raster(dataset, target, driver="GTiff", COMPRESS="DEFLATE")
+        write_geotiff(dataset, target)
         with open(target, "rb") as handle:
             return handle.read()
 
 
 def serve_raster(art_id, *, session_id=None, part=None, max_cells=None, max_side=None,
                  saved_paths=None):
-    """``(bytes, meta)`` for the raster route, or :class:`RasterRefused`."""
+    """``(bytes, meta)`` for the raster route, or :class:`RasterRefused`: what
+    the read ``artifact.raster`` writes (``reads/kinds.py``), as bytes."""
     dataset = raster_artifact(art_id, session_id=session_id, part=part, saved_paths=saved_paths)
     try:
-        meta = raster_meta(dataset)
-        width, height = meta["width"], meta["height"]
-        if (max_cells and width * height > max_cells) or (max_side and max(width, height) > max_side):
-            raise RasterRefused(
-                413, "too-large", f"the raster is {width} by {height} cells", meta
-            )
+        meta = checked_meta(dataset, max_cells=max_cells, max_side=max_side)
         return geotiff_bytes(dataset), meta
     finally:
         dataset.close()
@@ -274,9 +288,9 @@ def raster_from_envelope(envelope, directory):
     raster is written once), each band described by its label, in the
     coordinate system of the EPSG code its grid names (``EPSG:32616``), else
     none."""
-    rasterio = _rasterio()
     from rasterio.crs import CRS
 
+    from utk_curio.sandbox.reads import geo_open
     from utk_curio.sandbox.util.input_layers import authority_code
 
     grid, ids, values = envelope_arrays(envelope)
@@ -294,8 +308,8 @@ def raster_from_envelope(envelope, directory):
     path = folder / f"autark-raster-{digest}.tif"
     if not path.exists():
         partial = folder / f".autark-raster-{digest}.{os.getpid()}.tif"
-        with rasterio.open(
-            partial, "w", driver="GTiff",
+        with geo_open.raster(
+            partial, mode="w", driver="GTiff",
             width=int(grid["width"]), height=int(grid["height"]), count=len(ids),
             dtype="float32", crs=None if epsg is None else CRS.from_epsg(epsg),
             transform=envelope_transform(grid), nodata=float("nan"),
@@ -309,7 +323,7 @@ def raster_from_envelope(envelope, directory):
         # only once nothing has used it for days (``parsers.forget_made_before``).
         with contextlib.suppress(OSError):
             os.utime(path)
-    return rasterio.open(path)
+    return geo_open.raster(path)
 
 
 def rasters_for_python(value, directory):
@@ -398,7 +412,7 @@ def read_window(dataset, bounds, output_file, *, name: str = "the raster"):
     at the raster's own number type, nodata and cell size, as a rasterio
     dataset of their own: a GeoTIFF *output_file(name)* places, named after its
     content."""
-    rasterio = _rasterio()
+    from utk_curio.sandbox.reads import geo_open
 
     window = window_of(dataset, bounds, name)
     values = dataset.read(window=window)
@@ -422,11 +436,11 @@ def read_window(dataset, bounds, output_file, *, name: str = "the raster"):
     path = output_file(f"window-{digest}.tif")
     if not os.path.exists(path):
         partial = f"{path}.{os.getpid()}.partial"
-        with rasterio.open(partial, "w", **profile) as target:
+        with geo_open.raster(partial, mode="w", **profile) as target:
             target.write(values)
             for index, description in enumerate(dataset.descriptions, start=1):
                 if description:
                     target.set_band_description(index, description)
             target.update_tags(**dataset.tags())
         os.replace(partial, path)
-    return rasterio.open(path)
+    return geo_open.raster(path)

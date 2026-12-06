@@ -880,8 +880,9 @@ def load_from_duckdb(art_id, session_id=None):
             if frame_meta:
                 result.__dict__['metadata'] = frame_meta
         elif kind == 'raster':
-            import rasterio  # optional, as rasters._rasterio imports it
-            result = rasterio.open(v_str)
+            from utk_curio.sandbox.reads import geo_open
+
+            result = geo_open.raster(v_str)
         elif kind == 'list_of_ids':
             child_ids = json.loads(v_json)
             con.close()                       # close before recursing — one conn per call
@@ -1216,6 +1217,30 @@ def load_saved_output(path, name):
     return _decode_output_file(path, name, missing)
 
 
+def _is_parquet(header, path) -> bool:
+    """Whether a saved output's file is Parquet, by its first bytes or by
+    its name."""
+    return header[:4] == b"PAR1" or path.name.endswith(".parquet")
+
+
+def _is_raster(header) -> bool:
+    """Whether a saved output's file is a raster, by its first bytes: a
+    GeoTIFF or a VRT."""
+    return header[:4] in _TIFF_SIGNATURES or header.lstrip().startswith(_VRT_START)
+
+
+def saved_output_is_raster(path) -> bool:
+    """Whether the saved output's file at *path* holds a raster, told as
+    :func:`_decode_output_file` tells one, without opening it as one."""
+    path = Path(path)
+    try:
+        with open(path, "rb") as handle:
+            header = handle.read(64)
+    except OSError:
+        return False
+    return not _is_parquet(header, path) and _is_raster(header)
+
+
 def _decode_output_file(path, name, missing):
     """The value the output file at *path* holds, the output being called
     *name*; ``missing`` raised for bytes this cannot decode."""
@@ -1225,18 +1250,18 @@ def _decode_output_file(path, name, missing):
     # Parquet, by magic or by name. ``load_dataset_parquet`` reads GeoParquet as
     # a GeoDataFrame and restores the ``.decode.json`` sidecar, so object columns
     # come back as objects rather than JSON strings.
-    if header[:4] == b"PAR1" or path.name.endswith(".parquet"):
+    if _is_parquet(header, path):
         try:
             return load_dataset_parquet(path)
         except Exception:
             raise missing
 
     # A raster, by its first bytes: what load_from_duckdb returns for one.
-    if header[:4] in _TIFF_SIGNATURES or header.lstrip().startswith(_VRT_START):
-        try:
-            import rasterio  # optional, as rasters._rasterio imports it
+    if _is_raster(header):
+        from utk_curio.sandbox.reads import geo_open
 
-            return rasterio.open(str(path))
+        try:
+            return geo_open.raster(str(path))
         except Exception:
             raise missing
 
@@ -1296,9 +1321,11 @@ def _load_bundle(bundle, data_dir, missing):
     the bundle's own folder: this read has no session check, so a part named
     anywhere else is not followed. A part that is not there, cannot be read,
     or is the install's placeholder for a value it could not find makes the
-    whole output missing, never a shorter one, and so does a container that a
-    bundle cannot be.
+    whole output missing, never a shorter one, and so does a container that
+    a bundle cannot be. A server whose isolation is on reads a bundle in a
+    process of its own (``reads/geo_open.py``).
     """
+    from utk_curio.sandbox.reads import geo_open
     from utk_curio.sandbox.util.catalog_helpers import (
         bundle_container,
         listed_bundle_parts,
@@ -1306,6 +1333,7 @@ def _load_bundle(bundle, data_dir, missing):
     )
     from utk_curio.sandbox.util.rasters import close_datasets
 
+    geo_open.require("bundle")
     try:
         bundle = bundle.resolve()
         bundle.relative_to(data_dir)

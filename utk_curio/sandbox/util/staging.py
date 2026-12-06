@@ -96,14 +96,15 @@ _SAVED_SCALAR_KINDS = ("int", "float", "bool", "str", "null")
 _RASTER_SUFFIXES = (".tif", ".tiff", ".vrt")
 
 
-def stage_saved_output(saved, scratch_dir, *, name, slot="in", read_as=None):
+def stage_saved_output(saved, scratch_dir, *, name, slot="in", read_as=None, names=None):
     """Stage the saved output *name* of the run's dataflow from the file its
     owner's store holds (*saved*, ``{"path", "dataType"}``, as
     ``parsers.shape_saved_paths`` gives it), as its store row would be
     staged, with nothing re-encoded and no row added: a frame, a raster or a
     JSON value is linked, a scalar given by value, and a bundle staged part
     by part from its dataset's folder. A JSON value is read as *read_as*
-    says (:func:`stage_input`).
+    says (:func:`stage_input`), and each raster staged is named in *names*
+    as :func:`stage_input` names it.
 
     The parent parses no table here: a frame's kind is the data type the
     manifest records, and its decode metadata the ``.decode.json`` beside it,
@@ -116,15 +117,16 @@ def stage_saved_output(saved, scratch_dir, *, name, slot="in", read_as=None):
     if not path.is_file():
         raise KeyError(f"No artifact with id {name}")
     if path.name == "bundle.json":
-        return _stage_saved_bundle(path, scratch_dir, name=name, slot=slot)
+        return _stage_saved_bundle(path, scratch_dir, name=name, slot=slot, names=names)
     kind = str(saved.get("dataType") or "").strip().lower()
-    return _stage_saved_file(path, kind, scratch_dir, name=name, slot=slot, read_as=read_as)
+    return _stage_saved_file(path, kind, scratch_dir, name=name, slot=slot, read_as=read_as, names=names)
 
 
-def _stage_saved_file(path, kind, scratch_dir, *, name, slot, in_bundle=False, read_as=None):
+def _stage_saved_file(path, kind, scratch_dir, *, name, slot, in_bundle=False, read_as=None, names=None):
     """The input spec of one saved file of kind *kind*: the file itself, or a
     bundle's part (*in_bundle*), whose scalar is kept as ``{"value": ...}``.
-    A JSON value is read as *read_as* says (:func:`stage_input`)."""
+    A JSON value is read as *read_as* says (:func:`stage_input`); a raster is
+    named in *names* by the file it was staged from."""
     if kind in _SAVED_FRAME_KINDS and path.suffix == ".parquet":
         target = scratch_dir / f"{slot}.parquet"
         _link_or_copy(path, target)
@@ -135,6 +137,7 @@ def _stage_saved_file(path, kind, scratch_dir, *, name, slot, in_bundle=False, r
     if kind == "raster" or path.suffix.lower() in _RASTER_SUFFIXES:
         target = scratch_dir / f"{slot}{path.suffix or '.tif'}"
         _link_or_copy(path, target)
+        _name_staged(names, target.name, str(path))
         return {"kind": "raster", "file": target.name}
     if kind in _SAVED_JSON_KINDS and path.suffix == ".json":
         target = scratch_dir / f"{slot}.json"
@@ -152,6 +155,14 @@ def _stage_saved_file(path, kind, scratch_dir, *, name, slot, in_bundle=False, r
     raise KeyError(f"No artifact with id {name}")
 
 
+def _name_staged(names, staged, stored):
+    """Note in *names*, when given, that the raster staged as *staged* is the
+    one a read in the server names *stored*: the path its store row or its
+    saved file gives (``envelopes.with_stored_names``)."""
+    if names is not None:
+        names[staged] = stored
+
+
 def _frame_spec(kind, file_name, frame_metadata, encoded_object_columns):
     """The input spec of a staged frame: a geo table with the whole
     ``metadata`` it was stored with, a plain table with its bundle part's
@@ -167,12 +178,13 @@ def _frame_spec(kind, file_name, frame_metadata, encoded_object_columns):
     return spec
 
 
-def _stage_saved_bundle(bundle, scratch_dir, *, name, slot):
+def _stage_saved_bundle(bundle, scratch_dir, *, name, slot, names=None):
     """A saved bundle's input spec: each part its ``bundle.json`` lists, from
     its dataset's folder (``catalog_helpers.listed_bundle_parts``), in the
-    container it records. A part that is not there, or that holds the
-    install's placeholder for a value it could not find, makes the whole
-    output missing, as ``parsers.load_saved_output`` reads it."""
+    container it records, each raster named in *names*. A part that is not
+    there, or that holds the install's placeholder for a value it could not
+    find, makes the whole output missing, as ``parsers.load_saved_output``
+    reads it."""
     from utk_curio.sandbox.util.catalog_helpers import bundle_container, listed_bundle_parts
 
     try:
@@ -188,7 +200,7 @@ def _stage_saved_bundle(bundle, scratch_dir, *, name, slot):
     items = [
         _stage_saved_file(
             file, str(part.get("kind") or "").strip().lower(), scratch_dir,
-            name=name, slot=f"{slot}_{index}", in_bundle=True,
+            name=name, slot=f"{slot}_{index}", in_bundle=True, names=names,
         )
         for index, (part, file) in enumerate(listed)
     ]
@@ -216,7 +228,8 @@ def _json_spec(name, read_as):
     return spec
 
 
-def stage_input(art_id, scratch_dir, *, session_id=None, slot="in", saved_paths=None, read_as=READ_AS_INPUT):
+def stage_input(art_id, scratch_dir, *, session_id=None, slot="in", saved_paths=None, read_as=READ_AS_INPUT,
+                names=None):
     """Stage the artifact *art_id* into *scratch_dir* and return its input spec.
 
     *slot* prefixes the staged filenames so a node's several inputs do
@@ -231,10 +244,15 @@ def stage_input(art_id, scratch_dir, *, session_id=None, slot="in", saved_paths=
     input (:data:`READ_AS_INPUT`, the default), whose wrapper's outputs are
     staged too, under this session and with *saved_paths*, as in process; as
     one of several (:data:`READ_AS_CIRCLE`); or, None, as it is stored.
+
+    *names*, when given, gets the name of each raster staged by the file it
+    was staged as: the path its store row or its saved file gives, which a
+    read in the server names it by (``sandbox/reads``).
     """
     scratch_dir = Path(scratch_dir)
     spec, value = _stage_artifact(
         art_id, scratch_dir, session_id=session_id, slot=slot, saved_paths=saved_paths, read_as=read_as,
+        names=names,
     )
     if read_as == READ_AS_INPUT and spec.get("stored"):
         _stage_named_outputs(spec, value, scratch_dir, slot=slot, session_id=session_id, saved_paths=saved_paths)
@@ -261,7 +279,7 @@ def _stage_named_outputs(spec, value, scratch_dir, *, slot, session_id, saved_pa
     ]
 
 
-def _stage_artifact(art_id, scratch_dir, *, session_id, slot, saved_paths, read_as):
+def _stage_artifact(art_id, scratch_dir, *, session_id, slot, saved_paths, read_as, names=None):
     """``(spec, value)``: the input spec of *art_id* (:func:`stage_input`),
     and the JSON value it staged when it read one, else None."""
     try:
@@ -276,8 +294,10 @@ def _stage_artifact(art_id, scratch_dir, *, session_id, slot, saved_paths, read_
             try:
                 if saved.get("session"):
                     return _stage_artifact(art_id, scratch_dir, session_id=saved["session"], slot=slot,
-                                           saved_paths=None, read_as=read_as)
-                return stage_saved_output(saved, scratch_dir, name=art_id, slot=slot, read_as=read_as), None
+                                           saved_paths=None, read_as=read_as, names=names)
+                return stage_saved_output(
+                    saved, scratch_dir, name=art_id, slot=slot, read_as=read_as, names=names,
+                ), None
             except (KeyError, OSError, ValueError):
                 pass
         raise store_error
@@ -288,7 +308,7 @@ def _stage_artifact(art_id, scratch_dir, *, session_id, slot, saved_paths, read_
         _write_json(scratch_dir / name, value)
         return _json_spec(name, read_as), value
     return _stage_row(art_id, scratch_dir, kind, v_int, v_float, v_str, v_json, blob,
-                      session_id=session_id, slot=slot), None
+                      session_id=session_id, slot=slot, names=names), None
 
 
 def _write_json(path, value, *, ensure_ascii=False):
@@ -300,8 +320,9 @@ def _write_json(path, value, *, ensure_ascii=False):
     )
 
 
-def _stage_row(art_id, scratch_dir, kind, v_int, v_float, v_str, v_json, blob, *, session_id, slot):
-    """The input spec of a store row that is not a list or dict."""
+def _stage_row(art_id, scratch_dir, kind, v_int, v_float, v_str, v_json, blob, *, session_id, slot, names=None):
+    """The input spec of a store row that is not a list or dict, each raster
+    it stages named in *names* (:func:`stage_input`)."""
     if kind == "null":
         return {"kind": "null"}
     if kind == "bool":
@@ -336,6 +357,8 @@ def _stage_row(art_id, scratch_dir, kind, v_int, v_float, v_str, v_json, blob, *
             raise StagingError(f"raster artifact {art_id} is missing at {source}")
         name = f"{slot}{source.suffix or '.tif'}"
         _link_or_copy(source, scratch_dir / name)
+        # Opened in the server, the row's raster is named as the row names it.
+        _name_staged(names, name, v_str)
         return {"kind": "raster", "file": name}
 
     if kind in ("outputs", "list_of_ids"):
@@ -345,7 +368,7 @@ def _stage_row(art_id, scratch_dir, kind, v_int, v_float, v_str, v_json, blob, *
             "container": "tuple" if kind == "outputs" else "list",
             "items": [
                 stage_input(cid, scratch_dir, session_id=session_id,
-                            slot=f"{slot}_{index}", read_as=None)
+                            slot=f"{slot}_{index}", read_as=None, names=names)
                 for index, cid in enumerate(child_ids)
             ],
         }
@@ -356,7 +379,7 @@ def _stage_row(art_id, scratch_dir, kind, v_int, v_float, v_str, v_json, blob, *
             "kind": "mapping",
             "items": {
                 key: stage_input(cid, scratch_dir, session_id=session_id,
-                                 slot=f"{slot}_{index}", read_as=None)
+                                 slot=f"{slot}_{index}", read_as=None, names=names)
                 for index, (key, cid) in enumerate(child_id_map.items())
             },
         }
@@ -524,12 +547,15 @@ def outputs_wrapper_names(art_id, saved_path=None):
 
 def _saved_wrapper_refs(art_id, saved_path):
     """The refs of the wrapper the saved output file *saved_path* holds, read
-    as a run reads it (``parsers.load_saved_output``), or None."""
+    as a run reads it (``parsers.load_saved_output``), or None. A file that
+    holds a raster or a bundle, which a server whose isolation is on reads
+    only in a process of its own, holds no wrapper."""
+    from utk_curio.sandbox.reads.geo_open import ReadInAChild
     from utk_curio.sandbox.util.parsers import load_saved_output
 
     try:
         value = load_saved_output(saved_path, art_id)
-    except KeyError:
+    except (KeyError, ReadInAChild):
         return None
     if (isinstance(value, dict)
             and value.get("dataType") == "outputs"

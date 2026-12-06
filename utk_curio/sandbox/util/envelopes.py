@@ -1,0 +1,81 @@
+"""The JSON ``/get`` answers for a stored value, its envelope, written as the
+page reads it: by the route when it reads the value itself, and by a read's
+child (``reads/kinds.py``) when the value holds a raster."""
+from __future__ import annotations
+
+import json
+import math
+import os
+
+from utk_curio.sandbox.util.codec import _json_safe_value
+
+
+def envelope_json(data) -> str:
+    """*data*, the envelope ``/get`` answers, as JSON text that the page's
+    ``JSON.parse`` reads, as the sandbox's Flask app writes JSON.
+
+    Keys unsorted (jsonify sorts them): a table's columns, a feature's
+    properties and a dict's keys reach a page in the order the code wrote
+    them, which a table and a Data Pool show.
+
+    ``parseOutput`` sends a table's NaN and infinities as ``None``, but a dict
+    or a list it sends as it reads it, and one kept before its writer scrubbed
+    it (``_write_json_artifact``) holds a bare ``Infinity``. One such number
+    makes the page refuse the whole body, so the dump refuses it, and the
+    envelope goes again through :func:`finite_envelope`. That second pass
+    walks the whole envelope, so it runs only when the first dump fails.
+    """
+    from flask.json.provider import DefaultJSONProvider
+
+    def dumps(value):
+        return json.dumps(
+            value, default=DefaultJSONProvider.default, ensure_ascii=DefaultJSONProvider.ensure_ascii,
+            sort_keys=False, separators=(",", ":"), allow_nan=False,
+        )
+
+    try:
+        return dumps(data)
+    except ValueError:
+        return dumps(finite_envelope(data))
+
+
+def finite_envelope(value):
+    """*value* with each NaN and infinity as ``None``
+    (``codec._json_safe_value``), and with each key that is a NaN or an
+    infinity as the text ``json.dumps`` gives it.
+
+    A table that pandas wrote to Parquet keeps a column label of ``NaN`` as
+    a float, and ``json.dumps`` writes it as the key ``"NaN"``, which is
+    valid JSON. ``allow_nan=False`` refuses that key too, so this pass keeps
+    the key that the route sent before."""
+    if isinstance(value, dict):
+        return {
+            (json.dumps(key) if isinstance(key, float) and not math.isfinite(key) else key):
+            finite_envelope(sub)
+            for key, sub in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        return [finite_envelope(sub) for sub in value]
+    return _json_safe_value(value)
+
+
+def with_stored_names(envelope, names, folder) -> None:
+    """Name each raster *envelope* holds by the file its output names, as a
+    read in the server names it: a raster read from the file staged for it in
+    *folder* is named by ``names[<that file's name>]``. The envelope's rasters
+    are its own, a part's, or a value's of a dict of parts."""
+    folder = os.path.realpath(folder)
+    pending = [envelope]
+    while pending:
+        item = pending.pop()
+        if not isinstance(item, dict):
+            continue
+        data = item.get("data")
+        if item.get("dataType") == "raster" and isinstance(data, str):
+            staged = os.path.basename(data)
+            if staged in names and os.path.dirname(os.path.realpath(data)) == folder:
+                item["data"] = names[staged]
+        elif isinstance(data, list):
+            pending.extend(data)
+        elif isinstance(data, dict) and item.get("dataType") == "dict":
+            pending.extend(data.values())
