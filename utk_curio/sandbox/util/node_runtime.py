@@ -8,6 +8,7 @@ run Node against that folder's ``node_modules`` and identify themselves to
 Overpass the same way.
 """
 
+import contextlib
 import json
 import os
 import pathlib
@@ -110,31 +111,34 @@ def duckdb_extensions_dir():
 def link_duckdb_extensions(home, *, uid=None, gid=None):
     """Put a link to each of Curio's DuckDB extensions
     (:func:`duckdb_extensions_dir`) where duckdb-wasm's Node worker looks
-    under *home* (:data:`DUCKDB_EXTENSIONS_HOME`), and return the links.
+    under the folder *home*, open by descriptor (``exec_folders.Folder``,
+    :data:`DUCKDB_EXTENSIONS_HOME`), and return the links' paths.
 
     For a JavaScript run whose Node runs as the execution account, in a HOME
     of the run's own (``worker._node_home``): its node loads them as the
     sandbox's own Node loads the launcher's copies, and downloads nothing.
     The worker reads a file there with ``readFileSync``, which follows a link.
-    The folders made are *uid*'s and *gid*'s when given, so an extension
-    missing from Curio's copy still downloads into them.
+    The folders made are ``0700`` and *uid*'s and *gid*'s when given, so an
+    extension missing from Curio's copy still downloads into them. Each
+    folder is made and handed over, and each link made, by descriptor from
+    *home*, following no link (``exec_folders``).
     """
+    from utk_curio.sandbox.isolation import exec_folders
+
     source_root = duckdb_extensions_dir()
     if not source_root.is_dir():
         return []
     made = []
     for source in sorted(source_root.rglob('*.wasm')):
         relative = DUCKDB_EXTENSIONS_HOME / source.relative_to(source_root).as_posix()
-        folder = pathlib.Path(home)
-        for part in relative.parent.parts:
-            folder = folder / part
-            if not folder.is_dir():
-                folder.mkdir(mode=0o700)
-                if uid is not None:
-                    os.chown(folder, uid, -1 if gid is None else gid)
-        link = pathlib.Path(home, relative)
-        link.symlink_to(os.path.abspath(source))
-        made.append(link)
+        with contextlib.ExitStack() as held:
+            folder = home
+            for part in relative.parent.parts:
+                folder = held.enter_context(
+                    folder.child(part, create=True, mode=0o700, owner=uid, group=None if uid is None else gid)
+                )
+            exec_folders.make_link(folder, relative.name, os.path.abspath(source))
+            made.append(folder.at(relative.name))
     return made
 
 

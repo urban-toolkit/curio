@@ -1113,17 +1113,22 @@ def _node_home(account):
     account's, removed once the run has ended it and every process it
     started. It holds a link to each of Curio's DuckDB extensions where
     duckdb-wasm looks (``node_runtime.link_duckdb_extensions``), and a node's
-    own files go there through ``os.tmpdir()``. None without the drop: Node
-    then keeps the sandbox's HOME and TMPDIR."""
+    own files go there through ``os.tmpdir()``. Made, handed over and filled
+    by descriptor, beside the runs' scratch folders
+    (``exec_folders.new_folder``). None without the drop: Node then keeps
+    the sandbox's HOME and TMPDIR."""
     if account is None:
         yield None
         return
-    from utk_curio.sandbox.isolation import supervisor
+    from utk_curio.sandbox.isolation import exec_folders, supervisor
     from utk_curio.sandbox.util.parsers import _shared_data_dir
 
-    home = supervisor.make_scratch_dir(str(_shared_data_dir()), exec_uid=account[0])
+    folder, home = exec_folders.new_folder(
+        exec_folders.scratch_base(str(_shared_data_dir())), "exec-", owner=account[0],
+    )
     try:
-        link_duckdb_extensions(home, uid=account[0], gid=account[1])
+        with folder:
+            link_duckdb_extensions(folder, uid=account[0], gid=account[1])
         yield home
     finally:
         supervisor.cleanup_scratch(home)

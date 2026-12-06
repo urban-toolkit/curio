@@ -998,3 +998,15 @@ def _walk_below(folder: Folder, names, budget):
             with inner:
                 yield found, status
                 yield from _walk_below(inner, found, budget)
+
+
+def make_link(folder: Folder, name, target) -> None:
+    """A link *name* in *folder* to *target*, made by descriptor, in place
+    of nothing: a name that is there already raises ``FileExistsError``, and
+    one that is not a plain name :class:`LinkRefused`. The link is this
+    process's; what it leads to is not reached."""
+    name = plain_name(name)
+    if folder.fd is None:
+        os.symlink(target, folder.at(name))
+        return
+    os.symlink(target, name, dir_fd=folder.fd)

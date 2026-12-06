@@ -33,7 +33,6 @@ import shutil
 import signal
 import socket
 import sys
-import tempfile
 
 from utk_curio import shipped
 from utk_curio.sandbox.isolation import exec_folders, protocol
@@ -365,20 +364,19 @@ def prepare_user_work_dir(path, *, exec_uid=None):
 
 
 def make_scratch_dir(shared_data_dir, *, exec_uid=None):
-    """Create a private scratch directory for one execution.
+    """Create a private scratch directory for one execution, and return its
+    path for the run's request.
 
     0700, and owned by the execution user when we are root and one was
     configured. Group and other get nothing: two concurrent executions may
     belong to different Curio users, and while both children run as the same
     uid (so this is not a boundary between them), there is no reason to widen
-    it further.
+    it further. A new folder of a random name in :func:`scratch_root`, made
+    and handed over by descriptor (``exec_folders.new_folder``).
     """
-    root = scratch_root(shared_data_dir)
-    os.makedirs(root, exist_ok=True)
-    path = tempfile.mkdtemp(prefix="exec-", dir=root)
-    os.chmod(path, 0o700)
-    if exec_uid is not None and hasattr(os, "chown") and os.getuid() == 0:
-        os.chown(path, exec_uid, -1)
+    owner = exec_uid if exec_uid is not None and hasattr(os, "getuid") and os.getuid() == 0 else None
+    folder, path = exec_folders.new_folder(exec_folders.scratch_base(shared_data_dir), "exec-", owner=owner)
+    folder.close()
     return path
 
 

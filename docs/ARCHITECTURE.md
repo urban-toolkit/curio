@@ -1789,7 +1789,7 @@ checked. A drop that fails ends the wrapper with one line, whatever
 Node starts, as it stops the zygote: Node never runs as root in the account's
 place. Node keeps its network. Its working directory stays the launch folder,
 which it reads and cannot write, and its HOME and TMPDIR are a folder of that
-Node process's own (`worker._node_home`: `supervisor.make_scratch_dir`, `0700`
+Node process's own (`worker._node_home`: `exec_folders.new_folder`, `0700`
 and the account's), removed once the run has killed Node and what it started.
 That folder holds a link to each of Curio's DuckDB extensions where
 duckdb-wasm looks ([below](#duckdb-extensions-come-from-this-instance)). Each
