@@ -15,7 +15,7 @@ from utk_curio.backend.tests._support import folder_links
 from utk_curio.backend.tests._support.folder_links import Reached, elsewhere, refused_or_done, snapshot
 
 from .test_acquire import acquire, wait_for
-from .test_cache_collection import _Bucket, _index
+from .test_cache_collection import CLIP, _Bucket, _index
 from .test_mapillary import RECORDED, SECRET, SOURCE
 from .test_storage_media import a_runs_folder, collection, file_id_of, kept_of
 
@@ -186,6 +186,32 @@ def test_a_services_files_are_fetched_outside_the_media_folder(
     assert while_indexed == [before]
     assert snapshot(folder) == before
     assert not reached.into(folder)
+
+
+def test_the_details_of_a_cached_file_are_not_read_through_a_link(app, tmp_path):
+    """The details of a collection's cached files are read from the files in
+    the collection's folder only: where a link stands in place of a cached
+    file, its row gets no details, and the file beside it gets its own."""
+    import pandas as pd
+
+    from utk_curio.backend.app.discovery.application import cache_collection
+
+    dataset = _index(tmp_path, ["walks/a.mp4", "walks/b.mp4"])
+    index = pd.read_parquet(dataset["path"])
+    index["bytes"] = CLIP.stat().st_size
+    index.to_parquet(dataset["path"], index=False)
+    plain, linked = (cache_collection.cached_name(row.file_id, row.ext) for row in index.itertuples())
+    folder = cache_collection.objects_dir(KEY, dataset["id"])
+    (folder / plain).write_bytes(CLIP.read_bytes())
+    other = tmp_path / "elsewhere.mp4"
+    other.write_bytes(CLIP.read_bytes())
+    (folder / linked).symlink_to(other)
+
+    cache_collection._read_cached_details(KEY, dataset)
+
+    rows = pd.read_parquet(dataset["path"]).set_index("relpath")
+    assert rows.loc["walks/a.mp4", "duration_s"] == pytest.approx(1.0), rows.to_dict("index")
+    assert pd.isna(rows.loc["walks/b.mp4", "duration_s"]), "the details of the file the link leads to were read"
 
 
 # -- serving and drawing ------------------------------------------------------
