@@ -99,20 +99,79 @@ def forget_media(user_key: str, dataset_id: str) -> None:
     each derived row's kind (``DERIVED_FOLDERS``) in every run's folder, the
     account's and each hosted guest's (:func:`derived_root`).
 
-    Never the files themselves, which are the source's.
+    Never the files themselves, which are the source's. What is in the media
+    folder goes by descriptor, following no link (:func:`media_folder`).
     """
     import shutil
 
-    from utk_curio.sandbox.util.collections import DERIVED_FOLDERS
+    from utk_curio.sandbox.util.collections import DERIVED_FOLDERS, KEPT_MEDIA, KEPT_NAME_RE
 
     segment = _dataset_segment(dataset_id)
     key = user_key_segment(user_key)
-    root = media_work_root(user_key)
-    folders = [users_base() / key / "media-cache" / segment, root / "objects" / segment]
+    shutil.rmtree(users_base() / key / "media-cache" / segment, ignore_errors=True)
     derived = sorted(set(DERIVED_FOLDERS.values()))
-    folders += [run / folder / segment for run in _run_folders(root) for folder in derived]
-    for folder in folders:
-        shutil.rmtree(folder, ignore_errors=True)
+    media = _open_media(user_key)
+    if media is None:
+        return
+    with media:
+        _remove_in(media, ["objects"], [segment])
+        for home in _open_homes(media):
+            runs = _folder_of(media, [*home, KEPT_MEDIA])
+            if runs is None:
+                continue
+            with runs:
+                for run in [entry.name for entry in runs.entries()
+                            if entry.is_dir(follow_symlinks=False) and KEPT_NAME_RE.match(entry.name)]:
+                    for folder in derived:
+                        _remove_in(runs, [run, folder], [segment])
+
+
+def _open_media(user_key: str):
+    """The media folder of *user_key*, open by descriptor
+    (:func:`media_folder`); None when it has none, or none that is reached
+    without following a link."""
+    from utk_curio.sandbox.isolation import exec_folders
+
+    try:
+        return media_folder(user_key)
+    except (FileNotFoundError, exec_folders.LinkRefused):  # nothing to remove there
+        return None
+
+
+def _folder_of(folder, names):
+    """The folder *names*, one below the other, of the folder *folder*, open
+    by descriptor; None when it is not there or not reached without
+    following a link."""
+    from utk_curio.sandbox.isolation import exec_folders
+
+    try:
+        return folder.reach(names)
+    except (FileNotFoundError, exec_folders.LinkRefused):  # nothing to reach there
+        return None
+
+
+def _remove_in(folder, names, entries) -> None:
+    """Remove each of *entries*, with everything in it, from the folder
+    *names* of the folder *folder*, by descriptor; nothing when that folder
+    is not there or not reached without following a link."""
+    inside = _folder_of(folder, names)
+    if inside is None:
+        return
+    with inside:
+        for entry in entries:
+            inside.remove(entry)
+
+
+def _open_homes(media) -> list:
+    """The folders of the media folder *media*, open by descriptor, that
+    hold runs' folders, as their names below it: its own, and each hosted
+    guest's (:data:`VISITORS`)."""
+    homes = [[]]
+    visitors = _folder_of(media, [VISITORS])
+    if visitors is not None:
+        with visitors:
+            homes += [[VISITORS, entry.name] for entry in visitors.entries() if entry.is_dir(follow_symlinks=False)]
+    return homes
 
 
 def _shared_data() -> str:
@@ -219,7 +278,8 @@ def forget_kept(user_key: str, names) -> None:
     *user_key*'s media folder, the account's and each hosted guest's of each
     name, with what the runs derived and the thumbnails drawn of it
     (``media.thumbnail``): no kept output and no saved output names them any
-    more, or their run kept none (``runs/kept.py``)."""
+    more, or their run kept none (``runs/kept.py``). The runs' folders go by
+    descriptor, following no link (:func:`media_folder`)."""
     import shutil
 
     from utk_curio.sandbox.util.collections import KEPT_MEDIA, KEPT_NAME_RE
@@ -227,9 +287,11 @@ def forget_kept(user_key: str, names) -> None:
     wanted = sorted({name for name in names or () if isinstance(name, str) and KEPT_NAME_RE.match(name)})
     if not wanted:
         return
-    for home in _homes(media_work_root(user_key)):
-        for name in wanted:
-            shutil.rmtree(home / KEPT_MEDIA / name, ignore_errors=True)
+    media = _open_media(user_key)
+    if media is not None:
+        with media:
+            for home in _open_homes(media):
+                _remove_in(media, [*home, KEPT_MEDIA], wanted)
     cache = users_base() / user_key_segment(user_key) / "media-cache"
     if cache.is_dir():
         for dataset in cache.iterdir():
@@ -340,7 +402,32 @@ def forget_visitors(user_key: str) -> None:
     """Remove every visitor's own folder in *user_key*'s media folder, with
     the folders of the runs that served them and what those derived: the
     server does when it starts (``visitor_copies.drop_all``). Their
-    thumbnails go with the sweep (:func:`forget_gone_runs_thumbnails`)."""
-    import shutil
+    thumbnails go with the sweep (:func:`forget_gone_runs_thumbnails`). By
+    descriptor, following no link (:func:`media_folder`)."""
+    media = _open_media(user_key)
+    if media is not None:
+        with media:
+            media.remove(VISITORS)
 
-    shutil.rmtree(media_work_root(user_key) / VISITORS, ignore_errors=True)
+
+def forget_run_folder(account: str, folder) -> bool:
+    """Remove the run's folder *folder*, one :func:`run_folders` lists in
+    the media folder of the account whose storage key is *account*, with
+    everything in it, by descriptor from that media folder, following no
+    link (:func:`media_folder`). Whether it is gone."""
+    try:
+        parts = Path(folder).relative_to(media_work_root(account)).parts
+    except ValueError:  # not in that account's media folder
+        return False
+    if not parts:
+        return False
+    media = _open_media(account)
+    if media is None:
+        return False
+    with media:
+        home = _folder_of(media, list(parts[:-1]))
+        if home is None:
+            return False
+        with home:
+            home.remove(parts[-1])
+            return home.stat(parts[-1]) is None

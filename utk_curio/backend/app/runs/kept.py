@@ -939,8 +939,9 @@ def sweep_kept_media(now: Optional[float] = None) -> int:
     stopped between the run's write and its keep), or of entries that went
     without it (a dataflow whose row was dropped, its spec file gone). Then
     the thumbnails of the folders that are gone, however they went. *now*
-    is a time as ``time.time()`` gives it. Returns how many folders went."""
-    import shutil
+    is a time as ``time.time()`` gives it. Returns how many folders went.
+    Each goes by descriptor, following no link
+    (``media_dirs.forget_run_folder``)."""
     import time
 
     from utk_curio.backend.app.datasets.install import media_records
@@ -957,8 +958,8 @@ def sweep_kept_media(now: Optional[float] = None) -> int:
             saved[account] = media_records.account_folders(account)
         if folder.name in saved[account] or media_dirs.last_written(folder) > cutoff:
             continue
-        shutil.rmtree(folder, ignore_errors=True)
-        gone += 1
+        if media_dirs.forget_run_folder(account, folder):
+            gone += 1
     media_dirs.forget_gone_runs_thumbnails()
     return gone
 
