@@ -390,7 +390,7 @@ def test_the_first_rows_of_a_saved_table_decode_what_its_record_lists_as_the_pre
     "labels, decodes",
     [
         ([*range(999), "a"], 3),
-        ([*range(998), "{x}", "a"], 4),
+        ([*range(998), "{x}", "a"], 3),
         ([*range(997), {"k": 1}, {"j": 2}, 5], 1),
     ],
     ids=["no label holds a brace", "a text holds a brace", "two dicts"],
@@ -402,9 +402,12 @@ def test_the_first_rows_decode_no_label_of_a_listed_level_past_their_rows_but_th
     the file's ``.decode.json`` record lists. The readers keep such a level
     as its text, all of it, when any label is a dict. The agents' first rows
     decoded every label of the level's column to tell, one ``json.loads``
-    a row in Python. Only a label whose text holds ``{`` can be a dict, so
+    a row in Python. Only a label whose text starts with ``{``, or starts
+    with ``[`` and holds ``{``, can be a dict or a list that holds one, so
     they decode their own 3 rows and those labels, up to the first dict, and
-    no row of a level kept as text."""
+    no row of a level kept as text. The label ``'{x}'`` is kept as
+    ``'"{x}"'``, which holds a brace and starts with a quote: it is not
+    decoded."""
     from utk_curio.backend.app.datasets.application.preview import DatasetPreviewService
     from utk_curio.sandbox.util import codec
     from utk_curio.sandbox.util.tabular_preview import preview_parquet_file

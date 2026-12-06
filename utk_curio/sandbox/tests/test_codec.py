@@ -1041,6 +1041,55 @@ class TestStoredIndexLevels(unittest.TestCase):
         self.assertEqual(codec.index_levels(two, (["j", "l"], ["j"])), (["j", "l"], ["j"]))
 
 
+class TestLevelHoldsLabels(unittest.TestCase):
+    """Whether the column of a level kept as JSON text holds index labels
+    alone (``codec.level_holds_labels``), decided as ``_decoded_level``
+    decides it of all the column's values, decoding only the values whose
+    text can be a dict or a list that holds one."""
+
+    def setUp(self):
+        import tempfile
+
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = folder.name
+
+    def test_a_column_typed_as_a_dictionary_of_text_or_string_view_is_filtered_as_text(self):
+        """A file another writer made can type the level's column as a
+        dictionary of text or as ``string_view``, for which
+        ``pyarrow.compute``'s regex has no kernel, so every value of such a
+        column was decoded. It is read as text first: as in a column of
+        ``string``, only the values that can be no label are decoded, and
+        the level is decided as before."""
+        from pathlib import Path
+
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+
+        typed = {
+            "dictionary": lambda texts: texts.dictionary_encode(),
+            "string_view": lambda texts: texts.cast(pa.string_view()),
+        }
+        levels = {
+            "labels, a text that holds a brace among them": ([*range(998), "{x}", "a"], True, 0),
+            "a list that holds a dict last": ([*range(999), [{"k": 1}]], False, 1),
+        }
+        decode = codec._decode_object_cell_from_parquet
+        for type_name, as_typed in typed.items():
+            for level_name, (labels, holds, decodes) in levels.items():
+                with self.subTest(type=type_name, level=level_name):
+                    texts = pa.array([codec._encode_object_cell_for_parquet(label) for label in labels], type=pa.string())
+                    path = Path(self.folder) / f"{type_name}-{holds}.parquet"
+                    pq.write_table(pa.table({"tag": as_typed(texts)}), path)
+                    parquet_file = pq.ParquetFile(path)
+                    self.assertNotEqual(parquet_file.schema_arrow.field("tag").type, pa.string())
+
+                    with unittest.mock.patch.object(codec, "_decode_object_cell_from_parquet", wraps=decode) as counted:
+                        self.assertIs(codec.level_holds_labels(parquet_file, "tag"), holds)
+
+                    self.assertEqual(counted.call_count, decodes)
+
+
 class TestAColumnsLabels(unittest.TestCase):
     """Each column reads back from its file under its own label, with its
     own cells. DuckDB named each column by the text of its label and added

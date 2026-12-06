@@ -164,3 +164,23 @@ def test_missing_values_survive_as_null(value, expected):
     data = parseOutput(df)["data"]
 
     assert data["population"][1] is expected
+
+
+def test_text_that_starts_with_a_brace_and_is_no_json_goes_as_it_is_and_prints_nothing(capsys):
+    # The JSON route parses each text of an object column that starts with
+    # "{" (codec.safe_json_loads), and printed a line for each one that is
+    # no JSON: 4,700 lines for one /get of a table indexed by a level that
+    # holds '{x}' every 7th row. Such text goes as it is, and text that is
+    # JSON goes parsed, as before, with nothing printed.
+    frame = pd.DataFrame(
+        {"v": ["{name}-0", "{", ' {"k": 1}', "a", 1]},
+        index=pd.Index(["{x}", "{x}-1", "b", 2, "{"], dtype=object, name="tag"),
+    )
+
+    sent = parseOutput(frame)
+
+    assert sent["data"] == {
+        "tag": ["{x}", "{x}-1", "b", 2, "{"],
+        "v": ["{name}-0", "{", {"k": 1}, "a", 1],
+    }
+    assert capsys.readouterr() == ("", "")
