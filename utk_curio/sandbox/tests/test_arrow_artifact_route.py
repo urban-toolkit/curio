@@ -183,7 +183,7 @@ class TemporalCellsTest(ArrowRouteTestCase):
 
     def test_a_javascript_node_reads_the_strings_the_json_route_sends(self):
         """A JavaScript node's ``input_0`` is the table's rows, and these are
-        their cells (``worker._to_js_value``). ``json.dumps`` refused a date
+        their cells (``js_inputs.to_js_value``). ``json.dumps`` refused a date
         or a Timestamp cell, so the node failed before it ran."""
         art_id = parsers.save_to_duckdb(self.frame(), "node-1")
 
@@ -253,7 +253,7 @@ class DurationCellsTest(ArrowRouteTestCase):
 
     def test_a_javascript_node_reads_the_numbers_the_json_route_sends(self):
         """A JavaScript node gets a duration as the same count of its unit
-        (``worker._to_js_value``), and a NaT as null. ``json.dumps`` refused
+        (``js_inputs.to_js_value``), and a NaT as null. ``json.dumps`` refused
         a Timedelta cell, so the node failed before it ran."""
         art_id = parsers.save_to_duckdb(self.frame(), "node-1")
 
@@ -941,7 +941,7 @@ class NoColumnsTest(ArrowRouteTestCase):
         so ``input_0.length`` said 0 for 3 rows. It gets an empty record for
         each row, as the agents' sample of its first rows does
         (``preview._first_parquet_rows``)."""
-        from utk_curio.sandbox.app.worker import _to_js_value
+        from utk_curio.sandbox.util.js_inputs import to_js_value as _to_js_value
 
         for label, (frame, rows) in self.tables().items():
             art_id = parsers.save_to_duckdb(frame, "node-1")
@@ -1267,7 +1267,7 @@ class JavaScriptInputTest(ArrowRouteTestCase):
     """
 
     def test_a_table_reaches_a_javascript_node_as_before(self):
-        from utk_curio.sandbox.app.worker import _to_js_value
+        from utk_curio.sandbox.util.js_inputs import to_js_value as _to_js_value
 
         frame = pd.DataFrame({
             "n": [1, 2, 3],
@@ -1289,7 +1289,7 @@ class JavaScriptInputTest(ArrowRouteTestCase):
         import geopandas as gpd
         from shapely.geometry import Point
 
-        from utk_curio.sandbox.app.worker import _to_js_value
+        from utk_curio.sandbox.util.js_inputs import to_js_value as _to_js_value
 
         frame = gpd.GeoDataFrame({
             "n": [1, 2],

@@ -51,7 +51,7 @@ const missingLayerMessage = (slot, layer, names) => {
   return `[!! input_${slot}:${layer} !!]: input_${slot} has no layer ${layer}. ${has}`;
 };
 const isPlainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
-// A frame as a JavaScript node gets one (worker._to_js_value): a GeoDataFrame
+// A frame as a JavaScript node gets one (js_inputs.to_js_value): a GeoDataFrame
 // as a FeatureCollection, a DataFrame as its rows, which the sandbox reads
 // back as frames (worker._js_value_to_saveable_frame).
 const isFrameValue = (value) => (isPlainObject(value) && value.type === 'FeatureCollection')

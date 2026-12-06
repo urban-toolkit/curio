@@ -332,7 +332,7 @@ def temporal_columns_for_json(frame):
     text and a missing one as ``"NaT"``, a date as its ISO text, a duration
     as a count of its unit, and a missing date or duration as ``None``.
 
-    What a JavaScript node gets of a table (``worker._to_js_value``), whose
+    What a JavaScript node gets of a table (``js_inputs.to_js_value``), whose
     ``json.dumps`` refuses a Timestamp, a Timedelta and a date. Every other
     column stays as it is, its NaN and its JSON-looking text included, and a
     frame without such a column is *frame* itself: what a node got of it

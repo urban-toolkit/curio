@@ -1284,10 +1284,12 @@ def exec_js():
     metrics.record_dispatch(False)
 
     def run():
+        # An input that holds a raster is prepared in a process of its own
+        # when this sandbox's isolation is on (worker._js_inputs_in_a_child).
         return execute_js_code(
             code, _node_input(file_path, data_type), str(node_type), str(data_type), launch_dir,
             session_id=session_id, save_dataset=bool(save_dataset), input_slots=input_slots,
-            saved_paths=saved_paths,
+            saved_paths=saved_paths, read_isolation=_read_isolation,
         )
 
     return _reply_when_run('/execJs', node_type, run)

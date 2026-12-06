@@ -255,16 +255,18 @@ def stage_input(art_id, scratch_dir, *, session_id=None, slot="in", saved_paths=
         names=names,
     )
     if read_as == READ_AS_INPUT and spec.get("stored"):
-        _stage_named_outputs(spec, value, scratch_dir, slot=slot, session_id=session_id, saved_paths=saved_paths)
+        _stage_named_outputs(spec, value, scratch_dir, slot=slot, session_id=session_id, saved_paths=saved_paths,
+                             names=names)
     return spec
 
 
-def _stage_named_outputs(spec, value, scratch_dir, *, slot, session_id, saved_paths):
+def _stage_named_outputs(spec, value, scratch_dir, *, slot, session_id, saved_paths, names=None):
     """The outputs a node's one input names, when its stored value is a
     wrapper that names them (``stored_inputs.names_outputs``), each staged
     beside it as one of several inputs, in ``spec["refs"]`` by its place in
     the wrapper (None for an element it holds itself). *value* is the staged
-    JSON, read from its file when None."""
+    JSON, read from its file when None. Each raster staged is named in
+    *names* (:func:`stage_input`)."""
     from utk_curio.sandbox.util.stored_inputs import is_ref, names_outputs, ref_name
 
     if value is None:
@@ -273,7 +275,7 @@ def _stage_named_outputs(spec, value, scratch_dir, *, slot, session_id, saved_pa
         return
     spec["refs"] = [
         stage_input(ref_name(item), scratch_dir, session_id=session_id, slot=f"{slot}_{index}",
-                    saved_paths=saved_paths, read_as=READ_AS_CIRCLE)
+                    saved_paths=saved_paths, read_as=READ_AS_CIRCLE, names=names)
         if is_ref(item) else None
         for index, item in enumerate(value["data"])
     ]
@@ -387,8 +389,9 @@ def _stage_row(art_id, scratch_dir, kind, v_int, v_float, v_str, v_json, blob, *
     raise StagingError(f"cannot stage artifact of unknown kind {kind!r}")
 
 
-def stage_outputs_list(refs, scratch_dir, *, session_id=None, saved_paths=None):
-    """Stage the elements of an ``outputs`` input.
+def stage_outputs_list(refs, scratch_dir, *, session_id=None, saved_paths=None, names=None):
+    """Stage the elements of an ``outputs`` input, each raster staged named in
+    *names* (:func:`stage_input`).
 
     ``/exec`` receives ``dataType == 'outputs'`` with a list (a node's several
     inputs, or a Data Pool's several layers), and a persisted wrapper holds
@@ -411,10 +414,10 @@ def stage_outputs_list(refs, scratch_dir, *, session_id=None, saved_paths=None):
         slot = f"in_{index}"
         if is_ref(ref):
             items.append(stage_input(ref_name(ref), scratch_dir, session_id=session_id, slot=slot,
-                                     saved_paths=saved_paths, read_as=READ_AS_CIRCLE))
+                                     saved_paths=saved_paths, read_as=READ_AS_CIRCLE, names=names))
         else:
             items.append(_stage_inline(ref, scratch_dir, slot=slot, session_id=session_id,
-                                       saved_paths=saved_paths))
+                                       saved_paths=saved_paths, names=names))
     return {"kind": "sequence", "container": "list", "items": items}
 
 
@@ -423,19 +426,20 @@ def stage_outputs_list(refs, scratch_dir, *, session_id=None, saved_paths=None):
 INLINE_RASTER_UNNAMED = "a raster this input holds names no stored output it was read from"
 
 
-def _stage_inline(value, scratch_dir, *, slot, session_id=None, saved_paths=None):
+def _stage_inline(value, scratch_dir, *, slot, session_id=None, saved_paths=None, names=None):
     """The input spec of *value*, an element an ``outputs`` input holds
     itself rather than naming a stored output: written as JSON, for the child
     to read as the in-process path reads it (``stored_inputs.read_element``).
     Each Python node's raster it holds (``stored_inputs.python_rasters``) is
     read from the output it was read from (:func:`_staged_raster_part`),
-    written in a copy of its envelope (:func:`_with_envelopes`); the
-    request's value is left as it came."""
+    written in a copy of its envelope (:func:`_with_envelopes`), and named
+    in *names*; the request's value is left as it came."""
     from utk_curio.sandbox.util.stored_inputs import python_rasters
 
     staged = {
         id(envelope): {**envelope, "data": _staged_raster_part(
             envelope, scratch_dir, slot=f"{slot}_{index}", session_id=session_id, saved_paths=saved_paths,
+            names=names,
         )}
         for index, envelope in enumerate(python_rasters(value))
     }
@@ -476,21 +480,22 @@ def raster_source(envelope):
     return artifact, part, where
 
 
-def _staged_raster_part(envelope, scratch_dir, *, slot, session_id, saved_paths):
+def _staged_raster_part(envelope, scratch_dir, *, slot, session_id, saved_paths, names=None):
     """The name of the file in *scratch_dir* that *envelope*, a Python node's
     raster an input holds inline, is read from: the raster the output it was
     read from holds (``artifact``), or holds at ``part``, counted as the
     canvas counts a tuple's items and a dict's values (``rasters.part_at``).
     That output is staged as a node's input is (:func:`_stage_artifact`):
     under the run's session, or the session or saved file the backend names
-    for it (*saved_paths*). Raises ``KeyError`` for an envelope that names no
-    output (:func:`raster_source`), and for an output that is not there for
-    the session or holds no raster there."""
+    for it (*saved_paths*), each raster named in *names*. Raises ``KeyError``
+    for an envelope that names no output (:func:`raster_source`), and for an
+    output that is not there for the session or holds no raster there."""
     from utk_curio.sandbox.util.rasters import part_at
 
     artifact, part, where = raster_source(envelope)
     spec, _value = _stage_artifact(
         artifact, scratch_dir, session_id=session_id, slot=slot, saved_paths=saved_paths, read_as=None,
+        names=names,
     )
     if part is not None:
         items = spec.get("items") if spec.get("kind") in ("sequence", "mapping") else None

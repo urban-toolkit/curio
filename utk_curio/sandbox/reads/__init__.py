@@ -366,6 +366,7 @@ def _staged(inputs, folder):
         else:
             specs.append(runner._build_input_spec(
                 item["node_input"], item["dataType"], folder, item.get("session"), item.get("saved_paths"),
+                names=names,
             ))
     return specs, names
 

@@ -752,79 +752,6 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
         }
 
 
-def _to_js_value(obj):
-    """Convert a Python value to a JSON-serializable form for JS consumption.
-
-    DataFrames → list of row dicts, GeoDataFrames → GeoJSON FeatureCollection -
-    matching what the old JS loadFromDuckdb returned to user code. A frame's
-    times, dates and durations go as the JSON route sends them, ISO text and
-    counts of a unit (``parsers.temporal_columns_for_json``): ``json.dumps``
-    and ``to_json()`` refuse a Timestamp, a Timedelta and a date. A table's
-    index levels go as its first columns, as the page shows them
-    (``codec.index_as_columns``): a row dict has no index. A period or an
-    interval goes as its text, and a missing one as None, as both routes
-    send it (``codec.periods_and_intervals_as_text``).
-    """
-    import json
-    import pandas as pd
-    import geopandas as gpd
-
-    from utk_curio.sandbox.util.codec import index_as_columns, periods_and_intervals_as_text
-    from utk_curio.sandbox.util.parsers import temporal_columns_for_json
-
-    if obj is None:
-        return None
-    if isinstance(obj, bool):
-        return obj
-    if isinstance(obj, (int, float, str)):
-        return obj
-    if isinstance(obj, gpd.GeoDataFrame):
-        fc = json.loads(temporal_columns_for_json(periods_and_intervals_as_text(obj)).to_json())
-        # A frame's layer name rides as the FeatureCollection's own `name`, so
-        # a layer chip finds it (curio_layer in util/js_wrapper.mjs), and so do
-        # the workspace its table is in and its layer type, as a layer record
-        # names them: a chip finds a table of another workspace by its key, and
-        # an Autark node's data section loads it there (autkDataCompile.ts
-        # inputTablesFrom).
-        meta = obj.__dict__.get('metadata')
-        if isinstance(meta, dict):
-            for key in ('name', 'workspace', 'layerType'):
-                if isinstance(meta.get(key), str) and meta[key]:
-                    fc[key] = meta[key]
-        return fc
-    if isinstance(obj, pd.DataFrame):
-        table = periods_and_intervals_as_text(index_as_columns(obj))
-        if table.shape[1] == 0:
-            # A table with no columns: one empty record per row, where
-            # to_dict gives none, so input_0.length counts its rows.
-            return [{} for _ in range(len(table))]
-        return temporal_columns_for_json(table).to_dict(orient='records')
-    if isinstance(obj, (list, tuple)):
-        return [_to_js_value(item) for item in obj]
-    if isinstance(obj, dict):
-        return {k: _to_js_value(v) for k, v in obj.items()}
-    return str(obj)
-
-
-def _js_cell(value):
-    """A cell that ``json.dumps`` refuses, as the JSON route sends it: bytes
-    as their UTF-8 text (``codec._make_serializable``), a ``Decimal``, a
-    period or an interval as its text, and a missing period as None. A
-    JavaScript node's input goes through ``json.dumps``, and a table of
-    such a type stopped the node before Node started."""
-    import decimal
-
-    import pandas as pd
-
-    if isinstance(value, (bytes, bytearray)):
-        return bytes(value).decode("utf-8", errors="replace")
-    if isinstance(value, (decimal.Decimal, pd.Period, pd.Interval)):
-        return str(value)
-    if value is pd.NaT:
-        return None
-    raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
-
-
 def _js_value_to_saveable_frame(value):
     """Best-effort convert a JS node's JSON result into a ``(kind, frame)`` pair
     to store as a frame artifact, or ``(None, None)`` when it isn't tabular.
@@ -1200,7 +1127,7 @@ def _end_node_run(proc, threads, stop, node_type, mark, since):
               f"node={node_type}", file=sys.__stderr__, flush=True)
 
 
-def run_js_script(code, inputs, *, cwd, node_type, t0=None, node_modules=None):
+def run_js_script(code, inputs, *, cwd, node_type, t0=None, node_modules=None, inputs_json=None):
     """Run JavaScript in one Node.js subprocess, the way a JS node runs.
 
     The code is wrapped by ``util/js_wrapper.mjs`` with each of *inputs*,
@@ -1208,7 +1135,9 @@ def run_js_script(code, inputs, *, cwd, node_type, t0=None, node_modules=None):
     code reads and *inputs* lacks is a parameter too, undefined), its bare
     package imports are resolved against *node_modules* (default: the
     sandbox's, ``node_runtime.node_modules_dir``), and it runs under the JS
-    slot, once more if Node died in its own HTTP parser.
+    slot, once more if Node died in its own HTTP parser. The inputs go to
+    Node as ``js_inputs.inputs_json`` writes them, or as *inputs_json*, that
+    JSON already made of them (:func:`_js_inputs_in_a_child`).
 
     :func:`execute_js_code` runs Node through this. Returns
     ``(result_json, user_log_lines, stderr_lines)``: the
@@ -1302,6 +1231,7 @@ def run_js_script(code, inputs, *, cwd, node_type, t0=None, node_modules=None):
 
     # The inputs as an inline JS literal, and one parameter per input_k: each
     # one given, and each the code reads (util/input_names.py).
+    from utk_curio.sandbox.util import js_inputs
     from utk_curio.sandbox.util.input_names import INPUT_NAME_RE, input_name, input_names_read_js
 
     inputs = {name: value for name, value in dict(inputs or {}).items() if INPUT_NAME_RE.match(name)}
@@ -1309,9 +1239,8 @@ def run_js_script(code, inputs, *, cwd, node_type, t0=None, node_modules=None):
         set(inputs) | {input_name(k) for k in input_names_read_js(code)},
         key=lambda name: int(INPUT_NAME_RE.match(name).group(1)),
     )
-    inputs_json = json.dumps(
-        {name: _to_js_value(value) for name, value in inputs.items()}, default=_js_cell
-    )
+    if inputs_json is None:
+        inputs_json = js_inputs.inputs_json(inputs)
 
     # Build script from static template - no temp file written to disk.
     template_path = pathlib.Path(__file__).parent.parent / 'util' / 'js_wrapper.mjs'
@@ -1448,8 +1377,43 @@ def run_js_script(code, inputs, *, cwd, node_type, t0=None, node_modules=None):
     return result_json, user_log_lines, stderr_lines
 
 
+def _js_inputs_in_a_child(file_path, data_type, input_slots, session_id, saved_paths, isolation):
+    """``(inputs, text)``: a JavaScript node's inputs prepared in a process
+    of its own (``reads.read``, ``js.inputs``) under *isolation*, read as an
+    isolated Python node's are, and the JSON the run hands Node: *text*, and
+    *inputs* read from it, ``{"input_k": value}``. Its read slot is given
+    back before Node takes a JavaScript slot. Raises ``KeyError`` for an
+    input that is not there for the session, and :class:`InputNotLoaded`
+    for one that could not be read."""
+    import json
+
+    from utk_curio.sandbox import reads
+    from utk_curio.sandbox.util.input_names import INPUT_NAME_RE
+
+    try:
+        result = reads.read(
+            "js.inputs",
+            [reads.node_input(file_path, data_type, session_id=session_id, saved_paths=saved_paths)],
+            {"slots": list(input_slots) if input_slots else None, "dataType": data_type or ""},
+            isolation=isolation,
+        )
+    except (reads.ReadRefused, reads.ReadFailed) as failed:
+        raise InputNotLoaded(failed) from None
+    try:
+        with result.open(reads.INPUTS_FILE) as handle:
+            text = handle.read().decode("utf-8")
+        inputs = json.loads(text)
+    except (OSError, ValueError, reads.ReadFailed) as unread:
+        raise InputNotLoaded(f"its inputs as prepared could not be read: {unread}") from None
+    finally:
+        result.close()
+    if not isinstance(inputs, dict) or not all(isinstance(name, str) and INPUT_NAME_RE.match(name) for name in inputs):
+        raise InputNotLoaded("its inputs as prepared are not the node's inputs")
+    return inputs, text
+
+
 def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, session_id=None, save_dataset=True,
-                    input_slots=None, saved_paths=None):
+                    input_slots=None, saved_paths=None, read_isolation=None):
     """
     Execute user JavaScript code in an isolated Node.js subprocess.
 
@@ -1460,6 +1424,12 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
 
     saved_paths: the inputs that are saved outputs of the run's dataflow, read
     in place as :func:`execute_code` reads them.
+
+    read_isolation: what gives the ``runner.IsolationConfig`` this sandbox
+    reads rasters with in processes of their own, or None. An input that holds
+    a raster or a bundle, which a sandbox whose isolation is on reads only in
+    a process of its own (``reads/geo_open.py``), is prepared there
+    (:func:`_js_inputs_in_a_child`), before Node starts.
 
     Input is loaded from Python DuckDB, serialized to JSON, and embedded directly
     in the script piped to `node --input-type=module` via stdin - no temp files.
@@ -1490,9 +1460,13 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
 
     input_data = None
     try:
-        # Load input from Python DuckDB (same pattern as execute_code), and
-        # fail as it fails on a KeyError from the read: Node never starts.
-        try:
+        from utk_curio.sandbox.reads.geo_open import ReadInAChild
+        from utk_curio.sandbox.util import input_names
+        from utk_curio.sandbox.util.rasters import close_datasets
+
+        def load():
+            # Load input from Python DuckDB (same pattern as execute_code).
+            nonlocal input_data
             if data_type == 'outputs' and (isinstance(file_path, list) or file_path):
                 # The list as it comes, an empty one included, and text read
                 # as a literal, each Python node's raster an element holds
@@ -1508,21 +1482,41 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
             elif file_path:
                 input_data = load_artifact(file_path, session_id=session_id, saved_paths=saved_paths)
             input_data = _expand_outputs_wrapper(input_data, session_id=session_id, saved_paths=saved_paths)
+
+        # A read's KeyError fails the run as execute_code's does: Node never
+        # starts.
+        prepared = None
+        try:
+            try:
+                load()
+            except ReadInAChild:
+                if read_isolation is None:
+                    raise
+                isolation = read_isolation()
+                if isolation is not None:
+                    prepared = _js_inputs_in_a_child(
+                        file_path, data_type, input_slots, session_id, saved_paths, isolation,
+                    )
+                else:
+                    # The zygote could not be started after all, so this
+                    # sandbox reads in its own process, as it runs nodes there.
+                    close_datasets(input_data)
+                    input_data = None
+                    load()
         except KeyError as refused:
             raise InputNotLoaded(refused) from None
 
         # Each wired circle k is the code's input_k (util/input_names.py), as
         # in a Python node; old names and old chips are told the new ones.
-        from utk_curio.sandbox.util import input_names
-
         refused = input_names.legacy_input_problem(code, javascript=True)
-        inputs = input_names.split_inputs(input_data, input_slots, data_type)
+        inputs = prepared[0] if prepared else input_names.split_inputs(input_data, input_slots, data_type)
         refused = refused or input_names.missing_input(code, inputs, javascript=True)
         if refused:
             return {'stdout': [], 'stderr': refused, 'output': {'path': '', 'dataType': 'str'}}
 
         result_json, user_log_lines, stderr_lines = run_js_script(
             code, inputs, cwd=cwd, node_type=node_type, t0=t0,
+            **({'inputs_json': prepared[1]} if prepared else {}),
         )
 
         stderr_text = '\n'.join(stderr_lines)

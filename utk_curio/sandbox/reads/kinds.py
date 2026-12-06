@@ -52,8 +52,26 @@ def artifact_envelope(values, options, folder):
     return None, [(ENVELOPE_FILE, "application/json")]
 
 
+def js_inputs(values, options, folder):
+    """What a JavaScript node's run hands Node of its input: the input,
+    read as an isolated Python node's is, split over the node's circles
+    (``input_names.split_inputs``, *options*' ``slots`` and ``dataType``),
+    as JSON (``js_inputs.inputs_json``), each raster named as the sandbox
+    names it when it reads the input itself."""
+    from utk_curio.sandbox.reads import INPUTS_FILE
+    from utk_curio.sandbox.util import input_names
+    from utk_curio.sandbox.util import js_inputs as inputs_of_js
+
+    inputs = input_names.split_inputs(values[0], options.get("slots"), options.get("dataType") or "")
+    text = inputs_of_js.inputs_json(inputs, names=options.get("names") or {}, folder=folder)
+    with open(os.path.join(folder, INPUTS_FILE), "w", encoding="utf-8") as handle:
+        handle.write(text)
+    return None, [(INPUTS_FILE, "application/json")]
+
+
 #: Each kind of read by its name.
 KINDS = {
     "artifact.raster": artifact_raster,
     "artifact.envelope": artifact_envelope,
+    "js.inputs": js_inputs,
 }

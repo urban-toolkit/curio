@@ -59,12 +59,20 @@ def finite_envelope(value):
     return _json_safe_value(value)
 
 
+def stored_name(path, names, folder):
+    """The name a read in the server gives the raster read from *path*, when
+    *path* is a file staged for it in *folder*: ``names[<that file's name>]``
+    (``staging.stage_input``). None for any other path."""
+    staged = os.path.basename(path)
+    if staged in names and os.path.dirname(os.path.realpath(path)) == os.path.realpath(folder):
+        return names[staged]
+    return None
+
+
 def with_stored_names(envelope, names, folder) -> None:
     """Name each raster *envelope* holds by the file its output names, as a
-    read in the server names it: a raster read from the file staged for it in
-    *folder* is named by ``names[<that file's name>]``. The envelope's rasters
+    read in the server names it (:func:`stored_name`). The envelope's rasters
     are its own, a part's, or a value's of a dict of parts."""
-    folder = os.path.realpath(folder)
     pending = [envelope]
     while pending:
         item = pending.pop()
@@ -72,9 +80,9 @@ def with_stored_names(envelope, names, folder) -> None:
             continue
         data = item.get("data")
         if item.get("dataType") == "raster" and isinstance(data, str):
-            staged = os.path.basename(data)
-            if staged in names and os.path.dirname(os.path.realpath(data)) == folder:
-                item["data"] = names[staged]
+            stored = stored_name(data, names, folder)
+            if stored is not None:
+                item["data"] = stored
         elif isinstance(data, list):
             pending.extend(data)
         elif isinstance(data, dict) and item.get("dataType") == "dict":

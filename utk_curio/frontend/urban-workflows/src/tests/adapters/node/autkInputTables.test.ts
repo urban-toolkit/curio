@@ -329,7 +329,7 @@ test("guard: a data section that reads no input table compiles with no input par
 
 // The sandbox's loader finds the input's tables by the names the node reads
 // its input by (autkSourcesFrom), from the inputs as the sandbox hands them to
-// node code (worker._to_js_value): each case gives the input the browser reads
+// node code (js_inputs.to_js_value): each case gives the input the browser reads
 // (what /get answers for each reference) and the one the sandbox gives the run.
 describe("the sandbox's loader names the input's tables as the node does", () => {
   const roadsRecord = { name: "loop_roads", type: "roads", geojson: points("loop_roads") };

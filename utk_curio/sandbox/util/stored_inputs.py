@@ -18,7 +18,7 @@ A frame read from an envelope keeps the envelope's ``layerName``,
 ``layerType`` and ``workspace`` in its ``metadata`` (:func:`keep_layer_identity`),
 beside the label of the bundle part it was read from, and is in the
 coordinate system its FeatureCollection names. A JavaScript node gets it as
-the FeatureCollection ``worker._to_js_value`` writes, under its layer name.
+the FeatureCollection ``js_inputs.to_js_value`` writes, under its layer name.
 
 A wrapper's elements are read one by one: an inline envelope as the value it
 holds, and a reference to another output (``{path}``, or a bare artifact id)
