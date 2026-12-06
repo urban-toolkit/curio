@@ -47,6 +47,7 @@ def _library(name: str) -> WheelLibrary:
 ACCOUNT_LIB = _library("account-tree")
 CLOSED_LIB = _library("closed-tree")
 KEPT_LIB = _library("kept-item")
+CLOSED_CURIO_LIB = _library("closed-curio")
 
 
 @pytest.fixture
@@ -69,9 +70,8 @@ def world_traversable_dir():
 @pytest.fixture
 def pip_as_the_execution_account(monkeypatch, world_traversable_dir):
     """pip as a deployment runs it: as ``curio-exec`` from root, offline,
-    reading wheels from a wheelhouse that account can read, and installing
-    into a folder beside the shared data folder (``pip_runner._install_into``),
-    which here is in a folder that account may enter, as a deployment's
+    reading wheels from a wheelhouse that account can read, with the shared
+    data folder in a folder that account may enter, as a deployment's
     ``.curio`` is. Returns a function that puts a library's wheel there."""
     if os.getuid() == 0:
         # Root in the CI image: pip must really drop, or these tests prove nothing.
@@ -168,6 +168,38 @@ def test_a_library_lands_in_a_tree_the_execution_account_cannot_enter(
     assert os.listdir(temporary) == [], "what pip installed outside the target was left behind"
     scratch = Path(os.environ["CURIO_SHARED_DATA"]).parent / "exec-scratch"
     assert not scratch.exists() or os.listdir(scratch) == [], "pip's folder was left behind"
+
+
+def test_a_library_lands_with_isolation_off_where_curio_is_closed_to_the_execution_account(
+    monkeypatch, pip_as_the_execution_account, world_traversable_dir,
+):
+    """With isolation off, as a local start runs it, pip still runs as the
+    execution account, and installs into a folder of the system's temporary
+    folder: a library lands where the folder that holds the shared data
+    folder is closed to that account, and nothing is left behind."""
+    monkeypatch.setenv("CURIO_ISOLATION", "off")
+    launch = world_traversable_dir()
+    curio = launch / ".curio"
+    (curio / "data").mkdir(parents=True)
+    os.chmod(curio, 0o700)
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(launch))
+    monkeypatch.setenv("CURIO_SHARED_DATA", "./.curio/data/")
+    # This test's own temporary folder, so another test's install cannot
+    # show up in it.
+    temporary = world_traversable_dir()
+    monkeypatch.setattr(tempfile, "tempdir", str(temporary))
+    pip_as_the_execution_account(CLOSED_CURIO_LIB)
+
+    failures: dict[str, str] = {}
+    installed = provisioning.provision_user_node_deps("42", {CLOSED_CURIO_LIB.dist: ""}, failures)
+
+    overlay = backend_runtime.user_node_overlay_dir("42")
+    assert installed == [CLOSED_CURIO_LIB.dist], failures
+    assert failures == {}, f"the account's nodes cannot import it: {failures}"
+    module = overlay / f"{CLOSED_CURIO_LIB.module}.py"
+    assert module.read_text(encoding="utf-8") == f"MESSAGE = {CLOSED_CURIO_LIB.message!r}\n"
+    _assert_the_backends(sorted(overlay.iterdir()))
+    assert os.listdir(temporary) == [], "pip's folder was left behind"
 
 
 def test_an_item_the_tree_already_holds_stays_as_pips_target_leaves_it(
