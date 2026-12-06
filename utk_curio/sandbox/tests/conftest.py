@@ -22,6 +22,7 @@ its own takes :func:`workspace`, and the helpers after it put a Python
 node's rasters in it.
 """
 
+import contextlib
 import os
 from pathlib import Path
 
@@ -174,3 +175,209 @@ def _stored_bundle(element):
 
     table_id = save_to_duckdb(pd.DataFrame({"b": [2]}), session_id="mine")
     return save_to_duckdb({"dataType": "outputs", "data": [{"path": table_id}, element]}, session_id="mine")
+
+
+# ---------------------------------------------------------------------------
+# A sandbox whose isolation is on, which reads in the children of a zygote of
+# the suite's own. What they read is imported where it is used.
+# ---------------------------------------------------------------------------
+
+#: The account the CI image makes for node runs.
+EXEC_ACCOUNT = "curio-exec"
+
+#: What a zygote of the suite's own runs before it serves. Each child it forks
+#: notes in ``forks.log`` the read its request asks for, None for a node run.
+#: While ``gate`` names a count, a read's child waits, before it reads, until
+#: that many reads are in their children, for up to 20 s, and then notes in
+#: its file in ``gate.in`` how many it saw.
+_READS_PRELUDE = """
+import json as _json
+import os as _os
+import time as _time
+
+from utk_curio.sandbox.isolation import child as _child
+
+_FOLDER = {folder!r}
+_real_main = _child.main
+
+
+def _noted_main(request, *args, **kwargs):
+    try:
+        read = request.get("read")
+        kind = read.get("kind") if isinstance(read, dict) else None
+        with open(_os.path.join(_FOLDER, "forks.log"), "a", encoding="utf-8") as note:
+            note.write(_json.dumps({{"pid": _os.getpid(), "read": kind}}) + "\\n")
+        gate = _os.path.join(_FOLDER, "gate")
+        if kind and _os.path.exists(gate):
+            with open(gate, encoding="utf-8") as held:
+                wanted = int(held.read().strip() or 0)
+            folder = gate + ".in"
+            _os.makedirs(folder, exist_ok=True)
+            mine = _os.path.join(folder, str(_os.getpid()))
+            open(mine, "w").close()
+            give_up = _time.monotonic() + 20
+            while len(_os.listdir(folder)) < wanted and _time.monotonic() < give_up:
+                _time.sleep(0.02)
+            with open(mine, "w", encoding="utf-8") as seen:
+                seen.write(str(len(_os.listdir(folder))))
+    except Exception:
+        # A note that cannot be written leaves the child to run as it would.
+        pass
+    return _real_main(request, *args, **kwargs)
+
+
+_child.main = _noted_main
+"""
+
+
+class ReadChildren:
+    """A zygote of the suite's own that a sandbox whose isolation is on sends
+    its reads to: what each child it forked was for, and a gate that holds its
+    reads' children until several are in."""
+
+    def __init__(self, folder, config, memory_limit):
+        #: The sandbox's launch folder, which holds its store and the notes.
+        self.folder = folder
+        self.config = config
+        #: What its children's memory is held by: ``node_cgroups.CGROUP`` or
+        #: ``node_cgroups.ADDRESS_SPACE``.
+        self.memory_limit = memory_limit
+
+    def reads(self):
+        """The kind of read each child forked so far was for, in order; node
+        runs are left out."""
+        import json
+
+        log = self.folder / "forks.log"
+        if not log.exists():
+            return []
+        noted = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines() if line.strip()]
+        return [entry["read"] for entry in noted if entry.get("read")]
+
+    def hold_reads_until(self, count):
+        """Hold each read's child, before it reads, until *count* are in."""
+        (self.folder / "gate").write_text(str(count), encoding="utf-8")
+
+    def seen(self):
+        """How many reads each held child saw in their children, sorted."""
+        held = self.folder / "gate.in"
+        if not held.is_dir():
+            return []
+        return sorted(int((held / name).read_text(encoding="utf-8") or 0) for name in os.listdir(held))
+
+
+def _has_pyseccomp():
+    try:
+        import pyseccomp  # noqa: F401
+    except Exception:  # noqa: BLE001  (an image without it starts its zygote without the filter)
+        return False
+    return True
+
+
+def _stop_zygote(process):
+    process.kill()
+    process.wait(timeout=10)
+
+
+def _start_read_zygote(folder, config, *, exec_user=None):
+    """A zygote that serves *config*'s socket as ``lifecycle.ensure_running``
+    starts one, with :data:`_READS_PRELUDE` run first, and the memory limit
+    its children are held by."""
+    import subprocess
+    import sys
+
+    from utk_curio.sandbox.isolation import lifecycle, node_cgroups
+
+    memory_limit, _reason = lifecycle._choose_node_memory(None)
+    command = [
+        sys.executable, "-u", "-c",
+        _READS_PRELUDE.format(folder=str(folder))
+        + "import sys\nfrom utk_curio.sandbox.isolation import zygote\nsys.exit(zygote.main(sys.argv[1:]))\n",
+        "--socket", config.socket_path,
+    ]
+    if exec_user:
+        command += ["--exec-user", exec_user]
+    if _has_pyseccomp():
+        command.append("--require-seccomp")
+    if memory_limit == node_cgroups.CGROUP:
+        command += ["--cgroup-memory-mb", str(config.limits["memory_mb"])]
+    process = subprocess.Popen(
+        command, stdout=subprocess.PIPE, stderr=None, text=True,
+        env=lifecycle.zygote_environment(config.limits, memory_limit=memory_limit), start_new_session=True,
+    )
+    ready = False
+    try:
+        lifecycle._wait_for_ready(process, config.socket_path)
+        ready = True
+    finally:
+        if not ready:
+            _stop_zygote(process)
+    return process, memory_limit
+
+
+@contextlib.contextmanager
+def _reads_in_children(folder, monkeypatch, *, exec_user=None):
+    """The sandbox's isolation on, launched from *folder*, with a zygote of
+    the suite's own, its store in ``folder / "data"``, four node slots and
+    four read slots."""
+    from utk_curio.sandbox.app import api
+    from utk_curio.sandbox.isolation import runner
+    from utk_curio.sandbox.util.db import init_db, release_connection
+
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(folder))
+    monkeypatch.setenv("CURIO_SHARED_DATA", str(folder / "data"))
+    monkeypatch.setenv("CURIO_EXEC_SOCKET", str(folder / "reads-zygote.sock"))
+    monkeypatch.setenv("CURIO_EXEC_TIMEOUT", "60")
+    monkeypatch.setenv("CURIO_EXEC_MEMORY_MB", "256")
+    monkeypatch.setenv("CURIO_EXEC_PARALLELISM", "4")
+    monkeypatch.setenv("CURIO_READ_PARALLELISM", "4")
+    if exec_user:
+        monkeypatch.setenv("CURIO_EXEC_USER", exec_user)
+    else:
+        monkeypatch.delenv("CURIO_EXEC_USER", raising=False)
+    release_connection()
+    init_db()
+    if exec_user:
+        os.chmod(folder / "data", 0o711)
+    config = runner.IsolationConfig.from_environment()
+    process, memory_limit = _start_read_zygote(folder, config, exec_user=exec_user)
+    try:
+        monkeypatch.setattr(api, "_isolation_state", (runner.execute_isolated, config))
+        yield ReadChildren(folder, config, memory_limit)
+    finally:
+        _stop_zygote(process)
+        release_connection()
+
+
+@pytest.fixture
+def read_children(tmp_path, monkeypatch):
+    """A sandbox whose isolation is on, whose zygote's children run as the
+    sandbox does (:class:`ReadChildren`)."""
+    with _reads_in_children(tmp_path, monkeypatch) as children:
+        yield children
+
+
+@pytest.fixture
+def read_children_as_the_execution_account(tmp_path_factory, monkeypatch):
+    """:func:`read_children`, whose children run as the execution account,
+    in a folder whose parents that account may pass through but not list.
+    Fails, never skips, where the suite cannot start them so: the unit job's
+    container can."""
+    import pwd
+
+    if os.getuid() != 0:
+        pytest.fail("children that run as the execution account need a suite that may change accounts")
+    try:
+        pwd.getpwnam(EXEC_ACCOUNT)
+    except KeyError:
+        pytest.fail(f"the {EXEC_ACCOUNT} account does not exist here; the CI image makes it")
+    folder = tmp_path_factory.mktemp("reads", numbered=True)
+    current = folder
+    while str(current) != os.path.dirname(str(current)):
+        try:
+            os.chmod(current, 0o711)
+        except OSError:
+            break
+        current = current.parent
+    with _reads_in_children(folder, monkeypatch, exec_user=EXEC_ACCOUNT) as children:
+        yield children

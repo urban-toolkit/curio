@@ -1,0 +1,204 @@
+"""A raster a page shows is read in a process of its own, as a node run
+reads its inputs: with the rights a node run has, within a memory budget of
+its own, and several at once.
+
+Each test takes a sandbox whose isolation is on (``read_children`` in
+conftest.py), whose zygote notes what each child it forks reads. Nothing this
+change adds is imported before a test reads, so a checkout without it fails
+each test on its own.
+"""
+from __future__ import annotations
+
+import json
+import os
+import threading
+from xml.sax.saxutils import escape
+
+import pytest
+
+#: The value of every cell of a fixture's raster.
+CELL = 173
+
+#: A layer whose cells come from another GeoTIFF, as a mosaic's layer is made.
+LAYER = """<VRTDataset rasterXSize="4" rasterYSize="3">
+  <SRS>EPSG:32618</SRS>
+  <GeoTransform>580000.0, 10.0, 0.0, 4520000.0, 0.0, -10.0</GeoTransform>
+  <VRTRasterBand dataType="Byte" band="1">
+    <SimpleSource>
+      <SourceFilename relativeToVRT="0">{source}</SourceFilename>
+      <SourceBand>1</SourceBand>
+      <SrcRect xOff="0" yOff="0" xSize="4" ySize="3"/>
+      <DstRect xOff="0" yOff="0" xSize="4" ySize="3"/>
+    </SimpleSource>
+  </VRTRasterBand>
+</VRTDataset>
+"""
+
+
+def _cells_tif(path):
+    """A GeoTIFF of one band, 4 cells by 3, every cell :data:`CELL`."""
+    import numpy as np
+    import rasterio
+    from rasterio.transform import from_origin
+
+    with rasterio.open(
+        path, "w", driver="GTiff", width=4, height=3, count=1, dtype="uint8",
+        crs="EPSG:32618", transform=from_origin(580000.0, 4520000.0, 10.0, 10.0),
+    ) as target:
+        target.write(np.full((1, 3, 4), CELL, dtype="uint8"))
+    os.chmod(path, 0o644)
+    return path
+
+
+def _stored(path):
+    """The raster at *path* stored as a Python node's output: its id."""
+    import rasterio
+
+    from utk_curio.sandbox.util.parsers import save_to_duckdb
+
+    dataset = rasterio.open(str(path))
+    try:
+        return save_to_duckdb(dataset)
+    finally:
+        dataset.close()
+
+
+def _raster(art_id, **params):
+    """What ``/raster`` answers for *art_id*: its status, its body."""
+    from utk_curio.sandbox.app import app
+
+    response = app.test_client().get("/raster", query_string={"fileName": art_id, **params})
+    try:
+        return response.status_code, response.get_data()
+    finally:
+        response.close()
+
+
+def _cells(payload):
+    """The cells of the GeoTIFF *payload*, a list of rows."""
+    from rasterio.io import MemoryFile
+
+    with MemoryFile(payload) as memory, memory.open() as dataset:
+        return dataset.read(1).tolist()
+
+
+@pytest.mark.parametrize(
+    "sources_mode", [0o755, 0o700], ids=["sources-a-node-run-may-read", "sources-a-node-run-may-not-read"],
+)
+def test_a_raster_layer_reads_its_sources_with_the_execution_accounts_rights(
+    read_children_as_the_execution_account, sources_mode,
+):
+    """A layer whose cells come from another file reads that file with the
+    rights a node run has: a source a node run may read is served, and one it
+    may not is answered as a raster that could not be read."""
+    folder = read_children_as_the_execution_account.folder
+    sources = folder / "sources"
+    sources.mkdir()
+    source = _cells_tif(sources / "cells.tif")
+    os.chmod(sources, sources_mode)
+    layers = folder / "layers"
+    layers.mkdir()
+    os.chmod(layers, 0o755)
+    layer = layers / "layer.vrt"
+    layer.write_text(LAYER.format(source=escape(str(source))), encoding="utf-8")
+    os.chmod(layer, 0o644)
+    art_id = _stored(layer)
+
+    status, payload = _raster(art_id)
+
+    if sources_mode == 0o755:
+        assert status == 200, payload[:500]
+        assert _cells(payload) == [[CELL] * 4] * 3
+        return
+    assert status == 422, (
+        f"served cells {sorted({cell for row in _cells(payload) for cell in row})}" if status == 200 else payload[:500]
+    )
+    assert json.loads(payload)["error"] == "unreadable", payload[:500]
+
+
+def test_a_raster_layer_is_read_in_a_child(read_children):
+    """``/raster`` serves a stored GeoTIFF's cells, read by one child."""
+    art_id = _stored(_cells_tif(read_children.folder / "cells.tif"))
+
+    status, payload = _raster(art_id)
+
+    assert status == 200, payload[:500]
+    assert _cells(payload) == [[CELL] * 4] * 3
+    assert read_children.reads() == ["artifact.raster"], "no child read the raster"
+
+
+def test_reads_of_rasters_run_side_by_side(read_children):
+    """Four ``/raster`` requests at once are read in four children at once:
+    each child, held before it reads, saw the four in."""
+    art_id = _stored(_cells_tif(read_children.folder / "cells.tif"))
+    read_children.hold_reads_until(4)
+    answers = [None] * 4
+
+    def read(index):
+        answers[index] = _raster(art_id)[0]
+
+    threads = [threading.Thread(target=read, args=(index,), daemon=True) for index in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=60)
+
+    assert answers == [200] * 4
+    assert read_children.seen() == [4, 4, 4, 4], (
+        "the reads were not in their children at once: each held child saw this many in "
+        f"{read_children.seen()}"
+    )
+
+
+def test_a_read_over_its_budget_says_what_stopped_it(read_children, monkeypatch):
+    """A read held to 64 MB that needs more is stopped there, and ``/raster``
+    answers 500 with the budget it went over."""
+    from utk_curio.sandbox.isolation import node_cgroups, runner
+
+    if read_children.memory_limit != node_cgroups.CGROUP:
+        pytest.fail("the zygote's children have no cgroup here; CI's containers give them one")
+    monkeypatch.setattr(runner, "READ_MEMORY_MB", 64, raising=False)
+    import rasterio
+    from rasterio.transform import from_origin
+
+    path = read_children.folder / "large.tif"
+    with rasterio.open(
+        path, "w", driver="GTiff", width=4096, height=4096, count=1, dtype="float64",
+        crs="EPSG:32618", transform=from_origin(580000.0, 4520000.0, 1.0, 1.0),
+        tiled=True, blockxsize=256, blockysize=256, compress="deflate", sparse_ok=True,
+    ):
+        pass
+    art_id = _stored(path)
+
+    status, payload = _raster(art_id)
+
+    assert status == 500, f"served {len(payload)} bytes of a raster read past its budget"
+    assert "64 MB" in json.loads(payload)["message"], payload[:500]
+
+
+def test_get_describes_a_raster_from_a_child(read_children):
+    """``/get`` of a stored raster answers the envelope it always did, its
+    file's name and what its header says, made in one child."""
+    from utk_curio.sandbox.app import app
+
+    path = _cells_tif(read_children.folder / "cells.tif")
+    art_id = _stored(path)
+
+    response = app.test_client().get("/get", query_string={"fileName": art_id})
+    try:
+        status, body = response.status_code, response.get_data(as_text=True)
+    finally:
+        response.close()
+
+    assert status == 200, body[:500]
+    assert json.loads(body) == {
+        "data": str(path),
+        "dataType": "raster",
+        "filename": art_id,
+        "meta": {
+            "width": 4, "height": 3, "count": 1, "crs": "EPSG:32618", "crsWkt": None,
+            "transform": [10.0, 0.0, 580000.0, 0.0, -10.0, 4520000.0], "nodata": None,
+            "dtype": "uint8", "bands": [None],
+        },
+    }
+    assert read_children.reads() == ["artifact.envelope"], "no child described the raster"

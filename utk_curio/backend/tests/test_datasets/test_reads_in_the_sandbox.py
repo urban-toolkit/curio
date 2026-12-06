@@ -1,0 +1,135 @@
+"""With isolation on, the backend asks the sandbox's ``/read`` for a dataset's
+extent and for the zip of a bundle or of a layer group, and answers what it
+answers with isolation off.
+
+The sandbox here is this process's: a recording client stands in for the
+backend's HTTP client and answers each call with the sandbox's own route, run
+with the sandbox's isolation off, as a sandbox whose zygote this process does
+not see.
+"""
+from __future__ import annotations
+
+import io
+import shutil
+from pathlib import Path
+
+import pytest
+import requests
+
+from utk_curio import shipped
+from utk_curio.backend.tests.test_datasets.computed_test_helpers import auth_headers
+
+CHICAGO = "data.curio.chicago-loop-layers"
+CHICAGO_BUNDLE = shipped.path(f"datasets/{CHICAGO}@1/data/bundle.json")
+
+
+@pytest.fixture
+def sandbox_calls(monkeypatch):
+    """Each call the backend makes of the sandbox, ``(method, path, kind)``,
+    answered by the sandbox's own routes in this process."""
+    from utk_curio.backend.app.execution import sandbox_auth, sandbox_client
+    from utk_curio.sandbox.app import api
+
+    calls = []
+
+    def answer(method, path, *, label=None, timeout=None, **kwargs):
+        body = kwargs.get("json")
+        calls.append((method.lower(), path, body.get("kind") if isinstance(body, dict) else None))
+        with monkeypatch.context() as inside:
+            inside.setenv("CURIO_ISOLATION", "off")
+            inside.setattr(api, "_isolation_state", False)
+            response = api.app.test_client().open(
+                path, method=method.upper(), json=body, query_string=kwargs.get("params"),
+                headers=sandbox_auth.sandbox_headers(kwargs.get("headers")),
+            )
+            try:
+                answered = requests.models.Response()
+                answered.status_code = response.status_code
+                answered.headers.update(dict(response.headers))
+                answered._content = response.get_data()
+                answered._content_consumed = True
+                answered.url = path
+            finally:
+                response.close()
+        return answered
+
+    monkeypatch.setattr(sandbox_client, "sandbox_request", answer)
+    return calls
+
+
+def _reads(calls):
+    return [call for call in calls if call[1] == "/read"]
+
+
+def test_a_datasets_extent_is_read_by_the_sandbox(tmp_path, monkeypatch, sandbox_calls):
+    """A GeoTIFF's extent is read through ``/read`` and is the box it was."""
+    import numpy as np
+    import rasterio
+    from rasterio.transform import from_bounds
+
+    from utk_curio.backend.app.datasets.application.extent import dataset_extent
+
+    path = tmp_path / "heights.tif"
+    with rasterio.open(
+        path, "w", driver="GTiff", width=4, height=4, count=1, dtype="float32",
+        crs="EPSG:4326", transform=from_bounds(-87.64, 41.875, -87.62, 41.89, 4, 4),
+    ) as target:
+        target.write(np.ones((1, 4, 4), dtype="float32"))
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+
+    assert dataset_extent(path, "geotiff") == pytest.approx([-87.64, 41.875, -87.62, 41.89], abs=1e-6)
+    assert _reads(sandbox_calls) == [("post", "/read", "dataset.extent")]
+
+
+def test_a_saved_bundles_zip_is_written_by_the_sandbox(monkeypatch, sandbox_calls):
+    """A saved bundle's zip is written through ``/read``, byte for byte the
+    zip the backend writes with isolation off."""
+    from utk_curio.backend.app.datasets.application.bundle_export import saved_bundle_zip
+
+    monkeypatch.setenv("CURIO_ISOLATION", "off")
+    made = saved_bundle_zip("Chicago Loop Layers", str(CHICAGO_BUNDLE))
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    through_the_sandbox = saved_bundle_zip("Chicago Loop Layers", str(CHICAGO_BUNDLE))
+    try:
+        assert through_the_sandbox["download_name"] == made["download_name"]
+        assert through_the_sandbox["mimetype"] == made["mimetype"] == "application/zip"
+        assert Path(through_the_sandbox["path"]).read_bytes() == Path(made["path"]).read_bytes()
+    finally:
+        shutil.rmtree(made["cleanup"], ignore_errors=True)
+        shutil.rmtree(through_the_sandbox["cleanup"], ignore_errors=True)
+    assert _reads(sandbox_calls) == [("post", "/read", "bundle.zip")]
+
+
+def test_a_layer_groups_zip_is_written_by_the_sandbox(client, user_and_token, tmp_path, monkeypatch, sandbox_calls):
+    """A layer group's Export is written through ``/read``, the zip it gives
+    with isolation off."""
+    import geopandas as gpd
+    import pandas as pd
+    import pyogrio
+    from shapely.geometry import Point
+
+    _, token = user_and_token
+    gpkg = tmp_path / "chicago.gpkg"
+    gpd.GeoDataFrame(
+        {"name": ["alpha", "beta"]}, geometry=[Point(-87.62, 41.88), Point(-87.63, 41.89)], crs="EPSG:4326",
+    ).to_file(gpkg, layer="stops", driver="GPKG")
+    pyogrio.write_dataframe(
+        pd.DataFrame({"code": ["a", "b"], "label": ["Alpha", "Beta"]}), gpkg, layer="lookup", driver="GPKG", append=True,
+    )
+    monkeypatch.setenv("CURIO_ISOLATION", "off")
+    imported = client.post(
+        "/api/datasets/import", headers=auth_headers(token),
+        data={"file": (io.BytesIO(gpkg.read_bytes()), "chicago.gpkg")}, content_type="multipart/form-data",
+    )
+    assert imported.status_code == 201, imported.get_data(as_text=True)
+    group = imported.get_json()["groupId"]
+
+    made = client.get(f"/api/datasets/{group}/download", headers=auth_headers(token))
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    through_the_sandbox = client.get(f"/api/datasets/{group}/download", headers=auth_headers(token))
+
+    assert made.status_code == 200, made.get_data(as_text=True)
+    assert through_the_sandbox.status_code == 200, through_the_sandbox.get_data(as_text=True)
+    assert through_the_sandbox.mimetype == "application/zip"
+    assert through_the_sandbox.data == made.data
+    assert _reads(sandbox_calls) == [("post", "/read", "bundle.zip")]

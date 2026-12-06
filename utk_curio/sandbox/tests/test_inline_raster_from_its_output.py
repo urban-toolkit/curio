@@ -303,6 +303,23 @@ def test_javascript_closes_each_raster_read_for_the_run_once_node_has_ended(stor
         assert "stopped" in result["stderr"], result
 
 
+def test_a_javascript_nodes_inline_raster_is_prepared_in_a_child(read_children):
+    """With isolation on, the input of a JavaScript node that holds a Python
+    node's raster inline is prepared in one child of its own, and the node
+    runs on it as before."""
+    from utk_curio.sandbox.app.worker import _worker_init
+    from utk_curio.sandbox.util.parsers import load_from_duckdb
+
+    _worker_init()
+    art_id = _dem_output(read_children.folder)
+
+    result = _run("/execJs", JS_CODE, JS_NODE, [_pool_raster(art_id, 1, NAME)])
+
+    assert result["stderr"] == "", result
+    assert load_from_duckdb(result["output"]["path"]) == 1
+    assert read_children.reads() == ["js.inputs"], "no child prepared the node's input"
+
+
 # ---------------------------------------------------------------------------
 # A Python node run in process
 # ---------------------------------------------------------------------------
