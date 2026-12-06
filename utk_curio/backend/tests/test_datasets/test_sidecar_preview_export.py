@@ -172,6 +172,9 @@ def test_the_first_rows_of_an_uploaded_table_with_an_index_of_text_show_it_as_th
 
 
 _TRIPS = pd.DataFrame({"borough": ["Bronx", "Queens", "Bronx", "Kings"], "mode": ["bike", "bus", "bus", "bike"], "n": [1, 2, 3, 4]})
+#: Two columns whose names are one name with no case: a reader calls the
+#: second ``status_1``.
+_TWINS = pd.DataFrame({"Status": [1, 2, 3, 4], "status": [5, 6, 7, 8]})
 #: ``{label: (table, levels)}``: a table uploaded to the Data Catalog as
 #: pandas' own ``to_parquet`` writes it, and the index levels the catalog's
 #: preview shows as its first columns.
@@ -184,6 +187,9 @@ UPLOADED = {
     "a named RangeIndex": (_TRIPS.set_axis(pd.RangeIndex(10, 18, 2, name="r")), ["r"]),
     "a RangeIndex named as a column": (_TRIPS.set_axis(pd.RangeIndex(4, name="borough")), ["level_0"]),
     "a RangeIndex with no name": (_TRIPS, []),
+    "Status beside status, a level named status_1": (
+        _TWINS.set_axis(pd.Index(list("abcd"), name="status_1")), ["level_0"],
+    ),
 }
 
 
@@ -236,6 +242,152 @@ def test_every_page_of_a_saved_table_shows_the_index_levels_its_file_stores(tmp_
 
     first = DatasetPreviewService().first_rows(path, "parquet", limit=2)
     assert [list(row) for row in first] == [list(row) for row in first_page]
+
+
+#: ``{label: (table, levels, columns)}``: a table uploaded to the Data
+#: Catalog as pandas' own ``to_parquet`` writes it, whose index is named as
+#: a reader calls one of its columns, and the levels and the columns that
+#: the catalog's preview shows.
+RENAMED = {
+    "Status beside status, a level named status_1": (
+        _TWINS.set_axis(pd.Index(list("abcd"), name="status_1")), ["level_0"], ["level_0", "Status", "status_1"],
+    ),
+    "labels a and '', a level named C1": (
+        pd.DataFrame([[1, 2]] * 4, columns=["a", ""]).set_axis(pd.Index(list("abcd"), name="C1")),
+        ["level_0"], ["level_0", "a", "C1"],
+    ),
+    "labels a and None, a level named C1": (
+        pd.DataFrame([[1, 2]] * 4, columns=["a", None]).set_axis(pd.Index(list("abcd"), name="C1")),
+        ["level_0"], ["level_0", "a", "C1"],
+    ),
+    "LEVEL_0 beside level_0, a level named borough": (
+        pd.DataFrame({"borough": list("wxyz"), "LEVEL_0": [1, 2, 3, 4], "level_0": [5, 6, 7, 8]}).set_axis(
+            pd.Index(list("abcd"), name="borough"),
+        ),
+        ["level_0_2"], ["level_0_2", "borough", "LEVEL_0", "level_0_1"],
+    ),
+    "Status beside status, a RangeIndex named status_1": (
+        _TWINS.set_axis(pd.RangeIndex(4, name="status_1")), ["level_0"], ["level_0", "Status", "status_1"],
+    ),
+}
+
+
+@pytest.mark.parametrize("frame, levels, columns", list(RENAMED.values()), ids=list(RENAMED))
+def test_every_page_of_an_uploaded_table_whose_level_is_named_as_a_reader_calls_a_column_previews(
+    tmp_path, frame, levels, columns,
+):
+    """A reader calls ``status`` beside ``Status`` ``status_1``, and an
+    empty or missing label at position 1 ``C1``. The file's levels were
+    named beside the file's own names of its columns, so a level named
+    ``status_1`` or ``C1`` kept that name, the page held two columns of one
+    name, and every page of the catalog's preview failed with "'DataFrame'
+    object has no attribute 'dtype'". Every page shows the same levels and
+    columns, as a reader of the whole file names them, and the agents'
+    first rows hold the first page."""
+    from utk_curio.backend.app.datasets.application.preview import DatasetPreviewService
+    from utk_curio.sandbox.util.codec import index_column_names
+    from utk_curio.sandbox.util.tabular_preview import preview_parquet_file
+
+    path = tmp_path / "uploaded.parquet"
+    frame.to_parquet(path)
+
+    pages = []
+    for offset in (0, 2, 3):
+        answer = DatasetPreviewService().preview({"path": str(path), "format": "parquet"}, row_limit=2, offset=offset)
+        assert not answer.get("unsupported"), answer.get("message")
+        rows, _total, parsed = preview_parquet_file(path, row_limit=2, offset=offset)
+        assert (parsed["indexColumns"], parsed["columns"]) == (levels, columns), offset
+        assert [list(row) for row in answer["rows"]] == [columns] * len(rows), offset
+        pages.append(rows)
+    assert DatasetPreviewService().first_rows(path, "parquet", limit=2) == pages[0]
+    assert index_column_names(pd.read_parquet(path)) == levels
+
+
+#: ``{label: (table, rows)}``: a table whose file holds a column or an index
+#: level as JSON text, which its ``.decode.json`` record lists, and how many
+#: of its first rows to read. Its other column holds integers, which the
+#: catalog's preview and Arrow give alike.
+DECODED = {
+    "a column of numbers and text": (pd.DataFrame({"n": [1, 2, 3], "v": [1, "a", 2.5]}), 3),
+    "a column of dicts": (pd.DataFrame({"n": [1, 2], "d": [{"x": 1}, {"y": [1, 2]}]}), 2),
+    "an index of 50 numbers, then 'a'": (
+        pd.DataFrame({"v": range(51)}, index=pd.Index([*range(50), "a"], dtype=object)), 2,
+    ),
+}
+
+
+@pytest.mark.parametrize("frame, limit", list(DECODED.values()), ids=list(DECODED))
+def test_the_first_rows_of_a_saved_table_decode_what_its_record_lists_as_the_preview_does(
+    tmp_path, monkeypatch, frame, limit,
+):
+    """The writer keeps a column or an index level of mixed objects as JSON
+    text, which the file's ``.decode.json`` record lists. The agents' first
+    rows read the file by Arrow and decoded none of it: ``'"a"'`` for
+    ``'a'``, ``'{"x": 1}'`` for a dict, and ``'0'`` and ``'1'`` for an index
+    of 50 numbers, then ``'a'``. They hold the catalog preview's first
+    page."""
+    from utk_curio.backend.app.datasets.application.preview import DatasetPreviewService
+    from utk_curio.sandbox.util.tabular_preview import preview_parquet_file
+
+    monkeypatch.setattr(parsers, "_shared_data_dir", lambda: tmp_path)
+    filename = parsers.save_dataset_parquet(frame, "dataframe")
+    assert filename is not None
+    path = tmp_path / filename
+
+    rows, _total, _parsed = preview_parquet_file(path, row_limit=limit)
+
+    assert DatasetPreviewService().first_rows(path, "parquet", limit=limit) == rows
+
+
+def test_an_uploaded_index_of_integers_with_a_missing_value_is_named_by_every_reader(tmp_path):
+    """pandas' own ``to_parquet`` keeps an index with no name of nullable
+    integers (``Int64``) as a column ``__index_level_0__`` of integers, as
+    it keeps row numbers. A missing value makes it read back as floats,
+    which a reader shows as ``index``, and so does every page of the
+    catalog's preview; the agents' first rows took it for row numbers and
+    left it out. The file's statistics count the missing value, and the
+    first rows name it as the preview does."""
+    from utk_curio.backend.app.datasets.application.preview import DatasetPreviewService
+    from utk_curio.sandbox.util.codec import index_column_names
+    from utk_curio.sandbox.util.tabular_preview import preview_parquet_file
+
+    path = tmp_path / "uploaded.parquet"
+    _TRIPS.set_axis(pd.Index(pd.array([1, None, 3, 4], dtype="Int64"))).to_parquet(path)
+
+    pages = [preview_parquet_file(path, row_limit=2, offset=offset) for offset in (0, 2)]
+    first = DatasetPreviewService().first_rows(path, "parquet", limit=2)
+
+    assert [parsed["indexColumns"] for _rows, _total, parsed in pages] == [["index"], ["index"]]
+    assert [list(row) for row in first] == [list(row) for row in pages[0][0]]
+    assert index_column_names(pd.read_parquet(path)) == ["index"]
+
+
+def test_a_saved_level_named_by_a_numpy_float_is_decoded_by_every_reader(tmp_path, monkeypatch):
+    """The writer keeps a level of ``[1, 'a', 2]`` as JSON text, and one
+    named ``np.float32(0.1)`` in a column ``0.1``, by which the decode
+    record lists it. Its name reads back as ``0.10000000149011612``, and the
+    readers found the level by that name, so ``curio_load_data``, a saved
+    output read in place and the catalog's preview held ``'1'``,
+    ``'"a"'`` and ``'2'``. Each finds the level by its column."""
+    import numpy as np
+
+    from utk_curio.backend.app.datasets.application.preview import DatasetPreviewService
+    from utk_curio.sandbox.util.catalog_helpers import read_dataset
+    from utk_curio.sandbox.util.tabular_preview import preview_parquet_file
+
+    monkeypatch.setattr(parsers, "_shared_data_dir", lambda: tmp_path)
+    frame = pd.DataFrame({"v": [1, 2, 3]}, index=pd.Index([1, "a", 2], dtype=object, name=np.float32(0.1)))
+    filename = parsers.save_dataset_parquet(frame, "dataframe")
+    assert filename is not None
+    path = tmp_path / filename
+
+    rows, _total, parsed = preview_parquet_file(path, row_limit=3)
+
+    assert parsed["indexColumns"] == ["0.1"]
+    assert rows == [{"0.1": 1, "v": 1}, {"0.1": "a", "v": 2}, {"0.1": 2, "v": 3}]
+    assert list(read_dataset(str(path), "parquet").index) == [1, "a", 2]
+    assert list(parsers.load_dataset_parquet(path).index) == [1, "a", 2]
+    assert DatasetPreviewService().first_rows(path, "parquet", limit=3) == rows
 
 
 def _installed(frame):
@@ -318,6 +470,38 @@ def test_the_preview_of_a_geo_table_shows_no_index(tmp_path, monkeypatch):
 
     assert parsed["columns"] == ["n", "geometry"]
     assert [row["n"] for row in rows] == [4, 2]
+
+
+@pytest.mark.parametrize("shape", ["a RangeIndex named fid", "a dissolve by borough"])
+def test_the_first_rows_of_a_saved_geo_table_show_no_index_as_the_preview_does(tmp_path, monkeypatch, shape):
+    """The preview of a geo table shows no index. The agents' first rows of
+    one showed a RangeIndex named ``fid``, which geopandas keeps in the key
+    alone, as a column ``fid`` of row numbers, and the level a dissolve by
+    ``borough`` keeps as a column, as a column ``borough``. They show the
+    preview's columns, with its values but the geometry's."""
+    import geopandas as gpd
+    from shapely.geometry import Point
+
+    from utk_curio.backend.app.datasets.application.preview import DatasetPreviewService
+    from utk_curio.sandbox.util.tabular_preview import preview_parquet_file
+
+    monkeypatch.setattr(parsers, "_shared_data_dir", lambda: tmp_path)
+    places = gpd.GeoDataFrame(
+        {"name": ["a", "b", "c", "d"], "borough": ["Bronx", "Queens", "Bronx", "Kings"], "n": [1, 2, 3, 4]},
+        geometry=[Point(0, 0), Point(1, 1), Point(2, 2), Point(3, 3)], crs="EPSG:4326",
+    )
+    frame = places.rename_axis("fid") if shape == "a RangeIndex named fid" else places.dissolve("borough")
+    filename = parsers.save_dataset_parquet(frame, "geodataframe")
+    assert filename is not None
+    path = tmp_path / filename
+
+    rows, _total, _parsed = preview_parquet_file(path, row_limit=3)
+    first = DatasetPreviewService().first_rows(path, "parquet", limit=3)
+
+    assert [list(row) for row in first] == [list(row) for row in rows]
+    assert [{k: v for k, v in row.items() if k != "geometry"} for row in first] == [
+        {k: v for k, v in row.items() if k != "geometry"} for row in rows
+    ]
 
 
 def test_export_geojson_sends_an_infinity_as_null(tmp_path, monkeypatch):

@@ -685,6 +685,26 @@ class IndexColumnsTest(ArrowRouteTestCase):
             self.assertEqual(body["data"]["index"], [1, 2][:rows])
             self.assertEqual(body["indexColumns"], ["index"], rows)
 
+    def test_a_level_named_by_a_numpy_float_reaches_the_next_node_and_the_page_decoded(self):
+        """The writer keeps a level of ``[1, 'a', 2]`` as JSON text, and one
+        named ``np.float32(0.1)`` in a column ``0.1``, by which the decode
+        record lists it. Its name reads back as ``0.10000000149011612``, and
+        the read found the level by that name, so the next node and the JSON
+        route got ``'1'``, ``'"a"'`` and ``'2'``. The read finds the level
+        by its column."""
+        import numpy as np
+
+        frame = pd.DataFrame({"v": [1, 2, 3]}, index=pd.Index([1, "a", 2], dtype=object, name=np.float32(0.1)))
+        art_id = parsers.save_to_duckdb(frame, "node-1")
+
+        self.assertEqual(list(parsers.load_from_duckdb(art_id).index), [1, "a", 2])
+        for rows in (None, 2):
+            query = {"fileName": art_id} if rows is None else {"fileName": art_id, "maxRows": rows}
+            body = self.client.get("/get", query_string=query).get_json()
+
+            self.assertEqual(body["indexColumns"], ["0.1"], rows)
+            self.assertEqual(body["data"]["0.1"], [1, "a", 2][:rows], rows)
+
     def test_every_header_the_arrow_route_sends_is_listed(self):
         """Each ``X-Curio-`` header of a table's stream is in
         ``ARROW_RESPONSE_HEADERS``, which the backend's CORS list covers."""

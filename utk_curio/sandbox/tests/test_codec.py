@@ -894,6 +894,12 @@ class TestStoredIndexLevels(unittest.TestCase):
             "300 columns, text beside columns called index and level_0": (
                 wide.assign(index=1, level_0=2).set_axis(text), True,
             ),
+            "Status beside status, a level named status_1": (
+                pd.DataFrame({"Status": range(5), "status": range(5, 10)}).set_axis(
+                    pd.Index(list("abcde"), name="status_1"),
+                ),
+                True,
+            ),
         }
 
     def files(self):
@@ -951,6 +957,30 @@ class TestStoredIndexLevels(unittest.TestCase):
                 levels, resettable = codec.stored_index_levels(schema)
                 self.assertTrue(levels)
                 self.assertEqual(resettable, self.made_columns(schema, levels))
+
+    def test_a_key_with_two_entries_for_one_column_names_its_level_by_the_last(self):
+        """pyarrow names a column by the last of its entries in the
+        ``pandas`` key; the level was named by the first."""
+        import json
+        from pathlib import Path
+
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+
+        def entry(name, field):
+            return {"name": name, "field_name": field, "pandas_type": "unicode", "numpy_type": "object", "metadata": None}
+
+        key = {
+            "index_columns": ["__index_level_0__"],
+            "column_indexes": [],
+            "columns": [entry("v", "v"), entry("first", "__index_level_0__"), entry("last", "__index_level_0__")],
+        }
+        table = pa.table({"v": ["x", "y"], "__index_level_0__": ["a", "b"]})
+        path = Path(self.folder) / "two entries.parquet"
+        pq.write_table(table.replace_schema_metadata({"pandas": json.dumps(key)}), path)
+
+        self.assertEqual(pd.read_parquet(path).index.name, "last")
+        self.assertEqual(codec.stored_index_levels(pq.read_schema(path))[0], ["last"])
 
 
 class TestAColumnsLabels(unittest.TestCase):
