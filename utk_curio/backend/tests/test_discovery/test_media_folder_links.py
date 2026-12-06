@@ -1,10 +1,13 @@
 """A link in an account's media folder, or where it belongs, is not
 followed: the server makes and fills the folders in it, and hands what it
-puts there to the execution account, without following one."""
+puts there to the execution account, without following one. A file there is
+served and drawn only as the file that was found and checked, opened once."""
 
 from __future__ import annotations
 
+import io
 import os
+from pathlib import Path
 
 import pytest
 
@@ -14,9 +17,24 @@ from utk_curio.backend.tests._support.folder_links import Reached, elsewhere, re
 from .test_acquire import acquire, wait_for
 from .test_cache_collection import _Bucket, _index
 from .test_mapillary import RECORDED, SECRET, SOURCE
+from .test_storage_media import a_runs_folder, collection, file_id_of, kept_of
 
 #: The account whose media folder the tests use.
 KEY = "7"
+
+#: The colours of a file a run derived and of one elsewhere, told apart in
+#: a thumbnail.
+GREEN, RED = (30, 200, 30), (200, 30, 30)
+
+
+@pytest.fixture(autouse=True)
+def _fresh_listings():
+    from utk_curio.backend.app.discovery.application import media, scan
+
+    scan.listings.reset()
+    media.index_cache._rows.clear()
+    yield
+    scan.listings.reset()
 
 
 @pytest.fixture()
@@ -168,3 +186,205 @@ def test_a_services_files_are_fetched_outside_the_media_folder(
     assert while_indexed == [before]
     assert snapshot(folder) == before
     assert not reached.into(folder)
+
+
+# -- serving and drawing ------------------------------------------------------
+
+
+def _auth(token):
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _a_derived_row(client, user, token):
+    """The shipped example's survey added for *user*, and the row of an
+    overlay a run of theirs derives from one of its photos
+    (``curio_derived_file``): its folders made, no file written yet."""
+    from utk_curio.sandbox.util.collections import make_collection_helpers
+
+    dataset, index = collection(client, _auth(token), "survey")
+    derive = make_collection_helpers(None, {}, a_runs_folder(user))["curio_derived_file"]
+    return dataset, derive(dataset["id"], file_id_of(index, "IMG_0001.jpg"), 0, "png", kind="image")
+
+
+def _png(path, colour) -> bytes:
+    """A small PNG of one *colour* written at *path*; returns its bytes."""
+    from PIL import Image
+
+    Image.new("RGB", (64, 48), colour).save(path, "PNG")
+    return Path(path).read_bytes()
+
+
+def _tone(jpeg: bytes) -> str:
+    """Whether a thumbnail is drawn from the green file or the red one."""
+    from PIL import Image
+
+    with Image.open(io.BytesIO(jpeg)) as image:
+        red, green, _blue = image.convert("RGB").getpixel((image.width // 2, image.height // 2))
+    return "green" if green > red else "red"
+
+
+def _a_link_in_place_of(path, to) -> None:
+    """The file *path* replaced by a link to *to*."""
+    os.unlink(path)
+    os.symlink(to, path)
+
+
+def test_a_derived_file_that_is_a_link_is_not_served(confined, client, user_and_token, shipped_root, tmp_path):
+    """A file a run derived is served and drawn only when it is a file
+    itself in the run's folder: where a link stands in its place, the media
+    route answers 404 for the file and for its thumbnail."""
+    user, token = user_and_token
+    _dataset, row = _a_derived_row(client, user, token)
+    other = tmp_path / "elsewhere.png"
+    _png(other, RED)
+    os.symlink(other, row["path"])
+
+    original = client.get(row["image_url"], headers=_auth(token))
+    thumb = client.get(row["thumbnail"], headers=_auth(token))
+
+    assert original.status_code == 404, (original.status_code, original.mimetype)
+    assert thumb.status_code == 404, (thumb.status_code, thumb.mimetype)
+
+
+def test_a_file_is_served_from_the_handle_its_type_was_read_from(
+    confined, client, user_and_token, shipped_root, tmp_path, monkeypatch,
+):
+    """A file is opened once: what is served is the file whose first bytes
+    said what it is, also when a link takes its name right after they were
+    read."""
+    from utk_curio.backend.app.discovery.application import media
+
+    user, token = user_and_token
+    _dataset, row = _a_derived_row(client, user, token)
+    body = _png(row["path"], GREEN)
+    folder = elsewhere(tmp_path)
+    swapped = []
+    sniff = media.sniff
+
+    def sniff_then_swap(head):
+        kind = sniff(head)
+        if not swapped:
+            _a_link_in_place_of(row["path"], folder / "file")
+            swapped.append(row["path"])
+        return kind
+
+    monkeypatch.setattr(media, "sniff", sniff_then_swap)
+
+    res = client.get(row["image_url"], headers=_auth(token))
+
+    assert swapped, "the file's first bytes were never read"
+    assert (res.status_code, res.mimetype) == (200, "image/png"), res.get_data(as_text=True)[:300]
+    assert res.data == body, f"served {len(res.data)} bytes that are not the file whose type was read"
+
+
+def test_a_thumbnail_is_drawn_from_the_checked_file(
+    confined, client, user_and_token, shipped_root, tmp_path, monkeypatch,
+):
+    """A thumbnail is drawn from the file that was found and checked: where
+    a link takes the file's name after it was found, the thumbnail is still
+    the file's own, never a drawing of what the link leads to."""
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+
+    user, token = user_and_token
+    dataset, row = _a_derived_row(client, user, token)
+    _png(row["path"], GREEN)
+    other = tmp_path / "elsewhere.png"
+    _png(other, RED)
+    swapped = []
+    cache_dir = media_dirs.media_cache_dir
+
+    def swap_then_cache_dir(user_key, dataset_id):
+        if dataset_id == dataset["id"] and not swapped:
+            _a_link_in_place_of(row["path"], other)
+            swapped.append(row["path"])
+        return cache_dir(user_key, dataset_id)
+
+    monkeypatch.setattr(media_dirs, "media_cache_dir", swap_then_cache_dir)
+
+    res = client.get(row["thumbnail"], headers=_auth(token))
+
+    assert swapped, "no thumbnail's folder was asked for"
+    assert (res.status_code, res.mimetype) == (200, "image/jpeg"), res.get_data(as_text=True)[:300]
+    assert _tone(res.data) == "green", "the thumbnail is a drawing of what the link leads to"
+
+
+def test_a_second_name_of_a_file_the_account_does_not_own_is_not_served(
+    confined, client, user_and_token, shipped_root, tmp_path, monkeypatch,
+):
+    """A file of a run's folder that has a second name is served only when
+    it is the execution account's: a second name there of a file the
+    account does not own answers 404."""
+    user, token = user_and_token
+    _dataset, row = _a_derived_row(client, user, token)
+    other = tmp_path / "elsewhere.png"
+    _png(other, RED)
+    os.link(other, row["path"])
+    if os.geteuid() != 0:
+        # Made to think it runs as uid 0, as ``folder_links.confined`` makes
+        # it think it can hand files over: node code then runs confined as
+        # the execution account, which does not own the test's file.
+        monkeypatch.setattr(os, "geteuid", lambda: 0)
+
+    res = client.get(row["image_url"], headers=_auth(token))
+
+    assert res.status_code == 404, (res.status_code, res.mimetype)
+
+
+def test_a_file_the_server_made_and_handed_over_is_still_served(
+    confined, client, user_and_token, shipped_root, fixture_corpus,
+):
+    """A file the server fetched for a collection and handed to the
+    execution account, with one name, is served as it is, and drawn."""
+    import pandas as pd
+
+    from utk_curio.backend.app.discovery.application import cache_collection
+
+    user, token = user_and_token
+    auth = _auth(token)
+    saved = client.patch("/api/auth/me", headers=auth, json={"source_keys": {"mapillary.token": SECRET}})
+    assert saved.status_code == 200, saved.get_data(as_text=True)
+    res = acquire(client, auth, SOURCE, "images", parameters=RECORDED)
+    assert res.status_code == 202, res.get_data(as_text=True)
+    job = wait_for(client, auth, res.get_json()["jobId"], timeout=60)
+    assert job["status"] == "completed", job
+    dataset = job["dataset"]
+    row = pd.read_parquet(dataset["path"]).iloc[0]
+    cached = cache_collection.cached_file(str(user.id), dataset["id"], row["file_id"], row["ext"])
+    assert cached is not None and os.lstat(cached).st_nlink == 1
+
+    url = f"/api/datasets/{dataset['id']}/media/{row['file_id']}"
+    original = client.get(f"{url}?variant=original", headers=auth)
+    thumb = client.get(f"{url}?variant=thumb", headers=auth)
+
+    assert (original.status_code, original.mimetype) == (200, "image/jpeg"), original.get_data(as_text=True)[:300]
+    assert original.data == Path(cached).read_bytes()
+    assert (thumb.status_code, thumb.mimetype) == (200, "image/jpeg"), thumb.get_data(as_text=True)[:300]
+
+
+def test_a_served_file_answers_a_range_and_a_matching_etag(confined, client, user_and_token, shipped_root):
+    """A file served answers a range with 206 and exactly the bytes asked
+    for, as a player's seek asks for them, through the media route and a
+    signed link alike, and a request that names its ETag with 304."""
+    user, token = user_and_token
+    auth = _auth(token)
+    dataset, row = _a_derived_row(client, user, token)
+    body = _png(row["path"], GREEN)
+    tail = len(body) - 20
+
+    whole = client.get(row["image_url"], headers=auth)
+    part = client.get(row["image_url"], headers={**auth, "Range": "bytes=10-19"})
+    again = client.get(row["image_url"], headers={**auth, "If-None-Match": whole.headers.get("ETag", "")})
+    link = client.post(f"/api/datasets/{dataset['id']}/media/{row['file_id']}/link",
+                       query_string={"kept": kept_of(row)}, headers=auth)
+    assert link.status_code == 200, link.get_data(as_text=True)[:300]
+    seek = client.get(link.get_json()["url"], headers={"Range": f"bytes={tail}-"})
+
+    assert (whole.status_code, whole.data) == (200, body)
+    assert whole.headers.get("ETag")
+    assert (part.status_code, part.data) == (206, body[10:20])
+    assert (part.headers.get("Accept-Ranges"), part.headers.get("Content-Range")) == (
+        "bytes", f"bytes 10-19/{len(body)}"
+    )
+    assert (again.status_code, again.data) == (304, b"")
+    assert (seek.status_code, seek.data) == (206, body[tail:])
+    assert seek.headers.get("Content-Range") == f"bytes {tail}-{len(body) - 1}/{len(body)}"
