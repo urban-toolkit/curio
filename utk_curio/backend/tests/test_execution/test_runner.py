@@ -1006,3 +1006,112 @@ class TestWhatTheRunnerKeepsOfAFailure:
             runner.load_artifact_as_dict("art-1")
         assert "art-1" in str(raised.value)
         self._holds_no_key(str(raised.value))
+
+
+#: What the sandbox answers for a node that returned a tuple: one output that
+#: holds the bundle of its values (``codec.detect_kind``).
+HOLDS_A_BUNDLE = {"path": "art-bundle", "dataType": "outputs"}
+
+#: The session the in-process runs store and read their outputs under.
+IN_PROCESS_SESSION = "runner-in-process-session"
+
+
+@pytest.fixture
+def in_process_sandbox(tmp_curio, monkeypatch):
+    """The sandbox's ``/exec`` in this process, without isolation, on a store
+    of the test's own, as ``test_data_pool_hand_on`` makes one: an
+    ``exec_fn`` that posts a run to it as ``runner._http_exec`` does."""
+    import json
+
+    from utk_curio.sandbox.app import api
+    from utk_curio.sandbox.app import app as sandbox_app
+    from utk_curio.sandbox.app.worker import _worker_init
+    from utk_curio.sandbox.util.db import init_db, release_connection
+
+    monkeypatch.setenv("CURIO_SHARED_DATA", str(tmp_curio / ".curio" / "data"))
+    monkeypatch.delenv("CURIO_SANDBOX_TOKEN", raising=False)
+    monkeypatch.setattr(api, "_isolation_state", False)
+    release_connection()
+    init_db()
+    _worker_init()
+
+    def exec_fn(endpoint, payload):
+        response = sandbox_app.test_client().post(endpoint, json=payload)
+        try:
+            assert response.status_code == 200, response.get_data(as_text=True)
+            return json.loads(response.get_data(as_text=True))
+        finally:
+            response.close()
+
+    yield exec_fn
+    release_connection()
+
+
+class TestAnOutputThatHoldsABundleIsNamedAsAFile:
+    """A node whose one upstream returned a tuple, an output that holds the
+    bundle of its values, reaches the sandbox naming that output by its id,
+    as a file, as a play names a reference to a stored output
+    (``node_exec.parse_input_ref``). The sandbox reads it by its id on every
+    path, and an ``outputs`` wrapper it holds as the list it holds. Sent as a
+    bundled input, the id was read as the text of a list, which it is not,
+    and the node failed in process."""
+
+    @pytest.mark.parametrize("route", ["direct", "through a pool", "reused"])
+    def test_the_node_below_it_names_the_output_as_a_file(self, tmp_curio, route):
+        """The upstream ran in the slice, hands its output on through a Data
+        Pool with one input, or stands in for its run with the output an
+        earlier run of the batch made (``prior_outputs``)."""
+        nodes = [_node("a"), _node("b")]
+        edges = [{"id": "e1", "source": "a", "target": "b", "targetHandle": "in"}]
+        if route == "through a pool":
+            nodes.insert(1, _node("pool", "curio.builtin/data-pool", ""))
+            edges = [{"id": "e1", "source": "a", "target": "pool", "targetHandle": "in"},
+                     {"id": "e2", "source": "pool", "target": "b", "targetHandle": "in"}]
+        sent = {}
+
+        def exec_fn(endpoint, payload):
+            node_id = "a" if "a_code()" in payload["code"] else "b"
+            sent[node_id] = payload
+            output = HOLDS_A_BUNDLE if node_id == "a" else {"path": "art-b", "dataType": "list"}
+            return {"stdout": [], "stderr": "", "output": dict(output)}
+
+        report = runner.run_through_node(
+            KEY, PID, _spec(nodes, edges), "b", exec_fn=exec_fn,
+            prior_outputs={"a": dict(HOLDS_A_BUNDLE)} if route == "reused" else None,
+        )
+
+        assert report["ok"] is True, report
+        assert sorted(sent) == (["b"] if route == "reused" else ["a", "b"]), sorted(sent)
+        assert (sent["b"]["file_path"], sent["b"]["dataType"]) == ("art-bundle", "file"), sent["b"]
+
+    @pytest.mark.parametrize("held", ["a tuple its node returned", "a wrapper an earlier run made"])
+    def test_in_process_the_node_below_it_reads_the_values_it_holds(self, in_process_sandbox, held):
+        """Through the sandbox's ``/exec`` in process, the node below reads
+        the values the output holds, in order: a tuple its node returned in
+        the slice, or an ``outputs`` wrapper an earlier run of the batch made,
+        which reads as the list it holds."""
+        from utk_curio.sandbox.util.parsers import load_from_duckdb, save_to_duckdb
+
+        spec = _spec(
+            [_node("a", content='return 1, "two"'),
+             _node("b", content="return [input_0[0], input_0[1], len(input_0)]")],
+            [{"id": "e1", "source": "a", "target": "b", "targetHandle": "in"}],
+        )
+        prior, expected = None, [1, "two", 2]
+        if held == "a wrapper an earlier run made":
+            roads = save_to_duckdb("roads", node_id="an-upstream-node", session_id=IN_PROCESS_SESSION)
+            wrapper = save_to_duckdb(
+                {"dataType": "outputs", "data": [{"path": roads}, 5]},
+                node_id="an-upstream-node", session_id=IN_PROCESS_SESSION,
+            )
+            prior, expected = {"a": {"path": wrapper, "dataType": "outputs"}}, ["roads", 5, 2]
+
+        report = runner.run_through_node(
+            KEY, PID, spec, "b", exec_fn=in_process_sandbox, session_id=IN_PROCESS_SESSION,
+            prior_outputs=prior,
+        )
+
+        assert report["ok"] is True, report["nodes"]
+        assert report["nodes"]["a"]["output"]["dataType"] == "outputs", report["nodes"]["a"]
+        output = report["nodes"]["b"]["output"]["path"]
+        assert load_from_duckdb(output, session_id=IN_PROCESS_SESSION) == expected
