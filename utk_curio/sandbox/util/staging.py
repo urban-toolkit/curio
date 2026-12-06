@@ -374,9 +374,9 @@ def stage_outputs_list(refs, scratch_dir, *, session_id=None, saved_paths=None):
     ``{'path': id}`` dict or a bare id (``stored_inputs.is_ref``), as one of
     several inputs (:data:`READ_AS_CIRCLE`); one the input holds itself, such
     as the envelope of a layer a Data Pool hands on, as its value
-    (:func:`_stage_inline`), a Python node's raster in it staged from the
-    output it was read from, never from the file it names. The child
-    rebuilds them as a list, the one the in-process path hands a node's code.
+    (:func:`_stage_inline`), a Python node's raster in it read from the
+    output it was read from. The child rebuilds them as a list, the one the
+    in-process path hands a node's code.
     """
     from utk_curio.sandbox.util.stored_inputs import is_ref, ref_name
 
@@ -402,11 +402,10 @@ def _stage_inline(value, scratch_dir, *, slot, session_id=None, saved_paths=None
     """The input spec of *value*, an element an ``outputs`` input holds
     itself rather than naming a stored output: written as JSON, for the child
     to read as the in-process path reads it (``stored_inputs.read_element``).
-    Each Python node's raster it holds (``stored_inputs.python_rasters``)
-    names the staged file of the raster it was read from
-    (:func:`_staged_raster_part`) in place of the file it named, in a copy of
-    its envelope (:func:`_with_envelopes`): the request's value is left as it
-    came, and nothing else of it is copied."""
+    Each Python node's raster it holds (``stored_inputs.python_rasters``) is
+    read from the output it was read from (:func:`_staged_raster_part`),
+    written in a copy of its envelope (:func:`_with_envelopes`); the
+    request's value is left as it came."""
     from utk_curio.sandbox.util.stored_inputs import python_rasters
 
     staged = {
@@ -445,9 +444,9 @@ def _staged_raster_part(envelope, scratch_dir, *, slot, session_id, saved_paths)
     canvas counts a tuple's items and a dict's values (``rasters._parts``).
     That output is staged as a node's input is (:func:`_stage_artifact`):
     under the run's session, or the session or saved file the backend names
-    for it (*saved_paths*). The file the envelope names is never read.
-    Raises ``KeyError`` for an envelope that names no output, and for an
-    output that is not there for the session or holds no raster there."""
+    for it (*saved_paths*). Raises ``KeyError`` for an envelope that names no
+    output, and for an output that is not there for the session or holds no
+    raster there."""
     from utk_curio.sandbox.util.rasters import page_order
 
     artifact, part = envelope.get("artifact"), envelope.get("part")

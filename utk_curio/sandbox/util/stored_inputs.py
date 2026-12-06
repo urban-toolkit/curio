@@ -22,10 +22,7 @@ the FeatureCollection ``worker._to_js_value`` writes, under its layer name.
 
 A wrapper's elements are read one by one: an inline envelope as the value it
 holds, and a reference to another output (``{path}``, or a bare artifact id)
-as that output reads. A Python node's raster an inline element holds is read
-from its file, which an isolated child's parent stages from the output the
-element names it was read from (:func:`python_rasters`), never from the file
-the element names. A wrapper reads the outputs it names only when it is the
+as that output reads. A wrapper reads the outputs it names only when it is the
 node's one input, whose names the backend checks before the run
 (``node_exec.wrapped_input_names``); on one of several circles, or named by
 another wrapper, a wrapper that names outputs reads as it is stored.
@@ -116,13 +113,12 @@ def _in_declared_crs(value, envelope):
 
 def python_rasters(item) -> list:
     """The envelopes of a Python node's raster that *item*, an inline element
-    of a wrapper, holds where :func:`read_element` opens them by their file:
-    ``{dataType: 'raster', data: <its file>}``, *item* itself or one in an
-    ``outputs`` or ``list`` envelope it holds, as ``parseInput`` reads them.
-    A Data Pool hands such a raster on naming the output it was read from and
-    its part there (``artifact``, ``part``), which an isolated run stages it
-    from (``staging.stage_outputs_list``) and the backend checks as it checks
-    a run's inputs (``node_exec.inline_raster_names``)."""
+    of a wrapper, holds: *item* itself or one in an ``outputs`` or ``list``
+    envelope it holds, as ``parseInput`` reads them. A Data Pool hands such a
+    raster on naming the output it was read from and its part there
+    (``artifact``, ``part``), which it is read from
+    (``staging.stage_outputs_list``) and which the backend checks as it
+    checks a run's inputs (``node_exec.inline_raster_names``)."""
     if not isinstance(item, dict):
         return []
     data = item.get("data")

@@ -193,10 +193,9 @@ def element_names(input_ref: dict) -> list[str]:
 def inline_raster_names(input_ref: dict) -> list[str]:
     """The outputs the elements a run's ``outputs`` input holds inline read a
     raster from: the ``artifact`` each Python node's raster among them names
-    (``stored_inputs.python_rasters``), as a Data Pool hands one on. An
-    isolated run reads the raster from that output, never from the file the
-    element names (``staging.stage_outputs_list``), so the run reads it as
-    one of its inputs."""
+    (``stored_inputs.python_rasters``), as a Data Pool hands one on. The
+    raster is read from that output (``staging.stage_outputs_list``), so the
+    run reads it as one of its inputs."""
     from utk_curio.sandbox.util.stored_inputs import is_ref, python_rasters
 
     path = (input_ref or {}).get('path')

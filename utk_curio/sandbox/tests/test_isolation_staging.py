@@ -229,8 +229,7 @@ def _rebuilt_rasters(spec, scratch):
 
 def test_a_raster_held_inline_is_staged_from_the_output_it_was_read_from(workspace, scratch):
     """The child reads the raster from the scratch directory, staged from
-    the output and part the envelope names as a stored raster is staged,
-    and never the file the envelope names: here another raster."""
+    the output and part the envelope names, as a stored raster is staged."""
     dem = _raster(workspace, "dem.tif", 4)
     other = _raster(workspace, "other.tif", 3)
     other.close()
@@ -312,9 +311,9 @@ def test_a_raster_held_inline_whose_part_holds_no_raster_is_refused(workspace, s
 
 
 def test_a_raster_in_an_envelope_held_inline_is_staged_and_the_request_keeps_what_it_sent(workspace, scratch):
-    """A raster in an ``outputs`` envelope the input holds is staged from its
-    output too, written in a copy of its envelope: the request's element
-    still names the file it named, and the child never reads that file."""
+    """A raster in an ``outputs`` envelope the input holds is read from the
+    output it was read from too, written in a copy of its envelope, and the
+    request's element is left as it came."""
     dem = _raster(workspace, "dem.tif", 4)
     other = _raster(workspace, "other.tif", 3)
     other.close()
