@@ -1,0 +1,336 @@
+"""A Python node's raster an input holds inline, as a Data Pool hands one on,
+is read from the output it was read from: in a JavaScript node, in a Python
+node run in process, and in an isolated run, which stages it
+(``staging.stage_outputs_list``). An input whose raster names no output, or
+that reads an output whose value holds a raster by its name, fails with the
+words an isolated run gives it.
+
+``dem.tif``, 4 cells wide, is the raster of the output an element names
+(``artifact``, at ``part``); ``other.tif``, 3 wide, is the file the element
+names as its ``data``. Each test records each raster opened while the input
+is read (:func:`_opened`).
+
+Nothing this change adds is imported before a test reads its input, so a
+checkout without it fails each test on its own.
+"""
+from __future__ import annotations
+
+import contextlib
+import json
+import textwrap
+from pathlib import Path
+
+import pandas as pd
+import pytest
+
+from .conftest import _pool_raster, _raster, _rebuilt_rasters, _stored_bundle, _stored_with_rasters
+
+#: The session the runs read under, which ``_stored_bundle`` stores under too.
+SESSION = "mine"
+PYTHON_NODE = "curio.builtin/python-computation"
+JS_NODE = "curio.builtin/js-computation"
+JS_CODE = "return input_0.length;"
+
+
+@contextlib.contextmanager
+def _opened():
+    """Each raster opened in the block, in order, as ``(width, file,
+    dataset)``. Each dataset is closed when the block ends."""
+    import rasterio
+
+    opened = []
+    real_open = rasterio.open
+
+    def recorded(*args, **kwargs):
+        dataset = real_open(*args, **kwargs)
+        opened.append((dataset.width, dataset.name, dataset))
+        return dataset
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(rasterio, "open", recorded)
+        try:
+            yield opened
+        finally:
+            for _width, _file, dataset in opened:
+                dataset.close()
+
+
+def _widths(opened):
+    return [width for width, _file, _dataset in opened]
+
+
+def _failed(message):
+    """What a node whose input could not be read fails with, built as
+    ``runner._failure`` words it."""
+    return f"This node's input could not be loaded: {KeyError(message)}"
+
+
+def _run(route, code, node_type, file_path, *, data_type="outputs", session_id=SESSION, saved_paths=None):
+    """What *route* answers for a run of *code* whose one input circle gets
+    *file_path*."""
+    from utk_curio.sandbox.app import app
+
+    body = {
+        "code": code, "file_path": file_path, "nodeType": node_type, "dataType": data_type,
+        "session_id": session_id, "save_dataset": False, "input_slots": [0],
+    }
+    if saved_paths:
+        body["saved_paths"] = saved_paths
+    response = app.test_client().post(route, json=body)
+    try:
+        assert response.status_code == 200, response.get_data(as_text=True)
+        return json.loads(response.get_data(as_text=True))
+    finally:
+        response.close()
+
+
+def _dem_and_other(folder, session_id=SESSION):
+    """A table and ``dem.tif`` stored as one output under *session_id*, and
+    ``other.tif`` beside it: the output's id."""
+    dem = _raster(folder, "dem.tif", 4)
+    other = _raster(folder, "other.tif", 3)
+    other.close()
+    return _stored_with_rasters((pd.DataFrame({"a": [1]}), dem), session_id, dem)
+
+
+def _refused(read):
+    """The ``KeyError`` *read* raises, else None."""
+    try:
+        read()
+    except KeyError as error:
+        return error
+    return None
+
+
+@pytest.fixture
+def store(workspace):
+    """The suite's ``workspace``, with the worker's namespace loaded."""
+    from utk_curio.sandbox.app.worker import _worker_init
+
+    _worker_init()
+    return workspace
+
+
+@pytest.fixture
+def node_starts(monkeypatch):
+    """Each JavaScript run that starts Node: a spy on ``worker.run_js_script``."""
+    from utk_curio.sandbox.app import worker
+
+    started = []
+    real_run = worker.run_js_script
+
+    def recorded(*args, **kwargs):
+        started.append(args[0])
+        return real_run(*args, **kwargs)
+
+    monkeypatch.setattr(worker, "run_js_script", recorded)
+    return started
+
+
+# ---------------------------------------------------------------------------
+# A JavaScript node
+# ---------------------------------------------------------------------------
+
+def test_javascript_reads_a_raster_held_inline_from_the_output_it_names(store, node_starts):
+    """The raster read is the one at ``part`` of the output ``artifact``
+    names, and the node runs."""
+    art_id = _dem_and_other(store)
+
+    with _opened() as opened:
+        result = _run("/execJs", JS_CODE, JS_NODE, [_pool_raster(art_id, 1, store / "other.tif")])
+        widths = _widths(opened)
+
+    assert widths == [4], opened
+    assert result["stderr"] == "", result
+    assert len(node_starts) == 1
+
+
+def test_javascript_refuses_a_raster_held_inline_that_names_no_output(store, node_starts):
+    other = _raster(store, "other.tif", 3)
+    other.close()
+
+    with _opened() as opened:
+        result = _run("/execJs", JS_CODE, JS_NODE, [{"dataType": "raster", "data": str(store / "other.tif")}])
+        widths = _widths(opened)
+
+    assert widths == [], "a raster was opened"
+    assert node_starts == [], "Node started"
+    from utk_curio.sandbox.util.staging import INLINE_RASTER_UNNAMED
+
+    assert result["stderr"] == _failed(INLINE_RASTER_UNNAMED)
+
+
+def test_javascript_reads_a_raster_held_inline_through_the_stores_read_of_its_output(store, node_starts):
+    """The output is read as a named input is (``parsers.load_artifact``):
+    one stored for another run gives the store's own words."""
+    art_id = _dem_and_other(store, session_id="another")
+
+    with _opened() as opened:
+        result = _run("/execJs", JS_CODE, JS_NODE, [_pool_raster(art_id, 1, store / "other.tif")])
+        widths = _widths(opened)
+
+    assert widths == [], "a raster was opened"
+    assert node_starts == [], "Node started"
+    assert result["stderr"] == _failed(f"No artifact with id {art_id}")
+
+
+def test_javascript_reads_a_raster_held_inline_from_the_kept_output_the_backend_names(store, node_starts):
+    """An output a kept run made is read under the session the backend names
+    for it (``saved_paths``), as a named input is."""
+    from utk_curio.common.kept_sessions import new_session_id
+
+    kept = new_session_id()
+    art_id = _dem_and_other(store, session_id=kept)
+
+    with _opened() as opened:
+        result = _run(
+            "/execJs", JS_CODE, JS_NODE, [_pool_raster(art_id, 1, store / "other.tif")],
+            saved_paths={art_id: {"session": kept, "dataType": "outputs"}},
+        )
+        widths = _widths(opened)
+
+    assert widths == [4], opened
+    assert result["stderr"] == "", result
+
+
+def test_javascript_refuses_an_output_whose_value_holds_a_raster_by_its_name(store, node_starts):
+    """A stored dict whose outputs hold a Python node's raster by its name,
+    read as the node's one input."""
+    art_id = _dem_and_other(store)
+    bundle_id = _stored_bundle(_pool_raster(art_id, 1, store / "other.tif"))
+
+    with _opened() as opened:
+        result = _run("/execJs", JS_CODE, JS_NODE, bundle_id, data_type="dict")
+        widths = _widths(opened)
+
+    assert widths == [], "a raster was opened"
+    assert node_starts == [], "Node started"
+    from utk_curio.sandbox.util.stored_inputs import STORED_RASTER_BY_NAME
+
+    assert result["stderr"] == _failed(STORED_RASTER_BY_NAME)
+
+
+@pytest.mark.parametrize("shape", ["tuple", "dict"])
+def test_javascript_reads_the_raster_at_an_outputs_part_as_an_isolated_run_reads_it(store, scratch, shape):
+    """Both count ``part`` as the canvas counts an output's parts: a
+    tuple's items, and a dict's values in the order a page reads its keys.
+    The raster the JavaScript node is handed is the one an isolated run
+    stages, byte for byte."""
+    from utk_curio.sandbox.util import staging
+
+    if shape == "tuple":
+        art_id = _dem_and_other(store)
+        named = store / "other.tif"
+    else:
+        later, earlier = _raster(store, "2021.tif", 4), _raster(store, "2020.tif", 3)
+        art_id = _stored_with_rasters(
+            {"roads": pd.DataFrame({"a": [1]}), "2021": later, "2020": earlier}, SESSION, later, earlier,
+        )
+        named = store / "2020.tif"
+    element = _pool_raster(art_id, 1, named)
+
+    with _opened() as opened:
+        result = _run("/execJs", JS_CODE, JS_NODE, [element])
+        handed_on = [(width, file) for width, file, dataset in opened if not dataset.closed]
+    spec = staging.stage_outputs_list([element], scratch, session_id=SESSION)
+    [(staged, staged_width, _metadata)] = _rebuilt_rasters(spec, scratch)
+
+    assert result["stderr"] == "", result
+    [(width, file)] = handed_on
+    assert width == staged_width == 4
+    assert Path(file).read_bytes() == Path(staged).read_bytes()
+
+
+# ---------------------------------------------------------------------------
+# A Python node run in process
+# ---------------------------------------------------------------------------
+
+def test_in_process_python_reads_a_raster_held_inline_from_the_output_it_names(store, monkeypatch):
+    from utk_curio.sandbox.app import api
+    from utk_curio.sandbox.util.parsers import load_from_duckdb
+
+    monkeypatch.setattr(api, "_isolation_state", False)
+    art_id = _dem_and_other(store)
+    code = textwrap.indent("return input_0[0].width\n", "    ")
+
+    with _opened() as opened:
+        result = _run("/exec", code, PYTHON_NODE, [_pool_raster(art_id, 1, store / "other.tif")])
+        widths = _widths(opened)
+
+    assert widths == [4], opened
+    assert result["stderr"] == "", result
+    assert load_from_duckdb(result["output"]["path"], session_id=SESSION) == 4
+
+
+# ---------------------------------------------------------------------------
+# An isolated run
+# ---------------------------------------------------------------------------
+
+def test_an_isolated_run_refuses_an_output_whose_value_holds_a_raster_by_its_name(workspace, scratch):
+    """The stored dict staged as the node's one input, then read as the
+    child reads it (``child.rebuild_input``)."""
+    from utk_curio.sandbox.isolation import child
+    from utk_curio.sandbox.util import staging
+
+    art_id = _dem_and_other(workspace)
+    bundle_id = _stored_bundle(_pool_raster(art_id, 1, workspace / "other.tif"))
+    spec = staging.stage_input(bundle_id, scratch, session_id=SESSION)
+
+    with _opened() as opened:
+        refused = _refused(lambda: child.rebuild_input(spec, scratch))
+        widths = _widths(opened)
+
+    assert widths == [], "a raster was opened"
+    from utk_curio.sandbox.util.stored_inputs import STORED_RASTER_BY_NAME
+
+    assert refused is not None and refused.args == (STORED_RASTER_BY_NAME,), refused
+
+
+def test_an_isolated_run_reads_a_raster_held_inline_from_the_file_staged_for_it(workspace, scratch):
+    """The raster an inline element holds is read from the file staged for it
+    in the run's scratch directory, which its envelope names
+    (``staging._stage_inline``)."""
+    from utk_curio.sandbox.isolation import child
+
+    other = _raster(workspace, "other.tif", 3)
+    other.close()
+    (scratch / "in_0.json").write_text(
+        json.dumps({"dataType": "raster", "data": str(workspace / "other.tif")}), encoding="utf-8",
+    )
+
+    with _opened() as opened:
+        refused = _refused(lambda: child.rebuild_input({"kind": "inline", "file": "in_0.json"}, scratch))
+        widths = _widths(opened)
+
+    assert widths == [], "a raster was opened"
+    assert refused is not None
+
+
+# ---------------------------------------------------------------------------
+# The reader an input is read with
+# ---------------------------------------------------------------------------
+
+def test_parse_input_reads_a_raster_held_by_its_name_through_the_reader_it_is_given(tmp_path):
+    """``parseInput`` hands such a raster to the reader it is given, in a
+    list and in an ``outputs`` envelope too; with none, the input fails."""
+    from utk_curio.sandbox.util.parsers import parseInput
+
+    other = _raster(tmp_path, "other.tif", 3)
+    other.close()
+    envelope = {"dataType": "raster", "data": str(tmp_path / "other.tif"), "artifact": "an-output", "part": 1}
+
+    with _opened() as opened:
+        refused = _refused(lambda: parseInput(envelope))
+        widths = _widths(opened)
+
+    assert widths == [], "a raster was opened"
+    from utk_curio.sandbox.util.stored_inputs import STORED_RASTER_BY_NAME
+
+    assert refused is not None and refused.args == (STORED_RASTER_BY_NAME,), refused
+
+    def reader(read):
+        return ("read", read["artifact"], read["part"])
+
+    assert parseInput(envelope, raster_from=reader) == ("read", "an-output", 1)
+    assert parseInput({"dataType": "list", "data": [envelope]}, raster_from=reader) == [("read", "an-output", 1)]
+    assert parseInput({"dataType": "outputs", "data": [envelope]}, raster_from=reader) == (("read", "an-output", 1),)

@@ -25,26 +25,11 @@ from shapely.geometry import Point
 
 from utk_curio.sandbox.isolation import child, protocol
 from utk_curio.sandbox.util import staging
-from utk_curio.sandbox.util.db import init_db, release_connection
 from utk_curio.sandbox.util.parsers import load_from_duckdb, save_to_duckdb
 
+from .conftest import _pool_raster, _raster, _rebuilt_rasters, _stored_bundle, _stored_with_rasters
 
-@pytest.fixture
-def workspace(tmp_path, monkeypatch):
-    """A throwaway artifact store, the idiom from test_json_artifact_writer."""
-    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
-    monkeypatch.setenv("CURIO_SHARED_DATA", str(tmp_path / "data"))
-    release_connection()
-    init_db()
-    yield tmp_path
-    release_connection()
-
-
-@pytest.fixture
-def scratch(tmp_path):
-    path = tmp_path / "scratch"
-    path.mkdir(exist_ok=True)
-    return path
+# ``workspace`` and ``scratch`` are the suite's fixtures (conftest.py).
 
 
 # ---------------------------------------------------------------------------
@@ -184,48 +169,8 @@ def test_a_missing_artifact_reports_as_missing(workspace, scratch):
 
 # ---------------------------------------------------------------------------
 # A raster an input holds inline is staged from the output it was read from
+# (the helpers are the suite's: conftest.py)
 # ---------------------------------------------------------------------------
-
-def _raster(folder, name, width):
-    """A Python node's raster: a GeoTIFF of one band, *width* cells by 2,
-    each cell *width*, opened."""
-    import numpy as np
-    import rasterio
-    from rasterio.transform import from_origin
-
-    path = str(folder / name)
-    with rasterio.open(path, "w", driver="GTiff", width=width, height=2, count=1, dtype="float32",
-                       crs="EPSG:3395", transform=from_origin(0, 20, 10, 10)) as target:
-        target.write(np.full((1, 2, width), width, dtype="float32"))
-    return rasterio.open(path)
-
-
-def _stored_with_rasters(value, session_id, *rasters):
-    """*value*, which holds the open *rasters*, stored under *session_id*: its id."""
-    try:
-        return save_to_duckdb(value, session_id=session_id)
-    finally:
-        for raster in rasters:
-            raster.close()
-
-
-def _pool_raster(art_id, part, named_file):
-    """A Python node's raster as a Data Pool of several sources hands it on
-    (``useTableData``): its envelope, naming *named_file* as its file, and
-    the output it was read from, with its part there."""
-    return {"dataType": "raster", "data": str(named_file), "artifact": art_id, "part": part, "layerName": "dem"}
-
-
-def _rebuilt_rasters(spec, scratch):
-    """The rasters the child rebuilds from *spec*, as ``(file, width,
-    metadata)`` each, closed."""
-    rebuilt = child.rebuild_input(spec, scratch)
-    try:
-        return [(raster.name, raster.width, raster.__dict__.get("metadata")) for raster in rebuilt]
-    finally:
-        for raster in rebuilt:
-            raster.close()
-
 
 def test_a_raster_held_inline_is_staged_from_the_output_it_was_read_from(workspace, scratch):
     """The child reads the raster from the scratch directory, staged from
@@ -354,13 +299,6 @@ def test_a_requests_list_holding_a_raster_inline_is_staged_from_the_output_it_na
     [(name, width, _metadata)] = _rebuilt_rasters(spec, scratch)
     assert os.path.dirname(os.path.realpath(name)) == os.path.realpath(scratch)
     assert width == 4
-
-
-def _stored_bundle(element):
-    """A bundle stored whole under the session "mine": a reference to a
-    stored table, then *element*. Its wrapper's id."""
-    table_id = save_to_duckdb(pd.DataFrame({"b": [2]}), session_id="mine")
-    return save_to_duckdb({"dataType": "outputs", "data": [{"path": table_id}, element]}, session_id="mine")
 
 
 @pytest.mark.parametrize("in_an_envelope", [False, True], ids=["raster", "raster-in-an-envelope"])

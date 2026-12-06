@@ -17,7 +17,9 @@ removes an inherited value rather than forcing one.
 
 The suite also gets a store of its own (``suite_store``), as the backend
 suite does, so a test never writes into the store of the Curio a developer
-runs from this checkout, nor waits on its lock.
+runs from this checkout, nor waits on its lock. A test that wants a store of
+its own takes :func:`workspace`, and the helpers after it put a Python
+node's rasters in it.
 """
 
 import os
@@ -91,3 +93,84 @@ def _unauthenticated_sandbox():
     finally:
         if previous is not None:
             os.environ["CURIO_SANDBOX_TOKEN"] = previous
+
+
+# ---------------------------------------------------------------------------
+# A store of a test's own, and a Python node's rasters in it. What these read
+# is imported where it is used: this file imports the standard library only.
+# ---------------------------------------------------------------------------
+
+@pytest.fixture
+def workspace(tmp_path, monkeypatch):
+    """A throwaway artifact store, the idiom from test_json_artifact_writer."""
+    from utk_curio.sandbox.util.db import init_db, release_connection
+
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    monkeypatch.setenv("CURIO_SHARED_DATA", str(tmp_path / "data"))
+    release_connection()
+    init_db()
+    yield tmp_path
+    release_connection()
+
+
+@pytest.fixture
+def scratch(tmp_path):
+    path = tmp_path / "scratch"
+    path.mkdir(exist_ok=True)
+    return path
+
+
+def _raster(folder, name, width):
+    """A Python node's raster: a GeoTIFF of one band, *width* cells by 2,
+    each cell *width*, opened."""
+    import numpy as np
+    import rasterio
+    from rasterio.transform import from_origin
+
+    path = str(folder / name)
+    with rasterio.open(path, "w", driver="GTiff", width=width, height=2, count=1, dtype="float32",
+                       crs="EPSG:3395", transform=from_origin(0, 20, 10, 10)) as target:
+        target.write(np.full((1, 2, width), width, dtype="float32"))
+    return rasterio.open(path)
+
+
+def _stored_with_rasters(value, session_id, *rasters):
+    """*value*, which holds the open *rasters*, stored under *session_id*: its id."""
+    from utk_curio.sandbox.util.parsers import save_to_duckdb
+
+    try:
+        return save_to_duckdb(value, session_id=session_id)
+    finally:
+        for raster in rasters:
+            raster.close()
+
+
+def _pool_raster(art_id, part, named_file):
+    """A Python node's raster as a Data Pool of several sources hands it on
+    (``useTableData``): its envelope, naming *named_file* as its file, and
+    the output it was read from, with its part there."""
+    return {"dataType": "raster", "data": str(named_file), "artifact": art_id, "part": part, "layerName": "dem"}
+
+
+def _rebuilt_rasters(spec, scratch):
+    """The rasters the child rebuilds from *spec*, as ``(file, width,
+    metadata)`` each, closed."""
+    from utk_curio.sandbox.isolation import child
+
+    rebuilt = child.rebuild_input(spec, scratch)
+    try:
+        return [(raster.name, raster.width, raster.__dict__.get("metadata")) for raster in rebuilt]
+    finally:
+        for raster in rebuilt:
+            raster.close()
+
+
+def _stored_bundle(element):
+    """A bundle stored whole under the session "mine": a reference to a
+    stored table, then *element*. Its wrapper's id."""
+    import pandas as pd
+
+    from utk_curio.sandbox.util.parsers import save_to_duckdb
+
+    table_id = save_to_duckdb(pd.DataFrame({"b": [2]}), session_id="mine")
+    return save_to_duckdb({"dataType": "outputs", "data": [{"path": table_id}, element]}, session_id="mine")
