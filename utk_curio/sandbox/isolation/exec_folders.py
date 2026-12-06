@@ -936,6 +936,20 @@ def anchor_findings(shared_data_dir, account) -> list:
 # -- what a folder holds --------------------------------------------------
 
 
+def folders_in(path, *, account=None) -> list[str]:
+    """The names of the folders in the folder *path*, sorted, listed by
+    descriptor: a link, and anything else that is not a folder, is left out.
+    *path* is opened as :func:`open_base` opens it for *account*; none when
+    it is not there or is not a folder, or when :func:`open_base` refuses it
+    (:class:`LinkRefused`)."""
+    try:
+        with open_base(path, account=account) as folder:
+            entries = folder.entries()
+    except (FileNotFoundError, NotADirectoryError, LinkRefused):
+        return []
+    return [entry.name for entry in entries if entry.is_dir(follow_symlinks=False)]
+
+
 def walk(folder: Folder, *, budget=None):
     """*folder* and each folder and regular file below it, every level down,
     as ``(names, status)``: its names below *folder*, ``()`` for *folder*

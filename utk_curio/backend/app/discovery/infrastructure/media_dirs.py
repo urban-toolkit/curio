@@ -291,30 +291,6 @@ def kept_media_name(session_id: str) -> str:
     return "k" + hashlib.sha256(f"curio-kept-media:{session_id}".encode("utf-8")).hexdigest()[:32]
 
 
-def _homes(media: Path) -> list[Path]:
-    """The folders of the media folder *media* that hold runs' folders: its
-    own, and each hosted guest's (:data:`VISITORS`)."""
-    homes = [media]
-    visitors = media / VISITORS
-    if visitors.is_dir():
-        homes += [folder for folder in visitors.iterdir() if folder.is_dir()]
-    return homes
-
-
-def _run_folders(media: Path):
-    """Every run's folder in the media folder *media*, the account's and
-    each hosted guest's (:func:`derived_root`)."""
-    from utk_curio.sandbox.util.collections import KEPT_MEDIA, KEPT_NAME_RE
-
-    for home in _homes(media):
-        kept = home / KEPT_MEDIA
-        if not kept.is_dir():
-            continue
-        for folder in kept.iterdir():
-            if folder.is_dir() and KEPT_NAME_RE.match(folder.name):
-                yield folder
-
-
 def forget_kept(user_key: str, names) -> None:
     """Remove the runs' folders *names* (:func:`kept_media_name`) in
     *user_key*'s media folder, the account's and each hosted guest's of each
@@ -342,40 +318,65 @@ def forget_kept(user_key: str, names) -> None:
                     shutil.rmtree(dataset / name, ignore_errors=True)
 
 
-def _media_roots():
-    """``(account, media folder)`` of every account's media folder there is
-    (:func:`media_work_root`): *account* is its storage key."""
-    if isolation_on():
-        from utk_curio.sandbox.isolation.supervisor import user_work_dir
+def _accounts() -> list[str]:
+    """The storage keys of the accounts that have a work folder, or with
+    isolation off a store, where their media folders are
+    (:func:`media_work_root`): the folders of ``exec-scratch/users`` (or of
+    the stores' folder), listed by descriptor
+    (:func:`exec_folders.folders_in`)."""
+    from utk_curio.sandbox.isolation import exec_folders
 
-        accounts = Path(user_work_dir(_shared_data(), "_")).parent
+    if isolation_on():
+        path = os.path.join(exec_folders.scratch_base(_shared_data()), exec_folders.USERS)
+        account = exec_folders.confined_uid()
     else:
-        accounts = users_base()
-    if not accounts.is_dir():
-        return
-    for account in accounts.iterdir():
-        media = account / "media"
-        if media.is_dir():
-            yield account.name, media
+        path, account = users_base(), None
+    keys = []
+    for name in exec_folders.folders_in(path, account=account):
+        try:
+            keys.append(user_key_segment(name))
+        except ValueError:
+            continue  # no account's folder
+    return keys
 
 
 def run_folders():
-    """``(account, folder)`` of every run's folder there is, in every
+    """``(account, names)`` of every run's folder there is, in every
     account's media folder, the hosted guests' among them
     (:func:`derived_root`), for the sweep of those nothing names
-    (``kept.sweep_kept_media``); *account* is the storage key of the account
-    whose media folder holds it."""
-    for account, media in _media_roots():
-        for folder in _run_folders(media):
-            yield account, folder
+    (``kept.sweep_kept_media``): *account* is the storage key of the account
+    whose media folder holds it, *names* the folders below that media folder
+    that lead to it (:func:`derived_names`). Listed by descriptor, following
+    no link (:func:`media_folder`), so a link where a folder belongs lists
+    nothing of what it leads to."""
+    from utk_curio.sandbox.util.collections import KEPT_MEDIA, KEPT_NAME_RE
+
+    for account in _accounts():
+        media = _open_media(account)
+        if media is None:
+            continue
+        found = []
+        with media:
+            for home in _open_homes(media):
+                runs = _folder_of(media, [*home, KEPT_MEDIA])
+                if runs is None:
+                    continue
+                with runs:
+                    found += [
+                        (*home, KEPT_MEDIA, entry.name) for entry in runs.entries()
+                        if entry.is_dir(follow_symlinks=False) and KEPT_NAME_RE.match(entry.name)
+                    ]
+        for names in found:
+            yield account, names
 
 
 def forget_gone_runs_thumbnails() -> int:
     """Remove the thumbnails of every run's folder that is gone, in every
     account's media cache (``media-cache/<datasetId>/<name>/``,
     ``media.thumbnail``), however it went: the start's drop of the hosted
-    guests' folders, a dataflow's delete, a sweep. Returns how many folders
-    of thumbnails went."""
+    guests' folders, a dataflow's delete, a sweep. The folders still there
+    are those :func:`run_folders` lists. Returns how many folders of
+    thumbnails went."""
     import shutil
 
     from utk_curio.sandbox.util.collections import KEPT_NAME_RE
@@ -383,21 +384,24 @@ def forget_gone_runs_thumbnails() -> int:
     base = users_base()
     if not base.is_dir():
         return 0
+    live: dict = {}
+    for key, names in run_folders():
+        live.setdefault(key, set()).add(names[-1])
     gone = 0
     for account in base.iterdir():
         cache = account / "media-cache"
         if not cache.is_dir():
             continue
         try:
-            media = media_work_root(account.name)
+            user_key_segment(account.name)
         except ValueError:
-            continue
-        live = {folder.name for folder in _run_folders(media)} if media.is_dir() else set()
+            continue  # no account's store
+        still = live.get(account.name, set())
         for dataset in cache.iterdir():
             if not dataset.is_dir():
                 continue
             for folder in dataset.iterdir():
-                if folder.is_dir() and KEPT_NAME_RE.match(folder.name) and folder.name not in live:
+                if folder.is_dir() and KEPT_NAME_RE.match(folder.name) and folder.name not in still:
                     shutil.rmtree(folder, ignore_errors=True)
                     gone += 1
     return gone
@@ -448,8 +452,8 @@ def run_folder_beside(media_dir: str | None) -> str | None:
     return str(Path(media_dir).parent / kept_media_name(new_session_id()))
 
 
-def last_written(account: str, folder) -> float | None:
-    """When anything in the run's folder *folder*, one :func:`run_folders`
+def last_written(account: str, names) -> float | None:
+    """When anything in the run's folder *names*, one :func:`run_folders`
     lists in the media folder of the account whose storage key is *account*,
     or the folder itself, was last written: a step writes deep in its folder,
     which leaves the folder's own time alone. Read by descriptor from that
@@ -458,7 +462,7 @@ def last_written(account: str, folder) -> float | None:
     not reached without following a link."""
     from utk_curio.sandbox.isolation import exec_folders
 
-    names = _listed_names(account, folder)
+    names = tuple(names or ())
     if not names:
         return None
     media = _open_media(account)
@@ -484,22 +488,12 @@ def forget_visitors(user_key: str) -> None:
             media.remove(VISITORS)
 
 
-def _listed_names(account: str, folder) -> tuple[str, ...]:
-    """The names below the media folder of the account *account* of the
-    run's folder *folder* :func:`run_folders` lists; none for a folder that
-    is not in it."""
-    try:
-        return Path(folder).relative_to(media_work_root(account)).parts
-    except ValueError:  # not in that account's media folder
-        return ()
-
-
-def forget_run_folder(account: str, folder) -> bool:
-    """Remove the run's folder *folder*, one :func:`run_folders` lists in
-    the media folder of the account whose storage key is *account*, with
+def forget_run_folder(account: str, names) -> bool:
+    """Remove the run's folder *names*, one :func:`run_folders` lists in the
+    media folder of the account whose storage key is *account*, with
     everything in it, by descriptor from that media folder, following no
     link (:func:`media_folder`). Whether it is gone."""
-    parts = _listed_names(account, folder)
+    parts = tuple(names or ())
     if not parts:
         return False
     media = _open_media(account)

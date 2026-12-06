@@ -951,17 +951,17 @@ def sweep_kept_media(now: Optional[float] = None) -> int:
     cutoff = (time.time() if now is None else now) - KEPT_MEDIA_GRACE_SECONDS
     saved: dict = {}
     gone = 0
-    for account, folder in media_dirs.run_folders():
-        if folder.name in named:
+    for account, names in media_dirs.run_folders():
+        if names[-1] in named:
             continue
         if account not in saved:
             saved[account] = media_records.account_folders(account)
-        if folder.name in saved[account]:
+        if names[-1] in saved[account]:
             continue
-        written = media_dirs.last_written(account, folder)
+        written = media_dirs.last_written(account, names)
         if written is None or written > cutoff:
             continue
-        if media_dirs.forget_run_folder(account, folder):
+        if media_dirs.forget_run_folder(account, names):
             gone += 1
     media_dirs.forget_gone_runs_thumbnails()
     return gone
