@@ -1672,6 +1672,21 @@ Five design points worth knowing:
   numba refuses to import a library that compiles with `cache=True` unless it
   can write beside the library or under HOME, and the execution account can do
   neither.
+- **The folders node code writes are reached by descriptor.** An account's work
+  folder with its media folder, a run's scratch directory and the folder pip
+  installs into for the execution account are made, handed over, written,
+  linked, copied, moved, removed, read and served only through
+  [`isolation/exec_folders.py`](../utk_curio/sandbox/isolation/exec_folders.py):
+  a walk starts at a folder of the server's own, `exec-scratch` beside the
+  shared data folder, and goes one plain name at a time, each folder opened
+  from the one before it without following a link, on that folder's
+  filesystem, and a file there is opened only when it is a regular file of the
+  execution account's or one with a single name. As the sandbox starts,
+  `hardening.prepare_scratch_root` makes `exec-scratch/users/` `0711`, and
+  `exec-overlays/` and `exec-overlays/users/` `0755`, whatever the creation
+  mask, and the start is refused, hosted or not, while a folder on the way to
+  `exec-scratch`, or `exec-scratch/users/`, is the execution account's or one
+  it could write (`exec_folders.anchor_findings`).
 - **No pickle in either direction.** A child's manifest carries a kind tag,
   JSON scalars, and flat filenames only. A list or dict that holds frames, such
   as a layer group's layers, names each item as an output of its own, which the

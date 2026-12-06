@@ -34,10 +34,9 @@ import signal
 import socket
 import sys
 import tempfile
-import uuid
 
 from utk_curio import shipped
-from utk_curio.sandbox.isolation import protocol
+from utk_curio.sandbox.isolation import exec_folders, protocol
 from utk_curio.sandbox.isolation.child import RESULT_FILENAME
 from utk_curio.sandbox.util import output_files
 
@@ -354,40 +353,21 @@ def prepare_user_work_dir(path, *, exec_uid=None):
     to nothing. A link left by another install (a virtual environment rebuilt
     elsewhere) is pointed at this one's; a ``docs`` of the user's own that is
     not a link is left alone.
+
+    All of it by descriptor, from ``exec-scratch/users``, following no link
+    (``exec_folders.prepare_account``): a link, or anything else that is not
+    a folder, where the work directory belongs is moved aside, and a work
+    directory made in its place.
     """
-    os.makedirs(path, exist_ok=True)
     if sys.platform == "win32":
+        os.makedirs(path, exist_ok=True)
         return path
-    with contextlib.suppress(OSError):
-        os.chmod(path, 0o700)
-        if exec_uid is not None and os.getuid() == 0:
-            os.chown(path, exec_uid, -1)
-
     docs = shipped.path("docs")
-    if docs.is_dir():
-        _link(os.path.join(path, "docs"), str(docs))
-    return path
-
-
-def _link(link, target):
-    """Make *link* a symlink to *target*, unless something that is not a
-    symlink holds its name. A symlink to elsewhere is replaced in one rename,
-    so a run reading through it never finds it missing."""
-    if not os.path.islink(link):
-        if not os.path.lexists(link):
-            with contextlib.suppress(OSError):
-                os.symlink(target, link)
-        return
-    with contextlib.suppress(OSError):
-        if os.readlink(link) == target:
-            return
-        temporary = f"{link}.{uuid.uuid4().hex}"
-        try:
-            os.symlink(target, temporary)
-            os.replace(temporary, link)
-        finally:
-            if os.path.lexists(temporary):
-                os.unlink(temporary)
+    return exec_folders.prepare_account(
+        path,
+        owner=exec_uid if exec_uid is not None and os.getuid() == 0 else None,
+        docs=str(docs) if docs.is_dir() else None,
+    )
 
 
 def make_scratch_dir(shared_data_dir, *, exec_uid=None):
