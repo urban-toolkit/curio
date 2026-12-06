@@ -75,6 +75,63 @@ def file(path) -> dict:
     return {"path": str(path)}
 
 
+def file_the_backend_names(path) -> dict:
+    """The input :func:`file` of *path*, a file the backend names for a read
+    (``/read``), read from the launch folder when relative, once it passes
+    two checks: its folder, its links followed, lies in one of
+    :func:`read_folders`, and its own name is no link. Raises
+    :class:`ReadRefused`, 403, for one that does not."""
+    absolute = os.path.join(_launch_folder(), str(path))
+    name = os.path.basename(absolute)
+    if os.path.islink(absolute):
+        raise ReadRefused(403, "a-link", f"{name} is a link, which a read does not follow.")
+    folder = os.path.realpath(os.path.dirname(absolute))
+    if not any(_within(folder, accepted) for accepted in read_folders()):
+        raise ReadRefused(403, "outside-the-read-folders", f"{name} is not in a folder this sandbox reads from.")
+    return file(absolute)
+
+
+def read_folders() -> list:
+    """The folders a file the backend names for a read must lie in, their
+    links followed: those a sandbox whose isolation is on closes to node
+    runs and stages from by link (``hardening.HARDLINK_SOURCES``, under the
+    launch folder), the store, the folders of each account's files and of
+    fetched files where the server keeps its state (``CURIO_STATE_DIR``, its
+    test rig's when ``CURIO_TESTING`` is on), and the Data Catalog
+    (``CURIO_CATALOG_ROOT``, and the shipped ``datasets/``)."""
+    from utk_curio import shipped
+    from utk_curio.sandbox.isolation import hardening
+    from utk_curio.sandbox.util.parsers import _shared_data_dir
+
+    launch = _launch_folder()
+    folders = [
+        os.path.join(launch, relative)
+        for pattern in sorted(hardening.HARDLINK_SOURCES) for relative in hardening.expand(launch, pattern)
+    ]
+    state = os.environ.get("CURIO_STATE_DIR") or os.path.join(launch, ".curio")
+    states = [state]
+    if os.environ.get("CURIO_TESTING", "").strip().lower() in ("1", "true", "yes"):
+        states.append(os.path.join(state, "test"))
+    folders += [os.path.join(top, name) for top in states for name in ("users", "fetched")]
+    folders += [str(_shared_data_dir()), str(shipped.path("datasets"))]
+    if os.environ.get("CURIO_CATALOG_ROOT", "").strip():
+        folders.append(os.path.expanduser(os.environ["CURIO_CATALOG_ROOT"].strip()))
+    return [os.path.realpath(os.path.join(launch, folder)) for folder in folders]
+
+
+def _launch_folder() -> str:
+    """The folder the servers were started from (``CURIO_LAUNCH_CWD``)."""
+    return os.path.abspath(os.environ.get("CURIO_LAUNCH_CWD") or os.getcwd())
+
+
+def _within(folder, top) -> bool:
+    """Whether the real path *folder* is *top* or lies in it."""
+    try:
+        return os.path.commonpath([folder, top]) == top
+    except ValueError:
+        return False
+
+
 def read(kind: str, inputs, options=None, *, isolation=None):
     """Make the read *kind* of *inputs* with *options*, in a child of its own
     when *isolation* is given, else in this process. Returns a

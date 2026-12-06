@@ -10,9 +10,10 @@ each test on its own.
 The tests after them test the reader itself (``sandbox/reads``): a read runs
 its kind's function in a child and in the server's own process alike, a
 sandbox whose isolation is on opens no raster itself, nor lets a route open
-one, a raster GDAL cannot open is refused alike with isolation off, and a
-file a read made that cannot be opened is answered as a failed read. The
-last three need no zygote.
+one, a raster GDAL cannot open is refused alike with isolation off, a file a
+read made that cannot be opened is answered as a failed read, and the
+backend's read is made only of a file in the folders reads come from. The
+last four need no zygote.
 """
 from __future__ import annotations
 
@@ -389,3 +390,50 @@ def test_a_reads_file_that_cannot_be_opened_answers_read_failed(tmp_path, made):
     assert status == 500
     assert response.get_json()["error"] == "read-failed"
     assert not folder.exists(), "the read's folder is still there"
+
+
+@pytest.mark.parametrize("named", ["in-the-catalog", "outside-the-read-folders", "a-link"])
+def test_the_backends_read_is_made_only_of_a_file_in_the_folders_reads_come_from(workspace, monkeypatch, named):
+    """``/read`` makes the backend's read of a file in the Data Catalog's
+    folder, and refuses, 403, reading nothing, a file outside the folders
+    reads come from, and a link, even one there to a file there."""
+    from utk_curio.sandbox.app import api
+    from utk_curio.sandbox.reads import kinds
+
+    for name in ("CURIO_STATE_DIR", "CURIO_CATALOG_ROOT", "CURIO_TESTING"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(api, "_isolation_state", False)
+    made, real_extent = [], kinds.KINDS["dataset.extent"]
+
+    def recorded(values, options, folder):
+        made.append(values)
+        return real_extent(values, options, folder)
+
+    monkeypatch.setitem(kinds.KINDS, "dataset.extent", recorded)
+    catalog = workspace / "datasets"
+    catalog.mkdir()
+    source = _cells_tif(catalog / "cells.tif")
+    if named == "outside-the-read-folders":
+        elsewhere = workspace / "elsewhere"
+        elsewhere.mkdir()
+        source = _cells_tif(elsewhere / "cells.tif")
+    elif named == "a-link":
+        os.symlink(source, catalog / "link.tif")
+        source = catalog / "link.tif"
+
+    response = api.app.test_client().post("/read", json={
+        "kind": "dataset.extent", "files": [{"path": str(source)}], "options": {"format": "geotiff"},
+    })
+    try:
+        status, body = response.status_code, response.get_json()
+    finally:
+        response.close()
+
+    if named == "in-the-catalog":
+        assert status == 200, body
+        assert len(body["json"]) == 4, body
+        assert len(made) == 1
+        return
+    assert status == 403, body
+    assert body["error"] == named, body
+    assert made == [], "the file was read"

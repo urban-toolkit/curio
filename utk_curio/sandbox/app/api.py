@@ -1326,7 +1326,9 @@ def read_for_the_backend():
     Answers ``{json}``, the read's answer, or the file the read wrote,
     streamed, with its answer in the ``X-Curio-Read`` header. A read that
     answered with a refusal is answered with its status and ``{error,
-    message, meta}``; one that ended without a result, 500.
+    message, meta}``; one that ended without a result, 500. A file outside
+    the folders a read is made from, or named by a link, is refused, 403,
+    and nothing is read (``reads.file_the_backend_names``).
     """
     from utk_curio.sandbox import reads
 
@@ -1342,7 +1344,8 @@ def read_for_the_backend():
             'meta': None,
         }), 400
     try:
-        result = _read(kind, [reads.file(entry['path']) for entry in files], options, _read_isolation())
+        named = [reads.file_the_backend_names(entry['path']) for entry in files]
+        result = _read(kind, named, options, _read_isolation())
     except reads.ReadRefused as refused:
         return jsonify({'error': refused.code, 'message': str(refused), 'meta': refused.meta}), refused.status
     except reads.ReadFailed as failed:

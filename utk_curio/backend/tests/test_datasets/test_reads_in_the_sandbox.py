@@ -62,14 +62,17 @@ def _reads(calls):
 
 
 def test_a_datasets_extent_is_read_by_the_sandbox(tmp_path, monkeypatch, sandbox_calls):
-    """A GeoTIFF's extent is read through ``/read`` and is the box it was."""
+    """A GeoTIFF's extent, in the Data Catalog's folder of the folder the
+    servers started from, is read through ``/read`` and is the box it was."""
     import numpy as np
     import rasterio
     from rasterio.transform import from_bounds
 
     from utk_curio.backend.app.datasets.application.extent import dataset_extent
 
-    path = tmp_path / "heights.tif"
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    (tmp_path / "datasets").mkdir()
+    path = tmp_path / "datasets" / "heights.tif"
     with rasterio.open(
         path, "w", driver="GTiff", width=4, height=4, count=1, dtype="float32",
         crs="EPSG:4326", transform=from_bounds(-87.64, 41.875, -87.62, 41.89, 4, 4),
