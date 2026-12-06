@@ -13,7 +13,9 @@ writes its table itself, already in WGS84, and the file is moved in as it is.
 
 from __future__ import annotations
 
+import functools
 import json
+import os
 import shutil
 import time
 import uuid
@@ -326,7 +328,8 @@ class ServiceAcquire:
             target = cache_collection.objects_dir(self.user_key, dataset["id"])
             for row, image in zip(rows, answer.images):
                 final = target / cache_collection.cached_name(row["file_id"], row["ext"])
-                cache_collection.land(image.path, final, self.user_key, room, image.size)
+                cache_collection.land(functools.partial(os.replace, image.path, final), self.user_key, room,
+                                      image.size)
                 media_dirs.grant_to_child(final)
         return dataset
 

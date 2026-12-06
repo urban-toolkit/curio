@@ -113,15 +113,45 @@ def forget_media(user_key: str, dataset_id: str) -> None:
         shutil.rmtree(folder, ignore_errors=True)
 
 
+def _shared_data() -> str:
+    """The sandbox's shared data folder, beside which the accounts' work
+    folders are (``supervisor.user_work_dir``)."""
+    return os.environ.get("CURIO_SHARED_DATA") or str(users_base().parent / "data")
+
+
 def media_work_root(user_key: str) -> Path:
     """The user's shared media directory, without creating it."""
     key = user_key_segment(user_key)
     if isolation_on():
         from utk_curio.sandbox.isolation.supervisor import user_work_dir
 
-        shared = os.environ.get("CURIO_SHARED_DATA") or str(users_base().parent / "data")
-        return Path(user_work_dir(shared, key)) / "media"
+        return Path(user_work_dir(_shared_data(), key)) / "media"
     return users_base() / key / "media"
+
+
+def media_folder(user_key: str, *parts: str, create: bool = False):
+    """The media folder of *user_key* (:func:`media_work_root`), or the
+    folder *parts* in it, open by descriptor (``isolation/exec_folders``):
+    reached from the account's work folder, or its store with isolation off,
+    one plain name at a time, following no link. With *create* each folder
+    that is not there is made and handed to the execution user, as a node
+    finds it. A link on the way raises ``exec_folders.LinkRefused``, a folder
+    that is not there ``FileNotFoundError``."""
+    from utk_curio.sandbox.isolation import exec_folders
+
+    key = user_key_segment(user_key)
+    names = ["media", *(validate_component(part, field="media folder") for part in parts)]
+    owner = _exec_uid()
+    if isolation_on():
+        account = exec_folders.account_folder(_shared_data(), key, owner=owner, create=create)
+    else:
+        with exec_folders.open_base(users_base(), create=create) as base:
+            account = base.child(key, create=create)
+        # The account's store stays the server's; what is made in its media
+        # folder is handed over, as in a work folder.
+        account.owner = owner
+    with account:
+        return account.reach(names, create=create)
 
 
 #: In the shared guest account's media folder: a folder of each hosted
@@ -212,8 +242,7 @@ def _media_roots():
     if isolation_on():
         from utk_curio.sandbox.isolation.supervisor import user_work_dir
 
-        shared = os.environ.get("CURIO_SHARED_DATA") or str(users_base().parent / "data")
-        accounts = Path(user_work_dir(shared, "_")).parent
+        accounts = Path(user_work_dir(_shared_data(), "_")).parent
     else:
         accounts = users_base()
     if not accounts.is_dir():

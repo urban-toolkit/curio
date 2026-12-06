@@ -30,6 +30,7 @@ of his Data Catalog onto her dataflow each ask her (:func:`asked`), as a
 
 from __future__ import annotations
 
+import functools
 import logging
 import os
 import shutil
@@ -350,7 +351,7 @@ def _copy_cached_files(from_key: str, to_key: str, dataset_id: str) -> list[Path
                 final = target / path.name
                 part = final.with_name(final.name + ".part")
                 shutil.copyfile(path, part)
-                cache_collection.land(part, final, to_key, dataset_id, size)
+                cache_collection.land(functools.partial(os.replace, part, final), to_key, dataset_id, size)
                 media_dirs.grant_to_child(final)
                 copied.append(final)
             whole = True
