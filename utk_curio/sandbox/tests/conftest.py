@@ -374,10 +374,13 @@ def read_children(tmp_path, monkeypatch):
 @pytest.fixture
 def read_children_as_the_execution_account(tmp_path_factory, monkeypatch):
     """:func:`read_children`, whose children run as the execution account,
-    in a folder whose parents that account may pass through but not list.
-    Fails, never skips, where the suite cannot start them so: the unit job's
-    container can."""
+    in a folder whose parents that account may pass through. Each of the
+    folder and its parents that others may not pass through gets that right
+    alone, up to the first they already may, and its mode back when the test
+    ends. Fails, never skips, where the suite cannot start them so: the unit
+    job's container can."""
     import pwd
+    import stat
 
     if os.getuid() != 0:
         pytest.fail("children that run as the execution account need a suite that may change accounts")
@@ -386,12 +389,21 @@ def read_children_as_the_execution_account(tmp_path_factory, monkeypatch):
     except KeyError:
         pytest.fail(f"the {EXEC_ACCOUNT} account does not exist here; the CI image makes it")
     folder = tmp_path_factory.mktemp("reads", numbered=True)
-    current = folder
-    while str(current) != os.path.dirname(str(current)):
-        try:
-            os.chmod(current, 0o711)
-        except OSError:
-            break
-        current = current.parent
-    with _reads_in_children(folder, monkeypatch, exec_user=EXEC_ACCOUNT) as children:
-        yield children
+    changed = []
+    try:
+        current = folder
+        while str(current) != os.path.dirname(str(current)):
+            mode = stat.S_IMODE(os.stat(current).st_mode)
+            if mode & stat.S_IXOTH:
+                break
+            try:
+                os.chmod(current, mode | stat.S_IXGRP | stat.S_IXOTH)
+            except OSError:
+                break
+            changed.append((current, mode))
+            current = current.parent
+        with _reads_in_children(folder, monkeypatch, exec_user=EXEC_ACCOUNT) as children:
+            yield children
+    finally:
+        for path, mode in reversed(changed):
+            os.chmod(path, mode)
