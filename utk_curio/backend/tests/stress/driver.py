@@ -935,7 +935,11 @@ class VirtualUser:
 
     def _exec(self, endpoint: str, workflow, node, *, code: str, input_ref: dict, timeout: float):
         """POST one node run; return its ``{path, dataType}`` or None on failure."""
-        if input_ref.get("dataType") == "outputs":
+        if input_ref.get("dataType") == "outputs" and isinstance(input_ref["path"], str):
+            # One upstream's stored tuple or bundle, named as the page posts a
+            # named reference (executionInputRef).
+            payload_input = {"path": input_ref["path"], "dataType": "outputs"}
+        elif input_ref.get("dataType") == "outputs":
             payload_input = {"dataType": "outputs", "data": input_ref["path"]}
         else:
             payload_input = {"path": input_ref["path"], "dataType": input_ref["dataType"]}
