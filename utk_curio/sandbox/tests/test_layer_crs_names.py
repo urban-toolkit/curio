@@ -55,9 +55,16 @@ def _named_by_its_envelope(name):
     return _declared_crs({"dataType": "geodataframe", "data": _collection(name)})
 
 
+#: What :func:`_epsg` reads a coordinate system that has no EPSG code as.
+NO_EPSG_CODE = "a coordinate system with no EPSG code"
+
+
 def _epsg(crs):
-    """The EPSG code of *crs*, or None for no coordinate system."""
-    return None if crs is None else crs.to_epsg()
+    """The EPSG code of *crs*: None for no coordinate system, and
+    :data:`NO_EPSG_CODE` for one that has no EPSG code."""
+    if crs is None:
+        return None
+    return crs.to_epsg() or NO_EPSG_CODE
 
 
 @pytest.mark.parametrize("named_by", [_named_by_its_collection, _named_by_its_envelope], ids=["collection", "envelope"])
