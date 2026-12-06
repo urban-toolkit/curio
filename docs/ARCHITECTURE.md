@@ -908,6 +908,9 @@ canvas's viewport, so it is the same size at every zoom and no node clips it.
   (`tooltipPlacement.ts`) keeps it in the window, 6 px from its target. An open
   tooltip is placed again whenever its size changes (a preview growing as its read
   comes back), so it never covers its target.
+- `bottom` opens it below the element, and above only when there is no room below:
+  the side of a drawer's close X, `DrawerHeader`'s and a browse page's details
+  drawer's.
 - `tooltipStore.ts` holds the timing: the tooltip shows 400 ms after the pointer
   rests, at once when another closed less than 600 ms before, and hides 100 ms after
   the pointer leaves. The pointer may cross over onto the tooltip, and leaving the
@@ -916,7 +919,9 @@ canvas's viewport, so it is the same size at every zoom and no node clips it.
   keyboard's focus at once. A press hides it, and it stays off while the pointer
   stays on that target (a chart's next mark asks again); a wheel, a drag, Escape or
   the window losing focus hide it, and so does a scroll of what holds the element it
-  is placed beside. A flow hides it when its view moves (`useViewportMotionHint`).
+  is placed beside. It goes when the element that asked for it leaves the page, as a
+  dialog's X does when a key closes the dialog. A flow hides it when its view moves
+  (`useViewportMotionHint`).
   `setTooltipTimings` sets the delays and `resetTooltipStore` starts it afresh, for
   tests.
 - Monaco's own hover is off in every editor (`hover: { enabled: false }`).
