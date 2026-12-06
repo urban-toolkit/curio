@@ -391,6 +391,24 @@ def test_a_take_removes_a_file_of_several_names_whoever_its_owner(tree):
     assert other.read_text(encoding="utf-8") == "kept"
 
 
+def test_a_folder_on_the_way_that_cannot_be_opened_is_named_in_full(tmp_path, monkeypatch):
+    """A folder on the way to a base that cannot be opened raises an error
+    that names it by its whole path, which the sandbox's start then names."""
+    real_open = os.open
+    way = os.path.realpath(tmp_path)
+
+    def refused(path, flags, *args, dir_fd=None, **kwargs):
+        if dir_fd is not None and path == os.path.basename(way):
+            raise PermissionError(errno.EACCES, "Permission denied", path)
+        return real_open(path, flags, *args, dir_fd=dir_fd, **kwargs)
+
+    monkeypatch.setattr(os, "open", refused)
+    with pytest.raises(PermissionError) as raised:
+        exec_folders.open_base(tmp_path, account=NOBODY)
+
+    assert raised.value.filename == way
+
+
 # -- where Python has no descriptor-relative calls ----------------------------
 
 

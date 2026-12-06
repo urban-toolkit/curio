@@ -676,7 +676,7 @@ def _opened_base(path, *, account, owner, group) -> Folder:
             except OSError as error:
                 if error.errno in _REFUSED:
                     raise LinkRefused(error.errno, f"not a folder: {os.path.join(where, name)}") from None
-                raise
+                raise OSError(error.errno, error.strerror, os.path.join(where, name)) from None
             following_status = os.fstat(following)
             reason = why_open_to(status, account, groups, next_owner=following_status.st_uid)
             os.close(fd)

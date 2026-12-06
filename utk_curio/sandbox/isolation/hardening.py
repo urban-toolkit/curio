@@ -483,8 +483,9 @@ def apply_and_report(launch_dir, shared_data_dir, *, uid, gid, hosted, model_wei
     except OSError as refused:
         named = f"{refused.strerror}: {refused.filename}" if refused.filename else refused.strerror or str(refused)
         unreached = [
-            f"{named}. Curio starts only when each folder that holds the accounts' work folders or node "
-            "libraries is a folder it can make or open, and give its mode and owner."
+            f"{named}. Curio starts only when no folder on the way to exec-scratch is the execution account's "
+            "or can be written by it, and each folder that holds the accounts' work folders or node libraries "
+            "is one it can make or open, and give its mode and owner."
         ]
     findings = audit(launch_dir, uid=uid, gid=gid)
     # #332: the node-library trees, Node's packages and the model weights
