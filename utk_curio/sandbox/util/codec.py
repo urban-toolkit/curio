@@ -800,10 +800,10 @@ def _index_fields(schema, key):
 
 def _key_entry(key, field):
     """The entry of the ``pandas`` key *key* for the file's column *field*:
-    the first whose ``field_name`` it is, or None."""
+    the last whose ``field_name`` it is, as pyarrow takes it, or None."""
     entries = key.get("columns")
     return next(
-        (column for column in (entries if isinstance(entries, list) else [])
+        (column for column in reversed(entries if isinstance(entries, list) else [])
          if isinstance(column, dict) and column.get("field_name") == field),
         None,
     )
