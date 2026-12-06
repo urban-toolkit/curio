@@ -181,8 +181,6 @@ class TestRunThroughNode:
         edge, and its inputs are handed over in circle order. ``a``'s edge kept the id
         it had on circle 2 before the canvas renumbered it onto ``in``: the
         handle, not the id, says which circle it feeds."""
-        import ast
-
         spec = _spec(
             [_node("a"), _node("b"), _node("c", content="return [!! input_1 !!]")],
             [{"id": "reactflow__edge-aout-cin_2", "source": "a", "target": "c",
@@ -196,7 +194,7 @@ class TestRunThroughNode:
         assert all(record["executed"] for record in report["nodes"].values()), report["nodes"]
         c_payload = exec_fn.calls[-1][1]
         assert c_payload["dataType"] == "outputs"
-        assert [ref["path"] for ref in ast.literal_eval(c_payload["file_path"])] == [
+        assert [ref["path"] for ref in c_payload["file_path"]] == [
             report["nodes"]["a"]["output"]["path"],
             report["nodes"]["b"]["output"]["path"],
         ], c_payload["file_path"]
@@ -239,8 +237,6 @@ class TestRunThroughNode:
     def test_a_pass_through_node_with_several_inputs_forwards_them_in_circle_order(self, tmp_curio):
         """A Data Pool (or a Vega-Lite chart) takes any number of inputs and runs
         nothing: what it hands down is the bundle of its inputs, in circle order."""
-        import ast
-
         spec = _spec(
             [_node("a"), _node("b"), _node("pool", "curio.builtin/data-pool", ""),
              _node("c")],
@@ -254,7 +250,7 @@ class TestRunThroughNode:
         assert report["nodes"]["pool"] == {"status": "pass-through", "executed": False}
         c_payload = exec_fn.calls[-1][1]
         assert c_payload["dataType"] == "outputs"
-        assert [ref["path"] for ref in ast.literal_eval(c_payload["file_path"])] == [
+        assert [ref["path"] for ref in c_payload["file_path"]] == [
             report["nodes"]["a"]["output"]["path"],
             report["nodes"]["b"]["output"]["path"],
         ], c_payload["file_path"]
@@ -263,7 +259,6 @@ class TestRunThroughNode:
         """The shipped example that replaced Merge.json: two loaders feed the
         computation node directly on circles ``in`` and ``in_1``, and the node
         below it reads ``input_0`` as the tuple that node returned."""
-        import ast
         import json
         from pathlib import Path
 
@@ -285,7 +280,7 @@ class TestRunThroughNode:
         assert all(record["executed"] for record in report["nodes"].values()), report["nodes"]
         payloads = {node_id: payload for node_id, payload in zip(report["order"], (c[1] for c in exec_fn.calls))}
         assert payloads[both]["dataType"] == "outputs"
-        assert [ref["path"] for ref in ast.literal_eval(payloads[both]["file_path"])] == [
+        assert [ref["path"] for ref in payloads[both]["file_path"]] == [
             report["nodes"][first]["output"]["path"],
             report["nodes"][second]["output"]["path"],
         ], payloads[both]["file_path"]
@@ -733,7 +728,8 @@ class TestDev119RosterClassification:
         made = {code: f"art-{k + 1}" for k, (_endpoint, sent) in enumerate(rec.calls)
                 for code in ("return 1", "return 2") if code in sent["code"]}
         assert payload["dataType"] == "outputs"
-        assert payload["file_path"].index(f"'{made['return 2']}'") < payload["file_path"].index(f"'{made['return 1']}'")
+        paths = [ref["path"] for ref in payload["file_path"]]
+        assert paths.index(made["return 2"]) < paths.index(made["return 1"])
 
 
 class TestArtifactPreviewIsBounded:
@@ -945,10 +941,11 @@ class TestInputSlotOrderIsTheHandle:
         )
         assert report["ok"], report
         target = seen[-1]
-        # The node's inputs ride its file_path as the stringified outputs
-        # list the worker evals back, in circle order.
+        # The node's inputs ride its file_path as the outputs list itself, in
+        # circle order.
         assert target["dataType"] == "outputs"
-        assert target["file_path"].index("art-b") < target["file_path"].index("art-p"), (
+        paths = [ref["path"] for ref in target["file_path"]]
+        assert paths.index("art-b") < paths.index("art-p"), (
             target["file_path"]
         )
 

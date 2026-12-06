@@ -228,19 +228,22 @@ def _http_exec(endpoint: str, payload: dict) -> dict:
     return body
 
 
-def _resolve_input(spec: WorkflowSpec, node_id: str, outputs: dict) -> tuple[str, str]:
+def _resolve_input(spec: WorkflowSpec, node_id: str, outputs: dict) -> tuple[str | list, str]:
     """Mirror ``process_python_code``'s input resolution (single upstream =
-    direct ref; fan-in = stringified outputs list the worker reads back as a
-    literal)."""
+    direct ref; fan-in = the outputs list itself, which the sandbox takes as
+    it is, as Play sends it). One upstream that hands on a bundle sends the
+    list a pass-through node gathered, or the id of the output that holds
+    one, as text."""
     upstreams = spec.upstream_nodes(node_id)
     if not upstreams:
         return "", ""
     if len(upstreams) == 1:
         up = outputs.get(upstreams[0]) or {}
         if up.get("dataType") == "outputs":
-            return str(up.get("path")), "outputs"
+            path = up.get("path")
+            return (path if isinstance(path, list) else str(path)), "outputs"
         return up.get("path", ""), up.get("dataType", "")
-    return str([outputs[uid] for uid in upstreams if uid in outputs]), "outputs"
+    return [outputs[uid] for uid in upstreams if uid in outputs], "outputs"
 
 
 def _picked_values(spec: WorkflowSpec, node, outputs: dict, session_id: str | None) -> dict:
