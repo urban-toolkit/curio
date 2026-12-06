@@ -764,11 +764,22 @@ def index_levels(frame, stored=None):
     uploaded to the catalog: the writer keeps every level but row numbers
     as a column (:func:`_index_as_stored`), so no file Curio writes
     reaches that branch.
+
+    Nor is *stored* taken when one of its levels has the name of one of
+    *frame*'s columns as :func:`index_as_columns` names them, or of another
+    level, with no ASCII case (:data:`_ASCII_SMALL`): the page would hold
+    two columns of one name, which fails it. The key's names are judged
+    beside the columns a reader names (:func:`stored_index_columns`), so
+    only a file whose labels its key and its reader name apart reaches
+    this branch, and *frame* is judged by itself then.
     """
     if stored is not None:
         levels = stored[0]
         if (len(levels) == frame.index.nlevels) if levels else _only_row_numbers(frame.index):
-            return stored
+            folded = [str(level).translate(_ASCII_SMALL) for level in levels]
+            taken = {name.translate(_ASCII_SMALL) for name in _stored_column_names(frame.columns)} if levels else set()
+            if len(set(folded)) == len(folded) and taken.isdisjoint(folded):
+                return stored
     levels = index_column_names(frame)
     return levels, _made_columns(frame.iloc[:0], levels)
 
@@ -826,18 +837,30 @@ def _names_read(schema, key, held=()):
     """The names that a reader of the file whose Arrow schema is *schema*
     and whose ``pandas`` key is *key* gives its columns but *held*, those of
     its index levels: :func:`_stored_column_names` of the label the key
-    gives each column back, the ``name`` of its entry, else the column's own
-    name. They are the names :func:`index_as_columns` gives the columns of
-    the table read: the label ``status`` beside ``Status`` is ``status_1``,
-    and an empty or missing label at position n is ``C<n>``. The writer
-    calls each column so, so a file it made gives the columns' own names."""
+    gives each column back. They are the names :func:`index_as_columns`
+    gives the columns of the table read: the label ``status`` beside
+    ``Status`` is ``status_1``, and an empty or missing label at position n
+    is ``C<n>``. The writer calls each column so, so a file it made gives
+    the columns' own names.
+
+    A label of text is the ``name`` of its column's entry, else the
+    column's own name. pyarrow casts any other label from that text by the
+    key's ``column_indexes`` (:func:`_labels_read_as_text`): the text
+    ``"False"`` of pandas' own ``to_parquet`` is the label ``True``, as
+    ``bool("False")`` is, and ``"('n', '2023')"`` is ``('n', 2023)``. Such
+    labels are taken from the table with no rows that pyarrow reads from
+    the file, and from the entries when pyarrow cannot read it."""
+    names = [name for name in schema.names if name not in held]
+    if isinstance(key, dict) and not _labels_read_as_text(key):
+        empty = _empty_frame(schema)
+        if empty is not None and empty.shape[1] == len(names):
+            return _stored_column_names(empty.columns)
     entries = key.get("columns") if isinstance(key, dict) else None
     labels_of = {}
     for entry in entries if isinstance(entries, list) else []:
-        if isinstance(entry, dict) and "name" in entry:
+        if isinstance(entry, dict) and "name" in entry and isinstance(entry.get("field_name"), str):
             # A column's last entry, as pyarrow takes it.
-            labels_of[entry.get("field_name")] = entry["name"]
-    names = [name for name in schema.names if name not in held]
+            labels_of[entry["field_name"]] = entry["name"]
     labels = [labels_of.get(name, name) for name in names]
     if labels == names and _distinct_with_no_case(names):
         return names
@@ -1017,6 +1040,24 @@ _TEXT_LABEL_TYPES = frozenset({"unicode", "string", "object"})
 _TEXT_LABEL_NUMPY_TYPES = frozenset({"str", "string", "object"})
 
 
+def _labels_read_as_text(key):
+    """Whether pyarrow reads the column labels of a file whose ``pandas``
+    key is *key* back as their entries' ``name`` itself: the key's
+    ``column_indexes`` is ``[]``, or one level of text. pyarrow casts
+    labels of one level of any other type (booleans, numbers, dates) from
+    that text to the type, and reads the labels of several levels, a
+    ``pivot_table``'s, as the tuples the text holds, each part cast by its
+    level's type."""
+    column_indexes = key.get("column_indexes", [])
+    if not isinstance(column_indexes, list) or len(column_indexes) > 1:
+        return False
+    return not column_indexes or (
+        isinstance(column_indexes[0], dict)
+        and column_indexes[0].get("pandas_type") in _TEXT_LABEL_TYPES
+        and column_indexes[0].get("numpy_type") in _TEXT_LABEL_NUMPY_TYPES
+    )
+
+
 def _resettable_levels(schema, key, fields, levels):
     """Those of *levels*, the names the page shows the index levels kept in
     the columns *fields* as, that the next node's ``reset_index()`` makes a
@@ -1043,13 +1084,26 @@ def _resettable_levels(schema, key, fields, levels):
     return [] if empty is None else _made_columns(empty, levels)
 
 
+#: ``(schema, table)``: the schema :func:`_empty_frame` read last, and its
+#: answer, so the names of a file's columns and its levels read the table
+#: once.
+_LAST_EMPTY_FRAME = (None, None)
+
+
 def _empty_frame(schema):
     """The table with no rows that pyarrow reads from a file whose Arrow
-    schema is *schema*, or None when it cannot read its ``pandas`` key."""
+    schema is *schema*, or None when it cannot read its ``pandas`` key.
+    Its callers ask it of its columns alone."""
+    global _LAST_EMPTY_FRAME
+    last_schema, last = _LAST_EMPTY_FRAME
+    if last_schema is schema:
+        return last
     try:
-        return schema.empty_table().to_pandas()
+        empty = schema.empty_table().to_pandas()
     except Exception:  # noqa: BLE001 - pyarrow cannot read the key: no table to ask
-        return None
+        empty = None
+    _LAST_EMPTY_FRAME = (schema, empty)
+    return empty
 
 
 def _cut_for_reset_index(schema, key, fields):
@@ -1064,14 +1118,7 @@ def _cut_for_reset_index(schema, key, fields):
     pandas and the writer write one; the whole table is read then."""
     import pyarrow as pa
 
-    column_indexes = key.get("column_indexes", [])
-    if not isinstance(column_indexes, list) or len(column_indexes) > 1:
-        return None
-    if column_indexes and not (
-        isinstance(column_indexes[0], dict)
-        and column_indexes[0].get("pandas_type") in _TEXT_LABEL_TYPES
-        and column_indexes[0].get("numpy_type") in _TEXT_LABEL_NUMPY_TYPES
-    ):
+    if not _labels_read_as_text(key):
         return None
     entries = key.get("columns")
     if not isinstance(entries, list):
