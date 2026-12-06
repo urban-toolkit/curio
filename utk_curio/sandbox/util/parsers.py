@@ -44,12 +44,16 @@ from utk_curio.sandbox.util.codec import (
     cannot_hand_on,
     is_geospatial_frame,
     detect_kind,
+    holds_only_row_numbers,
     index_as_columns,
+    index_levels,
     kept_table_metadata,
     make_json_safe,
     restore_table_metadata,
+    rows_numbered_from_0,
     safe_json_loads,
     periods_and_intervals_as_text,
+    stored_index_levels,
     text_of_each_value,
 )
 
@@ -164,7 +168,7 @@ def restore_parquet_sidecar(frame, path, *, geometry_col=None):
     _frame_metadata, encoded_object_columns = _read_parquet_sidecar_meta(path)
     if encoded_object_columns:
         frame = _restore_frame_from_parquet(
-            frame, encoded_object_columns, geometry_col=geometry_col
+            frame, encoded_object_columns, geometry_col=geometry_col, source=path
         )
     return frame
 
@@ -180,7 +184,7 @@ def load_dataset_parquet(path):
         frame = gpd.read_parquet(path)
         geometry_col = active_geometry_name(frame)
     except Exception:
-        frame = pd.read_parquet(path)
+        frame = rows_numbered_from_0(pd.read_parquet(path))
         geometry_col = None
 
     frame_metadata, _encoded = _read_parquet_sidecar_meta(path)
@@ -436,7 +440,12 @@ def _raster_described(dataset):
 
 
 # Output Functions
-def parseOutput(output):
+def parseOutput(output, stored_levels=None):
+    """*output* as the JSON route sends it. *stored_levels*, for a plain
+    table read from a stored file, is what that file stores of its index
+    levels (:func:`stored_table_levels`): the envelope names them when they
+    fit the table read (``codec.index_levels``), which a read of its first
+    rows cannot tell by itself."""
     import math
     json_output = {'data': '', 'dataType': ''}
     if isinstance(output, float) and not math.isfinite(output):
@@ -460,14 +469,22 @@ def parseOutput(output):
         )
         json_output['dataType'] = type(output).__name__
     elif isinstance(output, pd.DataFrame) and not is_geospatial_frame(output):
+        levels, resettable = index_levels(output, stored_levels)
         # Its index levels as its first columns, as the Arrow route reads
         # them from the stored file (codec.index_as_columns).
-        table = index_as_columns(output)
+        table = index_as_columns(output, levels)
         clean_df = normalize_dataframe_for_json(table)
         json_output['data'] = clean_df.to_dict(orient='list')
         json_output['dataType'] = 'dataframe'
         json_output['schema'] = _frame_schema(table)
         json_output['columns'] = _frame_columns(table)
+        # Which of those columns are its index levels, ``[]`` for row
+        # numbers: the next node holds them as its index, not as columns,
+        # and the chips in its header say so. And which of them its
+        # ``reset_index()`` makes a column of that name, which their words
+        # say how to read.
+        json_output['indexColumns'] = levels
+        json_output['resettableIndexColumns'] = resettable
         # The label of the bundle part it was read from, which a plain table
         # keeps alone (codec.kept_table_metadata), beside its rows: Data
         # Export's Part dropdown names the part by it.
@@ -846,9 +863,10 @@ def load_from_duckdb(art_id, session_id=None):
         elif kind == 'dict':
             result = _read_json_artifact(v_str) if v_str else json.loads(v_json)
         elif kind == 'dataframe':
-            result = pd.read_parquet(_parquet_source(v_str, blob))
+            source = _parquet_source(v_str, blob)
+            result = pd.read_parquet(source)
             frame_meta, encoded_object_columns = _parse_parquet_meta(v_json)
-            result = _restore_frame_from_parquet(result, encoded_object_columns)
+            result = _restore_frame_from_parquet(result, encoded_object_columns, source=source)
             result = restore_table_metadata(result, frame_meta)
         elif kind == 'geodataframe':
             result = gpd.read_parquet(_parquet_source(v_str, blob))
@@ -1054,7 +1072,10 @@ def open_tabular_arrow_from_duckdb(art_id, session_id=None, *, allow_geometry=Fa
 
     Raises:
         KeyError: artifact does not exist or belongs to a different session.
-        ValueError: artifact kind is not tabular (caller should map to 415).
+        ValueError: artifact kind is not tabular, or the table has no
+            columns, whose file holds only its row numbers
+            (``codec.holds_only_row_numbers``): the caller maps it to 415,
+            and the page reads the table from the JSON route instead.
     """
     import pyarrow.parquet as pq
     con = get_read_connection()
@@ -1086,6 +1107,12 @@ def open_tabular_arrow_from_duckdb(art_id, session_id=None, *, allow_geometry=Fa
         # pre_buffer off: it reads a whole row group's column chunks ahead,
         # which is most of what a streamed fetch would otherwise hold.
         parquet_file = pq.ParquetFile(_parquet_source(v_str, blob), pre_buffer=False)
+        if holds_only_row_numbers(parquet_file.schema_arrow):
+            # A table with no columns: the stream would carry the row
+            # numbers no reader shows, and the page takes a stream with no
+            # columns for a broken one.
+            parquet_file.close()
+            raise ValueError("Arrow IPC sends no table with no columns")
         frame_metadata, encoded_object_columns = _parse_parquet_meta(v_json)
         return parquet_file, kind, frame_metadata, encoded_object_columns
     finally:
@@ -1100,6 +1127,12 @@ def load_tabular_preview_from_duckdb(art_id, max_rows, session_id=None):
 
     Returns ``(preview_df, total_rows)`` for DataFrame artifacts, ``None`` for
     non-DataFrame artifacts so callers can fall back to the full loader.
+
+    An index level the file keeps as JSON text is decoded, or kept as its
+    text, as its whole column in the file decides
+    (``codec.level_holds_labels``, which scans that column a batch at a
+    time), as a read of the whole table does: a dict past the first rows
+    keeps it as text.
     """
     import pyarrow as pa
     import pyarrow.parquet as pq
@@ -1129,7 +1162,9 @@ def load_tabular_preview_from_duckdb(art_id, max_rows, session_id=None):
         table = pa.Table.from_batches(batches, schema=parquet_file.schema_arrow)
         preview = table.to_pandas()
         _, encoded_object_columns = _parse_parquet_meta(v_json)
-        preview = _restore_frame_from_parquet(preview, encoded_object_columns)
+        preview = _restore_frame_from_parquet(
+            preview, encoded_object_columns, source=parquet_file.schema_arrow, whole=parquet_file,
+        )
         return preview, total_rows
     finally:
         try:
@@ -1350,6 +1385,42 @@ def load_artifact(art_id, session_id=None, saved_paths=None):
             except KeyError:
                 pass
         raise store_error
+
+
+def stored_table_levels(art_id, session_id=None, saved_paths=None):
+    """``(levels, resettable)`` of the plain table *art_id* as its file
+    stores them (``codec.stored_index_levels``), read from the file's
+    ``pandas`` key alone, the file found as :func:`load_artifact` finds the
+    table: the store's, else a saved output's own file, or the store's
+    under the kept session that made the output (*saved_paths*). The Arrow
+    route opens the store's file so (:func:`open_tabular_arrow_from_duckdb`).
+    None when neither holds the file of a plain table with columns: the
+    JSON route then judges the table it read (``codec.index_levels``)."""
+    import pyarrow.parquet as pq
+
+    def from_store(session):
+        parquet_file = open_tabular_arrow_from_duckdb(art_id, session_id=session)[0]
+        try:
+            return stored_index_levels(parquet_file.schema_arrow)
+        finally:
+            parquet_file.close()
+
+    try:
+        return from_store(session_id)
+    except ValueError:
+        # The store's row holds another kind, or a table with no columns.
+        return None
+    except Exception:  # noqa: BLE001 - no row this session may read, or no readable store
+        pass  # as load_artifact does, the saved output comes next
+    saved = (saved_paths or {}).get(art_id)
+    if not saved:
+        return None
+    try:
+        if saved.get("session"):
+            return from_store(saved["session"])
+        return stored_index_levels(pq.read_schema(saved["path"]))
+    except Exception:  # noqa: BLE001 - no table's file there either
+        return None
 
 
 #: The kinds whose ``value_str`` names the file this store wrote the value to,

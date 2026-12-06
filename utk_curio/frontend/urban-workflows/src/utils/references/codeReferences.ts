@@ -182,8 +182,49 @@ export interface ReferenceProblem {
   message: string;
 }
 
+/** A table's index levels, as its envelope names them (`parseOutput`'s
+ * `indexColumns` and `resettableIndexColumns`): an input's, or a layer's. */
+export interface IndexLevels {
+  /** Its index levels, in the index's order, when it has any
+   * (`groupby(['borough', 'mode'])`'s two): the page shows them as its first
+   * columns, but a Python node holds them as its index, not as columns, so
+   * their chips carry a key mark and say how to read them. A level whose
+   * name no chip can carry is among them, in its place. */
+  indexColumns?: string[];
+  /** Those of them that the next node's `reset_index()` makes a column of
+   * under that name, when any: their words say to read them after it. */
+  resettableIndexColumns?: string[];
+}
+
+/** How a Python node reads the index level *column* of the table *table*
+ * writes in code (`input_0`, or a layer's `curio_layer` call), or null when
+ * *levels* names no such level: after `reset_index()`, when that makes a
+ * column of its name, else by its place in the index. */
+export function indexLevelRead(
+  levels: IndexLevels | undefined,
+  column: string,
+  table: string,
+): { reset: boolean; code: string } | null {
+  const position = levels?.indexColumns?.indexOf(column) ?? -1;
+  if (position < 0) return null;
+  return levels?.resettableIndexColumns?.includes(column)
+    ? { reset: true, code: `${table}.reset_index()` }
+    : { reset: false, code: `${table}.index.get_level_values(${position})` };
+}
+
+/** The index levels of *input*, or of its layer *layer*. */
+export function indexLevelsOf(input: InputScope | undefined, layer?: string): IndexLevels | undefined {
+  return layer === undefined ? input : (input?.layers?.find((one) => one.name === layer) ?? undefined);
+}
+
+/** What a layer reference `input_<slot>:<layer>` writes in Python or
+ * JavaScript: its `curio_layer` call. */
+export function layerCall(slot: number | null, layer: string, language: CodeLanguage = "python"): string {
+  return `${LAYER_HELPER}(${inputName(slot)}, ${widgetLiteral(layer, language)}, ${slot})`;
+}
+
 /** One of the node's wired inputs. */
-export interface InputScope {
+export interface InputScope extends IndexLevels {
   /** Its circle, counted from 0. */
   slot: number;
   /** The id of the edge that feeds it, which keeps its list in the node's
@@ -218,8 +259,9 @@ export interface InputScope {
   value?: unknown;
 }
 
-/** One layer an input carries. */
-export interface LayerScope {
+/** One layer an input carries: a Python node's dict of tables names each
+ * table's index levels. */
+export interface LayerScope extends IndexLevels {
   name: string;
   columns?: string[] | null;
   dtypes?: Record<string, string>;
@@ -1085,11 +1127,8 @@ function resolvedText(
       const layer = isOneFrameInput(scope.inputs[position]) ? undefined : parsed.layer;
       return writeText(named(layer ?? inputTableName(position)), context, language);
     }
-    const value = inputName(parsed.slot);
-    if (parsed.layer !== undefined) {
-      return `${LAYER_HELPER}(${value}, ${widgetLiteral(parsed.layer, language)}, ${parsed.slot})`;
-    }
-    return value;
+    if (parsed.layer !== undefined) return layerCall(parsed.slot, parsed.layer, language);
+    return inputName(parsed.slot);
   }
   // A field of inputs is written as a column is: its name. The dataset itself
   // is its name too, which no place reads as a field.

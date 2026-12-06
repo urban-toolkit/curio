@@ -321,6 +321,26 @@
   text-overflow: ellipsis;
 }
 
+/* An index level's tag: a column's tag with a key mark before its name, which
+   is cut short as a column's is. */
+.indexTag {
+  composes: columnTag;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding-left: 6px;
+}
+
+.keyMark {
+  flex: none;
+}
+
+.indexName {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* A scenario chip's tag (#662), under Scenarios: lilac, like its chip in the
    spec. The boxes' swatches are one such tag, the scale of the scenarios'
    colors, and an input's tag shows the swatch of its color. */

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from pathlib import Path
 from typing import Any
@@ -187,8 +188,21 @@ def load_parquet_frame(path: Path) -> tuple[Any, int]:
     replacement characters. We therefore read with geopandas (decoding WKB into
     shapely geometries) and convert geometry columns to human-readable WKT
     (e.g. ``POLYGON ((...))``) before serialization.
+
+    Only a file :func:`is_geoparquet` calls GeoParquet is read so, by the
+    test the agents' first rows of a dataset ask too: any other file is
+    read as a plain table, whose index the preview shows.
     """
+    import pyarrow.parquet as pq
+
     try:
+        with pq.ParquetFile(path) as parquet_file:
+            geo = is_geoparquet(parquet_file)
+    except Exception:  # noqa: BLE001 - a file that does not read: pandas' read below says why
+        geo = False
+    try:
+        if not geo:
+            raise ValueError("not GeoParquet")
         # Import inside the try so a deployment without geopandas still previews
         # plain parquet via the pandas fallback below (an unguarded import would
         # break previews of EVERY parquet, even non-geo ones).
@@ -203,8 +217,11 @@ def load_parquet_frame(path: Path) -> tuple[Any, int]:
             path,
             exc_info=True,
         )
-        frame = pd.read_parquet(path)
+        from utk_curio.sandbox.util.codec import rows_numbered_from_0
         from utk_curio.sandbox.util.parsers import restore_parquet_sidecar
+
+        # A table with no columns holds its row numbers as its one column.
+        frame = rows_numbered_from_0(pd.read_parquet(path))
         frame = restore_parquet_sidecar(frame, path)
         return frame, len(frame)
 
@@ -230,6 +247,64 @@ def load_parquet_frame(path: Path) -> tuple[Any, int]:
     return frame, len(frame)
 
 
+def is_geoparquet(parquet_file) -> bool:
+    """Whether *parquet_file*, a ``pq.ParquetFile``, is GeoParquet, which the
+    preview reads with geopandas and shows with no index
+    (:func:`load_parquet_frame`): its ``geo`` key is a JSON object whose
+    ``columns`` names a column the file holds, and whose ``primary_column``
+    is one of them, as geopandas asks. pyarrow keeps the key of a file
+    whose geometry column it drops, which geopandas refuses.
+
+    The key is read where geopandas reads it: from the Arrow schema's
+    metadata, else, when that holds no ``geo`` key, from the file's footer.
+    pyarrow takes the schema's metadata from a stored ``ARROW:schema``, and
+    leaves out a key that a writer added to the footer after it
+    (``ParquetWriter.add_key_value_metadata``), as one that knows the key
+    only once every row is written does.
+
+    The preview's pages take no stored level of a file this test passes
+    (:func:`_stored_levels`), and the agents' first rows of a dataset leave
+    its index out (``preview._first_parquet_rows``). geopandas can still
+    refuse a file this test passes, such as one whose key names an encoding
+    it does not read: the preview then shows its index, and the first rows
+    do not."""
+    schema = parquet_file.schema_arrow
+    metadata = schema.metadata
+    if not metadata or b"geo" not in metadata:
+        metadata = parquet_file.metadata.metadata
+    raw = (metadata or {}).get(b"geo")
+    if not raw:
+        return False
+    try:
+        geo = json.loads(raw)
+    except ValueError:
+        # A key that is no JSON, which geopandas refuses: a plain table.
+        return False
+    columns = geo.get("columns") if isinstance(geo, dict) else None
+    if not isinstance(columns, dict) or not isinstance(geo.get("primary_column"), str):
+        return False
+    return geo["primary_column"] in columns and any(name in columns for name in schema.names)
+
+
+def _stored_levels(path: Path):
+    """The index levels of the plain table at *path* as its file stores them
+    (``codec.stored_index_levels``, with the file's statistics), which a
+    page of its rows cannot tell. None for a geo table, whose preview shows
+    no index (:func:`is_geoparquet`), and for a file whose schema or key
+    does not read: the page is judged by itself then."""
+    import pyarrow.parquet as pq
+
+    from utk_curio.sandbox.util.codec import stored_index_levels
+
+    try:
+        with pq.ParquetFile(path) as parquet_file:
+            if is_geoparquet(parquet_file):
+                return None
+            return stored_index_levels(parquet_file.schema_arrow, parquet_file.metadata)
+    except Exception:  # noqa: BLE001 - a schema or key that does not read: the page is judged by itself
+        return None
+
+
 def preview_parquet_file(
     path: Path,
     *,
@@ -239,13 +314,18 @@ def preview_parquet_file(
 ) -> tuple[list[dict[str, Any]], int, dict[str, Any]]:
     """Read a parquet page and serialize with ``parseOutput``. *rows_of*, when
     given, makes the page's rows what it returns for them: a collection's
-    index, as node code gets it (``collections.collection_rows``)."""
+    index, as node code gets it (``collections.collection_rows``). Any other
+    page shows the index levels its file stores (:func:`_stored_levels`):
+    the first page of an index with no name of 50 numbers, then ``'a'``,
+    holds only numbers, which a page judged by itself takes for row
+    numbers."""
     frame, total_rows = load_parquet_frame(path)
     if offset >= total_rows:
         page = frame.iloc[0:0]
     else:
         page = frame.iloc[offset : offset + row_limit]
     if rows_of is not None:
-        page = rows_of(page.copy())
-    parsed = parseOutput(page)
+        parsed = parseOutput(rows_of(page.copy()))
+    else:
+        parsed = parseOutput(page, _stored_levels(path))
     return rows_from_parse_output(parsed), total_rows, parsed

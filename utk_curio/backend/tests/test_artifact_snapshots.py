@@ -132,6 +132,21 @@ def test_a_header_that_differs_is_named():
     assert line.startswith("the output: X-Curio-Frame-Metadata is ")
 
 
+def test_tables_whose_index_levels_differ_are_named():
+    # The next node holds an index level as its index and a column as a
+    # column: two runs that tell them apart differ.
+    table = pa.table({"borough": ["Bronx"], "n": [1.0]})
+    levels = {"X-Curio-Index-Columns": json.dumps(["borough"]), "X-Curio-Resettable-Index-Columns": json.dumps(["borough"])}
+    none = {"X-Curio-Index-Columns": json.dumps([]), "X-Curio-Resettable-Index-Columns": json.dumps([])}
+
+    lines = artifact_differences(_table_snapshot(table, **levels), _table_snapshot(table, **none))
+
+    assert [line.split(" is ")[0] for line in lines] == [
+        "the output: X-Curio-Index-Columns", "the output: X-Curio-Resettable-Index-Columns",
+    ]
+    assert artifact_differences(_table_snapshot(table, **levels), _table_snapshot(table, **levels)) == []
+
+
 # ---------------------------------------------------------------------------
 # Values, parts and kinds
 # ---------------------------------------------------------------------------

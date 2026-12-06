@@ -44,7 +44,10 @@ import {
 } from "../../tooltip/tooltipPlacement";
 import {
   STACKED_FIELDS,
+  indexLevelRead,
+  indexLevelsOf,
   inputName,
+  layerCall,
   parseReference,
   referenceText,
   resolveReferences,
@@ -638,10 +641,16 @@ function columnParts(
   const declared = layer !== undefined ? input?.layers?.find((one) => one.name === layer)?.dtypes : input?.dtypes;
   const dtype = table?.dtypes[column] ?? declared?.[column];
   const owner = layer !== undefined ? `layer ${layer}, ${name}` : name;
+  // An index level of the DataFrame (a groupby's keys), the input's or its
+  // layer's, which the next node holds as its index: as the rows read name
+  // it, else as the input's list does before they are read.
+  const levels = table?.indexColumns ? table : indexLevelsOf(input, layer);
+  const read = indexLevelRead(levels, column, layer !== undefined ? layerCall(slot, layer) : name);
+  const level = read !== null;
   const head = (
     <Head chip={column} chipClass={styles.chipColumn}>
       {" "}
-      <Text>column of {owner}</Text>
+      <Text>{level ? "index level" : "column"} of {owner}</Text>
       {dtype ? (
         <>
           {" "}
@@ -664,6 +673,16 @@ function columnParts(
         {staleLine(state)}
         <ValuesLine values={values} more={table.totalRows > values.length} dtype={dtype} />
         <Line>{summaryText(table.summaries[column] ?? { empty: 0 }, table.readRows, table.totalRows, dtype)}</Line>
+        {read ? (
+          <Line>
+            The next node holds it as its index:{" "}
+            {read.reset ? "read it after " : null}
+            <span className={styles.mono} data-curio-code="true">
+              {read.code}
+            </span>
+            {read.reset ? "." : " reads it."}
+          </Line>
+        ) : null}
       </>
     ),
   };

@@ -499,6 +499,71 @@ class TestATablesIndex(unittest.TestCase):
         self.assertEqual(schema.names, ["a", "b"])
         self.assertNotIn(b"pandas", schema.metadata or {})
 
+    def test_a_table_with_no_columns_reads_back_with_its_rows_numbered_from_0(self):
+        """``pd.DataFrame()``, ``pd.DataFrame(index=range(3))``, ``df[[]]``
+        and a filter's ``df[[]]`` did not store: DuckDB stores no table with
+        no columns ("Need a DataFrame with at least one column"). The file
+        holds the table's row numbers as its one column, which the readers
+        of its columns leave out (``codec.holds_only_row_numbers``), and the
+        table reads back with no columns and its rows, numbered from 0."""
+        import pyarrow.parquet as pq
+
+        tables = {
+            "no rows": (pd.DataFrame(), 0),
+            "rows with no columns": (pd.DataFrame(index=range(3)), 3),
+            "a table's columns left out": (TRIPS[[]], 5),
+            "a filter's rows with the columns left out": (TRIPS[TRIPS.n > 3][[]], 2),
+        }
+        for label, (frame, rows) in tables.items():
+            path = self.written(frame)[0]
+            restored = codec._restore_frame_from_parquet(pd.read_parquet(path), [])
+
+            self.assertEqual(restored.shape, (rows, 0), label)
+            pd.testing.assert_index_equal(restored.index, pd.RangeIndex(rows), exact=True, obj=label)
+            self.assertTrue(codec.holds_only_row_numbers(pq.read_schema(path)), label)
+
+    def test_a_table_with_no_columns_and_an_index_of_text_holds_no_row_numbers(self):
+        """pandas' own ``to_parquet`` of a table with no columns and an index
+        of text with no name, as a file uploaded to the Data Catalog can be,
+        holds that index under the name the writer gives row numbers
+        (``codec.ROW_NUMBERS_COLUMN``), which its key names as the index. Its
+        labels are text: it holds no row numbers, and its readers show it."""
+        from pathlib import Path
+
+        import pyarrow.parquet as pq
+
+        path = Path(self.folder) / "uploaded.parquet"
+        pd.DataFrame(index=pd.Index(["a", "b", "c"])).to_parquet(path)
+        schema = pq.read_schema(path)
+
+        self.assertEqual(schema.names, [codec.ROW_NUMBERS_COLUMN])
+        self.assertFalse(codec.holds_only_row_numbers(schema))
+
+    def test_a_table_with_an_index_and_no_columns_reads_back_as_before(self):
+        """An index with a name, or of text, is a column of the file, so a
+        table with no other column stores, and reads back with its index."""
+        tables = {
+            "a named index": pd.DataFrame(index=pd.Index(["a", "b"], name="k")),
+            "an index of text": pd.DataFrame(index=pd.Index(["a", "b"])),
+        }
+        for label, frame in tables.items():
+            restored, columns = self.stored(frame)
+
+            self.assertEqual(restored.shape, frame.shape, label)
+            pd.testing.assert_index_equal(restored.index, frame.index, obj=label)
+            self.assertEqual(columns, codec.index_column_names(frame), label)
+
+    def test_a_column_named_as_pyarrow_names_a_level_stays_a_column(self):
+        """A table whose column is labelled ``__index_level_0__``, the name
+        pyarrow gives an index level with no name, keeps it as a column: the
+        file holds the column and no key that names it as the index."""
+        frame = pd.DataFrame({"__index_level_0__": [7, 8]})
+
+        restored, columns = self.stored(frame)
+
+        pd.testing.assert_frame_equal(restored, frame)
+        self.assertEqual(columns, ["__index_level_0__"])
+
     def test_a_datetime_index_reads_back_as_the_index(self):
         """A table ``resample`` gives, by month."""
         frame = TRIPS.set_index("when")[["n"]].resample("MS").sum()
@@ -757,6 +822,272 @@ class TestATablesIndex(unittest.TestCase):
                 self.assertEqual(
                     list(codec.index_as_columns(table).columns), [*names, *table.columns]
                 )
+
+
+class TestStoredIndexLevels(unittest.TestCase):
+    """A table's index levels as its file's ``pandas`` key names them, with
+    no row read (``codec.stored_index_levels``): both routes of ``/get``
+    name a stored table's levels so, and the Data Catalog's preview an
+    uploaded file's. They are the names a reader of the file's rows shows
+    the levels as, and those of them that the next node's ``reset_index()``
+    makes a column of under exactly that name, as it does on the whole
+    table with no rows that pyarrow reads from the file.
+    """
+
+    def setUp(self):
+        import tempfile
+
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = folder.name
+
+    @staticmethod
+    def shapes():
+        """``{label: (table, pandas_writes)}``: tables whose index is no row
+        numbers, and whether pandas' own ``to_parquet`` writes each too, as
+        a file uploaded to the Data Catalog can be. pandas warns that a
+        level named by a number, or labels of text and numbers, do not read
+        back as they were, and it writes two levels of one name, or a level
+        named 1 beside the label 1, as two columns of one name, which
+        pyarrow cannot read back."""
+        trips = TRIPS[["borough", "mode", "n"]]
+        text = pd.Index(list("abcde"))
+        two_ks = trips.set_index(["borough", "mode"])
+        two_ks.index = two_ks.index.set_names(["k", "k"])
+        numbers = pd.DataFrame(np.arange(15).reshape(5, 3))
+        dated = pd.DataFrame(np.arange(10).reshape(5, 2), columns=pd.to_datetime(["2024-01-01", "2024-01-02"]))
+        wide = pd.DataFrame({f"c{i}": range(5) for i in range(300)})
+        return {
+            "a named index": (trips.groupby("borough")[["n"]].sum(), True),
+            "a MultiIndex": (trips.groupby(["borough", "mode"])[["n"]].sum(), True),
+            "an index of text with no name": (trips.set_axis(text), True),
+            "text beside a column called index": (trips.assign(index=1).set_axis(text), True),
+            "text beside columns called index and level_0": (trips.assign(index=1, level_0=2).set_axis(text), True),
+            "a level kept beside its column": (trips.set_index("borough", drop=False), True),
+            "Borough beside borough": (trips.set_index(trips["borough"].rename("Borough")), True),
+            "a level named as a column in another case": (
+                trips[["borough", "n"]].assign(Mode=1).set_index(trips["mode"]), True,
+            ),
+            "labels of one name in two cases": (trips.assign(Mode=1).set_index("borough"), True),
+            "a named column index": (trips.set_index("borough").rename_axis(columns="attr"), True),
+            "a level named by a number": (trips.set_index(trips["borough"].rename(2023)), False),
+            "levels named by numbers": (trips.set_index(["borough", "mode"]).rename_axis([0, 1]), False),
+            "two levels of one name": (two_ks, False),
+            "labels of numbers": (numbers.set_axis(pd.Index(list("abcde"), name="k")), True),
+            "labels of numbers, a level named 1": (numbers.set_axis(pd.Index(list("abcde"), name=1)), False),
+            "labels of numbers, levels named True and x": (
+                numbers.set_axis(pd.MultiIndex.from_arrays([list("abcde"), list("vwxyz")], names=[True, "x"])), False,
+            ),
+            "a pivot table": (trips.pivot_table(index="borough", columns="mode", values=["n"], aggfunc="sum"), True),
+            "labels of dates, a level named as one": (
+                dated.set_axis(pd.Index(list("abcde"), name="2024-01-01")), True,
+            ),
+            "labels of floats, a level named 1": (
+                pd.DataFrame(np.zeros((5, 2)), columns=[0.5, 1.0]).set_axis(pd.Index(list("abcde"), name=1)), False,
+            ),
+            "labels of text and numbers, a level named True": (
+                pd.DataFrame(np.zeros((5, 2)), columns=["a", 1]).set_axis(pd.Index(list("abcde"), name=True)), False,
+            ),
+            "300 columns, a level named as one in another case": (
+                wide.set_axis(pd.Index(list("abcde"), name="C7")), True,
+            ),
+            "300 columns, text beside columns called index and level_0": (
+                wide.assign(index=1, level_0=2).set_axis(text), True,
+            ),
+            "Status beside status, a level named status_1": (
+                pd.DataFrame({"Status": range(5), "status": range(5, 10)}).set_axis(
+                    pd.Index(list("abcde"), name="status_1"),
+                ),
+                True,
+            ),
+            # pandas writes the labels True and False as "True" and "False",
+            # which pyarrow casts back to booleans: both True, which a reader
+            # calls True and True_1.
+            "labels of booleans, a level named True_1": (
+                pd.DataFrame([[1, 2]] * 5, columns=[True, False]).set_axis(pd.Index(list("abcde"), name="True_1")),
+                True,
+            ),
+            "labels of booleans, a level named False": (
+                pd.DataFrame([[1, 2]] * 5, columns=[True, False]).set_axis(pd.Index(list("abcde"), name="False")),
+                True,
+            ),
+        }
+
+    def files(self):
+        """``(label, writer, path)``: each table of :meth:`shapes` as the
+        writer stores a node's table (``_prepare_frame_for_parquet``, then
+        ``_write_dataframe_parquet``), and as pandas' own ``to_parquet``
+        writes it where it does."""
+        import uuid
+        from pathlib import Path
+
+        for label, (frame, pandas_writes) in self.shapes().items():
+            prepared, _encoded = codec._prepare_frame_for_parquet(frame)
+            path = Path(self.folder) / f"{uuid.uuid4().hex}.parquet"
+            codec._write_dataframe_parquet(prepared, path)
+            yield label, "Curio", path
+            if pandas_writes:
+                path = Path(self.folder) / f"{uuid.uuid4().hex}.parquet"
+                frame.to_parquet(path)
+                yield label, "pandas", path
+
+    @staticmethod
+    def made_columns(schema, levels):
+        """Those of *levels* that ``reset_index()`` makes a column of under
+        exactly that name, on the whole table with no rows that pyarrow
+        reads from the file whose schema is *schema*: none when either
+        raises."""
+        try:
+            made = list(schema.empty_table().to_pandas().reset_index().columns[: len(levels)])
+        except Exception:  # noqa: BLE001 - pyarrow or reset_index() raises: no level is made a column
+            return []
+        return [name for name, label in zip(levels, made) if isinstance(label, str) and label == name]
+
+    def test_the_levels_are_named_as_a_reader_of_the_rows_shows_them(self):
+        """pandas' own ``to_parquet`` stores a level named as a column
+        (``set_index('borough', drop=False)``) under the name pyarrow gives
+        a level with no name, ``__index_level_0__``, and its own name in
+        the key. That level was named ``index``, where a reader of the rows
+        shows ``level_0``."""
+        import pyarrow.parquet as pq
+
+        for label, writer, path in self.files():
+            with self.subTest(label, writer=writer):
+                levels, _resettable = codec.stored_index_levels(pq.read_schema(path))
+                self.assertEqual(levels, codec.index_column_names(pd.read_parquet(path)))
+
+    def test_the_levels_reset_index_makes_columns_of_are_the_whole_tables(self):
+        """Wide tables among them, labelled by text, numbers, dates or a
+        ``MultiIndex``, beside a level that clashes with a column or with
+        another level, or does not."""
+        import pyarrow.parquet as pq
+
+        for label, writer, path in self.files():
+            with self.subTest(label, writer=writer):
+                schema = pq.read_schema(path)
+                levels, resettable = codec.stored_index_levels(schema)
+                self.assertTrue(levels)
+                self.assertEqual(resettable, self.made_columns(schema, levels))
+
+    def test_a_key_with_two_entries_for_one_column_names_its_level_by_the_last(self):
+        """pyarrow names a column by the last of its entries in the
+        ``pandas`` key; the level was named by the first."""
+        from pathlib import Path
+
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+
+        def entry(name, field):
+            return {"name": name, "field_name": field, "pandas_type": "unicode", "numpy_type": "object", "metadata": None}
+
+        key = {
+            "index_columns": ["__index_level_0__"],
+            "column_indexes": [],
+            "columns": [entry("v", "v"), entry("first", "__index_level_0__"), entry("last", "__index_level_0__")],
+        }
+        table = pa.table({"v": ["x", "y"], "__index_level_0__": ["a", "b"]})
+        path = Path(self.folder) / "two entries.parquet"
+        pq.write_table(table.replace_schema_metadata({"pandas": json.dumps(key)}), path)
+
+        self.assertEqual(pd.read_parquet(path).index.name, "last")
+        self.assertEqual(codec.stored_index_levels(pq.read_schema(path))[0], ["last"])
+
+    def test_schemas_alike_but_for_their_key_are_each_named_by_their_own_read_in_turn(self):
+        """The table with no rows that pyarrow reads from a file is kept for
+        the schema it was read from, so the names of a file's columns and of
+        its levels read it once. pandas' own ``to_parquet`` of the labels
+        ``True`` and ``False`` keeps their text, which pyarrow casts back to
+        booleans; the same schema with a key that calls the labels text reads
+        them as text. Read in turn, each is named by its own key."""
+        from pathlib import Path
+
+        import pyarrow.parquet as pq
+
+        path = Path(self.folder) / "flags.parquet"
+        pd.DataFrame([[1, 2]] * 2, columns=[True, False]).set_axis(pd.Index(["a", "b"], name="k")).to_parquet(path)
+        flags = pq.read_schema(path)
+        key = json.loads(flags.metadata[b"pandas"])
+        key["column_indexes"][0].update(pandas_type="unicode", numpy_type="object")
+        text = flags.with_metadata({**flags.metadata, b"pandas": json.dumps(key).encode()})
+        expected = {
+            "flags": codec._stored_column_names(flags.empty_table().to_pandas().columns),
+            "text": codec._stored_column_names(text.empty_table().to_pandas().columns),
+        }
+
+        named = [(label, list(codec.stored_column_names(schema).values()))
+                 for label, schema in (("flags", flags), ("text", text), ("flags", flags), ("text", text))]
+
+        self.assertNotEqual(expected["flags"], expected["text"])
+        self.assertEqual(named, [(label, expected[label]) for label, _names in named])
+
+    def test_stored_levels_named_as_a_column_of_the_table_read_name_none_of_its_levels(self):
+        """A page takes the levels its file stores (``codec.index_levels``)
+        beside its columns, named as a reader of its rows names them
+        (``codec.index_as_columns``). When the file and the reader named a
+        column apart, a stored level took that column's name, the page held
+        two columns of one name, and every page of the catalog's preview
+        failed with "'DataFrame' object has no attribute 'dtype'". Stored
+        levels that meet a column's name, with no ASCII case as DuckDB
+        compares names, or each other's, are not taken: the table read is
+        judged by itself. Any others are."""
+        frame = pd.DataFrame({"a": [1, 2], "B": [3, 4]}, index=pd.Index(["x", "y"], name="k"))
+        two = frame.set_axis(pd.MultiIndex.from_arrays([["x", "y"], ["v", "w"]], names=["k", "m"]), axis=0)
+
+        self.assertEqual(codec.index_levels(frame, (["a"], ["a"])), (["k"], ["k"]))
+        self.assertEqual(codec.index_levels(frame, (["b"], [])), (["k"], ["k"]))
+        self.assertEqual(codec.index_levels(two, (["j", "J"], [])), (["k", "m"], ["k", "m"]))
+        self.assertEqual(list(codec.index_as_columns(frame, codec.index_levels(frame, (["a"], ["a"]))[0]).columns), ["k", "a", "B"])
+        self.assertEqual(codec.index_levels(frame, (["level_0"], [])), (["level_0"], []))
+        self.assertEqual(codec.index_levels(two, (["j", "l"], ["j"])), (["j", "l"], ["j"]))
+
+
+class TestLevelHoldsLabels(unittest.TestCase):
+    """Whether the column of a level kept as JSON text holds index labels
+    alone (``codec.level_holds_labels``), decided as ``_decoded_level``
+    decides it of all the column's values, decoding only the values whose
+    text can be a dict or a list that holds one."""
+
+    def setUp(self):
+        import tempfile
+
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = folder.name
+
+    def test_a_column_typed_as_a_dictionary_of_text_or_string_view_is_filtered_as_text(self):
+        """A file another writer made can type the level's column as a
+        dictionary of text or as ``string_view``, for which
+        ``pyarrow.compute``'s regex has no kernel, so every value of such a
+        column was decoded. It is read as text first: as in a column of
+        ``string``, only the values that can be no label are decoded, and
+        the level is decided as before."""
+        from pathlib import Path
+
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+
+        typed = {
+            "dictionary": lambda texts: texts.dictionary_encode(),
+            "string_view": lambda texts: texts.cast(pa.string_view()),
+        }
+        levels = {
+            "labels, a text that holds a brace among them": ([*range(998), "{x}", "a"], True, 0),
+            "a list that holds a dict last": ([*range(999), [{"k": 1}]], False, 1),
+        }
+        decode = codec._decode_object_cell_from_parquet
+        for type_name, as_typed in typed.items():
+            for level_name, (labels, holds, decodes) in levels.items():
+                with self.subTest(type=type_name, level=level_name):
+                    texts = pa.array([codec._encode_object_cell_for_parquet(label) for label in labels], type=pa.string())
+                    path = Path(self.folder) / f"{type_name}-{holds}.parquet"
+                    pq.write_table(pa.table({"tag": as_typed(texts)}), path)
+                    parquet_file = pq.ParquetFile(path)
+                    self.assertNotEqual(parquet_file.schema_arrow.field("tag").type, pa.string())
+
+                    with unittest.mock.patch.object(codec, "_decode_object_cell_from_parquet", wraps=decode) as counted:
+                        self.assertIs(codec.level_holds_labels(parquet_file, "tag"), holds)
+
+                    self.assertEqual(counted.call_count, decodes)
 
 
 class TestAColumnsLabels(unittest.TestCase):

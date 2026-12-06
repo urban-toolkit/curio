@@ -97,7 +97,10 @@ def _read_parquet(path: str):
 
         frame = gpd.read_parquet(path)
     except Exception:  # noqa: BLE001 - a table with no geometry column
-        frame = pd.read_parquet(path)
+        from utk_curio.sandbox.util.codec import rows_numbered_from_0
+
+        # A table with no columns holds its row numbers as its one column.
+        frame = rows_numbered_from_0(pd.read_parquet(path))
     # Object columns (dict/list cells) are JSON-encoded on save; the columns
     # are named in a <file>.decode.json sidecar, beside the frame's own
     # metadata (its name and Autark layer type), which parquet cannot hold.
@@ -113,7 +116,9 @@ def _read_parquet(path: str):
             # share one.
             from utk_curio.sandbox.util.codec import _restore_frame_from_parquet, active_geometry_name
 
-            frame = _restore_frame_from_parquet(frame, encoded, geometry_col=active_geometry_name(frame))
+            frame = _restore_frame_from_parquet(
+                frame, encoded, geometry_col=active_geometry_name(frame), source=path,
+            )
         if isinstance(meta.get("frame_metadata"), dict):
             # In ``__dict__``: an attribute set on a table names a column.
             frame.__dict__["metadata"] = dict(meta["frame_metadata"])

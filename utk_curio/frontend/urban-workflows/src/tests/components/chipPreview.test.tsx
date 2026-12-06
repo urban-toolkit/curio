@@ -30,7 +30,7 @@ import { cleanup, render } from "@testing-library/react";
 import { ChipPreview, TAG_HOW, cellWidth, type ChipPreviewData } from "../../components/editing/widgets/ChipPreview";
 import { declaredValue } from "../_support/cssRules";
 import type { CodeLanguage, InputScope, ReferenceScope } from "../../utils/references/codeReferences";
-import { readInputPreview, type InputPreview, type InputSource } from "../../utils/references/inputScope";
+import { editorInputs, readInputPreview, type InputPreview, type InputSource } from "../../utils/references/inputScope";
 import { tableTextColor } from "../../utils/scenarios/scenarioColors";
 import type { WidgetDef } from "../../utils/widgets/widgetModel";
 import {
@@ -552,6 +552,151 @@ describe("a column", () => {
       "range 1530000000 to 3660000000 in all 3 rows · 1 empty value",
     ]);
   });
+
+  test("an index level: named so, with how the next node reads it as a column; a column beside it as before", async () => {
+    // trips.groupby(['borough', 'mode'])[['n']].sum() as /get-preview sends
+    // it: its index levels first, named among its columns.
+    const grouped = {
+      dataType: "dataframe",
+      data: { borough: ["Bronx", "Bronx", "Kings"], mode: ["bike", "bus", "bike"], n: [1, 3, 4] },
+      schema: { borough: "str", mode: "str", n: "int64" },
+      columns: ["borough", "mode", "n"],
+      indexColumns: ["borough", "mode"],
+      // The next node's reset_index() makes columns borough and mode.
+      resettableIndexColumns: ["borough", "mode"],
+    };
+    const preview = await readInputPreview(grouped);
+    const data = { inputs: { 0: state(TRIPS_SOURCE, preview) } };
+    const scope = scopeOf([{ slot: 0, label: "Python Computation", columns: grouped.columns, dtypes: grouped.schema }]);
+
+    const borough = show({ inner: "input_0.borough", scope, data });
+    expect(headOf(borough)).toBe("borough index level of input_0 · str");
+    expect(linesOf(borough)).toEqual([
+      "Bronx, Bronx, Kings",
+      "2 distinct values in all 3 rows · no empty values",
+      "The next node holds it as its index: read it after input_0.reset_index().",
+    ]);
+    cleanup();
+
+    const n = show({ inner: "input_0.n", scope, data });
+    expect(headOf(n)).toBe("n column of input_0 · int64");
+    expect(linesOf(n)).toEqual(["1, 3, 4", "range 1 to 4 in all 3 rows · no empty values"]);
+  });
+
+  test("an index level before its input is read: the input's list names it so", () => {
+    const trips = { slot: 0, label: "Python Computation", columns: ["borough", "n"], indexColumns: ["borough"] };
+    const scope = scopeOf([trips]);
+    const root = show({ inner: "input_0.borough", scope, data: { inputs: { 0: state({ ...TRIPS_SOURCE, status: "not-run" }) } } });
+    expect(headOf(root)).toBe("borough index level of input_0");
+    expect(linesOf(root)).toEqual(["Not run yet. Its type and values come after a run of Trips."]);
+  });
+
+  test("an index level reset_index makes no column of: how code reads it in place, by its place in the index", async () => {
+    // trips.set_index([' m', 'borough']) beside a column borough, as
+    // /get-preview sends it: the second level shows as level_1, and
+    // reset_index() raises (borough exists). The first level's name cannot
+    // ride a chip, so the page lists no column of it, but it holds the
+    // index's first place.
+    const clash = {
+      dataType: "dataframe",
+      data: { " m": ["bike", "bus"], level_1: ["Bronx", "Queens"], borough: ["x", "y"], n: [1, 2] },
+      schema: { " m": "str", level_1: "str", borough: "str", n: "int64" },
+      columns: [" m", "level_1", "borough", "n"],
+      indexColumns: [" m", "level_1"],
+      resettableIndexColumns: [],
+    };
+    const preview = await readInputPreview(clash);
+    const data = { inputs: { 0: state(TRIPS_SOURCE, preview) } };
+    const scope = scopeOf([{ slot: 0, label: "Python Computation", columns: ["level_1", "borough", "n"] }]);
+
+    const level = show({ inner: "input_0.level_1", scope, language: "python", data });
+    expect(headOf(level)).toBe("level_1 index level of input_0 · str");
+    expect(linesOf(level)).toEqual([
+      "Bronx, Queens",
+      "2 distinct values in all 2 rows · no empty values",
+      "The next node holds it as its index: input_0.index.get_level_values(1) reads it.",
+    ]);
+  });
+
+  test("an index level of a layer: named so, and its words read the layer", async () => {
+    // A Python node's dict of two tables, as /get-preview sends it: its trips
+    // a groupby, its stops a table of rows.
+    const tables = {
+      dataType: "dict",
+      data: {
+        trips: {
+          dataType: "dataframe",
+          data: { borough: ["Bronx", "Kings"], mode: ["bike", "bus"], n: [1, 4] },
+          schema: { borough: "str", mode: "str", n: "int64" },
+          columns: ["borough", "mode", "n"],
+          indexColumns: ["borough", "mode"],
+          resettableIndexColumns: ["borough", "mode"],
+        },
+        stops: {
+          dataType: "dataframe",
+          data: { stop: ["a", "b"] },
+          schema: { stop: "str" },
+          columns: ["stop"],
+          indexColumns: [],
+          resettableIndexColumns: [],
+        },
+      },
+    };
+    const preview = await readInputPreview(tables);
+    expect(preview.kind).toBe("layers");
+    const data = { inputs: { 0: state(TRIPS_SOURCE, preview) } };
+    const scope = scopeOf([
+      {
+        slot: 0,
+        label: "Python Computation",
+        columns: [],
+        layers: [
+          { name: "trips", columns: ["borough", "mode", "n"] },
+          { name: "stops", columns: ["stop"] },
+        ],
+      },
+    ]);
+
+    const borough = show({ inner: "input_0:trips.borough", scope, language: "python", data });
+    expect(headOf(borough)).toBe("borough index level of layer trips, input_0 · str");
+    expect(linesOf(borough)).toEqual([
+      "Bronx, Kings",
+      "2 distinct values in all 2 rows · no empty values",
+      'The next node holds it as its index: read it after curio_layer(input_0, "trips", 0).reset_index().',
+    ]);
+    cleanup();
+
+    const n = show({ inner: "input_0:trips.n", scope, language: "python", data });
+    expect(headOf(n)).toBe("n column of layer trips, input_0 · int64");
+    expect(linesOf(n)).toEqual(["1, 4", "range 1 to 4 in all 2 rows · no empty values"]);
+  });
+
+  test.each(["javascript", "json"] as const)(
+    "in a %s editor an index level's preview is a column's: only a Python node holds it as its index",
+    async (language) => {
+      const grouped = {
+        dataType: "dataframe",
+        data: { borough: ["Bronx", "Bronx", "Kings"], mode: ["bike", "bus", "bike"], n: [1, 3, 4] },
+        schema: { borough: "str", mode: "str", n: "int64" },
+        columns: ["borough", "mode", "n"],
+        indexColumns: ["borough", "mode"],
+        resettableIndexColumns: ["borough", "mode"],
+      };
+      const read: InputScope = {
+        slot: 0,
+        label: "Python Computation",
+        columns: grouped.columns,
+        dtypes: grouped.schema,
+        indexColumns: grouped.indexColumns,
+        resettableIndexColumns: grouped.resettableIndexColumns,
+      };
+      const shown = editorInputs(language, [read], { 0: state(TRIPS_SOURCE, await readInputPreview(grouped)) });
+
+      const borough = show({ inner: "input_0.borough", scope: scopeOf(shown.inputs), language, data: { inputs: shown.previews } });
+      expect(headOf(borough)).toBe("borough column of input_0 · str");
+      expect(linesOf(borough)).toEqual(["Bronx, Bronx, Kings", "2 distinct values in all 3 rows · no empty values"]);
+    },
+  );
 });
 
 describe("the stacked inputs", () => {
