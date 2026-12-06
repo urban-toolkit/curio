@@ -11,6 +11,7 @@ its EPSG code.
 from __future__ import annotations
 
 import copy
+import json
 
 import pytest
 
@@ -57,6 +58,8 @@ OTHERS = [
 ]
 
 URN_3395 = "urn:ogc:def:crs:EPSG::3395"
+#: An authority code pyproj does not know.
+UNKNOWN = "NOSUCHAUTH:1234"
 
 
 def _collection(name):
@@ -125,6 +128,30 @@ def test_rows_kept_from_a_page_take_their_coordinate_system_from_an_authority_co
         ("/artifact-sessions/store", URN_3395): 3395,
         ("/artifact-sessions/store", PROJ_STRING): None,
     }
+
+
+def test_rows_kept_from_a_page_whose_coordinate_system_pyproj_does_not_know_are_read_with_none(workspace):
+    """Rows a page keeps for a run's session, and for a kept run's, whose
+    FeatureCollection names an authority code pyproj does not know: kept, and
+    read with no coordinate system, as an input layer's rows are."""
+    from utk_curio.common.kept_sessions import new_session_id
+    from utk_curio.sandbox.app import app
+    from utk_curio.sandbox.util.parsers import load_from_duckdb
+
+    read = {}
+    for route, session_id in (("/artifacts/store", "a-page-session"), ("/artifact-sessions/store", new_session_id())):
+        response = app.test_client().post(route, json={
+            "sessionId": session_id, "value": {"dataType": "geodataframe", "data": _collection(UNKNOWN)},
+        })
+        try:
+            stored = response.status_code, response.get_data(as_text=True)
+        finally:
+            response.close()
+        assert stored[0] == 200, stored
+        path = json.loads(stored[1])["output"]["path"]
+        read[route] = _epsg(load_from_duckdb(path, session_id=session_id).crs)
+
+    assert read == {"/artifacts/store": None, "/artifact-sessions/store": None}
 
 
 def test_an_inline_layer_takes_its_coordinate_system_from_an_authority_code():
