@@ -1159,11 +1159,12 @@ def _install_into(
     :func:`install_python_deps_to_target`, which holds the tree's lock.
 
     Where pip runs as the execution account (:func:`_pip_account`), it
-    installs into a new folder of that account's in ``exec-scratch``, beside
-    the shared data folder (``backend_runtime.shared_data_dir``), where the
-    accounts' work folders are, on the filesystem of the trees it installs
-    for (``exec_folders.new_folder``). What it put there is then moved into
-    *target_dir* and made this process's own, with no write for group or
+    installs into a new folder of that account's (``exec_folders.pip_folder``):
+    where node code runs confined, in ``exec-scratch``, beside the shared
+    data folder (``backend_runtime.shared_data_dir``), where the accounts'
+    work folders are, on the filesystem of the trees it installs for; in the
+    system's temporary folder anywhere else. What it put there is then moved
+    into *target_dir* and made this process's own, with no write for group or
     others, by descriptor, following no link (``exec_folders.take_tree``): an
     item *target_dir* already holds stays as it is, as pip's own ``--target``
     leaves it, since pip replaces one only with ``--upgrade``, which Curio
@@ -1176,19 +1177,18 @@ def _install_into(
 
     from .backend_runtime import shared_data_dir
 
-    base = exec_folders.scratch_base(shared_data_dir())
-    folder, staging = exec_folders.new_folder(base, "pip-", owner=account[0], group=account[1])
+    folder, staging = exec_folders.pip_folder(shared_data_dir(), owner=account[0], group=account[1])
     try:
         with folder:
             report = _install_to_target(deps, staging, on_line, no_deps=no_deps)
-            for name in exec_folders.take_tree(folder, target_dir):
+            for name in exec_folders.take_tree(folder, target_dir, account=account[0]):
                 log.warning("%s already exists; left as it is, as pip's --target leaves it",
                             os.path.join(target_dir, name))
         return report
     finally:
-        with contextlib.suppress(OSError):  # what stays is the account's own folder, in exec-scratch
-            with exec_folders.open_base(base, account=exec_folders.confined_uid()) as scratch:
-                scratch.remove(os.path.basename(staging))
+        with contextlib.suppress(OSError):  # what stays is the account's own folder
+            with exec_folders.open_base(os.path.dirname(staging), account=exec_folders.confined_uid()) as base:
+                base.remove(os.path.basename(staging))
 
 
 def _install_in_front(
