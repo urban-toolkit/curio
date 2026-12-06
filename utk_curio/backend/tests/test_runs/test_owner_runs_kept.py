@@ -449,13 +449,16 @@ def test_a_raster_held_inline_from_an_output_the_dataflow_did_not_keep_runs_in_t
 ):
     """A raster a Data Pool hands on inline is read from the output it names
     it was read from (``staging.stage_outputs_list``), which counts as one of
-    the run's inputs: one the dataflow's runs did not keep is granted no
-    session of theirs (``saved_paths``), so it is read in the caller's
-    session, which reads only the caller's own artifacts."""
+    the run's inputs: one the dataflow's runs did not keep, here one another
+    dataflow's run kept, is granted no session of theirs (``saved_paths``),
+    so it is read in the caller's session, which reads only the caller's own
+    artifacts."""
     user, token = user_and_token
+    other = create_project(client, token, name="Another dataflow")
     project_id = create_project(client, token, name="A pool of two sources")
+    _play(client, token, other, "a")
 
-    _play_on(client, token, project_id, "c", {"dataType": "outputs", "data": [_pool_raster("art-elsewhere"), POOL_LAYER]})
+    _play_on(client, token, project_id, "c", {"dataType": "outputs", "data": [_pool_raster("art-a"), POOL_LAYER]})
 
     assert sandbox["runs"]["c"]["session_id"] == token
     assert "saved_paths" not in sandbox["runs"]["c"]
