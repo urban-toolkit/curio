@@ -58,6 +58,15 @@ class ProtocolError(ValueError):
 #                                      a node's one input whose wrapper names
 #                                      outputs, "refs" holds each one's spec,
 #                                      by its place in the wrapper
+#   {"kind": "inline", "file": "in_0.json"}
+#                                      an element an 'outputs' input holds
+#                                      itself rather than naming a stored
+#                                      output, such as the envelope of a layer
+#                                      a Data Pool hands on, read as
+#                                      stored_inputs.read_element reads it; a
+#                                      Python node's raster in it names the
+#                                      file staged beside it from the output
+#                                      it was read from
 #   {"kind": "dataframe", "file": "in_0.parquet",
 #    "encoded_object_columns": [...], "frame_metadata": {"partLabel": ...}}
 #                                      the label only when it has one
@@ -67,9 +76,12 @@ class ProtocolError(ValueError):
 #   {"kind": "sequence", "container": "list"|"tuple", "items": [spec, ...]}
 #   {"kind": "mapping", "items": {"key": spec, ...}}
 #
-# 'sequence' with container 'tuple' is how several inputs ('outputs') and a
-# stored tuple both arrive; the child rebuilds the right container so user code
-# sees exactly what the in-process path would have handed it.
+# 'sequence' with container 'tuple' is how a stored tuple arrives, and with
+# 'list' the elements of an 'outputs' input (several inputs, or a Data Pool's
+# several layers) and a stored list whose items are stored outputs of their
+# own (a 'list_of_ids' row, staging._stage_row); the child rebuilds the right
+# container so user code sees exactly what the in-process path would have
+# handed it.
 # ---------------------------------------------------------------------------
 
 INPUT_NONE = {"kind": "none"}

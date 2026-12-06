@@ -551,6 +551,9 @@ def _run_thread(
         if step.node_id in (plan.target_node_id, *plan.target_node_ids):
             return None
         try:
+            # An input that holds a value of its own keys none of it.
+            if kept.holds_inline(node_run.input):
+                return None
             if "key" not in reuse_packages:
                 runner = _user_dir_key(user)
                 reuse_packages["key"] = kept.packages_key(user_key or runner, runner)

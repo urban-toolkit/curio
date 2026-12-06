@@ -116,6 +116,40 @@ def _in_declared_crs(value, envelope):
     return value
 
 
+def python_rasters(item) -> list:
+    """The envelopes of a Python node's raster that *item*, an inline element
+    of a wrapper, holds: *item* itself or one in an ``outputs`` or ``list``
+    envelope it holds, as ``parseInput`` reads them. A Data Pool hands such a
+    raster on naming the output it was read from and its part there
+    (``artifact``, ``part``), which it is read from
+    (``staging.stage_outputs_list``) and which the backend checks as it
+    checks a run's inputs (``node_exec.inline_raster_names``)."""
+    if not isinstance(item, dict):
+        return []
+    data = item.get("data")
+    if item.get("dataType") == "raster":
+        return [item] if isinstance(data, str) else []
+    if item.get("dataType") in ("outputs", "list") and isinstance(data, list):
+        return [found for element in data for found in python_rasters(element)]
+    return []
+
+
+#: What an input fails with when an output read from the store holds a
+#: Python node's raster by its name (:func:`refuse_rasters_by_name`).
+STORED_RASTER_BY_NAME = "an output this input reads holds a raster by its name, which is not read as an input"
+
+
+def refuse_rasters_by_name(elements) -> None:
+    """Raise ``KeyError(STORED_RASTER_BY_NAME)`` when one of *elements*, a
+    wrapper's elements read from the store, holds a Python node's raster
+    (:func:`python_rasters`) rather than naming an output (:func:`is_ref`).
+    A raster held inline is read from the output its ``artifact`` names in a
+    request's list (``staging.stage_outputs_list``)."""
+    for item in elements:
+        if not is_ref(item) and python_rasters(item):
+            raise KeyError(STORED_RASTER_BY_NAME)
+
+
 def read_element(item):
     """An inline element of a wrapper as the value it holds: an envelope
     ``{dataType, data}`` as ``parseInput`` reads it, a frame keeping its

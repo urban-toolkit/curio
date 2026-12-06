@@ -183,6 +183,252 @@ def test_a_missing_artifact_reports_as_missing(workspace, scratch):
 
 
 # ---------------------------------------------------------------------------
+# A raster an input holds inline is staged from the output it was read from
+# ---------------------------------------------------------------------------
+
+def _raster(folder, name, width):
+    """A Python node's raster: a GeoTIFF of one band, *width* cells by 2,
+    each cell *width*, opened."""
+    import numpy as np
+    import rasterio
+    from rasterio.transform import from_origin
+
+    path = str(folder / name)
+    with rasterio.open(path, "w", driver="GTiff", width=width, height=2, count=1, dtype="float32",
+                       crs="EPSG:3395", transform=from_origin(0, 20, 10, 10)) as target:
+        target.write(np.full((1, 2, width), width, dtype="float32"))
+    return rasterio.open(path)
+
+
+def _stored_with_rasters(value, session_id, *rasters):
+    """*value*, which holds the open *rasters*, stored under *session_id*: its id."""
+    try:
+        return save_to_duckdb(value, session_id=session_id)
+    finally:
+        for raster in rasters:
+            raster.close()
+
+
+def _pool_raster(art_id, part, named_file):
+    """A Python node's raster as a Data Pool of several sources hands it on
+    (``useTableData``): its envelope, naming *named_file* as its file, and
+    the output it was read from, with its part there."""
+    return {"dataType": "raster", "data": str(named_file), "artifact": art_id, "part": part, "layerName": "dem"}
+
+
+def _rebuilt_rasters(spec, scratch):
+    """The rasters the child rebuilds from *spec*, as ``(file, width,
+    metadata)`` each, closed."""
+    rebuilt = child.rebuild_input(spec, scratch)
+    try:
+        return [(raster.name, raster.width, raster.__dict__.get("metadata")) for raster in rebuilt]
+    finally:
+        for raster in rebuilt:
+            raster.close()
+
+
+def test_a_raster_held_inline_is_staged_from_the_output_it_was_read_from(workspace, scratch):
+    """The child reads the raster from the scratch directory, staged from
+    the output and part the envelope names, as a stored raster is staged."""
+    dem = _raster(workspace, "dem.tif", 4)
+    other = _raster(workspace, "other.tif", 3)
+    other.close()
+    art_id = _stored_with_rasters((pd.DataFrame({"a": [1]}), dem), "mine", dem)
+
+    spec = staging.stage_outputs_list([_pool_raster(art_id, 1, workspace / "other.tif")], scratch, session_id="mine")
+
+    written = (scratch / spec["items"][0]["file"]).read_text(encoding="utf-8")
+    assert "other.tif" not in written, written
+    staged = scratch / json.loads(written)["data"]
+    assert os.path.dirname(os.path.realpath(staged)) == os.path.realpath(scratch)
+    assert staged.read_bytes() == (workspace / "dem.tif").read_bytes()
+    [(name, width, metadata)] = _rebuilt_rasters(spec, scratch)
+    assert os.path.dirname(os.path.realpath(name)) == os.path.realpath(scratch)
+    assert (width, metadata) == (4, {"name": "dem"})
+
+
+def test_a_raster_held_inline_counts_a_dicts_values_as_the_canvas_counts_them(workspace, scratch):
+    """``part`` counts a dict's values in the order a page reads its keys,
+    whole numbers first by their value (``rasters._parts``), as the Data
+    Pool counts them."""
+    later = _raster(workspace, "2021.tif", 4)
+    earlier = _raster(workspace, "2020.tif", 3)
+    art_id = _stored_with_rasters(
+        {"roads": pd.DataFrame({"a": [1]}), "2021": later, "2020": earlier}, "mine", later, earlier,
+    )
+
+    spec = staging.stage_outputs_list(
+        [_pool_raster(art_id, 0, workspace / "2021.tif"), _pool_raster(art_id, 1, workspace / "2020.tif")],
+        scratch, session_id="mine",
+    )
+
+    assert [width for _name, width, _metadata in _rebuilt_rasters(spec, scratch)] == [3, 4]
+
+
+def test_a_raster_held_inline_from_another_sessions_output_is_refused(workspace, scratch):
+    dem = _raster(workspace, "dem.tif", 4)
+    art_id = _stored_with_rasters((pd.DataFrame({"a": [1]}), dem), "session-a", dem)
+
+    with pytest.raises(KeyError, match=f"No artifact with id {art_id}"):
+        staging.stage_outputs_list([_pool_raster(art_id, 1, workspace / "dem.tif")], scratch, session_id="session-b")
+    assert not list(scratch.glob("*.tif"))
+
+
+def test_a_raster_held_inline_is_staged_under_the_session_the_backend_names_for_its_output(workspace, scratch):
+    """A run that is not kept reads the kept output its input names under
+    the session that made it, which the backend names (``saved_paths``): so
+    does a raster held inline, which names that output."""
+    dem = _raster(workspace, "dem.tif", 4)
+    art_id = _stored_with_rasters((pd.DataFrame({"a": [1]}), dem), "kept-session", dem)
+
+    spec = staging.stage_outputs_list(
+        [_pool_raster(art_id, 1, workspace / "dem.tif")], scratch, session_id="sign-in",
+        saved_paths={art_id: {"session": "kept-session"}},
+    )
+
+    [(name, width, _metadata)] = _rebuilt_rasters(spec, scratch)
+    assert os.path.dirname(os.path.realpath(name)) == os.path.realpath(scratch)
+    assert width == 4
+
+
+def test_a_raster_held_inline_that_names_no_output_is_refused(workspace, scratch):
+    dem = _raster(workspace, "dem.tif", 4)
+    dem.close()
+
+    with pytest.raises(KeyError, match="names no stored output"):
+        staging.stage_outputs_list([{"dataType": "raster", "data": str(workspace / "dem.tif")}], scratch,
+                                   session_id="mine")
+    assert not list(scratch.glob("*.tif"))
+
+
+@pytest.mark.parametrize("part", [0, 2, "1"])
+def test_a_raster_held_inline_whose_part_holds_no_raster_is_refused(workspace, scratch, part):
+    dem = _raster(workspace, "dem.tif", 4)
+    art_id = _stored_with_rasters((pd.DataFrame({"a": [1]}), dem), "mine", dem)
+
+    with pytest.raises(KeyError, match="is not a raster"):
+        staging.stage_outputs_list([_pool_raster(art_id, part, workspace / "dem.tif")], scratch, session_id="mine")
+
+
+def test_a_raster_in_an_envelope_held_inline_is_staged_and_the_request_keeps_what_it_sent(workspace, scratch):
+    """A raster in an ``outputs`` envelope the input holds is read from the
+    output it was read from too, written in a copy of its envelope, and the
+    request's element is left as it came."""
+    dem = _raster(workspace, "dem.tif", 4)
+    other = _raster(workspace, "other.tif", 3)
+    other.close()
+    art_id = _stored_with_rasters((pd.DataFrame({"a": [1]}), dem), "mine", dem)
+    element = {"dataType": "outputs", "data": [{"dataType": "int", "data": 7},
+                                               _pool_raster(art_id, 1, workspace / "other.tif")]}
+    sent = json.loads(json.dumps(element))
+
+    spec = staging.stage_outputs_list([element], scratch, session_id="mine")
+
+    assert element == sent
+    written = (scratch / spec["items"][0]["file"]).read_text(encoding="utf-8")
+    assert "other.tif" not in written, written
+    [(number, raster)] = child.rebuild_input(spec, scratch)
+    try:
+        assert number == 7
+        assert os.path.dirname(os.path.realpath(raster.name)) == os.path.realpath(scratch)
+        assert raster.width == 4
+    finally:
+        raster.close()
+
+
+def test_a_requests_list_holding_a_raster_inline_is_staged_from_the_output_it_names(workspace, scratch):
+    """An ``outputs`` input the request carries as a list reaches
+    ``runner._build_input_spec`` as that list: a Python node's raster it
+    holds inline is read from the output it names."""
+    from utk_curio.sandbox.isolation import runner
+
+    dem = _raster(workspace, "dem.tif", 4)
+    other = _raster(workspace, "other.tif", 3)
+    other.close()
+    art_id = _stored_with_rasters((pd.DataFrame({"a": [1]}), dem), "mine", dem)
+
+    spec = runner._build_input_spec(
+        str([_pool_raster(art_id, 1, workspace / "other.tif")]), "outputs", str(scratch), "mine",
+    )
+
+    [(name, width, _metadata)] = _rebuilt_rasters(spec, scratch)
+    assert os.path.dirname(os.path.realpath(name)) == os.path.realpath(scratch)
+    assert width == 4
+
+
+def _stored_bundle(element):
+    """A bundle stored whole under the session "mine": a reference to a
+    stored table, then *element*. Its wrapper's id."""
+    table_id = save_to_duckdb(pd.DataFrame({"b": [2]}), session_id="mine")
+    return save_to_duckdb({"dataType": "outputs", "data": [{"path": table_id}, element]}, session_id="mine")
+
+
+@pytest.mark.parametrize("in_an_envelope", [False, True], ids=["raster", "raster-in-an-envelope"])
+def test_an_isolated_run_refuses_a_stored_bundle_whose_raster_names_an_output(
+    workspace, scratch, monkeypatch, in_an_envelope,
+):
+    """A bundle stored whole reaches a node as its wrapper's one id
+    (``runner._build_input_spec``). A Python node's raster one of its
+    elements holds, itself or in an ``outputs`` envelope, fails the input
+    with ``STORED_RASTER_BY_NAME`` before anything of the bundle is staged,
+    and the node's run gives that message without starting its child."""
+    from utk_curio.sandbox.isolation import runner, supervisor
+
+    dem = _raster(workspace, "dem.tif", 4)
+    other = _raster(workspace, "other.tif", 3)
+    other.close()
+    art_id = _stored_with_rasters((pd.DataFrame({"a": [1]}), dem), "mine", dem)
+    element = _pool_raster(art_id, 1, workspace / "other.tif")
+    if in_an_envelope:
+        element = {"dataType": "outputs", "data": [{"dataType": "int", "data": 7}, element]}
+    bundle_id = _stored_bundle(element)
+
+    try:
+        runner._build_input_spec(bundle_id, "outputs", str(scratch), "mine")
+    except KeyError as error:
+        refused = error
+    else:
+        refused = None
+
+    staged = sorted(path.name for path in scratch.iterdir())
+    assert staged == [], f"the stored bundle was staged: {staged}"
+    from utk_curio.sandbox.util.stored_inputs import STORED_RASTER_BY_NAME
+
+    assert refused is not None and refused.args == (STORED_RASTER_BY_NAME,), refused
+
+    started = []
+    monkeypatch.setattr(supervisor, "ZygoteClient", lambda socket_path: started.append(socket_path))
+    config = runner.IsolationConfig(socket_path=str(workspace / "exec.sock"), limits={}, wall_timeout=5)
+    result = runner.execute_isolated(
+        "    return input_0\n", bundle_id, "curio.builtin/python-computation", "outputs",
+        session_id="mine", config=config,
+    )
+
+    assert started == [], "the run started its child"
+    assert result["stderr"] == f"This node's input could not be loaded: {KeyError(STORED_RASTER_BY_NAME)}"
+
+
+# ---------------------------------------------------------------------------
+# A value an input holds inline reaches the child as it came
+# ---------------------------------------------------------------------------
+
+def test_a_value_held_inline_with_a_lone_surrogate_reaches_the_child_as_it_came(workspace, scratch):
+    """A request's JSON can hold a lone surrogate, which UTF-8 cannot: the
+    element is staged all the same, and the child reads it as the in-process
+    path reads it (``stored_inputs.read_element``). A list keeps its items as
+    they came on both paths; a table cannot hold one on either."""
+    from utk_curio.sandbox.util.stored_inputs import read_element
+
+    name = "Caf" + chr(0xD800)
+    element = {"dataType": "list", "data": [name, "Bar"]}
+
+    spec = staging.stage_outputs_list([element], scratch)
+
+    [rebuilt] = child.rebuild_input(spec, scratch)
+    assert rebuilt == [name, "Bar"] == read_element(json.loads(json.dumps(element)))
+
+
+# ---------------------------------------------------------------------------
 # scratch -> store
 # ---------------------------------------------------------------------------
 

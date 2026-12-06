@@ -524,6 +524,19 @@ def rebuild_input(spec, scratch_dir):
             return read_stored(value)
         return read_stored(value, lambda index, _elem: rebuild_input(refs[index], scratch_dir))
 
+    if kind == "inline":
+        # An element an 'outputs' input holds itself, such as the envelope of
+        # a layer a Data Pool hands on, read as the in-process path reads it
+        # (worker._resolve_outputs_elem). Each Python node's raster in it
+        # names the file the parent staged it as (staging._stage_inline).
+        from utk_curio.sandbox.util.stored_inputs import python_rasters, read_element
+
+        with open(os.path.join(scratch_dir, spec["file"]), encoding="utf-8") as handle:
+            value = json.load(handle)
+        for envelope in python_rasters(value):
+            envelope["data"] = os.path.join(scratch_dir, envelope["data"])
+        return read_element(value)
+
     if kind == "dataframe":
         import pandas as pd
         from utk_curio.sandbox.util import codec

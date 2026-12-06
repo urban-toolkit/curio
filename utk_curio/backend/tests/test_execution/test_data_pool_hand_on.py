@@ -166,6 +166,42 @@ def test_an_input_that_names_no_type_is_read_by_its_reference():
     assert parse_input_ref({"filename": "art-1", "dataType": "outputs"}) == {"path": "art-1", "dataType": "file"}
 
 
+def test_a_blank_file_name_names_nothing_beside_a_path_that_names_the_input():
+    """The input is read by the name that is not blank, a bundle of a Data
+    Pool's layers too, whatever it holds inline. One that names nothing is
+    read as before."""
+    from utk_curio.backend.app.execution.node_exec import parse_input_ref
+
+    layers = [{"dataType": "geodataframe", "data": {"features": []}, "layerName": "roads"}]
+    for blank in ("", "  ", None):
+        assert parse_input_ref({"filename": blank, "path": "art-1", "dataType": "dataframe"}) == {
+            "path": "art-1", "dataType": "dataframe",
+        }, blank
+        assert parse_input_ref({"filename": blank, "path": "art-1", "dataType": "outputs", "data": layers}) == {
+            "path": "art-1", "dataType": "file",
+        }, blank
+    assert parse_input_ref({"filename": "", "dataType": "dataframe"}) == {"path": "", "dataType": "dataframe"}
+
+
+def test_a_layer_named_by_its_file_on_one_circle_of_several_is_read_by_that_name():
+    """A Data Pool of one layer read from one artifact names it by its
+    ``filename`` (``useTableData``), and a node with several inputs gets it
+    as an element of its bundle: read by that name, the output a run on the
+    server hands on through the pool, not as the rows the pool holds. An
+    element that names a ``path`` is read by it, and one that names nothing
+    is read as it is."""
+    from utk_curio.backend.app.execution.node_exec import parse_input_ref
+
+    pool = {"dataType": "geodataframe", "data": {"features": []}, "layerName": "roads", "filename": "art-1"}
+    named = {"path": "art-2", "filename": "art-3", "dataType": "dataframe"}
+    inline = {"dataType": "geodataframe", "data": {"features": []}, "layerName": "parks"}
+
+    assert parse_input_ref({"dataType": "outputs", "data": [pool, named, inline]}) == {
+        "path": [{"path": "art-1", "dataType": "geodataframe"}, named, inline],
+        "dataType": "outputs",
+    }
+
+
 def test_a_python_node_receives_through_a_data_pool_what_it_receives_without_one(store):
     for case in _cases():
         placeholder = case["handedOn"]["path"]

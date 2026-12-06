@@ -200,14 +200,33 @@ def input_identity(raw) -> dict:
     """What a step's key holds of its input: the names it reads and its data
     type, as the run reads them (``node_exec.parse_input_ref``), whichever
     shape the input came in. A play sends the canvas's reference, a run on
-    the server the engine's; the same input keys the same."""
+    the server the engine's; the same input keys the same. A node's several
+    inputs are keyed by each one's name in its place
+    (``node_exec.element_names``), so [x, y, x] and [x, y, y] key apart,
+    while its run is granted each name once (``node_exec.input_names``)."""
     from utk_curio.backend.app.execution import node_exec
 
     ref = node_exec.parse_input_ref(raw)
     path = ref["path"]
     if not isinstance(path, str):
-        path = node_exec.input_names(ref)
+        path = node_exec.element_names(ref)
     return {"path": path, "dataType": ref["dataType"]}
+
+
+def holds_inline(raw) -> bool:
+    """Whether *raw*, a step's input, is an ``outputs`` input that holds a
+    value of its own rather than naming a stored output: an element that is
+    no reference (``stored_inputs.is_ref``), such as a layer a Data Pool of
+    several sources hands on, or a ``data`` that is no list. A step's key
+    holds only the names its input reads (:func:`input_identity`), so no
+    output of a run of such an input is kept, and none is reused for it."""
+    from utk_curio.backend.app.execution import node_exec
+    from utk_curio.sandbox.util.stored_inputs import is_ref
+
+    ref = node_exec.parse_input_ref(raw)
+    if ref["dataType"] != "outputs":
+        return False
+    return not isinstance(ref["path"], list) or not all(is_ref(element) for element in ref["path"])
 
 
 def step_key(*, packages: str, node_type: str, engine: str, code: str, input_ref, input_slots, datasets) -> str:
