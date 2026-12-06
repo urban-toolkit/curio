@@ -144,7 +144,8 @@ def refuse_rasters_by_name(elements) -> None:
     wrapper's elements read from the store, holds a Python node's raster
     (:func:`python_rasters`) rather than naming an output (:func:`is_ref`).
     A raster held inline is read from the output its ``artifact`` names in a
-    request's list (``staging.stage_outputs_list``)."""
+    request's list (``staging.stage_outputs_list``, :func:`raster_from_output`).
+    :func:`read_stored` and ``runner._build_input_spec`` call it."""
     for item in elements:
         if not is_ref(item) and python_rasters(item):
             raise KeyError(STORED_RASTER_BY_NAME)
@@ -195,13 +196,17 @@ def read_element(item, *, raster_from=None):
 def read_stored(value, read_ref=None):
     """What an input whose output is stored as *value* reads as (see the
     module's docstring). *read_ref*, given for a node's one input, reads the
-    output an element of its wrapper names: ``read_ref(index, element)``."""
+    output an element of its wrapper names: ``read_ref(index, element)``. A
+    wrapper whose elements are read fails with :data:`STORED_RASTER_BY_NAME`
+    when one holds a Python node's raster by its name, before any is read
+    (:func:`refuse_rasters_by_name`)."""
     if is_frame_envelope(value):
         return read_element(value)
     if not is_outputs_wrapper(value):
         return value
     if read_ref is None and names_outputs(value):
         return value
+    refuse_rasters_by_name(value["data"])
     return [
         read_ref(index, item) if is_ref(item) else read_element(item)
         for index, item in enumerate(value["data"])
