@@ -7,9 +7,15 @@ parent waits on it forever. CI showed exactly that: an invocation that never
 returned, whose child was still a copy of pytest parked on a futex.
 
 So the child execs a fresh interpreter straight away, through subprocess's own C
-fork/exec path. That interpreter has one thread. It sets the rlimits, drops to a
-lesser account when asked and running as root, then execs the real command, so
-the command still starts bounded.
+fork/exec path. That interpreter has one thread. It sets the rlimits, switches
+to the account it is given when asked and started as uid 0, then execs the real
+command, so the command still starts bounded.
+
+The switch is checked: the command starts only once ``getresuid``,
+``getresgid`` and ``getgroups`` show the account's uid and gid and no
+supplementary group. A switch that fails, does not take, or names uid or gid 0
+ends the interpreter with exit 126 and one line on stderr, and the command
+never starts.
 """
 
 from __future__ import annotations
@@ -29,12 +35,22 @@ for key, value in spec.get("rlimits", []):
         pass
 drop = spec.get("drop")
 if drop and os.getuid() == 0:
+    uid, gid = drop
     try:
+        if uid == 0 or gid == 0:
+            raise OSError("a build never switches to uid 0 or gid 0")
         os.setgroups([])
-        os.setgid(drop[1])
-        os.setuid(drop[0])
-    except OSError:
-        pass
+        os.setgid(gid)
+        os.setuid(uid)
+        took = (os.getresuid(), os.getresgid(), os.getgroups())
+        if took != ((uid, uid, uid), (gid, gid, gid), []):
+            raise OSError("the switch did not take: uids %s, gids %s, groups %s" % took)
+    except Exception as exc:
+        sys.stderr.write(
+            "Curio did not start the build: it could not switch to its account, uid %s and gid %s (%s)\n"
+            % (uid, gid, getattr(exc, "strerror", None) or exc)
+        )
+        os._exit(126)
 argv = sys.argv[2:]
 try:
     os.execvp(argv[0], argv)
@@ -51,8 +67,10 @@ def bounded_argv(argv: Sequence[str], bounds: Mapping) -> list[str]:
 
     *bounds* holds ``rlimits``, a list of ``[resource.RLIMIT_*, value]`` set as
     both soft and hard limit, and optionally ``drop``, ``[uid, gid]`` to become
-    when the child runs as root. Limits are set first: as root they can be
-    raised as well as lowered, and after the drop only lowered.
+    when the child starts as uid 0. Limits are set first: as uid 0 they can be
+    raised as well as lowered, and after the drop only lowered. A drop that
+    fails, does not take, or names uid or gid 0 ends the child with exit 126
+    and one line on stderr before *argv* starts.
     """
     spec = {"rlimits": [[int(key), int(value)] for key, value in bounds.get("rlimits", [])]}
     drop = bounds.get("drop")
