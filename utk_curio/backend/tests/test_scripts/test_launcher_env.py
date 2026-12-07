@@ -1133,7 +1133,7 @@ def test_auto_on_a_deployment_that_cannot_isolate_refuses_to_start(monkeypatch):
 
 
 def test_a_test_rig_may_still_run_accounts_without_isolation(monkeypatch):
-    """The exemption, and the only one.
+    """One of two exemptions; an explicit ``CURIO_ISOLATION=off`` is the other.
 
     The e2e and stress harnesses boot ``--deploy`` to get the login page, on
     whatever machine the developer has, and create every account themselves.

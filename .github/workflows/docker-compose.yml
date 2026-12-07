@@ -883,11 +883,9 @@ jobs:
           # valid mode. Read from `compose config` rather than the file so an
           # override that drops the setting is caught too.
           #
-          # --deploy turns isolation on by itself, but only BEST-EFFORT: it
-          # declines rather than refusing to boot when the host cannot confine,
-          # which is what lets `curio.py start --deploy` work on a laptop. A
-          # deployment wants the opposite, so deploy.yml pins CURIO_ISOLATION
-          # explicitly and that pin is what this asserts.
+          # --deploy refuses to start where it cannot isolate, but
+          # CURIO_ISOLATION=off still turns isolation off; deploy.yml pins
+          # fork, and that pin is what this asserts.
           if ! echo "$config" | grep -qE '^ +CURIO_ISOLATION: "?fork"?$'; then
             echo "::error::docker-compose.deploy.yml no longer pins CURIO_ISOLATION=fork; the live instances could degrade to in-process execution instead of refusing to start" >&2
             echo "$config" | grep -A 30 'environment:' >&2
