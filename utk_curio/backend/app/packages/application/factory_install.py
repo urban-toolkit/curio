@@ -9,7 +9,6 @@ package of its own, a copy of that model (:func:`model_source_for_draft`).
 
 from __future__ import annotations
 
-import contextlib
 from pathlib import Path
 from typing import Callable
 
@@ -146,15 +145,19 @@ def _build_into(user_key: str, draft: dict, folder: Path) -> BuiltArchive:
 
 
 def build_draft_for_download(user_key: str, draft: dict) -> tuple[BuiltArchive, Callable[[], None]]:
-    """A draft's ``.curio.zip`` written to a file, and the call that removes
-    it, which the route makes once the response is sent."""
-    stack = contextlib.ExitStack()
-    folder = stack.enter_context(packages_store_install.staging_scratch(user_key))
+    """A draft's ``.curio.zip`` written to a file in a folder of its own
+    (``store_install.download_folder``), and the call that removes that
+    folder, which the route makes as soon as its response holds the file
+    open, and again when the response ends."""
+    folder, cleanup = packages_store_install.download_folder(user_key)
+    done = False
     try:
-        return _build_into(user_key, draft, folder), stack.close
-    except BaseException:
-        stack.close()
-        raise
+        built = _build_into(user_key, draft, folder)
+        done = True
+        return built, cleanup
+    finally:
+        if not done:
+            cleanup()
 
 
 def install_draft(user_key: str, draft: dict, *, replace: bool) -> tuple[BuiltArchive, InstallResult]:

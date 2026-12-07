@@ -452,6 +452,19 @@ def staging_scratch(user_key: str) -> Iterator[Path]:
         shutil.rmtree(folder, ignore_errors=True)
 
 
+def download_folder(user_key: str) -> tuple[Path, Callable[[], None]]:
+    """:func:`_new_staging_folder`, for an archive a download sends, and the
+    call that removes it and what it holds. That call may be made again: a
+    download makes it as soon as its response holds the archive open, and
+    again when the response ends (``sent_files.folder_removed_once_open``)."""
+    folder = _new_staging_folder(user_key)
+
+    def remove() -> None:
+        shutil.rmtree(folder, ignore_errors=True)
+
+    return folder, remove
+
+
 def _export_source(user_key: str, dir_name: str, catalog_root: Path | None) -> Path:
     target = package_dir(user_key, dir_name)
     if target.is_dir():
@@ -795,17 +808,14 @@ def remove_package(user_key: str, dir_name: str) -> None:
 
 
 def archive_file_for_download(user_key: str, dir_name: str) -> tuple[Path, Callable[[], None]]:
-    """The archive a download answers with, written to a file: the user's store
-    copy, else the committed catalog copy (the catalog page exports every row
-    it lists, #275). Returns the file and the call that removes it, which the
-    route makes once the response is sent. A package in neither place, or a
-    malformed name, is a 404: to the caller it is not there. A model
-    package's weights that cannot be had is a 502 saying why."""
-    folder = _new_staging_folder(user_key)
-
-    def cleanup() -> None:
-        shutil.rmtree(folder, ignore_errors=True)
-
+    """The archive a download answers with, written to a file in a folder of
+    its own (:func:`download_folder`): the user's store copy, else the
+    committed catalog copy (the catalog page exports every row it lists,
+    #275). Returns the file and the call that removes its folder, which the
+    route makes as soon as its response holds the file open. A package in
+    neither place, or a malformed name, is a 404: to the caller it is not
+    there. A model package's weights that cannot be had is a 502 saying why."""
+    folder, cleanup = download_folder(user_key)
     try:
         path = export_package_archive_to(
             user_key, dir_name, folder / "package.curio.zip",
