@@ -773,6 +773,67 @@ def test_a_removal_ends_once_a_reading_removes_nothing(tmp_path, monkeypatch):
     assert sorted(os.listdir(many)) == ["f0002"]
 
 
+def test_a_tree_is_linked_in_as_its_source_is_read(tmp_path, monkeypatch):
+    """A tree's files are given their second names as its source folder is
+    read, one entry at a time: the first is linked once at most two of the
+    many entries the source holds were read, and every one is."""
+    (tmp_path / "base").mkdir()
+    source = _many_files(tmp_path / "source", 40)
+    names = sorted(os.listdir(source))
+    pulled = Pulled(monkeypatch)
+    read_at_first_link = []
+    real_link_in = exec_folders.Folder.link_in
+
+    def link_in(folder, *args, **kwargs):
+        if not read_at_first_link:
+            read_at_first_link.append(pulled.of(names))
+        return real_link_in(folder, *args, **kwargs)
+
+    monkeypatch.setattr(exec_folders.Folder, "link_in", link_in)
+    with exec_folders.open_base(tmp_path / "base") as base, exec_folders.open_base(source) as files:
+        linked = base.link_tree_in(files, "tree")
+
+    assert linked
+    assert sorted(os.listdir(tmp_path / "base" / "tree")) == names
+    assert read_at_first_link and read_at_first_link[0] <= 2, (
+        f"the first file was linked once {read_at_first_link[:1]} of the 40 entries were read"
+    )
+
+
+def test_a_folder_copied_to_another_filesystem_is_copied_as_it_is_read(tmp_path, monkeypatch):
+    """A folder that cannot move to the target's filesystem is copied as it
+    is read, one entry at a time: its first file is copied once at most two
+    of the many entries it holds were read, and every one is."""
+    (tmp_path / "pip").mkdir()
+    package = _many_files(tmp_path / "pip" / "package", 40)
+    names = sorted(os.listdir(package))
+    pulled = Pulled(monkeypatch)
+    read_at_first_copy = []
+    real_copy_in = exec_folders.Folder.copy_in
+    real_rename_entry = exec_folders.Folder.rename_entry
+
+    def copy_in(folder, *args, **kwargs):
+        if not read_at_first_copy:
+            read_at_first_copy.append(pulled.of(names))
+        return real_copy_in(folder, *args, **kwargs)
+
+    def rename_entry(folder, name, into, new_name):
+        if into is not folder:
+            raise OSError(errno.EXDEV, "on another filesystem")
+        return real_rename_entry(folder, name, into, new_name)
+
+    monkeypatch.setattr(exec_folders.Folder, "copy_in", copy_in)
+    monkeypatch.setattr(exec_folders.Folder, "rename_entry", rename_entry)
+    with exec_folders.open_base(tmp_path / "pip") as source:
+        left = exec_folders.take_tree(source, tmp_path / "target")
+
+    assert left == []
+    assert sorted(os.listdir(tmp_path / "target" / "package")) == names
+    assert read_at_first_copy and read_at_first_copy[0] <= 2, (
+        f"the first file was copied once {read_at_first_copy[:1]} of the 40 entries were read"
+    )
+
+
 def test_a_link_is_made_in_the_folder_asked_for_in_place_of_nothing(tree):
     """A link is made in the folder it is asked for, under a plain name,
     never in place of what has that name, and leads where it was asked to."""
