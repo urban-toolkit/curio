@@ -34,6 +34,7 @@ it for the days a kept output lives when nothing ever named it
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import hashlib
 import os
@@ -355,7 +356,9 @@ def run_folders():
     that lead to it (:func:`derived_names`). Listed by descriptor, following
     no link (:func:`media_folder`), so a link where a folder belongs lists
     nothing of what it leads to; each is given as its folder is read, one
-    entry at a time (``exec_folders.Folder.folders``)."""
+    entry at a time (``exec_folders.Folder.folders``). Its caller may remove
+    the folder it was just given (the sweep); one a filesystem skips then is
+    found at the next sweep."""
     from utk_curio.sandbox.util.collections import KEPT_MEDIA, KEPT_NAME_RE
 
     for account in _accounts():
@@ -377,9 +380,10 @@ def forget_gone_runs_thumbnails() -> int:
     """Remove the thumbnails of every run's folder that is gone, in every
     account's media cache (``media-cache/<datasetId>/<name>/``,
     ``media.thumbnail``), however it went: the start's drop of the hosted
-    guests' folders, a dataflow's delete, a sweep. The folders still there
-    are those :func:`run_folders` lists. Returns how many folders of
-    thumbnails went."""
+    guests' folders, a dataflow's delete, a sweep. Each run's folder is
+    looked up by its name in the account's media folder (:func:`_runs_there`),
+    and no folder that holds runs' folders is listed. Returns how many
+    folders of thumbnails went."""
     import shutil
 
     from utk_curio.sandbox.util.collections import KEPT_NAME_RE
@@ -387,9 +391,6 @@ def forget_gone_runs_thumbnails() -> int:
     base = users_base()
     if not base.is_dir():
         return 0
-    live: dict = {}
-    for key, names in run_folders():
-        live.setdefault(key, set()).add(names[-1])
     gone = 0
     for account in base.iterdir():
         cache = account / "media-cache"
@@ -399,15 +400,47 @@ def forget_gone_runs_thumbnails() -> int:
             user_key_segment(account.name)
         except ValueError:
             continue  # no account's store
-        still = live.get(account.name, set())
+        thumbnails: dict = {}
         for dataset in cache.iterdir():
-            if not dataset.is_dir():
-                continue
-            for folder in dataset.iterdir():
-                if folder.is_dir() and KEPT_NAME_RE.match(folder.name) and folder.name not in still:
+            if dataset.is_dir():
+                for folder in dataset.iterdir():
+                    if folder.is_dir() and KEPT_NAME_RE.match(folder.name):
+                        thumbnails.setdefault(folder.name, []).append(folder)
+        there = _runs_there(account.name, set(thumbnails))
+        for name, folders in thumbnails.items():
+            if name not in there:
+                for folder in folders:
                     shutil.rmtree(folder, ignore_errors=True)
                     gone += 1
     return gone
+
+
+def _runs_there(account: str, names: set) -> set:
+    """Those of the runs' folders *names* (:func:`kept_media_name`) that are
+    in the media folder of the account whose storage key is *account*, the
+    account's own or a hosted guest's (:func:`derived_root`): each looked up
+    by its name (``exec_folders.Folder.stat_entry``), by descriptor,
+    following no link (:func:`media_folder`). The guests' folders are read
+    one entry at a time, and only while a name is not found."""
+    from utk_curio.sandbox.util.collections import KEPT_MEDIA
+
+    found: set = set()
+    media = _open_media(account) if names else None
+    if media is None:
+        return found
+    with media, contextlib.closing(_open_homes(media)) as homes:
+        for home in homes:
+            runs = _folder_of(media, [*home, KEPT_MEDIA])
+            if runs is None:
+                continue
+            with runs:
+                for name in names - found:
+                    status = runs.stat_entry(name)
+                    if status is not None and stat.S_ISDIR(status.st_mode):
+                        found.add(name)
+            if found == names:
+                break
+    return found
 
 
 #: The most entries the size or the last write of one run's folder reads
