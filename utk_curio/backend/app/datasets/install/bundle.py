@@ -153,7 +153,7 @@ def _resolve_artifact_source(art_id: str, kind: str, value_str: str | None) -> P
     # part's data (#180). Kept in step with ``PATH_BEARING_KINDS``' other reader,
     # ``output_paths._resolve_duckdb_artifact_path``.
     if value_str and kind in PATH_BEARING_KINDS:
-        from utk_curio.backend.app.projects.storage import _launch_dir
+        from utk_curio.backend.app.common.user_storage import launch_dir as _launch_dir
         from utk_curio.backend.app.datasets.infrastructure.output_paths import _shared_data_dir
 
         shared = _shared_data_dir()

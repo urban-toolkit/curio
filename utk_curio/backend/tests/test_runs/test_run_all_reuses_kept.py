@@ -339,9 +339,11 @@ def _made_at(entries) -> dict:
 
 
 def _folders() -> set:
+    """Every run's folder there is, as the sweep lists them: its account and
+    where it is in that account's media folder."""
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
 
-    return {str(folder) for _account, folder in media_dirs.run_folders()}
+    return set(media_dirs.run_folders())
 
 
 def _open(client, token, project_id, *, shared=False) -> dict:

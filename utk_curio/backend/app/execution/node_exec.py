@@ -926,7 +926,6 @@ def _keep_run_output(user, run: NodeRun, kept_run: _KeptRun, output, *,
     run's own folder, *media_dir*, whose files count in its size, and the
     folders the outputs it read name (*names*, the saved ones among them
     *saved*, ``kept.folders_named_by``), since its rows may hand on theirs."""
-    from utk_curio.backend.app.discovery.infrastructure import media_dirs
     from utk_curio.backend.app.runs import kept
 
     if not (isinstance(output, dict) and output.get("path")):
@@ -943,11 +942,28 @@ def _keep_run_output(user, run: NodeRun, kept_run: _KeptRun, output, *,
             kept_on, run.node_id, key, kept_run.session_id, output,
             private_to=private_to, made_by=kept_run.made_by,
             media_folders=kept.folders_named_by(kept_on, names, saved=saved),
-            media_bytes=media_dirs.folder_bytes(media_dir),
+            media_bytes=_run_folder_bytes(user, run, media_dir),
         )
     except Exception as e:  # noqa: BLE001 - the run's reply goes out either way
         print(f"[node_exec] could not keep the output of node {run.node_id}: "
               f"{e.__class__.__name__}: {e}", flush=True)
+
+
+def _run_folder_bytes(user, run: NodeRun, media_dir: str | None) -> int | None:
+    """The bytes of the files a run derived in its own folder, *media_dir*,
+    reached by its names in the media folder it was made in
+    (``exec_collections.media_dir_for``, ``media_dirs.kept_bytes``): 0 for
+    a run with no such folder, a JavaScript run's."""
+    from utk_curio.backend.app.discovery.application.exec_collections import run_visitor
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+    from utk_curio.sandbox.util.collections import kept_of
+
+    name = kept_of(media_dir)
+    if name is None:
+        return 0
+    user_key = exec_user_key(user)
+    visitor = run_visitor(user_key, viewers_step=run.kept_media is not None)
+    return media_dirs.kept_bytes(user_key, media_dirs.derived_names(visitor, kept=name))
 
 
 @dataclass(frozen=True)

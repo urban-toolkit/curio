@@ -90,9 +90,11 @@ class TestPayload:
 
 
 class TestResilience:
-    def test_a_missing_area_is_zero_rather_than_an_error(self, client, state_root):
+    def test_a_missing_area_is_zero_rather_than_an_error(self, client, state_root, monkeypatch):
         # No exec-overlays directory exists unless isolation ran. That is the
-        # ordinary case on a laptop, not a failure.
+        # ordinary case on a laptop, not a failure. It is beside the shared
+        # data folder, here a fresh one.
+        monkeypatch.setenv("CURIO_SHARED_DATA", str(state_root / "data"))
         storage.reset()
 
         body = client.get("/api/monitor/storage").get_json()
@@ -124,6 +126,27 @@ class TestResilience:
 
         body = client.get("/api/monitor/storage").get_json()
         assert body["truncated"] is True
+
+    def test_a_store_deeper_than_the_walk_goes_leaves_the_others_counted(self, client, state_root):
+        """A store whose file lies deeper than a walk goes
+        (``exec_folders.DEPTH``) is counted as far as the walk goes, and
+        spends none of the budget the stores share: the walk is not cut
+        short, and every other store counts whole."""
+        from utk_curio.sandbox.isolation import exec_folders
+
+        deepest = (state_root / "users" / "deep").joinpath(*["d"] * (exec_folders.DEPTH + 2))
+        deepest.mkdir(parents=True)
+        (deepest / "far.bin").write_bytes(b"x" * 10)
+        for name in ("alice", "bob", "zed"):
+            store = state_root / "users" / name
+            store.mkdir(parents=True)
+            (store / "data.bin").write_bytes(b"x" * 2048)
+        storage.reset()
+
+        body = client.get("/api/monitor/storage").get_json()
+        assert body["truncated"] is False
+        assert body["userStores"]["count"] == 4
+        assert body["userStores"]["totalBytes"] >= 3 * 2048
 
 
 class TestLinkedFiles:
@@ -159,6 +182,136 @@ class TestLinkedFiles:
         rows = {row["area"]: row for row in body["breakdown"]}
         assert (rows["users"]["bytes"], rows["users"]["files"]) == (4096, 1)
         assert body["userStores"]["totalBytes"] == 4096
+
+
+class TestWhereTheAreasAre:
+    """Each area is measured where the rest of Curio reads it: the shared
+    data folder named from the launch folder, ``exec-scratch`` and the
+    accounts' node libraries (``exec-overlays``) beside it."""
+
+    def test_a_relative_shared_data_folder_is_read_from_the_launch_folder(
+        self, client, state_root, tmp_path, monkeypatch,
+    ):
+        """A relative ``CURIO_SHARED_DATA`` names a folder of the launch
+        folder (``CURIO_LAUNCH_CWD``), whatever the backend's working folder:
+        the tab measures that folder and the ``exec-scratch`` beside it, and
+        nothing of the working folder's folders of the same names."""
+        launch = tmp_path / "launch"
+        (launch / "shared" / "data" / "artifacts").mkdir(parents=True)
+        (launch / "shared" / "data" / "artifacts" / "a.parquet").write_bytes(b"x" * 300)
+        (launch / "shared" / "exec-scratch" / "users" / "7").mkdir(parents=True)
+        (launch / "shared" / "exec-scratch" / "users" / "7" / "f.bin").write_bytes(b"y" * 70)
+        working = tmp_path / "working"
+        (working / "shared" / "data").mkdir(parents=True)
+        (working / "shared" / "data" / "w.bin").write_bytes(b"z" * 5)
+        (working / "shared" / "exec-scratch").mkdir()
+        (working / "shared" / "exec-scratch" / "w.bin").write_bytes(b"z" * 5)
+        monkeypatch.setenv("CURIO_LAUNCH_CWD", str(launch))
+        monkeypatch.setenv("CURIO_SHARED_DATA", os.path.join("shared", "data"))
+        monkeypatch.chdir(working)
+        storage.reset()
+
+        body = client.get("/api/monitor/storage").get_json()
+
+        rows = {row["area"]: row for row in body["breakdown"]}
+        assert (rows["data"]["bytes"], rows["data"]["files"]) == (300, 1), rows["data"]
+        assert (rows["exec-scratch"]["bytes"], rows["exec-scratch"]["files"]) == (70, 1), rows["exec-scratch"]
+
+    def test_the_node_libraries_beside_a_shared_data_folder_outside_the_curio_folder_are_measured(
+        self, client, state_root, tmp_path, monkeypatch,
+    ):
+        """The accounts' node libraries (``exec-overlays``) are beside the
+        shared data folder, wherever it is: with the shared data folder
+        outside the Curio folder, the tab measures the libraries beside it,
+        and nothing of a folder of that name in the Curio folder."""
+        data = tmp_path / "elsewhere" / "data"
+        data.mkdir(parents=True)
+        library = tmp_path / "elsewhere" / "exec-overlays" / "users" / "7" / "lib"
+        library.mkdir(parents=True)
+        (library / "module.py").write_bytes(b"x" * 120)
+        (state_root / "exec-overlays").mkdir()
+        (state_root / "exec-overlays" / "other.bin").write_bytes(b"y" * 9)
+        monkeypatch.setenv("CURIO_SHARED_DATA", str(data))
+        storage.reset()
+
+        body = client.get("/api/monitor/storage").get_json()
+
+        rows = {row["area"]: row for row in body["breakdown"]}
+        assert (rows["exec-overlays"]["bytes"], rows["exec-overlays"]["files"]) == (120, 1), rows["exec-overlays"]
+
+
+class TestFoldersReplacedByLinks:
+    """What node code writes can change while the walk reads it."""
+
+    def test_the_storage_tab_walks_no_link_into_another_folder(self, client, state_root, tmp_path, monkeypatch):
+        """A folder replaced by a link right after the folder that holds it is
+        listed is not walked: the files of the folder the link leads to count
+        nothing."""
+        data = tmp_path / "shared" / "data"
+        data.mkdir(parents=True)
+        monkeypatch.setenv("CURIO_SHARED_DATA", str(data))
+        runs = tmp_path / "shared" / "exec-scratch" / "users" / "7" / "media" / "kept"
+        run = runs / ("k" + "0" * 31 + "2")
+        run.mkdir(parents=True)
+        (run / "frame.png").write_bytes(b"x" * 10)
+        other = tmp_path / "other"
+        other.mkdir()
+        (other / "big.bin").write_bytes(b"y" * 4096)
+        _replace_after_listing(monkeypatch, runs, run, other)
+        storage.reset()
+
+        body = client.get("/api/monitor/storage").get_json()
+
+        rows = {row["area"]: row for row in body["breakdown"]}
+        assert (rows["exec-scratch"]["bytes"], rows["exec-scratch"]["files"]) == (0, 0), (
+            "the walk counted the files of a folder a link leads to"
+        )
+
+
+class _Listed:
+    """What ``os.scandir`` listed of a folder, read in full before the
+    folder changed."""
+
+    def __init__(self, entries):
+        self._entries = entries
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        return None
+
+    def __iter__(self):
+        return iter(self._entries)
+
+    def close(self):
+        return None
+
+
+def _replace_after_listing(monkeypatch, parent, folder, to):
+    """Each ``os.scandir`` of the folder *parent*, by path or by descriptor,
+    read in full, and then, once, its folder *folder* replaced by a link to
+    the folder *to*."""
+    real_scandir, real_stat, real_fstat = os.scandir, os.stat, os.fstat
+    held = real_stat(parent)
+    done = []
+
+    def scandir(path="."):
+        listing = real_scandir(path)
+        try:
+            status = real_fstat(path) if isinstance(path, int) else real_stat(path)
+        except (OSError, TypeError, ValueError):
+            return listing
+        if done or (status.st_dev, status.st_ino) != (held.st_dev, held.st_ino):
+            return listing
+        with listing:
+            entries = list(listing)
+        os.rename(folder, folder.with_name("moved"))
+        os.symlink(to, folder, target_is_directory=True)
+        done.append(folder)
+        return _Listed(entries)
+
+    monkeypatch.setattr(os, "scandir", scandir)
 
 
 def _fake_walk():

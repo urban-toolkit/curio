@@ -1,7 +1,8 @@
 """A link in an account's media folder, or where it belongs, is not
 followed: the server makes and fills the folders in it, and hands what it
 puts there to the execution account, without following one. A file there is
-served and drawn only as the file that was found and checked, opened once."""
+served and drawn only as the file that was found and checked, opened once.
+Its cached files are counted and sized within a budget of entries."""
 
 from __future__ import annotations
 
@@ -411,3 +412,88 @@ def test_a_served_file_answers_a_range_and_a_matching_etag(confined, client, use
     assert (again.status_code, again.data) == (304, b"")
     assert (seek.status_code, seek.data) == (206, body[tail:])
     assert seek.headers.get("Content-Range") == f"bytes {tail}-{len(body) - 1}/{len(body)}"
+
+
+def test_a_caches_size_counts_no_file_a_link_leads_to(confined, tmp_path):
+    """A collection's cached files, and all of an account's, are counted and
+    sized from the regular files of its own media folder: a link in a
+    collection's folder, or in place of one, counts nothing of what it leads
+    to."""
+    from utk_curio.backend.app.discovery.application import cache_collection
+
+    folder = elsewhere(tmp_path)
+    cached = _media() / "objects" / COLLECTION
+    cached.mkdir(parents=True)
+    (cached / "a.png").write_bytes(b"cached")
+    (cached / "b.png").symlink_to(folder / "file")
+    _a_link_at(("media", "objects", "imported.x0123456789ac"), folder)
+
+    assert cache_collection.cached_count(KEY, COLLECTION) == (1, len(b"cached"))
+    assert cache_collection.cached_count(KEY, "imported.x0123456789ac") == (0, 0)
+    assert cache_collection.used_bytes(KEY) == len(b"cached")
+
+
+#: The files a collection's folder holds in the tests of a read's budget, and
+#: the budget those tests give it, in entries.
+FILES = [f"{index:04d}.png" for index in range(30)]
+BUDGET = 10
+
+
+def _many_cached():
+    """The collection's folder, holding each of :data:`FILES`."""
+    cached = _media() / "objects" / COLLECTION
+    cached.mkdir(parents=True)
+    for name in FILES:
+        (cached / name).write_bytes(b"cached")
+    return cached
+
+
+def test_a_cache_its_size_does_not_read_whole_takes_no_more_files(confined, monkeypatch):
+    """An account's cached files are sized within a budget of entries: a
+    cache holding more reads as full, so a cache or an add that asks for
+    room is refused, once the budget's entries and one more were read."""
+    from utk_curio.backend.app.discovery.application import cache_collection
+    from utk_curio.backend.app.discovery.domain.errors import DownloadTooLarge
+
+    _many_cached()
+    monkeypatch.setattr(cache_collection, "CACHED_ENTRIES", BUDGET)
+    pulled = folder_links.Pulled(monkeypatch)
+
+    with pytest.raises(DownloadTooLarge):
+        cache_collection.check_room(KEY, 1)
+
+    read = pulled.of(FILES)
+    assert read <= BUDGET + 1, f"the cache's size read {read} of its {len(FILES)} files"
+
+
+def test_a_collections_cached_files_are_counted_within_a_budget(confined, monkeypatch):
+    """A collection's cached files are counted within a budget of entries:
+    of a folder holding more, the count and the bytes are those of the files
+    its budget's entries hold, once those and one more were read."""
+    from utk_curio.backend.app.discovery.application import cache_collection
+
+    _many_cached()
+    monkeypatch.setattr(cache_collection, "CACHED_ENTRIES", BUDGET)
+    pulled = folder_links.Pulled(monkeypatch)
+
+    counted = cache_collection.cached_count(KEY, COLLECTION)
+
+    read = pulled.of(FILES)
+    assert read <= BUDGET + 1, f"the count read {read} of the collection's {len(FILES)} files"
+    assert counted == (BUDGET, BUDGET * len(b"cached"))
+
+
+def test_cached_files_deeper_than_a_walk_goes_are_not_left_out_of_the_caches_size(confined, monkeypatch):
+    """Cached files that lie 66 folders down, deeper than a walk goes
+    (``exec_folders.DEPTH``), are not left out of the account's cache's size:
+    a cache or an add that asks for room past them is refused."""
+    from utk_curio.backend.app.discovery.application import cache_collection
+    from utk_curio.backend.app.discovery.domain.errors import DownloadTooLarge
+
+    deepest = (_media() / "objects" / COLLECTION).joinpath(*["d"] * 66)
+    deepest.mkdir(parents=True)
+    (deepest / "0.png").write_bytes(b"x" * 64)
+    monkeypatch.setenv(cache_collection.ENV_CAP, repr(32 / 1024**3))
+
+    with pytest.raises(DownloadTooLarge):
+        cache_collection.check_room(KEY, 1)

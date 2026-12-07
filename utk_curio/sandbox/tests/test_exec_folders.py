@@ -14,6 +14,7 @@ import stat
 
 import pytest
 
+from utk_curio.backend.tests._support.folder_links import Pulled
 from utk_curio.sandbox.isolation import exec_folders
 
 from .test_isolation_staging import _on_a_thread
@@ -316,6 +317,21 @@ def test_a_folder_made_with_no_mode_is_0755_whatever_the_creation_mask(tmp_path,
     assert stat.S_IMODE(os.stat(tmp_path / "made" / "new").st_mode) == 0o755
 
 
+@pytest.mark.parametrize("mask", [0o000, 0o277], ids=["umask-000", "umask-277"])
+def test_a_new_folder_for_a_run_is_0700_whatever_the_creation_mask(tmp_path, mask):
+    """A new folder for a run, its scratch folder, Node's home or pip's
+    folder, is ``0700`` whatever the creation mask, so the account it is
+    made for can write in it."""
+    previous = os.umask(mask)
+    try:
+        folder, path = exec_folders.new_folder(tmp_path / "base", "run-")
+        folder.close()
+    finally:
+        os.umask(previous)
+
+    assert stat.S_IMODE(os.stat(path).st_mode) == 0o700
+
+
 def test_a_folder_made_for_an_account_gets_its_mode_before_it_is_handed_over(tmp_path, monkeypatch):
     """A folder the module makes and hands to an account is given its mode
     while it is still this process's, then handed over, so setting the mode
@@ -537,3 +553,404 @@ def test_every_operation_works_by_path_where_there_are_no_descriptor_calls(tree,
     with exec_folders.open_base(tree / "base") as base, base.reach(["a", "b"]) as folder:
         assert (base.fd, folder.fd) == (None, None)
         BY_PATH[operation](folder, tree)
+
+
+# -- what a folder holds, and the folders and paths made for runs -------------
+
+
+def test_the_folders_in_a_folder_are_listed_and_a_link_is_not(tree):
+    """The folders in a folder are listed by name: a link to a folder, a
+    file and a named pipe are not, and nothing is opened or waited on. A
+    folder that is not there, a file, and a folder whose way is open to the
+    execution account asked for list none."""
+    base = tree / "base"
+    (base / "c").mkdir()
+    (base / "to-folder").symlink_to(tree / "canary", target_is_directory=True)
+    (base / "file.txt").write_text("file", encoding="utf-8")
+    os.mkfifo(base / "pipe")
+
+    outcome, opened = _on_a_thread(lambda: exec_folders.folders_in(base), str(base / "pipe"), seconds=10.0)
+
+    assert outcome == {"returned": ["a", "c"]}
+    assert not opened
+    assert exec_folders.folders_in(tree / "not-there") == []
+    assert exec_folders.folders_in(tree / "server.txt") == []
+    assert exec_folders.folders_in(base, account=os.stat(base).st_uid) == []
+
+
+def _walked(folder, **options):
+    """``{names: kind}`` of what a walk of *folder* gives."""
+    return {names: stat.S_IFMT(status.st_mode) for names, status in exec_folders.walk(folder, **options)}
+
+
+def test_a_walk_gives_folders_and_regular_files_and_follows_no_link(tree):
+    """A walk gives the folder itself, then each folder and regular file
+    below it, read without following a link: a link to a folder or to a
+    file and a named pipe are left out, with nothing of what a link leads
+    to, and nothing is opened or waited on."""
+    base = tree / "base"
+    (base / "a" / "to-folder").symlink_to(tree / "canary", target_is_directory=True)
+    (base / "a" / "to-file").symlink_to(tree.joinpath(*CANARY_FILE))
+    os.mkfifo(base / "a" / "pipe")
+
+    def walk():
+        with exec_folders.open_base(base) as folder:
+            return _walked(folder)
+
+    outcome, opened = _on_a_thread(walk, str(base / "a" / "pipe"), seconds=10.0)
+
+    assert outcome == {"returned": {
+        (): stat.S_IFDIR, ("a",): stat.S_IFDIR, ("a", "b"): stat.S_IFDIR, ("a", "b", "f.txt"): stat.S_IFREG,
+    }}
+    assert not opened
+
+
+def _replace_b_with_a_link(tree):
+    """The folder ``base/a/b`` moved out of ``a`` and a link to the test
+    folder's ``a/b`` put in its place, once."""
+    if not os.path.islink(tree / "base" / "a" / "b"):
+        os.rename(tree / "base" / "a" / "b", tree / "moved-b")
+        os.symlink(tree / "canary" / "a" / "b", tree / "base" / "a" / "b", target_is_directory=True)
+
+
+def test_a_walk_leaves_out_a_folder_replaced_by_a_link_after_it_was_listed(tree, monkeypatch):
+    """A folder replaced by a link between the listing of the folder that
+    holds it and the walk into it is left out, with what the link leads to."""
+    listed = exec_folders.Folder.scan
+
+    def scan(folder):
+        for entry in listed(folder):
+            if entry.name == "b":
+                _replace_b_with_a_link(tree)
+            yield entry
+
+    monkeypatch.setattr(exec_folders.Folder, "scan", scan)
+    with exec_folders.open_base(tree / "base") as folder:
+        walked = _walked(folder)
+
+    assert walked == {(): stat.S_IFDIR, ("a",): stat.S_IFDIR}
+
+
+def test_a_walk_leaves_out_a_folder_replaced_by_a_link_after_its_status_was_read(tree, monkeypatch):
+    """A folder replaced by a link between the read of its status, which
+    says folder, and the walk's open of it is left out, with what the link
+    leads to."""
+    opened = exec_folders.Folder.child
+
+    def child(folder, name, **options):
+        if name == "b":
+            _replace_b_with_a_link(tree)
+        return opened(folder, name, **options)
+
+    monkeypatch.setattr(exec_folders.Folder, "child", child)
+    with exec_folders.open_base(tree / "base") as folder:
+        walked = _walked(folder)
+
+    assert walked == {(): stat.S_IFDIR, ("a",): stat.S_IFDIR}
+
+
+def test_a_walk_gives_a_folders_status_as_it_opened_it(tree, monkeypatch):
+    """A walk gives each folder's status from the folder it opened: a folder
+    put in place of another between the listing and the open is given with
+    its own status, never the one its name had when it was listed."""
+    opened = exec_folders.Folder.child
+
+    def child(folder, name, **options):
+        if name == "b" and not os.path.lexists(tree / "moved-b"):
+            os.rename(tree / "base" / "a" / "b", tree / "moved-b")
+            (tree / "base" / "a" / "b").mkdir()
+        return opened(folder, name, **options)
+
+    monkeypatch.setattr(exec_folders.Folder, "child", child)
+    with exec_folders.open_base(tree / "base") as folder:
+        given = dict(exec_folders.walk(folder))
+    put_in, moved = os.lstat(tree / "base" / "a" / "b"), os.lstat(tree / "moved-b")
+
+    assert given[("a", "b")].st_ino == put_in.st_ino != moved.st_ino
+    assert ("a", "b", "f.txt") not in given, "the walk read the folder it did not open"
+
+
+def test_a_walk_ends_once_its_budget_is_spent(tree):
+    """A walk counts each entry it looks at against its budget, which walks
+    may share, and ends once the budget is spent."""
+    budget = [2]
+    with exec_folders.open_base(tree / "base") as folder:
+        first = list(_walked(folder, budget=budget))
+        second = list(_walked(folder, budget=budget))
+
+    assert first == [(), ("a",), ("a", "b")]
+    assert budget[0] < 0
+    assert second == [()]
+
+
+def _many_files(folder, count):
+    """*folder* made, holding *count* empty files."""
+    folder.mkdir()
+    for index in range(count):
+        (folder / f"f{index:04d}").write_bytes(b"")
+    return folder
+
+
+def test_a_walk_reads_at_most_one_entry_past_its_budget(tmp_path, monkeypatch):
+    """A walk reads a folder one entry at a time and ends once its budget is
+    spent: of a folder of many more files than its budget, it reads the
+    entries its budget counts and one more, never the whole folder."""
+    many = _many_files(tmp_path / "many", 200)
+    read = Pulled(monkeypatch).names
+    budget = [10]
+
+    with exec_folders.open_base(many) as folder:
+        walked = list(_walked(folder, budget=budget))
+
+    assert len(read) <= 11, f"a walk with a budget of 10 read {len(read)} entries"
+    assert len(walked) == 11, "the walk gives the folder and the ten files its budget counts"
+    assert budget[0] < 0
+
+
+def test_a_walk_with_a_spent_budget_lists_nothing(tmp_path, monkeypatch):
+    """A walk whose budget is spent before it starts gives the folder
+    itself and reads no entry of it."""
+    many = _many_files(tmp_path / "many", 50)
+    read = Pulled(monkeypatch).names
+
+    with exec_folders.open_base(many) as folder:
+        walked = list(_walked(folder, budget=[-1]))
+
+    assert walked == [()]
+    assert read == [], f"a walk with a spent budget read {len(read)} entries"
+
+
+def test_a_folder_deeper_than_a_walk_goes_spends_the_budget_only_when_asked(tmp_path):
+    """A walk opens no folder more than ``DEPTH`` folders below its base:
+    such a folder is left out, with what is in it, and the walk's budget,
+    which walks may share, is spent only by the entries read. Asked to
+    (``too_deep_spends``), the walk spends its budget at the first such
+    folder and ends, so its caller knows it did not read the whole."""
+    base = tmp_path / "base"
+    deepest = base.joinpath(*["d"] * (exec_folders.DEPTH + 2))
+    deepest.mkdir(parents=True)
+    (deepest / "f.txt").write_bytes(b"far")
+    shared, spent = [1000], [1000]
+
+    with exec_folders.open_base(base) as folder:
+        left_out = _walked(folder, budget=shared)
+        _walked(folder, budget=spent, too_deep_spends=True)
+
+    assert max(len(names) for names in left_out) == exec_folders.DEPTH
+    assert shared[0] >= 0, "a folder deeper than a walk goes spent a budget walks may share"
+    assert spent[0] < 0, "a folder deeper than a walk goes left unspent a budget the walk was asked to spend"
+
+
+def test_a_folder_is_removed_one_entry_at_a_time_as_it_is_read(tmp_path, monkeypatch):
+    """A folder's removal reads it one entry at a time and removes each entry
+    as it reads it: the first goes once at most two of the many entries it
+    holds were read, and every one goes, with the folder."""
+    (tmp_path / "base").mkdir()
+    many = _many_files(tmp_path / "base" / "many", 40)
+    read = Pulled(monkeypatch).names
+    read_at_first_unlink = []
+    real_unlink = os.unlink
+
+    def unlink(*args, **kwargs):
+        if not read_at_first_unlink:
+            read_at_first_unlink.append(len(read))
+        return real_unlink(*args, **kwargs)
+
+    monkeypatch.setattr(os, "unlink", unlink)
+    with exec_folders.open_base(tmp_path / "base") as base:
+        base.remove("many")
+
+    assert not os.path.lexists(many), "the removal left the folder"
+    assert read_at_first_unlink and read_at_first_unlink[0] <= 2, (
+        f"the first entry went once {read_at_first_unlink[:1]} of the 40 entries were read"
+    )
+
+
+def test_a_removal_reads_the_folder_again_for_an_entry_a_reading_skipped(tmp_path, monkeypatch):
+    """A folder's removal reads it again once it is read through, until a
+    reading removes nothing: an entry the first reading skips while the
+    others go is removed by the next, and the folder goes."""
+    (tmp_path / "base").mkdir()
+    many = _many_files(tmp_path / "base" / "many", 10)
+    listed = exec_folders.Folder.scan
+    readings = []
+
+    def scan(folder):
+        readings.append(folder.path)
+        for entry in listed(folder):
+            if len(readings) == 1 and entry.name == "f0003":
+                continue  # the first reading skips it
+            yield entry
+
+    monkeypatch.setattr(exec_folders.Folder, "scan", scan)
+    with exec_folders.open_base(tmp_path / "base") as base:
+        base.remove("many")
+
+    assert not os.path.lexists(many), "the removal left an entry its first reading skipped"
+    assert len(readings) >= 2
+
+
+def test_a_removal_ends_once_a_reading_removes_nothing(tmp_path, monkeypatch):
+    """What cannot be removed stays, with the folder that holds it, and the
+    removal ends once a reading of that folder removes nothing: everything
+    else goes."""
+    (tmp_path / "base").mkdir()
+    many = _many_files(tmp_path / "base" / "many", 5)
+    real_unlink = os.unlink
+
+    def unlink(path, *args, **kwargs):
+        if os.fspath(path) == "f0002":
+            raise PermissionError(errno.EPERM, "it stays")
+        return real_unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "unlink", unlink)
+
+    def remove():
+        with exec_folders.open_base(tmp_path / "base") as base:
+            return base.remove("many")
+
+    outcome = _on_a_thread(remove, str(tmp_path / "no-pipe"), seconds=10.0)[0]
+
+    assert outcome == {"returned": False}, "the removal did not end, or said it removed the folder"
+    assert sorted(os.listdir(many)) == ["f0002"]
+
+
+def test_a_tree_is_linked_in_as_its_source_is_read(tmp_path, monkeypatch):
+    """A tree's files are given their second names as its source folder is
+    read, one entry at a time: the first is linked once at most two of the
+    many entries the source holds were read, and every one is."""
+    (tmp_path / "base").mkdir()
+    source = _many_files(tmp_path / "source", 40)
+    names = sorted(os.listdir(source))
+    pulled = Pulled(monkeypatch)
+    read_at_first_link = []
+    real_link_in = exec_folders.Folder.link_in
+
+    def link_in(folder, *args, **kwargs):
+        if not read_at_first_link:
+            read_at_first_link.append(pulled.of(names))
+        return real_link_in(folder, *args, **kwargs)
+
+    monkeypatch.setattr(exec_folders.Folder, "link_in", link_in)
+    with exec_folders.open_base(tmp_path / "base") as base, exec_folders.open_base(source) as files:
+        linked = base.link_tree_in(files, "tree")
+
+    assert linked
+    assert sorted(os.listdir(tmp_path / "base" / "tree")) == names
+    assert read_at_first_link and read_at_first_link[0] <= 2, (
+        f"the first file was linked once {read_at_first_link[:1]} of the 40 entries were read"
+    )
+
+
+def test_a_folder_copied_to_another_filesystem_is_copied_as_it_is_read(tmp_path, monkeypatch):
+    """A folder that cannot move to the target's filesystem is copied as it
+    is read, one entry at a time: its first file is copied once at most two
+    of the many entries it holds were read, and every one is."""
+    (tmp_path / "pip").mkdir()
+    package = _many_files(tmp_path / "pip" / "package", 40)
+    names = sorted(os.listdir(package))
+    pulled = Pulled(monkeypatch)
+    read_at_first_copy = []
+    real_copy_in = exec_folders.Folder.copy_in
+    real_rename_entry = exec_folders.Folder.rename_entry
+
+    def copy_in(folder, *args, **kwargs):
+        if not read_at_first_copy:
+            read_at_first_copy.append(pulled.of(names))
+        return real_copy_in(folder, *args, **kwargs)
+
+    def rename_entry(folder, name, into, new_name):
+        if into is not folder:
+            raise OSError(errno.EXDEV, "on another filesystem")
+        return real_rename_entry(folder, name, into, new_name)
+
+    monkeypatch.setattr(exec_folders.Folder, "copy_in", copy_in)
+    monkeypatch.setattr(exec_folders.Folder, "rename_entry", rename_entry)
+    with exec_folders.open_base(tmp_path / "pip") as source:
+        left = exec_folders.take_tree(source, tmp_path / "target")
+
+    assert left == []
+    assert sorted(os.listdir(tmp_path / "target" / "package")) == names
+    assert read_at_first_copy and read_at_first_copy[0] <= 2, (
+        f"the first file was copied once {read_at_first_copy[:1]} of the 40 entries were read"
+    )
+
+
+def test_a_link_is_made_in_the_folder_asked_for_in_place_of_nothing(tree):
+    """A link is made in the folder it is asked for, under a plain name,
+    never in place of what has that name, and leads where it was asked to."""
+    target = str(tree / "source" / "s.txt")
+    with exec_folders.open_base(tree / "base") as base, base.reach(["a", "b"]) as folder:
+        exec_folders.make_link(folder, "s.txt", target)
+        with pytest.raises(FileExistsError):
+            exec_folders.make_link(folder, "f.txt", target)
+        with pytest.raises(exec_folders.LinkRefused):
+            exec_folders.make_link(folder, "../s.txt", target)
+
+    assert os.readlink(tree / "base" / "a" / "b" / "s.txt") == target
+    assert (tree / "base" / "a" / "b" / "f.txt").read_text(encoding="utf-8") == "kept"
+    assert not os.path.lexists(tree / "base" / "a" / "s.txt")
+
+
+def test_a_runs_scratch_folder_is_a_new_closed_folder_beside_the_work_folders(tmp_path):
+    """Each run's scratch folder is a new, empty folder beside the accounts'
+    work folders, 0700, never one that was there."""
+    from utk_curio.sandbox.isolation import supervisor
+
+    shared = tmp_path / ".curio" / "data"
+    shared.mkdir(parents=True)
+
+    first = supervisor.make_scratch_dir(str(shared))
+    second = supervisor.make_scratch_dir(str(shared))
+
+    assert first != second
+    for folder in (first, second):
+        assert os.path.realpath(os.path.dirname(folder)) == os.path.realpath(tmp_path / ".curio" / "exec-scratch")
+        assert stat.S_IMODE(os.lstat(folder).st_mode) == 0o700
+        assert os.listdir(folder) == []
+
+
+def test_nodes_home_holds_a_link_to_each_extension_in_folders_of_the_account(tmp_path, monkeypatch):
+    """Node's HOME is a new folder of the account's, 0700, beside the work
+    folders; it holds a link to each of Curio's DuckDB extensions where
+    duckdb-wasm looks, in folders of the account's, 0700, and it goes once
+    the run is over."""
+    from utk_curio.sandbox.app import worker
+    from utk_curio.sandbox.util import node_runtime
+
+    extensions = tmp_path / "extensions"
+    (extensions / "v1.4.0" / "linux_amd64").mkdir(parents=True)
+    wasm = extensions / "v1.4.0" / "linux_amd64" / "spatial.duckdb_extension.wasm"
+    wasm.write_bytes(b"wasm")
+    shared = tmp_path / ".curio" / "data"
+    shared.mkdir(parents=True)
+    monkeypatch.setenv("CURIO_SHARED_DATA", str(shared))
+    monkeypatch.setattr(node_runtime, "duckdb_extensions_dir", lambda: extensions)
+    account = (os.getuid(), os.getgid())
+
+    parts = (".duckdb", "extensions", "extensions.duckdb.org", "v1.4.0", "linux_amd64")
+    with worker._node_home(account) as home:
+        folders = [os.path.join(home, *parts[:depth]) for depth in range(len(parts) + 1)]
+        held = [(stat.S_IMODE(os.lstat(folder).st_mode), os.lstat(folder).st_uid) for folder in folders]
+        link = os.path.join(folders[-1], wasm.name)
+        led_to = os.readlink(link)
+
+    assert os.path.realpath(os.path.dirname(home)) == os.path.realpath(tmp_path / ".curio" / "exec-scratch")
+    assert held == [(0o700, account[0])] * len(folders)
+    assert led_to == os.path.abspath(wasm)
+    assert not os.path.lexists(home)
+
+
+def test_a_path_named_for_a_run_joins_plain_names_only(tmp_path):
+    """A path named for a run's process is its folder's path and plain
+    names, named with nothing made; a name that is not one plain name is
+    refused."""
+    folder = tmp_path / "not-there"
+
+    named = exec_folders.path_for_child(folder, "kept", "k1", "0.jpg")
+
+    assert named == os.path.join(str(folder), "kept", "k1", "0.jpg")
+    assert not os.path.lexists(folder)
+    for name in ["", ".", "..", "a/b", "a\\b", "a\x00b"]:
+        with pytest.raises(exec_folders.LinkRefused):
+            exec_folders.path_for_child(folder, "kept", name)
