@@ -991,16 +991,17 @@ export const NodeContainer = ({
                             tools step aside (useHeaderFit): out of the row
                             while hidden (Node.css). Shown, they are in the
                             row, at its right end in place of the run status
-                            and the executed mark, where the title gives way
-                            first; then they are cut from their start, so
-                            Minimize and Delete node stay in the node. */}
+                            and the executed mark, and the title takes only the
+                            room they leave (EditableNodeHeaderLabel); with too
+                            little, they are cut from their start, so Minimize
+                            and Delete node stay in the node. */}
                         <span
                             className={toolsAside ? "curio-node-tools curio-node-tools-aside" : "curio-node-tools"}
                             style={{
                                 display: "flex", alignItems: "center", gap: "4px", flexShrink: 0,
                                 ...(toolsAside
                                     ? {
-                                        marginLeft: "auto", flexShrink: 0.0001, minWidth: 0,
+                                        marginLeft: "auto", flexShrink: 1, minWidth: 0,
                                         overflowX: "clip", justifyContent: "flex-end",
                                     }
                                     : {}),

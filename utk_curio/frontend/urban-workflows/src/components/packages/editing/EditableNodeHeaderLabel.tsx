@@ -4,6 +4,11 @@ import { faGear } from "@fortawesome/free-solid-svg-icons";
 import { useHeaderIconDragClick } from "../../../utils/headerIconDragClick";
 import styles from "./EditableNodeHeaderLabel.module.css";
 
+/** In a header whose tools step aside, the title takes the room the row has
+ *  left, up to its whole: while the tools show, it gives way before any of
+ *  them is cut, and while they hide, it shows all it can. */
+const TAKES_THE_ROOM_LEFT: React.CSSProperties = { flex: "1 1 0px", maxWidth: "max-content" };
+
 export function EditableNodeHeaderLabel({
   displayLabel,
   editable,
@@ -29,7 +34,7 @@ export function EditableNodeHeaderLabel({
   /** The header's tools step aside (`useHeaderFit`). The gear, one of them,
    *  leaves the row with them while hidden, and the executed mark gives way to
    *  them while they show (Node.css). This box hands its parts to the header's
-   *  row, so that the title gives way first and the gear keeps its place. */
+   *  row, where the title takes the room left and the gear keeps its place. */
   toolsAside?: boolean;
 }) {
   const [editing, setEditing] = useState(false);
@@ -101,6 +106,7 @@ export function EditableNodeHeaderLabel({
             keywordHighlighted ? styles.labelTextHighlighted : ""
           }`}
           data-curio-pkg-palette-node-action="true"
+          style={toolsAside ? TAKES_THE_ROOM_LEFT : undefined}
           data-curio-node-title="true"
           data-tooltip="Click to edit node title"
           aria-label={`Edit node title: ${displayLabel}`}
@@ -113,7 +119,7 @@ export function EditableNodeHeaderLabel({
           className={`${styles.labelText} ${lines !== undefined ? styles.labelTextWrapped : ""} ${
             keywordHighlighted ? styles.labelTextHighlighted : ""
           }`}
-          style={lines !== undefined ? { WebkitLineClamp: lines } : undefined}
+          style={lines !== undefined ? { WebkitLineClamp: lines } : toolsAside ? TAKES_THE_ROOM_LEFT : undefined}
           data-curio-node-title="true"
           data-tooltip={displayLabel}
         >
