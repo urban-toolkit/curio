@@ -25,22 +25,28 @@ the colour its code names and returns the row it derived, as
 - Save a copy into another account points each row's ``path`` at the copy's
   file, and leaves the source account's dataset as it was;
 - alice's Apply of bob's request for his own computed dataset shows her its
-  overlay.
+  overlay;
+- where the disk has no room, a publish's data file, an add's files and an
+  Apply's dataset folder each say so, naming no folder of the server, and
+  leave nothing of theirs, a publish again keeping the last one's as it was.
 
 Names main lacks are imported inside the tests, so the module imports there
 and each test fails on its own.
 """
 from __future__ import annotations
 
+import errno
 import hashlib
 import io
 import json
+import os
 import time
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
+from utk_curio.backend.tests._support import folder_links
 from utk_curio.backend.tests.test_datasets.computed_test_helpers import auth_headers, create_project
 
 CODE = "curio.builtin/python-computation"
@@ -571,4 +577,158 @@ def test_the_owners_apply_of_an_editors_computed_dataset_shows_her_its_overlay(c
     assert _reads(client, people.tokens["alice"], f"{row['image_url']}&dataflowId={hers}", "red"), (
         "alice's copy of bob's dataset reads no overlay: "
         f"{_read(client, people.tokens['alice'], row['image_url']).status_code}"
+    )
+
+
+# -- A copy that finds no room ------------------------------------------------
+
+#: How each action that copies a dataset's files ends what it says when the
+#: disk has no room for them.
+NO_ROOM = f" could not be copied: {os.strerror(errno.ENOSPC)}."
+
+
+def _no_run_folder(user) -> bool:
+    """Whether the media folder of *user* holds no run's folder."""
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+
+    runs = media_dirs.media_work_root(_key(user)) / "kept"
+    return not runs.is_dir() or not any(runs.iterdir())
+
+
+def _publish_answer(client, token, project_id):
+    resp = client.post("/api/datasets/publish", data=json.dumps(
+        {"datasetId": _computed(project_id), "dataflowId": project_id},
+    ), headers=auth_headers(token))
+    return resp.status_code, str((resp.get_json() or {}).get("error", ""))
+
+
+def _no_room(*_args, **_kwargs):
+    """A copy or a second name of a file where the disk has no room left."""
+    raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+
+def _no_room_in(folder, real, tried=None):
+    """*real*, ``shutil.copy2`` or ``shutil.copytree``, where the disk has no
+    room left in *folder*: a copy into it fails, each target it was asked
+    for kept in the list *tried*, and a copy anywhere else is made."""
+    def copy(source, target, *args, **kwargs):
+        if Path(target).is_relative_to(folder):
+            if tried is not None:
+                tried.append(str(target))
+            raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC), str(target))
+        return real(source, target, *args, **kwargs)
+
+    return copy
+
+
+def test_a_first_publish_whose_data_file_finds_no_room_says_so_and_leaves_nothing(client, people, draw, monkeypatch):
+    """alice publishes her red overlay where the disk has no room for its
+    data file: the publish answers why, and the shared catalog holds no
+    entry of it."""
+    import shutil
+
+    project_id = create_project(client, people.tokens["alice"], name="Street overlays")
+    _draw(client, draw, people.tokens["alice"], project_id, "red")
+    monkeypatch.setattr(shutil, "copy2", _no_room_in(people.catalog, shutil.copy2))
+
+    status, said = _publish_answer(client, people.tokens["alice"], project_id)
+
+    assert (status, said.startswith("The files of "), said.endswith(NO_ROOM)) == (500, True, True), (status, said)
+    held = sorted(path.name for path in people.catalog.iterdir())
+    assert held == [f"{SURVEY}@1"], f"a publish that failed left its entry in the shared catalog: {held}"
+
+
+def test_publishing_again_where_its_data_file_finds_no_room_keeps_the_last_publish(
+    client, people, draw, monkeypatch,
+):
+    """alice publishes her red overlay, draws Draw blue and publishes again
+    where the disk has no room for the new data file: the publish answers
+    why, the shared catalog keeps her red publish's entry as it was, with
+    nothing beside it, and bob, adding it after, reads the red overlay."""
+    import shutil
+
+    alice = _published_by_alice(client, people, draw)
+    entry = people.catalog / f"{alice.published}@1"
+    before = folder_links.snapshot(entry)
+    _draw(client, draw, people.tokens["alice"], alice.project, "blue")
+    copy2 = shutil.copy2
+    monkeypatch.setattr(shutil, "copy2", _no_room_in(people.catalog, copy2))
+
+    status, said = _publish_answer(client, people.tokens["alice"], alice.project)
+
+    monkeypatch.setattr(shutil, "copy2", copy2)
+    assert (status, said.startswith("The files of "), said.endswith(NO_ROOM)) == (500, True, True), (status, said)
+    assert folder_links.snapshot(entry) == before, "a publish that failed changed the last publish's entry"
+    held = sorted(path.name for path in people.catalog.iterdir())
+    assert held == sorted([f"{SURVEY}@1", entry.name]), f"a publish that failed left beside the entry: {held}"
+    _added_by_bob(client, people, alice.published)
+    assert _reads(client, people.tokens["bob"], alice.row["image_url"], "red"), "bob's add reads no red overlay"
+
+
+def test_an_add_whose_files_find_no_room_says_so_and_keeps_none_of_it(client, people, draw, monkeypatch):
+    """alice publishes her red overlay, and bob adds it to a dataflow of his
+    where the disk has no room for its files: the add answers why, and his
+    account holds no copy of it, no row of it, no collection and no run's
+    folder of it. Added again once there is room, it reads the overlay."""
+    from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
+    from utk_curio.backend.app.datasets.install import carry
+    from utk_curio.backend.app.datasets.repositories import index as index_repo
+    from utk_curio.sandbox.isolation import exec_folders
+
+    alice = _published_by_alice(client, people, draw)
+    project_id = create_project(client, people.tokens["bob"], name="Bob's street")
+    link_in, copy_in = exec_folders.Folder.link_in, exec_folders.Folder.copy_in
+    monkeypatch.setattr(exec_folders.Folder, "link_in", _no_room)
+    monkeypatch.setattr(exec_folders.Folder, "copy_in", _no_room)
+
+    added = client.post(f"/api/dataflows/{project_id}/datasets/install",
+                        data=json.dumps({"datasetId": alice.published}), headers=auth_headers(people.tokens["bob"]))
+
+    monkeypatch.setattr(exec_folders.Folder, "link_in", link_in)
+    monkeypatch.setattr(exec_folders.Folder, "copy_in", copy_in)
+    said = str((added.get_json() or {}).get("error", ""))
+    assert (added.status_code, said.startswith("The files of "), said.endswith(NO_ROOM)) == (500, True, True), (
+        added.status_code, said,
+    )
+    bobs = _key(people.bob)
+    assert not dataset_dir(bobs, f"{alice.published}@1").exists(), "an add that failed left its copy"
+    assert index_repo.get_by_dir(bobs, f"{alice.published}@1") is None, "an add that failed left its row"
+    assert carry.held(bobs, alice.collection) is None, "an add that failed left the collection"
+    assert _no_run_folder(people.bob), "an add that failed left a run's folder"
+    _add(client, people.tokens["bob"], project_id, alice.published)
+    assert _reads(client, people.tokens["bob"], alice.row["image_url"], "red"), "bob's add again reads no overlay"
+
+
+def test_an_apply_whose_folder_finds_no_room_says_so_and_names_no_path(client, people, draw, monkeypatch):
+    """bob asks alice to add his Draw output where the disk has no room for
+    his dataset's folder: her Apply answers why, naming no folder of the
+    server, and her account holds no copy of his dataset."""
+    import shutil
+
+    from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir, user_datasets_dir
+    from utk_curio.backend.app.projects import access
+
+    bobs_project = create_project(client, people.tokens["bob"], name="Bob's overlays")
+    _draw(client, draw, people.tokens["bob"], bobs_project, "red")
+    hers = create_project(client, people.tokens["alice"], name="Street overlays")
+    access.add_editor(people.alice, hers, "bob")
+    asked = client.post(f"/api/dataflows/{hers}/datasets/requests", json={"datasetId": _computed(bobs_project)},
+                        headers=auth_headers(people.tokens["bob"]))
+    assert asked.status_code == 201, asked.get_data(as_text=True)
+    request = asked.get_json()["request"]
+    store = user_datasets_dir(_key(people.alice))
+    tried: list = []
+    monkeypatch.setattr(shutil, "copytree", _no_room_in(store, shutil.copytree, tried))
+
+    applied = client.post(f"/api/dataflows/{hers}/datasets/requests/{request['proposalId']}/apply",
+                          headers=auth_headers(people.tokens["alice"]))
+
+    said = str((applied.get_json() or {}).get("error", ""))
+    assert (applied.status_code, "The files of " in said, said.endswith(NO_ROOM)) == (409, True, True), (
+        applied.status_code, said,
+    )
+    named = [path for path in [str(store), *tried] if path in said]
+    assert (bool(tried), named) == (True, []), f"an Apply named a folder of the server: {said}"
+    assert not dataset_dir(_key(people.alice), f"{_computed(bobs_project)}@1").exists(), (
+        "an Apply whose folder found no room left her copy of his dataset"
     )
