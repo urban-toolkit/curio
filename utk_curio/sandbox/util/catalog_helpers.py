@@ -136,8 +136,8 @@ def _with_layer_type(frame, layer_type: str):
 def _read_json(path: str):
     """The JSON value the file at *path* holds, compressed with zlib or
     plain, as node code reads it (``curio_load_data``): decompressed whole,
-    in the node's own process, whose memory budget bounds it. A read in a
-    server reads it with :func:`_read_json_up_to`."""
+    wherever node code runs, as before. A read in a server reads it with
+    :func:`_read_json_up_to`."""
     import zlib
 
     with open(path, "rb") as handle:
