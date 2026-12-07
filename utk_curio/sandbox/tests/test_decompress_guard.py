@@ -10,8 +10,8 @@ function :data:`ALLOWED` lists, as many times as it lists, with why it may:
   through it;
 - ``backend/app/common/safe_archive.py``, whose reads of an archive stop at
   its caps;
-- each function that runs only in a node's own process, whose memory budget
-  bounds what it reads.
+- each function that runs only for node code's own reads, which read whole
+  wherever node code runs, as before.
 
 A function :data:`ALLOWED` lists that is gone, or holds another count, fails
 the scan, as does a call in a function it does not list. A call counts called
@@ -52,7 +52,7 @@ ALLOWED = {
         2, "decompresses a gzip file a piece at a time, under the caps of an archive's read",
     ),
     ("sandbox/util/catalog_helpers.py", "_read_json"): (
-        1, "node code's read of a JSON dataset (curio_load_data), in the node's own process",
+        1, "node code's read of a JSON dataset (curio_load_data), whole wherever node code runs, as before",
     ),
 }
 
@@ -67,6 +67,8 @@ FORMS = {
     "star-import": "from zlib import *\n\ndef f(data):\n    return decompress(data)\n",
     "not-called": "import functools\nimport zlib\n\ndef f(data):\n    return functools.partial(zlib.decompress, data)\n",
     "unbound-module-name": "def f(zlib, data):\n    return zlib.decompressobj().decompress(data)\n",
+    "gzip-file": "import gzip\n\ndef f(handle):\n    return gzip.GzipFile(fileobj=handle).read()\n",
+    "lzma-open": "import lzma\n\ndef f(path):\n    return lzma.open(path).read()\n",
 }
 
 
@@ -175,6 +177,21 @@ def test_code_held_in_a_string_and_other_names_of_zlib_are_no_call():
         "        return inflate.decompress(data)\n"
         "    except zlib.error:\n"
         "        return zlib.compress(data)\n"
+    )
+
+    assert _calls(source, "form.py") == Counter()
+
+
+def test_the_names_of_the_four_modules_that_do_not_decompress_are_no_call():
+    source = (
+        "import bz2\nimport gzip\nimport lzma\nimport zlib\n\n"
+        "def f(data):\n"
+        "    try:\n"
+        "        packer = zlib.compressobj(zlib.Z_BEST_SPEED, wbits=zlib.MAX_WBITS, memLevel=zlib.DEF_MEM_LEVEL)\n"
+        "        packed = (packer.compress(data), gzip.compress(data), bz2.compress(data), lzma.compress(data))\n"
+        "        return packed, zlib.crc32(data), zlib.adler32(data)\n"
+        "    except (zlib.error, gzip.BadGzipFile, lzma.LZMAError):\n"
+        "        return None\n"
     )
 
     assert _calls(source, "form.py") == Counter()
