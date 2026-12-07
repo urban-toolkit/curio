@@ -198,7 +198,9 @@ def fixed_copy(status) -> bool:
     its group nor any other account may write, as :data:`FIXED_MODE` is.
     :meth:`Folder.open_fd` opens one whatever its names, and no call of the
     module writes, truncates, chmods or chowns one of several names: a take
-    removes such a name, and a move refuses one."""
+    removes such a name, and a move refuses any file of several names. A
+    tree linked into another folder gives a second name only to a fixed copy
+    (:meth:`Folder.link_tree_in`)."""
     owner = os.geteuid() if hasattr(os, "geteuid") else None
     return (
         stat.S_ISREG(status.st_mode)
@@ -492,17 +494,17 @@ class Folder:
         """The file *path*, in a folder only this process writes, moved into
         this folder as *new_name*: handed to this folder's owner first, then
         renamed in with no descriptor of it open; copied in where the two
-        folders are on different filesystems. A fixed copy of several names
-        (:func:`fixed_copy`) raises :class:`NotARegularFile`, so none of its
-        names changes owner."""
+        folders are on different filesystems. A file of several names, whoever's
+        it is, raises :class:`NotARegularFile`, so none of its names changes
+        owner."""
         folder, name = os.path.split(os.fspath(path))
         with open_base(folder) as source:
             fd = source.open_fd(name)
             try:
                 if source.fd is not None:
                     status = os.fstat(fd)
-                    if status.st_nlink != 1 and fixed_copy(status):
-                        raise NotARegularFile(errno.EPERM, f"a fixed copy of several names: {source.at(name)}")
+                    if status.st_nlink != 1:
+                        raise NotARegularFile(errno.EPERM, f"a file of several names: {source.at(name)}")
                 self._hand_over(fd, self.owner, self.group)
             finally:
                 os.close(fd)
@@ -618,12 +620,14 @@ class Folder:
         return True
 
     def link_tree_in(self, source: "Folder", new_name) -> bool:
-        """The folder *source*'s regular files given second names in a new
-        folder *new_name* of this one, each by :meth:`link_in`, its folders
-        made anew and handed to this folder's owner, links and anything else
-        left out. Built under a temporary name and then renamed, so a copy
-        stopped partway leaves none. Whether it put one: not when *new_name*
-        is there already."""
+        """The folder *source*'s regular files put into a new folder
+        *new_name* of this one: each fixed copy (:func:`fixed_copy`) given a
+        second name by :meth:`link_in`, any other file copied as a file of
+        its own (:meth:`copy_in`), handed to this folder's owner
+        (:func:`_link_fixed_copy`); its folders made anew and handed to this
+        folder's owner, links and anything else left out. Built under a
+        temporary name and then renamed, so a copy stopped partway leaves
+        none. Whether it put one: not when *new_name* is there already."""
         return self._tree_in(source, new_name, _link_entries)
 
     def copy_tree_in(self, source: "Folder", new_name, *, mode=None) -> bool:
@@ -729,8 +733,9 @@ def _empty(folder: Folder) -> None:
 
 
 def _link_entries(source: Folder, target: Folder) -> None:
-    """Each regular file of *source* linked into *target* (:meth:`Folder.link_in`),
-    each folder made there and filled the same way, as *source* is read, one
+    """Each regular file of *source* put into *target*, a second name of a
+    fixed copy and a copy of any other file (:func:`_link_fixed_copy`), each
+    folder made there and filled the same way, as *source* is read, one
     entry at a time (:meth:`Folder.scan`); links, anything else, and files
     :meth:`Folder.open_fd` refuses left out."""
     with contextlib.closing(source.scan()) as listing:
@@ -744,7 +749,25 @@ def _link_entries(source: Folder, target: Folder) -> None:
                     _link_entries(inner, made)
             elif entry.is_file(follow_symlinks=False):
                 with contextlib.suppress(NotARegularFile):  # left out
-                    target.link_in(source, entry.name, entry.name)
+                    _link_fixed_copy(source, target, entry.name)
+
+
+def _link_fixed_copy(source: Folder, target: Folder, name) -> None:
+    """The file *name* of *source* put into *target* under the same name: a
+    second name of it (:meth:`Folder.link_in`) when the file
+    :meth:`Folder.open_fd` opened is a fixed copy (:func:`fixed_copy`) and
+    the name made is of that file, else a copy of its own of what that
+    descriptor reads (:meth:`Folder.copy_in`). A file :meth:`Folder.open_fd`
+    refuses raises :class:`NotARegularFile`."""
+    with source.open_file(name) as handle:
+        checked = os.fstat(handle.fileno())
+        if fixed_copy(checked):
+            target.link_in(source, name, name)
+            linked = target.stat_entry(name)
+            if linked is not None and (linked.st_dev, linked.st_ino) == (checked.st_dev, checked.st_ino):
+                return
+            target.remove(name)  # not the file checked: copied in its place
+        target.copy_in(handle, name)
 
 
 def _copy_entries(source: Folder, target: Folder, mode) -> None:
@@ -779,25 +802,47 @@ def open_base(path, *, account=None, create=False, owner=None, group=None) -> Fo
     folder on the way, and the folder itself, must be closed to that account
     (:func:`why_open_to`): else :class:`LinkRefused` says which folder and
     why. Without one it is opened as it is named. With *create* it is made
-    first when it is not there, ``0755`` whatever the creation mask. *owner*
-    and *group* are who what is made below it is handed to.
+    first when it is not there, with each folder above it that is not there
+    either, each ``0755`` whatever the creation mask (:func:`_make_base`).
+    *owner* and *group* are who what is made below it is handed to.
     """
     path = os.fspath(path)
-    made = False
     if create:
+        _make_base(path, account=account)
+    return _opened_base(path, account=account, owner=owner, group=group)
+
+
+def _make_base(path, *, account) -> None:
+    """Make the folder *path* when it is not there, and each folder above it
+    that is not there either, this process's own, ``0755`` whatever the
+    creation mask: the nearest folder above that is there opened as
+    :func:`open_base` opens one with no account, then each made in the one
+    above it by descriptor (:meth:`Folder.child`). With the execution account
+    *account*, a mode that cannot be set raises an ``OSError`` that names the
+    folder; without one the folder keeps the mode it was made with."""
+    if not BY_DESCRIPTOR:
+        os.makedirs(path, 0o755, exist_ok=True)
+        return
+    missing = []
+    above = os.path.abspath(path)
+    folder = None
+    while folder is None:
         try:
-            os.makedirs(path, 0o755)
-            made = True
-        except FileExistsError:
-            made = False  # there already: opened as it is
-    base = _opened_base(path, account=account, owner=owner, group=group)
-    if made and base.fd is not None:
-        try:
-            _set_mode(base.fd, 0o755, path, strict=account is not None)
-        except OSError:
-            base.close()
-            raise
-    return base
+            folder = _opened_base(above, account=None, owner=None, group=None)
+        except FileNotFoundError:
+            top = os.path.dirname(above)
+            if top == above:
+                raise
+            missing.append(os.path.basename(above))
+            above = top
+    folder.account = account
+    try:
+        for name in reversed(missing):
+            made = folder.child(name, create=True, owner=None, group=None)
+            folder.close()
+            folder = made
+    finally:
+        folder.close()
 
 
 def _opened_base(path, *, account, owner, group) -> Folder:

@@ -238,13 +238,14 @@ MODULE_CALLS = {
     "_empty": {".is_dir": 1},
     "_link_docs": {"os.readlink": 2, "os.remove": 1, "os.replace": 1, "os.symlink": 4, "os.unlink": 1},
     "_link_entries": {".is_dir": 1, ".is_file": 1},
+    "_link_fixed_copy": {"os.fstat": 1},
+    "_make_base": {"os.makedirs": 1},
     "_opened_base": {"os.fstat": 3, "os.open": 3, "os.path.isdir": 1, "os.path.realpath": 1},
     "_set_mode": {"os.fchmod": 1},
     "_settle": {"os.fchown": 1},
     "_walk_below": {".is_dir": 1, ".is_file": 1, ".stat": 2},
     "make_link": {"os.symlink": 2},
     "new_folder": {"os.mkdir": 2},
-    "open_base": {"os.makedirs": 1},
     "open_regular_file": {"open": 1},
     "open_regular_file.regular_only": {"os.fstat": 1, "os.open": 1},
     "pip_folder": {"tempfile.gettempdir": 1},
@@ -259,7 +260,6 @@ MODULE_CALLS = {
 #: The module's calls that differ from rule 3, by function and call, with how
 #: many there are and what they do.
 MODULE_EXCEPTIONS = {
-    ("open_base", "os.makedirs"): (1, "makes the base, a folder of this process's own, when asked to"),
     ("_opened_base", "os.open"): (1, "opens the base as it is named where no execution account is set"),
     ("open_regular_file", "open"): (
         1, "opens a file a run left through an opener that follows no link and refuses anything but a regular file",

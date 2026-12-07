@@ -195,7 +195,8 @@ def _bring_folder(source, name: str, into, *, mode=None) -> bool:
     the same name: from an account, a copy of its own of each regular file,
     handed to *into*'s owner, at *mode* itself when one is given
     (``exec_folders.Folder.copy_tree_in``); from a companion, a second name
-    of each of its fixed copies (``exec_folders.Folder.link_tree_in``). Its
+    of each of its fixed copies, and a copy of its own of any other file
+    (``exec_folders.Folder.link_tree_in``). Its
     folders are made anew and handed to *into*'s owner, links and anything
     else left out, and it is built under a temporary name and then renamed,
     so a copy stopped partway leaves none. Whether it put one: not when
@@ -271,6 +272,7 @@ def _carry_collection(source: Path, target: Path, wanted: set[str]) -> bool:
     import pyarrow.parquet as pq
 
     from utk_curio.backend.app.datasets.domain.manifest import load_dataset_manifest
+    from utk_curio.sandbox.isolation import exec_folders
 
     manifest = load_dataset_manifest(source)
     rows = _rows_of(source / manifest.data_file, wanted)
@@ -285,7 +287,8 @@ def _carry_collection(source: Path, target: Path, wanted: set[str]) -> bool:
             return False
         _write_over(index, pa.concat_tables([held, extra], promote_options="permissive"))
         return True
-    target.parent.mkdir(parents=True, exist_ok=True)
+    # The folders that hold it, each made 0755 by descriptor when it is not there.
+    exec_folders.open_base(target.parent, create=True).close()
     staging = target.with_name(f".{target.name}.{uuid.uuid4().hex[:8]}.partial")
     try:
         staging.mkdir()
@@ -484,7 +487,6 @@ def publish(publisher_key: str | None, entry: Path) -> None:
                 _carry_collection(held, staging / COLLECTIONS / held.name, wanted)
         shutil.rmtree(target, ignore_errors=True)
         if staging.exists():
-            target.parent.mkdir(parents=True, exist_ok=True)
             os.replace(staging, target)
     finally:
         if staging.exists():
