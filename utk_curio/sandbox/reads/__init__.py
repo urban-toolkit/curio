@@ -121,7 +121,7 @@ def read_folders() -> list:
         states.append(os.path.join(state, "test"))
     folders += [os.path.join(top, name) for top in states for name in ("users", "fetched")]
     folders += [str(_shared_data_dir()), str(shipped.path("datasets"))]
-    folders += [str(root) for root in data_root_dirs()]
+    folders += [str(data) for data in data_root_dirs()]
     if os.environ.get("CURIO_CATALOG_ROOT", "").strip():
         folders.append(os.path.expanduser(os.environ["CURIO_CATALOG_ROOT"].strip()))
     return [os.path.realpath(os.path.join(launch, folder)) for folder in folders]

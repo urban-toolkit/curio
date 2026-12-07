@@ -7,8 +7,9 @@ from pathlib import Path
 
 
 def data_root_dirs() -> list[Path]:
-    """Browsable file-data roots: Curio's sample data (``utk_curio/data``) and
-    Workspace data (``data/`` in the folder the servers were started from).
+    """The folders of browsable data files: Curio's sample data
+    (``utk_curio/data``) and Workspace data (``data/`` in the folder the
+    servers were started from).
 
     The one list the backend's catalog listing (``LocalDatasetRepository``),
     its path check (``datasets/application/paths.py``) and the sandbox's
