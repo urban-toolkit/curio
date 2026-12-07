@@ -11,9 +11,16 @@ of its JSON (``parsers.MAX_JSON_BYTES``, which takes its value from
 
 One that holds more is refused in words that name the limit, and one whose
 compressed JSON is cut short or is not zlib's in words that say it could not
-be decompressed. Below the limit, and in node code's own read of a dataset
-(``curio_load_data``), whose run's memory budget bounds it, a file reads as
-before.
+be decompressed. Below the limit a file reads as before, and node code's own
+read of a dataset (``curio_load_data``) reads it whole wherever node code
+runs, as before.
+
+A node whose input is refused fails in those words before its code runs, in
+the server's process or in a process of its own, and a wrapper of outputs
+that is refused is one the sandbox cannot describe. A saved dict or list
+output kept compressed is staged for a run as the JSON it holds, up to the
+limit, and a list or dict output a run in a process of its own hands back is
+kept up to it.
 
 The tests set the limit to 1 MiB, and their large output holds more JSON.
 """
@@ -35,11 +42,20 @@ LARGE = list(range(300_000))
 #: A dict output's value.
 VALUE = {"zone": "North", "pm25": 12.1}
 
-#: The session the tests' outputs are made and read under.
-SESSION = "s"
+#: The id the tests' outputs are stored and read under.
+READER = "s"
 
 #: A saved output's name, the artifact it was installed from.
 NAME = "1700000000010_cafe0010"
+
+#: An output a wrapper of outputs names.
+OTHER = "1700000000011_cafe0011"
+
+#: The words a read refuses JSON past the limit in.
+TOO_MUCH = f"This output holds more than {LIMIT_WORDS} of JSON, more than Curio reads."
+
+#: The words a node whose input could not be loaded fails in, before them.
+NOT_LOADED = "This node's input could not be loaded: "
 
 
 @pytest.fixture
@@ -70,7 +86,7 @@ def _stored(value):
     """The output *value*, stored as a node run stores it."""
     from utk_curio.sandbox.util.parsers import save_to_duckdb
 
-    return save_to_duckdb(value, node_id="n", session_id=SESSION)
+    return save_to_duckdb(value, node_id="n", session_id=READER)
 
 
 def _stored_file(art_id):
@@ -107,10 +123,10 @@ DAMAGES = [pytest.param(_cut, id="cut_short"), pytest.param(_not_zlib, id="not_z
 
 
 def _get(art_id, **params):
-    """``/get``'s answer for *art_id*, read under :data:`SESSION`."""
+    """``/get``'s answer for *art_id*, read as :data:`READER`."""
     from utk_curio.sandbox.app import app
 
-    response = app.test_client().get("/get", query_string={"fileName": art_id, "sessionId": SESSION, **params})
+    response = app.test_client().get("/get", query_string={"fileName": art_id, "sessionId": READER, **params})
     return response.get_json() or {}
 
 
@@ -182,7 +198,7 @@ def test_staging_an_input_holding_more_json_than_the_limit_is_refused_naming_it(
 
     art_id = _stored(LARGE)
 
-    raised = _raised(lambda: staging.stage_input(art_id, scratch, session_id=SESSION))
+    raised = _raised(lambda: staging.stage_input(art_id, scratch, session_id=READER))
 
     assert (type(raised).__name__, LIMIT_WORDS in str(raised)) == ("ReadRefused", True), repr(raised)
 
@@ -194,7 +210,7 @@ def test_staging_an_input_whose_compressed_json_cannot_be_read_is_refused_in_wor
     art_id = _stored(VALUE)
     damage(_stored_file(art_id))
 
-    raised = _raised(lambda: staging.stage_input(art_id, scratch, session_id=SESSION))
+    raised = _raised(lambda: staging.stage_input(art_id, scratch, session_id=READER))
 
     assert (type(raised).__name__, str(raised).startswith("Could not decompress")) == ("ReadRefused", True), (
         repr(raised)
@@ -208,7 +224,7 @@ def test_staging_an_input_named_as_a_wrapper_of_outputs_holding_more_json_than_t
 
     art_id = _stored(LARGE)
 
-    raised = _raised(lambda: runner._build_input_spec(art_id, "outputs", scratch, SESSION))
+    raised = _raised(lambda: runner._build_input_spec(art_id, "outputs", scratch, READER))
 
     assert (type(raised).__name__, LIMIT_WORDS in str(raised)) == ("ReadRefused", True), repr(raised)
 
@@ -225,12 +241,90 @@ def test_a_run_in_this_process_whose_input_holds_more_json_than_the_limit_fails_
         "file_path": art_id,
         "nodeType": "PYTHON_COMPUTATION",
         "dataType": "list",
-        "session_id": SESSION,
+        "session_id": READER,
     }).get_json()
 
     stderr = body["stderr"]
     refused_in_words = stderr.startswith("This node's input could not be loaded: ")
     assert (body["output"]["path"], refused_in_words, LIMIT_WORDS in stderr) == ("", True, True), stderr[-300:]
+
+
+def test_a_run_in_a_process_of_its_own_whose_input_holds_more_json_than_the_limit_fails_in_words_before_it_starts(
+    store, small_limit, monkeypatch,
+):
+    from utk_curio.sandbox.isolation import runner, supervisor
+
+    started = []
+    monkeypatch.setattr(supervisor, "ZygoteClient", lambda socket_path: started.append(socket_path))
+    config = runner.IsolationConfig(socket_path=str(store / "exec.sock"), limits={}, wall_timeout=5)
+    art_id = _stored(LARGE)
+
+    result = runner.execute_isolated(
+        "    return len(input_0)\n", art_id, "curio.builtin/python-computation", "list",
+        session_id=READER, config=config,
+    )
+
+    assert (result["stderr"], result["output"]["path"], started) == (NOT_LOADED + TOO_MUCH, "", []), (
+        result["stderr"][-300:]
+    )
+
+
+def test_a_javascript_run_in_this_process_whose_input_holds_more_json_than_the_limit_fails_in_words_naming_it(
+    store, small_limit, monkeypatch,
+):
+    from utk_curio.sandbox import run_place
+    from utk_curio.sandbox.app import app, worker
+
+    started = []
+    monkeypatch.setattr(worker, "run_js_script", lambda *args, **kwargs: started.append(args))
+    art_id = _stored(LARGE)
+
+    response = app.test_client().post("/execJs", json={
+        "code": "return input_0.length;", "file_path": art_id, "nodeType": "curio.builtin/js-computation",
+        "dataType": "list", "session_id": READER, "save_dataset": False,
+    })
+    try:
+        body = response.get_json()
+    finally:
+        response.close()
+
+    stderr = body["stderr"]
+    assert (stderr.startswith(NOT_LOADED), LIMIT_WORDS in stderr, run_place.REFUSED in body, started) == (
+        True, True, False, [],
+    ), stderr[-300:]
+
+
+def _wrapper(count):
+    """A wrapper of outputs that names :data:`OTHER` *count* times."""
+    return {"dataType": "outputs", "data": [OTHER] * count}
+
+
+def _named(place, value, folder):
+    """The outputs the wrapper *value* names, kept in *place*, as the sandbox
+    tells the backend (``staging.outputs_wrapper_names``): ``stored``, a row
+    of the store, or ``saved``, a dataflow's saved output in *folder*, which
+    the store has no row for."""
+    from utk_curio.sandbox.util import staging
+
+    if place == "stored":
+        return staging.outputs_wrapper_names(_stored(value))
+    return staging.outputs_wrapper_names(NAME, str(_saved(folder, value)))
+
+
+#: Where a wrapper of outputs is kept: a row of the store, or a saved output's file.
+PLACES = ["stored", "saved"]
+
+
+@pytest.mark.parametrize("place", PLACES)
+def test_a_wrapper_of_outputs_holding_more_json_than_the_limit_is_one_the_sandbox_cannot_describe(
+    store, small_limit, place,
+):
+    assert _named(place, _wrapper(60_000), store) is None
+
+
+@pytest.mark.parametrize("place", PLACES)
+def test_a_wrapper_of_outputs_below_the_limit_names_its_outputs_as_before(store, small_limit, place):
+    assert _named(place, _wrapper(2), store) == [OTHER]
 
 
 def test_a_zip_of_an_outputs_part_naming_no_limit_is_refused_past_the_shared_one(store, small_limit):
