@@ -617,7 +617,7 @@ class TestAHostedInstanceRunsNodeCodeOnlyInItsIsolatedRunner:
                 assert time.monotonic() < deadline, "the run never waited for the start"
                 time.sleep(0.01)
             # A start fails while the run waits.
-            monkeypatch.setattr(api, "_failed_starts", api._failed_starts + 1)
+            monkeypatch.setattr(api._failed_starts, "count", api._failed_starts.count + 1)
             post.join(5)
             refused_in_time = post.answered()
         finally:

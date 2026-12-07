@@ -147,7 +147,8 @@ def _isolation_label():
     except isolation_mode.IsolationUnavailable:
         # A hosted instance in this state never finishes booting (server.py
         # raises), so reaching here means a local launch asked for something
-        # unavailable. Say so rather than implying either mode.
+        # unavailable, or a hosted sandbox started past that check, whose
+        # runs /exec refuses. Say so rather than implying either mode.
         _resolved_isolation_label = 'unavailable'
     return _resolved_isolation_label
 
@@ -558,6 +559,8 @@ def _get_artifact_arrow(art_id, session_id, max_rows_param, *, allow_geometry=Fa
 # Isolation is resolved once, on the first /exec, and cached. Resolving per
 # request would repeat the capability probe and the warning on every node.
 # None means "not resolved yet"; False means "resolved to the in-process path".
+# A hosted instance whose zygote did not start, or whose platform cannot
+# isolate, keeps None, so its next run resolves and tries the start again.
 _isolation_state = None
 _isolation_lock = __import__('threading').Lock()
 
@@ -567,32 +570,41 @@ def _isolated_runner():
 
     A local launch falls back to the in-process path, loudly, when isolation
     cannot be had or the zygote cannot be started: degrading beats failing
-    there. A hosted instance never runs node code in this process: where a
-    local launch falls back, it raises :class:`RunnerUnavailable`, which
-    ``/exec`` answers as a refused run, and it keeps nothing, so the next run
-    tries the start again. ``sandbox/server.py`` refuses to boot a hosted
-    instance whose platform cannot isolate (``mode.resolve_mode``), but the
-    zygote first starts on the first run, after the boot.
+    there. A hosted instance whose isolation resolves to fork never runs node
+    code in this process: where a local launch falls back, it raises
+    :class:`RunnerUnavailable`, which ``/exec`` answers as a refused run, and
+    it keeps nothing, so the next run tries the start again.
+    ``sandbox/server.py`` refuses to boot a hosted instance whose platform
+    cannot isolate (``mode.resolve_mode``), but the zygote first starts on the
+    first run, after the boot.
 
     ``_isolation_lock`` serializes the start, so a burst of runs starts one
-    zygote, and a run that waited there while a start failed is refused with
-    it rather than starting another.
+    zygote. A run waits for the lock a second at a time, and when a start
+    fails meanwhile it is refused with it within a second: it neither starts
+    another nor waits through another run's start.
 
     Isolation that resolves off (``CURIO_ISOLATION=off``, which the launcher
     also writes when it resolves ``auto``) runs node code in this process,
     hosted or not, as the sandbox logged when it started and ``/version``
     reports.
     """
-    global _isolation_state, _failed_starts
+    global _isolation_state
 
     if _isolation_state is not None:
         return _isolation_state or None
 
-    failed_before = _failed_starts
-    with _isolation_lock:
+    failed_before = _failed_starts.count
+    # The lock serves its waiters in no fixed order, so a waiting run asks
+    # between tries whether the start it waited for is done.
+    while not _isolation_lock.acquire(timeout=1):
         if _isolation_state is not None:
             return _isolation_state or None
-        if _failed_starts != failed_before:
+        if _failed_starts.count != failed_before:
+            raise RunnerUnavailable(RUNNER_UNAVAILABLE)
+    try:
+        if _isolation_state is not None:
+            return _isolation_state or None
+        if _failed_starts.count != failed_before:
             raise RunnerUnavailable(RUNNER_UNAVAILABLE)
 
         from utk_curio.sandbox.isolation import mode as isolation_mode
@@ -610,7 +622,7 @@ def _isolated_runner():
                     summary="Node isolation is unavailable",
                     detail=f"{exc}\n\nNode runs are refused; each run asks again.",
                 )
-                raise RunnerUnavailable(RUNNER_UNAVAILABLE) from None
+                raise RunnerUnavailable(ISOLATION_UNAVAILABLE) from None
             _isolation_state = False
             return None
 
@@ -644,7 +656,7 @@ def _isolated_runner():
                     summary="Could not start the execution zygote",
                     detail=f"{exc}\n\nNode runs are refused until it starts; the next run tries again.",
                 )
-                _failed_starts += 1
+                _failed_starts.count += 1
                 raise RunnerUnavailable(RUNNER_UNAVAILABLE) from None
             print(
                 f"[isolation] could not start the execution zygote, falling back "
@@ -670,24 +682,42 @@ def _isolated_runner():
         )
         _isolation_state = (runner.execute_isolated, config)
         return _isolation_state
+    finally:
+        _isolation_lock.release()
 
 
 class RunnerUnavailable(RuntimeError):
     """A hosted instance cannot run node code now: its isolated runner did not
-    start, and it runs node code nowhere else. The message is what a refused
-    run's stderr says."""
+    start, or its platform cannot isolate, and it runs node code nowhere else.
+    The message is what a refused run's stderr says."""
 
 
-#: What a run a hosted instance refuses says on its stderr.
+#: What a run a hosted instance refuses says on its stderr when its isolated
+#: runner did not start.
 RUNNER_UNAVAILABLE = (
     "Node code cannot run now: Curio could not start its isolated runner. "
     "Try again in a moment, or tell the server's administrator."
 )
 
+#: What it says when its platform cannot isolate node code, which no start
+#: changes.
+ISOLATION_UNAVAILABLE = (
+    "Node code cannot run now: this Curio cannot isolate node code on its platform. "
+    "Tell the server's administrator."
+)
+
+
+class _Count:
+    """A count that its readers and writers change in place."""
+
+    def __init__(self):
+        self.count = 0
+
+
 # How many starts of the zygote failed on a hosted instance. A run reads it
 # before it waits for _isolation_lock: when it moved meanwhile, a start failed
 # while the run waited, and the run is refused with it.
-_failed_starts = 0
+_failed_starts = _Count()
 
 
 def _restart_the_zygote_if_it_died():
