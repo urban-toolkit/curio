@@ -1,5 +1,6 @@
 urbantk_cache
 geo*
+!/reads/geo_open.py
 *.tif
 *.nc
 R03*

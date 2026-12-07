@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from flask import Response, current_app, jsonify, request, send_file
 
+from utk_curio.common.sent_files import folder_removed_once_open
 from utk_curio.backend.app.users.dependencies import require_auth
 from utk_curio.backend.app.packages.domain.package_id import PackageIdError
 from utk_curio.backend.app.packages.repositories.archive import InstallerError
@@ -134,15 +135,16 @@ def patch_package_metadata(dir_name: str):
 def download_package_archive(dir_name: str):
     """Re-export as a deterministic ``.curio.zip``: the store copy, else the catalog copy (#275).
 
-    Written to a file and streamed from it, which is removed once the response
-    is sent: a model package carries its weights."""
+    Written to a file in a folder of its own and streamed from it: a model
+    package carries its weights. The folder goes as soon as the response
+    holds the file open (``sent_files.folder_removed_once_open``)."""
     path, cleanup = packages_store_install.archive_file_for_download(user_key(), dir_name)
     try:
         response = send_file(path, mimetype="application/zip", max_age=0)
     except Exception:
         cleanup()
         raise
-    response.call_on_close(cleanup)
+    folder_removed_once_open(response, cleanup)
     response.headers["Content-Disposition"] = f'attachment; filename="{dir_name}.curio.zip"'
     return response
 

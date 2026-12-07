@@ -246,6 +246,27 @@ def install_package(tmp_curio, make_archive):
     return _install
 
 
+@pytest.fixture()
+def raster_route():
+    """What ``/raster`` serves of a stored raster within the caps a caller
+    names: ``(GeoTIFF bytes, the description its header carries)``. It is
+    the read the route makes (``artifact.raster``, ``sandbox/reads``), made
+    in this process, as a sandbox whose isolation is off makes it."""
+    def _serve(art_id, *, max_cells=None, max_side=None):
+        from utk_curio.sandbox import reads
+
+        result = reads.read(
+            "artifact.raster", [reads.artifact(art_id)],
+            {"maxCells": max_cells, "maxSide": max_side, "name": art_id},
+        )
+        try:
+            with result.open(reads.RASTER_FILE) as handle:
+                return handle.read(), result.json
+        finally:
+            result.close()
+    return _serve
+
+
 def write_fake_tool(directory, name: str, source: str):
     """Write an executable stand-in for a pinned build tool, cross-platform.
 

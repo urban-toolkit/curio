@@ -1,0 +1,770 @@
+"""A raster a page shows is read in a process of its own, as a node run
+reads its inputs: with the rights a node run has, within a memory budget of
+its own, and several at once.
+
+Each test takes a sandbox whose isolation is on (``read_children`` in
+conftest.py), whose zygote notes what each child it forks reads. Nothing this
+change adds is imported before a test reads, so a checkout without it fails
+each test on its own.
+
+The tests after them test the reader itself (``sandbox/reads``): a read runs
+its kind's function in a child and in the server's own process alike, a
+sandbox whose isolation is on opens no raster itself, nor lets a route open
+one, a raster GDAL cannot open is refused alike with isolation off, a file a
+read made that cannot be opened is answered as a failed read, a read's
+folder goes as soon as the file a route streams from it is open, and the
+backend's read is made only of a file in the folders reads come from, at the
+path its check passed. The last six need no zygote.
+"""
+from __future__ import annotations
+
+import json
+import os
+import threading
+from xml.sax.saxutils import escape
+
+import pytest
+
+#: The value of every cell of a fixture's raster.
+CELL = 173
+
+#: A layer whose cells come from another GeoTIFF, as a mosaic's layer is made.
+LAYER = """<VRTDataset rasterXSize="4" rasterYSize="3">
+  <SRS>EPSG:32618</SRS>
+  <GeoTransform>580000.0, 10.0, 0.0, 4520000.0, 0.0, -10.0</GeoTransform>
+  <VRTRasterBand dataType="Byte" band="1">
+    <SimpleSource>
+      <SourceFilename relativeToVRT="0">{source}</SourceFilename>
+      <SourceBand>1</SourceBand>
+      <SrcRect xOff="0" yOff="0" xSize="4" ySize="3"/>
+      <DstRect xOff="0" yOff="0" xSize="4" ySize="3"/>
+    </SimpleSource>
+  </VRTRasterBand>
+</VRTDataset>
+"""
+
+
+def _cells_tif(path):
+    """A GeoTIFF of one band, 4 cells by 3, every cell :data:`CELL`."""
+    import numpy as np
+    import rasterio
+    from rasterio.transform import from_origin
+
+    with rasterio.open(
+        path, "w", driver="GTiff", width=4, height=3, count=1, dtype="uint8",
+        crs="EPSG:32618", transform=from_origin(580000.0, 4520000.0, 10.0, 10.0),
+    ) as target:
+        target.write(np.full((1, 3, 4), CELL, dtype="uint8"))
+    os.chmod(path, 0o644)
+    return path
+
+
+def _stored(path):
+    """The raster at *path* stored as a Python node's output: its id."""
+    import rasterio
+
+    from utk_curio.sandbox.util.parsers import save_to_duckdb
+
+    dataset = rasterio.open(str(path))
+    try:
+        return save_to_duckdb(dataset)
+    finally:
+        dataset.close()
+
+
+def _raster(art_id, **params):
+    """What ``/raster`` answers for *art_id*: its status, its body."""
+    from utk_curio.sandbox.app import app
+
+    response = app.test_client().get("/raster", query_string={"fileName": art_id, **params})
+    try:
+        return response.status_code, response.get_data()
+    finally:
+        response.close()
+
+
+def _cells(payload):
+    """The cells of the GeoTIFF *payload*, a list of rows."""
+    from rasterio.io import MemoryFile
+
+    with MemoryFile(payload) as memory, memory.open() as dataset:
+        return dataset.read(1).tolist()
+
+
+@pytest.mark.parametrize(
+    "sources_mode", [0o755, 0o700], ids=["sources-a-node-run-may-read", "sources-a-node-run-may-not-read"],
+)
+def test_a_raster_layer_reads_its_sources_with_the_execution_accounts_rights(
+    read_children_as_the_execution_account, sources_mode,
+):
+    """A layer whose cells come from another file reads that file with the
+    rights a node run has: a source a node run may read is served, and one it
+    may not is answered as a raster that could not be read."""
+    folder = read_children_as_the_execution_account.folder
+    sources = folder / "sources"
+    sources.mkdir()
+    source = _cells_tif(sources / "cells.tif")
+    os.chmod(sources, sources_mode)
+    layers = folder / "layers"
+    layers.mkdir()
+    os.chmod(layers, 0o755)
+    layer = layers / "layer.vrt"
+    layer.write_text(LAYER.format(source=escape(str(source))), encoding="utf-8")
+    os.chmod(layer, 0o644)
+    art_id = _stored(layer)
+
+    status, payload = _raster(art_id)
+
+    if sources_mode == 0o755:
+        assert status == 200, payload[:500]
+        assert _cells(payload) == [[CELL] * 4] * 3
+        return
+    assert status == 422, (
+        f"served cells {sorted({cell for row in _cells(payload) for cell in row})}" if status == 200 else payload[:500]
+    )
+    assert json.loads(payload)["error"] == "unreadable", payload[:500]
+
+
+def _the_backend_asks_this_sandbox(monkeypatch):
+    """The backend's calls of the sandbox (``sandbox_client.sandbox_request``)
+    answered by this sandbox's own routes, its isolation as it is: the kind
+    of each read the backend asked for, in order."""
+    import requests
+
+    from utk_curio.backend.app.execution import sandbox_auth, sandbox_client
+    from utk_curio.sandbox.app import api
+
+    asked = []
+
+    def answer(method, path, *, label=None, timeout=None, **kwargs):
+        body = kwargs.get("json")
+        asked.append(body.get("kind") if isinstance(body, dict) else path)
+        response = api.app.test_client().open(
+            path, method=method.upper(), json=body, query_string=kwargs.get("params"),
+            headers=sandbox_auth.sandbox_headers(kwargs.get("headers")),
+        )
+        try:
+            answered = requests.models.Response()
+            answered.status_code = response.status_code
+            answered.headers.update(dict(response.headers))
+            answered._content = response.get_data()
+            answered._content_consumed = True
+            answered.url = path
+        finally:
+            response.close()
+        return answered
+
+    monkeypatch.setattr(sandbox_client, "sandbox_request", answer)
+    return asked
+
+
+def _zipped_cells(made):
+    """The cells of the one GeoTIFF the zip *made* (``bundle_export``'s
+    answer) holds, a list of rows."""
+    import zipfile
+
+    with zipfile.ZipFile(made["path"]) as archive:
+        [name] = [name for name in archive.namelist() if name.endswith(".tif")]
+        return _cells(archive.read(name))
+
+
+@pytest.mark.parametrize(
+    "sources_mode", [0o755, 0o700], ids=["sources-a-node-run-may-read", "sources-a-node-run-may-not-read"],
+)
+def test_the_backends_reads_are_made_in_children(read_children_as_the_execution_account, monkeypatch, sources_mode):
+    """With isolation on, the backend's Export of a saved bundle whose one
+    part is a layer whose cells come from another file is made in a child
+    with the rights a node run has: a source a node run may read is zipped,
+    and one it may not is refused, 422, as a raster that could not be read.
+    The extent of that file is read in a child too, the box it has with
+    isolation off. Each read is one child of its own."""
+    import shutil
+
+    from utk_curio.backend.app.datasets.application.bundle_export import saved_bundle_zip
+    from utk_curio.backend.app.datasets.application.extent import dataset_extent
+    from utk_curio.backend.app.datasets.domain.errors import DatasetCatalogError
+    from utk_curio.sandbox.app import api
+
+    children = read_children_as_the_execution_account
+    datasets = children.folder / "datasets"
+    sources = datasets / "sources"
+    data = datasets / "layer@1" / "data"
+    data.mkdir(parents=True)
+    sources.mkdir()
+    for folder in (datasets, data.parent, data):
+        os.chmod(folder, 0o755)
+    source = _cells_tif(sources / "cells.tif")
+    os.chmod(sources, sources_mode)
+    (data / "layer.vrt").write_text(LAYER.format(source=escape(str(source))), encoding="utf-8")
+    (data / "bundle.json").write_text(json.dumps({"parts": [
+        {"index": 0, "label": "Layer", "kind": "raster", "format": "geotiff", "file": "data/layer.vrt"},
+    ]}), encoding="utf-8")
+    for name in ("layer.vrt", "bundle.json"):
+        os.chmod(data / name, 0o644)
+    with monkeypatch.context() as off:
+        off.setenv("CURIO_ISOLATION", "off")
+        off.setattr(api, "_isolation_state", False)
+        box_with_isolation_off = dataset_extent(source, "geotiff")
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    asked = _the_backend_asks_this_sandbox(monkeypatch)
+
+    made, refused = None, None
+    try:
+        made = saved_bundle_zip("Layer", str(data / "bundle.json"))
+    except DatasetCatalogError as error:
+        refused = error
+    try:
+        cells = _zipped_cells(made) if made else None
+    finally:
+        if made:
+            shutil.rmtree(made["cleanup"], ignore_errors=True)
+    box = dataset_extent(source, "geotiff")
+
+    if sources_mode == 0o755:
+        assert refused is None, f"{refused.status}: {refused}"
+        assert cells == [[CELL] * 4] * 3
+    else:
+        assert made is None, f"the zip holds the cells {sorted({cell for row in cells for cell in row})}"
+        assert refused.status == 422, f"{refused.status}: {refused}"
+        assert "could not be read" in str(refused), str(refused)
+    assert box_with_isolation_off is not None
+    assert box == box_with_isolation_off
+    assert asked == ["bundle.zip", "dataset.extent"], f"the backend asked the sandbox for {asked}"
+    assert children.reads() == ["bundle.zip", "dataset.extent"], "each read was not made in a child of its own"
+
+
+def test_a_raster_layer_is_read_in_a_child(read_children):
+    """``/raster`` serves a stored GeoTIFF's cells, read by one child."""
+    art_id = _stored(_cells_tif(read_children.folder / "cells.tif"))
+
+    status, payload = _raster(art_id)
+
+    assert status == 200, payload[:500]
+    assert _cells(payload) == [[CELL] * 4] * 3
+    assert read_children.reads() == ["artifact.raster"], "no child read the raster"
+
+
+def test_reads_of_rasters_run_side_by_side(read_children):
+    """Four ``/raster`` requests at once are read in four children at once:
+    each child, held before it reads, saw the four in."""
+    art_id = _stored(_cells_tif(read_children.folder / "cells.tif"))
+    read_children.hold_reads_until(4)
+    answers = [None] * 4
+
+    def read(index):
+        answers[index] = _raster(art_id)[0]
+
+    threads = [threading.Thread(target=read, args=(index,), daemon=True) for index in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=60)
+
+    assert answers == [200] * 4
+    assert read_children.seen() == [4, 4, 4, 4], (
+        "the reads were not in their children at once: each held child saw this many in "
+        f"{read_children.seen()}"
+    )
+
+
+def test_a_read_over_its_budget_says_what_stopped_it(read_children, monkeypatch):
+    """A read held to 64 MB that needs more is stopped there, and ``/raster``
+    answers 500 with the budget it went over, while a small raster is served
+    whole at that budget. The large raster is one strip of 128 MiB, every
+    cell filled, so serving it holds the whole strip at once."""
+    import numpy as np
+    import rasterio
+    from rasterio.transform import from_origin
+
+    from utk_curio.sandbox.isolation import node_cgroups, runner
+
+    if read_children.memory_limit != node_cgroups.CGROUP:
+        pytest.fail("the zygote's children have no cgroup here; CI's containers give them one")
+    monkeypatch.setattr(runner, "READ_MEMORY_MB", 64, raising=False)
+
+    small_status, small_payload = _raster(_stored(_cells_tif(read_children.folder / "cells.tif")))
+
+    assert small_status == 200, f"a small raster was not served at the same budget: {small_payload[:500]!r}"
+    assert _cells(small_payload) == [[CELL] * 4] * 3
+
+    path = read_children.folder / "large.tif"
+    with rasterio.open(
+        path, "w", driver="GTiff", width=4096, height=4096, count=1, dtype="float64",
+        crs="EPSG:32618", transform=from_origin(580000.0, 4520000.0, 1.0, 1.0),
+        tiled=False, blockysize=4096, compress="deflate",
+    ) as target:
+        target.write(np.full((1, 4096, 4096), 1.5, dtype="float64"))
+    art_id = _stored(path)
+
+    status, payload = _raster(art_id)
+
+    assert status == 500, f"served {len(payload)} bytes of a raster read past its budget"
+    assert "64 MB" in json.loads(payload)["message"], payload[:500]
+
+
+def test_get_describes_a_raster_from_a_child(read_children):
+    """``/get`` of a stored raster answers the envelope it always did, its
+    file's name and what its header says, made in one child."""
+    from utk_curio.sandbox.app import app
+
+    path = _cells_tif(read_children.folder / "cells.tif")
+    art_id = _stored(path)
+
+    response = app.test_client().get("/get", query_string={"fileName": art_id})
+    try:
+        status, body = response.status_code, response.get_data(as_text=True)
+    finally:
+        response.close()
+
+    assert status == 200, body[:500]
+    assert json.loads(body) == {
+        "data": str(path),
+        "dataType": "raster",
+        "filename": art_id,
+        "meta": {
+            "width": 4, "height": 3, "count": 1, "crs": "EPSG:32618", "crsWkt": None,
+            "transform": [10.0, 0.0, 580000.0, 0.0, -10.0, 4520000.0], "nodata": None,
+            "dtype": "uint8", "bands": [None],
+        },
+    }
+    assert read_children.reads() == ["artifact.envelope"], "no child described the raster"
+
+
+def _js_run(file_path, input_slots, *, data_type="outputs", saved_paths=None):
+    """What ``/execJs`` answers for a JavaScript node whose circles get the
+    outputs *file_path* lists, or whose one circle gets the output it names
+    when *data_type* is another, with the dataflow's saved outputs
+    *saved_paths*."""
+    from utk_curio.sandbox.app import app
+
+    response = app.test_client().post("/execJs", json={
+        "code": "return 1;", "file_path": file_path, "nodeType": "curio.builtin/js-computation",
+        "dataType": data_type, "session_id": "mine", "save_dataset": False, "input_slots": input_slots,
+        "saved_paths": saved_paths or {},
+    })
+    try:
+        assert response.status_code == 200, response.get_data(as_text=True)
+        return json.loads(response.get_data(as_text=True))
+    finally:
+        response.close()
+
+
+def test_a_javascript_node_is_handed_the_same_inputs_with_isolation_on_and_off(read_children, monkeypatch):
+    """A JavaScript node whose first circle holds a table and whose second
+    holds a raster is handed the same inputs with isolation on as with it
+    off. With it on, its whole input is read once, in one child: the sandbox
+    reads no table itself."""
+    import pandas as pd
+
+    from utk_curio.sandbox.app import api, worker
+    from utk_curio.sandbox.util import js_inputs
+    from utk_curio.sandbox.util.parsers import save_to_duckdb
+
+    from .conftest import _raster, _stored_with_rasters
+
+    worker._worker_init()
+    table_id = save_to_duckdb(pd.DataFrame({"a": [1, 2]}), session_id="mine")
+    dem = _raster(read_children.folder, "dem.tif", 4)
+    raster_id = _stored_with_rasters(dem, "mine", dem)
+    handed, tables_read_here = [], []
+    real_run, real_read_parquet = worker.run_js_script, pd.read_parquet
+
+    def recorded_run(code, inputs, **kwargs):
+        handed.append(kwargs.get("inputs_json") or js_inputs.inputs_json(inputs))
+        return real_run(code, inputs, **kwargs)
+
+    def recorded_read_parquet(*args, **kwargs):
+        tables_read_here.append(args)
+        return real_read_parquet(*args, **kwargs)
+
+    monkeypatch.setattr(worker, "run_js_script", recorded_run)
+    monkeypatch.setattr(pd, "read_parquet", recorded_read_parquet)
+    circles = [{"path": table_id}, {"path": raster_id}]
+
+    isolated = _js_run(circles, [0, 1])
+    read_here_while_isolated = list(tables_read_here)
+    monkeypatch.setattr(api, "_isolation_state", False)
+    in_process = _js_run(circles, [0, 1])
+
+    assert isolated["stderr"] == "", isolated
+    assert in_process["stderr"] == "", in_process
+    assert read_here_while_isolated == [], "with isolation on, the sandbox read the table itself"
+    assert len(handed) == 2, handed
+    assert handed[0] == handed[1], "the node was handed other inputs with isolation on"
+    assert read_children.reads() == ["js.inputs"], "no one child prepared the node's inputs"
+
+
+def _recorded_js_runs(monkeypatch):
+    """``(handed, read)``: the JSON of the inputs each JavaScript run is
+    handed, and the id of each output this process reads from the store, in
+    order, as they happen."""
+    from utk_curio.sandbox.app import worker
+    from utk_curio.sandbox.util import js_inputs, parsers
+
+    handed, read = [], []
+    real_run, real_load = worker.run_js_script, parsers.load_from_duckdb
+
+    def recorded_run(code, inputs, **kwargs):
+        handed.append(kwargs.get("inputs_json") or js_inputs.inputs_json(inputs))
+        return real_run(code, inputs, **kwargs)
+
+    def recorded_load(art_id, *args, **kwargs):
+        read.append(art_id)
+        return real_load(art_id, *args, **kwargs)
+
+    monkeypatch.setattr(worker, "run_js_script", recorded_run)
+    monkeypatch.setattr(parsers, "load_from_duckdb", recorded_load)
+    return handed, read
+
+
+def _a_table():
+    import pandas as pd
+
+    return pd.DataFrame({"a": [1, 2]})
+
+
+def _a_geo_table():
+    import geopandas as gpd
+    from shapely.geometry import Point
+
+    return gpd.GeoDataFrame({"a": [1, 2]}, geometry=[Point(0, 0), Point(1, 1)], crs="EPSG:4326")
+
+
+def _a_json_value():
+    return {"a": [1, 2], "name": "rows"}
+
+
+@pytest.mark.parametrize("made", [_a_table, _a_geo_table, _a_json_value], ids=["a-table", "a-geo-table", "a-json-value"])
+def test_a_javascript_node_whose_input_holds_no_raster_has_it_read_here_once(read_children, monkeypatch, made):
+    """With isolation on, a JavaScript node whose input is a table, a geo
+    table or a JSON value has it read here, once, as with isolation off: no
+    child is started, and the node is handed what it is handed with
+    isolation off."""
+    from utk_curio.sandbox.app import api, worker
+    from utk_curio.sandbox.util.parsers import save_to_duckdb
+
+    worker._worker_init()
+    art_id = save_to_duckdb(made(), session_id="mine")
+    handed, read = _recorded_js_runs(monkeypatch)
+
+    isolated = _js_run([{"path": art_id}], [0])
+    read_while_isolated = list(read)
+    monkeypatch.setattr(api, "_isolation_state", False)
+    in_process = _js_run([{"path": art_id}], [0])
+
+    assert isolated["stderr"] == "", isolated
+    assert in_process["stderr"] == "", in_process
+    assert read_children.reads() == [], "a child read an input that holds no raster"
+    assert read_while_isolated == [art_id], f"with isolation on, the input was read here as {read_while_isolated}"
+    assert len(handed) == 2, handed
+    assert handed[0] == handed[1], "the node was handed other inputs with isolation on"
+
+
+def test_a_javascript_node_whose_one_input_names_a_raster_has_what_it_names_read_in_one_child(
+    read_children, monkeypatch,
+):
+    """With isolation on, a JavaScript node whose one input is a stored
+    bundle that names a table and a raster has the outputs it names read in
+    one child, neither of them here, and is handed what it is handed with
+    isolation off."""
+    from utk_curio.sandbox.app import api, worker
+
+    from .conftest import _raster, _stored_bundle, _stored_with_rasters
+
+    worker._worker_init()
+    dem = _raster(read_children.folder, "dem.tif", 4)
+    bundle_id = _stored_bundle({"path": _stored_with_rasters(dem, "mine", dem)})
+    handed, read = _recorded_js_runs(monkeypatch)
+
+    isolated = _js_run(bundle_id, [0], data_type="")
+    read_while_isolated = list(read)
+    monkeypatch.setattr(api, "_isolation_state", False)
+    in_process = _js_run(bundle_id, [0], data_type="")
+
+    assert isolated["stderr"] == "", isolated
+    assert in_process["stderr"] == "", in_process
+    assert set(read_while_isolated) <= {bundle_id}, (
+        f"with isolation on, an output the bundle names was read here: {read_while_isolated}"
+    )
+    assert read_children.reads() == ["js.inputs"], "no one child read the outputs the bundle names"
+    assert len(handed) == 2, handed
+    assert handed[0] == handed[1], "the node was handed other inputs with isolation on"
+
+
+def _saved_bundle(folder, name):
+    """A dataflow's saved bundle *name* in *folder*, as an install leaves
+    one: two parts that are whole numbers, 7 and 8, and its ``bundle.json``,
+    whose path it returns."""
+    data = folder / "data"
+    (data / "parts").mkdir(parents=True)
+    parts = []
+    for index, value in enumerate((7, 8)):
+        (data / "parts" / f"0{index}_int.json").write_text(json.dumps({"value": value}), encoding="utf-8")
+        parts.append({"index": index, "kind": "int", "format": "json", "file": f"data/parts/0{index}_int.json"})
+    bundle = data / "bundle.json"
+    bundle.write_text(json.dumps({
+        "version": 1, "parentArtifactId": name, "container": "tuple", "parts": parts,
+    }), encoding="utf-8")
+    return bundle
+
+
+def test_a_javascript_node_whose_inputs_hold_a_saved_bundle_has_them_read_in_one_child(read_children, monkeypatch):
+    """With isolation on, a JavaScript node whose circles get a table and a
+    dataflow's saved bundle, though no part of it is a raster, has both read
+    in one child, the table not here, as this sandbox reads a bundle in a
+    process of its own; the node is handed what it is handed with isolation
+    off."""
+    from utk_curio.sandbox.app import api, worker
+    from utk_curio.sandbox.util.parsers import save_to_duckdb
+
+    worker._worker_init()
+    table_id = save_to_duckdb(_a_table(), session_id="mine")
+    name = "1700000000000_5a7ed0b1"
+    bundle = _saved_bundle(read_children.folder / ".curio" / "users" / "1" / "datasets" / "computed.node@1", name)
+    saved = {name: {"path": str(bundle), "dataType": "outputs"}}
+    handed, read = _recorded_js_runs(monkeypatch)
+
+    isolated = _js_run([{"path": table_id}, {"path": name}], [0, 1], saved_paths=saved)
+    read_while_isolated = list(read)
+    monkeypatch.setattr(api, "_isolation_state", False)
+    in_process = _js_run([{"path": table_id}, {"path": name}], [0, 1], saved_paths=saved)
+
+    assert isolated["stderr"] == "", isolated
+    assert in_process["stderr"] == "", in_process
+    assert table_id not in read_while_isolated, "with isolation on, the table was read here"
+    assert read_children.reads() == ["js.inputs"], "no one child read the node's inputs"
+    assert len(handed) == 2, handed
+    assert handed[0] == handed[1], "the node was handed other inputs with isolation on"
+    assert json.loads(handed[0])["input_1"] == [7, 8], handed[0]
+
+
+def test_every_read_kind_runs_the_same_function_in_a_child_and_in_process(read_children, monkeypatch):
+    """A read runs the function ``kinds.KINDS`` names for its kind both
+    ways: in a child the zygote forks when it is given the isolation, and in
+    this process when it is not. The kind ``probe`` answers the process it
+    ran in; the suite's zygote knows it too (conftest.py)."""
+    from utk_curio.sandbox import reads
+    from utk_curio.sandbox.reads import kinds
+
+    monkeypatch.setitem(kinds.KINDS, "probe", lambda values, options, folder: ({"pid": os.getpid()}, []))
+
+    in_a_child = reads.read("probe", [], isolation=read_children.config)
+    here = reads.read("probe", [])
+    try:
+        assert read_children.reads() == ["probe"], "no child made the read"
+        assert isinstance(in_a_child.json.get("pid"), int), in_a_child.json
+        assert in_a_child.json["pid"] != os.getpid(), "the read was made in this process"
+        assert here.json == {"pid": os.getpid()}
+        assert in_a_child.files == here.files == []
+    finally:
+        in_a_child.close()
+        here.close()
+
+
+def test_a_server_with_isolation_on_opens_no_raster_itself(read_children):
+    """With its isolation on, the sandbox's own opening of a raster is
+    refused (``geo_open.ReadInAChild``), while the read ``artifact.raster``
+    serves the raster's cells from a child."""
+    from utk_curio.sandbox import reads
+    from utk_curio.sandbox.reads import geo_open
+
+    path = _cells_tif(read_children.folder / "cells.tif")
+    art_id = _stored(path)
+
+    with pytest.raises(geo_open.ReadInAChild):
+        geo_open.raster(str(path))
+    result = reads.read(
+        "artifact.raster", [reads.artifact(art_id)], {"name": art_id}, isolation=read_children.config,
+    )
+    try:
+        with result.open(reads.RASTER_FILE) as handle:
+            payload = handle.read()
+    finally:
+        result.close()
+
+    assert _cells(payload) == [[CELL] * 4] * 3
+    assert read_children.reads() == ["artifact.raster"], "no child read the raster"
+
+
+def test_a_route_that_would_open_a_raster_itself_answers_an_error(monkeypatch, tmp_path):
+    """Every route of the sandbox answers 500 ``read-in-a-child``, and opens
+    nothing, when it reaches a raster's opening outside ``reads.read`` while
+    the sandbox's isolation is on."""
+    from utk_curio.sandbox.app import api
+    from utk_curio.sandbox.reads import geo_open
+
+    answering = api._no_read_made_here(lambda: None).__code__
+    routes = {
+        endpoint: view for endpoint, view in api.app.view_functions.items()
+        if getattr(view, "__module__", None) == api.__name__
+    }
+    assert {"get_artifact", "get_raster"} <= set(routes), sorted(routes)
+    unanswered = sorted(endpoint for endpoint, view in routes.items() if view.__code__ is not answering)
+    assert unanswered == [], f"routes that would open a raster themselves: {unanswered}"
+
+    path = _cells_tif(tmp_path / "cells.tif")
+    monkeypatch.setattr(api, "_isolation_state", ("isolation", "on"))
+    opened = []
+    view = api._no_read_made_here(lambda: opened.append(geo_open.raster(str(path))))
+    with api.app.test_request_context("/a-route"):
+        response, status = view()
+
+    assert status == 500
+    assert response.get_json()["error"] == "read-in-a-child"
+    assert opened == []
+
+
+def test_a_stored_raster_gdal_cannot_open_answers_422_with_isolation_off_too(workspace, monkeypatch):
+    """With isolation off, ``/raster`` of a stored raster whose file holds no
+    raster any more answers 422 ``unreadable`` with GDAL's words, as a read
+    in a child answers it."""
+    from utk_curio.sandbox.app import api
+
+    monkeypatch.setattr(api, "_isolation_state", False)
+    path = _cells_tif(workspace / "cells.tif")
+    art_id = _stored(path)
+    path.write_bytes(b"no cells here")
+
+    status, payload = _raster(art_id)
+
+    assert status == 422, payload[:500]
+    assert json.loads(payload)["error"] == "unreadable", payload[:500]
+
+
+@pytest.mark.parametrize("made", ["no-file", "a-link"])
+def test_a_reads_file_that_cannot_be_opened_answers_read_failed(tmp_path, made):
+    """A route's answer of a file its read did not make, or made as a link,
+    is 500 ``read-failed``, and the read's folder goes at once."""
+    from utk_curio.sandbox import reads
+    from utk_curio.sandbox.app import api
+
+    folder = tmp_path / "read"
+    folder.mkdir()
+    files = []
+    if made == "a-link":
+        (tmp_path / "elsewhere.tif").write_bytes(b"cells")
+        os.symlink(tmp_path / "elsewhere.tif", folder / reads.RASTER_FILE)
+        files = [{"name": reads.RASTER_FILE, "size": 5, "media_type": "image/tiff"}]
+    result = reads.ReadResult(str(folder), None, files)
+
+    with api.app.test_request_context("/raster"):
+        response, status = api._streamed(result, reads.RASTER_FILE, mimetype="image/tiff")
+
+    assert status == 500
+    assert response.get_json()["error"] == "read-failed"
+    assert not folder.exists(), "the read's folder is still there"
+
+
+def test_a_streamed_reads_folder_is_gone_once_its_response_exists(tmp_path):
+    """A route's answer of a file its read made is streamed from that file,
+    open, and the read's folder is gone once the response exists, before
+    any of it is sent: a response that ends early leaves nothing behind. The
+    response still sends the whole file."""
+    from utk_curio.sandbox import reads
+    from utk_curio.sandbox.app import api
+
+    folder = tmp_path / "read"
+    folder.mkdir()
+    # Three chunks of a streamed read.
+    cells = bytes(range(256)) * (2 * reads.CHUNK_BYTES // 256 + 1)
+    (folder / reads.RASTER_FILE).write_bytes(cells)
+    result = reads.ReadResult(
+        str(folder), None, [{"name": reads.RASTER_FILE, "size": len(cells), "media_type": "image/tiff"}],
+    )
+
+    with api.app.test_request_context("/raster"):
+        response = api._streamed(result, reads.RASTER_FILE, mimetype="image/tiff")
+    try:
+        assert not folder.exists(), "the read's folder is still there once its response exists"
+        assert response.mimetype == "image/tiff"
+        assert b"".join(response.response) == cells
+    finally:
+        response.close()
+
+
+def _recorded_extents(monkeypatch):
+    """The values each ``dataset.extent`` read is made of, in order, with
+    this sandbox's isolation off and no state, catalog or test folder named
+    in its environment."""
+    from utk_curio.sandbox.app import api
+    from utk_curio.sandbox.reads import kinds
+
+    for name in ("CURIO_STATE_DIR", "CURIO_CATALOG_ROOT", "CURIO_TESTING"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(api, "_isolation_state", False)
+    made, real_extent = [], kinds.KINDS["dataset.extent"]
+
+    def recorded(values, options, folder):
+        made.append(values)
+        return real_extent(values, options, folder)
+
+    monkeypatch.setitem(kinds.KINDS, "dataset.extent", recorded)
+    return made
+
+
+def _backends_extent(path):
+    """What ``/read`` answers the backend's ``dataset.extent`` of the file at
+    *path*: its status, its body."""
+    from utk_curio.sandbox.app import api
+
+    response = api.app.test_client().post("/read", json={
+        "kind": "dataset.extent", "files": [{"path": str(path)}], "options": {"format": "geotiff"},
+    })
+    try:
+        return response.status_code, response.get_json()
+    finally:
+        response.close()
+
+
+@pytest.mark.parametrize("named", ["in-the-catalog", "in-workspace-data", "outside-the-read-folders", "a-link"])
+def test_the_backends_read_is_made_only_of_a_file_in_the_folders_reads_come_from(workspace, monkeypatch, named):
+    """``/read`` makes the backend's read of a file in the Data Catalog's
+    folder or in Workspace data (``data/`` in the launch folder, with the
+    store elsewhere), and refuses, 403, reading nothing, a file outside the
+    folders reads come from, and a link, even one there to a file there."""
+    made = _recorded_extents(monkeypatch)
+    catalog = workspace / "datasets"
+    catalog.mkdir()
+    source = _cells_tif(catalog / "cells.tif")
+    if named == "in-workspace-data":
+        monkeypatch.setenv("CURIO_SHARED_DATA", str(workspace / "store"))
+        (workspace / "data").mkdir(exist_ok=True)
+        source = _cells_tif(workspace / "data" / "cells.tif")
+    elif named == "outside-the-read-folders":
+        elsewhere = workspace / "elsewhere"
+        elsewhere.mkdir()
+        source = _cells_tif(elsewhere / "cells.tif")
+    elif named == "a-link":
+        os.symlink(source, catalog / "link.tif")
+        source = catalog / "link.tif"
+
+    status, body = _backends_extent(source)
+
+    if named in ("in-the-catalog", "in-workspace-data"):
+        assert status == 200, body
+        assert len(body["json"]) == 4, body
+        assert len(made) == 1
+        return
+    assert status == 403, body
+    assert body["error"] == named, body
+    assert made == [], "the file was read"
+
+
+def test_the_backends_read_stages_the_file_its_check_passed(workspace, monkeypatch):
+    """The file ``/read`` reads is the one its check passed: named through a
+    linked folder and ``..``, it is read at its real path, each link on the
+    way followed once, by the check, and not again as the read is made."""
+    made = _recorded_extents(monkeypatch)
+    catalog = workspace / "datasets"
+    (catalog / "real" / "inner").mkdir(parents=True)
+    source = _cells_tif(catalog / "real" / "cells.tif")
+    os.symlink(catalog / "real" / "inner", catalog / "hop")
+    named = os.path.join(str(catalog / "hop"), os.pardir, "cells.tif")
+
+    status, body = _backends_extent(named)
+
+    assert status == 200, body
+    assert len(made) == 1, made
+    read_at = made[0][0]
+    assert read_at == os.path.realpath(source), f"the read was made at {read_at}, not at the path its check passed"
+    assert os.path.realpath(read_at) == read_at, f"{read_at} holds a link or a step up"

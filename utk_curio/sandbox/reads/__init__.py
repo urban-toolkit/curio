@@ -1,0 +1,496 @@
+"""Reads of stored rasters and datasets, each made in a process of its own.
+
+:func:`read` makes one read of a kind ``kinds.KINDS`` names, on its inputs
+(:func:`artifact`, :func:`node_input`, :func:`file`):
+
+- With isolation on (*isolation*, the node runs' ``runner.IsolationConfig``),
+  the inputs are staged into a scratch directory as a node run's are, and a
+  child the zygote forks, confined as a node run is and with a memory budget
+  of its own (``runner.READ_MEMORY_MB``), runs the kind's function, once a read
+  slot is free. It leaves what it made in that directory: a manifest, read as
+  hostile input (``protocol.parse_read_result``), and the files it names.
+- With isolation off, the same function runs in this process.
+
+Either way the caller gets a :class:`ReadResult`, or :class:`ReadRefused`
+with the status and words to answer, or :class:`ReadFailed` when the read's
+process ended without a result.
+"""
+from __future__ import annotations
+
+import contextlib
+import os
+import shutil
+
+#: The file ``artifact.raster`` writes: the raster as a GeoTIFF.
+RASTER_FILE = "raster.tif"
+#: The file ``artifact.envelope`` writes: the JSON ``/get`` answers.
+ENVELOPE_FILE = "envelope.json"
+#: The file ``js.inputs`` writes: a JavaScript node's inputs as JSON.
+INPUTS_FILE = "inputs.json"
+#: The file ``bundle.zip`` writes.
+ZIP_FILE = "bundle.zip"
+
+#: How many bytes of a result file are read at a time when it is streamed.
+CHUNK_BYTES = 1 << 20
+
+#: GDAL's block cache in a read's child, in MB. Unset, GDAL takes a share of
+#: the host's memory, which on a large host is past a read's budget.
+GDAL_CACHE_MB = 256
+
+
+class ReadRefused(Exception):
+    """A read answered with a refusal: its HTTP status, a code, the words a
+    page shows, and what it read of the value, when anything."""
+
+    def __init__(self, status: int, code: str, message: str, meta=None):
+        super().__init__(message)
+        self.status = status
+        self.code = code
+        self.meta = meta
+
+
+class ReadFailed(Exception):
+    """A read whose process ended without a result, or whose result the
+    sandbox refused: why, in words a page shows."""
+
+
+def artifact(art_id, *, session_id=None, saved_path=None) -> dict:
+    """An input: the stored output *art_id*, read under *session_id*, or a
+    dataflow's saved output from its own file, *saved_path*, which only the
+    backend names (``parsers.load_artifact``)."""
+    return {"artifact": str(art_id), "session": session_id, "saved": saved_path}
+
+
+def node_input(file_path, data_type, *, session_id=None, saved_paths=None) -> dict:
+    """An input: a node's input as its run receives it, read as an isolated
+    Python node's is (``runner._build_input_spec``)."""
+    return {"node_input": file_path, "dataType": data_type, "session": session_id,
+            "saved_paths": saved_paths or None}
+
+
+def file(path) -> dict:
+    """An input: the file at *path*, a catalog's or the store's, with the
+    files read beside it (``catalog_helpers.files_read_beside``); a
+    ``bundle.json`` with its parts."""
+    return {"path": str(path)}
+
+
+def file_the_backend_names(path) -> dict:
+    """The input :func:`file` of *path*, a file the backend names for a read
+    (``/read``), read from the launch folder when relative: the file of that
+    name in its folder, its links followed, which is the path the read
+    stages. Its folder must lie in one of :func:`read_folders`, and the file
+    there must be no link. Raises :class:`ReadRefused`, 403, for one that
+    does not."""
+    absolute = os.path.join(_launch_folder(), str(path))
+    name = os.path.basename(absolute)
+    folder = os.path.realpath(os.path.dirname(absolute))
+    if name in ("", os.curdir, os.pardir) or not any(_within(folder, accepted) for accepted in read_folders()):
+        raise ReadRefused(
+            403, "outside-the-read-folders", f"{name or path} is not in a folder this sandbox reads from.",
+        )
+    resolved = os.path.join(folder, name)
+    if os.path.islink(resolved):
+        raise ReadRefused(403, "a-link", f"{name} is a link, which a read does not follow.")
+    return file(resolved)
+
+
+def read_folders() -> list:
+    """The folders a file the backend names for a read must lie in, their
+    links followed: those a sandbox whose isolation is on closes to node
+    runs and stages from by link (``hardening.HARDLINK_SOURCES``, under the
+    launch folder), the store, the folders of each account's files and of
+    fetched files where the server keeps its state (``CURIO_STATE_DIR``, its
+    test rig's when ``CURIO_TESTING`` is on), the Data Catalog
+    (``CURIO_CATALOG_ROOT``, and the shipped ``datasets/``), and the folders
+    of Workspace data and of Curio's sample data
+    (``data_roots.data_root_dirs``)."""
+    from utk_curio import shipped
+    from utk_curio.common.data_roots import data_root_dirs
+    from utk_curio.sandbox.isolation import hardening
+    from utk_curio.sandbox.util.parsers import _shared_data_dir
+
+    launch = _launch_folder()
+    folders = [
+        os.path.join(launch, relative)
+        for pattern in sorted(hardening.HARDLINK_SOURCES) for relative in hardening.expand(launch, pattern)
+    ]
+    state = os.environ.get("CURIO_STATE_DIR") or os.path.join(launch, ".curio")
+    states = [state]
+    if os.environ.get("CURIO_TESTING", "").strip().lower() in ("1", "true", "yes"):
+        states.append(os.path.join(state, "test"))
+    folders += [os.path.join(top, name) for top in states for name in ("users", "fetched")]
+    folders += [str(_shared_data_dir()), str(shipped.path("datasets"))]
+    folders += [str(data) for data in data_root_dirs()]
+    if os.environ.get("CURIO_CATALOG_ROOT", "").strip():
+        folders.append(os.path.expanduser(os.environ["CURIO_CATALOG_ROOT"].strip()))
+    return [os.path.realpath(os.path.join(launch, folder)) for folder in folders]
+
+
+def _launch_folder() -> str:
+    """The folder the servers were started from (``CURIO_LAUNCH_CWD``)."""
+    return os.path.abspath(os.environ.get("CURIO_LAUNCH_CWD") or os.getcwd())
+
+
+def _within(folder, top) -> bool:
+    """Whether the real path *folder* is *top* or lies in it."""
+    try:
+        return os.path.commonpath([folder, top]) == top
+    except ValueError:
+        return False
+
+
+def read(kind: str, inputs, options=None, *, isolation=None):
+    """Make the read *kind* of *inputs* with *options*, in a child of its own
+    when *isolation* is given, else in this process. Returns a
+    :class:`ReadResult`; raises :class:`ReadRefused` or :class:`ReadFailed`,
+    and ``KeyError`` for an artifact that is not there for the session."""
+    from utk_curio.sandbox.reads.kinds import KINDS
+
+    if kind not in KINDS:
+        raise ReadRefused(400, "unknown-read", f"there is no read of the kind {kind!r}")
+    options = dict(options or {})
+    if isolation is None:
+        return _read_here(kind, list(inputs), options)
+    return _read_in_a_child(kind, list(inputs), options, isolation)
+
+
+class ReadResult:
+    """What a read made: its answer (:attr:`json`) and the files it left in
+    its folder, read through :meth:`open` or :meth:`stream`. :meth:`close`
+    removes the folder."""
+
+    def __init__(self, folder, answer, files):
+        self.folder = folder
+        self.json = answer
+        self._files = {entry["name"]: entry for entry in files}
+
+    @property
+    def files(self) -> list:
+        return list(self._files)
+
+    def media_type(self, name) -> str:
+        """The media type of the file *name* the read made."""
+        return self._files[name]["media_type"]
+
+    def open(self, name):
+        """The file *name* the read made, opened to read (:func:`_open_result`)."""
+        entry = self._files.get(name)
+        if entry is None:
+            raise ReadFailed(f"This read made no {name}.")
+        return _open_result(self.folder, name, entry["size"])
+
+    def stream(self, name):
+        """The file *name* in chunks of :data:`CHUNK_BYTES`, for a response's
+        body, opened now (:class:`_Chunks`), so the folder can go at once: a
+        route removes it as soon as the file is open (``api._streamed``)."""
+        size = self._files.get(name, {}).get("size", 0)
+        return _Chunks(self.open(name), size)
+
+    def close(self):
+        """Remove the read's folder and what it holds."""
+        shutil.rmtree(self.folder, ignore_errors=True)
+
+
+class _Chunks:
+    """The open file *handle*, read in chunks of :data:`CHUNK_BYTES` up to
+    *size* bytes. It is closed once read to its end, or by :meth:`close`,
+    which a response calls when it ends, whether or not it was read."""
+
+    def __init__(self, handle, size):
+        self._handle = handle
+        self._remaining = size
+
+    def __iter__(self):
+        return self
+
+    def __next__(self) -> bytes:
+        if self._remaining > 0 and not self._handle.closed:
+            chunk = self._handle.read(min(CHUNK_BYTES, self._remaining))
+            if chunk:
+                self._remaining -= len(chunk)
+                return chunk
+        self.close()
+        raise StopIteration
+
+    def close(self):
+        self._handle.close()
+
+
+def _open_result(folder, name, most):
+    """The file *name* a read left in *folder*, opened to read: a name of the
+    folder's own, a regular file that is no link
+    (``output_files.open_regular_file``), and no larger than *most* bytes.
+    Every file a read leaves is read through this."""
+    from utk_curio.sandbox.isolation import protocol
+    from utk_curio.sandbox.util import output_files
+
+    protocol.validate_scratch_filename(name)
+    handle = output_files.open_regular_file(os.path.join(folder, name))
+    with contextlib.ExitStack() as unless_kept:
+        unless_kept.callback(handle.close)
+        if os.fstat(handle.fileno()).st_size > most:
+            raise ReadFailed(f"This read's {name} is larger than it said.")
+        unless_kept.pop_all()
+    return handle
+
+
+def read_result(folder) -> dict:
+    """The manifest a read's child left in *folder*, read and checked as
+    hostile input (``protocol.parse_read_result``)."""
+    from utk_curio.sandbox.isolation import protocol
+    from utk_curio.sandbox.isolation.child import RESULT_FILENAME
+
+    if not os.path.lexists(os.path.join(folder, RESULT_FILENAME)):
+        raise ReadFailed("Reading this output ended without a result.")
+    try:
+        with _open_result(folder, RESULT_FILENAME, protocol.MAX_MANIFEST_BYTES) as handle:
+            raw = handle.read(protocol.MAX_MANIFEST_BYTES + 1)
+        return protocol.parse_read_result(raw)
+    except (OSError, protocol.ProtocolError) as exc:
+        raise ReadFailed(f"The sandbox refused what this read returned: {exc}") from exc
+
+
+def _result(folder, manifest) -> ReadResult:
+    """The result *manifest* says, or its refusal raised."""
+    if not manifest["ok"]:
+        refused = manifest["refused"]
+        raise ReadRefused(refused["status"], refused["code"], refused["message"], refused.get("meta"))
+    return ReadResult(folder, manifest["json"], manifest["files"])
+
+
+# ---------------------------------------------------------------------------
+# The kind's function, in a child or in this process
+# ---------------------------------------------------------------------------
+
+def run_kind(kind, values, options, folder) -> dict:
+    """Run ``KINDS[kind]`` on *values*, writing into *folder*, and return the
+    manifest: ``{"ok": true, "json", "files"}`` or ``{"ok": false,
+    "refused"}``. Each raster *values* holds is closed after."""
+    from utk_curio.sandbox.reads.kinds import KINDS
+    from utk_curio.sandbox.util.rasters import RasterRefused, close_datasets
+
+    try:
+        answer, made = KINDS[kind](values, options, folder)
+        return {"ok": True, "json": answer, "files": [_made(folder, name, media_type) for name, media_type in made]}
+    except (ReadRefused, RasterRefused) as refused:
+        return {"ok": False, "refused": {
+            "status": refused.status, "code": refused.code, "message": str(refused), "meta": refused.meta,
+        }}
+    except Exception as exc:  # noqa: BLE001 - every failure of a read is its answer
+        return {"ok": False, "refused": refusal_of(exc)}
+    finally:
+        close_datasets(values)
+
+
+def refusal_of(exc) -> dict:
+    """What a read that raised *exc* answers: 422 ``unreadable`` with GDAL's
+    words for a raster rasterio could not read, else 500 with the error."""
+    if type(exc).__module__.split(".")[0] == "rasterio":
+        return {"status": 422, "code": "unreadable", "message": f"This raster could not be read: {exc}", "meta": None}
+    return {"status": 500, "code": type(exc).__name__, "message": str(exc), "meta": None}
+
+
+def _made(folder, name, media_type) -> dict:
+    """The manifest's entry of the file *name* a kind wrote in *folder*."""
+    from utk_curio.sandbox.isolation import protocol
+
+    protocol.validate_scratch_filename(name)
+    return {"name": name, "size": os.path.getsize(os.path.join(folder, name)), "media_type": media_type}
+
+
+def run_in_a_child(read_request, folder) -> dict:
+    """What a read's child does once confined (``child.main``): rebuild its
+    inputs from what the parent staged in *folder*, as a node run's are, run
+    its kind, and return the manifest it writes."""
+    from utk_curio.sandbox.util.rasters import close_datasets
+
+    values = []
+    try:
+        for spec in read_request.get("inputs") or []:
+            values.append(_rebuilt(spec, folder))
+    except Exception as exc:  # noqa: BLE001 - a value that cannot be read is the read's answer
+        close_datasets(values)
+        return {"ok": False, "refused": refusal_of(exc)}
+    return run_kind(read_request["kind"], values, read_request.get("options") or {}, folder)
+
+
+def _rebuilt(spec, folder):
+    """The value of the staged input *spec*: a staged file's path, or what
+    ``child.rebuild_input`` makes of an artifact or a node's input."""
+    from utk_curio.sandbox.isolation.child import rebuild_input
+
+    if spec.get("kind") == STAGED_FILE:
+        return os.path.join(folder, spec["file"])
+    return rebuild_input(spec, folder)
+
+
+#: The input spec of a file staged with the files read beside it.
+STAGED_FILE = "staged-file"
+
+
+# ---------------------------------------------------------------------------
+# In this process
+# ---------------------------------------------------------------------------
+
+def _read_here(kind, inputs, options) -> ReadResult:
+    """:func:`read` with isolation off: the kind's function in this process,
+    on the inputs as this process reads them. An input that cannot be read is
+    the read's refusal, as it is in a child (:func:`run_in_a_child`)."""
+    from utk_curio.sandbox.isolation import supervisor
+    from utk_curio.sandbox.util.parsers import _shared_data_dir
+    from utk_curio.sandbox.util.rasters import close_datasets
+
+    folder = supervisor.make_scratch_dir(str(_shared_data_dir()))
+    done = False
+    try:
+        values, loaded = [], False
+        try:
+            for item in inputs:
+                try:
+                    values.append(_loaded(item, folder))
+                except (ReadRefused, KeyError):
+                    raise
+                except Exception as exc:  # noqa: BLE001 - a value that cannot be read is the read's answer
+                    raise ReadRefused(**refusal_of(exc)) from exc
+            loaded = True
+        finally:
+            if not loaded:
+                close_datasets(values)
+        result = _result(folder, run_kind(kind, values, options, folder))
+        done = True
+        return result
+    finally:
+        if not done:
+            supervisor.cleanup_scratch(folder)
+
+
+def _loaded(item, folder):
+    """The value of the input *item*, read in this process: an artifact as
+    ``parsers.load_artifact`` reads it, a file as its path, and a node's
+    input as an isolated run's child rebuilds it."""
+    from utk_curio.sandbox.isolation import runner
+    from utk_curio.sandbox.isolation.child import rebuild_input
+    from utk_curio.sandbox.util.parsers import load_artifact
+
+    if "path" in item:
+        if not os.path.exists(item["path"]):
+            raise ReadRefused(404, "not-found", f"{os.path.basename(item['path'])} is not there.")
+        return item["path"]
+    if "artifact" in item:
+        saved = {item["artifact"]: {"path": item["saved"]}} if item.get("saved") else None
+        return load_artifact(item["artifact"], session_id=item.get("session"), saved_paths=saved)
+    spec = runner._build_input_spec(
+        item["node_input"], item["dataType"], folder, item.get("session"), item.get("saved_paths"),
+    )
+    return rebuild_input(spec, folder)
+
+
+# ---------------------------------------------------------------------------
+# In a child of its own
+# ---------------------------------------------------------------------------
+
+def _read_in_a_child(kind, inputs, options, config) -> ReadResult:
+    """:func:`read` with isolation on."""
+    from utk_curio.sandbox.isolation import protocol, runner, supervisor
+    from utk_curio.sandbox.util.parsers import _shared_data_dir
+
+    try:
+        folder = supervisor.make_scratch_dir(str(_shared_data_dir()), exec_uid=config.exec_uid)
+    except OSError as exc:
+        raise ReadFailed(f"Could not make a folder for this read: {exc}") from exc
+    done = False
+    try:
+        specs, names = _staged(inputs, folder)
+        if names:
+            options = {**options, "names": names}
+        limits = runner.read_limits(config)
+        # The child runs in the launch folder, as a node run and an
+        # in-process read do, so a path a raster names from there reads the
+        # same file.
+        request = protocol.build_read_request(
+            kind=kind, inputs=specs, options=options, scratch_dir=folder,
+            work_dir=os.environ.get("CURIO_LAUNCH_CWD") or None,
+            limits=limits, wall_timeout=config.wall_timeout,
+        )
+        try:
+            died = runner.execute_read(request, config=config)
+        except supervisor.IsolatedExecutionError as exc:
+            raise ReadFailed(f"This read could not be made in a process of its own: {exc}") from exc
+        if died is not None:
+            raise ReadFailed(died)
+        result = _result(folder, read_result(folder))
+        done = True
+        return result
+    finally:
+        if not done:
+            supervisor.cleanup_scratch(folder)
+
+
+def _staged(inputs, folder):
+    """``(specs, names)``: each input staged into *folder* as a node run's
+    are, and the name of each stored raster by the file staged for it."""
+    from pathlib import Path
+
+    from utk_curio.sandbox.isolation import runner
+    from utk_curio.sandbox.util import staging
+
+    names = {}
+    files = {f"in_{index}": item["path"] for index, item in enumerate(inputs) if "path" in item}
+    staged_files = staging.stage_dataset_paths(files, folder) if files else {}
+    specs = []
+    for index, item in enumerate(inputs):
+        slot = f"in_{index}"
+        if "path" in item:
+            if slot not in staged_files:
+                raise ReadRefused(404, "not-found", f"{Path(item['path']).name} is not there.")
+            specs.append({"kind": STAGED_FILE, "file": staged_files[slot]})
+        elif "artifact" in item:
+            specs.append(staging.stage_input(
+                item["artifact"], folder, session_id=item.get("session"), slot=slot,
+                saved_paths=_saved_output(item), read_as=None, names=names,
+            ))
+        else:
+            specs.append(runner._build_input_spec(
+                item["node_input"], item["dataType"], folder, item.get("session"), item.get("saved_paths"),
+                names=names,
+            ))
+    return specs, names
+
+
+def _saved_output(item):
+    """The saved output an artifact input names, as staging takes it: its
+    file, and a raster's kind when its first bytes say it is one, as
+    ``parsers.load_saved_output`` tells one."""
+    from pathlib import Path
+
+    from utk_curio.sandbox.util.parsers import saved_output_is_raster
+
+    if not item.get("saved"):
+        return None
+    try:
+        path = Path(item["saved"]).resolve()
+    except (OSError, ValueError):
+        return None
+    return {item["artifact"]: {"path": str(path), "dataType": "raster" if saved_output_is_raster(path) else ""}}
+
+
+#: What a read whose child died answers, by the branch a node run's death
+#: takes (``supervisor.NODE_DEATH_WORDS``), filled as a node run's words are
+#: (``supervisor.describe_death``).
+READ_DEATH_WORDS = {
+    "timeout": "Reading this output was stopped after {wall_timeout} s.",
+    "budget": "Reading this output used more than its memory budget of {memory_mb} MB, so it was stopped.{peak}",
+    "oom": (
+        "Reading this output was stopped by the operating system. The usual cause is going "
+        "over its memory budget of {memory_mb} MB."
+    ),
+    "cpu": "Reading this output used up its CPU allowance of {cpu_seconds} s.",
+    "signal": "Reading this output ended with signal {signal_number}.",
+    "refused": (
+        "The sandbox could not confine this read, so it did not make it. Check the sandbox "
+        "log for the failing step."
+    ),
+    "exit": "Reading this output ended with status {exit_code} without a result.",
+    "unknown": "Reading this output ended without a result.",
+}

@@ -391,7 +391,7 @@ export function sectionChangedTables(dataSources: any[]): string[] {
 
 // The input tables a data section reads (sectionInputTables, *wanted*), found
 // in the inputs a JavaScript run is given, `{input_0: ..., input_1: ...}`, as
-// the sandbox hands them to node code (sandbox/app/worker.py `_to_js_value`):
+// the sandbox hands them to node code (sandbox/util/js_inputs.py `to_js_value`):
 // a GeoDataFrame as a FeatureCollection that carries its layer's `name`,
 // `workspace` and `layerType`, an Autark node's layer list as its records
 // (`{name, type, geojson, workspace}`), the frames side by side of a tuple or

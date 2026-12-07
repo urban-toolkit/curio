@@ -332,7 +332,7 @@ def temporal_columns_for_json(frame):
     text and a missing one as ``"NaT"``, a date as its ISO text, a duration
     as a count of its unit, and a missing date or duration as ``None``.
 
-    What a JavaScript node gets of a table (``worker._to_js_value``), whose
+    What a JavaScript node gets of a table (``js_inputs.to_js_value``), whose
     ``json.dumps`` refuses a Timestamp, a Timedelta and a date. Every other
     column stays as it is, its NaN and its JSON-looking text included, and a
     frame without such a column is *frame* itself: what a node got of it
@@ -880,8 +880,9 @@ def load_from_duckdb(art_id, session_id=None):
             if frame_meta:
                 result.__dict__['metadata'] = frame_meta
         elif kind == 'raster':
-            import rasterio  # optional, as rasters._rasterio imports it
-            result = rasterio.open(v_str)
+            from utk_curio.sandbox.reads import geo_open
+
+            result = geo_open.raster(v_str)
         elif kind == 'list_of_ids':
             child_ids = json.loads(v_json)
             con.close()                       # close before recursing — one conn per call
@@ -1216,6 +1217,30 @@ def load_saved_output(path, name):
     return _decode_output_file(path, name, missing)
 
 
+def _is_parquet(header, path) -> bool:
+    """Whether a saved output's file is Parquet, by its first bytes or by
+    its name."""
+    return header[:4] == b"PAR1" or path.name.endswith(".parquet")
+
+
+def _is_raster(header) -> bool:
+    """Whether a saved output's file is a raster, by its first bytes: a
+    GeoTIFF or a VRT."""
+    return header[:4] in _TIFF_SIGNATURES or header.lstrip().startswith(_VRT_START)
+
+
+def saved_output_is_raster(path) -> bool:
+    """Whether the saved output's file at *path* holds a raster, told as
+    :func:`_decode_output_file` tells one, without opening it as one."""
+    path = Path(path)
+    try:
+        with open(path, "rb") as handle:
+            header = handle.read(64)
+    except OSError:
+        return False
+    return not _is_parquet(header, path) and _is_raster(header)
+
+
 def _decode_output_file(path, name, missing):
     """The value the output file at *path* holds, the output being called
     *name*; ``missing`` raised for bytes this cannot decode."""
@@ -1225,18 +1250,18 @@ def _decode_output_file(path, name, missing):
     # Parquet, by magic or by name. ``load_dataset_parquet`` reads GeoParquet as
     # a GeoDataFrame and restores the ``.decode.json`` sidecar, so object columns
     # come back as objects rather than JSON strings.
-    if header[:4] == b"PAR1" or path.name.endswith(".parquet"):
+    if _is_parquet(header, path):
         try:
             return load_dataset_parquet(path)
         except Exception:
             raise missing
 
     # A raster, by its first bytes: what load_from_duckdb returns for one.
-    if header[:4] in _TIFF_SIGNATURES or header.lstrip().startswith(_VRT_START):
-        try:
-            import rasterio  # optional, as rasters._rasterio imports it
+    if _is_raster(header):
+        from utk_curio.sandbox.reads import geo_open
 
-            return rasterio.open(str(path))
+        try:
+            return geo_open.raster(str(path))
         except Exception:
             raise missing
 
@@ -1296,9 +1321,11 @@ def _load_bundle(bundle, data_dir, missing):
     the bundle's own folder: this read has no session check, so a part named
     anywhere else is not followed. A part that is not there, cannot be read,
     or is the install's placeholder for a value it could not find makes the
-    whole output missing, never a shorter one, and so does a container that a
-    bundle cannot be.
+    whole output missing, never a shorter one, and so does a container that
+    a bundle cannot be. A server whose isolation is on reads a bundle in a
+    process of its own (``reads/geo_open.py``).
     """
+    from utk_curio.sandbox.reads import geo_open
     from utk_curio.sandbox.util.catalog_helpers import (
         bundle_container,
         listed_bundle_parts,
@@ -1306,6 +1333,7 @@ def _load_bundle(bundle, data_dir, missing):
     )
     from utk_curio.sandbox.util.rasters import close_datasets
 
+    geo_open.require("bundle")
     try:
         bundle = bundle.resolve()
         bundle.relative_to(data_dir)
@@ -1385,6 +1413,69 @@ def load_artifact(art_id, session_id=None, saved_paths=None):
             except KeyError:
                 pass
         raise store_error
+
+
+#: The kinds of store row that hold other rows, whose ids ``value_json`` lists.
+_HOLDING_KINDS = ("outputs", "list_of_ids", "dict_of_ids")
+
+
+def artifact_holds_a_raster(art_id, session_id=None, saved_paths=None) -> bool:
+    """Whether :func:`load_artifact` of *art_id*, with the same *session_id*
+    and *saved_paths*, opens a raster or a bundle, which a server whose
+    isolation is on reads only in a process of its own
+    (``reads/geo_open.py``). Told where :func:`load_artifact` finds the
+    output, from the store's rows and a saved output's first bytes alone,
+    with no value read: a raster's row, or one that a tuple, list or dict
+    of outputs holds, at any depth (:func:`load_from_duckdb`); else the
+    rows of an output the owner's runs kept, under the kept session that
+    made it, or a saved output whose file is a bundle's ``bundle.json`` or
+    a raster (:func:`load_saved_output`). An output neither has holds none:
+    reading it fails as it always does."""
+    if not isinstance(art_id, str):
+        return False
+    try:
+        return _rows_hold_a_raster(art_id, session_id)
+    except Exception:  # noqa: BLE001 - any failure of the store's read, as load_artifact takes it
+        pass  # load_artifact reads a saved output next
+    saved = (saved_paths or {}).get(art_id)
+    if not saved:
+        return False
+    if saved.get("session"):
+        try:
+            return _rows_hold_a_raster(art_id, saved["session"])
+        except Exception:  # noqa: BLE001 - no row there either: reading it fails as it does
+            return False
+    try:
+        path = Path(saved.get("path")).resolve()
+    except (OSError, TypeError, ValueError):
+        return False
+    return path.is_file() and (path.name == "bundle.json" or saved_output_is_raster(path))
+
+
+def _rows_hold_a_raster(art_id, session_id) -> bool:
+    """Whether the store's row *art_id*, read under *session_id* as
+    :func:`load_from_duckdb` reads it, is a raster's or holds one, at any
+    depth, read from its kind and the ids it holds alone. Raises
+    ``KeyError`` for a row that is not there, or that the session may not
+    read."""
+    con = get_read_connection()
+    try:
+        row = con.execute(
+            "SELECT kind, session_id, CASE WHEN kind IN (?, ?, ?) THEN value_json END FROM artifacts WHERE id = ?",
+            [*_HOLDING_KINDS, art_id],
+        ).fetchone()
+    finally:
+        con.close()
+    if row is None or (session_id is not None and not session_may_read(row[1], session_id)):
+        raise KeyError(f"No artifact with id {art_id}")
+    kind, held = row[0], row[2]
+    if kind == "raster":
+        return True
+    if kind not in _HOLDING_KINDS:
+        return False
+    held = json.loads(held)
+    parts = held.values() if kind == "dict_of_ids" else held
+    return any(_rows_hold_a_raster(part, session_id) for part in parts)
 
 
 def stored_table_levels(art_id, session_id=None, saved_paths=None):

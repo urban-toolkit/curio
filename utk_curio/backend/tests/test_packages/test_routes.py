@@ -179,6 +179,14 @@ def _archive_from_draft(d: dict) -> bytes:
     return build_package_archive(d).archive
 
 
+def _staged(user) -> list[str]:
+    """The staging folders of *user*'s account, an archive's on its way in or
+    out among them, by name."""
+    from utk_curio.backend.app.packages.repositories.store import user_package_staging_dir
+
+    return sorted(path.name for path in user_package_staging_dir(str(user.id)).glob("stage-*"))
+
+
 def test_upload_then_list_then_delete(client, user_and_token, tmp_curio):
     _, token = user_and_token
     archive = _archive_from_draft(_draft())
@@ -298,6 +306,36 @@ def test_archive_sets_content_disposition_filename(client, user_and_token, tmp_c
     assert resp.headers["Content-Disposition"] == (
         'attachment; filename="ai.test.factory@1.curio.zip"'
     )
+
+
+@pytest.mark.parametrize("read", ["left-unread", "read-to-its-end"])
+def test_an_archives_folder_is_gone_once_its_download_exists(client, user_and_token, tmp_curio, read):
+    """GET /archive writes the archive for its download alone, in a staging
+    folder of its own, and that folder is gone once the response exists:
+    before any of the archive is read, so a download left partway leaves
+    nothing behind, and after it is read to its end. The download is the
+    same archive, under the same name and type."""
+    user, token = user_and_token
+    client.post(
+        "/api/packages/upload",
+        data={"file": (io.BytesIO(_archive_from_draft(_draft())), "x.curio.zip")},
+        headers=_multipart_auth(token),
+        content_type="multipart/form-data",
+    )
+    before = _staged(user)
+
+    with client.get("/api/packages/ai.test.factory@1/archive", headers=_auth(token), buffered=False) as resp:
+        if read == "read-to-its-end":
+            resp.get_data()
+            # As a server ends a response it has sent whole.
+            resp.close()
+        assert _staged(user) == before, f"the archive's staging folder is still there ({read})"
+        assert resp.status_code == 200
+        assert resp.mimetype == "application/zip"
+        assert resp.headers["Content-Disposition"] == 'attachment; filename="ai.test.factory@1.curio.zip"'
+        with zipfile.ZipFile(io.BytesIO(resp.get_data()), "r") as zf:
+            names = set(zf.namelist())
+    assert {"manifest.json", "sources/demo.py"} <= names
 
 
 def test_export_then_upload_with_replace_round_trips(client, user_and_token, tmp_curio):
@@ -596,6 +634,32 @@ def test_factory_build_returns_zip(client, user_and_token, tmp_curio):
     # integrity.json is computed post-extraction by the installer, never shipped
     # in an archive. Regressing this would make every archive carry stale hashes.
     assert "integrity.json" not in names
+
+
+@pytest.mark.parametrize("read", ["left-unread", "read-to-its-end"])
+def test_a_built_drafts_folder_is_gone_once_its_download_exists(client, user_and_token, tmp_curio, read):
+    """/factory/build writes the draft's archive for its download alone, in a
+    staging folder of its own, and that folder is gone once the response
+    exists: before any of the archive is read, so a download left partway
+    leaves nothing behind, and after it is read to its end. The download is
+    the same archive, under the same name and type."""
+    user, token = user_and_token
+    before = _staged(user)
+
+    with client.post(
+        "/api/packages/factory/build", data=json.dumps(_draft()), headers=_auth(token), buffered=False,
+    ) as resp:
+        if read == "read-to-its-end":
+            resp.get_data()
+            # As a server ends a response it has sent whole.
+            resp.close()
+        assert _staged(user) == before, f"the built archive's staging folder is still there ({read})"
+        assert resp.status_code == 200
+        assert resp.mimetype == "application/zip"
+        assert resp.headers["Content-Disposition"] == 'attachment; filename="ai.test.factory@1-1.0.0.curio.zip"'
+        with zipfile.ZipFile(io.BytesIO(resp.get_data()), "r") as zf:
+            names = set(zf.namelist())
+    assert {"manifest.json", "sources/demo.py"} <= names
 
 
 def test_save_as_package_from_a_node_whose_code_holds_chips_lists_its_libraries(
