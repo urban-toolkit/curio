@@ -65,22 +65,29 @@ def _relay_sandbox_reply(resp, *, label, file_name, t0, error_prefix=None):
 
     ``resp`` must come from a ``stream=True`` call. ``error_prefix`` set means a
     non-2xx reply becomes ``"<prefix>: <reason>"`` with a 500, which is what the
-    JSON routes have always answered; unset, the sandbox's status and body pass
-    through, which is what the Arrow client reads (415 means "ask for JSON").
+    JSON routes have always answered: a refusal's own words
+    (:data:`RELAYED_REFUSALS`), else the reply's status in words, as ``404
+    Client Error``. The reply's status line, which names the address and what
+    the sandbox was asked, goes to this process's log alone. Unset, the
+    sandbox's status and body pass through, which is what the Arrow client
+    reads (415 means "ask for JSON").
     """
     if error_prefix is not None and not resp.ok:
+        refusal = failure = None
         try:
             refusal = _refusal_in(resp)
-            if refusal is not None:
-                message = f'{error_prefix}: {refusal}'
-            else:
+            if refusal is None:
                 resp.raise_for_status()
-                message = f'{error_prefix}: HTTP {resp.status_code}'
-        except Exception as e:
-            message = f'{error_prefix}: {str(e)}'
+        except Exception as e:  # noqa: BLE001 - logged below; the answer is the status
+            failure = e
         finally:
             resp.close()
-        return message, 500
+        if refusal is not None:
+            return f'{error_prefix}: {refusal}', 500
+        status = resp.status_code
+        print(f"[{label}] id={file_name} failed status={status} url={getattr(resp, 'url', '')} "
+              f"error={failure}", flush=True)
+        return f"{error_prefix}: {status} {'Client' if status < 500 else 'Server'} Error", 500
 
     forwarded = {
         k: v for k, v in resp.headers.items()
@@ -107,18 +114,24 @@ def _relay_sandbox_reply(resp, *, label, file_name, t0, error_prefix=None):
     )
 
 
+#: The refusals of a read whose words ``/get`` and ``/get-preview`` answer,
+#: by their status and code (``sandbox/app/api.py``): the sandbox could not
+#: run code, or a dict or list output's JSON holds more than the sandbox
+#: reads or cannot be decompressed (``parsers._held_json``).
+RELAYED_REFUSALS = frozenset({(503, 'runner-unavailable'), (400, 'too-large'), (500, 'unreadable')})
+
+
 def _refusal_in(resp):
-    """The message of a read the sandbox refused because it could not run
-    code (503 ``runner-unavailable``, ``sandbox/app/api.py``), which says why
-    in the words its user reads; None for any other reply."""
-    if resp.status_code != 503:
+    """The message of a read the sandbox refused in the words its user reads
+    (:data:`RELAYED_REFUSALS`), which says why; None for any other reply."""
+    if resp.status_code not in {refusal[0] for refusal in RELAYED_REFUSALS}:
         return None
     try:
         body = resp.json()
     except ValueError:
         # Not the refusal's JSON: the reply's status says what failed.
         return None
-    if not isinstance(body, dict) or body.get('error') != 'runner-unavailable':
+    if not isinstance(body, dict) or (resp.status_code, body.get('error')) not in RELAYED_REFUSALS:
         return None
     return str(body.get('message') or '') or None
 
@@ -209,23 +222,33 @@ def serve_launch_cwd_file(filename: str):
     The frontend prepends ``BACKEND_URL`` + ``/file/`` to the relative path at
     run time (see resolveDataSourceUrls in autkGrammarBehavior.tsx).
 
-    safe_join blocks path-traversal payloads from escaping CURIO_LAUNCH_CWD.
-
     The route is unauthenticated, and the launch directory also holds Curio's
-    own state: the SQLite database (sessions and every stored token), the
-    per-user stores under ``.curio/``, the dataset hub, and ``.env``. None of
-    that is data a node reads by relative path, so :func:`_is_private_path`
-    refuses it with the same 404 a missing file gets.
+    own state: the SQLite database, the per-user stores under ``.curio/``,
+    the dataset hub, and ``.env``. None of that is data a node reads by
+    relative path, so :func:`_is_private_path` refuses it with the same 404 a
+    missing file gets.
+
+    A path that leaves the launch folder as written answers 403, and one with
+    a hidden name 404, before any folder on it is read. Then its real path,
+    every link on it followed, is checked, and the file sent is the one at
+    that real path, never *filename* read again: a folder on *filename* that
+    changes after the checks changes nothing sent. A path that ends with
+    ``/`` names a folder, and answers 404.
 
     Two folders are Curio's own, and are served from where Curio keeps them
     (``utk_curio/shipped.py``), whatever folder Curio was started from:
     ``vendor/duckdb-extensions/``, its copy of DuckDB's extensions, which the
     browser's duckdb worker asks for, and ``docs/examples/data/``, the
-    example data the shipped dataflows read (:data:`EXAMPLE_DATA`).
+    example data the shipped dataflows read (:data:`EXAMPLE_DATA`). Where
+    node code runs isolated, in its account's own work folder, those are the
+    only files it opens by a relative path, and the route serves them alone.
     """
-    from flask import send_from_directory
+    from flask import send_file, send_from_directory
+    from werkzeug.security import safe_join as werkzeug_safe_join
+
     from utk_curio import shipped
     from utk_curio.backend.app.common.safe_paths import PathTraversalError, safe_join
+    from utk_curio.backend.app.discovery.infrastructure.media_dirs import isolation_on
     from utk_curio.sandbox.util import node_runtime
 
     parts = [p for p in filename.split('/') if p]
@@ -235,8 +258,16 @@ def serve_launch_cwd_file(filename: str):
             if any(part.startswith('.') for part in rest):
                 abort(404)
             return send_from_directory(shipped.path(folder, node_runtime.REPO_ROOT), '/'.join(rest))
+    if isolation_on() or filename.endswith('/'):
+        abort(404)
 
     launch_cwd = os.environ.get('CURIO_LAUNCH_CWD', os.getcwd())
+    # Werkzeug's own join refuses a path that leaves the launch folder as
+    # written, an absolute path and another separator, reading nothing.
+    if werkzeug_safe_join(launch_cwd, filename) is None:
+        abort(403)
+    if any(part.startswith('.') for part in parts):
+        abort(404)
     # ``filename`` is a multi-segment relative path (e.g. my-data/x.pbf).
     # Use validate=False (like /get) so the containment guard alone runs: real data
     # filenames routinely contain spaces or leading '_'/'-' that the per-segment
@@ -245,63 +276,26 @@ def serve_launch_cwd_file(filename: str):
         resolved = safe_join(launch_cwd, *parts, validate=False)
     except PathTraversalError:
         abort(403)
-    if _is_private_path(parts, resolved):
+    if _is_private_path(resolved) or not resolved.is_file():
         abort(404)
-    return send_from_directory(launch_cwd, filename)
+    # The name and type the response gives stay the ones *filename* names.
+    return send_file(resolved, download_name=parts[-1])
 
 
-def _private_roots():
-    """Directories under the launch directory that ``/file/`` never serves."""
+def _is_private_path(resolved) -> bool:
+    """True when the real path *resolved* is Curio's own rather than user
+    data: a hidden name in it below the launch folder (``.env``, ``.curio``,
+    ``.git``), or one of Curio's own folders and files
+    (``common/own_folders.py``), compared with *resolved* as it is."""
     from pathlib import Path
 
-    from utk_curio.backend.app.common.user_storage import curio_root
-    from utk_curio.backend.app.datasets.infrastructure.storage import catalog_root
+    from utk_curio.backend.app.common import own_folders
+    from utk_curio.backend.app.common.safe_paths import resolve_base
 
-    roots = [Path(current_app.instance_path), curio_root(), catalog_root()]
-    for env in ("CURIO_STATE_DIR", "CURIO_SHARED_DATA"):
-        value = os.environ.get(env)
-        if value:
-            roots.append(Path(value))
-    return roots
-
-
-def _database_files():
-    """The SQLite database file and its journal siblings, when SQLite is used."""
-    from pathlib import Path
-
-    from utk_curio.backend.extensions import db
-
-    try:
-        url = db.engine.url
-    except Exception:
-        return []
-    if not str(url.drivername).startswith("sqlite") or not url.database:
-        return []
-    base = Path(url.database)
-    return [base.with_name(base.name + suffix) for suffix in ("", "-wal", "-shm", "-journal")]
-
-
-def _is_private_path(parts, resolved) -> bool:
-    """True when *resolved* is Curio's own state rather than user data.
-
-    Hidden segments (``.env``, ``.curio``, ``.git``) are refused outright;
-    everything else is refused when it sits inside one of Curio's stores.
-    """
-    from pathlib import Path
-
-    from utk_curio.backend.app.common.safe_paths import is_within
-
-    if any(part.startswith('.') for part in parts):
-        return True
     target = Path(resolved)
-    for root in _private_roots():
-        if root.exists() and is_within(target, root):
-            return True
-    try:
-        real = target.resolve()
-    except OSError:
-        return True
-    return any(real == f.resolve() for f in _database_files() if f.exists())
+    launch = resolve_base(os.environ.get('CURIO_LAUNCH_CWD', os.getcwd()))
+    below = target.relative_to(launch).parts if target.is_relative_to(launch) else ()
+    return any(part.startswith('.') for part in below) or own_folders.holds(target)
 
 def _read_session(file_name):
     """The session the caller reads *file_name* under on a route that names

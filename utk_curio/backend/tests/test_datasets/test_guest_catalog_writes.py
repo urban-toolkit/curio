@@ -31,7 +31,11 @@ def _stub_publish_source(monkeypatch, dataset_id: str, local_file: Path) -> None
     service facade, which the route constructs per request. Patching the facade
     METHOD (rather than the instance) is what reaches that request-built object,
     and it is the same seam ``test_publish_dataset.py`` uses. Building a real
-    account-store entry per test would only obscure what is being asserted.
+    account-store entry per test would only obscure what is being asserted, so
+    the item stays a stub. Its file is where the catalog finds an account's
+    dataset, in the account's own store (:func:`_source_in_the_store`):
+    publish reads a dataset's file only in a folder the catalog reads datasets
+    from.
     """
     from utk_curio.backend.app.datasets.application.catalog_service import (
         DatasetCatalogService,
@@ -48,6 +52,18 @@ def _stub_publish_source(monkeypatch, dataset_id: str, local_file: Path) -> None
         }
 
     monkeypatch.setattr(DatasetCatalogService, "get_dataset", _fake_get_dataset)
+
+
+def _source_in_the_store(user, dataset_id: str, name: str, text: str) -> Path:
+    """The data file *name* of *dataset_id* in *user*'s own store, written
+    with *text*: where the catalog lists that account's datasets from."""
+    from utk_curio.backend.app.projects.services import _user_dir_key
+
+    data = ds_storage.user_datasets_dir(_user_dir_key(user)) / f"{dataset_id}@1" / "data"
+    data.mkdir(parents=True, exist_ok=True)
+    source = data / name
+    source.write_text(text, encoding="utf-8")
+    return source
 
 
 def _make_user(db, username: str, token: str, *, is_guest: bool = False):
@@ -189,7 +205,7 @@ def test_guest_delete_of_an_unpublished_dataset_is_not_blocked(
 # --------------------------------------------------------------------------
 
 def test_a_user_cannot_publish_over_another_users_dataset(
-    app, db, client, catalog_root, monkeypatch, tmp_path
+    app, db, client, catalog_root, monkeypatch
 ):
     """The write-side hole: publish resolved a path and mkdir'd into it.
 
@@ -198,13 +214,12 @@ def test_a_user_cannot_publish_over_another_users_dataset(
     check at all.
     """
     alice = _make_user(db, "alice", "alice-tok")
-    _make_user(db, "bob", "bob-tok")
+    bob = _make_user(db, "bob", "bob-tok")
 
     dataset_id = "computed.contested"
     pub_dir = _publish_dir(catalog_root, dataset_id, publisher=str(alice))
 
-    bob_file = tmp_path / "bob.csv"
-    bob_file.write_text("x\n9\n", encoding="utf-8")
+    bob_file = _source_in_the_store(bob, dataset_id, "bob.csv", "x\n9\n")
     _stub_publish_source(monkeypatch, dataset_id, bob_file)
 
     resp = client.post(
@@ -224,15 +239,14 @@ def test_a_user_cannot_publish_over_another_users_dataset(
 
 
 def test_publisher_can_still_republish_their_own_dataset(
-    app, db, client, catalog_root, monkeypatch, tmp_path
+    app, db, client, catalog_root, monkeypatch
 ):
     """Republishing your own entry is how an update is applied -- keep it working."""
     alice = _make_user(db, "alice", "alice-tok")
     dataset_id = "computed.mine"
     pub_dir = _publish_dir(catalog_root, dataset_id, publisher=str(alice))
 
-    newer = tmp_path / "newer.csv"
-    newer.write_text("a,b\n3,4\n", encoding="utf-8")
+    newer = _source_in_the_store(alice, dataset_id, "newer.csv", "a,b\n3,4\n")
     _stub_publish_source(monkeypatch, dataset_id, newer)
 
     resp = client.post(
@@ -245,12 +259,11 @@ def test_publisher_can_still_republish_their_own_dataset(
 
 
 def test_guest_cannot_publish_at_all(
-    app, db, client, catalog_root, monkeypatch, tmp_path
+    app, db, client, catalog_root, monkeypatch
 ):
     """Publishing attributes authorship to an account. A guest has none to give."""
-    _make_shared_guest(db, "guest-tok")
-    src = tmp_path / "g.csv"
-    src.write_text("a\n1\n", encoding="utf-8")
+    guest = _make_shared_guest(db, "guest-tok")
+    src = _source_in_the_store(guest, "computed.guest-thing", "g.csv", "a\n1\n")
     _stub_publish_source(monkeypatch, "computed.guest-thing", src)
 
     resp = client.post(

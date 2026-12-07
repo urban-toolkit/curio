@@ -12,9 +12,8 @@ from pathlib import Path
 #: The backend's code, its tests left out.
 BACKEND = Path(__file__).resolve().parents[1]
 
-#: The modules that may name the variable: the one reader, and the file
-#: server's list of the folders it never serves, which names it apart.
-READERS = {"app/packages/infrastructure/backend_runtime.py", "app/api/routes.py"}
+#: The module that may name the variable: the one reader.
+READERS = {"app/packages/infrastructure/backend_runtime.py"}
 
 
 def test_only_the_runtime_reads_the_shared_data_folders_variable():

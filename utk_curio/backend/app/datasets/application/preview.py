@@ -61,21 +61,25 @@ def _load_json_maybe_compressed_cached(path_str: str, mtime_ns: int, size: int) 
     persisted zlib-compressed with a ``.json.zlib`` name. Reading those as plain
     UTF-8 text raises ``UnicodeDecodeError`` — a ``ValueError`` subclass — which is
     exactly what broke the catalog preview for these datasets. Try a transparent
-    zlib decompress first and fall back to the raw bytes for ordinary ``.json``
-    (a plain JSON document never decompresses as zlib, so the fallback is safe).
+    zlib decompress first, up to the size ``json_zlib_bytes`` reads, and fall
+    back to the raw bytes for ordinary ``.json`` (a plain JSON document never
+    decompresses as zlib, so the fallback is safe). A compressed file that
+    holds more raises ``JsonTooLarge``.
     """
     import zlib
 
-    with open(path_str, "rb") as handle:
-        raw = handle.read()
+    from utk_curio.backend.app.datasets.infrastructure.file_meta import json_zlib_bytes
+
     try:
-        raw = zlib.decompress(raw)
+        raw = json_zlib_bytes(Path(path_str))
     except zlib.error:
         # A zlib.error means the bytes are not a zlib stream, i.e. this is an
         # ordinary (uncompressed) JSON document. That is the expected fallback
-        # path, not an error condition, so we intentionally keep the raw bytes
+        # path, not an error condition, so we intentionally read the raw bytes
         # and decode them as UTF-8 below. Logged at debug for traceability only.
         logger.debug("zlib decompress failed for %s; treating as plain JSON", path_str)
+        with open(path_str, "rb") as handle:
+            raw = handle.read()
     return json.loads(raw.decode("utf-8"))
 
 
@@ -483,14 +487,14 @@ class DatasetPreviewService:
         # ``data/parts/00_x.parquet``), and ``bundle_path`` is
         # ``<id>@1/data/bundle.json`` — so resolve against the dataset dir
         # (two levels up), matching the loader snippet's dirname(dirname(path)).
-        root = bundle_path.parent.parent
+        dataset_folder = bundle_path.parent.parent.resolve()
         parts_payload: list[dict[str, Any]] = []
         for part in spec.get("parts") or []:
             if not isinstance(part, dict):
                 continue
             # First page only (offset 0) — the tab bar just needs each part's
             # label, format and totalRows; deeper pages are fetched per part.
-            parts_payload.append(self._preview_one_part(part, root, row_limit, 0, item))
+            parts_payload.append(self._preview_one_part(part, dataset_folder, row_limit, 0, item))
 
         part_count = len(parts_payload)
         schema = item.get("schema") or {
@@ -512,19 +516,24 @@ class DatasetPreviewService:
         }
 
     def _preview_one_part(
-        self, part: dict[str, Any], root: Path, row_limit: int, offset: int, item: dict[str, Any]
+        self, part: dict[str, Any], dataset_folder: Path, row_limit: int, offset: int, item: dict[str, Any]
     ) -> dict[str, Any]:
         """Preview a single bundle part at ``offset``, tagged with its label/format/kind.
 
         Shared by the bundle overview (offset 0 for every part) and per-part
-        pagination (a single part at an arbitrary offset).
+        pagination (a single part at an arbitrary offset). *dataset_folder*
+        is the dataset's folder, resolved. The part is read only when its file is a
+        regular file inside that folder, not a link, the rule staging and
+        ``curio_load_data`` find parts by (``catalog_helpers.bundle_part_file``);
+        any other shows as not available.
         """
+        from utk_curio.sandbox.util.catalog_helpers import bundle_part_file
+
         label = str(part.get("label") or f"Part {part.get('index', 0)}")
         fmt = str(part.get("format") or "json")
-        rel = part.get("file")
-        part_path = (root / rel).resolve() if rel else None
+        part_path = bundle_part_file(dataset_folder, part.get("file"))
         sub_item = {**item, "format": fmt}
-        if part_path is not None and part_path.is_file():
+        if part_path is not None:
             if fmt == "csv":
                 part_preview = self._preview_csv(part_path, row_limit, offset, sub_item)
             elif fmt == "parquet":
@@ -592,8 +601,8 @@ class DatasetPreviewService:
         if not isinstance(part, dict):
             return not_found
 
-        root = bundle_path.parent.parent
-        preview = self._preview_one_part(part, root, row_limit, offset, item)
+        dataset_folder = bundle_path.parent.parent.resolve()
+        preview = self._preview_one_part(part, dataset_folder, row_limit, offset, item)
         return {**preview, "bundle": True, "partIndex": part_index}
 
     def _preview_csv(self, path: Path, row_limit: int, offset: int, item: dict[str, Any]) -> dict[str, Any]:
@@ -711,11 +720,13 @@ class DatasetPreviewService:
         item: dict[str, Any],
         part_index: int | None = None,
     ) -> dict[str, Any]:
+        from utk_curio.backend.app.datasets.infrastructure.file_meta import JsonTooLarge
         from utk_curio.sandbox.util.tabular_preview import normalize_pool_layers
 
         try:
             # cached + zlib-aware: page navigation never re-parses, and computed
-            # dict/list outputs (`.json.zlib`) decompress transparently.
+            # dict/list outputs (`.json.zlib`) decompress transparently, up to
+            # the size ``json_zlib_bytes`` reads.
             data = _load_json_maybe_compressed(path)
         except Exception as exc:  # noqa: BLE001
             return {
@@ -726,7 +737,10 @@ class DatasetPreviewService:
                 "totalRows": item.get("featureCount") or item.get("rowCount") or 0,
                 "truncated": False,
                 "unsupported": True,
-                "message": f"Could not read JSON preview: {exc}",
+                "message": (
+                    f"This dataset holds more than {exc.limit} of JSON, more than a preview reads."
+                    if isinstance(exc, JsonTooLarge) else f"Could not read JSON preview: {exc}"
+                ),
             }
 
         # autk-grammar pool wrappers (single geodataframe, multi-layer `outputs`

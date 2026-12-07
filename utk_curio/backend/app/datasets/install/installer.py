@@ -50,7 +50,13 @@ logger = logging.getLogger(__name__)
 
 
 class InstallerError(Exception):
-    """Raised when a dataset install fails."""
+    """Raised when a dataset install fails. ``status`` is the HTTP status a
+    route answers with: 400, but for an install that says otherwise, such as
+    500 for a file it could not read."""
+
+    def __init__(self, message: str = "", status: int = 400):
+        super().__init__(message)
+        self.status = status
 
 
 @dataclass(frozen=True)

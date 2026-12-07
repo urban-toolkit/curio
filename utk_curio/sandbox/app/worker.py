@@ -565,6 +565,7 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
     import warnings
 
     from utk_curio.sandbox.isolation.supervisor import cleanup_scratch
+    from utk_curio.sandbox.reads import ReadRefused
     from utk_curio.sandbox.util.package_modules import importable
     from utk_curio.sandbox.util import input_names, output_files
     from utk_curio.sandbox.util.codec import detect_kind
@@ -642,8 +643,11 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
                 # the file Curio ships (util/user_code.py).
                 exec(compile_user_code(code, os.getcwd()), ns)
 
-                # Load input from DuckDB. What its read raises as a KeyError
-                # fails the node with that message alone, before its code runs.
+                # Load input from DuckDB. What its read raises as a KeyError,
+                # or refuses in words (a list or dict output's JSON past the
+                # limit, or one that cannot be decompressed:
+                # parsers._held_json), fails the node with that message
+                # alone, before its code runs.
                 input_data = ''
                 try:
                     if data_type == 'outputs':
@@ -666,7 +670,7 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
                         # place (#407).
                         input_data = load_artifact(file_path, session_id=session_id, saved_paths=saved_paths)
                     input_data = _expand_outputs_wrapper(input_data, session_id=session_id, saved_paths=saved_paths)
-                except KeyError as refused:
+                except (KeyError, ReadRefused) as refused:
                     raise InputNotLoaded(refused) from None
                 # A raster an Autark node handed on arrives as a rasterio
                 # dataset, as a Python node's raster does.
@@ -708,8 +712,9 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
 
         except (NotALiteral, InputNotLoaded) as refused:
             # A bundled input whose text is not a literal, or an input whose
-            # read raised a KeyError: the node fails with the message alone, as
-            # on the isolated path, before its code runs.
+            # read raised a KeyError or was refused in words: the node fails
+            # with the message alone, as on the isolated path, before its code
+            # runs.
             captured_stderr.write(str(refused))
         except BaseException:
             captured_stderr.write(traceback.format_exc())
@@ -1560,10 +1565,14 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
                 return None
             return _js_inputs_in_a_child(file_path, data_type, input_slots, session_id, saved_paths, isolation)
 
-        # A read's KeyError fails the run as execute_code's does: Node never
-        # starts. With isolation on, an input that holds a raster or a bundle
-        # is read whole, once, in one process of its own; any other input is
-        # read here, once, as this sandbox reads it with isolation off.
+        # A read's KeyError, or a read refused in words, fails the run as
+        # execute_code's does: Node never starts, and the run says the words
+        # a node whose input could not be loaded says, then the read's. A
+        # sandbox that cannot run code refuses the read as it is, marked
+        # below as /exec marks it. With isolation on, an input that holds a
+        # raster or a bundle is read whole, once, in one process of its own;
+        # any other input is read here, once, as this sandbox reads it with
+        # isolation off.
         prepared = None
         try:
             if file_path and in_children() and _js_inputs_hold_a_raster(file_path, data_type, session_id, saved_paths):
@@ -1581,6 +1590,10 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
                     input_data = None
                     prepared = read_in_a_child()
         except KeyError as refused:
+            raise InputNotLoaded(refused) from None
+        except reads.ReadRefused as refused:
+            if refused.code == 'runner-unavailable':
+                raise
             raise InputNotLoaded(refused) from None
 
         # Each wired circle k is the code's input_k (util/input_names.py), as

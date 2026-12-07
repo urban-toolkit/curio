@@ -213,8 +213,9 @@ def wrapped_names(art_id: str, saved_path: str | None = None) -> list[str] | Non
     """The outputs *art_id* names when it holds a persisted ``outputs``
     wrapper, which the sandbox reads for a run whose input it is
     (``sandbox/util/staging.outputs_wrapper_names``); [] for any other
-    artifact, or none; None when the sandbox does not answer. With no row,
-    the saved output's file *saved_path*, which a run reads in its place."""
+    artifact, or none; None when the sandbox does not answer, or cannot
+    describe it: a wrapper whose JSON it refuses. With no row, the saved
+    output's file *saved_path*, which a run reads in its place."""
     if not art_id:
         return []
     try:

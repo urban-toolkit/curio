@@ -105,13 +105,14 @@ def sandbox_request(method: str, path: str, *, label: str, timeout: int, **kwarg
                 'path': path,
                 'timeout_seconds': timeout,
             }, 504) from e
-        # Unreachable, or a reply cut short: the sandbox went away mid-run (#889).
-        print(f"[backend {label}] sandbox connection error on {path}: {e}", flush=True)
+        # Unreachable, or a reply cut short: the sandbox went away mid-run
+        # (#889). Its address goes to this process's log, not to the words a
+        # page or a node's error shows.
+        print(f"[backend {label}] sandbox connection error on {path} at {api_address}:{api_port}: {e}", flush=True)
         raise SandboxTransportError({
             'error': 'sandbox_unreachable',
             'message': (f'Could not reach the sandbox on {path}. '
-                        'Check that the sandbox process is running '
-                        f'({api_address}:{api_port}).'),
+                        'Check that the sandbox process is running.'),
             'path': path,
         }, 502) from e
 

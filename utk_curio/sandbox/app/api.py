@@ -341,7 +341,9 @@ def get_artifact():
     except reads.ReadRefused as refused:
         # A hosted instance whose isolated runner cannot start refuses the
         # read, as does any sandbox whose zygote exited and cannot start
-        # again (_read_isolation), with its status and why.
+        # again (_read_isolation), with its status and why, and so is a
+        # dict or list output whose JSON holds more than this sandbox reads
+        # or cannot be decompressed (parsers._held_json).
         return jsonify({
             'error': refused.code,
             'message': str(refused),
@@ -589,11 +591,14 @@ def _get_artifact_arrow(art_id, session_id, max_rows_param, *, allow_geometry=Fa
             'fileName': art_id,
         }), 415
     except Exception as e:
+        # The name of the failure alone: the backend relays this route's
+        # answer as it is, and what the read said of where it looked goes to
+        # this process's log, as /get's JSON failures do.
+        print(f"[sandbox /get arrow] failed  fileName={art_id}\n"
+              f"{_tb.format_exc()}", file=sys.__stderr__, flush=True)
         return jsonify({
             'error': type(e).__name__,
-            'message': str(e),
             'fileName': art_id,
-            'traceback': _tb.format_exc(),
         }), 500
 
     table_schema = parquet_file.schema_arrow
@@ -920,8 +925,9 @@ def artifact_meta():
 def artifacts_wraps():
     """``{"wraps": [names]}``: the outputs ``fileName`` names when it holds a
     persisted ``outputs`` wrapper, which a run whose input it is reads too;
-    empty for any other artifact, or none. With no row, the saved output's
-    own file ``savedPath`` names, which a run reads in its place
+    empty for any other artifact, or none; null for a wrapper whose JSON is
+    refused, which it cannot describe. With no row, the saved output's own
+    file ``savedPath`` names, which a run reads in its place
     (``staging.outputs_wrapper_names``). The backend asks before it decides
     a run's session and the sessions it names for the run's inputs."""
     from utk_curio.sandbox.util.staging import outputs_wrapper_names
