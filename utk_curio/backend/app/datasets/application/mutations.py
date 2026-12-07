@@ -1684,14 +1684,16 @@ class CatalogMutations:
         The dataset must exist in the committed catalog tree. Project refs keep
         ``imported`` / ``computed`` provenance; only ``publishedToHub`` is cleared.
         The user's store copy is left as it is when its own manifest and data
-        file are there; else it is installed from the catalog first, and an
-        install that fails refuses the unpublish, in words that say why, which
-        then leaves the catalog's entry and what was kept for it as they were
-        (:meth:`_keep_the_publishers_copy`). A delete whose copy could not be
-        restored, which removes that copy next anyway, unpublishes with none
-        (*keep_own_copy* false).
+        file are there; else it is installed from the catalog first. Only a
+        copy that fails as it writes refuses the unpublish, in words that say
+        why, which then leaves the catalog's entry and what was kept for it as
+        they were (:meth:`_keep_the_publishers_copy`). An entry that gives no
+        copy, in a folder not named ``<id>@<major>``, with no manifest or with
+        one that names another folder, is unpublished with none. A delete
+        whose copy could not be restored, which removes that copy next anyway,
+        unpublishes with none (*keep_own_copy* false).
         """
-        from utk_curio.backend.app.datasets.infrastructure.storage import catalog_root
+        from utk_curio.backend.app.datasets.infrastructure.storage import DATASET_DIR_RE, catalog_root
 
         # Locate the catalog directory for this dataset. The catalog root is
         # never created eagerly (pip installs / CURIO_CATALOG_ROOT overrides
@@ -1733,18 +1735,24 @@ class CatalogMutations:
         # expression. Fail closed if the manifest is missing/unreadable.
         self._assert_is_publisher(catalog_dir, dataset_id)
 
+        # An entry in a folder named for a dataset (``<id>@<major>``) can give
+        # the publisher a copy, and publishing kept its rows' files beside the
+        # accounts' folders; one in a folder named otherwise has neither.
+        named = DATASET_DIR_RE.match(catalog_dir.name) is not None
+
         # Before removing the catalog folder, ensure the user's own dataset store has
         # a copy so that the spec ref's dirName continues to resolve after unpublish.
         # This also preserves the manifest.json (and therefore the dataset title).
-        if self.user is not None and keep_own_copy:
-            self._keep_the_publishers_copy(dataset_id, catalog_dir)
+        if self.user is not None and keep_own_copy and named:
+            self._keep_the_publishers_copy(catalog_dir)
 
         # Remove the catalog directory tree, and what publishing kept for it
         # beside the accounts' folders; copies already added keep their own.
         shutil.rmtree(catalog_dir, ignore_errors=True)
         from utk_curio.backend.app.datasets.install import carry
 
-        carry.unpublish(catalog_dir.name)
+        if named:
+            carry.unpublish(catalog_dir.name)
 
         # Revert the spec.trill.json ref back to 'imported' origin so the dataset
         # keeps working from the user's store.  Keep dirName so the manifest (and
@@ -1763,18 +1771,20 @@ class CatalogMutations:
 
         return {"id": dataset_id, "unpublished": True}
 
-    def _keep_the_publishers_copy(self, dataset_id: str, catalog_dir: "Path") -> None:
+    def _keep_the_publishers_copy(self, catalog_dir: "Path") -> None:
         """The publisher's own copy of the published dataset in *catalog_dir*,
-        in her store, kept for the unpublish: as it is when its own manifest
-        and data file are there, a later run's output among them; else
-        installed from the catalog's entry. An install that fails refuses the
-        unpublish with its words and status, before anything is removed. An
-        entry with no manifest is no dataset (:meth:`_assert_is_publisher`
-        lets such a leftover go), and has no copy to keep."""
+        a folder named ``<id>@<major>``, in her store, kept for the unpublish:
+        as it is when its own manifest names a data file in her folder that is
+        there, a later run's output among them; else installed from the
+        catalog's entry. Only a copy that fails as it writes
+        (``carry.FilesNotCopied``) refuses the unpublish, with its words, before
+        anything is removed. An entry that gives no copy has none to keep: one
+        with no manifest (:meth:`_assert_is_publisher` lets such a leftover
+        go), or one whose manifest's id and major name another folder."""
         from utk_curio.backend.app.datasets.domain.manifest import ManifestError, load_dataset_manifest
         from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
         from utk_curio.backend.app.datasets.install import carry
-        from utk_curio.backend.app.datasets.install.installer import InstallerError, install_dataset_from_catalog
+        from utk_curio.backend.app.datasets.install.installer import install_dataset_from_catalog
 
         if not (catalog_dir / "manifest.json").is_file():
             return
@@ -1782,18 +1792,18 @@ class CatalogMutations:
         user_key = self._paths._user_key()
         own = dataset_dir(user_key, dir_name)
         try:
-            whole = (own / load_dataset_manifest(own).data_file).is_file()
+            data = own / load_dataset_manifest(own).data_file
+            whole = data.is_file() and data.resolve().is_relative_to(own.resolve())
         except (ManifestError, OSError, ValueError):
             whole = False  # no copy of her own that reads: installed below
         if whole:
             return
         try:
             install_dataset_from_catalog(user_key, dir_name, replace=False)
-        except InstallerError as exc:
-            raise DatasetCatalogError(str(exc), exc.status) from exc
         except Exception as exc:
-            logger.warning("The publisher's copy of %s could not be installed", dir_name, exc_info=True)
-            raise DatasetCatalogError(carry.files_not_copied(dataset_id), 500) from exc
+            if isinstance(exc, carry.FilesNotCopied) or isinstance(exc.__cause__, carry.FilesNotCopied):
+                raise DatasetCatalogError(str(exc), getattr(exc, "status", 500)) from exc
+            logger.warning("The entry %s gives no copy to keep: it is unpublished with none", dir_name, exc_info=True)
 
     def delete_dataset(self, dataset_id: str) -> dict[str, Any]:
         """Permanently remove an account-level dataset from the user's catalog.
