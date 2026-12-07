@@ -852,6 +852,16 @@ def _restore_llm_deployment() -> None:
     saved, _llm_deployment_saved = _llm_deployment_saved, None
     if saved is not None:
         settings.DEFAULT_LLM_ENDPOINTS = saved
+        _monitor_lists_changed()
+
+
+def _monitor_lists_changed() -> None:
+    """/monitor's rows list this Curio's endpoints anew at the next request,
+    rather than within the minute their lists are kept for
+    (``monitor/status.py``), so a test sees its models at once."""
+    from utk_curio.backend.app.monitor import status as monitor_status_store
+
+    monitor_status_store.forget_lists()
 
 
 #: What the scripted stand-in's model may be named: a model id's characters.
@@ -875,7 +885,8 @@ def _stand_in_endpoints(arguments: dict) -> tuple:
 @every_process.step("llm-deployment")
 def _llm_deployment_here(arguments: dict) -> dict:
     """This process's own LLM endpoints: the stand-ins *arguments* name, or
-    with ``restore`` the launch's back. What it offers now."""
+    with ``restore`` the launch's back, which /monitor's rows list at the
+    next request. What it offers now."""
     global _llm_deployment_saved
     from utk_curio.backend import config as settings
 
@@ -886,6 +897,7 @@ def _llm_deployment_here(arguments: dict) -> dict:
         if _llm_deployment_saved is None:
             _llm_deployment_saved = tuple(settings.DEFAULT_LLM_ENDPOINTS)
         settings.DEFAULT_LLM_ENDPOINTS = endpoints
+        _monitor_lists_changed()
     return {"endpoints": [
         {"name": endpoint.name, "models": list(endpoint.models)} for endpoint in settings.DEFAULT_LLM_ENDPOINTS
     ]}
@@ -897,8 +909,10 @@ def llm_deployment():
     ``--llm-endpoint-file`` does, or take them back, in every backend process.
 
     For a test of what the page is told about Curio's own models (its
-    endpoints' names and models, never a host or a key). Nothing is asked of
-    an endpoint a file names: a test that sets them runs no agent on them.
+    endpoints' names and models, never a host or a key), /monitor's rows
+    among them, which list the new endpoints at their next request. Nothing
+    is asked of an endpoint a file names: a test that sets them runs no
+    agent on them, and no check runs under ``--testing``.
 
     Body (POST): ``{"file": "<an endpoint file's text>"}``, read as the
     launch reads the file (``llm_endpoint.parse_endpoints``), or
@@ -976,9 +990,10 @@ def monitor_status():
 
     Body (JSON): ``items``, each item's entry by its id as ``/api/monitor``'s
     ``status`` shows it (``state``, ``reason``, ``httpStatus``, ``failed``,
-    ``of``, ``lastOnline``, ``lastChecked``, ``since``), and ``lastRound``,
-    an ISO time. A value that is not one an entry holds is dropped.
-    ``{"items": {}}`` clears the row.
+    ``of``, ``lastOnline``, ``lastChecked``, ``since``), a model of the AI
+    row's by its id too (``llm:`` and its name, as ``status.models`` gives
+    it), and ``lastRound``, an ISO time. A value that is not one an entry
+    holds is dropped. ``{"items": {}}`` clears both rows.
 
     Response: ``{"written": true}``; 500 when the file could not be written.
     """

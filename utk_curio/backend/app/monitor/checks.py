@@ -23,6 +23,15 @@ downloads its weights from (``packages``' ``fetched_weights_probe_url``).
   package names, with no token, following no redirect (:func:`check_hugging_face`).
   Left out when no shipped package downloads weights.
 
+The page's AI row, under the status row, lists each model of
+``--llm-endpoint-file`` (:func:`models`), whose check is one short reply,
+asked as an agent's turn asks it, with no retry (``agents``'
+``model_reply_outcome``), on one thread per model at most
+(:func:`check_model`): an endpoint's listing tells only that the endpoint
+answers, and a gateway lists the models its settings name whether or not
+their servers answer. Each model's outcome is kept with the items', under the
+model's id.
+
 Every check runs within ``service_checks.CHECK_SECONDS``, sends Curio's user
 agent, and says what it found in the codes of ``common/service_checks.py``.
 :func:`plan` is the only way to the network's checks, and it refuses under
@@ -46,6 +55,7 @@ from utk_curio.backend.app.agents.infrastructure import egress
 from utk_curio.backend.app.common import service_checks
 from utk_curio.backend.app.common.service_checks import Outcome
 from utk_curio.backend.app.discovery import service as discovery_service
+from utk_curio.backend.app.monitor import llm_performance
 from utk_curio.backend.app.packages import service as packages_service
 
 log = logging.getLogger(__name__)
@@ -62,18 +72,21 @@ CORE = (LANGUAGE_MODELS, WEB_SEARCH, OVERPASS, NOMINATIM, HUGGING_FACE)
 CURIO = "curio"
 DISCOVERY = "discovery"
 
-#: How long past its own limit an endpoint's listing is waited for: an SDK's
-#: timeout bounds each of its waits, not the whole listing, which several
-#: pages or an answer that trickles in can make longer, so a listing still
-#: running then is let go, as timed out.
+#: What a model's id begins with: ``llm:`` and its name (:func:`models`).
+MODEL_ID_PREFIX = "llm:"
+
+#: How long past its own limit an endpoint's listing, or a model's reply, is
+#: waited for: an SDK's timeout bounds each of its waits, not the whole
+#: request, which several pages or an answer that trickles in can make
+#: longer, so a request still running then is let go, as timed out.
 LISTING_GRACE_SECONDS = 5
 
 #: Each endpoint's listing thread, by the endpoint's place in the endpoint
-#: file, never by its key. A listing past its wait is let go, not stopped:
-#: while it runs, its endpoint reads timed out and no round starts another,
-#: so an endpoint whose connection hangs holds one thread, not one more each
-#: hour.
-_listings: dict[int, threading.Thread] = {}
+#: file, and each model's check thread, by the model's id, never by a key. A
+#: request past its wait is let go, not stopped: while it runs, its endpoint
+#: or model reads timed out and no round starts another, so one whose
+#: connection hangs holds one thread, not one more each hour.
+_listings: dict[int | str, threading.Thread] = {}
 _listings_lock = threading.Lock()
 
 #: Hugging Face's answers to a request with no token that say it answers:
@@ -102,6 +115,20 @@ class Item:
     source_item: object = field(default=None, repr=False, compare=False)
 
 
+@dataclass(frozen=True)
+class Model:
+    """One model of the AI row: its id (:data:`MODEL_ID_PREFIX` and its
+    name, then ``#2`` and on for a name listed already), the name it shows,
+    and whether it is Curio's default, the model guests and new accounts
+    answer with."""
+
+    id: str
+    name: str
+    default: bool = False
+    #: The model's endpoint and key, which its check asks; never shown.
+    config: object = field(default=None, repr=False, compare=False)
+
+
 def roster() -> list[Item]:
     """The row's items, in order: Curio's own services, then the Discovery
     items by name. Reads the shipped manifests and this Curio's settings;
@@ -128,10 +155,29 @@ def roster() -> list[Item]:
     return items
 
 
-def plan(items: list[Item]) -> list[tuple[Item, Callable[[], Outcome]]]:
+def models() -> list[Model]:
+    """The AI row's models: each model of ``--llm-endpoint-file``, in the
+    file's order, each endpoint's models in turn, the first Curio's default.
+    Each is named as LLM performance names it
+    (``llm_performance.public_model_name``: a name that reads as an address
+    or a key shows as ``other``), never by its endpoint's name, address or
+    key. Empty without the file. Reads this Curio's settings; sends
+    nothing."""
+    seen: dict[str, int] = {}
+    listed = []
+    for number, config in enumerate(agents_service.deployment_model_configs()):
+        name = llm_performance.public_model_name(config.model)
+        seen[name] = seen.get(name, 0) + 1
+        again = "" if seen[name] == 1 else f"#{seen[name]}"
+        listed.append(Model(f"{MODEL_ID_PREFIX}{name}{again}", name, default=number == 0, config=config))
+    return listed
+
+
+def plan(items: list[Item]) -> list[tuple[Item | Model, Callable[[], Outcome]]]:
     """Each item of *items* that is set up, with the check that asks its
-    service on the network. Raises :class:`ChecksRefused` under
-    ``--testing``."""
+    service on the network, then each model of the AI row (:func:`models`)
+    with its check (:func:`check_model`). Raises :class:`ChecksRefused`
+    under ``--testing``."""
     from utk_curio.backend.config import _is_testing
 
     if _is_testing():
@@ -150,7 +196,7 @@ def plan(items: list[Item]) -> list[tuple[Item, Callable[[], Outcome]]]:
     }
     if probe:
         checks[HUGGING_FACE] = lambda: check_hugging_face(probe, seconds=seconds, request_fn=None, resolver=None)
-    planned = []
+    planned: list[tuple[Item | Model, Callable[[], Outcome]]] = []
     for item in items:
         if not item.set_up:
             continue
@@ -158,6 +204,10 @@ def plan(items: list[Item]) -> list[tuple[Item, Callable[[], Outcome]]]:
             planned.append((item, functools.partial(discovery_service.check_status_item, item.source_item, transport)))
         elif item.id in checks:
             planned.append((item, checks[item.id]))
+    planned.extend(
+        (model, functools.partial(check_model, model, reply=agents_service.model_reply_outcome, seconds=seconds))
+        for model in models()
+    )
     return planned
 
 
@@ -202,9 +252,39 @@ def check_language_models(configs, *, listing: Callable[..., Outcome], seconds: 
     return service_checks.worst(found)
 
 
+def check_model(model: Model, *, reply: Callable[..., Outcome], seconds: float) -> Outcome:
+    """*model* asked for one short reply through *reply*
+    (``model_reply_outcome``), within *seconds*, on a thread of its own, as
+    an endpoint's listing is asked (:data:`_listings`, by the model's id): a
+    reply that has not come :data:`LISTING_GRACE_SECONDS` past *seconds*
+    reads timed out, and so does a model whose check of an earlier round
+    still runs, which is not asked again until that check ends. A check that
+    raises reads offline, no answer, its kind alone logged."""
+    found: list[Outcome | None] = [None]
+
+    def ask() -> None:
+        try:
+            found[0] = reply(model.config, seconds=seconds)
+        except Exception as exc:  # noqa: BLE001 - its kind alone is logged, never its text
+            log.warning("A model's status check failed with %s", type(exc).__name__)
+            found[0] = service_checks.offline(service_checks.NO_ANSWER)
+
+    with _listings_lock:
+        running = _listings.get(model.id)
+        if running is not None and running.is_alive():
+            # Still asking since an earlier round: timed out, and no second
+            # thread for it.
+            return service_checks.offline(service_checks.TIMED_OUT)
+        thread = threading.Thread(target=ask, name="monitor-model-check", daemon=True)
+        _listings[model.id] = thread
+        thread.start()
+    thread.join(seconds + LISTING_GRACE_SECONDS)
+    return found[0] or service_checks.offline(service_checks.TIMED_OUT)
+
+
 def reset() -> None:
-    """Forget the endpoints' listing threads. For tests only: a listing one
-    test let go is no other test's."""
+    """Forget the endpoints' listing threads and the models' check threads.
+    For tests only: a request one test let go is no other test's."""
     with _listings_lock:
         _listings.clear()
 

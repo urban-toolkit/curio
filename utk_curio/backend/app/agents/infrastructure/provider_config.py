@@ -116,6 +116,18 @@ def deployment_endpoint_configs() -> tuple[ProviderConfig, ...]:
     )
 
 
+def deployment_model_configs() -> tuple[ProviderConfig, ...]:
+    """Each model of this Curio's endpoint file with its endpoint, in the
+    file's order, as a pick of it runs: what /monitor's AI row asks one short
+    reply of each. The first is Curio's default. Empty when the operator
+    named no endpoint file."""
+    return tuple(
+        _on_endpoint(endpoint, model, label=pick_label(endpoint.name), source=SOURCE_DEPLOYMENT)
+        for endpoint in deployment_endpoints()
+        for model in endpoint.models
+    )
+
+
 def deployment_config(user_key: str, *, guest: bool | None = None) -> ProviderConfig | None:
     """Curio's default: the first endpoint of the file with its first model,
     or None when the operator named no endpoint file. A hosted guest answers
