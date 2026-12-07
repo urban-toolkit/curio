@@ -146,6 +146,32 @@ class TestExecutionSeamWrite:
         assert record["status"] == "error"
         assert "ZeroDivisionError" in record["stderrTail"]
 
+    def test_a_run_the_sandbox_refused_is_neither_journaled_nor_listed_as_an_error(
+        self, client, user_and_token, tmp_curio, monkeypatch,
+    ):
+        """A run the sandbox refused before any of its code ran (``refused``):
+        the page reads why on the node's stderr, as for any failed run, but
+        the node's journal keeps no record of it and the backend's error list
+        does not take it as the node's error. The sandbox recorded why."""
+        from utk_curio.backend.app.monitor import errors as monitor_errors
+        from utk_curio.backend.app.projects.services import _user_dir_key
+
+        user, token = user_and_token
+        refusal = "Node code cannot run now: Curio could not start its isolated runner."
+        self._fake_sandbox(monkeypatch, {
+            "stdout": [], "stderr": refusal,
+            "output": {"path": "", "dataType": "str"},
+            "refused": "runner-unavailable",
+        })
+        r = self._post(client, token, {"nodeId": "node-4", "dataflowId": "proj-1"})
+        assert r.status_code == 200
+        assert r.get_json()["stderr"] == refusal, r.get_json()
+        assert runtime_journal.read_record(_user_dir_key(user), "proj-1", "node-4") is None, (
+            "a run the sandbox refused was journaled as the node's outcome"
+        )
+        listed = [entry for entry in monitor_errors.snapshot()["errors"] if entry["detail"] == refusal]
+        assert listed == [], f"a run the sandbox refused was listed as the node's error: {listed}"
+
     def test_no_identity_no_journal(self, client, user_and_token, tmp_curio, monkeypatch):
         from utk_curio.backend.app.projects.services import _user_dir_key
 
