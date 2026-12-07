@@ -758,6 +758,33 @@ def test_a_file_to_take_that_is_not_a_regular_file_fails_the_persist_and_goes(sc
     assert not os.path.lexists(path)
 
 
+def test_a_file_a_child_gave_a_second_name_fails_the_persist(workspace, scratch, monkeypatch):
+    """With an execution account, a file the store would take from a child
+    that has a second name is not taken: it fails the persist as a file that
+    cannot be taken does, and the file keeps the owner and the mode its other
+    name has."""
+    import stat
+
+    from utk_curio.sandbox.util.db import get_connection
+
+    taken = []
+    monkeypatch.setattr(staging.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(staging.os, "fchown", lambda *args: taken.append(args))
+    descriptor = _child_file(scratch, "dataframe", mode=0o600)
+    other = scratch / "kept.parquet"
+    os.link(descriptor["path"], other)
+    before = os.lstat(other)
+
+    with pytest.raises(staging.StagingError, match="could not take .* from the child"):
+        staging.persist_output(descriptor, exec_uid=1000)
+
+    after = os.lstat(other)
+    assert (after.st_uid, stat.S_IMODE(after.st_mode)) == (before.st_uid, 0o600), (after.st_uid, oct(after.st_mode))
+    assert taken == []
+    assert _stored_files(workspace) == []
+    assert get_connection().execute("SELECT count(*) FROM artifacts").fetchone() == (0,)
+
+
 def test_persist_moves_the_childs_file_and_copies_nothing(workspace, scratch):
     """The store's file is the very file the child wrote, which the Data
     Catalog then links as a saved output: no copy is made anywhere."""
