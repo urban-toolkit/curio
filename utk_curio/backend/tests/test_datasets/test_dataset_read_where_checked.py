@@ -291,3 +291,26 @@ def test_a_path_through_links_is_listed_kept_and_named_as_written(client, user_a
     manifest = json.loads((published / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["dataFile"] == "data/shown.csv"
     assert (published / manifest["dataFile"]).read_bytes() == TREES
+
+
+@pytest.mark.parametrize(
+    "inside",
+    ["state/data/artifacts/x.csv", "state/exec-scratch/users/1/work/x.csv", "state/exec-overlays/users/1/x.csv"],
+    ids=["shared_data", "exec_scratch", "exec_overlays"],
+)
+def test_a_path_into_curios_own_folders_in_the_workspace_data_folder_is_not_read(tmp_path, monkeypatch, inside):
+    """With the shared data folder inside the workspace's ``data/``, a
+    dataset's path into it, or into either folder beside it, names no file
+    the catalog reads; a file of the workspace's own beside them still does."""
+    from utk_curio.backend.app.datasets.application.paths import PathResolver
+
+    _catalog(tmp_path, monkeypatch)
+    launch = tmp_path / "launch"
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(launch))
+    monkeypatch.setenv("CURIO_SHARED_DATA", str(launch / "data" / "state" / "data"))
+    workspace_file = _file(launch / "data" / "trees.csv", TREES)
+    curios_file = _file(launch / "data" / inside, TREES)
+    paths = PathResolver(user=None, registry=None, installed=None)
+
+    assert paths._contained_path(str(workspace_file)) == workspace_file.resolve().as_posix()
+    assert paths._contained_path(str(curios_file)) is None

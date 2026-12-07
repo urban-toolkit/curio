@@ -167,3 +167,83 @@ def test_catalog_root_env_override(tmp_path, monkeypatch):
     override = tmp_path / "writable_catalog"
     monkeypatch.setenv("CURIO_CATALOG_ROOT", str(override))
     assert ds_storage.catalog_root() == override.resolve()
+
+
+def test_a_bundle_publish_copies_only_its_bundle_and_the_parts_it_lists(tmp_path, monkeypatch):
+    """A bundle is published as its ``data/bundle.json``, the parts it lists
+    under ``data/`` and the files read beside each part, the files an install
+    of it keeps; no other file of its folder is copied."""
+    cat_root = tmp_path / "catalog"
+    cat_root.mkdir()
+    monkeypatch.setattr(ds_storage, "catalog_root", lambda: cat_root)
+    bundle_json = _bundle_source(cat_root)
+    data = bundle_json.parent
+    (data / "parts" / "00_array.json.decode.json").write_text("{}", encoding="utf-8")
+    (data / "parts" / "01_unlisted.json").write_text("[4]", encoding="utf-8")
+    (data / "notes.txt").write_text("not a part", encoding="utf-8")
+    (data / "extra").mkdir()
+    (data / "extra" / "x.csv").write_text("a\n1\n", encoding="utf-8")
+
+    svc = DatasetCatalogService(user=None)
+    monkeypatch.setattr(svc, "get_dataset", lambda *a, **k: {
+        "id": "computed.x", "title": "Bundle", "format": "bundle",
+        "path": bundle_json.as_posix(), "origin": "computed", "producerNodeId": "x",
+    })
+
+    svc.publish_dataset("computed.x", {})
+
+    published = cat_root / "computed.x@1" / "data"
+    for listed in ("bundle.json", "parts/00_array.json", "parts/00_array.json.decode.json"):
+        assert (published / listed).is_file(), listed
+    for unlisted in ("parts/01_unlisted.json", "notes.txt", "extra/x.csv"):
+        assert not (published / unlisted).exists(), unlisted
+
+
+@pytest.mark.parametrize("name", ["data/notes.json", "bundle.json"], ids=["another_name_in_data", "beside_data"])
+def test_a_dataset_whose_file_is_not_its_data_bundle_json_is_not_published_as_a_bundle(tmp_path, monkeypatch, name):
+    """A dataset of format bundle whose file is not its folder's
+    ``data/bundle.json`` is refused, and nothing is written for it."""
+    cat_root = tmp_path / "catalog"
+    cat_root.mkdir()
+    monkeypatch.setattr(ds_storage, "catalog_root", lambda: cat_root)
+    source = _bundle_source(cat_root).parent.parent
+    file = source / name
+    file.write_text(json.dumps({"version": 1, "parts": [{"index": 0, "file": "data/parts/00_array.json"}]}), encoding="utf-8")
+
+    svc = DatasetCatalogService(user=None)
+    monkeypatch.setattr(svc, "get_dataset", lambda *a, **k: {
+        "id": "computed.y", "title": "Bundle", "format": "bundle",
+        "path": file.as_posix(), "origin": "computed", "producerNodeId": "y",
+    })
+
+    with pytest.raises(DatasetCatalogError) as refused:
+        svc.publish_dataset("computed.y", {})
+
+    assert refused.value.status == 400
+    entry = cat_root / "computed.y@1"
+    assert not [path for path in entry.rglob("*") if path.is_file()]
+
+
+@pytest.mark.parametrize("data_type", ["outputs", "dict"], ids=["named_a_bundle", "named_a_dict"])
+def test_a_live_dict_output_is_published_as_its_json_alone(client, user_and_token, tmp_path, monkeypatch, data_type):
+    """A live dict output is published as the JSON it holds, as
+    ``data/<id>.json``, and nothing else, whatever data type the request names
+    for it."""
+    from utk_curio.backend.tests.test_datasets.computed_test_helpers import auth_headers
+    from utk_curio.sandbox.util.parsers import save_to_duckdb
+
+    catalog = tmp_path / "catalog"
+    monkeypatch.setenv("CURIO_CATALOG_ROOT", str(catalog))
+    token = user_and_token[1]
+    value = {"zone": "North", "pm25": 12.1}
+    art_id = save_to_duckdb(value, node_id="n", session_id=token)
+    save_to_duckdb({"zone": "South", "pm25": 9.8}, node_id="m", session_id=token)
+
+    resp = client.post("/api/datasets/publish", data=json.dumps({
+        "datasetId": "computed.n", "liveOutputs": [{"node_id": "n", "filename": art_id, "data_type": data_type}],
+    }), headers=auth_headers(token))
+
+    assert resp.status_code == 201, resp.get_data(as_text=True)
+    data = catalog / f"{resp.get_json()['id']}@1" / "data"
+    assert sorted(path.relative_to(data).as_posix() for path in data.rglob("*") if path.is_file()) == [f"{art_id}.json"]
+    assert json.loads((data / f"{art_id}.json").read_text(encoding="utf-8")) == value

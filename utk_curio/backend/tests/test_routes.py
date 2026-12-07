@@ -282,20 +282,23 @@ def test_file_route_never_serves_curio_stores(app, monkeypatch, launch_at_repo):
             shutil.rmtree(path, ignore_errors=True)
 
 
-def test_file_route_never_serves_the_shared_data_folder_or_the_folders_beside_it(app, monkeypatch, tmp_path):
+@pytest.mark.parametrize(
+    "url_rel",
+    ["state/data/x.csv", "state/exec-scratch/users/1/work/x.csv", "state/exec-overlays/users/1/x.py"],
+    ids=["shared_data", "exec_scratch", "exec_overlays"],
+)
+@pytest.mark.parametrize("named", ["absolute", "relative"])
+def test_file_route_never_serves_the_shared_data_folder_or_the_folders_beside_it(app, monkeypatch, tmp_path, named, url_rel):
     """The shared data folder and the two folders beside it, ``exec-scratch``,
     which holds the folders node code writes, and ``exec-overlays``, which
     holds its libraries, are Curio's own whatever folder holds them: here
     ``state``, in the launch folder. A relative ``CURIO_SHARED_DATA`` names a
     folder of the launch folder, as the servers read it."""
     monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
-    probes = ("state/data/x.csv", "state/exec-scratch/users/1/work/x.csv", "state/exec-overlays/users/1/x.py")
-    for url_rel in probes:
-        _probe(os.path.join(str(tmp_path), *url_rel.split("/")))
-    for shared in (os.path.join(str(tmp_path), "state", "data"), "state/data"):
-        monkeypatch.setenv("CURIO_SHARED_DATA", shared)
-        for url_rel in probes:
-            assert not _served(app, url_rel), f"/file/{url_rel} with CURIO_SHARED_DATA={shared}"
+    _probe(os.path.join(str(tmp_path), *url_rel.split("/")))
+    shared = os.path.join(str(tmp_path), "state", "data") if named == "absolute" else "state/data"
+    monkeypatch.setenv("CURIO_SHARED_DATA", shared)
+    assert not _served(app, url_rel), f"/file/{url_rel} with CURIO_SHARED_DATA={shared}"
 
 
 def test_file_route_never_serves_the_monitor_folder_or_the_llm_endpoint_file(app, monkeypatch, tmp_path):
@@ -391,3 +394,81 @@ def test_file_route_serves_the_vendored_duckdb_extensions_to_any_launch_folder(a
         )
         with open(path, "rb") as f:
             assert hashlib.sha256(resp.data).hexdigest() == hashlib.sha256(f.read()).hexdigest(), url_rel
+
+
+@pytest.mark.parametrize(
+    "url_rel, status",
+    [(".file-route-probe/out/x.txt", 404), ("data/.file-route-probe/out/x.txt", 404), ("data/../../x.txt", 403)],
+    ids=["hidden_folder", "hidden_folder_in_data", "leaving_the_launch_folder"],
+)
+def test_file_route_refuses_a_hidden_or_leaving_path_before_reading_a_folder_on_it(app, monkeypatch, tmp_path, url_rel, status):
+    """A path with a hidden name answers 404 and one that leaves the launch
+    folder as written answers 403, both before any folder on the path is
+    read: a link in a hidden folder answers as the hidden folder does,
+    wherever the link leads."""
+    from utk_curio.backend.app.common import safe_paths
+
+    launch = tmp_path / "launch"
+    outside = tmp_path / "outside"
+    _probe(str(outside / "x.txt"))
+    for hidden in (launch / ".file-route-probe", launch / "data" / ".file-route-probe"):
+        hidden.mkdir(parents=True)
+        (hidden / "out").symlink_to(outside, target_is_directory=True)
+    monkeypatch.setenv("CURIO_ISOLATION", "off")
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(launch))
+    join = safe_paths.safe_join
+    joined = []
+
+    def recorded_join(base, *parts, **kwargs):
+        if os.path.realpath(str(base)) == os.path.realpath(str(launch)):
+            joined.append(parts)
+        return join(base, *parts, **kwargs)
+
+    monkeypatch.setattr(safe_paths, "safe_join", recorded_join)
+    resp = app.test_client().get(f"/file/{url_rel}", buffered=True)
+    assert (resp.status_code, joined) == (status, [])
+
+
+def test_file_route_serves_only_the_shipped_folders_where_node_code_runs_isolated(app, monkeypatch, tmp_path):
+    """Where node code runs isolated, in its account's own work folder, the
+    folders Curio ships are the only files it opens by a relative path:
+    ``/file/`` serves them alone, and a file of the launch folder answers 404."""
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    _probe(os.path.join(str(tmp_path), "data", "x.csv"))
+    assert app.test_client().get("/file/data/x.csv", buffered=True).status_code == 404
+    shipped = app.test_client().get("/file/docs/examples/data/chicago_loop.osm.pbf", buffered=True)
+    assert shipped.status_code == 200
+    assert len(shipped.data) > 0
+
+
+@pytest.mark.parametrize(
+    "variable",
+    ["CURIO_DISCOVERY_ROOT", "CURIO_PACKAGES_ROOT", "CURIO_MODEL_WEIGHTS_DIR", "CURIO_BUCKET_MOUNTS_DIR"],
+    ids=["discovery", "packages", "model_weights", "bucket_mounts"],
+)
+def test_file_route_never_serves_the_folders_curio_reads_its_catalogs_and_models_from(app, monkeypatch, tmp_path, variable):
+    """The folders a start names for the Discovery Catalog, the packages,
+    the models' weights and the bucket mounts are Curio's own, whatever their
+    names in the launch folder; a file of the launch folder's own beside them
+    is still served."""
+    from utk_curio.backend.app.discovery.infrastructure import bucket_mounts
+
+    monkeypatch.setenv("CURIO_ISOLATION", "off")
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    _probe(os.path.join(str(tmp_path), "named", "x.txt"))
+    _probe(os.path.join(str(tmp_path), "data", "plain.txt"))
+    monkeypatch.setenv(variable, str(tmp_path / "named"))
+    if variable == bucket_mounts.DIR_VARIABLE:
+        monkeypatch.setenv(bucket_mounts.SOCKET_VARIABLE, str(tmp_path / "mounts.sock"))
+    assert not _served(app, "named/x.txt")
+    assert _served(app, "data/plain.txt")
+
+
+def test_file_route_answers_404_for_a_file_named_as_a_folder(app, monkeypatch, tmp_path):
+    """A file's path with a ``/`` after it names a folder, and answers 404."""
+    monkeypatch.setenv("CURIO_ISOLATION", "off")
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    _probe(os.path.join(str(tmp_path), "data", "x.pbf"))
+    assert _served(app, "data/x.pbf")
+    assert app.test_client().get("/file/data/x.pbf/", buffered=True).status_code == 404
