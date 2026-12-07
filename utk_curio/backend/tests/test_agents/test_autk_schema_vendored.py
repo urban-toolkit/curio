@@ -2,7 +2,8 @@
 
 ``scripts/sync_autk_schema.py`` copies the JSON Schema autk-grammar publishes,
 byte for byte, from its npm release, and records where it came from.
-These tests check the copy against that record offline; the scheduled
+These tests check the copy against that record offline, and run the script
+on a tarball built in the test where it would ask npm; the scheduled
 ``autk-schema`` workflow runs the script's ``--check``, which fetches the
 recorded release again from npm.
 """
@@ -11,7 +12,9 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import io
 import json
+import tarfile
 import urllib.error
 from pathlib import Path
 
@@ -35,6 +38,21 @@ def _load_script():
 
 
 sync = _load_script()
+
+
+def _npm_tarball(path: Path, members: dict) -> bytes:
+    """A gzipped tarball at *path*, as npm packs a release, and its bytes: each
+    of *members* by its name, a file of its bytes, or a folder for None."""
+    with tarfile.open(path, mode="w:gz") as tar:
+        for name, data in members.items():
+            info = tarfile.TarInfo(name)
+            if data is None:
+                info.type = tarfile.DIRTYPE
+                tar.addfile(info)
+            else:
+                info.size = len(data)
+                tar.addfile(info, io.BytesIO(data))
+    return path.read_bytes()
 
 
 def test_the_copy_is_the_file_the_record_names():
@@ -125,3 +143,34 @@ class TestTheScript:
         monkeypatch.setattr(sync.urllib.request, "urlopen", _not_found)
         with pytest.raises(SystemExit, match="autk-grammar@0.0.0 could not be fetched from npm: HTTP 404"):
             sync.fetch_release("0.0.0")
+
+    def test_a_release_is_vendored_from_its_npm_tarball_with_its_record(self, in_tmp, monkeypatch, capsys):
+        """The script asks npm for the release's tarball and copies the schema
+        it ships, byte for byte, with a record that names the release."""
+        schema = contracts.AUTK_SCHEMA_PATH.read_bytes()
+        archive = _npm_tarball(in_tmp / "autk-grammar-9.9.9.tgz", {
+            "package/package.json": b'{"name": "@urban-toolkit/autk-grammar", "version": "9.9.9"}',
+            sync.MEMBER: schema,
+        })
+        asked = []
+
+        def _npm(url, timeout):
+            asked.append((url, timeout))
+            return io.BytesIO(archive)
+
+        monkeypatch.setattr(sync.urllib.request, "urlopen", _npm)
+        assert sync.main(["--version", "9.9.9"]) == 0
+        assert asked == [(sync.tarball_url("9.9.9"), 60)]
+        assert sync.SCHEMA.read_bytes() == schema
+        assert json.loads(sync.RECORD.read_text(encoding="utf-8")) == sync.record_for(schema, "9.9.9", "npm")
+        assert "from npm (@urban-toolkit/autk-grammar@9.9.9)" in capsys.readouterr().out
+
+    @pytest.mark.parametrize("members", [
+        {"package/package.json": b"{}"},
+        {"package/package.json": b"{}", "package/build/autk-grammar-schema.json": None},
+    ], ids=["no schema", "a folder in its place"])
+    def test_a_release_that_does_not_ship_the_schema_is_named(self, tmp_path, monkeypatch, members):
+        archive = _npm_tarball(tmp_path / "autk-grammar-9.9.9.tgz", members)
+        monkeypatch.setattr(sync.urllib.request, "urlopen", lambda url, timeout: io.BytesIO(archive))
+        with pytest.raises(SystemExit, match="autk-grammar@9.9.9 does not ship package/build/autk-grammar-schema.json"):
+            sync.fetch_release("9.9.9")
