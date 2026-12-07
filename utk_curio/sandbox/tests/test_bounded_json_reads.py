@@ -213,7 +213,9 @@ def test_staging_an_input_named_as_a_wrapper_of_outputs_holding_more_json_than_t
     assert (type(raised).__name__, LIMIT_WORDS in str(raised)) == ("ReadRefused", True), repr(raised)
 
 
-def test_a_run_in_this_process_whose_input_holds_more_json_than_the_limit_fails_naming_it(store, small_limit):
+def test_a_run_in_this_process_whose_input_holds_more_json_than_the_limit_fails_in_words_naming_it(
+    store, small_limit,
+):
     from utk_curio.sandbox.app import app
 
     art_id = _stored(LARGE)
@@ -226,7 +228,9 @@ def test_a_run_in_this_process_whose_input_holds_more_json_than_the_limit_fails_
         "session_id": SESSION,
     }).get_json()
 
-    assert (body["output"]["path"], LIMIT_WORDS in body["stderr"]) == ("", True), body["stderr"][-300:]
+    stderr = body["stderr"]
+    refused_in_words = stderr.startswith("This node's input could not be loaded: ")
+    assert (body["output"]["path"], refused_in_words, LIMIT_WORDS in stderr) == ("", True, True), stderr[-300:]
 
 
 def test_a_zip_of_an_outputs_part_naming_no_limit_is_refused_past_the_shared_one(store, small_limit):
