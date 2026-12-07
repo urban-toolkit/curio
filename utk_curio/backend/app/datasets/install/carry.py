@@ -76,6 +76,9 @@ _FIXED_PART_RE = re.compile(r"^\.fixed\.[0-9a-f]{32}(\.part)?$")
 #: The mode of each file a copy or a publish writes of its own: read by
 #: every account, written by the server's alone, whatever the creation mask.
 _FILE_MODE = 0o644
+#: How the words of an ``OSError`` that ``shutil.copytree`` gathers into its
+#: ``shutil.Error`` begin: ``[Errno <number>] ...``.
+_ERRNO_RE = re.compile(r"^\[Errno (\d+)\]")
 
 
 class FilesNotCopied(DatasetCatalogError):
@@ -83,20 +86,49 @@ class FilesNotCopied(DatasetCatalogError):
     ``OSError`` it is raised from, in the words a route answers with
     (:func:`files_not_copied`), once the copy took back all it put
     (:func:`into_account`, :func:`publish`, :func:`copy_folder`,
-    :func:`copy_file`, :func:`copy_open_file`)."""
+    :func:`copy_file`, :func:`copy_open_file`). *reason* is that reason
+    alone, for words of a caller's own, or None where the error gives
+    none."""
 
     def __init__(self, name: str, error: BaseException | None = None):
         super().__init__(files_not_copied(name, error), 500)
+        self.reason = _reason(error)
+
+
+def _reason(error: BaseException | None) -> str | None:
+    """The reason an ``OSError`` *error* gives by its number, or, for a
+    ``shutil.Error``, the first error it gathered that gives one; None for
+    any other error, so the words name no path of the server."""
+    number = error.errno if isinstance(error, OSError) else None
+    if number is None and isinstance(error, shutil.Error):
+        number = _gathered_number(error)
+    if isinstance(number, int) and number > 0:
+        return os.strerror(number)
+    return None
+
+
+def _gathered_number(error: shutil.Error) -> int | None:
+    """The number of the first error *error* gathered that gives one.
+    ``shutil.copytree`` keeps each error's words alone, ``(source, target,
+    words)``, and a folder it could not make reaches it that way, with no
+    copy of a file failing."""
+    gathered = error.args[0] if error.args else None
+    for entry in gathered if isinstance(gathered, list) else []:
+        words = entry[-1] if isinstance(entry, tuple) and entry else None
+        found = _ERRNO_RE.match(words) if isinstance(words, str) else None
+        if found:
+            return int(found.group(1))
+    return None
 
 
 def files_not_copied(name: str, error: BaseException | None = None) -> str:
     """The words a publish, an add, Save a copy or an owner's Apply answers
     with when the files the rows of *name* need could not be copied: with the
-    reason an ``OSError`` *error* gives by its number, and with none for any
-    other, so they name no path of the server."""
-    number = error.errno if isinstance(error, OSError) else None
-    if isinstance(number, int) and number > 0:
-        return f"The files of {name} could not be copied: {os.strerror(number)}."
+    reason *error* gives (:func:`_reason`), and with none where it gives
+    none, so they name no path of the server."""
+    reason = _reason(error)
+    if reason:
+        return f"The files of {name} could not be copied: {reason}."
     return f"The files of {name} could not be copied."
 
 
@@ -109,7 +141,8 @@ def copy_folder(source, target, name: str, *, copy_function=None, ignore=None, m
     what it made of *target* and raises :class:`FilesNotCopied`, naming the
     dataset *name*, with the reason of the first ``OSError`` that stopped it:
     ``shutil.copytree`` gathers its files' errors into one ``shutil.Error``,
-    which gives none."""
+    which gives none, so a file's is taken as it fails, and a folder's that
+    it could not make from the words it gathered."""
     from utk_curio.backend.app.datasets.domain.manifest import write_manifest
 
     copy = copy_function or shutil.copy2
