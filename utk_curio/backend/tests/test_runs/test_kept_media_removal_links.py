@@ -1,6 +1,9 @@
 """Removals in an account's media folder follow no link: a run's folder, a
 dataset's media and the hosted guests' folders go from the account's own
-media folder only, and a named pipe where a folder belongs holds up none."""
+media folder only, and a named pipe where a folder belongs holds up none.
+Its runs' folders are listed, and a dataset's files removed from them, one
+entry at a time; a run's folder is dated within a budget of entries, and
+sized from the one folder its names lead to."""
 
 from __future__ import annotations
 
@@ -181,3 +184,119 @@ def test_the_runs_folders_listed_are_the_accounts_own(confined, tmp_path, names)
     (media_dirs.media_work_root(OTHER_KEY) / "kept" / RUN).mkdir(parents=True)
 
     assert [account for account, _folder in media_dirs.run_folders()] == [OTHER_KEY]
+
+
+#: How many runs' folders, or hosted guests' folders, a folder holds in the
+#: tests of how they are read.
+MANY = 40
+
+#: The files a run's folder holds in the tests of a read's budget, and the
+#: budget those tests give it, in entries.
+FILES = [f"{index:04d}.png" for index in range(30)]
+BUDGET = 10
+
+
+def _runs(count):
+    """The names of *count* runs' folders (``media_dirs.kept_media_name``)."""
+    return [f"k{index:032x}" for index in range(count)]
+
+
+@pytest.mark.parametrize("home", ["runs", "visitors"])
+def test_the_runs_folders_are_listed_one_at_a_time(confined, monkeypatch, home):
+    """The sweep's list of runs' folders gives each one as it reads it: when
+    it gives the first, it has read at most two entries of the folder of runs'
+    folders, or of the hosted guests' folder, of the many it holds. It still
+    gives every one."""
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+
+    if home == "runs":
+        names = _runs(MANY)
+        for name in names:
+            (_media() / "kept" / name).mkdir(parents=True)
+    else:
+        names = [f"v{index:016x}" for index in range(MANY)]
+        for name in names:
+            (_media() / "visitors" / name / "kept" / RUN).mkdir(parents=True)
+    pulled = folder_links.Pulled(monkeypatch)
+    listing = media_dirs.run_folders()
+
+    next(listing)
+    read = pulled.of(names)
+    listing.close()
+
+    assert read <= 2, f"the first run's folder was given once {read} of the {MANY} entries were read"
+    assert len(list(media_dirs.run_folders())) == MANY
+
+
+def test_a_datasets_files_go_from_each_run_as_its_folder_is_read(confined, monkeypatch):
+    """A deleted dataset's files go from every run's folder, each as the
+    folder of runs' folders is read: the first run's go once at most two of
+    its many entries were read, and every run's go."""
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+    from utk_curio.sandbox.isolation import exec_folders
+    from utk_curio.sandbox.util.collections import DERIVED_FOLDERS
+
+    derived = sorted(set(DERIVED_FOLDERS.values()))[0]
+    names = _runs(MANY)
+    for name in names:
+        folder = _media() / "kept" / name / derived / COLLECTION
+        folder.mkdir(parents=True)
+        (folder / "0.jpg").write_bytes(b"frame")
+    pulled = folder_links.Pulled(monkeypatch)
+    read_at = []
+    real_remove = exec_folders.Folder.remove
+
+    def remove(folder, *args, **kwargs):
+        read_at.append(pulled.of(names))
+        return real_remove(folder, *args, **kwargs)
+
+    monkeypatch.setattr(exec_folders.Folder, "remove", remove)
+
+    media_dirs.forget_media(KEY, COLLECTION)
+
+    left = [name for name in names if os.path.lexists(_media() / "kept" / name / derived / COLLECTION)]
+    assert not left, f"{len(left)} runs' folders kept the dataset's files"
+    assert read_at and read_at[0] <= 2, (
+        f"the first run's files went once {read_at[:1]} of the {MANY} entries were read"
+    )
+
+
+def test_the_sweep_leaves_a_runs_folder_it_did_not_read_whole(confined, monkeypatch):
+    """The sweep reads a run's folder within a budget of entries: a folder
+    holding more is left as it is, however old, once the budget's entries
+    and one more were read of it."""
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+    from utk_curio.backend.app.runs import kept
+
+    run = _media() / "kept" / RUN
+    run.mkdir(parents=True)
+    old = time.time() - 30 * 24 * 3600
+    for name in FILES:
+        (run / name).write_bytes(b"frame")
+        os.utime(run / name, (old, old))
+    os.utime(run, (old, old))
+    monkeypatch.setattr(media_dirs, "RUN_FOLDER_ENTRIES", BUDGET, raising=False)
+    pulled = folder_links.Pulled(monkeypatch)
+
+    kept.sweep_kept_media()
+
+    assert run.is_dir(), "the sweep removed a run's folder it read only in part"
+    read = pulled.of(FILES)
+    assert read <= BUDGET + 1, f"the sweep read {read} of the {len(FILES)} files of a run's folder"
+
+
+def test_a_runs_size_counts_the_folder_its_names_lead_to_only(confined):
+    """A run's size counts the files of the one folder its names lead to:
+    the account's run's folder counts nothing of a hosted guest's of the
+    same name, nor the guest's of the account's."""
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+
+    own = _media() / "kept" / RUN
+    own.mkdir(parents=True)
+    (own / "0.png").write_bytes(b"own")
+    guests = _media() / "visitors" / VISITOR / "kept" / RUN
+    guests.mkdir(parents=True)
+    (guests / "0.png").write_bytes(b"the guest's")
+
+    assert media_dirs.kept_bytes(KEY, media_dirs.derived_names(kept=RUN)) == len(b"own")
+    assert media_dirs.kept_bytes(KEY, media_dirs.derived_names(VISITOR, kept=RUN)) == len(b"the guest's")

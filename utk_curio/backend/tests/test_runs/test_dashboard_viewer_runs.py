@@ -1865,6 +1865,53 @@ class TestWhatAViewersRunDerives:
             f"the viewer's kept output counts {entry.size_bytes} bytes: its table is 100, and its run's folder a link"
         )
 
+    def test_a_runs_folder_its_size_does_not_read_whole_counts_past_the_dashboards_budget(
+        self, client, user_and_token, sandbox, saved, monkeypatch,
+    ):
+        """A kept output's size reads its run's folder within a budget of
+        entries: a folder holding more counts as more than the dashboard
+        keeps of its viewers' outputs (``MAX_KEPT_BYTES``), so the output goes
+        at the run's end, with its folder, once the budget's entries and one
+        more were read of it."""
+        from pathlib import Path
+
+        from utk_curio.backend.app.discovery.infrastructure import media_dirs
+        from utk_curio.backend.app.runs import viewer
+        from utk_curio.backend.app.runs.models import KeptStepOutput
+        from utk_curio.backend.tests._support.folder_links import Pulled
+
+        files = [f"{index:04d}.png" for index in range(30)]
+        folders = []
+
+        def draw(body):
+            run = Path(body["media_dir"])
+            run.mkdir(parents=True)
+            for name in files:
+                (run / name).write_bytes(b"frame")
+            folders.append(run)
+
+        sandbox.derive["grid"] = draw
+        monkeypatch.setattr(media_dirs, "RUN_FOLDER_ENTRIES", 10, raising=False)
+        pulled = Pulled(monkeypatch)
+        read_at_keep = []
+        real_keep = viewer.keep
+
+        def keep(*args, **kwargs):
+            read_at_keep.append(pulled.of(files))
+            return real_keep(*args, **kwargs)
+
+        monkeypatch.setattr(viewer, "keep", keep)
+        pid = _create(client, user_and_token[1])
+        _month(client, pid)
+
+        assert read_at_keep and read_at_keep[0] <= 11, (
+            f"the kept output's size read {read_at_keep[:1]} of the {len(files)} files of its run's folder"
+        )
+        assert KeptStepOutput.query.filter_by(project_id=pid, node_id="grid").count() == 0, (
+            "an output whose run's folder was not read whole was kept as if it fit the dashboard's budget"
+        )
+        assert folders and not folders[0].exists(), "the run's folder outlived its kept output"
+
     def test_a_viewer_with_no_account_sees_the_overlay_its_run_drew(
         self, client, user_and_token, sandbox, saved, survey, monkeypatch,
     ):
