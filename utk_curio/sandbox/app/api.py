@@ -341,7 +341,9 @@ def get_artifact():
     except reads.ReadRefused as refused:
         # A hosted instance whose isolated runner cannot start refuses the
         # read, as does any sandbox whose zygote exited and cannot start
-        # again (_read_isolation), with its status and why.
+        # again (_read_isolation), with its status and why, and so is a
+        # dict or list output whose JSON holds more than this sandbox reads
+        # or cannot be decompressed (parsers._held_json).
         return jsonify({
             'error': refused.code,
             'message': str(refused),

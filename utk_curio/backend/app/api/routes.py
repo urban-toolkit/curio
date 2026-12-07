@@ -107,18 +107,24 @@ def _relay_sandbox_reply(resp, *, label, file_name, t0, error_prefix=None):
     )
 
 
+#: The refusals of a read whose words ``/get`` and ``/get-preview`` answer,
+#: by their status and code (``sandbox/app/api.py``): the sandbox could not
+#: run code, or a dict or list output's JSON holds more than the sandbox
+#: reads or cannot be decompressed (``parsers._held_json``).
+RELAYED_REFUSALS = frozenset({(503, 'runner-unavailable'), (400, 'too-large'), (500, 'unreadable')})
+
+
 def _refusal_in(resp):
-    """The message of a read the sandbox refused because it could not run
-    code (503 ``runner-unavailable``, ``sandbox/app/api.py``), which says why
-    in the words its user reads; None for any other reply."""
-    if resp.status_code != 503:
+    """The message of a read the sandbox refused in the words its user reads
+    (:data:`RELAYED_REFUSALS`), which says why; None for any other reply."""
+    if resp.status_code not in {refusal[0] for refusal in RELAYED_REFUSALS}:
         return None
     try:
         body = resp.json()
     except ValueError:
         # Not the refusal's JSON: the reply's status says what failed.
         return None
-    if not isinstance(body, dict) or body.get('error') != 'runner-unavailable':
+    if not isinstance(body, dict) or (resp.status_code, body.get('error')) not in RELAYED_REFUSALS:
         return None
     return str(body.get('message') or '') or None
 

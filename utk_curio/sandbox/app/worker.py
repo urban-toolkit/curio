@@ -565,6 +565,7 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
     import warnings
 
     from utk_curio.sandbox.isolation.supervisor import cleanup_scratch
+    from utk_curio.sandbox.reads import ReadRefused
     from utk_curio.sandbox.util.package_modules import importable
     from utk_curio.sandbox.util import input_names, output_files
     from utk_curio.sandbox.util.codec import detect_kind
@@ -642,8 +643,11 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
                 # the file Curio ships (util/user_code.py).
                 exec(compile_user_code(code, os.getcwd()), ns)
 
-                # Load input from DuckDB. What its read raises as a KeyError
-                # fails the node with that message alone, before its code runs.
+                # Load input from DuckDB. What its read raises as a KeyError,
+                # or refuses in words (a list or dict output's JSON past the
+                # limit, or one that cannot be decompressed:
+                # parsers._held_json), fails the node with that message
+                # alone, before its code runs.
                 input_data = ''
                 try:
                     if data_type == 'outputs':
@@ -666,7 +670,7 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
                         # place (#407).
                         input_data = load_artifact(file_path, session_id=session_id, saved_paths=saved_paths)
                     input_data = _expand_outputs_wrapper(input_data, session_id=session_id, saved_paths=saved_paths)
-                except KeyError as refused:
+                except (KeyError, ReadRefused) as refused:
                     raise InputNotLoaded(refused) from None
                 # A raster an Autark node handed on arrives as a rasterio
                 # dataset, as a Python node's raster does.
@@ -708,8 +712,9 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
 
         except (NotALiteral, InputNotLoaded) as refused:
             # A bundled input whose text is not a literal, or an input whose
-            # read raised a KeyError: the node fails with the message alone, as
-            # on the isolated path, before its code runs.
+            # read raised a KeyError or was refused in words: the node fails
+            # with the message alone, as on the isolated path, before its code
+            # runs.
             captured_stderr.write(str(refused))
         except BaseException:
             captured_stderr.write(traceback.format_exc())
