@@ -4,10 +4,12 @@
  * autk-map's own `fitBounds`, which the stand-in maps here take from
  * _support/autkMapFit (held to autk-map by autkMapFitBounds.test.ts), at the
  * size its canvas is laid out at: a map whose renderer still draws at another
- * size is sized to its canvas first.
+ * size is sized to its canvas first. A map in terrain mode keeps the fit its
+ * run gave it, unless the run's end sized it or a window resize came while
+ * the run loaded: then autk-map fits it again.
  */
 import * as path from "path";
-import { drawnExtent, frameMaps, keepMapViews, mapViews, sizedOffCanvas } from "../../../adapters/node/autkMapView";
+import { drawnExtent, frameMaps, keepMapViews, mapViews, sizedOffCanvas, sizeMapsToCanvas } from "../../../adapters/node/autkMapView";
 import { autkCoreBuild } from "../../_support/autkComputeStandIns";
 import { grammarThatRan } from "../../_support/autkGrammarMaps";
 import { fittedCamera, rendererAt, resizedWithTheWindow, unseen, withFitBounds } from "../../_support/autkMapFit";
@@ -207,6 +209,30 @@ describe("frameMaps", () => {
     map.resetCamera();
     expect(ownReset).toHaveBeenCalledTimes(1);
     expect(map.camera.resetCamera).not.toHaveBeenCalled();
+  });
+
+  test("a map in terrain mode is fit again as its run ends when the run sized it to its canvas, or a window resize came while the run loaded", () => {
+    // Each drew at 480 by 300 as its run fit it to its terrain; the first is
+    // shown at 300 by 300, the others at 480 by 300.
+    const sized = fakeMap([], 300, 300, rendererAt(480, 300));
+    const kept = fakeMap([], 480, 300, rendererAt(480, 300));
+    const resized = fakeMap([], 480, 300, rendererAt(480, 300));
+    const runs = [sized, kept, resized].map(({ map }) => {
+      map._terrainRenderPath = {};
+      return grammarThatRan(ONE_MAP, map);
+    });
+    sizeMapsToCanvas(runs[0]);
+    sizeMapsToCanvas(runs[1]);
+    sizeMapsToCanvas(runs[2], true);
+    runs.forEach((grammar) => frameMaps(grammar));
+
+    // autk-map's own fit, the terrain's, once the map draws at its canvas's size...
+    expect(sized.ownReset).toHaveBeenCalledTimes(1);
+    expect(sized.ownReset.mock.invocationCallOrder[0]).toBeGreaterThan(sized.map.renderer.resize.mock.invocationCallOrder[0]);
+    expect(resized.ownReset).toHaveBeenCalledTimes(1);
+    // ...and a map its run fit at the size it is shown at keeps that fit.
+    expect(kept.ownReset).not.toHaveBeenCalled();
+    for (const { map } of [sized, kept, resized]) expect(map.camera.resetCamera).not.toHaveBeenCalled();
   });
 
   test("a map drawn while hidden is framed when it is first shown, at the size it is shown at", () => {

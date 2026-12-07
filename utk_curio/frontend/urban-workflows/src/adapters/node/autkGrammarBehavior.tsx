@@ -1628,6 +1628,12 @@ export const useAutkGrammarBehavior = (
                         readBackFailure = computeFailure('compute', e);
                     }
                 };
+                // A window resize while the run loads sizes its maps with
+                // autk-map's own listener, maybe after the run fit one to its
+                // terrain at the size it drew at before (sizeMapsToCanvas).
+                let resizedWhileLoading = false;
+                const onResizeWhileLoading = () => { resizedWhileLoading = true; };
+                window.addEventListener('resize', onResizeWhileLoading);
                 const { grammar, database } = await withExtensionRetry(async () => {
                     // The run goes on a database of the node's own, which the
                     // node ends whether the run ends or fails (autkDbClose
@@ -1661,7 +1667,7 @@ export const useAutkGrammarBehavior = (
                         throw err;
                     }
                     return { grammar: g, database };
-                });
+                }).finally(() => window.removeEventListener('resize', onResizeWhileLoading));
                 // The node keeps the grammar's maps, handed over first, so they
                 // are destroyed with the next run or the node even if a step
                 // below fails, and with them the grammar let go and the
@@ -1693,9 +1699,10 @@ export const useAutkGrammarBehavior = (
                 try {
                     // The node's resize may have come while the run loaded,
                     // when it saw only the last run's maps: each map of this
-                    // run is sized to its canvas before its view is set
-                    // (autkMapView).
-                    sizeMapsToCanvas(grammar);
+                    // run is sized to its canvas before its view is set, and
+                    // a map in terrain mode whose fit may be for another size
+                    // is marked to be fit again (autkMapView).
+                    sizeMapsToCanvas(grammar, resizedWhileLoading);
                     if (keepView && keptViewsRef.current) keepMapViews(grammar, keptViewsRef.current, panes, reportMapProblem);
                     else frameMaps(grammar, reportMapProblem);
                 } catch (err) {

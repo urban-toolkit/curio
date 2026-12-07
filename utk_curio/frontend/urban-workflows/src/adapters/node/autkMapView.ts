@@ -44,9 +44,13 @@
  *
  * A map in terrain mode (`terrain`) keeps the view its terrain fits, turned by
  * its camera, as the grammar's run left it, with the run's own tour: Curio
- * does not frame it on its layers. Its R key fits the terrain again, then
- * turns it by its camera and plays its tour, as the R key of a flat map does
- * with Curio's framing.
+ * does not frame it on its layers. autk-map fits a terrain at the size the
+ * map's renderer draws at, so a map whose fit may be for another size than
+ * the one it is shown at is fit again, as its R key fits it: one its run
+ * sized to its canvas as it ended, every one when a window resize came while
+ * its run loaded, and one drawn while hidden once it is first shown. Its R
+ * key fits the terrain again, then turns it by its camera and plays its tour,
+ * as the R key of a flat map does with Curio's framing.
  *
  * A node whose map is drawn again after each edit (Map Editor) keeps the view
  * instead: `mapViews` takes each map's camera before the redraw, and
@@ -268,21 +272,36 @@ export function sizedOffCanvas(map: any): boolean {
  * autk-map's types keep the map's `_resizeEvents` protected, as they keep its
  * `_isDestroyed` and `_terrainRenderPath`, which Curio reads too. The renderer
  * builds its GPU targets again, so a map that draws at its canvas's size is
- * left as it is.
+ * left as it is. True when it sized the map.
  */
-export function sizeToCanvas(map: any): void {
-    if (!sizedOffCanvas(map) || typeof map._resizeEvents?.resize !== 'function') return;
+export function sizeToCanvas(map: any): boolean {
+    if (!sizedOffCanvas(map) || typeof map._resizeEvents?.resize !== 'function') return false;
     map._resizeEvents.resize();
+    return true;
 }
+
+/**
+ * Set on a map in terrain mode whose run may have fit it to its terrain at
+ * another size than the one it is shown at: `frameMaps` fits it again.
+ */
+const FIT_AGAIN = Symbol.for('curio.autk.fitAgain');
 
 /**
  * Size each map of *grammar* to its canvas (`sizeToCanvas`) as its run ends,
  * before its view is set: a resize of its node that came while the run
  * loaded found only the maps of the run before, and was dropped when none of
- * them drew at another size than its canvas.
+ * them drew at another size than its canvas. The run fit each map in terrain
+ * mode to its terrain at the size its renderer drew at then (autk-map's
+ * `resetCamera`), so one is marked to be fit again (`FIT_AGAIN`) when it is
+ * sized now, and every one when a window resize came while the run loaded
+ * (*resizedWhileLoading*): autk-map's own listener sized it then, maybe after
+ * the run fit it.
  */
-export function sizeMapsToCanvas(grammar: unknown): void {
-    for (const map of grammarMaps(grammar)) sizeToCanvas(map);
+export function sizeMapsToCanvas(grammar: unknown, resizedWhileLoading = false): void {
+    for (const map of grammarMaps(grammar)) {
+        const sized = sizeToCanvas(map);
+        if (map?._terrainRenderPath && (sized || resizedWhileLoading)) map[FIT_AGAIN] = true;
+    }
 }
 
 /**
@@ -369,19 +388,23 @@ function frameOnReset(map: any): void {
  * runs. Either way the map is framed at the size its canvas is laid out at:
  * one that still draws at another size, as a map made while its node's
  * resize waits for the node to settle does, is sized to its canvas first
- * (`sizeToCanvas`). A map in terrain mode keeps the view its run gave it; its
- * R key fits and turns it again. What fails now fails the run; what fails
- * later, on the R key or once a hidden map is shown, goes to *report*, the
- * node's.
+ * (`sizeToCanvas`). A map in terrain mode keeps the view its run gave it,
+ * fit to its terrain and turned by its camera, unless that fit may be for
+ * another size than the one it is shown at: one its run's end marked so
+ * (`sizeMapsToCanvas`) is fit again now, and one drawn while hidden once it
+ * is first shown, each then turned by its camera, with its tour played from
+ * there, as its R key does. What fails now fails the run; what fails later,
+ * on the R key or once a hidden map is shown, goes to *report*, the node's.
  */
 export function frameMaps(grammar: any, report?: MapProblem): void {
     for (const map of grammarMaps(grammar)) {
         if (!keepsAView(map)) continue;
         reportOn([map], report);
         frameOnReset(map);
-        if (!isFlat(map)) continue;
+        const fitAgain = map[FIT_AGAIN] === true;
+        delete map[FIT_AGAIN];
         if (shownCanvas(map)) {
-            reframe(map);
+            if (isFlat(map) || fitAgain) reframe(map);
             continue;
         }
         const onShown = () => {

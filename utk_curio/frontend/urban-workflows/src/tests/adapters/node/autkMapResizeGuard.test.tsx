@@ -12,12 +12,19 @@
  * run's maps, so the run sizes each map it made to its canvas as it ends.
  * With its map at its canvas's size, a node back at A sends nothing.
  *
+ * A run fits a map in terrain mode to its terrain at the size the map draws
+ * at then. One the run's end sized to its canvas, or one a window resize
+ * sized while the run loaded, is fit again for its canvas's size as the run
+ * ends, and one drawn while hidden once it is first shown.
+ *
  * The grammar is a stand-in that makes one real autk-map map on the node's
  * canvas, sized to it and following the window's resizes as autk-map's
- * `init()` does, which jsdom cannot run: it asks for WebGPU. A test can hold
- * its run before it makes its map and once it made it. jsdom lays nothing
- * out, so the node's body measures the size each test gives it, and a map's
- * canvas the size the node gave the element the canvas fills.
+ * `init()` does, which jsdom cannot run: it asks for WebGPU. In terrain mode,
+ * the map's terrain is a stand-in whose fit records the size the map draws
+ * at. A test can hold the run before it makes its map and once it made it.
+ * jsdom lays nothing out, so the node's body measures the size each test
+ * gives it, and a map's canvas the size the node gave the element the canvas
+ * fills.
  */
 import React from 'react';
 import * as path from 'path';
@@ -66,6 +73,10 @@ let mockBeforeTheMap: Promise<void> = Promise.resolve();
 let mockAfterTheMap: Promise<void> = Promise.resolve();
 /** Told once a run made its map. */
 let mockMapMade: () => void = () => undefined;
+/** Whether a run's map is in terrain mode. */
+let mockInTerrainMode = false;
+/** The CSS size the map drew at as each fit to its terrain was made, in order. */
+const mockFits: number[][] = [];
 
 const mockAutkGrammar = jest.fn().mockImplementation((targets: Record<string, string>) => {
   const grammar: any = { data: {} };
@@ -78,6 +89,18 @@ const mockAutkGrammar = jest.fn().mockImplementation((targets: Record<string, st
     // canvas now, and again on each window resize.
     map._resizeEvents.bindEvents();
     map._resizeEvents.resize();
+    if (mockInTerrainMode) {
+      // autk-map's terrain path, which `loadTerrain` makes, in its place: its
+      // `resetCamera` fits the camera to the terrain at the size the map draws
+      // at, which each fit records. The run fits the map to its terrain once
+      // it loaded it, as autk-grammar's does.
+      map._terrainRenderPath = {
+        maxHeight: 0,
+        resetCamera: () => { mockFits.push([map.renderer.cssWidth, map.renderer.cssHeight]); },
+        destroy: () => undefined,
+      };
+      map.resetCamera();
+    }
     mockMaps.push(map);
     Object.assign(grammar, grammarThatRan(spec, map));
     map.draw();
@@ -230,6 +253,8 @@ beforeEach(() => {
   mockBeforeTheMap = Promise.resolve();
   mockAfterTheMap = Promise.resolve();
   mockMapMade = () => undefined;
+  mockInTerrainMode = false;
+  mockFits.length = 0;
   mockAutkGrammar.mockClear();
   host = null;
   body = A;
@@ -346,4 +371,54 @@ test("a map another node's resize sized while its node was dragged draws at its 
   resizeBody(A);
   await settle();
   expect(sizes(map)).toEqual({ renderer: [A.width, A.height], canvas: [A.width, A.height] });
+});
+
+test("a map in terrain mode its run made while its node was dragged is fit to its terrain again for its canvas's size as the run ends", async () => {
+  mockInTerrainMode = true;
+  const run = await startHeldRun();
+  // The node is dragged to B, where its run makes its map and fits it to its
+  // terrain, and settles back at A while the run still loads: nothing sizes
+  // the map then.
+  resizeBody(B);
+  await run.makeMap();
+  resizeBody(A);
+  await settle();
+  expect(sizes(mockMaps[0])).toEqual({ renderer: [B.width, B.height], canvas: [A.width, A.height] });
+  expect(mockFits).toEqual([[B.width, B.height]]);
+
+  // As the run ends, it sizes the map to its canvas and fits it again.
+  await run.end();
+  expect(sizes(mockMaps[0])).toEqual({ renderer: [A.width, A.height], canvas: [A.width, A.height] });
+  expect(mockFits).toEqual([[B.width, B.height], [A.width, A.height]]);
+});
+
+test("a map in terrain mode a window resize sized while its run loaded is fit to its terrain again for that size as the run ends", async () => {
+  mockInTerrainMode = true;
+  const run = await startHeldRun();
+  // The run makes its map at A and fits it to its terrain; the node is then
+  // dragged to B and settles there while the run still loads, and the resize
+  // it sends sizes the map.
+  await run.makeMap();
+  resizeBody(B);
+  await settle();
+  expect(sizes(mockMaps[0])).toEqual({ renderer: [B.width, B.height], canvas: [B.width, B.height] });
+  expect(mockFits).toEqual([[A.width, A.height]]);
+
+  await run.end();
+  expect(mockFits).toEqual([[A.width, A.height], [B.width, B.height]]);
+});
+
+test("a map in terrain mode drawn while hidden is fit to its terrain once it is first shown, for the size it is shown at", async () => {
+  mockInTerrainMode = true;
+  // A collapsed scenario's member: its node is not laid out.
+  body = { width: 0, height: 0 };
+  const node = mountNode();
+  await node.run();
+  expect(mockFits).toHaveLength(1);
+
+  resizeBody(A);
+  await settle();
+  expect(sizes(mockMaps[0])).toEqual({ renderer: [A.width, A.height], canvas: [A.width, A.height] });
+  expect(mockFits).toHaveLength(2);
+  expect(mockFits[1]).toEqual([A.width, A.height]);
 });
