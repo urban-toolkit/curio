@@ -168,7 +168,8 @@ def download_dataset(dataset_id: str):
             mimetype=target.get("mimetype") or "application/octet-stream",
         )
     # A zip of a dataset's parts is written for this download alone, in a
-    # folder of its own, which goes as soon as the response holds the zip open.
+    # folder of its own (``cleanup``), which goes as soon as the response
+    # holds the zip open. A dataset's own file has no such folder.
     cleanup = target.get("cleanup")
 
     def remove() -> None:
