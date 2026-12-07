@@ -2428,6 +2428,7 @@ class TestNewNodeTypesInADraft:
         from utk_curio.backend.app.packages.infrastructure import backend_runtime
         from utk_curio.backend.app.packages.infrastructure import pip_runner
         from utk_curio.backend.app.packages.repositories.store import user_packages_dir
+        from utk_curio.backend.app.users.capabilities import package_install_refusal
         from utk_curio.backend.app.users.models import User, UserSession
 
         monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
@@ -2460,8 +2461,9 @@ class TestNewNodeTypesInADraft:
 
         resp = self._apply(client, "guest-token", project, att_id, proposal["proposalId"])
 
-        assert resp.status_code == 409, resp.get_data(as_text=True)
+        assert resp.status_code == 403, resp.get_data(as_text=True)
         assert "guest" in resp.get_json()["error"].lower()
+        assert resp.get_json()["error"] == package_install_refusal(guest)
         assert asked == []
         assert not (user_packages_dir(_user_dir_key(guest)) / TestPackageBuilderTools.TARGET).exists()
 
