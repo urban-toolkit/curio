@@ -206,6 +206,7 @@ describe("a map Curio sizes to its canvas", () => {
       // Both draw at 480 by 300 and are shown at 300 by 300.
       const curio = laidOutAt(autkMap(480, 300), 300, 300);
       const own = laidOutAt(autkMap(480, 300), 300, 300);
+      const rendererResize = jest.spyOn(curio.renderer, "resize");
       expect(sizedOffCanvas(curio)).toBe(true);
       sizeToCanvas(curio);
       own._resizeEvents.resize();
@@ -217,6 +218,13 @@ describe("a map Curio sizes to its canvas", () => {
         .toEqual([own.camera.getViewportWidth(), own.camera.getViewportHeight()]);
       expect(curio.ui.handleResize).toHaveBeenCalledTimes(1);
       expect(own.ui.handleResize).toHaveBeenCalledTimes(1);
+      // In that order: the camera, then the renderer, then the controls.
+      expect(rendererResize).toHaveBeenCalledTimes(1);
+      const [camera] = curio.camera.resize.mock.invocationCallOrder;
+      const [renderer] = rendererResize.mock.invocationCallOrder;
+      const [controls] = curio.ui.handleResize.mock.invocationCallOrder;
+      expect(camera).toBeLessThan(renderer);
+      expect(renderer).toBeLessThan(controls);
       expect(sizedOffCanvas(curio)).toBe(false);
     } finally {
       if (ratio) Object.defineProperty(window, "devicePixelRatio", ratio);
