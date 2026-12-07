@@ -1,0 +1,273 @@
+/**
+ * An Autark node sends the window resize autk-map sizes its maps on
+ * (adapters/node/autkGrammarBehavior) once the node's size has settled, 150 ms
+ * after it last changed, and drops one that would change nothing, since each
+ * makes every map on the page build its GPU targets again.
+ *
+ * A node dragged from A to B and back to A within those 150 ms is back at the
+ * size it last sent. A map its run made while it was at B draws at B, on a
+ * canvas laid out at A: the node still sends the resize, so the map draws at
+ * its canvas's size. With its map at its canvas's size, a node back at A
+ * sends nothing.
+ *
+ * The grammar is a stand-in that makes one real autk-map map on the node's
+ * canvas, sized to it and following the window's resizes as autk-map's
+ * `init()` does, which jsdom cannot run: it asks for WebGPU. jsdom lays
+ * nothing out, so the node's body measures the size each test gives it, and
+ * a map's canvas the size the node gave the element the canvas fills.
+ */
+import React from 'react';
+import * as path from 'path';
+import { render, act, waitFor } from '@testing-library/react';
+import { grammarThatRan } from '../../_support/autkGrammarMaps';
+
+// The node reads its input edge from the flow context (hook/useGrammarInputState);
+// the real provider would load the whole node registry, vega included.
+jest.mock('../../../providers/FlowProvider', () => ({
+  useFlowContext: () => ({ edges: [], nodeExecStatus: {} }),
+}));
+jest.mock('../../../providers/ToastProvider', () => ({
+  useToastContext: () => ({ showToast: jest.fn() }),
+}));
+// One upstream row, so the map's `input_0` table resolves and the node gets as
+// far as running the grammar.
+jest.mock('../../../services/api', () => ({
+  fetchData: jest.fn().mockResolvedValue({
+    dataType: 'geodataframe',
+    data: {
+      type: 'FeatureCollection',
+      features: [{ type: 'Feature', geometry: { type: 'Point', coordinates: [0, 0] }, properties: { pop: 1 } }],
+    },
+  }),
+  fetchPreviewData: jest.fn(),
+}));
+jest.mock('../../../JavaScriptInterpreter', () => ({
+  JavaScriptInterpreter: class { },
+}));
+
+// autk-map 5 requires autk-core's package, whose CommonJS entry loads its ES
+// build: it gets autk-core's own CommonJS build, as the other tests of
+// Autark's builds do.
+jest.mock('@urban-toolkit/autk-core', () => require('../../_support/autkComputeStandIns').autkCoreBuild(), { virtual: true });
+
+// The autk-map build the app bundles, as CommonJS.
+const { AutkMap: mockAutkMap } = require(path.resolve(
+  __dirname, '../../../../node_modules/@urban-toolkit/autk-map/dist/autk-map.umd.cjs',
+));
+
+/** Every map the stand-in grammar made, in order. */
+const mockMaps: any[] = [];
+/** What a run waits for before it makes its map. */
+let mockBeforeTheMap: Promise<void> = Promise.resolve();
+/** Told once a run made its map. */
+let mockMapMade: () => void = () => undefined;
+
+const mockAutkGrammar = jest.fn().mockImplementation((targets: Record<string, string>) => {
+  const grammar: any = { data: {} };
+  grammar.run = jest.fn(async (spec: any) => {
+    await mockBeforeTheMap;
+    const map = new mockAutkMap(document.getElementById(targets.map));
+    // jsdom has nothing to draw with.
+    map.render = () => undefined;
+    // What autk-map's init() does for the map's size: it sizes the map to its
+    // canvas now, and again on each window resize.
+    map._resizeEvents.bindEvents();
+    map._resizeEvents.resize();
+    mockMaps.push(map);
+    Object.assign(grammar, grammarThatRan(spec, map));
+    map.draw();
+    mockMapMade();
+  });
+  grammar.destroy = jest.fn(() => {
+    for (const map of grammar.maps ?? []) map.destroy();
+    if (Array.isArray(grammar.maps)) grammar.maps.length = 0;
+  });
+  return grammar;
+});
+jest.mock(
+  '@urban-toolkit/autk-grammar',
+  () => ({
+    AutkGrammar: mockAutkGrammar,
+    // autk-grammar's arrangeViews, which places each view's pane.
+    arrangeViews: require('../../_support/autkArrangeViews').arrangeViews,
+  }),
+  { virtual: true },
+);
+jest.mock('@urban-toolkit/autk-compute', () => ({ ComputeGpgpu: jest.fn() }), { virtual: true });
+
+import { useAutkGrammarBehavior } from '../../../adapters/node/autkGrammarBehavior';
+import { __resetWebGpuSupportCache } from '../../../utils/webgpuSupport';
+
+const MAP = JSON.stringify({ map: { layerRefs: [{ dataRef: 'input_0' }] } });
+
+type Size = { width: number; height: number };
+/** The node's size as it opens and once it is back. */
+const A: Size = { width: 480, height: 300 };
+/** The node's size while it is dragged. */
+const B: Size = { width: 480, height: 600 };
+
+/** The element the node is rendered in. */
+let host: HTMLElement | null = null;
+/** The size of the node's body, the element the node sizes its map's element to. */
+let body: Size = A;
+/** Each element a ResizeObserver of the node observes, with what it calls. */
+let observed: Array<{ target: Element; observer: StandInResizeObserver }> = [];
+
+/** jsdom has no ResizeObserver; the node watches its body with one. */
+class StandInResizeObserver {
+  constructor(readonly callback: (entries: unknown[], observer: StandInResizeObserver) => void) { }
+
+  observe(target: Element): void {
+    observed.push({ target, observer: this });
+  }
+
+  unobserve(): void {
+    // Only disconnect() ends what the node observes.
+  }
+
+  disconnect(): void {
+    observed = observed.filter(({ observer }) => observer !== this);
+  }
+}
+
+/** The node's body: the first element of what the node renders. */
+const nodeBody = (): Element | null => host?.firstElementChild ?? null;
+
+/** The node is laid out at *size*, and its ResizeObserver is told, as a browser tells it. */
+function resizeBody(size: Size): void {
+  body = size;
+  for (const { target, observer } of observed) {
+    if (target === nodeBody()) observer.callback([], observer);
+  }
+}
+
+/** The size a map's *canvas* is laid out at: the size the node gave the element it fills, in pixels. */
+function laidOut(canvas: HTMLElement): Size {
+  for (let element = canvas.parentElement; element; element = element.parentElement) {
+    if (element.style.width.endsWith('px') && element.style.height.endsWith('px')) {
+      return { width: parseFloat(element.style.width), height: parseFloat(element.style.height) };
+    }
+  }
+  return { width: 0, height: 0 };
+}
+
+/** The CSS size *map*'s renderer draws at, and the size its canvas is laid out at. */
+const sizes = (map: any) => ({
+  renderer: [map.renderer.cssWidth, map.renderer.cssHeight],
+  canvas: [map.canvas.offsetWidth, map.canvas.offsetHeight],
+});
+
+/** Whether the node's run has reached the grammar's own run. */
+const reachedTheGrammar = (): boolean =>
+  mockAutkGrammar.mock.results.some((result) => (result.value?.run?.mock?.calls?.length ?? 0) > 0);
+
+function mountNode(): { run: () => Promise<void>; start: () => Promise<void> } {
+  let apply: (spec: string) => Promise<void> = async () => { };
+  const setOutput = jest.fn();
+  const setCode = jest.fn();
+  const Probe: React.FC = () => {
+    const behavior = useAutkGrammarBehavior(
+      { nodeId: 'map-1', input: { path: 'art-1', dataType: 'geodataframe' }, defaultCode: '{}' } as any,
+      { output: { code: '', content: '' }, setOutput, setCode, templateData: {} } as any,
+    );
+    apply = behavior.applyGrammar as (spec: string) => Promise<void>;
+    return <div ref={(el) => { host = el; }}>{behavior.contentComponent}</div>;
+  };
+  render(<Probe />);
+  return {
+    run: async () => {
+      await act(async () => { await apply(MAP); });
+    },
+    start: () => apply(MAP),
+  };
+}
+
+beforeEach(() => {
+  mockMaps.length = 0;
+  mockBeforeTheMap = Promise.resolve();
+  mockMapMade = () => undefined;
+  mockAutkGrammar.mockClear();
+  host = null;
+  body = A;
+  observed = [];
+  (globalThis as any).ResizeObserver = StandInResizeObserver;
+  jest.spyOn(Element.prototype, 'clientWidth', 'get')
+    .mockImplementation(function (this: Element) { return this === nodeBody() ? body.width : 0; });
+  jest.spyOn(Element.prototype, 'clientHeight', 'get')
+    .mockImplementation(function (this: Element) { return this === nodeBody() ? body.height : 0; });
+  jest.spyOn(HTMLElement.prototype, 'offsetWidth', 'get')
+    .mockImplementation(function (this: HTMLElement) { return this instanceof HTMLCanvasElement ? laidOut(this).width : 0; });
+  jest.spyOn(HTMLElement.prototype, 'offsetHeight', 'get')
+    .mockImplementation(function (this: HTMLElement) { return this instanceof HTMLCanvasElement ? laidOut(this).height : 0; });
+  __resetWebGpuSupportCache();
+  Object.defineProperty(navigator, 'gpu', {
+    configurable: true,
+    value: {
+      requestAdapter: jest.fn().mockResolvedValue({ name: 'fake' }),
+      getPreferredCanvasFormat: () => 'bgra8unorm',
+    },
+  });
+});
+
+afterEach(() => {
+  for (const map of mockMaps) map.destroy();
+  jest.restoreAllMocks();
+  delete (globalThis as any).ResizeObserver;
+  __resetWebGpuSupportCache();
+  Object.defineProperty(navigator, 'gpu', { configurable: true, value: undefined });
+});
+
+test("a map made while its node was dragged draws at its canvas's size once the node settles back at the size it last sent", async () => {
+  let release!: () => void;
+  mockBeforeTheMap = new Promise<void>((resolve) => { release = resolve; });
+  const made = new Promise<void>((resolve) => { mockMapMade = resolve; });
+  // The node opens at A and sends its resize at once, which it remembers.
+  const node = mountNode();
+  let running!: Promise<void>;
+  await act(async () => {
+    running = node.start();
+    // Until the run reaches the grammar, which waits before it makes its map.
+    for (let i = 0; i < 500 && !reachedTheGrammar(); i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  });
+  expect(reachedTheGrammar()).toBe(true);
+
+  await act(async () => {
+    // The node is dragged to B, and its run makes its map meanwhile, at the
+    // size its canvas is laid out at then...
+    resizeBody(B);
+    release();
+    await made;
+    expect(sizes(mockMaps[0])).toEqual({ renderer: [B.width, B.height], canvas: [B.width, B.height] });
+    // ...and is back at A before its resize was sent: nothing between waits
+    // for a timer, so the 150 ms the node waits for its size cannot pass.
+    resizeBody(A);
+    await running;
+  });
+
+  // Once the node's size settles, the map draws at its canvas's size.
+  await waitFor(() => {
+    expect(sizes(mockMaps[0])).toEqual({ renderer: [A.width, A.height], canvas: [A.width, A.height] });
+  }, { timeout: 2000 });
+});
+
+test("a node back at the size it last sent sends no resize while its map draws at its canvas's size", async () => {
+  const node = mountNode();
+  await node.run();
+  const [map] = mockMaps;
+  expect(sizes(map)).toEqual({ renderer: [A.width, A.height], canvas: [A.width, A.height] });
+
+  const sent = jest.fn();
+  window.addEventListener('resize', sent);
+  try {
+    // Dragged to B and back to A within the 150 ms the node waits for its size to settle.
+    resizeBody(B);
+    resizeBody(A);
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 400)); });
+  } finally {
+    window.removeEventListener('resize', sent);
+  }
+  expect(sent).not.toHaveBeenCalled();
+  expect(sizes(map)).toEqual({ renderer: [A.width, A.height], canvas: [A.width, A.height] });
+});

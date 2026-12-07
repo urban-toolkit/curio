@@ -78,7 +78,7 @@ import {
 } from './autkRasters';
 import { applyComputeBlocks } from './autkComputeBlocks';
 import { checkedPasses } from './autkComputeScopes';
-import { attachSpecCameras, frameMaps, keepMapViews, mapViews, showFramedViews, type MapView } from './autkMapView';
+import { attachSpecCameras, frameMaps, keepMapViews, mapViews, showFramedViews, sizedOffCanvas, type MapView } from './autkMapView';
 import { destroyFailedGrammar, grammarMaps, trackMaps } from './autkMapDrawing';
 import {
     layOutPanes, lightViews, linksAtHand, mapEntries, mapIndexOf, mapLayerRefs, pickLayerOf, plotEntries, plotEntryOf, plotKey,
@@ -2634,8 +2634,10 @@ export const useAutkGrammarBehavior = (
             const w = target.clientWidth, h = target.clientHeight;
             if (w <= 0 || h <= 0) return;
             // No-op guard: a same-size commit would still rebuild every map's GPU
-            // textures, so drop it.
-            if (w === lastW && h === lastH) return;
+            // textures, so drop it, unless a map of the node's draws at another
+            // size than its canvas: one made, or sized by another node's resize,
+            // while this node was at a size it has left since (sizedOffCanvas).
+            if (w === lastW && h === lastH && !grammarMaps(grammarRef.current).some(sizedOffCanvas)) return;
             lastW = w; lastH = h;
             window.dispatchEvent(new Event('resize'));
         };
