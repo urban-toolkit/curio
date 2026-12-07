@@ -14,7 +14,9 @@ from pathlib import Path
 
 #: The most JSON a read of a dict or list output's compressed file holds:
 #: 256 MiB. ``file_meta.MAX_PARSED_COUNT_BYTES`` and
-#: ``parsers.MAX_JSON_BYTES`` take their value from it.
+#: ``parsers.MAX_JSON_BYTES`` take their value from it, and a list or dict
+#: output a run in a process of its own hands back is kept up to it
+#: (``staging.persist_output``).
 MAX_JSON_BYTES = 256 * 1024 * 1024
 
 #: How much of a compressed file :func:`decompressed` reads at a time.
@@ -28,6 +30,13 @@ class JsonTooLarge(ValueError):
     def __init__(self, name: str, limit: str):
         super().__init__(f"{name} holds more than {limit} of JSON")
         self.limit = limit
+
+
+def limit_in_words(limit: int) -> str:
+    """*limit*, a number of bytes, in the words a refusal names it in:
+    ``256 MiB``, or ``<n> bytes`` when it is not a whole number of MiB."""
+    mib = 1024 * 1024
+    return f"{limit // mib} MiB" if limit % mib == 0 else f"{limit} bytes"
 
 
 def decompressed(path, limit: int) -> bytes:
@@ -45,6 +54,5 @@ def decompressed(path, limit: int) -> bytes:
                 raise zlib.error(f"{path.name} ends before its compressed JSON does")
             held += inflate.decompress(chunk, limit + 1 - len(held))
             if len(held) > limit:
-                mib = 1024 * 1024
-                raise JsonTooLarge(path.name, f"{limit // mib} MiB" if limit % mib == 0 else f"{limit} bytes")
+                raise JsonTooLarge(path.name, limit_in_words(limit))
     return bytes(held)

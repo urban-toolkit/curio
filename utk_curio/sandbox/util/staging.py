@@ -29,10 +29,12 @@ import os
 import shutil
 from pathlib import Path
 
+from utk_curio.common import json_zlib
 from utk_curio.sandbox.util.db import get_connection, get_read_connection, init_db
-from utk_curio.sandbox.util import codec, output_files
+from utk_curio.sandbox.util import codec, output_files, parsers
 from utk_curio.sandbox.util.parsers import (
     session_may_read,
+    _held_json,
     _make_id,
     _read_json_artifact,
     _resolve_stored_artifact_path,
@@ -102,15 +104,20 @@ def stage_saved_output(saved, scratch_dir, *, name, slot="in", read_as=None, nam
     ``parsers.shape_saved_paths`` gives it), as its store row would be
     staged, with nothing re-encoded and no row added: a frame, a raster or a
     JSON value is linked, a scalar given by value, and a bundle staged part
-    by part from its dataset's folder. A JSON value is read as *read_as*
-    says (:func:`stage_input`), and each raster staged is named in *names*
-    as :func:`stage_input` names it.
+    by part from its dataset's folder. A dict or list kept compressed, as
+    ``<id>.json.zlib``, is staged as the JSON it holds, as its store row
+    would be: read up to the limit every read of one in this process reads
+    (``parsers._held_json``). A JSON value is read as *read_as* says
+    (:func:`stage_input`), and each raster staged is named in *names* as
+    :func:`stage_input` names it.
 
     The parent parses no table here: a frame's kind is the data type the
     manifest records, and its decode metadata the ``.decode.json`` beside it,
     which holds what a row's ``value_json`` holds. Raises ``KeyError`` for a
     file that is not there, or that this cannot stage, so the caller falls
-    back as it does for a missing artifact.
+    back as it does for a missing artifact, and ``reads.ReadRefused`` for
+    compressed JSON that holds more than the limit or cannot be
+    decompressed, in words.
     """
     scratch_dir = Path(scratch_dir)
     path = Path(saved["path"])
@@ -125,8 +132,10 @@ def stage_saved_output(saved, scratch_dir, *, name, slot="in", read_as=None, nam
 def _stage_saved_file(path, kind, scratch_dir, *, name, slot, in_bundle=False, read_as=None, names=None):
     """The input spec of one saved file of kind *kind*: the file itself, or a
     bundle's part (*in_bundle*), whose scalar is kept as ``{"value": ...}``.
-    A JSON value is read as *read_as* says (:func:`stage_input`); a raster is
-    named in *names* by the file it was staged from."""
+    A saved dict or list kept compressed is the JSON it holds, up to the
+    limit (``parsers._held_json``). A JSON value is read as *read_as* says
+    (:func:`stage_input`); a raster is named in *names* by the file it was
+    staged from."""
     if kind in _SAVED_FRAME_KINDS and path.suffix == ".parquet":
         target = scratch_dir / f"{slot}.parquet"
         _link_or_copy(path, target)
@@ -143,6 +152,13 @@ def _stage_saved_file(path, kind, scratch_dir, *, name, slot, in_bundle=False, r
         target = scratch_dir / f"{slot}.json"
         _link_or_copy(path, target)
         return _json_spec(target.name, read_as)
+    if kind in _SAVED_JSON_KINDS and path.name.endswith(".json.zlib") and not in_bundle:
+        # A saved output kept compressed, as the store keeps one: staged as
+        # the JSON it holds, as its row's is, which a run in the server's
+        # process reads in place (parsers.load_saved_output).
+        name = f"{slot}.json"
+        _write_json(scratch_dir / name, json.loads(_held_json(path).decode("utf-8")))
+        return _json_spec(name, read_as)
     if kind in _SAVED_SCALAR_KINDS and path.suffix == ".json":
         value = json.loads(path.read_text(encoding="utf-8"))
         if in_bundle:
@@ -757,7 +773,10 @@ def persist_output(descriptor, *, node_id=None, session_id=None, exec_uid=None, 
     went. With an execution account (*exec_uid*), each moved file is then
     taken from the child (:func:`_take_from_child`). A file the child names
     that is not there, or is not a regular file, fails the persist before
-    any file is opened or moved.
+    any file is opened or moved. A list or dict arrives as JSON text, which
+    is parsed: one that holds more JSON than the limit every read of one in
+    this process reads (``parsers.MAX_JSON_BYTES``) is refused in words that
+    name it (``reads.ReadRefused``) before it is parsed, and no row names it.
     """
     init_db()
     con = get_connection()
@@ -856,11 +875,23 @@ def _persist(con, descriptor, *, node_id, session_id, exec_uid=None, art_id=None
     if kind in ("list", "dict"):
         # These arrive as plain JSON. Re-encode through the store's own writer
         # so the compression and NaN scrubbing match every other artifact.
+        # The file holds at most the JSON every read of one in this process
+        # reads (parsers.MAX_JSON_BYTES): one that holds more is refused in
+        # words that name the limit before any of it is parsed.
         try:
             handle = output_files.open_regular_file(source, "r", encoding="utf-8")
         except OSError as exc:
             raise StagingError(not_regular) from exc
         with handle:
+            limit = parsers.MAX_JSON_BYTES
+            if os.fstat(handle.fileno()).st_size > limit:
+                from utk_curio.sandbox.reads import ReadRefused
+
+                raise ReadRefused(
+                    400, "too-large",
+                    f"This node's output holds more than {json_zlib.limit_in_words(limit)} of JSON, "
+                    "more than Curio keeps.",
+                )
             value = json.load(handle)
         rel_path = _write_json_artifact(art_id, value)
         _insert_row(con, art_id, kind, node_id=node_id, session_id=session_id,

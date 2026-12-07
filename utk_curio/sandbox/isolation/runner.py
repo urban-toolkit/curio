@@ -80,7 +80,9 @@ def _persist_output(descriptor, *, node_type, session_id, exec_uid=None, art_id=
     """File the child's output away as *art_id*. Returns its artifact id,
     whose file the Data Catalog links when the output is saved, as in
     process. With an execution account (*exec_uid*), each file the child
-    wrote becomes the sandbox's own (``staging.persist_output``).
+    wrote becomes the sandbox's own (``staging.persist_output``). A list or
+    dict that holds more JSON than the sandbox keeps raises
+    ``reads.ReadRefused``, in words that name the limit.
 
     The write handle is no longer dropped here. It used to be, because the
     backend opened the DuckDB file read-only for the catalog, auto-install and
@@ -402,6 +404,10 @@ def execute_isolated(
         )
     except IsolatedExecutionError as exc:
         return _failure(f"Isolated execution failed: {exc}")
+    except ReadRefused as refused:
+        # A list or dict output that holds more JSON than the sandbox keeps
+        # (staging.persist_output): the run fails in the words that say so.
+        return _failure(str(refused))
     except Exception as exc:  # noqa: BLE001 - must never surface as a 500
         import traceback
 
