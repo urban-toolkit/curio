@@ -483,7 +483,7 @@ class DatasetPreviewService:
         # ``data/parts/00_x.parquet``), and ``bundle_path`` is
         # ``<id>@1/data/bundle.json`` — so resolve against the dataset dir
         # (two levels up), matching the loader snippet's dirname(dirname(path)).
-        root = bundle_path.parent.parent
+        root = bundle_path.parent.parent.resolve()
         parts_payload: list[dict[str, Any]] = []
         for part in spec.get("parts") or []:
             if not isinstance(part, dict):
@@ -517,14 +517,19 @@ class DatasetPreviewService:
         """Preview a single bundle part at ``offset``, tagged with its label/format/kind.
 
         Shared by the bundle overview (offset 0 for every part) and per-part
-        pagination (a single part at an arbitrary offset).
+        pagination (a single part at an arbitrary offset). *root* is the
+        dataset's folder, resolved. The part is read only when its file is a
+        regular file inside that folder, not a link, the rule staging and
+        ``curio_load_data`` find parts by (``catalog_helpers.bundle_part_file``);
+        any other shows as not available.
         """
+        from utk_curio.sandbox.util.catalog_helpers import bundle_part_file
+
         label = str(part.get("label") or f"Part {part.get('index', 0)}")
         fmt = str(part.get("format") or "json")
-        rel = part.get("file")
-        part_path = (root / rel).resolve() if rel else None
+        part_path = bundle_part_file(root, part.get("file"))
         sub_item = {**item, "format": fmt}
-        if part_path is not None and part_path.is_file():
+        if part_path is not None:
             if fmt == "csv":
                 part_preview = self._preview_csv(part_path, row_limit, offset, sub_item)
             elif fmt == "parquet":
@@ -592,7 +597,7 @@ class DatasetPreviewService:
         if not isinstance(part, dict):
             return not_found
 
-        root = bundle_path.parent.parent
+        root = bundle_path.parent.parent.resolve()
         preview = self._preview_one_part(part, root, row_limit, offset, item)
         return {**preview, "bundle": True, "partIndex": part_index}
 

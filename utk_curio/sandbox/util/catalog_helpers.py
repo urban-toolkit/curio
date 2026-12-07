@@ -216,11 +216,30 @@ def _read_bundle(path: str):
     return rebuild(items)
 
 
+def bundle_part_file(base: Path, name) -> Path | None:
+    """The real path of the file a bundle part names (its ``file``, *name*),
+    resolved against the dataset's folder *base*, itself resolved: only a
+    regular file inside that folder, not a link, else None. Staging and
+    ``curio_load_data(..., part=...)`` find a bundle's parts through it
+    (:func:`listed_bundle_parts`), and the Data Catalog's preview reads them
+    through it."""
+    if not isinstance(name, str) or not name:
+        return None
+    file = base / name
+    if file.is_symlink() or not file.is_file():
+        return None
+    resolved = file.resolve()
+    if base not in resolved.parents:
+        return None
+    return resolved
+
+
 def listed_bundle_parts(path) -> list[tuple[dict, Path]]:
     """The parts the ``bundle.json`` at *path* lists, each with its file,
     resolved against the dataset's folder (two levels up). Only a regular
-    file inside that folder, not a link, is listed. Staging stages these, and
-    ``curio_load_data(..., part=...)`` reads one of them."""
+    file inside that folder, not a link, is listed (:func:`bundle_part_file`).
+    Staging stages these, and ``curio_load_data(..., part=...)`` reads one of
+    them."""
     bundle = Path(path)
     base = bundle.parent.parent.resolve()
     try:
@@ -231,15 +250,9 @@ def listed_bundle_parts(path) -> list[tuple[dict, Path]]:
     found = []
     for part in parts if isinstance(parts, list) else []:
         name = part.get("file") if isinstance(part, dict) else None
-        if not isinstance(name, str) or not name:
-            continue
-        file = base / name
-        if file.is_symlink() or not file.is_file():
-            continue
-        resolved = file.resolve()
-        if base not in resolved.parents:
-            continue
-        found.append((part, resolved))
+        resolved = bundle_part_file(base, name)
+        if resolved is not None:
+            found.append((part, resolved))
     return found
 
 

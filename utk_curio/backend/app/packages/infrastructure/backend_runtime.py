@@ -254,6 +254,12 @@ def per_user_node_envs() -> bool:
     return (os.environ.get("CURIO_ISOLATION") or "").strip().lower() == "fork"
 
 
+def node_overlays_dir() -> Path:
+    """``exec-overlays``, beside the shared data folder: the folder that holds
+    every account's node libraries (:func:`user_node_overlay_dir`)."""
+    return shared_data_dir().parent / _USER_NODE_OVERLAY_SUBDIR
+
+
 def user_node_overlay_dir(user_key: str) -> Path:
     """#332: the user's own node-library tree - their half of ``"host"``.
 
@@ -270,7 +276,7 @@ def user_node_overlay_dir(user_key: str) -> Path:
     could write to would let node code plant a module that shadows a later
     import.
     """
-    return shared_data_dir().parent / _USER_NODE_OVERLAY_SUBDIR / "users" / str(user_key)
+    return node_overlays_dir() / "users" / str(user_key)
 
 
 def shared_data_dir() -> Path:

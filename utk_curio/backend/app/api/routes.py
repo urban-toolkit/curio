@@ -196,13 +196,20 @@ def serve_launch_cwd_file(filename: str):
     that is data a node reads by relative path, so :func:`_is_private_path`
     refuses it with the same 404 a missing file gets.
 
+    The checks read the path as written and its real path, every link on it
+    followed, and the file sent is the one at that real path, never
+    *filename* read again: a folder on *filename* that changes after the
+    checks changes nothing sent.
+
     Two folders are Curio's own, and are served from where Curio keeps them
     (``utk_curio/shipped.py``), whatever folder Curio was started from:
     ``vendor/duckdb-extensions/``, its copy of DuckDB's extensions, which the
     browser's duckdb worker asks for, and ``docs/examples/data/``, the
     example data the shipped dataflows read (:data:`EXAMPLE_DATA`).
     """
-    from flask import send_from_directory
+    from flask import send_file, send_from_directory
+    from werkzeug.security import safe_join as werkzeug_safe_join
+
     from utk_curio import shipped
     from utk_curio.backend.app.common.safe_paths import PathTraversalError, safe_join
     from utk_curio.sandbox.util import node_runtime
@@ -224,20 +231,41 @@ def serve_launch_cwd_file(filename: str):
         resolved = safe_join(launch_cwd, *parts, validate=False)
     except PathTraversalError:
         abort(403)
-    if _is_private_path(parts, resolved):
+    # Werkzeug's own join, which the route sent through before, still refuses
+    # what it refused: an absolute path, a leading ``..``, another separator.
+    if werkzeug_safe_join(launch_cwd, filename) is None or _is_private_path(parts, resolved):
         abort(404)
-    return send_from_directory(launch_cwd, filename)
+    if not resolved.is_file():
+        abort(404)
+    # The name and type the response gives stay the ones *filename* names.
+    return send_file(resolved, download_name=parts[-1])
 
 
 def _private_roots():
-    """Directories under the launch directory that ``/file/`` never serves."""
+    """The folders and files of Curio's own that ``/file/`` never serves,
+    found where Curio keeps them, whatever their names: the instance folder,
+    the state folder (``.curio``, or ``CURIO_STATE_DIR``), the Data Catalog,
+    the shared data folder (``CURIO_SHARED_DATA``, read from the launch folder
+    as the servers read it) with the two folders beside it that node code
+    writes and reads its libraries from, the monitor's folder
+    (``--monitor-dir``), and the file of this Curio's LLM endpoints
+    (``--llm-endpoint-file``)."""
     from pathlib import Path
 
     from utk_curio.backend.app.common.user_storage import curio_root
     from utk_curio.backend.app.datasets.infrastructure.storage import catalog_root
+    from utk_curio.backend.app.monitor import history
+    from utk_curio.backend.app.packages.infrastructure import backend_runtime
+    from utk_curio.common.llm_endpoint import ENDPOINT_FILE_VARIABLE
+    from utk_curio.sandbox.isolation import exec_folders
 
-    roots = [Path(current_app.instance_path), curio_root(), catalog_root()]
-    for env in ("CURIO_STATE_DIR", "CURIO_SHARED_DATA"):
+    shared = backend_runtime.shared_data_dir()
+    roots = [
+        Path(current_app.instance_path), curio_root(), catalog_root(),
+        shared, Path(exec_folders.scratch_base(shared)), backend_runtime.node_overlays_dir(),
+        history._folder(),
+    ]
+    for env in ("CURIO_STATE_DIR", ENDPOINT_FILE_VARIABLE):
         value = os.environ.get(env)
         if value:
             roots.append(Path(value))
@@ -263,16 +291,20 @@ def _database_files():
 def _is_private_path(parts, resolved) -> bool:
     """True when *resolved* is Curio's own state rather than user data.
 
-    Hidden segments (``.env``, ``.curio``, ``.git``) are refused outright;
-    everything else is refused when it sits inside one of Curio's stores.
+    Hidden segments (``.env``, ``.curio``, ``.git``) are refused outright, in
+    the path as written and in its real path below the launch folder, where a
+    link with a plain name can lead; everything else is refused when its real
+    path sits inside one of Curio's stores (:func:`_private_roots`).
     """
     from pathlib import Path
 
-    from utk_curio.backend.app.common.safe_paths import is_within
+    from utk_curio.backend.app.common.safe_paths import is_within, resolve_base
 
-    if any(part.startswith('.') for part in parts):
-        return True
     target = Path(resolved)
+    launch = resolve_base(os.environ.get('CURIO_LAUNCH_CWD', os.getcwd()))
+    below = target.relative_to(launch).parts if target.is_relative_to(launch) else ()
+    if any(part.startswith('.') for part in (*parts, *below)):
+        return True
     for root in _private_roots():
         if root.exists() and is_within(target, root):
             return True
