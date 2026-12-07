@@ -182,8 +182,8 @@ class ReadResult:
 
     def stream(self, name):
         """The file *name* in chunks of :data:`CHUNK_BYTES`, for a response's
-        body, opened now (:class:`_Chunks`). The folder goes when the
-        response ends (``call_on_close(result.close)``)."""
+        body, opened now (:class:`_Chunks`), so the folder can go at once: a
+        route removes it as soon as the file is open (``api._streamed``)."""
         size = self._files.get(name, {}).get("size", 0)
         return _Chunks(self.open(name), size)
 

@@ -433,11 +433,16 @@ def _envelope_read_in_a_child(art_id, session_id, isolation):
 
 def _streamed(result, name, *, mimetype, headers=None):
     """A response of the file *name* the read *result* made
-    (``reads.ReadResult``), streamed from the read's folder, which goes when
-    the response ends. A file the read did not make, or that cannot be
-    opened, is answered 500 ``read-failed``, and the folder goes at once."""
+    (``reads.ReadResult``), streamed from the read's folder. A streamed
+    read's folder goes as soon as its file is open, and the file is closed
+    when its response ends, read to its end or not
+    (``sent_files.folder_removed_once_open``). A file the read did not make,
+    or that cannot be opened, is answered 500 ``read-failed``, and the folder
+    goes at once."""
+    from utk_curio.common.sent_files import folder_removed_once_open
     from utk_curio.sandbox import reads
 
+    body = None
     done = False
     try:
         try:
@@ -450,12 +455,13 @@ def _streamed(result, name, *, mimetype, headers=None):
                 'message': f"Could not open what this read made: {unopened.strerror or unopened}",
                 'meta': None,
             }), 500
-        response = Response(body, mimetype=mimetype, headers=headers)
-        response.call_on_close(result.close)
+        response = folder_removed_once_open(Response(body, mimetype=mimetype, headers=headers), result.close)
         done = True
         return response
     finally:
         if not done:
+            if body is not None:
+                body.close()
             result.close()
 
 
