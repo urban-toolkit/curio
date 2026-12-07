@@ -481,3 +481,19 @@ def test_a_collections_cached_files_are_counted_within_a_budget(confined, monkey
     read = pulled.of(FILES)
     assert read <= BUDGET + 1, f"the count read {read} of the collection's {len(FILES)} files"
     assert counted == (BUDGET, BUDGET * len(b"cached"))
+
+
+def test_cached_files_deeper_than_a_walk_goes_are_not_left_out_of_the_caches_size(confined, monkeypatch):
+    """Cached files that lie 66 folders down, deeper than a walk goes
+    (``exec_folders.DEPTH``), are not left out of the account's cache's size:
+    a cache or an add that asks for room past them is refused."""
+    from utk_curio.backend.app.discovery.application import cache_collection
+    from utk_curio.backend.app.discovery.domain.errors import DownloadTooLarge
+
+    deepest = (_media() / "objects" / COLLECTION).joinpath(*["d"] * 66)
+    deepest.mkdir(parents=True)
+    (deepest / "0.png").write_bytes(b"x" * 64)
+    monkeypatch.setenv(cache_collection.ENV_CAP, repr(32 / 1024**3))
+
+    with pytest.raises(DownloadTooLarge):
+        cache_collection.check_room(KEY, 1)
