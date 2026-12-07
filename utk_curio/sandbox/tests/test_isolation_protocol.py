@@ -530,8 +530,8 @@ class TestReadFiles(unittest.TestCase):
 
         os.symlink(self.elsewhere, self.folder / "raster.tif")
         result = reads.ReadResult(str(self.folder), {}, [read_file("raster.tif", 5)])
-        with self.assertRaises(OSError):
-            result.open("raster.tif")
+        with self.assertRaises(OSError), result.open("raster.tif"):
+            pass
 
     def test_a_manifest_that_is_a_link_fails_the_read(self):
         from utk_curio.sandbox import reads
@@ -546,16 +546,16 @@ class TestReadFiles(unittest.TestCase):
 
         (self.folder / "raster.tif").write_bytes(b"cells")
         result = reads.ReadResult(str(self.folder), {}, [read_file("raster.tif", 4)])
-        with self.assertRaises(reads.ReadFailed):
-            result.open("raster.tif")
+        with self.assertRaises(reads.ReadFailed), result.open("raster.tif"):
+            pass
 
     def test_a_file_the_manifest_did_not_name_is_not_opened(self):
         from utk_curio.sandbox import reads
 
         (self.folder / "other.tif").write_bytes(b"cells")
         result = reads.ReadResult(str(self.folder), {}, [read_file("raster.tif", 5)])
-        with self.assertRaises(reads.ReadFailed):
-            result.open("other.tif")
+        with self.assertRaises(reads.ReadFailed), result.open("other.tif"):
+            pass
 
 
 if __name__ == "__main__":
