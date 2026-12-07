@@ -1031,7 +1031,7 @@ def get_raster():
     of its own when this sandbox's isolation is on, several at once, else in
     this process. A raster that cannot be read is answered 422,
     ``unreadable``, with GDAL's words. The GeoTIFF is streamed from the
-    read's folder, which goes when the response ends.
+    read's folder, which goes as soon as the GeoTIFF is open (``_streamed``).
     """
     import traceback as _tb
 
