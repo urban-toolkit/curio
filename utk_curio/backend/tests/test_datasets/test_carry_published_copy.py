@@ -680,6 +680,62 @@ def test_a_folder_copy_a_full_disk_stops_takes_back_what_it_made_and_says_why(ap
     assert copied == [True, True], copied
 
 
+def test_a_folder_copy_whose_subfolder_finds_no_room_says_why(tmp_path, monkeypatch):
+    """The folder copy, where the disk has no room for a folder in it, which
+    ``shutil.copytree`` gathers into its ``shutil.Error`` with no file copy
+    failing, says why all the same, naming the dataset, and leaves no part of
+    the copy."""
+    from utk_curio.backend.app.datasets.install import carry
+
+    source = _rows(tmp_path / "source")
+    target = tmp_path / "store" / ENTRY
+    target.parent.mkdir()
+    real_makedirs = os.makedirs
+    refused_folders = []
+
+    def no_room_for_data(name, *args, **kwargs):
+        path = os.fspath(name)
+        if path.startswith(str(target)) and os.path.basename(path) == "data":
+            refused_folders.append(path)
+            raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC), path)
+        return real_makedirs(name, *args, **kwargs)
+
+    monkeypatch.setattr(os, "makedirs", no_room_for_data)
+
+    refused = _refusal(lambda: carry.copy_folder(source, target, "Rows"))
+
+    assert refused_folders, "the copy made no folder where the disk had no room"
+    assert refused == ("FilesNotCopied", 500, f"The files of Rows{NO_ROOM}"), refused
+    assert not os.path.lexists(target), f"a copy that failed left {sorted(os.listdir(target))}"
+
+
+def test_a_file_copy_a_full_disk_stops_leaves_the_file_as_it_was_and_says_why(tmp_path, monkeypatch):
+    """The one copy of a dataset's file (``carry.copy_file``), where the disk
+    has no room, says why, naming the dataset, and leaves the file it would
+    replace as it was, with nothing beside it. With room, it replaces it."""
+    from utk_curio.backend.app.datasets.install import carry
+    from utk_curio.backend.tests._support.full_disk import NoRoom
+
+    source = tmp_path / "source" / "rows.json"
+    source.parent.mkdir()
+    source.write_bytes(b"[1, 2]")
+    target = tmp_path / "store" / "rows.json"
+    target.parent.mkdir()
+    target.write_bytes(b"[1]")
+    full = NoRoom(monkeypatch).fill(target.parent)
+
+    refused = _refusal(lambda: carry.copy_file(source, target, "Rows"))
+
+    assert full.failed, "the copy wrote nothing where the disk had no room"
+    assert refused == ("FilesNotCopied", 500, f"The files of Rows{NO_ROOM}"), refused
+    assert target.read_bytes() == b"[1]"
+    assert sorted(os.listdir(target.parent)) == ["rows.json"]
+    full.empty()
+    carry.copy_file(source, target, "Rows")
+    assert target.read_bytes() == b"[1, 2]"
+    assert sorted(os.listdir(target.parent)) == ["rows.json"]
+
+
 def _held_whole(folder):
     """What *folder* holds (``folder_links.snapshot``); None where it is not
     there."""
