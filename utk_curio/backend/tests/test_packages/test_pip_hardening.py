@@ -123,8 +123,8 @@ class TestTheBuildDropsPrivileges:
 
 def _confined_holding_the_backends_own(monkeypatch, node_code_runs_as) -> tuple[str, ...]:
     """From then on, node code runs confined as the execution account 4242,
-    and this process holds every variable only the backend holds, whose
-    names it returns."""
+    and this process holds every variable node code's environment leaves
+    out, whose names it returns."""
     monkeypatch.setenv("CURIO_EXEC_USER", "curio-exec")
     monkeypatch.setattr(pip_runner, "_resolve_exec_uid", lambda user: 4242)
     monkeypatch.setattr(pip_runner, "_resolve_exec_gid", lambda user: 4242)
@@ -145,8 +145,7 @@ class TestTheImportCheckRunsAsNodeCode:
         self, runs, tmp_path, monkeypatch, node_code_runs_as,
     ):
         """Started as pip is, as the execution account, with node code's
-        environment: none of the variables only the backend holds, and those
-        node code starts with."""
+        environment, as node code starts."""
         withheld = _confined_holding_the_backends_own(monkeypatch, node_code_runs_as)
 
         pip_runner.import_failures_in(["humanize"], str(tmp_path), self.INTERPRETER)
@@ -203,8 +202,8 @@ class TestPipRunsAsNodeCode:
     def test_where_node_code_runs_confined_each_starts_with_node_codes_environment(
         self, tmp_path, monkeypatch, node_code_runs_as,
     ):
-        """None of the variables only the backend holds, and those node code
-        starts with; the dry run with the tree in front."""
+        """With node code's environment, as node code starts; the dry run
+        with the tree in front."""
         withheld = _confined_holding_the_backends_own(monkeypatch, node_code_runs_as)
         calls = _runs_of_pip(monkeypatch)
 
