@@ -999,6 +999,38 @@ def test_a_tree_is_linked_in_as_its_source_is_read(tmp_path, monkeypatch):
     )
 
 
+def test_a_fixed_copy_put_on_another_filesystem_is_copied_once(tmp_path, monkeypatch):
+    """A fixed copy put into a folder on another filesystem than its own is
+    copied there once, as a file of its own, with no second name tried
+    first."""
+    (tmp_path / "source").mkdir()
+    (tmp_path / "target").mkdir()
+    fixed = tmp_path / "source" / "f.txt"
+    fixed.write_bytes(b"fixed")
+    os.chmod(fixed, 0o644)
+    calls = []
+    real_link_in, real_copy_in = exec_folders.Folder.link_in, exec_folders.Folder.copy_in
+
+    def link_in(folder, *args, **kwargs):
+        calls.append("link")
+        return real_link_in(folder, *args, **kwargs)
+
+    def copy_in(folder, *args, **kwargs):
+        calls.append("copy")
+        return real_copy_in(folder, *args, **kwargs)
+
+    monkeypatch.setattr(exec_folders.Folder, "link_in", link_in)
+    monkeypatch.setattr(exec_folders.Folder, "copy_in", copy_in)
+    with exec_folders.open_base(tmp_path / "source") as source, exec_folders.open_base(tmp_path / "target") as target:
+        target.dev = os.lstat(fixed).st_dev + 1  # the target's filesystem is another than the file's
+        exec_folders._link_fixed_copy(source, target, "f.txt")
+
+    copied = tmp_path / "target" / "f.txt"
+    assert calls == ["copy"], f"put on another filesystem by {calls}"
+    assert copied.read_bytes() == b"fixed"
+    assert os.lstat(copied).st_ino != os.lstat(fixed).st_ino, "the copy is a second name of the fixed copy"
+
+
 def test_a_folder_copied_to_another_filesystem_is_copied_as_it_is_read(tmp_path, monkeypatch):
     """A folder that cannot move to the target's filesystem is copied as it
     is read, one entry at a time: its first file is copied once at most two
