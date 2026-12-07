@@ -18,6 +18,7 @@ Run::
 """
 from __future__ import annotations
 
+import base64
 import io
 import json
 import zipfile
@@ -103,3 +104,58 @@ def test_a_hub_dataset_downloads_with_the_right_filename(
     assert any(ext in disposition for ext in FORMAT_TO_EXTENSION.values()), (
         f"{dataset.dataset_id}: no known extension in {disposition!r}"
     )
+
+
+def _live(node_id, art_id, data_type):
+    """The ``liveOutputs`` a request names one live output by."""
+    entry = {"node_id": node_id, "filename": art_id, "data_type": data_type}
+    return base64.b64encode(json.dumps([entry]).encode()).decode()
+
+
+def test_a_dict_output_kept_compressed_exports_as_its_json(client, user_and_token):
+    """A dict output is kept as ``<id>.json.zlib``. Its Export sends the JSON
+    it holds, as ``application/json``, in a file named ``<title>.json``."""
+    import zlib
+    from pathlib import Path
+
+    from utk_curio.backend.tests.test_datasets.computed_test_helpers import stored_artifact_file
+    from utk_curio.sandbox.util.parsers import save_to_duckdb
+
+    token = user_and_token[1]
+    value = {"zone": "North", "pm25": 12.1}
+    art_id = save_to_duckdb(value, node_id="n", session_id=token)
+    stored = stored_artifact_file(art_id)
+    assert stored.name.endswith(".json.zlib"), stored.name
+
+    resp = client.get(
+        "/api/datasets/computed.n/download", headers=_auth(token),
+        query_string={"liveOutputs": _live("n", art_id, "dict")},
+    )
+
+    assert resp.status_code == 200, resp.get_data(as_text=True)[:300]
+    named = resp.headers.get("Content-Disposition", "").rsplit("filename=", 1)[-1].strip('"')
+    assert (resp.mimetype, Path(named).suffix, resp.data) == (
+        "application/json", ".json", zlib.decompress(stored.read_bytes()),
+    ), named
+    assert json.loads(resp.data) == value
+
+
+def test_an_export_of_more_json_than_its_limit_is_refused_naming_the_limit(client, user_and_token, monkeypatch):
+    """A list output whose JSON is larger than the most Export decompresses,
+    here 1 MiB, is refused in words that name that limit."""
+    from utk_curio.backend.app.datasets.infrastructure import file_meta
+    from utk_curio.backend.tests.test_datasets.computed_test_helpers import stored_artifact_file
+    from utk_curio.sandbox.util.parsers import save_to_duckdb
+
+    token = user_and_token[1]
+    monkeypatch.setattr(file_meta, "MAX_PARSED_COUNT_BYTES", 1024 * 1024)
+    art_id = save_to_duckdb(list(range(300_000)), node_id="n", session_id=token)
+    assert stored_artifact_file(art_id).name.endswith(".json.zlib"), art_id
+
+    resp = client.get(
+        "/api/datasets/computed.n/download", headers=_auth(token),
+        query_string={"liveOutputs": _live("n", art_id, "list")},
+    )
+
+    answer = resp.data.decode("utf-8", "replace")
+    assert (resp.status_code, "1 MiB" in answer) == (400, True), answer[:300]

@@ -220,15 +220,14 @@ def test_a_dataset_whose_file_is_not_its_data_bundle_json_is_not_published_as_a_
         svc.publish_dataset("computed.y", {})
 
     assert refused.value.status == 400
-    entry = cat_root / "computed.y@1"
-    assert not [path for path in entry.rglob("*") if path.is_file()]
+    assert not (cat_root / "computed.y@1").exists()
 
 
 @pytest.mark.parametrize("data_type", ["outputs", "dict"], ids=["named_a_bundle", "named_a_dict"])
 def test_a_live_dict_output_is_published_as_its_json_alone(client, user_and_token, tmp_path, monkeypatch, data_type):
     """A live dict output is published as the JSON it holds, as
     ``data/<id>.json``, and nothing else, whatever data type the request names
-    for it."""
+    for it. Its manifest names that file, as format json with one row."""
     from utk_curio.backend.tests.test_datasets.computed_test_helpers import auth_headers
     from utk_curio.sandbox.util.parsers import save_to_duckdb
 
@@ -247,3 +246,57 @@ def test_a_live_dict_output_is_published_as_its_json_alone(client, user_and_toke
     data = catalog / f"{resp.get_json()['id']}@1" / "data"
     assert sorted(path.relative_to(data).as_posix() for path in data.rglob("*") if path.is_file()) == [f"{art_id}.json"]
     assert json.loads((data / f"{art_id}.json").read_text(encoding="utf-8")) == value
+    manifest = json.loads((data.parent / "manifest.json").read_text(encoding="utf-8"))
+    assert (manifest["format"], manifest["dataFile"], manifest["rowCount"]) == ("json", f"data/{art_id}.json", 1)
+
+
+def test_a_live_table_is_published_with_what_decodes_its_list_and_dict_columns(
+    client, db, user_and_token, tmp_path, monkeypatch,
+):
+    """A live table's list and dict columns are JSON text in its parquet, and
+    its row in the store names them. Published from the live output, the
+    entry keeps ``data/<id>.parquet.decode.json`` beside its file, so another
+    account that installs it loads those columns as lists and dicts."""
+    import pandas as pd
+
+    from utk_curio.backend.app.users.models import User, UserSession
+    from utk_curio.backend.tests.test_datasets.computed_test_helpers import auth_headers, create_project
+    from utk_curio.sandbox.util.catalog_helpers import read_dataset
+    from utk_curio.sandbox.util.parsers import save_to_duckdb
+
+    catalog = tmp_path / "catalog"
+    monkeypatch.setenv("CURIO_CATALOG_ROOT", str(catalog))
+    token = user_and_token[1]
+    art_id = save_to_duckdb(
+        pd.DataFrame({"stop": ["Clark", "State"], "routes": [["22", "36"], ["2"]], "hours": [{"open": 5}, {"open": 6}]}),
+        node_id="n",
+        session_id=token,
+    )
+
+    resp = client.post("/api/datasets/publish", data=json.dumps({
+        "datasetId": "computed.n", "liveOutputs": [{"node_id": "n", "filename": art_id, "data_type": "dataframe"}],
+    }), headers=auth_headers(token))
+    assert resp.status_code == 201, resp.get_data(as_text=True)
+    catalog_id = resp.get_json()["id"]
+    data = catalog / f"{catalog_id}@1" / "data"
+    published = sorted(path.relative_to(data).as_posix() for path in data.rglob("*") if path.is_file())
+
+    # Another account installs the published dataset into one of its dataflows.
+    bob = User(username="bob", name="Bob", email="bob@test.com")
+    db.session.add(bob)
+    db.session.flush()
+    db.session.add(UserSession(user_id=bob.id, token="bob-token-live-table"))
+    db.session.commit()
+    bob_project = create_project(client, "bob-token-live-table", name="Transit")
+    resp = client.post(
+        f"/api/dataflows/{bob_project}/datasets/install",
+        data=json.dumps({"datasetId": catalog_id}),
+        headers=auth_headers("bob-token-live-table"),
+    )
+    assert resp.status_code == 200, resp.get_data(as_text=True)
+    # Read as ``curio_load_data`` reads it in a node.
+    frame = read_dataset(resp.get_json()["path"], "parquet")
+
+    assert (f"{art_id}.parquet.decode.json" in published, frame["routes"].tolist(), frame["hours"].tolist()) == (
+        True, [["22", "36"], ["2"]], [{"open": 5}, {"open": 6}],
+    ), f"the entry holds {published}"

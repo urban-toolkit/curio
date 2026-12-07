@@ -314,3 +314,49 @@ def test_a_path_into_curios_own_folders_in_the_workspace_data_folder_is_not_read
 
     assert paths._contained_path(str(workspace_file)) == workspace_file.resolve().as_posix()
     assert paths._contained_path(str(curios_file)) is None
+
+
+@pytest.mark.parametrize(
+    "part",
+    [".file-route-probe/x.csv", "outside/x.txt", "data/state/data/artifacts/x.csv"],
+    ids=["hidden_folder", "outside_the_data_folder", "shared_data"],
+)
+def test_a_bundle_whose_part_the_catalog_does_not_read_is_not_available(tmp_path, monkeypatch, part):
+    """A ``bundle.json`` at the top of the workspace's ``data/`` lists its
+    parts from the folder Curio was started from. Each part it lists is read
+    only where a path a dataset names is read: with every part in the
+    workspace's ``data/`` the bundle is available, and with one anywhere else,
+    or in the shared data folder there, the bundle is not, named as a bundle
+    or as a file named ``bundle.json``, and it is not published."""
+    from utk_curio.backend.app.datasets.application.paths import PathResolver
+    from utk_curio.backend.app.datasets.domain.errors import DatasetCatalogError
+    from utk_curio.backend.app.datasets.service import DatasetCatalogService
+
+    catalog = _catalog(tmp_path, monkeypatch)
+    launch = tmp_path / "launch"
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(launch))
+    monkeypatch.setenv("CURIO_SHARED_DATA", str(launch / "data" / "state" / "data"))
+    own = {"index": 0, "label": "trees", "format": "csv", "file": "data/parts/00_trees.csv"}
+    _file(launch / own["file"], TREES)
+    _file(launch / part, TREES)
+    bundle = launch / "data" / "bundle.json"
+    paths = PathResolver(user=None, registry=None, installed=None)
+
+    bundle.write_text(json.dumps({"version": 1, "parts": [own]}), encoding="utf-8")
+    assert paths._resolve_item_path({"format": "bundle", "path": str(bundle)}) == bundle.resolve().as_posix()
+
+    listed = {"index": 1, "label": "x", "format": "csv", "file": part}
+    bundle.write_text(json.dumps({"version": 1, "parts": [own, listed]}), encoding="utf-8")
+    assert (
+        paths._resolve_item_path({"format": "bundle", "path": str(bundle)}),
+        paths._resolve_item_path({"format": "json", "path": str(bundle)}),
+    ) == (None, None)
+
+    service = DatasetCatalogService(user=None)
+    monkeypatch.setattr(service, "get_dataset", lambda *a, **k: {
+        "id": "bundle.parts", "title": "Parts", "format": "bundle", "path": str(bundle),
+    })
+    with pytest.raises(DatasetCatalogError) as refused:
+        service.publish_dataset("bundle.parts", {})
+    assert refused.value.status == 400
+    assert not (catalog / "bundle.parts@1").exists()

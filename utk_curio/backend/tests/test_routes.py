@@ -6,6 +6,14 @@ import pytest
 from flask import current_app
 
 
+@pytest.fixture(autouse=True)
+def _node_code_runs_in_the_servers_process(monkeypatch):
+    """Each test here runs with ``CURIO_ISOLATION=off``, the mode what it says
+    of ``/file/`` holds for, whatever mode the environment names; a test that
+    names a mode itself names it after this."""
+    monkeypatch.setenv("CURIO_ISOLATION", "off")
+
+
 # test the app routes
 def test_app_routes(app):
     expected_app_endpoints = [
