@@ -400,9 +400,27 @@ class Folder:
 
     def entries(self) -> list:
         """What this folder holds, as ``os.DirEntry`` items sorted by name;
-        ask each with ``follow_symlinks=False``."""
+        ask each with ``follow_symlinks=False``. Read whole, for what changes
+        the folder while it goes through it; a walk and a list read it one
+        entry at a time instead (:meth:`scan`)."""
         with os.scandir(self.path if self.fd is None else self.fd) as listing:
             return sorted(listing, key=lambda entry: entry.name)
+
+    def scan(self):
+        """What this folder holds, as ``os.DirEntry`` items in the order the
+        filesystem lists them, read one at a time, so no folder is ever held
+        whole: go through it while this folder is open, and ask each entry
+        with ``follow_symlinks=False``."""
+        with os.scandir(self.path if self.fd is None else self.fd) as listing:
+            yield from listing
+
+    def folders(self):
+        """The names of the folders this folder holds, one at a time while it
+        is open (:meth:`scan`): a link, and anything else that is not a
+        folder, left out."""
+        for entry in self.scan():
+            if entry.is_dir(follow_symlinks=False):
+                yield entry.name
 
     def rename_entry(self, name, into: "Folder", new_name) -> None:
         """Move *name* of this folder into the folder *into* as *new_name*,
@@ -840,8 +858,10 @@ def _link_docs(work: Folder, target) -> None:
 
 def new_folder(base_path, prefix, *, owner=None, group=None) -> tuple[Folder, str]:
     """A new folder of a random name starting with *prefix* in the base
-    *base_path*, made ``0700`` and handed to *owner* and *group*: open, and
-    its path, for a process of that account."""
+    *base_path*, made ``0700`` whatever the creation mask where the platform
+    has descriptor-relative calls, then handed to *owner* and *group*, as
+    :meth:`Folder.child` makes one: open, and its path, for a process of
+    that account."""
     with open_base(base_path, account=confined_uid(), create=True) as base:
         for _attempt in range(100):
             name = f"{prefix}{uuid.uuid4().hex[:8]}"
@@ -855,7 +875,12 @@ def new_folder(base_path, prefix, *, owner=None, group=None) -> tuple[Folder, st
             folder = base.child(name)
             folder.owner, folder.group = owner, group
             if folder.fd is not None:
-                folder._hand_over(folder.fd, owner, group)
+                try:
+                    _set_mode(folder.fd, 0o700, folder.path, strict=folder.account is not None)
+                    folder._hand_over(folder.fd, owner, group)
+                except OSError:
+                    folder.close()
+                    raise
             return folder, folder.path
     raise FileExistsError(errno.EEXIST, f"no new folder in {base_path}")
 
@@ -938,16 +963,47 @@ def anchor_findings(shared_data_dir, account) -> list:
 
 def folders_in(path, *, account=None) -> list[str]:
     """The names of the folders in the folder *path*, sorted, listed by
-    descriptor: a link, and anything else that is not a folder, is left out.
-    *path* is opened as :func:`open_base` opens it for *account*; none when
-    it is not there or is not a folder, or when :func:`open_base` refuses it
+    descriptor while it is open (:meth:`Folder.folders`): a link, and
+    anything else that is not a folder, is left out. *path* is opened as
+    :func:`open_base` opens it for *account*; none when it is not there or
+    is not a folder, or when :func:`open_base` refuses it
     (:class:`LinkRefused`)."""
     try:
         with open_base(path, account=account) as folder:
-            entries = folder.entries()
+            return sorted(folder.folders())
     except (FileNotFoundError, NotADirectoryError, LinkRefused):
         return []
-    return [entry.name for entry in entries if entry.is_dir(follow_symlinks=False)]
+
+
+def statuses(folder: Folder, *, budget=None):
+    """Each entry of *folder* still there when it is read, as ``(name,
+    status)``, its status read without following a link and without opening
+    it, one entry at a time while *folder* is open (:meth:`Folder.scan`), so
+    no folder is held whole. *budget*, a list of one number, counts the
+    entries read, so listings and walks may share it: it is looked at
+    before each entry is read, so a spent one, below zero, lists nothing,
+    and the listing ends once it is spent. A folder that cannot be listed
+    gives what it gave until then."""
+    listing = folder.scan()
+    try:
+        while budget is None or budget[0] >= 0:
+            try:
+                entry = next(listing)
+            except StopIteration:
+                return
+            except OSError:
+                return  # a folder that cannot be listed is left out
+            if budget is not None:
+                budget[0] -= 1
+                if budget[0] < 0:
+                    return
+            try:
+                status = entry.stat(follow_symlinks=False)
+            except OSError:
+                continue  # gone since it was listed
+            yield entry.name, status
+    finally:
+        listing.close()
 
 
 def walk(folder: Folder, *, budget=None):
@@ -960,9 +1016,11 @@ def walk(folder: Folder, *, budget=None):
     (:meth:`Folder.child`), so a link, anything that is neither a folder nor
     a regular file, a folder on another filesystem or more than
     :data:`DEPTH` folders deep, and a folder that cannot be opened or listed
-    are left out, with what is in them. *budget*, a list of one number,
-    counts the entries looked at, so walks may share it: once it is spent,
-    below zero, the walk ends.
+    are left out, with what is in them. Each is read one entry at a time
+    while it is open (:func:`statuses`), never whole, so a walk holds two
+    descriptors for each level it is down. *budget*, a list of one number,
+    counts the entries read, so walks may share it: once it is spent, below
+    zero, the walk ends, and a walk with a spent one lists nothing.
     """
     if folder.fd is None:
         own = os.stat(folder.path)
@@ -974,25 +1032,13 @@ def walk(folder: Folder, *, budget=None):
 
 def _walk_below(folder: Folder, names, budget):
     """:func:`walk` below *folder*, whose names are *names*."""
-    try:
-        entries = folder.entries()
-    except OSError:
-        return  # a folder that cannot be listed is left out
-    for entry in entries:
-        if budget is not None:
-            budget[0] -= 1
-            if budget[0] < 0:
-                return
-        try:
-            status = entry.stat(follow_symlinks=False)
-        except OSError:
-            continue  # gone since it was listed
-        found = (*names, entry.name)
+    for name, status in statuses(folder, budget=budget):
+        found = (*names, name)
         if stat.S_ISREG(status.st_mode):
             yield found, status
         elif stat.S_ISDIR(status.st_mode):
             try:
-                inner = folder.child(entry.name)
+                inner = folder.child(name)
             except OSError:
                 continue  # no longer a folder there, or not one a walk takes
             with inner:
