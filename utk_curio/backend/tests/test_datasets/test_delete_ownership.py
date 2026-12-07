@@ -33,15 +33,19 @@ def _make_user(db, username: str, token: str):
     return u
 
 
-def _publish_dir(catalog_root: Path, dataset_id: str, publisher: str) -> Path:
-    d = catalog_root / f"{dataset_id}@1"
+def _publish_dir(
+    catalog_root: Path, dataset_id: str, publisher: str, *, folder: str | None = None, major: int = 1,
+) -> Path:
+    """An entry of *dataset_id* in the Data Catalog, in the folder
+    ``<id>@1`` unless *folder* names another, its manifest's major *major*."""
+    d = catalog_root / (folder or f"{dataset_id}@1")
     (d / "data").mkdir(parents=True)
     (d / "data" / "out.csv").write_text("a,b\n1,2\n", encoding="utf-8")
     write_manifest(
         DatasetManifest(
             id=dataset_id, name="Owned dataset", version="1.0.0", format="csv",
             description="", publisher=publisher, license="MIT", tags=[],
-            data_file="data/out.csv", major=1,
+            data_file="data/out.csv", major=major,
         ),
         d,
     )
@@ -88,6 +92,59 @@ def test_publisher_can_unpublish_own_dataset(app, db, client, catalog_root):
     assert resp.status_code == 200, resp.get_data(as_text=True)
     # Owner unpublish removes the shared catalog copy.
     assert not pub_dir.exists()
+
+
+def test_an_unpublish_copies_the_entry_into_the_publishers_store(app, db, client, catalog_root):
+    """alice unpublishes a dataset she published and holds no copy of: her
+    store receives the entry's files, from the Data Catalog's folder the test
+    named, and the entry goes."""
+    from utk_curio.backend.app.projects.services import _user_dir_key
+
+    alice = _make_user(db, "alice", "alice-tok")
+    dataset_id = "computed.owned-by-alice"
+    pub_dir = _publish_dir(catalog_root, dataset_id, publisher=str(alice))
+
+    resp = client.delete(f"/api/datasets/publish/{dataset_id}", headers=auth_headers("alice-tok"))
+
+    assert resp.status_code == 200, resp.get_data(as_text=True)
+    assert not pub_dir.exists()
+    data = ds_storage.dataset_dir(_user_dir_key(alice), f"{dataset_id}@1") / "data" / "out.csv"
+    assert data.is_file(), "her store holds no copy of the entry"
+    assert data.read_text(encoding="utf-8") == "a,b\n1,2\n"
+
+
+def test_an_entry_in_a_folder_not_named_for_a_dataset_is_unpublished_with_no_copy(app, db, client, catalog_root):
+    """An entry whose folder is not named ``<id>@<major>`` gives no copy to
+    keep: unpublishing it removes it, as it removes a folder with no
+    manifest, and her store holds nothing of it."""
+    from utk_curio.backend.app.projects.services import _user_dir_key
+
+    alice = _make_user(db, "alice", "alice-tok")
+    dataset_id = "computed.unnamed-folder"
+    pub_dir = _publish_dir(catalog_root, dataset_id, publisher=str(alice), folder=dataset_id)
+
+    resp = client.delete(f"/api/datasets/publish/{dataset_id}", headers=auth_headers("alice-tok"))
+
+    assert resp.status_code == 200, resp.get_data(as_text=True)
+    assert not pub_dir.exists()
+    assert not ds_storage.list_user_datasets(_user_dir_key(alice))
+
+
+def test_an_entry_whose_manifest_names_another_folder_is_unpublished_with_no_copy(app, db, client, catalog_root):
+    """An entry whose manifest's id and major name another folder than its
+    own gives no copy to keep: unpublishing it removes it, and her store
+    holds nothing of it."""
+    from utk_curio.backend.app.projects.services import _user_dir_key
+
+    alice = _make_user(db, "alice", "alice-tok")
+    dataset_id = "computed.another-major"
+    pub_dir = _publish_dir(catalog_root, dataset_id, publisher=str(alice), major=2)
+
+    resp = client.delete(f"/api/datasets/publish/{dataset_id}", headers=auth_headers("alice-tok"))
+
+    assert resp.status_code == 200, resp.get_data(as_text=True)
+    assert not pub_dir.exists()
+    assert not ds_storage.list_user_datasets(_user_dir_key(alice))
 
 
 def test_corrupt_manifest_fails_closed(app, db, client, catalog_root):
