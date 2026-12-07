@@ -475,11 +475,14 @@ def _write_pins(path: Path, pins: dict) -> None:
 def record_entry_pin(user_key: str, dir_name: str) -> str | None:
     """Pin the installed package's backend entry digest (memo dev/91 §3.1) —
     called by every install once its files land
-    (``store_install.install_package_from_archive``), so invocation-time
+    (``store_install.install_package_from_archive``) and by a seed pass for
+    each copy it puts in place (``seeding._seed_locked``), so invocation-time
     verify-on-read has a truth to check. Returns the recorded digest, or
     None (and clears any stale pin) when the package declares no backend.
 
-    Reads and writes the account's pins holding them (:func:`_pins_held`)."""
+    Reads the package's manifest and its entry's bytes, and imports or runs
+    nothing of the package. Reads and writes the account's pins holding them
+    (:func:`_pins_held`)."""
     try:
         pkg_path = package_dir(user_key, dir_name)
         manifest = load_package_manifest(pkg_path)
