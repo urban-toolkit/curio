@@ -2,11 +2,14 @@
  * An Autark map opens framed on the layers it draws (#773), not 10,000 world
  * units above its origin whatever they hold. The node frames it with
  * autk-map's own `fitBounds`, which the stand-in maps here take from
- * _support/autkMapFit (held to autk-map by autkMapFitBounds.test.ts).
+ * _support/autkMapFit (held to autk-map by autkMapFitBounds.test.ts), at the
+ * size its canvas is laid out at: a map whose renderer still draws at another
+ * size is sized to its canvas first.
  */
-import { drawnExtent, frameMaps, keepMapViews, mapViews } from "../../../adapters/node/autkMapView";
+import { drawnExtent, frameMaps, keepMapViews, mapViews, sizedOffCanvas } from "../../../adapters/node/autkMapView";
+import { autkCoreBuild } from "../../_support/autkComputeStandIns";
 import { grammarThatRan } from "../../_support/autkGrammarMaps";
-import { fittedCamera, resizedWithTheWindow, withFitBounds } from "../../_support/autkMapFit";
+import { fittedCamera, rendererAt, resizedWithTheWindow, unseen, withFitBounds } from "../../_support/autkMapFit";
 
 const FOVY = (45 * Math.PI) / 180;
 /** Where the stand-in maps draw their layers from, in the world's coordinates. */
@@ -33,10 +36,11 @@ function fakeCamera() {
   return camera;
 }
 
-// An AutkMap with its layers drawn from ORIGIN, its camera, its fitBounds and a
-// canvas laid out at width by height, which its renderer follows on a window
-// resize, as autk-map's does.
-function fakeMap(layers: any[], width = 480, height = 300) {
+// An AutkMap with its layers drawn from ORIGIN, its camera, its fitBounds, its
+// controls and a canvas laid out at width by height, which its renderer
+// follows on a window resize, as autk-map's does. Its renderer draws at the
+// canvas's size, at 2 device pixels to a CSS pixel, unless a test gives one.
+function fakeMap(layers: any[], width = 480, height = 300, renderer: any = { pixelWidth: width * 2, pixelHeight: height * 2 }) {
   const canvas = document.createElement("canvas");
   Object.defineProperty(canvas, "offsetWidth", { get: () => width, configurable: true });
   Object.defineProperty(canvas, "offsetHeight", { get: () => height, configurable: true });
@@ -44,7 +48,8 @@ function fakeMap(layers: any[], width = 480, height = 300) {
   const map: any = resizedWithTheWindow(withFitBounds({
     canvas,
     camera: fakeCamera(),
-    renderer: { pixelWidth: width * 2, pixelHeight: height * 2 },
+    renderer,
+    ui: { handleResize: jest.fn() },
     layerManager: { layers, hasOrigin: true, origin: ORIGIN },
     resetCamera: ownReset,
     requestRender: jest.fn(),
@@ -119,9 +124,17 @@ describe("the framing", () => {
   });
 
   test("a country-sized extent is framed whole, and its ground lies within the camera's far plane", () => {
-    const { eye, far } = framedOn([flatLayer(2.25e6, 1.5e6, 4.5e6, 3e6)]);
+    const { up, lookAt, eye, far } = framedOn([flatLayer(2.25e6, 1.5e6, 4.5e6, 3e6)]);
     expect(2 * Math.tan(FOVY / 2) * 1.6 * eye[2]).toBeGreaterThanOrEqual(4.5e6);
     expect(far).toBeGreaterThan(eye[2]);
+    // autk-core's camera, given that view on the renderer's 960 by 600 pixels,
+    // shows each corner of the country's ground: in view, and between its near
+    // plane and its far plane.
+    const { Camera } = autkCoreBuild();
+    const camera = new Camera();
+    camera.resetCamera(up, lookAt, eye, far);
+    camera.resize(960, 600);
+    expect(unseen(camera.getViewProjectionMatrix(), [[0, 0, 0], [4.5e6, 0, 0], [4.5e6, 3e6, 0], [0, 3e6, 0]])).toEqual([]);
   });
 });
 
@@ -195,6 +208,50 @@ describe("frameMaps", () => {
     // Once only: a later resize keeps whatever view the map has by then.
     window.dispatchEvent(new Event("resize"));
     expect(map.camera.resetCamera).toHaveBeenCalledTimes(1);
+  });
+
+  test("a map that still draws at its node's size before its last resize is sized to its canvas, then framed at that size", () => {
+    // Made at 480 by 300, and framed with its canvas laid out at 300 by 300:
+    // the window resize that would size it waits for its node to settle.
+    const renderer = rendererAt(480, 300);
+    const { map } = fakeMap([flatLayer(0, 0, 1200, 700)], 300, 300, renderer);
+    expect(sizedOffCanvas(map)).toBe(true);
+    frameMaps(grammarThatRan(ONE_MAP, map));
+
+    // As autk-map's own resize sizes it: its camera and its renderer to the
+    // canvas, at the window's device pixel ratio, then its controls.
+    expect(map.camera.resize.mock.calls[0]).toEqual([300, 300]);
+    expect(renderer.resize.mock.calls).toEqual([[300, 300, window.devicePixelRatio || 1]]);
+    expect(map.ui.handleResize).toHaveBeenCalledTimes(1);
+    expect(sizedOffCanvas(map)).toBe(false);
+    // Framed for the 300 by 300 it is shown at, not the 480 by 300 it drew at.
+    expect(map.camera.resetCamera).toHaveBeenCalledTimes(1);
+    const eye = map.camera.resetCamera.mock.calls[0][2];
+    expect(eye).toEqual(fittedCamera([-600, -350, 600, 350], 0, 1, FOVY).eye);
+    expect(eye).not.toEqual(fittedCamera([-600, -350, 600, 350], 0, 480 / 300, FOVY).eye);
+    expect(map.camera.resize).toHaveBeenLastCalledWith(renderer.pixelWidth, renderer.pixelHeight);
+    expect([renderer.cssWidth, renderer.cssHeight]).toEqual([300, 300]);
+  });
+
+  test("a map that draws at its canvas's size is framed with no resize", () => {
+    const renderer = rendererAt(480, 300);
+    const { map } = fakeMap([flatLayer(0, 0, 1200, 700)], 480, 300, renderer);
+    expect(sizedOffCanvas(map)).toBe(false);
+    frameMaps(grammarThatRan(ONE_MAP, map));
+
+    expect(renderer.resize).not.toHaveBeenCalled();
+    expect(map.ui.handleResize).not.toHaveBeenCalled();
+    expect(map.camera.resetCamera.mock.calls[0][2]).toEqual(fittedCamera([-600, -350, 600, 350], 0, 480 / 300, FOVY).eye);
+  });
+
+  test("sizedOffCanvas: a map destroyed, or whose canvas is not laid out, is not one that draws at another size", () => {
+    const destroyed = fakeMap([], 300, 300, rendererAt(480, 300)).map;
+    destroyed._isDestroyed = true;
+    expect(sizedOffCanvas(destroyed)).toBe(false);
+    expect(sizedOffCanvas(fakeMap([], 0, 0, rendererAt(480, 300)).map)).toBe(false);
+    expect(sizedOffCanvas(fakeMap([], 300, 300, rendererAt(480, 300)).map)).toBe(true);
+    expect(sizedOffCanvas(fakeMap([], 480, 600, rendererAt(480, 300)).map)).toBe(true);
+    expect(sizedOffCanvas(undefined)).toBe(false);
   });
 
   test("a map framed is asked for a frame, since it draws on demand: at once, on the R key and when first shown", () => {

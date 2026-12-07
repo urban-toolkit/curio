@@ -4,7 +4,8 @@
  * of the tests of what Curio does with them. It does what `AutkMap.fitBounds`
  * and its flat render path's `fitBounds` and `frame` do, on the map's own
  * layer manager, renderer and camera: autkMapFitBounds.test.ts holds it to
- * the autk-map Curio installs.
+ * the autk-map Curio installs, and holds the stand-in renderer of
+ * `rendererAt` to autk-map's renderer.
  */
 
 /** The share of the view `fitBounds` leaves to spare round what it frames: 8%. */
@@ -61,6 +62,65 @@ export function withFitBounds<T extends Record<string, any>>(map: T): T & { fitB
     map.requestRender?.();
   };
   return Object.assign(map, { fitBounds: fit });
+}
+
+/** The sizes autk-map 5.0.0's renderer draws at, and its `resize`. */
+export type StandInRenderer = {
+  cssWidth: number;
+  cssHeight: number;
+  pixelWidth: number;
+  pixelHeight: number;
+  resize: jest.Mock;
+};
+
+/**
+ * A stand-in of autk-map 5.0.0's renderer that draws at *width* by *height*
+ * CSS pixels, at *ratio* device pixels to a CSS pixel. Its
+ * `resize(cssWidth, cssHeight, devicePixelRatio)` sizes it as autk-map's
+ * renderer sizes itself: whole CSS pixels, at least 1 each way, and the device
+ * pixels those make at the ratio, at least 1 each way; a ratio that is not a
+ * positive number counts as 1, and none given is the window's.
+ */
+export function rendererAt(width: number, height: number, ratio = 2): StandInRenderer {
+  const renderer: StandInRenderer = { cssWidth: 1, cssHeight: 1, pixelWidth: 1, pixelHeight: 1, resize: jest.fn() };
+  renderer.resize.mockImplementation((cssWidth: number, cssHeight: number, devicePixelRatio: number = window.devicePixelRatio || 1) => {
+    const scale = Number.isFinite(devicePixelRatio) && devicePixelRatio > 0 ? devicePixelRatio : 1;
+    renderer.cssWidth = Math.max(1, Math.floor(cssWidth));
+    renderer.cssHeight = Math.max(1, Math.floor(cssHeight));
+    renderer.pixelWidth = Math.max(1, Math.floor(renderer.cssWidth * scale));
+    renderer.pixelHeight = Math.max(1, Math.floor(renderer.cssHeight * scale));
+  });
+  renderer.resize(width, height, ratio);
+  renderer.resize.mockClear();
+  return renderer;
+}
+
+/** Where a point lands through a view-projection matrix (`projected`). */
+export type Projected = { x: number; y: number; depth: number; w: number };
+
+/**
+ * Where *point* ([x, y, z]) lands through *viewProjection*, a column-major 4
+ * by 4 matrix as autk-core's camera gives it (`getViewProjectionMatrix`): `x`
+ * and `y` across and up the view, each from -1 to 1 for a point in view; its
+ * `depth`, from 1 at the near plane to 0 at the far plane, as autk-core's
+ * camera reverses it; and `w`, positive for a point in front of the eye.
+ */
+export function projected(viewProjection: ArrayLike<number>, point: number[]): Projected {
+  const [x, y, z] = point;
+  const clip = [0, 1, 2, 3].map((row) =>
+    viewProjection[row] * x + viewProjection[4 + row] * y + viewProjection[8 + row] * z + viewProjection[12 + row]);
+  return { x: clip[0] / clip[3], y: clip[1] / clip[3], depth: clip[2] / clip[3], w: clip[3] };
+}
+
+/**
+ * The points of *points* ([x, y, z] each) that *viewProjection* does not show:
+ * behind the eye, outside the view, or nearer than its near plane or farther
+ * than its far plane; each with where it lands (`projected`).
+ */
+export function unseen(viewProjection: ArrayLike<number>, points: number[][]): Array<{ point: number[] } & Projected> {
+  return points
+    .map((point) => ({ point, ...projected(viewProjection, point) }))
+    .filter(({ x, y, depth, w }) => !(w > 0 && Math.abs(x) <= 1 && Math.abs(y) <= 1 && depth >= 0 && depth <= 1));
 }
 
 /**

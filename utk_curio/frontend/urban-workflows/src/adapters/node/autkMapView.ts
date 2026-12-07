@@ -18,6 +18,13 @@
  * way, and `fitBounds` asks the map for a frame, since it draws on demand
  * (`autkMapDrawing`). Every map the grammar drew is framed (`grammarMaps`).
  *
+ * `fitBounds` fits the size the map's renderer draws at, which autk-map sets
+ * to its canvas only as the map starts and on a window resize, and a node
+ * sends that resize only once its size has settled (autkGrammarBehavior). A
+ * map framed before then, its node just dragged or a pane just opened beside
+ * it, is first sized to its canvas as autk-map's own resize sizes it
+ * (`sizeToCanvas`), so it is framed at the size it is shown at.
+ *
  * A framed map is then turned by the `camera` of its own `map` entry, as
  * autk-grammar turns the maps it draws by itself, through the grammar's own
  * `applyCamera`, which the node takes from the grammar it runs and gives each
@@ -234,6 +241,40 @@ function shownCanvas(map: any): HTMLCanvasElement | null {
 }
 
 /**
+ * Whether *map* draws at another size than its canvas is laid out at. autk-map
+ * sizes a map's renderer to its canvas only as the map starts and on a window
+ * resize, and a node sends that resize only once its size has settled
+ * (autkGrammarBehavior): a map made, or sized by another node's resize, while
+ * its node was at a size it has left since draws at that size until the next
+ * one. False for a map that is destroyed or whose canvas is not laid out.
+ */
+export function sizedOffCanvas(map: any): boolean {
+    const canvas = shownCanvas(map);
+    const renderer = map?.renderer;
+    if (!canvas || map._isDestroyed || typeof renderer?.cssWidth !== 'number' || typeof renderer?.cssHeight !== 'number') {
+        return false;
+    }
+    return renderer.cssWidth !== canvas.offsetWidth || renderer.cssHeight !== canvas.offsetHeight;
+}
+
+/**
+ * Size *map* to its canvas when it draws at another size (`sizedOffCanvas`),
+ * as autk-map's own resize does on a window resize (`ResizeEvents.resize`,
+ * which autk-map 5.0.0 offers no call of): its camera and its renderer to the
+ * canvas's size, the renderer at the window's device pixel ratio, then its
+ * controls. The renderer builds its GPU targets again, so a map that draws at
+ * its canvas's size is left as it is.
+ */
+export function sizeToCanvas(map: any): void {
+    if (!sizedOffCanvas(map) || typeof map.renderer.resize !== 'function') return;
+    const width = map.canvas.offsetWidth;
+    const height = map.canvas.offsetHeight;
+    map.camera.resize(width, height);
+    map.renderer.resize(width, height, window.devicePixelRatio || 1);
+    map.ui?.handleResize?.();
+}
+
+/**
  * Frame *map* on its layers with autk-map's `fitBounds`, then turn it by its
  * camera; false when it drew nothing to frame or is not shown.
  */
@@ -246,6 +287,9 @@ function frameMap(map: any): boolean {
     const origin = originOf(map);
     if (!origin) return false;
     const [x, y] = origin;
+    // fitBounds fits the size the renderer draws at, which can still be the
+    // node's size before its last resize was sent.
+    sizeToCanvas(map);
     map.fitBounds([extent.minX + x, extent.minY + y, extent.maxX + x, extent.maxY + y], { height: extent.top });
     const framed: FramedView = { eye: [...camera.getEye()], lookAt: [...camera.getLookAt()], up: [...camera.getUp()] };
     map[FRAMED_VIEW] = framed;
@@ -309,13 +353,15 @@ function frameOnReset(map: any): void {
 /**
  * Frame each flat map of *grammar* on its layers, turn it by its camera and
  * play its tour, now or, for a map drawn while hidden (a collapsed scenario's
- * member), when it is first shown:
- * Curio resizes a map that is shown with a window resize, which autk-map
- * handles before this listener, added later, runs, so `fitBounds` fits the
- * map to the size it is shown at. A map in terrain mode
- * keeps the view its run gave it; its R key fits and turns it again. What
- * fails now fails the run; what fails later, on the R key or once a hidden
- * map is shown, goes to *report*, the node's.
+ * member), when it is first shown: Curio resizes a map that is shown with a
+ * window resize, which autk-map handles before this listener, added later,
+ * runs. Either way the map is framed at the size its canvas is laid out at:
+ * one that still draws at another size, as a map made while its node's
+ * resize waits for the node to settle does, is sized to its canvas first
+ * (`sizeToCanvas`). A map in terrain mode keeps the view its run gave it; its
+ * R key fits and turns it again. What fails now fails the run; what fails
+ * later, on the R key or once a hidden map is shown, goes to *report*, the
+ * node's.
  */
 export function frameMaps(grammar: any, report?: MapProblem): void {
     for (const map of grammarMaps(grammar)) {

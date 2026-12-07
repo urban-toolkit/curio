@@ -7,10 +7,13 @@
  * and far plane, size it to the renderer's pixels and ask the map for a frame,
  * and neither moves a map with no origin yet. On autk-map's own camera, the
  * view it was given is the view it reads back, and the far plane of a country
- * framed whole lies past its ground.
+ * framed whole lies past its ground. The stand-in renderer of `rendererAt`
+ * sizes itself as autk-map's does, and a map Curio sizes to its canvas before
+ * it frames it (`sizeToCanvas`) is sized as autk-map's own resize sizes it.
  */
 import * as path from "path";
-import { fittedCamera, withFitBounds } from "../../_support/autkMapFit";
+import { sizedOffCanvas, sizeToCanvas } from "../../../adapters/node/autkMapView";
+import { fittedCamera, rendererAt, unseen, withFitBounds } from "../../_support/autkMapFit";
 
 // autk-map 5 requires autk-core's package, whose CommonJS entry loads its ES
 // build: it gets autk-core's own CommonJS build, as the other tests of
@@ -66,6 +69,20 @@ function expectNear(actual: ArrayLike<number>, expected: number[]): void {
     expect(Math.abs(value - expected[i])).toBeLessThanOrEqual(1e-6 * Math.max(1, Math.abs(expected[i])));
   });
 }
+
+/**
+ * *map* with its canvas laid out at *width* by *height*, which jsdom does not
+ * lay out, and its controls' `handleResize` watched. Returns *map*.
+ */
+function laidOutAt(map: any, width: number, height: number) {
+  Object.defineProperty(map.canvas, "offsetWidth", { get: () => width, configurable: true });
+  Object.defineProperty(map.canvas, "offsetHeight", { get: () => height, configurable: true });
+  jest.spyOn(map.ui, "handleResize");
+  return map;
+}
+
+/** The CSS and device pixels *renderer* draws at, wide and tall. */
+const sizesOf = (renderer: any) => [renderer.cssWidth, renderer.cssHeight, renderer.pixelWidth, renderer.pixelHeight];
 
 beforeEach(() => {
   document.body.innerHTML = "";
@@ -126,6 +143,11 @@ describe("autk-map's fitBounds and the stand-in's", () => {
     expect(across).toBeGreaterThanOrEqual(4.5e6);
     // ...and the ground straight below is nearer than the far plane.
     expect(map.camera.getFar()).toBeGreaterThan(eye[2]);
+    // Through the matrix the map draws with, each corner of the country's
+    // ground is in view, and between the near plane and the far plane. The
+    // map draws its layers from its origin, the corners' place here.
+    const corners = [[0, 0, 0], [4.5e6, 0, 0], [4.5e6, 3e6, 0], [0, 3e6, 0]];
+    expect(unseen(map.camera.getViewProjectionMatrix(), corners)).toEqual([]);
   });
 
   test("a map with no origin yet is left as it is", () => {
@@ -135,5 +157,79 @@ describe("autk-map's fitBounds and the stand-in's", () => {
     standIn.fitBounds([0, 0, 100, 100], { height: 0 });
     expect(map.camera.resetCamera).not.toHaveBeenCalled();
     expect(standIn.camera.resetCamera).not.toHaveBeenCalled();
+  });
+
+  test("a map Curio sized to its canvas is framed for the size it is shown at, as one autk-map's own resize sized", () => {
+    // Both drew at 480 by 300 and are shown at 300 by 300.
+    const curio = laidOutAt(autkMap(480, 300, ORIGIN), 300, 300);
+    const own = laidOutAt(autkMap(480, 300, ORIGIN), 300, 300);
+    sizeToCanvas(curio);
+    own._resizeEvents.resize();
+    curio.fitBounds(inWorld([-560, -360, 640, 340]), { height: 0 });
+    own.fitBounds(inWorld([-560, -360, 640, 340]), { height: 0 });
+
+    const given = curio.camera.resetCamera.mock.calls[0];
+    const ownGiven = own.camera.resetCamera.mock.calls[0];
+    expect(given).toHaveLength(4);
+    given.slice(0, 3).forEach((point: number[], i: number) => expectNear(point, Array.from(ownGiven[i] as number[])));
+    expectNear([given[3]], [ownGiven[3]]);
+    expectNear(curio.camera.getEye(), fittedCamera([-560, -360, 640, 340], 0, 1, curio.camera.getFovyRadians()).eye);
+  });
+});
+
+describe("autk-map's renderer and the stand-in's", () => {
+  /** Each size the renderers are given: CSS width and height, and device pixels to a CSS pixel, the window's when none. */
+  const SIZES: ReadonlyArray<[string, number, number, number | undefined]> = [
+    ["480 by 300 at 2", 480, 300, 2],
+    ["a canvas of fractional size at 1.25", 480.6, 299.4, 1.25],
+    ["300 by 300 at the window's ratio", 300, 300, undefined],
+    ["a canvas with no size", 0, 0, 2],
+  ];
+
+  test.each(SIZES)("are sized alike: %s", (_, width, height, ratio) => {
+    const { renderer } = autkMap(640, 480);
+    const standIn = rendererAt(640, 480);
+    expect(sizesOf(standIn)).toEqual(sizesOf(renderer));
+    renderer.resize(width, height, ratio);
+    standIn.resize(width, height, ratio);
+    expect(sizesOf(standIn)).toEqual(sizesOf(renderer));
+  });
+});
+
+describe("a map Curio sizes to its canvas", () => {
+  test("is sized as autk-map's own resize sizes it: camera, renderer at the window's ratio, then its controls", () => {
+    const ratio = Object.getOwnPropertyDescriptor(window, "devicePixelRatio");
+    // Another ratio than the 2 the renderers were made at.
+    Object.defineProperty(window, "devicePixelRatio", { value: 1.5, configurable: true, writable: true });
+    try {
+      // Both draw at 480 by 300 and are shown at 300 by 300.
+      const curio = laidOutAt(autkMap(480, 300), 300, 300);
+      const own = laidOutAt(autkMap(480, 300), 300, 300);
+      expect(sizedOffCanvas(curio)).toBe(true);
+      sizeToCanvas(curio);
+      own._resizeEvents.resize();
+
+      expect(sizesOf(curio.renderer)).toEqual(sizesOf(own.renderer));
+      expect(sizesOf(curio.renderer)).toEqual([300, 300, 450, 450]);
+      expect(curio.camera.resize.mock.calls).toEqual(own.camera.resize.mock.calls);
+      expect([curio.camera.getViewportWidth(), curio.camera.getViewportHeight()])
+        .toEqual([own.camera.getViewportWidth(), own.camera.getViewportHeight()]);
+      expect(curio.ui.handleResize).toHaveBeenCalledTimes(1);
+      expect(own.ui.handleResize).toHaveBeenCalledTimes(1);
+      expect(sizedOffCanvas(curio)).toBe(false);
+    } finally {
+      if (ratio) Object.defineProperty(window, "devicePixelRatio", ratio);
+      else delete (window as any).devicePixelRatio;
+    }
+  });
+
+  test("but one that draws at its canvas's size is left as it is", () => {
+    const map = laidOutAt(autkMap(300, 300), 300, 300);
+    const resize = jest.spyOn(map.renderer, "resize");
+    expect(sizedOffCanvas(map)).toBe(false);
+    sizeToCanvas(map);
+    expect(resize).not.toHaveBeenCalled();
+    expect(map.camera.resize).not.toHaveBeenCalled();
+    expect(map.ui.handleResize).not.toHaveBeenCalled();
   });
 });
