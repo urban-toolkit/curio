@@ -2061,6 +2061,8 @@ several bands fails the node, as a raster layer's `getFnv` does.
 A `geotiff` source loads a raster from a GeoTIFF file. `geotiffFileUrl` is the
 file's path from the folder Curio was started from, as a Python node opens a
 file (`docs/examples/data/...` reads the example data Curio ships), or a URL.
+With isolated node execution (`--deploy`, or `CURIO_ISOLATION=fork`), a path
+reads only the example data Curio ships; any other file is read by its URL.
 The file's first image is read, its bands named `band_1`, `band_2`, and so on,
 and a cell holding the file's no-data value has no value. `coordinateFormat`
 is the file's CRS, EPSG:4326 unless the source says otherwise. A file of more
