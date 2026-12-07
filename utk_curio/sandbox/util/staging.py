@@ -555,17 +555,18 @@ def outputs_wrapper_names(art_id, saved_path=None):
     ``isolation/runner._build_input_spec``); [] for any other artifact, or
     none. With no row, the saved output's own file the backend names
     (*saved_path*), which a run reads in its place (``parsers.load_artifact``).
-    For the backend, which asks before it decides the run's session. One
-    whose JSON is refused (``parsers._held_json``) names none: the run that
+    For the backend, which asks before a run. One whose JSON is refused
+    (``parsers._held_json``) is one it cannot describe, None: the run that
     reads it is refused in the same words."""
     from utk_curio.sandbox.reads import ReadRefused
 
     try:
-        refs = read_outputs_wrapper(art_id, session_id=None)
-    except KeyError:
-        refs = _saved_wrapper_refs(art_id, saved_path) if saved_path else None
+        try:
+            refs = read_outputs_wrapper(art_id, session_id=None)
+        except KeyError:
+            refs = _saved_wrapper_refs(art_id, saved_path) if saved_path else None
     except ReadRefused:
-        refs = None
+        return None
     names = []
     for ref in refs or []:
         name = ref.get("path") if isinstance(ref, dict) else ref
@@ -578,15 +579,14 @@ def _saved_wrapper_refs(art_id, saved_path):
     """The refs of the wrapper the saved output file *saved_path* holds, read
     as a run reads it (``parsers.load_saved_output``), or None. A file that
     holds a raster or a bundle, which a server whose isolation is on reads
-    only in a process of its own, holds no wrapper, nor does one whose JSON
-    is refused."""
-    from utk_curio.sandbox.reads import ReadRefused
+    only in a process of its own, holds no wrapper. One whose JSON is
+    refused raises ``reads.ReadRefused``."""
     from utk_curio.sandbox.reads.geo_open import ReadInAChild
     from utk_curio.sandbox.util.parsers import load_saved_output
 
     try:
         value = load_saved_output(saved_path, art_id)
-    except (KeyError, ReadInAChild, ReadRefused):
+    except (KeyError, ReadInAChild):
         return None
     if (isinstance(value, dict)
             and value.get("dataType") == "outputs"

@@ -925,8 +925,9 @@ def artifact_meta():
 def artifacts_wraps():
     """``{"wraps": [names]}``: the outputs ``fileName`` names when it holds a
     persisted ``outputs`` wrapper, which a run whose input it is reads too;
-    empty for any other artifact, or none. With no row, the saved output's
-    own file ``savedPath`` names, which a run reads in its place
+    empty for any other artifact, or none; null for a wrapper whose JSON is
+    refused, which it cannot describe. With no row, the saved output's own
+    file ``savedPath`` names, which a run reads in its place
     (``staging.outputs_wrapper_names``). The backend asks before it decides
     a run's session and the sessions it names for the run's inputs."""
     from utk_curio.sandbox.util.staging import outputs_wrapper_names
