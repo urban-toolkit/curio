@@ -282,6 +282,77 @@ def test_file_route_never_serves_curio_stores(app, monkeypatch, launch_at_repo):
             shutil.rmtree(path, ignore_errors=True)
 
 
+def test_file_route_never_serves_the_shared_data_folder_or_the_folders_beside_it(app, monkeypatch, tmp_path):
+    """The shared data folder and the two folders beside it, ``exec-scratch``,
+    which holds the folders node code writes, and ``exec-overlays``, which
+    holds its libraries, are Curio's own whatever folder holds them: here
+    ``state``, in the launch folder. A relative ``CURIO_SHARED_DATA`` names a
+    folder of the launch folder, as the servers read it."""
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    probes = ("state/data/x.csv", "state/exec-scratch/users/1/work/x.csv", "state/exec-overlays/users/1/x.py")
+    for url_rel in probes:
+        _probe(os.path.join(str(tmp_path), *url_rel.split("/")))
+    for shared in (os.path.join(str(tmp_path), "state", "data"), "state/data"):
+        monkeypatch.setenv("CURIO_SHARED_DATA", shared)
+        for url_rel in probes:
+            assert not _served(app, url_rel), f"/file/{url_rel} with CURIO_SHARED_DATA={shared}"
+
+
+def test_file_route_never_serves_the_monitor_folder_or_the_llm_endpoint_file(app, monkeypatch, tmp_path):
+    """The monitor's folder (``--monitor-dir``) and the file of this Curio's
+    LLM endpoints (``--llm-endpoint-file``) are Curio's own, whatever their
+    names in the launch folder."""
+    from utk_curio.common.llm_endpoint import ENDPOINT_FILE_VARIABLE
+
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    histories = _probe(os.path.join(str(tmp_path), "histories", "usage.json"))
+    endpoints = _probe(os.path.join(str(tmp_path), "config", "endpoints.ini"))
+    monkeypatch.setenv("CURIO_MONITOR_DIR", os.path.dirname(histories))
+    monkeypatch.setenv(ENDPOINT_FILE_VARIABLE, endpoints)
+    assert not _served(app, "histories/usage.json")
+    assert not _served(app, "config/endpoints.ini")
+
+
+def test_file_route_never_serves_a_hidden_file_through_a_link(app, monkeypatch, tmp_path):
+    """A link with a plain name, to a hidden folder or file of the launch
+    folder, is refused as the hidden path is: by the real path it leads to."""
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    hidden = tmp_path / ".file-route-probe"
+    _probe(str(hidden / "secret.txt"))
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "plain").symlink_to(hidden, target_is_directory=True)
+    (tmp_path / "data" / "plain.txt").symlink_to(hidden / "secret.txt")
+    assert not _served(app, "data/plain/secret.txt")
+    assert not _served(app, "data/plain.txt")
+
+
+def test_file_route_sends_the_file_its_checks_found(app, monkeypatch, tmp_path):
+    """``/file/`` sends the file at the real path its checks found, never the
+    path as written read again: a folder on that path that changes after the
+    checks changes nothing sent."""
+    from utk_curio.backend.app.api import routes
+
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    for folder, payload in (("checked", b"the file the checks found"), ("changed", b"another file")):
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / "x.txt").write_bytes(payload)
+    (tmp_path / "work").mkdir()
+    hop = tmp_path / "work" / "hop"
+    hop.symlink_to(tmp_path / "checked", target_is_directory=True)
+    check = routes._is_private_path
+
+    def check_then_change(*args, **kwargs):
+        private = check(*args, **kwargs)
+        hop.unlink()
+        hop.symlink_to(tmp_path / "changed", target_is_directory=True)
+        return private
+
+    monkeypatch.setattr(routes, "_is_private_path", check_then_change)
+    resp = app.test_client().get("/file/work/hop/x.txt", buffered=True)
+    assert resp.status_code == 200, resp.status_code
+    assert resp.data == b"the file the checks found"
+
+
 def test_file_route_still_serves_example_extracts(app, launch_at_repo):
     """The Autark examples read their committed PBF extracts through /file/."""
     resp = app.test_client().get("/file/docs/examples/data/chicago_loop.osm.pbf", buffered=True)

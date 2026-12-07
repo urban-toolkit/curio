@@ -145,6 +145,60 @@ def test_bundle_part_pagination_out_of_range(tmp_path):
     assert missing["rows"] == []
 
 
+def _bundle_with_parts_outside_its_folder(tmp_path):
+    """A bundle whose first part is a file of its own folder, and whose other
+    parts name a file outside that folder: by ``..``, by its absolute path and
+    through a link in the folder's ``data/parts``."""
+    outside = tmp_path / "outside.csv"
+    outside.write_text("city,count\nOutside,1\n", encoding="utf-8")
+    dataset_dir = tmp_path / "computed.node_parts@1"
+    parts_dir = dataset_dir / "data" / "parts"
+    parts_dir.mkdir(parents=True)
+    (parts_dir / "00_table.csv").write_text("city,count\nChicago,10\n", encoding="utf-8")
+    (parts_dir / "03_link.csv").symlink_to(outside)
+    bundle_path = dataset_dir / "data" / "bundle.json"
+    bundle_path.write_text(
+        json.dumps({
+            "version": 1,
+            "parts": [
+                {"index": 0, "label": "own", "format": "csv", "file": "data/parts/00_table.csv"},
+                {"index": 1, "label": "up", "format": "csv", "file": "../outside.csv"},
+                {"index": 2, "label": "absolute", "format": "csv", "file": outside.as_posix()},
+                {"index": 3, "label": "link", "format": "csv", "file": "data/parts/03_link.csv"},
+            ],
+        }),
+        encoding="utf-8",
+    )
+    return bundle_path
+
+
+def test_a_bundle_previews_only_the_parts_in_its_own_folder(tmp_path):
+    """A part is previewed only when its file is a regular file in the
+    bundle's dataset folder, the rule staging and ``curio_load_data`` read
+    parts by. A part naming a file outside that folder, by ``..``, by an
+    absolute path or through a link, shows as not available, with no rows, in
+    the overview and paged on its own."""
+    bundle_path = _bundle_with_parts_outside_its_folder(tmp_path)
+    svc = DatasetPreviewService()
+    item = {"path": str(bundle_path), "format": "bundle"}
+
+    overview = svc.preview(item, row_limit=6, offset=0)
+    own, *others = overview["parts"]
+    assert own.get("unsupported") is not True, own.get("message")
+    assert [row["city"] for row in own["rows"]] == ["Chicago"]
+    assert [part["label"] for part in others] == ["up", "absolute", "link"]
+    for part in others:
+        assert part["rows"] == [], part["label"]
+        assert part.get("unsupported") is True, part["label"]
+        assert part.get("message") == "Part file is not available on disk.", part["label"]
+
+    for index in (1, 2, 3):
+        paged = svc.preview(item, row_limit=6, offset=0, part_index=index)
+        assert paged["rows"] == [], index
+        assert paged.get("unsupported") is True, index
+        assert paged["partIndex"] == index
+
+
 def test_json_part_load_is_cached_until_file_changes(tmp_path):
     """Paging a JSON part must not re-parse the file each page. The loader is
     memoized by (path, mtime, size) so repeated reads return the same object, and a
