@@ -185,3 +185,58 @@ class GetRelayMemoryTest(unittest.TestCase):
             self.assertEqual(response.status_code, 500, f"{route}: {answer}")
             self.assertEqual(answer, f"{words}: {message}", f"{route} did not answer with the refusal's message")
             self.assertNotIn("127.0.0.1", answer, f"{route} named the sandbox's address")
+
+    def _replying(self, status, body):
+        """A sandbox call answered with *status* and the JSON *body*, whose
+        status line names the sandbox's address, as ``requests`` words it."""
+        payload = json.dumps(body).encode("utf-8")
+
+        def call(*_args, **_kwargs):
+            reply = FakeSandboxResponse(payload)
+            reply.status_code = status
+            reply.ok = False
+
+            def raise_for_status():
+                raise RuntimeError(f"{status} Error for url: http://127.0.0.1:5003/get?fileName=a1")
+
+            reply.raise_for_status = raise_for_status
+            return reply
+
+        return call
+
+    def test_a_read_refused_for_its_json_is_answered_with_the_refusals_message(self):
+        """The sandbox refuses a dict or list output whose JSON holds more
+        than it reads, 400 ``too-large``, or whose JSON it cannot
+        decompress, 500 ``unreadable``, with a message saying so. ``/get``
+        and ``/get-preview`` answer that message after their own words, at
+        500, and not the status line of the sandbox's reply."""
+        refusals = (
+            (400, "too-large", "This output holds more than 256 MiB of JSON, more than Curio reads."),
+            (500, "unreadable",
+             "Could not decompress this output to read it: a1.json.zlib ends before its compressed JSON does"),
+        )
+        for status, code, message in refusals:
+            body = {"error": code, "message": message, "fileName": "a1"}
+            for route, words in (("/get", "Error loading artifact"), ("/get-preview", "Error loading preview")):
+                with unittest.mock.patch.object(routes, "_sandbox_call", self._replying(status, body)):
+                    response = self.client.get(route, query_string={"fileName": "a1"})
+                answer = response.get_data(as_text=True)
+
+                self.assertEqual((response.status_code, answer), (500, f"{words}: {message}"), f"{route}, {code}")
+
+    def test_a_read_that_failed_otherwise_is_answered_without_its_words(self):
+        """Any other failed read, whose answer holds its exception's words
+        and its traceback, is answered as a failed read alone."""
+        body = {
+            "error": "RuntimeError", "message": "the read failed", "fileName": "a1",
+            "traceback": "Traceback (most recent call last): the read failed",
+        }
+        with unittest.mock.patch.object(routes, "_sandbox_call", self._replying(500, body)):
+            response = self.client.get("/get", query_string={"fileName": "a1"})
+        answer = response.get_data(as_text=True)
+
+        self.assertEqual(
+            (response.status_code, answer.startswith("Error loading artifact: "), "the read failed" in answer),
+            (500, True, False),
+            answer,
+        )
