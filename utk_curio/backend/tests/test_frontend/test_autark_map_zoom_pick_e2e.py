@@ -4,7 +4,7 @@ React Flow scales every node with the canvas zoom (a CSS transform), so a map
 canvas shows on screen at its laid-out size times the zoom. autk-map 5 reads
 the pointer in the canvas's own pixels, the scale undone
 (``autk-map/src/events-mouse.ts`` ``_getPoint``), for a pick, a wheel and a
-drag alike, which Curio did itself before autk-map 5.0.0-rc.2
+drag alike, which Curio did itself before autk-map 5
 (``autkMapZoom.ts``): with both, the scale was undone twice, and each landed
 off the pointer by the zoom, away from the canvas's top-left corner when
 zoomed out.

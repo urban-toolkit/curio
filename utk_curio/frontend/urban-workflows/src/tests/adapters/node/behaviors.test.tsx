@@ -177,6 +177,7 @@ import { clearPackageNodes, registerNode } from '../../../registry/nodeRegistry'
 import { parseGeoDataframeWithGeometry } from '../../../utils/parsing';
 import { normalizeGeoSpec } from '../../../utils/vegaGeoSpec';
 import { METRES_PER_LEVEL, deriveBuildingHeight } from '../../../utils/buildingHeight';
+import { withFitBounds } from '../../_support/autkMapFit';
 
 function makeMockData(overrides: Partial<NodeBehaviorData> = {}): NodeBehaviorData {
   return {
@@ -3493,16 +3494,30 @@ describe('Behavior hooks — NodeBehaviorHook contract conformance', () => {
     // by the camera through the grammar's applyCamera (adapters/node/autkMapView).
     test('a map with a camera runs: its map is framed on its layers, then turned by the camera', async () => {
       const camera = { pitch: 50, bearing: 30 };
-      const map: any = {
-        camera: { getFovyRadians: () => Math.PI / 4, getFar: () => 5e5, resetCamera: jest.fn(), resize: jest.fn() },
+      // autk-map's camera keeps the view resetCamera sets, which its getters read.
+      const view = { eye: [0, 0, 10000], lookAt: [0, 0, 0], up: [0, 1, 0] };
+      const map: any = withFitBounds({
+        camera: {
+          getFovyRadians: () => Math.PI / 4,
+          getFar: () => 5e5,
+          getEye: () => [...view.eye],
+          getLookAt: () => [...view.lookAt],
+          getUp: () => [...view.up],
+          resetCamera: jest.fn((up: number[], lookAt: number[], eye: number[]) => Object.assign(view, { up, lookAt, eye })),
+          resize: jest.fn(),
+        },
         renderer: { pixelWidth: 960, pixelHeight: 600 },
         canvas: { offsetWidth: 960, offsetHeight: 600 },
         // What its one layer drew: 100 by 50 world units from the origin.
-        layerManager: { layers: [{ position: new Float32Array([0, 0, 100, 50]), _dimension: 2 }] },
+        layerManager: {
+          layers: [{ position: new Float32Array([0, 0, 100, 50]), _dimension: 2 }],
+          hasOrigin: true,
+          origin: [1000, 2000],
+        },
         resetCamera: jest.fn(),
         requestRender: jest.fn(),
         destroy: jest.fn(),
-      };
+      });
       const { AutkGrammar } = jest.requireMock('@urban-toolkit/autk-grammar') as { AutkGrammar: jest.Mock };
       AutkGrammar.mockImplementationOnce(() => {
         const grammar: any = { data: {} };

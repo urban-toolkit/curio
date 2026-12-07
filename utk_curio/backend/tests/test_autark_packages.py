@@ -10,13 +10,13 @@ overrides an Autark package, and the frontend keeps no Autark package of its
 own (``utk_curio/frontend/urban-workflows/vendor/autark/``).
 
 The Autark packages, all but autk-grammar, which is released on its own, are
-one release, 5.0.0-rc.3, and 4.1.0 or later: from 4.1.0 on, autk-map draws a
+one release, 5.0.0, and 4.1.0 or later: from 4.1.0 on, autk-map draws a
 map on demand (adapters/node/autkMapDrawing). autk-grammar is one exact
-release, 5.7.2, which drives autk-map and autk-db by their Autark
-5.0.0-rc.2 names (``setSelection``, ``activeClickLayer``, ``MapEvent.CLICK``,
-a workspace's ``crs``), takes 5.0.0-rc.3 through its range, ``^5.0.0-rc.2``,
-and whose maps' ``showUi`` takes an object: the shipped dataflows' maps hide
-their legend with ``{ legend: false }``. It is also 4.1.0 or later, which
+release, 5.7.3, which drives autk-map and autk-db by their Autark 5 names
+(``setSelection``, ``activeClickLayer``, ``MapEvent.CLICK``, a workspace's
+``crs``), takes 5.0.0 through its range, ``^5.0.0``, and whose maps'
+``showUi`` takes an object, which hides a map's legend or its layer menu
+alone. It is also 4.1.0 or later, which
 lists the maps a run drew (`AutkGrammar.maps`), where Curio takes a node's
 maps from (`grammarMaps`); 4.5.0 or later, whose map layers take
 ``pointSize``; 5.0.0 or later, whose keys Curio's documents and loaders
@@ -66,13 +66,12 @@ AUTARK = ("autk-compute", "autk-core", "autk-db", "autk-grammar", "autk-map", "a
 GRAMMAR = "autk-grammar"
 
 #: The one release of every Autark package but autk-grammar, in both trees.
-AUTARK_VERSION = "5.0.0-rc.3"
+AUTARK_VERSION = "5.0.0"
 
 #: The one release of autk-grammar, in both trees: it drives autk-map and
-#: autk-db by their Autark 5.0.0-rc.2 names, takes ``AUTARK_VERSION`` through
-#: its range (``^5.0.0-rc.2``), and its maps' ``showUi`` takes an object, as
-#: the shipped dataflows' ``{ legend: false }``.
-GRAMMAR_VERSION = "5.7.2"
+#: autk-db by their Autark 5 names, takes ``AUTARK_VERSION`` through
+#: its range (``^5.0.0``), and its maps' ``showUi`` takes an object.
+GRAMMAR_VERSION = "5.7.3"
 
 #: The keys of a package.json that name packages to install.
 DEPENDENCY_KEYS = ("dependencies", "devDependencies", "optionalDependencies", "peerDependencies")

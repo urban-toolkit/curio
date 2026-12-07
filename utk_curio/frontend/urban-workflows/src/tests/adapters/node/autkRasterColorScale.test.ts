@@ -1,6 +1,6 @@
 /**
  * autk-map colors a raster with one color scale, built once for the whole
- * raster (urban-toolkit/autark#118, released in autk-map 5.0.0-rc.2).
+ * raster (urban-toolkit/autark#118, in autk-map 5.0.0).
  *
  * autk-map 4.1.1 built a d3 scale for every cell, through autk-core's
  * `ColorMap.getColor`, which kept the page busy for seconds while a map drew a
