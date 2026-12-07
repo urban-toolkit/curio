@@ -4,7 +4,8 @@
  * dataflow it copies, so it gets that dataflow's saved outputs. A shared view
  * holds no project id (`loadSharedProject`), so the id is the one in the
  * route. The toast says the copy is saved, and, when the copy's answer says
- * the files of its outputs could not be copied, says why, as a warning.
+ * the files of its outputs could not be copied, says why, as a warning. A
+ * copy the server refuses says why in an error toast.
  *
  * The bar's children that need providers of their own are stubbed; what is
  * left is UpMenu's own code and its menus.
@@ -147,4 +148,15 @@ test("a copy whose outputs' files could not be copied says so in the toast, as a
   expect(mockShowToast).toHaveBeenCalledTimes(1);
   expect(mockShowToast).toHaveBeenCalledWith(`Saved a copy to your workspace. ${notCopied}`, "warning");
   expect(screen.getByTestId("where").textContent).toBe("/dataflow/copy-1");
+});
+
+test("a copy the server refuses says why in an error toast, and the page stays where it was", async () => {
+  const refused = "This dataflow could not be copied.";
+  mockFlow.saveAsNewProject = jest.fn().mockRejectedValue(new Error(refused));
+
+  await saveTheSharedDataflow();
+
+  expect(mockShowToast).toHaveBeenCalledTimes(1);
+  expect(mockShowToast).toHaveBeenCalledWith(refused, "error");
+  expect(screen.getByTestId("where").textContent).toBe(`/dataflow/${SHARED}`);
 });
