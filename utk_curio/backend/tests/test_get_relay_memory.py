@@ -151,3 +151,37 @@ class GetRelayMemoryTest(unittest.TestCase):
 
         self.assertEqual(response.status_code, 500)
         self.assertIn("Error loading artifact: 404 Client Error", response.get_data(as_text=True))
+
+    def test_a_read_the_sandbox_refused_is_answered_with_the_refusals_message(self):
+        """The sandbox refuses a read when its isolated runner cannot start:
+        503 ``runner-unavailable``, with a message saying why. ``/get`` and
+        ``/get-preview`` answer that message after their own words, at 500
+        as for any failed read, and not the status line of the sandbox's
+        reply, which names the sandbox's address."""
+        message = (
+            "Node code cannot run now: Curio could not start its isolated runner. "
+            "Try again in a moment, or tell the server's administrator."
+        )
+        body = json.dumps({"error": "runner-unavailable", "message": message, "fileName": "a1"}).encode("utf-8")
+
+        def refusing(*_args, **_kwargs):
+            refused = FakeSandboxResponse(body)
+            refused.status_code = 503
+            refused.ok = False
+
+            def raise_for_status():
+                raise RuntimeError(
+                    "503 Server Error: SERVICE UNAVAILABLE for url: http://127.0.0.1:5003/get?fileName=a1"
+                )
+
+            refused.raise_for_status = raise_for_status
+            return refused
+
+        for route, words in (("/get", "Error loading artifact"), ("/get-preview", "Error loading preview")):
+            with unittest.mock.patch.object(routes, "_sandbox_call", refusing):
+                response = self.client.get(route, query_string={"fileName": "a1"})
+            answer = response.get_data(as_text=True)
+
+            self.assertEqual(response.status_code, 500, f"{route}: {answer}")
+            self.assertEqual(answer, f"{words}: {message}", f"{route} did not answer with the refusal's message")
+            self.assertNotIn("127.0.0.1", answer, f"{route} named the sandbox's address")

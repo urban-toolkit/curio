@@ -196,4 +196,20 @@ describe("VersionBadge", () => {
     await waitFor(() => expect(screen.getByText(NOT_ISOLATED)).toBeInTheDocument());
     expect(screen.queryByText(ISOLATED)).toBeNull();
   });
+
+  test("an off stack that ran a node explains the local default, not a child that could not start", async () => {
+    // Every launch whose isolation resolved off reports `off` here too once a
+    // node has run: nothing was configured for isolation, so nothing failed.
+    mockVersion({
+      version: "0.16.10",
+      isolation: "off",
+      isolation_active: "off",
+    });
+    await renderBadge();
+
+    const badge = await screen.findByText(NOT_ISOLATED);
+    const tooltip = badge.getAttribute("data-tooltip") ?? "";
+    expect(tooltip).toContain("This is the default for a local install");
+    expect(tooltip).not.toContain("could not be started");
+  });
 });

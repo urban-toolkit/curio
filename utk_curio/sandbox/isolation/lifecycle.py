@@ -35,9 +35,9 @@ from utk_curio.sandbox.isolation import node_cgroups
 
 _lock = threading.Lock()
 _process = None
-_socket_path = None
 # ensure_running's arguments for the zygote it last started, so
-# restart_if_exited starts the next one the same way.
+# restart_if_exited starts the next one the same way, and a start while it
+# runs answers the socket it was started with.
 _started_with = None
 # The memory limit the running zygote's children have, (kind, reason), once
 # one started; memory_limit() reads it.
@@ -369,64 +369,117 @@ def ensure_running(config, *, exec_user=None, require_seccomp=True, memory_limit
     ``node_cgroups.ADDRESS_SPACE`` asking for the address-space cap, and says
     it in the log.
     """
-    global _process, _socket_path, _started_with, _memory
-
     with _lock:
-        if _process is not None and _process.poll() is None:
-            return _socket_path
+        return _start(config, exec_user=exec_user, require_seccomp=require_seccomp,
+                      memory_limit=memory_limit)
 
-        if _process is not None:
-            # Died since last time. Say so; the next launch is a fresh start,
-            # not a silent retry.
-            print(
-                f"[isolation] the execution zygote exited with "
-                f"{_process.returncode}; restarting it",
-                file=sys.stderr, flush=True,
-            )
 
-        socket_path = config.socket_path
-        os.makedirs(os.path.dirname(socket_path), exist_ok=True)
+def _start(config, *, exec_user, require_seccomp, memory_limit):
+    """:func:`ensure_running`'s start, under ``_lock``, which its caller
+    holds."""
+    global _process, _started_with, _memory
 
-        memory_mb = (config.limits or {}).get("memory_mb")
-        kind, reason = _choose_node_memory(memory_limit if memory_mb else node_cgroups.ADDRESS_SPACE)
+    if _process is not None and _process.poll() is None:
+        # Set with the process it started, and never taken back.
+        return _started_with[0].socket_path
 
-        command = [
-            sys.executable, "-u", "-m", "utk_curio.sandbox.isolation.zygote",
-            "--socket", socket_path,
-        ]
-        if exec_user:
-            command += ["--exec-user", exec_user]
-        if require_seccomp:
-            command.append("--require-seccomp")
-        if kind == node_cgroups.CGROUP:
-            command += ["--cgroup-memory-mb", str(memory_mb)]
+    if _process is not None:
+        # Died since last time. Say so; the next launch is a fresh start,
+        # not a silent retry.
+        print(
+            f"[isolation] the execution zygote exited with "
+            f"{_process.returncode}; restarting it",
+            file=sys.stderr, flush=True,
+        )
 
-        try:
-            process = subprocess.Popen(
-                command,
-                stdout=subprocess.PIPE,
-                stderr=None,          # inherit, so its errors reach the log
-                text=True,
-                env=zygote_environment(config.limits, memory_limit=kind),
-                # Its own process group, so a signal aimed at the sandbox's
-                # group does not race the zygote's own children.
-                start_new_session=True,
-            )
-        except OSError as exc:
-            raise ZygoteStartupError(f"could not spawn the execution zygote: {exc}")
+    socket_path = config.socket_path
+    os.makedirs(os.path.dirname(socket_path), exist_ok=True)
 
-        said = _wait_for_ready(process, socket_path)
-        # A zygote that could not make its places runs its children under
-        # the address-space cap, and said so.
-        if kind == node_cgroups.CGROUP and (said or {}).get("limit") != node_cgroups.CGROUP:
-            kind, reason = node_cgroups.ADDRESS_SPACE, (said or {}).get("reason") or "places"
+    memory_mb = (config.limits or {}).get("memory_mb")
+    kind, reason = _choose_node_memory(memory_limit if memory_mb else node_cgroups.ADDRESS_SPACE)
 
-        _process = process
-        _socket_path = socket_path
-        _started_with = (config, exec_user, require_seccomp, memory_limit)
-        _memory = (kind, reason)
-        print(node_memory_line(kind, reason, memory_mb), file=sys.stderr, flush=True)
-        return socket_path
+    command = [
+        sys.executable, "-u", "-m", "utk_curio.sandbox.isolation.zygote",
+        "--socket", socket_path,
+    ]
+    if exec_user:
+        command += ["--exec-user", exec_user]
+    if require_seccomp:
+        command.append("--require-seccomp")
+    if kind == node_cgroups.CGROUP:
+        command += ["--cgroup-memory-mb", str(memory_mb)]
+
+    try:
+        process = subprocess.Popen(
+            command,
+            stdout=subprocess.PIPE,
+            stderr=None,          # inherit, so its errors reach the log
+            text=True,
+            env=zygote_environment(config.limits, memory_limit=kind),
+            # Its own process group, so a signal aimed at the sandbox's
+            # group does not race the zygote's own children.
+            start_new_session=True,
+        )
+    except OSError as exc:
+        raise ZygoteStartupError(f"could not spawn the execution zygote: {exc}")
+
+    said = _wait_for_ready(process, socket_path)
+    # A zygote that could not make its places runs its children under
+    # the address-space cap, and said so.
+    if kind == node_cgroups.CGROUP and (said or {}).get("limit") != node_cgroups.CGROUP:
+        kind, reason = node_cgroups.ADDRESS_SPACE, (said or {}).get("reason") or "places"
+
+    _process = process
+    _started_with = (config, exec_user, require_seccomp, memory_limit)
+    _memory = (kind, reason)
+    print(node_memory_line(kind, reason, memory_mb), file=sys.stderr, flush=True)
+    return socket_path
+
+
+class StartFailures:
+    """How many starts of one kind of the zygote failed: its first start
+    (``sandbox/app/api.py``'s ``_isolated_runner``) or its start again after
+    it exited (:func:`restart_if_exited`). Read and counted in place, on the
+    object, by the runs that wait for such a start (:func:`hold_for_a_start`)."""
+
+    def __init__(self):
+        self.count = 0
+
+
+class FailedWhileWaiting(ZygoteStartupError):
+    """A start of the zygote failed while this run waited for it."""
+
+
+def hold_for_a_start(lock, failures, done):
+    """Take *lock*, which a start of the zygote holds while it runs, for a
+    run that may start the zygote itself.
+
+    The lock serves its waiters in no fixed order, so the run takes it a
+    second at a time. Between tries, and once it holds it, the run asks
+    first whether the start it waited for is done (*done*), then whether a
+    start *failures* counts failed since the run came. Returns True holding
+    *lock*, for the run to start the zygote; False, without it, once the
+    start is done. Raises :class:`FailedWhileWaiting`, without it, once a
+    start failed: a run that waited while a start failed is refused with it
+    within a second, and neither starts another nor waits through another
+    run's start.
+    """
+    failed_before = failures.count
+    while True:
+        held = lock.acquire(timeout=1)
+        started, failed = done(), failures.count != failed_before
+        if held and not (started or failed):
+            return True
+        if held:
+            lock.release()
+        if started:
+            return False
+        if failed:
+            raise FailedWhileWaiting("a start of the execution zygote failed while this run waited for it")
+
+
+# How many starts of the zygote again after it exited failed.
+_failed_restarts = StartFailures()
 
 
 def restart_if_exited():
@@ -435,18 +488,32 @@ def restart_if_exited():
     The sandbox starts it on its first isolated run and keeps that run's
     runner, so without this a zygote that died stayed dead. Does nothing
     while it runs, before its first start and after :func:`shutdown`. Raises
-    :class:`ZygoteStartupError` when the new one does not start.
+    :class:`ZygoteStartupError` when the new one does not start, and when a
+    restart failed while this run waited for it (:func:`hold_for_a_start`):
+    the runs that found the zygote gone together try one restart between
+    them, as a burst of runs before its first start tries one start.
     """
-    with _lock:
+    found = _process
+    # Between tries a waiting run reads which process runs, never its poll
+    # (below): a restart that succeeded meanwhile put another in its place.
+    if not hold_for_a_start(_lock, _failed_restarts, lambda: _process is not found):
+        return
+    try:
         # Under the lock, so two runs never ask at once: ``Popen.poll``
         # answers None while another thread is inside it, as if still alive.
         if _process is None or _started_with is None or _process.poll() is None:
             return
         config, exec_user, require_seccomp, memory_limit = _started_with
-    # It takes the lock and asks again, so the runs that found the zygote
-    # gone together start one zygote between them.
-    ensure_running(config, exec_user=exec_user, require_seccomp=require_seccomp,
+        # In the same hold as the check, so the runs that found the zygote
+        # gone together start one zygote between them.
+        try:
+            _start(config, exec_user=exec_user, require_seccomp=require_seccomp,
                    memory_limit=memory_limit)
+        except Exception:
+            _failed_restarts.count += 1
+            raise
+    finally:
+        _lock.release()
 
 
 def _wait_for_ready(process, socket_path):

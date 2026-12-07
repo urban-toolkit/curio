@@ -29,6 +29,7 @@ from utk_curio.backend.app.monitor import counters as _monitor_counters
 from utk_curio.backend.app.monitor import errors as _monitor_errors
 from utk_curio.backend.app.monitor import usage as _monitor_usage
 from utk_curio.backend.config import CURIO_DEFAULT_SAVE_NODE_OUTPUT
+from utk_curio.sandbox import run_place
 
 # The sandbox round trip for one node run, in seconds. It was 120 historically;
 # bumped so legitimate long-running nodes (large CSV loads, heavy spatial ops,
@@ -1382,6 +1383,11 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
     stdout = response_json['stdout']
     stderr = response_json['stderr']
     output = response_json['output']
+    # The sandbox refused the run before any of the node's code ran. The page
+    # reads why on its stderr, as for a failed run, but it is no outcome of
+    # the node's: neither its journal, the error list nor the monitor's
+    # counts of runs take it, and the sandbox recorded why.
+    sandbox_refused = bool(response_json.get(run_place.REFUSED))
     if not (isinstance(output, dict) and output.get("path")):
         # No output: no row names what the run derived.
         _forget_run_folder(run, user_key, media_dir)
@@ -1410,30 +1416,34 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
         user, run, access.names, owners=owners, journal_on=journal_on,
         dataset_ids=list(dataset_paths or {}), collection_ids=list(collections or {}),
     )
-    record_runtime_outcome(
-        user,
-        node_id=run.node_id,
-        dataflow_id=journal_on,
-        code=run.code, stdout=stdout, stderr=stderr, output=output,
-        duration_ms=(time.perf_counter() - t0) * 1000.0,
-        reads=run_reads, secrets=exec_secrets,
-    )
+    if not sandbox_refused:
+        record_runtime_outcome(
+            user,
+            node_id=run.node_id,
+            dataflow_id=journal_on,
+            code=run.code, stdout=stdout, stderr=stderr, output=output,
+            duration_ms=(time.perf_counter() - t0) * 1000.0,
+            reads=run_reads, secrets=exec_secrets,
+        )
 
     # Deliberately a SIBLING of the journal call, not a line inside it:
     # record_runtime_outcome returns early whenever node/dataflow/user is
     # missing, which is every execution from an unsaved canvas. Counters placed
     # in there would silently under-count exactly the runs a new user makes.
-    ok = bool(isinstance(output, dict) and output.get("path"))
-    ran_ms = (time.perf_counter() - t0) * 1000.0
-    _monitor_counters.record_execution(
-        language=language,
-        node_type=run.node_type,
-        ok=ok,
-        duration_ms=ran_ms,
-    )
-    # The same run in the Usage tab's history, kept across restarts.
-    _monitor_usage.record(f"node.{language}", ms=ran_ms, failed=not ok)
-    if not (isinstance(output, dict) and output.get("path")):
+    # A run the sandbox refused ran none of the node's code: it is no run of
+    # the node's language to count, and no failure of one.
+    if not sandbox_refused:
+        ok = bool(isinstance(output, dict) and output.get("path"))
+        ran_ms = (time.perf_counter() - t0) * 1000.0
+        _monitor_counters.record_execution(
+            language=language,
+            node_type=run.node_type,
+            ok=ok,
+            duration_ms=ran_ms,
+        )
+        # The same run in the Usage tab's history, kept across restarts.
+        _monitor_usage.record(f"node.{language}", ms=ran_ms, failed=not ok)
+    if not sandbox_refused and not (isinstance(output, dict) and output.get("path")):
         # Same canonical predicate as above: an EMPTY output path. A non-empty
         # stderr is NOT the predicate, because benign warnings land there too
         # and logging those as errors would bury the real ones.

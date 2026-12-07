@@ -137,8 +137,9 @@ def test_a_hosted_instance_that_cannot_isolate_refuses_at_launch(monkeypatch):
     """Fail-closed, and now one process earlier: the launcher raises instead of
     the sandbox refusing to start after everything else is already up.
 
-    Only for an EXPLICIT request. The --deploy default degrades instead, which
-    is what keeps `curio.py start --deploy` working on Windows and macOS.
+    Only for an explicit request. With none set, or `auto`, a --deploy start
+    that cannot isolate refuses earlier, in `_refuse_unisolated_deploy`, unless
+    it runs under `--testing`.
     """
     from utk_curio.sandbox.isolation import mode as isolation_mode
 
@@ -1118,8 +1119,22 @@ def test_deploy_refuses_to_start_where_it_cannot_isolate(monkeypatch):
     assert "drop --deploy" in message
 
 
+def test_auto_on_a_deployment_that_cannot_isolate_refuses_to_start(monkeypatch):
+    """``CURIO_ISOLATION=auto`` asks for no mode in particular, so ``--deploy``
+    decides as it does with none set: where the host cannot isolate, it does
+    not start."""
+    _cannot_isolate(monkeypatch)
+    monkeypatch.setenv("CURIO_ISOLATION", "auto")
+    monkeypatch.delenv("CURIO_TESTING", raising=False)
+
+    with pytest.raises(SystemExit) as exit_info:
+        set_environment_variables(**BASE, deploy=True)
+
+    assert "--deploy needs isolated node execution" in str(exit_info.value)
+
+
 def test_a_test_rig_may_still_run_accounts_without_isolation(monkeypatch):
-    """The exemption, and the only one.
+    """One of two exemptions; an explicit ``CURIO_ISOLATION=off`` is the other.
 
     The e2e and stress harnesses boot ``--deploy`` to get the login page, on
     whatever machine the developer has, and create every account themselves.
@@ -1152,6 +1167,16 @@ def test_deploy_that_can_isolate_starts_and_isolates(linux_host, monkeypatch):
     set_environment_variables(**BASE, deploy=True)
 
     assert os.environ["CURIO_NO_AUTH"] == "0"
+    assert os.environ["CURIO_ISOLATION"] == "fork"
+
+
+def test_auto_on_a_deployment_that_can_isolate_isolates(linux_host, has_exec_account, monkeypatch):
+    """``CURIO_ISOLATION=auto`` on ``--deploy`` is decided as no mode set is:
+    fork, where the host can isolate and has an execution account."""
+    monkeypatch.setenv("CURIO_ISOLATION", "auto")
+
+    set_environment_variables(**BASE, deploy=True)
+
     assert os.environ["CURIO_ISOLATION"] == "fork"
 
 

@@ -12,7 +12,9 @@ Verdicts:
 - ``fail`` — the target (``execution-error``), an upstream node
   (``upstream-blocker``), a precondition (cycle/bound/missing node), or a
   ``type-mismatch`` with a named consumer.
-- ``infrastructure``; ``not-executable`` (dev/118 → dev/119: the target's template has no code the sandbox could run — nothing executed, nothing claimed) — the sandbox was unreachable: never a content failure;
+- ``infrastructure`` (the sandbox could not run code) and ``not-executable``
+  (dev/118 → dev/119: the target's template has no code the sandbox could
+  run, so nothing executed and nothing is claimed): never a content failure;
   the caller leaves the node's state untouched.
 """
 

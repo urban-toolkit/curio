@@ -2793,7 +2793,7 @@ Solve runs from the Dataflow Builder's **Solve** over an applied plan, or from *
 | fails | The failure goes back to the content generator with the traceback, the previous attempt, the grounded sources, what its inputs contain (the columns, dtypes and row counts of the frames feeding this node, in circle order), and a fresh probe of the URL it fetched (a `400` after a reachable base URL is a wrong request shape, not a dead endpoint). The corrected code is grounded again and re-run. |
 | keeps failing | Corrections continue while the time budget allows, as many attempts as fit: a node solved on its own has its repair budget, 15 minutes by default, and a node in a Solve session has what is left of the session's. The attempt cap sits above what that budget affords. A repeated candidate does not end the loop: after two repeats the next correction is told it repeated itself and must change approach, and only an eighth repeat stops it. Whichever bound stops the loop is named: the attempt cap, the node's or the session's time budget, or a repeated attempt. |
 | still fails | Nothing is written. The node shows failed, and every attempt appears in the chat as its own card, with the exception line, the frame that raised it, and the code that attempt ran. |
-| cannot run (sandbox unreachable) | The node stays pending with the reason, never failed: an outage is not a content failure. |
+| cannot run (the sandbox could not run code) | The node stays pending with the reason, never failed: an outage is not a content failure. |
 
 The loop reports why it stopped as `stoppedBy`, and the failure sentences, the attempts card and the per-node Solve row say it with that reason's phrase, from [`solveStopReasons.json`](../utk_curio/frontend/urban-workflows/src/contracts/solveStopReasons.json), which the frontend imports and `contracts.SOLVE_STOP_REASONS` reads (see [Shared Constants](#shared-constants)):
 
@@ -2807,7 +2807,7 @@ The loop reports why it stopped as `stoppedBy`, and the failure sentences, the a
 | `answer` | The content builder of any other node whose content is code answers in one line, in place of code, why the node cannot be done, such as two inputs that cannot be joined | the builder answered instead of writing code |
 | `generation` | The content builder's run fails, so there is no candidate to check | the builder could not run |
 | `blocker` | An upstream node has no content, validation refuses the slice (a cycle, or more nodes to run than `--validation-node-limit`), a valid document's last render drew nothing because no rows reached it, or a pinned dashboard tile's spec loads its own data ([Dashboard tiles](#dashboard-tiles)) | something outside its code blocked it |
-| `infrastructure` | The sandbox cannot be reached, or the validation run itself raises an error | the sandbox was unreachable |
+| `infrastructure` | The sandbox cannot be reached or refuses the run, or the validation run itself raises an error | the sandbox could not run code |
 | `not-executable` | The sandbox does not run the node's kind, such as a Vega-Lite chart or an Autark grammar, and the document check finds nothing to correct | the sandbox cannot run this kind of node |
 | `source` | A data-loading node's last attempt failed on its source (refused by the source gate, or declined for a missing one) and discovery has candidates for the user to confirm; the node waits for them, whatever ended the loop | a source you must confirm |
 | `passed` | An attempt runs and passes every check | it passed |

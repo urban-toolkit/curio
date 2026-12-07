@@ -17,6 +17,20 @@ JOIN_CODE = (
 )
 
 
+#: Why the sandbox refused a run, as its reply's stderr says it.
+REFUSAL = (
+    "Node code cannot run now: Curio could not start its isolated runner. "
+    "Try again in a moment, or tell the server's administrator."
+)
+
+
+def _refusing(endpoint, payload):
+    """The sandbox's reply to a run it refused before any of its code ran:
+    the run's usual fields, why on its stderr, and ``refused``."""
+    return {"stdout": [], "stderr": REFUSAL, "output": {"path": "", "dataType": "str"},
+            "refused": "runner-unavailable"}
+
+
 def _node(node_id, node_type="curio.builtin/python-computation", content=None):
     return {"id": node_id, "type": node_type,
             "content": content if content is not None else f"{node_id}_code()",
@@ -119,6 +133,19 @@ class TestRunThroughNode:
         assert report["blocker"] is None
         assert "sandbox unreachable" in report["error"]
         assert report["infrastructure"]
+
+    def test_a_run_the_sandbox_refused_is_infrastructure_not_a_node_error(self, tmp_curio):
+        """The sandbox refuses a run it cannot run now before any of its code
+        runs, and its reply says so (``refused``). That is no error of the
+        node's: as for a sandbox it could not reach, the report names no
+        blocker and says why, and the node's journal keeps no record of it."""
+        report = runner.run_through_node(KEY, PID, _chain_spec(["a"]), "a", exec_fn=_refusing)
+
+        assert report["infrastructure"], f"a refused run was reported as the node's own failure: {report}"
+        assert REFUSAL in report["infrastructure"], report
+        assert report["blocker"] is None, report
+        assert report["ok"] is False, report
+        assert runtime_journal.read_record(KEY, PID, "a") is None, "a refused run was journaled as the node's outcome"
 
     def test_cycles_and_bounds_refuse_honestly(self, tmp_curio):
         cyclic = _spec(
